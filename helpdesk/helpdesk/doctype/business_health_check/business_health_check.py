@@ -79,10 +79,12 @@ class BusinessHealthCheck(Document):
         return {key: value for key, value in details.items() if value}
 
     def add_report_note(self, lead: str) -> bool:
-        """The report link on the lead's timeline, so Sales can open the report from the
-        lead. The lead is made by now, so a failed note doesn't undo it: False, and the
-        form says so."""
+        """The report link, and the problem summary when the client described other
+        problems, on the lead's timeline, so Sales has both on the lead. The lead is made by
+        now, so a failed note doesn't undo it: False, and the form says so."""
         note = _("Business Health Check {0}: {1}").format(self.name, self.report_link)
+        if self.problem_summary:
+            note += "\n\n" + _("What they told us:") + "\n" + self.problem_summary
         try:
             leads_api.add_note(lead, note)
         except LeadsError:

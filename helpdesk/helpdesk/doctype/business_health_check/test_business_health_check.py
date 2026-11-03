@@ -86,6 +86,7 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
             contact_name="Ravi Menon",
             phone="+91 98950 22334",
             email="ravi@example.com",
+            problem_summary="• Dealers pay 60 days late",
         )
         self.assertEqual(doc.create_lead(), {"lead": NEW_LEAD, "noted": True})
 
@@ -102,6 +103,7 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
         self.assertEqual(note["name"], NEW_LEAD)
         self.assertIn(doc.name, note["note"])
         self.assertIn(BUSINESS_HEALTH_CHECK_LINK, note["note"])
+        self.assertIn("• Dealers pay 60 days late", note["note"])
         self.assertEqual(frappe.db.get_value(DOCTYPE, doc.name, "lead"), NEW_LEAD)
 
     def test_an_unnamed_business_sends_no_company(self):

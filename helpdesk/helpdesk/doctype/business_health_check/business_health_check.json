@@ -13,6 +13,9 @@
     "email",
     "section_break_report",
     "report_link",
+    "section_break_client",
+    "problem_summary",
+    "client_conversation",
     "section_break_lead",
     "lead"
   ],
@@ -60,6 +63,27 @@
       "reqd": 1
     },
     {
+      "fieldname": "section_break_client",
+      "fieldtype": "Section Break",
+      "label": "What the Client Told Us"
+    },
+    {
+      "description": "Short points from what the client described at the end of the check (written by the website's assistant).",
+      "fieldname": "problem_summary",
+      "fieldtype": "Text",
+      "label": "Problem Summary",
+      "no_copy": 1,
+      "read_only": 1
+    },
+    {
+      "description": "The client's own words: their typed note, or the whole chat with the assistant.",
+      "fieldname": "client_conversation",
+      "fieldtype": "Long Text",
+      "label": "Client's Own Words",
+      "no_copy": 1,
+      "read_only": 1
+    },
+    {
       "fieldname": "section_break_lead",
       "fieldtype": "Section Break",
       "label": "Lead"
@@ -76,7 +100,7 @@
   ],
   "index_web_pages_for_search": 0,
   "links": [],
-  "modified": "2026-11-03 14:00:00.000000",
+  "modified": "2026-11-03 18:00:00.000000",
   "modified_by": "Administrator",
   "module": "Helpdesk",
   "name": "Business Health Check",
