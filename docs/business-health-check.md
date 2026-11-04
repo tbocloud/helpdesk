@@ -6,16 +6,16 @@ The TBO website's **Business Health Check** (github.com/tbocloud/Business-Diagno
 
 `Business Health Check`, module Helpdesk. Records are named `BHC-00001`, `BHC-00002`, …
 
-| Field                 | Type                  | Notes                                                                                                    |
-| --------------------- | --------------------- | -------------------------------------------------------------------------------------------------------- |
-| `business_name`       | Data                  | Title. `Unnamed business` when the client left it blank                                                  |
-| `contact_name`        | Data                  |                                                                                                          |
-| `phone`               | Data (Phone)          | Empty until the client presses "Call me back"                                                            |
-| `email`               | Data (Email)          | Empty until the client presses "Call me back"                                                            |
-| `report_link`         | Data (URL), mandatory | `https://<website>/results/#id=123&k=<key>`. The **Open Report** button opens it                         |
-| `problem_summary`     | Text, read-only       | Short points from what the client described at the end of the check (written by the website's assistant) |
-| `client_conversation` | Long Text, read-only  | The client's own words: their typed note, or the whole chat                                              |
-| `lead`                | Data, read-only       | The ERPNext Lead made with **Create Lead**. The **Open Lead** button opens it in Leads                   |
+| Field             | Type                  | Notes                                                                                  |
+| ----------------- | --------------------- | -------------------------------------------------------------------------------------- |
+| `business_name`   | Data                  | Title. `Unnamed business` when the client left it blank                                |
+| `contact_name`    | Data                  |                                                                                        |
+| `phone`           | Data (Phone)          | Empty until the client presses "Call me back"                                          |
+| `email`           | Data (Email)          | Empty until the client presses "Call me back"                                          |
+| `report_link`     | Data (URL), mandatory | `https://<website>/results/#id=123&k=<key>`. The **Open Report** button opens it       |
+| `problem_summary` | Text, read-only       | Short points summarising the client's note (written by the website's AI)               |
+| `client_note`     | Long Text, read-only  | The client's own words: the note they wrote at the end of the check                    |
+| `lead`            | Data, read-only       | The ERPNext Lead made with **Create Lead**. The **Open Lead** button opens it in Leads |
 
 The report link carries a secret key, so it only opens that one client's report. A wrong or missing key opens nothing. Text values are trimmed on save.
 
@@ -30,12 +30,12 @@ The report link carries a secret key, so it only opens that one client's report.
 
 ## What the client told us
 
-The website's check ends with an optional step, **"Anything else on your mind?"**. The client can type a note, or answer a few short questions from the website's assistant, one at a time. The website then fills two read-only fields:
+The website's check ends with an optional step, **"Anything else on your mind?"**, where the client can write a note about other problems in their own words. The website then fills two read-only fields:
 
-- **Problem Summary** (`problem_summary`): up to 5 short points (the problem, what it costs them, what they tried, what they want), for a quick read before calling.
-- **Client's Own Words** (`client_conversation`): their note, or the whole chat (`Client: …` / `Assistant: …`).
+- **Problem Summary** (`problem_summary`): up to 5 short points (the problem, what it costs them, what they tried, what they want), for a quick read before calling. Written by the website's AI; empty when the website has no AI key.
+- **Client's Own Words** (`client_note`): the note itself.
 
-Both stay empty when the client skips the step. The client's report never shows these words.
+Both stay empty when the client skips the step. The client's report never shows the note.
 
 ## Create Lead
 

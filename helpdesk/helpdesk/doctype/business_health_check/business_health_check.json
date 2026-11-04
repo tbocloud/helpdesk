@@ -15,7 +15,7 @@
     "report_link",
     "section_break_client",
     "problem_summary",
-    "client_conversation",
+    "client_note",
     "section_break_lead",
     "lead"
   ],
@@ -68,7 +68,7 @@
       "label": "What the Client Told Us"
     },
     {
-      "description": "Short points from what the client described at the end of the check (written by the website's assistant).",
+      "description": "Short points summarising the client's note (written by the website's AI).",
       "fieldname": "problem_summary",
       "fieldtype": "Text",
       "label": "Problem Summary",
@@ -76,8 +76,8 @@
       "read_only": 1
     },
     {
-      "description": "The client's own words: their typed note, or the whole chat with the assistant.",
-      "fieldname": "client_conversation",
+      "description": "The client's own words: the note they wrote at the end of the check.",
+      "fieldname": "client_note",
       "fieldtype": "Long Text",
       "label": "Client's Own Words",
       "no_copy": 1,
@@ -100,7 +100,7 @@
   ],
   "index_web_pages_for_search": 0,
   "links": [],
-  "modified": "2026-11-03 18:00:00.000000",
+  "modified": "2026-11-04 10:00:00.000000",
   "modified_by": "Administrator",
   "module": "Helpdesk",
   "name": "Business Health Check",
