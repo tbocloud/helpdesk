@@ -210,3 +210,60 @@ class TestBusinessHealthCheckVoiceNote(FrappeTestCase):
         self.assertEqual(kind(b"\x00\x00\x00\x20ftypM4A "), "m4a")
         self.assertEqual(kind(b"ID3\x04" + bytes(8)), "mp3")
         self.assertIsNone(kind(b"<?php echo 1; ?>"))
+
+
+class TestBusinessHealthCheckMerge(FrappeTestCase):
+    def setUp(self):
+        hold_commits(self)
+        self.addCleanup(frappe.set_user, "Administrator")
+
+    def test_newer_findings_move_onto_the_older_record(self):
+        older = make_business_health_check(
+            business_name="Kerala Spice Traders",
+            phone="+919447012345",
+            report_link=None,
+            erp_report_link="https://example.com/erp/results/#id=1&k=" + "e" * 24,
+            erp_summary="• Needs stock and GST",
+            lead="CRM-LEAD-0007",
+        )
+        newer = make_business_health_check(
+            business_name="KST",
+            contact_name="Anitha",
+            problem_summary="• Dealers pay late",
+        )
+        newer.save_voice_note(WAV)
+        self.assertEqual(newer.merge_into(older.name), {"name": older.name})
+
+        older.reload()
+        # who the client is: the older record's values stay, gaps are filled
+        self.assertEqual(older.business_name, "Kerala Spice Traders")
+        self.assertEqual(older.contact_name, "Anitha")
+        # what the checks found: from both
+        self.assertEqual(older.report_link, BUSINESS_HEALTH_CHECK_LINK)
+        self.assertEqual(older.erp_summary, "• Needs stock and GST")
+        self.assertEqual(older.problem_summary, "• Dealers pay late")
+        self.assertEqual(older.lead, "CRM-LEAD-0007")
+        self.assertTrue(older.voice_note)
+        self.assertEqual(
+            frappe.db.get_value(
+                "File", {"file_url": older.voice_note}, "attached_to_name"
+            ),
+            older.name,
+        )
+        self.assertFalse(frappe.db.exists(DOCTYPE, newer.name))
+
+    def test_a_record_is_not_merged_into_itself(self):
+        doc = make_business_health_check(business_name="Self Ltd")
+        with self.assertRaises(frappe.ValidationError):
+            doc.merge_into(doc.name)
+        self.assertTrue(frappe.db.exists(DOCTYPE, doc.name))
+
+    def test_merging_needs_write_permission(self):
+        older = make_business_health_check(business_name="Older Ltd")
+        newer = make_business_health_check(business_name="Newer Ltd")
+        create_agent("merge.reader@bhc.example", "Reader")
+        frappe.set_user("merge.reader@bhc.example")
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_doc(DOCTYPE, newer.name).merge_into(older.name)
+        frappe.set_user("Administrator")
+        self.assertTrue(frappe.db.exists(DOCTYPE, newer.name))

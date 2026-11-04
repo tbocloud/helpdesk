@@ -39,6 +39,12 @@ The website's check ends with an optional step, **"Anything else on your mind?"*
 
 They stay empty when the client skips the step. The client's report never shows the note or the recording.
 
+## Stage 2, the ERP check, and one record per client
+
+Besides the Health Check (Stage 1), the website has **Stage 2** (the business's real numbers: stage, profit, growth ideas, customers, cash) and a separate **ERP check** (current software, size, modules, readiness). Each fills its own report link and summary on the record: `stage2_report_link` / `stage2_summary`, `erp_report_link` / `erp_summary`. A record needs at least one report link of the three, since a client can take the ERP check alone.
+
+The website keeps **one record per client**. Every check is added to the client's existing record: the one from their earlier check on the same device, else one with the same email, the same phone, or the same business name _and_ contact name. When contact details given later match a second record, the website calls `merge_into`. The newer record's check results move onto the older one, along with any attachments; who the client is only fills gaps; the lead stays. A comment notes the merge, and the newer record is deleted.
+
 ## Create Lead
 
 A record without a lead shows a **Create Lead** button. It makes an ERPNext **Lead** on the ERP site through Leads (Settings → CRM), as the person who pressed it, just like **New lead** on the Leads page. Only people who can use Leads can press it.

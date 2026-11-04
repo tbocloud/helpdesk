@@ -10,6 +10,17 @@ from helpdesk.integrations.crm.leads import LeadsError
 
 REPORT_FIELDS = ("report_link", "stage2_report_link", "erp_report_link")
 TEXT_FIELDS = ("business_name", "contact_name", "phone", "email", *REPORT_FIELDS)
+# who the client is: a merge keeps the older record's values and only fills gaps
+IDENTITY_FIELDS = ("business_name", "contact_name", "phone", "email")
+# what their checks found: a merge takes the newer record's values where it has them
+CHECK_FIELDS = (
+    *REPORT_FIELDS,
+    "stage2_summary",
+    "erp_summary",
+    "problem_summary",
+    "client_note",
+    "voice_note",
+)
 PLACEHOLDER_NAME = "Unnamed business"
 # how the ERP site words its refusal of a lead that shares an email or phone with another
 # (the Leads page's lead form looks for the same words)
@@ -160,3 +171,57 @@ class BusinessHealthCheck(Document):
         ):
             return "mp3"
         return None
+
+    @frappe.whitelist(methods=["POST"])
+    def merge_into(self, target: str) -> dict:
+        """The website found that this record and the older `target` are the same client
+        (same phone or email, given later in one of their checks): this record's findings
+        move onto `target` and this record goes. Needs write permission on both. The
+        website's API user may not delete records; this delete is part of a merge it may
+        do, so it runs without the delete permission."""
+        other = frappe.get_doc(self.doctype, target)
+        if other.name == self.name:
+            frappe.throw(_("A record can't be merged into itself."))
+        self.check_permission("write")
+        other.check_permission("write")
+        other.absorb(self)
+        other.save()
+        self.move_attachments_to(other.name)
+        other.add_comment(
+            "Info",
+            _(
+                "Merged {0} into this record: the same client (same phone or email)."
+            ).format(self.name),
+        )
+        frappe.delete_doc(self.doctype, self.name, ignore_permissions=True)
+        return {"name": other.name}
+
+    def absorb(self, newer: "BusinessHealthCheck"):
+        """Take a newer record of the same client, in memory (the caller saves): its check
+        results win where it has them; who the client is only fills gaps; the lead stays."""
+        for field in IDENTITY_FIELDS:
+            value = newer.get(field)
+            if (
+                value
+                and value != PLACEHOLDER_NAME
+                and (not self.get(field) or self.get(field) == PLACEHOLDER_NAME)
+            ):
+                self.set(field, value)
+        for field in CHECK_FIELDS:
+            if newer.get(field):
+                self.set(field, newer.get(field))
+        if not self.lead and newer.lead:
+            self.lead = newer.lead
+
+    def move_attachments_to(self, name: str):
+        """Files on this record (e.g. the voice note) move to the record `name`, so deleting
+        this one keeps them."""
+        for file in frappe.get_all(
+            "File",
+            filters={
+                "attached_to_doctype": self.doctype,
+                "attached_to_name": self.name,
+            },
+            pluck="name",
+        ):
+            frappe.db.set_value("File", file, "attached_to_name", name)
