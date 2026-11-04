@@ -15,6 +15,7 @@ The TBO website's **Business Health Check** (github.com/tbocloud/Business-Diagno
 | `report_link`     | Data (URL), mandatory | `https://<website>/results/#id=123&k=<key>`. The **Open Report** button opens it       |
 | `problem_summary` | Text, read-only       | Short points summarising the client's note (written by the website's AI)               |
 | `client_note`     | Long Text, read-only  | The client's own words: the note they wrote at the end of the check                    |
+| `voice_note`      | Attach, read-only     | The client's voice note (private file), when they recorded one                         |
 | `lead`            | Data, read-only       | The ERPNext Lead made with **Create Lead**. The **Open Lead** button opens it in Leads |
 
 The report link carries a secret key, so it only opens that one client's report. A wrong or missing key opens nothing. Text values are trimmed on save.
@@ -30,12 +31,13 @@ The report link carries a secret key, so it only opens that one client's report.
 
 ## What the client told us
 
-The website's check ends with an optional step, **"Anything else on your mind?"**, where the client can write a note about other problems in their own words. The website then fills two read-only fields:
+The website's check ends with an optional step, **"Anything else on your mind?"**, where the client can write a note about other problems in their own words, and/or record a voice note (up to 3 minutes, any language). The website then fills these read-only fields:
 
 - **Problem Summary** (`problem_summary`): up to 5 short points (the problem, what it costs them, what they tried, what they want), for a quick read before calling. Written by the website's AI; empty when the website has no AI key.
-- **Client's Own Words** (`client_note`): the note itself.
+- **Client's Own Words** (`client_note`): the note itself. The website writes a voice note down into it (the client can correct it before sending).
+- **Voice Note** (`voice_note`): the recording, as a private file. Anyone who can open the record can play it. The website attaches it with its API user through the record's `attach_voice_note` method (`run_doc_method`; needs write permission on the record, and only real audio is kept). Frappe's `upload_file` refuses audio from users without desk access, like that API user.
 
-Both stay empty when the client skips the step. The client's report never shows the note.
+They stay empty when the client skips the step. The client's report never shows the note or the recording.
 
 ## Create Lead
 

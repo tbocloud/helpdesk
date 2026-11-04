@@ -13,6 +13,8 @@ PLACEHOLDER_NAME = "Unnamed business"
 # how the ERP site words its refusal of a lead that shares an email or phone with another
 # (the Leads page's lead form looks for the same words)
 POSSIBLE_DUPLICATE = "possible duplicate"
+# the website keeps voice notes to 3 minutes; this leaves room for any browser's encoding
+VOICE_MAX_BYTES = 8 * 1024 * 1024
 
 
 class BusinessHealthCheck(Document):
@@ -91,3 +93,59 @@ class BusinessHealthCheck(Document):
             frappe.clear_last_message()
             return False
         return True
+
+    @frappe.whitelist(methods=["POST"])
+    def attach_voice_note(self) -> dict:
+        """The website's upload of the client's voice note (multipart field "file", through
+        run_doc_method). Frappe's upload_file takes only images and documents from users
+        without desk access, like the website's API user, so recordings come here."""
+        upload = frappe.request.files.get("file") if frappe.request else None
+        if not upload:
+            frappe.throw(_("Send the recording in the file field."))
+        return self.save_voice_note(upload.stream.read(VOICE_MAX_BYTES + 1))
+
+    def save_voice_note(self, content: bytes) -> dict:
+        """The recording as a private file on this record, in voice_note. Needs write
+        permission on the record; only real audio (judged by its first bytes) is kept."""
+        self.check_permission("write")
+        if not content or len(content) > VOICE_MAX_BYTES:
+            frappe.throw(_("The recording must be under 8 MB."))
+        extension = self.voice_extension(content)
+        if not extension:
+            frappe.throw(_("That isn't an audio recording."))
+        file = frappe.get_doc(
+            {
+                "doctype": "File",
+                "file_name": f"voice-note-{self.name}.{extension}",
+                "attached_to_doctype": self.doctype,
+                "attached_to_name": self.name,
+                "attached_to_field": "voice_note",
+                "is_private": 1,
+                "content": content,
+            }
+        )
+        # the caller's write permission on this record was checked above
+        file.save(ignore_permissions=True)
+        self.db_set("voice_note", file.file_url)
+        return {"file_url": file.file_url}
+
+    @staticmethod
+    def voice_extension(content: bytes) -> str | None:
+        """The extension for a recording from its first bytes (never its name or claimed
+        type): webm, ogg, wav, m4a or mp3; None for anything else."""
+        head = content[:12]
+        if head.startswith(b"\x1aE\xdf\xa3"):
+            return "webm"
+        if head.startswith(b"OggS"):
+            return "ogg"
+        if head.startswith(b"RIFF") and head[8:12] == b"WAVE":
+            return "wav"
+        if head[4:8] == b"ftyp":
+            return "m4a"
+        if head.startswith(b"ID3") or head[:2] in (
+            b"\xff\xfb",
+            b"\xff\xf3",
+            b"\xff\xf2",
+        ):
+            return "mp3"
+        return None

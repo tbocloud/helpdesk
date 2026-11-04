@@ -6,6 +6,9 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from helpdesk.helpdesk.doctype.business_health_check.business_health_check import (
+    BusinessHealthCheck,
+)
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.patches.v16_0_2.setup_health_check_api_role import API_ROLE, DOCTYPE
 from helpdesk.patches.v16_0_2.setup_health_check_api_role import (
@@ -14,6 +17,7 @@ from helpdesk.patches.v16_0_2.setup_health_check_api_role import (
 from helpdesk.test_utils import (
     BUSINESS_HEALTH_CHECK_LINK,
     FakeCRM,
+    create_agent,
     enable_leads,
     hold_commits,
     make_business_health_check,
@@ -21,6 +25,8 @@ from helpdesk.test_utils import (
 
 FROM_SETTINGS = "helpdesk.integrations.crm.client.CRMClient.from_settings"
 NEW_LEAD = "CRM-LEAD-2026-00042"
+# the start of a WAV file is all the voice-note check looks at
+WAV = b"RIFF\x24\x00\x00\x00WAVEfmt " + bytes(32)
 
 
 class TestBusinessHealthCheck(FrappeTestCase):
@@ -151,3 +157,45 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             doc.create_lead()
         self.assertEqual(self.crm.lead_calls, [])
+
+
+class TestBusinessHealthCheckVoiceNote(FrappeTestCase):
+    def setUp(self):
+        hold_commits(self)
+        self.addCleanup(frappe.set_user, "Administrator")
+
+    def test_voice_note_is_kept_privately_on_the_record(self):
+        doc = make_business_health_check(business_name="Voice Ltd")
+        url = doc.save_voice_note(WAV)["file_url"]
+        self.assertTrue(url.startswith(f"/private/files/voice-note-{doc.name}"))
+        self.assertEqual(frappe.db.get_value(DOCTYPE, doc.name, "voice_note"), url)
+        file = frappe.get_doc("File", {"file_url": url})
+        self.assertEqual(
+            (file.attached_to_doctype, file.attached_to_name, file.attached_to_field),
+            (DOCTYPE, doc.name, "voice_note"),
+        )
+        self.assertEqual(file.is_private, 1)
+
+    def test_only_audio_is_kept(self):
+        doc = make_business_health_check(business_name="Not Audio Ltd")
+        with self.assertRaises(frappe.ValidationError):
+            doc.save_voice_note(b"%PDF-1.4 not a recording")
+        with self.assertRaises(frappe.ValidationError):
+            doc.save_voice_note(b"")
+        self.assertFalse(frappe.db.get_value(DOCTYPE, doc.name, "voice_note"))
+
+    def test_voice_note_needs_write_permission(self):
+        doc = make_business_health_check(business_name="Read Only Ltd")
+        create_agent("voice.reader@bhc.example", "Reader")
+        frappe.set_user("voice.reader@bhc.example")
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_doc(DOCTYPE, doc.name).save_voice_note(WAV)
+
+    def test_recordings_are_told_apart_by_their_first_bytes(self):
+        kind = BusinessHealthCheck.voice_extension
+        self.assertEqual(kind(b"\x1aE\xdf\xa3" + bytes(8)), "webm")
+        self.assertEqual(kind(b"OggS" + bytes(8)), "ogg")
+        self.assertEqual(kind(WAV), "wav")
+        self.assertEqual(kind(b"\x00\x00\x00\x20ftypM4A "), "m4a")
+        self.assertEqual(kind(b"ID3\x04" + bytes(8)), "mp3")
+        self.assertIsNone(kind(b"<?php echo 1; ?>"))

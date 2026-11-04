@@ -16,6 +16,7 @@
     "section_break_client",
     "problem_summary",
     "client_note",
+    "voice_note",
     "section_break_lead",
     "lead"
   ],
@@ -84,6 +85,14 @@
       "read_only": 1
     },
     {
+      "description": "The client's voice note from the end of the check (private file). Its words are in Client's Own Words when the website has an AI key.",
+      "fieldname": "voice_note",
+      "fieldtype": "Attach",
+      "label": "Voice Note",
+      "no_copy": 1,
+      "read_only": 1
+    },
+    {
       "fieldname": "section_break_lead",
       "fieldtype": "Section Break",
       "label": "Lead"
@@ -100,7 +109,7 @@
   ],
   "index_web_pages_for_search": 0,
   "links": [],
-  "modified": "2026-11-04 10:00:00.000000",
+  "modified": "2026-11-04 12:00:00.000000",
   "modified_by": "Administrator",
   "module": "Helpdesk",
   "name": "Business Health Check",
