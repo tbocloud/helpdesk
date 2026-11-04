@@ -48,9 +48,20 @@ class TestBusinessHealthCheck(FrappeTestCase):
         doc = make_business_health_check(business_name="   ")
         self.assertEqual(doc.business_name, "Unnamed business")
 
-    def test_report_link_is_mandatory(self):
+    def test_a_report_link_is_mandatory(self):
         with self.assertRaises(frappe.MandatoryError):
             make_business_health_check(business_name="No Link Ltd", report_link="  ")
+
+    def test_the_erp_check_alone_is_enough(self):
+        doc = make_business_health_check(
+            business_name="ERP Only Ltd",
+            report_link=None,
+            erp_report_link=" https://example.com/erp/results/#id=2&k="
+            + "b" * 24
+            + " ",
+        )
+        self.assertTrue(doc.erp_report_link.startswith("https://example.com/erp/"))
+        self.assertFalse(doc.report_link)
 
     def test_api_role_gets_create_read_write_only(self):
         setup_api_role()

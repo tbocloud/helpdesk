@@ -13,6 +13,12 @@
     "email",
     "section_break_report",
     "report_link",
+    "section_break_stage2",
+    "stage2_report_link",
+    "stage2_summary",
+    "section_break_erp",
+    "erp_report_link",
+    "erp_summary",
     "section_break_client",
     "problem_summary",
     "client_note",
@@ -56,12 +62,53 @@
       "fieldtype": "Section Break"
     },
     {
-      "description": "The client's full report on the website. Opens with the Open Report button.",
+      "description": "The Stage 1 report. A record needs at least one report link: Stage 1, Stage 2 or the ERP check.",
       "fieldname": "report_link",
       "fieldtype": "Data",
-      "label": "Report Link",
+      "label": "Report Link (Stage 1)",
+      "options": "URL"
+    },
+    {
+      "fieldname": "section_break_stage2",
+      "fieldtype": "Section Break",
+      "label": "Stage 2: Their Numbers"
+    },
+    {
+      "description": "The Stage 2 report (profit, growth ideas, customers, cash), from the client's own figures.",
+      "fieldname": "stage2_report_link",
+      "fieldtype": "Data",
+      "label": "Stage 2 Report Link",
       "options": "URL",
-      "reqd": 1
+      "read_only": 1
+    },
+    {
+      "description": "Key figures from Stage 2, for a quick read before calling.",
+      "fieldname": "stage2_summary",
+      "fieldtype": "Text",
+      "label": "Stage 2 Summary",
+      "no_copy": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_break_erp",
+      "fieldtype": "Section Break",
+      "label": "ERP Check"
+    },
+    {
+      "description": "The ERP check report: what they use today, their size, the modules they need and how ready they are.",
+      "fieldname": "erp_report_link",
+      "fieldtype": "Data",
+      "label": "ERP Check Report Link",
+      "options": "URL",
+      "read_only": 1
+    },
+    {
+      "description": "Key points from the ERP check, for a quick read before calling.",
+      "fieldname": "erp_summary",
+      "fieldtype": "Text",
+      "label": "ERP Check Summary",
+      "no_copy": 1,
+      "read_only": 1
     },
     {
       "fieldname": "section_break_client",
@@ -109,7 +156,7 @@
   ],
   "index_web_pages_for_search": 0,
   "links": [],
-  "modified": "2026-11-04 12:00:00.000000",
+  "modified": "2026-11-04 15:00:00.000000",
   "modified_by": "Administrator",
   "module": "Helpdesk",
   "name": "Business Health Check",

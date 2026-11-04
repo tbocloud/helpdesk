@@ -8,7 +8,8 @@ from frappe.model.document import Document
 from helpdesk.api import leads as leads_api
 from helpdesk.integrations.crm.leads import LeadsError
 
-TEXT_FIELDS = ("business_name", "contact_name", "phone", "email", "report_link")
+REPORT_FIELDS = ("report_link", "stage2_report_link", "erp_report_link")
+TEXT_FIELDS = ("business_name", "contact_name", "phone", "email", *REPORT_FIELDS)
 PLACEHOLDER_NAME = "Unnamed business"
 # how the ERP site words its refusal of a lead that shares an email or phone with another
 # (the Leads page's lead form looks for the same words)
@@ -26,6 +27,7 @@ class BusinessHealthCheck(Document):
     def validate(self):
         self.trim_text_fields()
         self.set_placeholder_business_name()
+        self.check_has_a_report()
 
     def trim_text_fields(self):
         """Strip spaces around the website's values; a blank value becomes empty."""
@@ -38,6 +40,15 @@ class BusinessHealthCheck(Document):
         """Clients may skip their business name; the record still needs a title."""
         if not self.business_name:
             self.business_name = PLACEHOLDER_NAME
+
+    def check_has_a_report(self):
+        """Every record comes from a check: Stage 1, Stage 2 or the ERP check (a client can
+        take the ERP check alone), so at least one report link must be there."""
+        if not any(self.get(field) for field in REPORT_FIELDS):
+            frappe.throw(
+                _("Add a report link: Stage 1, Stage 2 or the ERP check."),
+                frappe.MandatoryError,
+            )
 
     @frappe.whitelist(methods=["POST"])
     def create_lead(self, allow_duplicate: int | str | None = 0) -> dict:

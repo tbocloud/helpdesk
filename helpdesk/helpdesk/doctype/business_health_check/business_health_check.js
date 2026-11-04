@@ -3,10 +3,18 @@
 
 frappe.ui.form.on("Business Health Check", {
   refresh(frm) {
-    if (isHealthCheckWebLink(frm.doc.report_link)) {
-      frm.add_custom_button(__("Open Report"), () => {
+    // one button per report the client has (Stage 1, Stage 2, the ERP check)
+    for (const [field, label] of [
+      ["report_link", __("Open Report")],
+      ["stage2_report_link", __("Open Stage 2 Report")],
+      ["erp_report_link", __("Open ERP Check Report")],
+    ]) {
+      if (!isHealthCheckWebLink(frm.doc[field])) {
+        continue;
+      }
+      frm.add_custom_button(label, () => {
         // read the link when clicked, so an edited (unsaved) link is the one opened
-        const link = frm.doc.report_link;
+        const link = frm.doc[field];
         if (isHealthCheckWebLink(link)) {
           window.open(link, "_blank", "noopener");
         }
