@@ -115,7 +115,11 @@ class BusinessHealthCheck(Document):
             return
         except LeadsError as e:
             frappe.clear_last_message()
-            frappe.throw(_("Lead {0} wasn't found: {1}").format(self.lead, e))
+            frappe.throw(
+                _("Lead {0} couldn't be checked on the ERP site: {1}").format(
+                    self.lead, e
+                )
+            )
         self.lead_name = (detail.get("lead") or {}).get("lead_name") or None
 
     @frappe.whitelist()
