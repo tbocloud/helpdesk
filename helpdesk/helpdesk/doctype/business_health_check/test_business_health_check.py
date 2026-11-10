@@ -183,18 +183,21 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
         )
         form = doc.get_lead_form()
         self.assertEqual(form["options"]["sources"], ["Website"])
-        self.assertIsNone(form["options_error"])
         self.assertEqual(form["values"]["lead_name"], "Anitha")
         self.assertEqual(form["values"]["company_name"], "ERP Only Ltd")
         self.assertIn(f"ERP check report: {ERP_LINK}", form["values"]["remarks"])
         self.assertNotIn("None", form["values"]["remarks"])
 
-    def test_the_lead_form_opens_without_pick_lists_when_the_erp_is_down(self):
-        self.crm.lead_answers["get_options"] = CRMError("x", 502, "")
-        form = make_business_health_check(business_name="Down Ltd").get_lead_form()
-        self.assertIsNone(form["options"])
-        self.assertTrue(form["options_error"])
-        self.assertEqual(form["values"]["lead_name"], "Down Ltd")
+    def test_the_lead_form_shows_why_when_the_erp_site_refuses(self):
+        doc = make_business_health_check(business_name="Refused Ltd")
+        for refusal in (
+            CRMError("x", 502, ""),
+            CRMError("x", 403, "an integration user, not a person"),
+        ):
+            self.crm.lead_answers["get_options"] = refusal
+            with self.assertRaises(frappe.ValidationError):
+                doc.get_lead_form()
+            frappe.cache.delete_keys("hd_leads:")
 
     def test_a_typed_lead_id_gets_its_name(self):
         self.crm.lead_answers["get_lead"] = {

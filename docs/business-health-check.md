@@ -62,7 +62,7 @@ A record without a lead shows a **Create Lead** button. It opens a **New Lead** 
 - **Already a lead?** When another lead has the same phone or email, the ERP site refuses and the form asks **Create a new lead anyway?**. Nothing is made unless the person confirms; or they close the form and type that lead's ID in **Lead ID**.
 - **A lead that already exists:** type its ID in **Lead ID** and save. Its name is read from the ERP site and filled in. An ID the ERP site doesn't know is refused. When the ERP site can't be reached, the ID is kept and the name stays empty. Clearing the ID clears the name.
 - If the remarks can't be added, the lead is still made, and the form says to add them by hand.
-- When the ERP site's lists can't be loaded, the form still opens without them and says why.
+- When the ERP site can't be reached, or refuses the person (e.g. **Administrator**, who holds its integration role there), **Create Lead** shows why at once and the form doesn't open. Test with a salesperson's login.
 
 ## Connecting the website (one-time)
 

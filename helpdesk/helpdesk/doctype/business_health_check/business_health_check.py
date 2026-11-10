@@ -126,18 +126,13 @@ class BusinessHealthCheck(Document):
     def get_lead_form(self) -> dict:
         """What the New Lead form opens with: the lead's details from this record, its
         remarks (the report links and what the client told us, which become the lead's
-        first note) and the ERP site's pick lists. Without the pick lists (the ERP site
-        can't be asked) the form still opens, and says why they are missing."""
+        first note) and the ERP site's pick lists. When the ERP site can't be reached or
+        refuses the person (e.g. Administrator, who holds its integration role), its
+        reason is shown at once and the form doesn't open: the lead couldn't be made."""
         self.check_permission("read")
-        try:
-            options, options_error = leads_api.get_options(), None
-        except (LeadsError, frappe.PermissionError) as e:
-            frappe.clear_last_message()
-            options, options_error = None, str(e)
         return {
             "values": {**self.lead_details(), "remarks": self.report_note()},
-            "options": options,
-            "options_error": options_error,
+            "options": leads_api.get_options(),
         }
 
     @frappe.whitelist(methods=["POST"])

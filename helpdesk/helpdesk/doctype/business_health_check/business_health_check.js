@@ -59,11 +59,11 @@ function openNewLeadForm(frm) {
       freeze_message: __("Opening the lead form…"),
     })
     .then((r) => {
-      const { values = {}, options, options_error } = r.message || {};
+      const { values = {}, options } = r.message || {};
       const dialog = new frappe.ui.Dialog({
         title: __("New Lead"),
         size: "large",
-        fields: newLeadFields(values, options || {}, options_error),
+        fields: newLeadFields(values, options || {}),
         primary_action_label: __("Create Lead"),
         primary_action(data) {
           createHealthCheckLead(frm, dialog, data);
@@ -74,23 +74,9 @@ function openNewLeadForm(frm) {
 }
 
 // the Leads page's New lead fields, with this record's details already in them
-function newLeadFields(values, options, optionsError) {
+function newLeadFields(values, options) {
   const departments = pickList(options.departments);
   return [
-    ...(optionsError
-      ? [
-          {
-            fieldtype: "HTML",
-            fieldname: "options_note",
-            options: `<p class="text-muted small">${frappe.utils.escape_html(
-              __(
-                "Source, segment and the other lists couldn't be loaded: {0}",
-                [optionsError]
-              )
-            )}</p>`,
-          },
-        ]
-      : []),
     {
       fieldtype: "Data",
       fieldname: "lead_name",
