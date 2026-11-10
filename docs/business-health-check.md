@@ -6,17 +6,18 @@ The TBO website's **Business Health Check** (github.com/tbocloud/Business-Diagno
 
 `Business Health Check`, module Helpdesk. Records are named `BHC-00001`, `BHC-00002`, …
 
-| Field             | Type                  | Notes                                                                                  |
-| ----------------- | --------------------- | -------------------------------------------------------------------------------------- |
-| `business_name`   | Data                  | Title. `Unnamed business` when the client left it blank                                |
-| `contact_name`    | Data                  |                                                                                        |
-| `phone`           | Data (Phone)          | Empty until the client presses "Call me back"                                          |
-| `email`           | Data (Email)          | Empty until the client presses "Call me back"                                          |
-| `report_link`     | Data (URL), mandatory | `https://<website>/results/#id=123&k=<key>`. The **Open Report** button opens it       |
-| `problem_summary` | Text, read-only       | Short points summarising the client's note (written by the website's AI)               |
-| `client_note`     | Long Text, read-only  | The client's own words: the note they wrote at the end of the check                    |
-| `voice_note`      | Attach, read-only     | The client's voice note (private file), when they recorded one                         |
-| `lead`            | Data, read-only       | The ERPNext Lead made with **Create Lead**. The **Open Lead** button opens it in Leads |
+| Field             | Type                  | Notes                                                                                                                    |
+| ----------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `business_name`   | Data                  | Title. `Unnamed business` when the client left it blank                                                                  |
+| `contact_name`    | Data                  |                                                                                                                          |
+| `phone`           | Data (Phone)          | Empty until the client presses "Call me back"                                                                            |
+| `email`           | Data (Email)          | Empty until the client presses "Call me back"                                                                            |
+| `report_link`     | Data (URL), mandatory | `https://<website>/results/#id=123&k=<key>`. The **Open Report** button opens it                                         |
+| `problem_summary` | Text, read-only       | Short points summarising the client's note (written by the website's AI)                                                 |
+| `client_note`     | Long Text, read-only  | The client's own words: the note they wrote at the end of the check                                                      |
+| `voice_note`      | Attach, read-only     | The client's voice note (private file), when they recorded one                                                           |
+| `lead`            | Data                  | Lead ID: the ERPNext Lead made with **Create Lead**, or one typed in by hand. The **Open Lead** button opens it in Leads |
+| `lead_name`       | Data, read-only       | The lead's name, filled with the lead ID                                                                                 |
 
 The report link carries a secret key, so it only opens that one client's report. A wrong or missing key opens nothing. Text values are trimmed on save.
 
@@ -47,19 +48,21 @@ The website keeps **one record per client**. Every check is added to the client'
 
 ## Create Lead
 
-A record without a lead shows a **Create Lead** button. It makes an ERPNext **Lead** on the ERP site through Leads (Settings → CRM), as the person who pressed it, just like **New lead** on the Leads page. Only people who can use Leads can press it.
+A record without a lead shows a **Create Lead** button. It opens a **New Lead** form, already filled in from the record, with the fields of **New lead** on the Leads page. The person checks it, changes anything, and presses **Create Lead**. The lead is made on the ERP site through Leads (Settings → CRM), as that person, so only people who can use Leads can make one. Nothing on the ERP site's Lead DocType changes.
 
-| Lead field     | From                                                                                                                |
-| -------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `lead_name`    | `contact_name`; the business name when there is no contact name                                                     |
-| `company_name` | `business_name` (left empty for `Unnamed business`)                                                                 |
-| `mobile_no`    | `phone`                                                                                                             |
-| `email_id`     | `email`                                                                                                             |
-| a note         | `Business Health Check BHC-00001: <report link>` on the lead's timeline, plus the problem summary when there is one |
+| New Lead field                                                   | Filled in from                                                                                                                  |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Contact name                                                     | `contact_name`; the business name when there is no contact name                                                                 |
+| Company                                                          | `business_name` (left empty for `Unnamed business`)                                                                             |
+| Email, Mobile                                                    | `email`, `phone`                                                                                                                |
+| Source, Segment, Territory, Industry, Department, Next follow-up | Empty; the lists come from the ERP site, as on the Leads page                                                                   |
+| Remarks (the lead's first note)                                  | `Business Health Check BHC-00001`, a line for each report the client has (Stage 1, Stage 2, ERP check), and the problem summary |
 
-- **Already a lead?** When another lead has the same phone or email, the ERP site refuses and the form asks **Create a new lead anyway?**. Nothing is made unless the person confirms.
-- The lead's name is saved in `lead`, and the button becomes **Open Lead**. One check makes one lead.
-- If the note can't be added, the lead is still made, and the form says to add the link by hand.
+- When the lead is made, its ID is saved in **Lead ID** (`lead`) and its name in **Lead Name** (`lead_name`), and the button becomes **Open Lead**. One check makes one lead.
+- **Already a lead?** When another lead has the same phone or email, the ERP site refuses and the form asks **Create a new lead anyway?**. Nothing is made unless the person confirms; or they close the form and type that lead's ID in **Lead ID**.
+- **A lead that already exists:** type its ID in **Lead ID** and save. Its name is read from the ERP site and filled in. An ID the ERP site doesn't know is refused. When the ERP site can't be reached, the ID is kept and the name stays empty. Clearing the ID clears the name.
+- If the remarks can't be added, the lead is still made, and the form says to add them by hand.
+- When the ERP site's lists can't be loaded, the form still opens without them and says why.
 
 ## Connecting the website (one-time)
 

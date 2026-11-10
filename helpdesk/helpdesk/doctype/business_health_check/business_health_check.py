@@ -6,10 +6,17 @@ from frappe import _
 from frappe.model.document import Document
 
 from helpdesk.api import leads as leads_api
-from helpdesk.integrations.crm.leads import LeadsError
+from helpdesk.integrations.crm.leads import LeadsError, LeadsUnavailableError
 
 REPORT_FIELDS = ("report_link", "stage2_report_link", "erp_report_link")
-TEXT_FIELDS = ("business_name", "contact_name", "phone", "email", *REPORT_FIELDS)
+TEXT_FIELDS = (
+    "business_name",
+    "contact_name",
+    "phone",
+    "email",
+    *REPORT_FIELDS,
+    "lead",
+)
 # who the client is: a merge keeps the older record's values and only fills gaps
 IDENTITY_FIELDS = ("business_name", "contact_name", "phone", "email")
 # what their checks found: a merge takes the newer record's values where it has them
@@ -22,6 +29,25 @@ CHECK_FIELDS = (
     "voice_note",
 )
 PLACEHOLDER_NAME = "Unnamed business"
+# the New Lead form's fields: the Leads page's create_lead keys, the ones Create Lead may send
+LEAD_FORM_FIELDS = (
+    "lead_name",
+    "company_name",
+    "email_id",
+    "mobile_no",
+    "source",
+    "segment",
+    "territory",
+    "industry",
+    "tbo_department",
+    "next_follow_up",
+)
+# each report on the record, as the lead's note names it
+REPORT_LABELS = (
+    ("report_link", "Stage 1 report"),
+    ("stage2_report_link", "Stage 2 report"),
+    ("erp_report_link", "ERP check report"),
+)
 # how the ERP site words its refusal of a lead that shares an email or phone with another
 # (the Leads page's lead form looks for the same words)
 POSSIBLE_DUPLICATE = "possible duplicate"
@@ -33,12 +59,14 @@ class BusinessHealthCheck(Document):
     """A finished Business Health Check from the TBO website: the client's basic details
     and a link to their report. The website creates it when the check is finished and
     updates it when the client leaves a phone number or email. Create Lead turns it into
-    an ERPNext Lead on the ERP site."""
+    an ERPNext Lead on the ERP site; or a lead that already exists is linked by its ID.
+    """
 
     def validate(self):
         self.trim_text_fields()
         self.set_placeholder_business_name()
         self.check_has_a_report()
+        self.fill_lead_name()
 
     def trim_text_fields(self):
         """Strip spaces around the website's values; a blank value becomes empty."""
@@ -61,38 +89,112 @@ class BusinessHealthCheck(Document):
                 frappe.MandatoryError,
             )
 
-    @frappe.whitelist(methods=["POST"])
-    def create_lead(self, allow_duplicate: int | str | None = 0) -> dict:
-        """An ERPNext Lead from this check, made on the ERP site as the signed-in person
-        through the Leads page's create_lead, so the same Leads access and duplicate check
-        apply. The report link goes on the lead as a note, and the lead's name is kept here.
+    def fill_lead_name(self):
+        """The lead's name next to its ID. Create Lead and a merge set both; a lead ID
+        typed in by hand is looked up on the ERP site (as the person saving), and an ID
+        it doesn't know is refused. When the ERP site can't be asked, the ID is kept and
+        the name stays empty."""
+        if not self.lead:
+            self.lead_name = None
+            return
+        if self.flags.lead_name_known or not self.has_value_changed("lead"):
+            return
+        self.lead_name = None
+        try:
+            detail = leads_api.get_lead(self.lead)
+        except (LeadsUnavailableError, frappe.PermissionError) as e:
+            frappe.clear_last_message()
+            frappe.msgprint(
+                _(
+                    "Lead {0} is linked, but its name couldn't be read from the ERP site: {1}"
+                ).format(self.lead, e),
+                indicator="orange",
+                alert=True,
+            )
+            return
+        except LeadsError as e:
+            frappe.clear_last_message()
+            frappe.throw(_("Lead {0} wasn't found: {1}").format(self.lead, e))
+        self.lead_name = (detail.get("lead") or {}).get("lead_name") or None
 
-        Returns {"lead", "noted"}, or {"duplicate": the ERP site's message} when another
-        lead has the same email or phone: nothing is made until the person confirms with
-        `allow_duplicate`."""
+    @frappe.whitelist()
+    def get_lead_form(self) -> dict:
+        """What the New Lead form opens with: the lead's details from this record, its
+        remarks (the report links and what the client told us, which become the lead's
+        first note) and the ERP site's pick lists. Without the pick lists (the ERP site
+        can't be asked) the form still opens, and says why they are missing."""
+        self.check_permission("read")
+        try:
+            options, options_error = leads_api.get_options(), None
+        except (LeadsError, frappe.PermissionError) as e:
+            frappe.clear_last_message()
+            options, options_error = None, str(e)
+        return {
+            "values": {**self.lead_details(), "remarks": self.report_note()},
+            "options": options,
+            "options_error": options_error,
+        }
+
+    @frappe.whitelist(methods=["POST"])
+    def create_lead(
+        self, data: dict | str | None = None, allow_duplicate: int | str | None = 0
+    ) -> dict:
+        """An ERPNext Lead on the ERP site, made as the signed-in person through the Leads
+        page's create_lead, so the same Leads access and duplicate check apply. `data` is
+        the New Lead form (its fields and `remarks`); without it, this record's details and
+        report note are sent. The remarks go on the lead as a note, and the lead's ID and
+        name are kept here.
+
+        Returns {"lead", "lead_name", "noted"}, or {"duplicate": the ERP site's message}
+        when another lead has the same email or phone: nothing is made until the person
+        confirms with `allow_duplicate`."""
         self.reload()  # the saved record, not what the form sent
         self.check_permission("read")
         self.check_no_lead_yet()
+        details, remarks = self.lead_form_values(data)
         try:
-            result = leads_api.create_lead(self.lead_details(), allow_duplicate)
+            result = leads_api.create_lead(details, allow_duplicate)
         except LeadsError as e:
             if POSSIBLE_DUPLICATE not in str(e).casefold():
                 raise
             frappe.clear_last_message()  # the form asks instead of showing an error
             return {"duplicate": str(e)}
-        lead = result.get("name")
+        # the ERP site answers with the lead as get_lead does: {"lead": {"name", ...}}
+        made = result.get("lead") if isinstance(result.get("lead"), dict) else result
+        lead = made.get("name")
         if not lead:
             frappe.throw(_("The ERP site didn't say which lead it made. Check Leads."))
-        self.db_set("lead", lead)
-        return {"lead": lead, "noted": self.add_report_note(lead)}
+        lead_name = made.get("lead_name") or details.get("lead_name")
+        self.db_set({"lead": lead, "lead_name": lead_name})
+        noted = self.add_lead_note(lead, remarks) if remarks else True
+        return {"lead": lead, "lead_name": lead_name, "noted": noted}
 
     def check_no_lead_yet(self):
         if self.lead:
             frappe.throw(_("This check already has lead {0}.").format(self.lead))
 
+    def lead_form_values(self, data: dict | str | None) -> tuple[dict, str]:
+        """The lead's fields and remarks from the New Lead form (only its own fields,
+        trimmed, blanks left out), or this record's when there is no form."""
+        if not data:
+            return self.lead_details(), self.report_note()
+        data = frappe.parse_json(data) if isinstance(data, str) else data
+        if not isinstance(data, dict):
+            frappe.throw(_("The lead's details must be a set of fields."))
+        details = {}
+        for key in LEAD_FORM_FIELDS:
+            value = data.get(key)
+            value = value.strip() if isinstance(value, str) else value
+            if value:
+                details[key] = value
+        if not (details.get("lead_name") or details.get("company_name")):
+            frappe.throw(_("Give the lead a contact name or a company."))
+        remarks = data.get("remarks")
+        return details, remarks.strip() if isinstance(remarks, str) else ""
+
     def lead_details(self) -> dict:
-        """The lead's fields (the Leads page's create_lead keys); an unnamed business sends
-        no company name."""
+        """The lead's fields from this record (the Leads page's create_lead keys); an
+        unnamed business sends no company name."""
         company = None if self.business_name == PLACEHOLDER_NAME else self.business_name
         details = {
             "lead_name": self.contact_name or company or PLACEHOLDER_NAME,
@@ -102,13 +204,21 @@ class BusinessHealthCheck(Document):
         }
         return {key: value for key, value in details.items() if value}
 
-    def add_report_note(self, lead: str) -> bool:
-        """The report link, and the problem summary when the client described other
-        problems, on the lead's timeline, so Sales has both on the lead. The lead is made by
-        now, so a failed note doesn't undo it: False, and the form says so."""
-        note = _("Business Health Check {0}: {1}").format(self.name, self.report_link)
+    def report_note(self) -> str:
+        """The lead's first note: this record, a link to each report the client has, and
+        what they told us at the end of their checks."""
+        lines = [_("Business Health Check {0}").format(self.name)]
+        for field, label in REPORT_LABELS:
+            if self.get(field):
+                lines.append(f"{_(label)}: {self.get(field)}")
         if self.problem_summary:
-            note += "\n\n" + _("What they told us:") + "\n" + self.problem_summary
+            lines += ["", _("What they told us:"), self.problem_summary]
+        return "\n".join(lines)
+
+    def add_lead_note(self, lead: str, note: str) -> bool:
+        """The remarks on the lead's timeline, so Sales has the reports on the lead. The
+        lead is made by now, so a failed note doesn't undo it: False, and the form says so.
+        """
         try:
             leads_api.add_note(lead, note)
         except LeadsError:
@@ -128,7 +238,8 @@ class BusinessHealthCheck(Document):
 
     def save_voice_note(self, content: bytes) -> dict:
         """The recording as a private file on this record, in voice_note. Needs write
-        permission on the record; only real audio (judged by its first bytes) is kept."""
+        permission on the record; only real audio (judged by its first bytes) is kept.
+        """
         self.check_permission("write")
         if not content or len(content) > VOICE_MAX_BYTES:
             frappe.throw(_("The recording must be under 8 MB."))
@@ -198,7 +309,8 @@ class BusinessHealthCheck(Document):
 
     def absorb(self, newer: "BusinessHealthCheck"):
         """Take a newer record of the same client, in memory (the caller saves): its check
-        results win where it has them; who the client is only fills gaps; the lead stays."""
+        results win where it has them; who the client is only fills gaps; the lead stays.
+        """
         for field in IDENTITY_FIELDS:
             value = newer.get(field)
             if (
@@ -212,6 +324,8 @@ class BusinessHealthCheck(Document):
                 self.set(field, newer.get(field))
         if not self.lead and newer.lead:
             self.lead = newer.lead
+            self.lead_name = newer.lead_name
+            self.flags.lead_name_known = True
 
     def move_attachments_to(self, name: str):
         """Files on this record (e.g. the voice note) move to the record `name`, so deleting

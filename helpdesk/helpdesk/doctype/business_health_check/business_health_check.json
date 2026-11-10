@@ -24,7 +24,9 @@
     "client_note",
     "voice_note",
     "section_break_lead",
-    "lead"
+    "lead",
+    "column_break_lead",
+    "lead_name"
   ],
   "fields": [
     {
@@ -145,18 +147,28 @@
       "label": "Lead"
     },
     {
-      "description": "The ERPNext Lead made from this check with the Create Lead button.",
+      "description": "Filled when you create the lead here. To link a lead that already exists, type its ID (e.g. CRM-LEAD-2026-00012) and save: its name is filled in.",
       "fieldname": "lead",
       "fieldtype": "Data",
       "in_list_view": 1,
-      "label": "Lead",
-      "no_copy": 1,
-      "read_only": 1
+      "label": "Lead ID",
+      "no_copy": 1
+    },
+    {
+      "fieldname": "column_break_lead",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "lead_name",
+      "fieldtype": "Data",
+      "label": "Lead Name",
+      "read_only": 1,
+      "no_copy": 1
     }
   ],
   "index_web_pages_for_search": 0,
   "links": [],
-  "modified": "2026-11-04 15:00:00.000000",
+  "modified": "2026-11-10 12:00:00.000000",
   "modified_by": "Administrator",
   "module": "Helpdesk",
   "name": "Business Health Check",

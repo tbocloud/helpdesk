@@ -10,7 +10,10 @@ from helpdesk.helpdesk.doctype.business_health_check.business_health_check impor
     BusinessHealthCheck,
 )
 from helpdesk.integrations.crm.client import CRMError
-from helpdesk.patches.v16_0_2.setup_health_check_api_role import API_ROLE, DOCTYPE
+from helpdesk.patches.v16_0_2.setup_health_check_api_role import (
+    API_ROLE,
+    DOCTYPE,
+)
 from helpdesk.patches.v16_0_2.setup_health_check_api_role import (
     execute as setup_api_role,
 )
@@ -25,6 +28,9 @@ from helpdesk.test_utils import (
 
 FROM_SETTINGS = "helpdesk.integrations.crm.client.CRMClient.from_settings"
 NEW_LEAD = "CRM-LEAD-2026-00042"
+# the ERP site answers create_lead (and get_lead) with the lead as get_lead does
+MADE_LEAD = {"lead": {"name": NEW_LEAD, "lead_name": "Ravi Menon"}, "timeline": []}
+ERP_LINK = "https://example.com/erp/results/#id=2&k=" + "b" * 24
 # the start of a WAV file is all the voice-note check looks at
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt " + bytes(32)
 
@@ -89,7 +95,7 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
         hold_commits(self)
         enable_leads()
         self.crm = FakeCRM()
-        self.crm.lead_answers["create_lead"] = {"name": NEW_LEAD}
+        self.crm.lead_answers["create_lead"] = MADE_LEAD
         patcher = patch(FROM_SETTINGS, return_value=self.crm)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -105,7 +111,10 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
             email="ravi@example.com",
             problem_summary="• Dealers pay 60 days late",
         )
-        self.assertEqual(doc.create_lead(), {"lead": NEW_LEAD, "noted": True})
+        self.assertEqual(
+            doc.create_lead(),
+            {"lead": NEW_LEAD, "lead_name": "Ravi Menon", "noted": True},
+        )
 
         self.assertEqual(
             self.sent("create_lead")[0]["data"],
@@ -121,7 +130,105 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
         self.assertIn(doc.name, note["note"])
         self.assertIn(BUSINESS_HEALTH_CHECK_LINK, note["note"])
         self.assertIn("• Dealers pay 60 days late", note["note"])
-        self.assertEqual(frappe.db.get_value(DOCTYPE, doc.name, "lead"), NEW_LEAD)
+        self.assertEqual(
+            frappe.db.get_value(DOCTYPE, doc.name, ["lead", "lead_name"]),
+            (NEW_LEAD, "Ravi Menon"),
+        )
+
+    def test_the_new_lead_form_sends_its_own_fields_and_remarks(self):
+        doc = make_business_health_check(business_name="Green Leaf Organics")
+        result = doc.create_lead(
+            data={
+                "lead_name": " Ravi Menon ",
+                "company_name": "Green Leaf Organics",
+                "email_id": "",
+                "source": "Business Health Check",
+                "next_follow_up": "2026-11-20",
+                "remarks": " Call after 4 pm ",
+                "lead_owner": "someone@example.com",
+            }
+        )
+        self.assertEqual(result["lead"], NEW_LEAD)
+        self.assertEqual(
+            self.sent("create_lead")[0]["data"],
+            {
+                "lead_name": "Ravi Menon",
+                "company_name": "Green Leaf Organics",
+                "source": "Business Health Check",
+                "next_follow_up": "2026-11-20",
+            },
+        )
+        self.assertEqual(self.sent("add_note")[0]["note"], "Call after 4 pm")
+
+    def test_empty_remarks_add_no_note(self):
+        doc = make_business_health_check(business_name="Quiet Ltd")
+        self.assertTrue(doc.create_lead(data={"lead_name": "Asha"})["noted"])
+        self.assertEqual(self.sent("add_note"), [])
+
+    def test_a_form_without_a_name_or_company_is_refused(self):
+        doc = make_business_health_check(business_name="Blank Ltd")
+        with self.assertRaises(frappe.ValidationError):
+            doc.create_lead(data={"lead_name": "  ", "email_id": "a@example.com"})
+        self.assertEqual(self.sent("create_lead"), [])
+
+    def test_the_lead_form_opens_with_the_record_and_every_report(self):
+        self.crm.lead_answers["get_options"] = {"sources": ["Website"]}
+        doc = make_business_health_check(
+            business_name="ERP Only Ltd",
+            contact_name="Anitha",
+            report_link=None,
+            erp_report_link=ERP_LINK,
+        )
+        form = doc.get_lead_form()
+        self.assertEqual(form["options"]["sources"], ["Website"])
+        self.assertIsNone(form["options_error"])
+        self.assertEqual(form["values"]["lead_name"], "Anitha")
+        self.assertEqual(form["values"]["company_name"], "ERP Only Ltd")
+        self.assertIn(f"ERP check report: {ERP_LINK}", form["values"]["remarks"])
+        self.assertNotIn("None", form["values"]["remarks"])
+
+    def test_the_lead_form_opens_without_pick_lists_when_the_erp_is_down(self):
+        self.crm.lead_answers["get_options"] = CRMError("x", 502, "")
+        form = make_business_health_check(business_name="Down Ltd").get_lead_form()
+        self.assertIsNone(form["options"])
+        self.assertTrue(form["options_error"])
+        self.assertEqual(form["values"]["lead_name"], "Down Ltd")
+
+    def test_a_typed_lead_id_gets_its_name(self):
+        self.crm.lead_answers["get_lead"] = {
+            "lead": {"name": "CRM-LEAD-0005", "lead_name": "Asha Nair"}
+        }
+        doc = make_business_health_check(business_name="Linked Ltd")
+        doc.lead = " CRM-LEAD-0005 "
+        doc.save()
+        self.assertEqual((doc.lead, doc.lead_name), ("CRM-LEAD-0005", "Asha Nair"))
+        self.assertEqual([c["name"] for c in self.sent("get_lead")], ["CRM-LEAD-0005"])
+
+        doc.contact_name = "Asha"
+        doc.save()  # the same lead: not looked up again
+        self.assertEqual(len(self.sent("get_lead")), 1)
+
+        doc.lead = ""
+        doc.save()
+        self.assertEqual((doc.lead, doc.lead_name), (None, None))
+
+    def test_an_unknown_lead_id_is_refused(self):
+        self.crm.lead_answers["get_lead"] = CRMError("x", 404, "")
+        doc = make_business_health_check(business_name="Typo Ltd")
+        doc.lead = "CRM-LEAD-9999"
+        with self.assertRaises(frappe.ValidationError):
+            doc.save()
+        self.assertFalse(frappe.db.get_value(DOCTYPE, doc.name, "lead"))
+
+    def test_a_typed_lead_id_is_kept_when_the_erp_is_down(self):
+        self.crm.lead_answers["get_lead"] = CRMError("x", 502, "")
+        doc = make_business_health_check(business_name="Offline Ltd")
+        doc.lead = "CRM-LEAD-0005"
+        doc.save()
+        self.assertEqual(
+            frappe.db.get_value(DOCTYPE, doc.name, ["lead", "lead_name"]),
+            ("CRM-LEAD-0005", None),
+        )
 
     def test_an_unnamed_business_sends_no_company(self):
         doc = make_business_health_check(contact_name="Meena")
@@ -145,7 +252,7 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
         self.assertFalse(frappe.db.get_value(DOCTYPE, doc.name, "lead"))
         self.assertEqual(self.sent("add_note"), [])
 
-        self.crm.lead_answers["create_lead"] = {"name": NEW_LEAD}
+        self.crm.lead_answers["create_lead"] = MADE_LEAD
         self.assertEqual(doc.create_lead(allow_duplicate=1)["lead"], NEW_LEAD)
         self.assertEqual(self.sent("create_lead")[-1]["allow_duplicate"], 1)
 
@@ -159,7 +266,7 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
     def test_a_failed_note_keeps_the_lead(self):
         self.crm.lead_answers["add_note"] = CRMError("x", 502, "")
         doc = make_business_health_check(business_name="Note Fails Ltd")
-        self.assertEqual(doc.create_lead(), {"lead": NEW_LEAD, "noted": False})
+        self.assertFalse(doc.create_lead()["noted"])
         self.assertEqual(frappe.db.get_value(DOCTYPE, doc.name, "lead"), NEW_LEAD)
 
     def test_create_lead_needs_leads_turned_on(self):
@@ -216,6 +323,14 @@ class TestBusinessHealthCheckMerge(FrappeTestCase):
     def setUp(self):
         hold_commits(self)
         self.addCleanup(frappe.set_user, "Administrator")
+
+    def test_the_newer_records_lead_moves_with_its_name(self):
+        older = make_business_health_check(business_name="Spice Co")
+        newer = make_business_health_check(business_name="Spice Co")
+        newer.db_set({"lead": "CRM-LEAD-0009", "lead_name": "Anitha"})
+        newer.merge_into(older.name)
+        older.reload()
+        self.assertEqual((older.lead, older.lead_name), ("CRM-LEAD-0009", "Anitha"))
 
     def test_newer_findings_move_onto_the_older_record(self):
         older = make_business_health_check(
