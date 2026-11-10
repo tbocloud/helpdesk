@@ -40,6 +40,7 @@ LEAD_FORM_FIELDS = (
     "territory",
     "industry",
     "tbo_department",
+    "lead_owner",
     "next_follow_up",
 )
 # each report on the record, as the lead's note names it

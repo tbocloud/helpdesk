@@ -145,7 +145,8 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
                 "source": "Business Health Check",
                 "next_follow_up": "2026-11-20",
                 "remarks": " Call after 4 pm ",
-                "lead_owner": "someone@example.com",
+                "lead_owner": "asha@example.com",
+                "website": "https://example.com",
             }
         )
         self.assertEqual(result["lead"], NEW_LEAD)
@@ -155,6 +156,7 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
                 "lead_name": "Ravi Menon",
                 "company_name": "Green Leaf Organics",
                 "source": "Business Health Check",
+                "lead_owner": "asha@example.com",
                 "next_follow_up": "2026-11-20",
             },
         )

@@ -128,6 +128,27 @@ function newLeadFields(values, options, optionsError) {
       ? [selectField("tbo_department", __("Department"), options.departments)]
       : []),
     {
+      fieldtype: "Select",
+      fieldname: "lead_owner",
+      label: __("Owner"),
+      // the ERP site's sales users; empty is "you" (or the department's turn, below)
+      options: [
+        { label: "", value: "" },
+        ...(options.owners || [])
+          .filter((owner) => owner?.email)
+          .map((owner) => ({
+            label: owner.full_name
+              ? `${owner.full_name} (${owner.email})`
+              : owner.email,
+            value: owner.email,
+          })),
+      ],
+      read_only: !(options.owners || []).length,
+      description: __(
+        "Leave empty and the lead is yours; in a round-robin department, its next member gets it. Only managers can give a lead to someone else."
+      ),
+    },
+    {
       fieldtype: "Date",
       fieldname: "next_follow_up",
       label: __("Next follow-up"),
