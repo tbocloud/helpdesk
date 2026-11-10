@@ -7,6 +7,7 @@ DocType's permission rule (permission_query / has_permission) holds that everywh
 these lists included."""
 
 import frappe
+from frappe import _
 from frappe.utils import cint
 
 from helpdesk.helpdesk.doctype.business_health_check.business_health_check import (
@@ -93,7 +94,14 @@ def get_health_check(name: str) -> dict:
     manager, the lead's name and owner are read again from the ERP site first, so a
     lead given to someone else there moves the check to them here."""
     doc = frappe.get_doc(DOCTYPE, name)
-    doc.check_permission("read")
+    # asked without throwing, so only the plain reason below reaches the person
+    if not frappe.has_permission(DOCTYPE, "read", doc):
+        frappe.throw(
+            _(
+                "This health check isn't yours to see: its lead belongs to someone else."
+            ),
+            frappe.PermissionError,
+        )
     manager = can_see_all()
     leads_on = can_use_leads()
     if manager and leads_on:
