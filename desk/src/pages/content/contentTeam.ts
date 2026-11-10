@@ -47,6 +47,8 @@ export const SALES_EMPLOYEE_ROUTES = new Set([
   "LeadProposal",
   "LeadNewProposal",
   "AssignLeads",
+  "HealthChecks",
+  "HealthCheck",
   "TeamDashboard",
   "Notifications",
   "Invalid Page",

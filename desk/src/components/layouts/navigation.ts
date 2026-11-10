@@ -14,6 +14,7 @@ import LucideContact2 from "~icons/lucide/contact-2";
 import LucideFileSpreadsheet from "~icons/lucide/file-spreadsheet";
 import LucideFolderKanban from "~icons/lucide/folder-kanban";
 import LucideHandshake from "~icons/lucide/handshake";
+import LucideHeartPulse from "~icons/lucide/heart-pulse";
 import LucideGauge from "~icons/lucide/gauge";
 import LucideHome from "~icons/lucide/home";
 import LucideHourglass from "~icons/lucide/hourglass";
@@ -279,6 +280,16 @@ export const agentNavAreas: NavArea[] = [
             to: "Leads",
             also: ["Lead", "FindProspects", "LeadNewProposal", "LeadProposal"],
             leadTab: "all",
+            leadsOnly: true,
+          },
+          // Business Health Checks from the TBO website: managers see every one, others
+          // the checks of the leads they own (docs/business-health-check.md)
+          {
+            id: "health-checks",
+            label: __("Health checks"),
+            icon: LucideHeartPulse,
+            to: "HealthChecks",
+            also: ["HealthCheck"],
             leadsOnly: true,
           },
           // the Lead Bank: every active agent adds leads by photo (docs/lead-bank.md)

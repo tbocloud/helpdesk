@@ -289,6 +289,7 @@ permission_query_conditions = {
     "HD Content Campaign": "helpdesk.helpdesk.doctype.hd_content_campaign.hd_content_campaign.permission_query",
     "HD Work Summary": "helpdesk.helpdesk.doctype.hd_work_summary.hd_work_summary.permission_query",
     "HD Project Status Update": "helpdesk.helpdesk.doctype.hd_project_status_update.hd_project_status_update.permission_query",
+    "Business Health Check": "helpdesk.helpdesk.doctype.business_health_check.business_health_check.permission_query",
 }
 
 has_permission = {
@@ -303,6 +304,7 @@ has_permission = {
     "HD Content Campaign": "helpdesk.helpdesk.doctype.hd_content_campaign.hd_content_campaign.has_permission",
     "HD Work Summary": "helpdesk.helpdesk.doctype.hd_work_summary.hd_work_summary.has_permission",
     "HD Project Status Update": "helpdesk.helpdesk.doctype.hd_project_status_update.hd_project_status_update.has_permission",
+    "Business Health Check": "helpdesk.helpdesk.doctype.business_health_check.business_health_check.has_permission",
 }
 
 

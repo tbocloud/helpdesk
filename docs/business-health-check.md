@@ -18,6 +18,7 @@ The TBO website's **Business Health Check** (github.com/tbocloud/Business-Diagno
 | `voice_note`      | Attach, read-only     | The client's voice note (private file), when they recorded one                                                           |
 | `lead`            | Data                  | Lead ID: the ERPNext Lead made with **Create Lead**, or one typed in by hand. The **Open Lead** button opens it in Leads |
 | `lead_name`       | Data, read-only       | The lead's name, filled with the lead ID                                                                                 |
+| `lead_owner`      | Data, read-only       | The lead's owner on the ERP site. They see this check in **Health checks**                                               |
 
 The report link carries a secret key, so it only opens that one client's report. A wrong or missing key opens nothing. Text values are trimmed on save.
 
@@ -63,6 +64,16 @@ A record without a lead shows a **Create Lead** button. It opens a **New Lead** 
 - **A lead that already exists:** type its ID in **Lead ID** and save. Its name is read from the ERP site and filled in. An ID the ERP site doesn't know is refused. When the ERP site can't be reached, the ID is kept and the name stays empty. Clearing the ID clears the name.
 - If the remarks can't be added, the lead is still made, and the form says to add them by hand.
 - When the ERP site can't be reached, or refuses the person (e.g. **Administrator**, who holds its integration role there), **Create Lead** shows why at once and the form doesn't open. Test with a salesperson's login.
+
+## Health checks in the helpdesk
+
+Desk (`/app`) is for System Managers only, so the checks have their own page in the helpdesk: **Health checks** in the sidebar (Sales), shown to everyone who has Leads.
+
+- **Who sees what.** Managers (Agent Manager, System Manager) and the website's API user see every check. Everyone else, a BDE for example, sees only the checks whose lead they own (`lead_owner`). The DocType's permission rule (`permission_query` / `has_permission` in `hooks.py`) holds this everywhere: the page, the REST API and the voice-note file.
+- **The list** is newest first, with a search (business, contact, phone, email or lead). Managers can also show only the checks with no lead yet, or only those with one.
+- **One check** shows the client, a button for each report, the lead (name, ID, owner, **Open lead**), what they told us (summary, their own words, the voice note) and the Stage 2 and ERP check summaries.
+- **Managers** make the lead there: **Create lead** opens the New lead form, filled in from the check, as in Desk. They can also link a lead that already exists by its ID. When a manager opens a check, the lead's name and owner are read again from the ERP site, so a lead given to someone else there moves the check to that person.
+- The owner comes from the ERP site when the lead is made (with round robin, whoever got it) or linked.
 
 ## Connecting the website (one-time)
 

@@ -43,6 +43,9 @@ LEAD_FORM_FIELDS = (
     "lead_owner",
     "next_follow_up",
 )
+# who sees every check: managers, and the website's API user (Health Check API). Everyone
+# else sees only the checks whose lead they own (Health checks in the helpdesk)
+SEE_ALL_ROLES = ("System Manager", "Agent Manager", "Health Check API")
 # each report on the record, as the lead's note names it
 REPORT_LABELS = (
     ("report_link", "Stage 1 report"),
@@ -96,11 +99,11 @@ class BusinessHealthCheck(Document):
         it doesn't know is refused. When the ERP site can't be asked, the ID is kept and
         the name stays empty."""
         if not self.lead:
-            self.lead_name = None
+            self.lead_name = self.lead_owner = None
             return
         if self.flags.lead_name_known or not self.has_value_changed("lead"):
             return
-        self.lead_name = None
+        self.lead_name = self.lead_owner = None
         try:
             detail = leads_api.get_lead(self.lead)
         except (LeadsUnavailableError, frappe.PermissionError) as e:
@@ -120,7 +123,27 @@ class BusinessHealthCheck(Document):
                     self.lead, e
                 )
             )
-        self.lead_name = (detail.get("lead") or {}).get("lead_name") or None
+        lead = detail.get("lead") or {}
+        self.lead_name = lead.get("lead_name") or None
+        self.lead_owner = lead.get("lead_owner") or None
+
+    def refresh_lead(self):
+        """The lead's name and owner read again from the ERP site (as the person asking),
+        kept when they changed there, e.g. the lead was given to someone else. Quietly
+        does nothing when the ERP site can't say."""
+        if not self.lead:
+            return
+        try:
+            lead = leads_api.get_lead(self.lead).get("lead") or {}
+        except (LeadsError, frappe.PermissionError):
+            frappe.clear_last_message()
+            return
+        values = {
+            "lead_name": lead.get("lead_name") or self.lead_name,
+            "lead_owner": lead.get("lead_owner") or self.lead_owner,
+        }
+        if any(values[key] != self.get(key) for key in values):
+            self.db_set(values)
 
     @frappe.whitelist()
     def get_lead_form(self) -> dict:
@@ -165,9 +188,16 @@ class BusinessHealthCheck(Document):
         if not lead:
             frappe.throw(_("The ERP site didn't say which lead it made. Check Leads."))
         lead_name = made.get("lead_name") or details.get("lead_name")
-        self.db_set({"lead": lead, "lead_name": lead_name})
+        # the ERP site says who got it (round robin may pick); else the owner asked for
+        lead_owner = made.get("lead_owner") or details.get("lead_owner")
+        self.db_set({"lead": lead, "lead_name": lead_name, "lead_owner": lead_owner})
         noted = self.add_lead_note(lead, remarks) if remarks else True
-        return {"lead": lead, "lead_name": lead_name, "noted": noted}
+        return {
+            "lead": lead,
+            "lead_name": lead_name,
+            "lead_owner": lead_owner,
+            "noted": noted,
+        }
 
     def check_no_lead_yet(self):
         if self.lead:
@@ -325,6 +355,7 @@ class BusinessHealthCheck(Document):
         if not self.lead and newer.lead:
             self.lead = newer.lead
             self.lead_name = newer.lead_name
+            self.lead_owner = newer.lead_owner
             self.flags.lead_name_known = True
 
     def move_attachments_to(self, name: str):
@@ -339,3 +370,25 @@ class BusinessHealthCheck(Document):
             pluck="name",
         ):
             frappe.db.set_value("File", file, "attached_to_name", name)
+
+
+def can_see_all(user: str | None = None) -> bool:
+    """Managers and the website's API user see every check; others only their leads'."""
+    user = user or frappe.session.user
+    return user == "Administrator" or bool(
+        set(SEE_ALL_ROLES) & set(frappe.get_roles(user))
+    )
+
+
+def permission_query(user: str | None = None) -> str | None:
+    """Lists: a person who isn't a manager sees only the checks whose lead they own."""
+    user = user or frappe.session.user
+    if can_see_all(user):
+        return None
+    return f"`tabBusiness Health Check`.`lead_owner` = {frappe.db.escape(user)}"
+
+
+def has_permission(doc, ptype: str | None = None, user: str | None = None) -> bool:
+    """One check (and its voice note): the same rule as the lists."""
+    user = user or frappe.session.user
+    return can_see_all(user) or bool(doc.lead_owner and doc.lead_owner == user)

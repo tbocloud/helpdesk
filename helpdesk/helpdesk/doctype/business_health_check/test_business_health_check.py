@@ -6,6 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from helpdesk.api import health_checks
 from helpdesk.helpdesk.doctype.business_health_check.business_health_check import (
     BusinessHealthCheck,
 )
@@ -29,7 +30,14 @@ from helpdesk.test_utils import (
 FROM_SETTINGS = "helpdesk.integrations.crm.client.CRMClient.from_settings"
 NEW_LEAD = "CRM-LEAD-2026-00042"
 # the ERP site answers create_lead (and get_lead) with the lead as get_lead does
-MADE_LEAD = {"lead": {"name": NEW_LEAD, "lead_name": "Ravi Menon"}, "timeline": []}
+MADE_LEAD = {
+    "lead": {
+        "name": NEW_LEAD,
+        "lead_name": "Ravi Menon",
+        "lead_owner": "asha@example.com",
+    },
+    "timeline": [],
+}
 ERP_LINK = "https://example.com/erp/results/#id=2&k=" + "b" * 24
 # the start of a WAV file is all the voice-note check looks at
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt " + bytes(32)
@@ -113,7 +121,12 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
         )
         self.assertEqual(
             doc.create_lead(),
-            {"lead": NEW_LEAD, "lead_name": "Ravi Menon", "noted": True},
+            {
+                "lead": NEW_LEAD,
+                "lead_name": "Ravi Menon",
+                "lead_owner": "asha@example.com",
+                "noted": True,
+            },
         )
 
         self.assertEqual(
@@ -131,8 +144,8 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
         self.assertIn(BUSINESS_HEALTH_CHECK_LINK, note["note"])
         self.assertIn("• Dealers pay 60 days late", note["note"])
         self.assertEqual(
-            frappe.db.get_value(DOCTYPE, doc.name, ["lead", "lead_name"]),
-            (NEW_LEAD, "Ravi Menon"),
+            frappe.db.get_value(DOCTYPE, doc.name, ["lead", "lead_name", "lead_owner"]),
+            (NEW_LEAD, "Ravi Menon", "asha@example.com"),
         )
 
     def test_the_new_lead_form_sends_its_own_fields_and_remarks(self):
@@ -201,12 +214,19 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
 
     def test_a_typed_lead_id_gets_its_name(self):
         self.crm.lead_answers["get_lead"] = {
-            "lead": {"name": "CRM-LEAD-0005", "lead_name": "Asha Nair"}
+            "lead": {
+                "name": "CRM-LEAD-0005",
+                "lead_name": "Asha Nair",
+                "lead_owner": "asha@example.com",
+            }
         }
         doc = make_business_health_check(business_name="Linked Ltd")
         doc.lead = " CRM-LEAD-0005 "
         doc.save()
-        self.assertEqual((doc.lead, doc.lead_name), ("CRM-LEAD-0005", "Asha Nair"))
+        self.assertEqual(
+            (doc.lead, doc.lead_name, doc.lead_owner),
+            ("CRM-LEAD-0005", "Asha Nair", "asha@example.com"),
+        )
         self.assertEqual([c["name"] for c in self.sent("get_lead")], ["CRM-LEAD-0005"])
 
         doc.contact_name = "Asha"
@@ -215,7 +235,7 @@ class TestBusinessHealthCheckLead(FrappeTestCase):
 
         doc.lead = ""
         doc.save()
-        self.assertEqual((doc.lead, doc.lead_name), (None, None))
+        self.assertEqual((doc.lead, doc.lead_name, doc.lead_owner), (None, None, None))
 
     def test_an_unknown_lead_id_is_refused(self):
         self.crm.lead_answers["get_lead"] = CRMError("x", 404, "")
@@ -387,3 +407,64 @@ class TestBusinessHealthCheckMerge(FrappeTestCase):
             frappe.get_doc(DOCTYPE, newer.name).merge_into(older.name)
         frappe.set_user("Administrator")
         self.assertTrue(frappe.db.exists(DOCTYPE, newer.name))
+
+
+class TestHealthChecksVisibility(FrappeTestCase):
+    """Managers see every check; everyone else only the checks whose lead they own."""
+
+    def setUp(self):
+        hold_commits(self)
+        self.addCleanup(frappe.set_user, "Administrator")
+        self.bde = "bhc.bde@example.com"
+        create_agent(self.bde)
+        self.mine = make_business_health_check(business_name="Mine Ltd")
+        self.mine.db_set({"lead": "CRM-LEAD-0101", "lead_owner": self.bde})
+        self.theirs = make_business_health_check(business_name="Theirs Ltd")
+        self.theirs.db_set({"lead": "CRM-LEAD-0102", "lead_owner": "x@example.com"})
+        self.no_lead = make_business_health_check(business_name="No Lead Ltd")
+
+    def names(self):
+        return set(frappe.get_list(DOCTYPE, pluck="name", limit_page_length=0))
+
+    def test_an_agent_sees_only_the_checks_of_their_leads(self):
+        frappe.set_user(self.bde)
+        names = self.names()
+        self.assertIn(self.mine.name, names)
+        self.assertNotIn(self.theirs.name, names)
+        self.assertNotIn(self.no_lead.name, names)
+        self.assertTrue(frappe.has_permission(DOCTYPE, "read", self.mine.name))
+        self.assertFalse(frappe.has_permission(DOCTYPE, "read", self.theirs.name))
+
+        listed = health_checks.get_health_checks()
+        self.assertEqual([row.name for row in listed["rows"]], [self.mine.name])
+        self.assertEqual(listed["total"], 1)
+        self.assertFalse(listed["can_see_all"])
+        with self.assertRaises(frappe.PermissionError):
+            health_checks.get_health_check(self.theirs.name)
+
+    def test_a_manager_sees_every_check(self):
+        manager = "bhc.manager@example.com"
+        create_agent(manager)
+        frappe.get_doc("User", manager).add_roles("Agent Manager")
+        frappe.set_user(manager)
+        names = self.names()
+        self.assertTrue({self.mine.name, self.theirs.name, self.no_lead.name} <= names)
+        listed = health_checks.get_health_checks(lead="without", search="No Lead")
+        self.assertEqual([row.name for row in listed["rows"]], [self.no_lead.name])
+        self.assertTrue(listed["can_see_all"])
+
+    def test_the_websites_api_user_sees_every_check(self):
+        setup_api_role()
+        api_user = "bhc.api@example.com"
+        create_agent(api_user)
+        frappe.get_doc("User", api_user).add_roles(API_ROLE)
+        frappe.set_user(api_user)
+        self.assertTrue({self.theirs.name, self.no_lead.name} <= self.names())
+
+    def test_a_lead_given_to_them_shows_the_check(self):
+        frappe.set_user(self.bde)
+        self.assertNotIn(self.no_lead.name, self.names())
+        frappe.set_user("Administrator")
+        self.no_lead.db_set({"lead": "CRM-LEAD-0103", "lead_owner": self.bde})
+        frappe.set_user(self.bde)
+        self.assertIn(self.no_lead.name, self.names())
