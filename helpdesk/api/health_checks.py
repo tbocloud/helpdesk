@@ -11,7 +11,9 @@ from frappe import _
 from frappe.utils import cint
 
 from helpdesk.helpdesk.doctype.business_health_check.business_health_check import (
+    LEAD_MIRROR,
     can_see_all,
+    mirror_on,
 )
 from helpdesk.integrations.crm.leads import can_use_leads
 from helpdesk.utils import agent_only
@@ -140,6 +142,37 @@ def set_lead(name: str, lead: str | None = None) -> dict:
     doc.lead = (lead or "").strip() or None
     doc.save()
     return {field: doc.get(field) for field in ("lead", "lead_name", "lead_owner")}
+
+
+@frappe.whitelist()
+@agent_only
+def find_leads(search: str | None = None) -> dict:
+    """Leads to link to a check, from the hub's copy of the ERP's leads: up to 10 whose
+    name, company, phone, email or ID matches `search`. Managers only. {leads, mirror}:
+    `mirror` is False when this site has no copy, so the page asks for the ID instead.
+    """
+    if not can_see_all():
+        frappe.throw(
+            _("Only managers link leads to health checks."), frappe.PermissionError
+        )
+    if not mirror_on():
+        return {"leads": [], "mirror": False}
+    text = (search or "").strip()
+    if len(text) < 2:
+        return {"leads": [], "mirror": True}
+    like = f"%{text}%"
+    leads = frappe.get_all(
+        LEAD_MIRROR,
+        or_filters=[
+            [field, "like", like]
+            for field in ("name", "lead_name", "company_name", "mobile_no", "email_id")
+        ],
+        fields=["name", "lead_name", "company_name", "lead_owner", "tbo_stage"],
+        order_by="erp_modified desc",
+        limit_page_length=10,
+    )
+    add_owner_names(leads)
+    return {"leads": leads, "mirror": True}
 
 
 def add_owner_names(rows: list) -> None:

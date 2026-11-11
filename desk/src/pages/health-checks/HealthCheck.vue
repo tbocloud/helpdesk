@@ -165,14 +165,20 @@
               <form
                 v-if="detail.data?.can_link_lead"
                 class="flex flex-wrap items-end gap-2 border-t border-outline-gray-1 pt-3"
-                @submit.prevent="linkLead"
+                @submit.prevent="linkLead()"
               >
                 <FormControl
                   v-model="leadId"
                   type="text"
                   class="min-w-0 flex-1"
                   :label="__('Or link a lead that already exists')"
-                  :placeholder="__('Lead ID, e.g. CRM-LEAD-2026-00012')"
+                  :placeholder="
+                    mirror
+                      ? __(
+                          'Search a lead by name, company, phone or email, or type its ID'
+                        )
+                      : __('Lead ID, e.g. CRM-LEAD-2026-00012')
+                  "
                   autocomplete="off"
                 />
                 <Button
@@ -181,6 +187,38 @@
                   :loading="linking"
                   :disabled="!leadId.trim()"
                 />
+                <!-- matches from the hub's copy of the ERP's leads (docs/lead-mirror.md) -->
+                <ul
+                  v-if="matches.length"
+                  role="list"
+                  class="w-full divide-y divide-outline-gray-1 rounded-lg border border-outline-gray-2"
+                  :aria-label="__('Matching leads')"
+                >
+                  <li v-for="lead in matches" :key="lead.name">
+                    <button
+                      type="button"
+                      class="flex w-full flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2 text-left hover:bg-surface-gray-1 focus-visible:bg-surface-gray-1 focus-visible:outline-none"
+                      :disabled="linking"
+                      @click="linkLead(lead.name)"
+                    >
+                      <span
+                        class="min-w-0 flex-1 truncate text-base text-ink-gray-9"
+                      >
+                        {{ lead.lead_name || lead.name }}
+                        <span v-if="lead.company_name" class="text-ink-gray-6"
+                          >· {{ lead.company_name }}</span
+                        >
+                      </span>
+                      <span class="text-p-xs text-ink-gray-6">
+                        {{
+                          [lead.lead_owner_name, lead.tbo_stage, lead.name]
+                            .filter(Boolean)
+                            .join(" · ")
+                        }}
+                      </span>
+                    </button>
+                  </li>
+                </ul>
               </form>
             </template>
           </section>
@@ -246,6 +284,7 @@ import LayoutHeader from "@/components/LayoutHeader.vue";
 import TaskyState from "@/components/TaskyState.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
+import { watchDebounced } from "@vueuse/core";
 import { Button, call, createResource, FormControl, toast } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import LucideChevronRight from "~icons/lucide/chevron-right";
@@ -259,6 +298,7 @@ import {
   isWebLink,
   reportsOf,
   type HealthCheckDetail,
+  type LeadMatch,
 } from "./healthChecks";
 
 const props = defineProps<{ name: string }>();
@@ -296,9 +336,37 @@ const showNewLead = ref(false);
 const leadId = ref("");
 const linking = ref(false);
 
-function linkLead() {
-  const lead = leadId.value.trim();
+// leads to pick while typing, from the hub's copy of the ERP's leads; without a copy on
+// this site (mirror false) the person types the lead's ID
+const mirror = ref(true);
+const matches = ref<LeadMatch[]>([]);
+let asked = 0;
+watchDebounced(
+  leadId,
+  (text) => {
+    const search = text.trim();
+    const ask = ++asked;
+    if (!detail.data?.can_link_lead || search.length < 2 || !mirror.value) {
+      matches.value = [];
+      return;
+    }
+    call(HEALTH_CHECKS_API.findLeads, { search })
+      .then((found: { leads: LeadMatch[]; mirror: boolean }) => {
+        if (ask !== asked) return; // a newer search is on its way
+        mirror.value = found.mirror;
+        matches.value = found.leads;
+      })
+      .catch(() => {
+        if (ask === asked) matches.value = [];
+      });
+  },
+  { debounce: 300 }
+);
+
+function linkLead(picked?: string) {
+  const lead = (picked || leadId.value).trim();
   if (!lead || linking.value) return;
+  matches.value = [];
   linking.value = true;
   call(HEALTH_CHECKS_API.setLead, { name: props.name, lead })
     .then((result: { lead_name?: string | null }) => {

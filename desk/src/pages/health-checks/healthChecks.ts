@@ -10,6 +10,7 @@ export const HEALTH_CHECKS_API = {
   leadForm: `${API}.get_lead_form`,
   createLead: `${API}.create_lead`,
   setLead: `${API}.set_lead`,
+  findLeads: `${API}.find_leads`,
 };
 
 export interface HealthCheckRow {
@@ -48,6 +49,16 @@ export interface HealthCheckDetail {
   check: HealthCheck;
   can_make_leads: boolean;
   can_link_lead: boolean;
+}
+
+/** A lead to link, from the hub's copy of the ERP's leads (docs/lead-mirror.md). */
+export interface LeadMatch {
+  name: string;
+  lead_name: string | null;
+  company_name: string | null;
+  lead_owner: string | null;
+  lead_owner_name: string | null;
+  tbo_stage: string | null;
 }
 
 /** The New Lead form's pick lists, as the ERP site sends them (names, or rows with one). */

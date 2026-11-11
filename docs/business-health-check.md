@@ -75,6 +75,15 @@ Desk (`/app`) is for System Managers only, so the checks have their own page in 
 - **Managers** make the lead there: **Create lead** opens the New lead form, filled in from the check, as in Desk. They can also link a lead that already exists by its ID. When a manager opens a check, the lead's name and owner are read again from the ERP site, so a lead given to someone else there moves the check to that person.
 - The owner comes from the ERP site when the lead is made (with round robin, whoever got it) or linked.
 
+### With the hub's copy of the leads (docs/lead-mirror.md)
+
+When the copy of the ERP's leads (`HD Lead Mirror`) is on, the checks use it:
+
+- **The owner follows the ERP.** Every time the sync updates a lead (`HD Lead Mirror` on_update), each check with that lead takes its new name and owner, so a lead given to someone else on the ERP moves its check to that person's **Health checks** within a minute. The check's `modified` is left alone.
+- **Lookups read the copy first.** A typed or linked lead ID, and a manager opening a check, read the lead's name and owner from the copy; only a lead the copy doesn't have yet (or a site without the copy) asks the ERP site.
+- **Link lead searches the copy.** Managers type part of a name, company, phone, email or ID and pick from up to 10 matching leads (`find_leads`). Without the copy, they type the lead's ID.
+- A lead deleted or merged away on the ERP leaves its ID on the check; link the lead it was merged into.
+
 ## Connecting the website (one-time)
 
 1. **Migrate.** `bench --site <site> migrate` creates the DocType, and the patch `setup_health_check_api_role` creates the **Health Check API** role. On a brand-new site, where patches are skipped, run `bench --site <site> execute helpdesk.patches.v16_0_2.setup_health_check_api_role.execute`.

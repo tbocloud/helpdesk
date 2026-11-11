@@ -10,6 +10,7 @@ from helpdesk.api import health_checks
 from helpdesk.helpdesk.doctype.business_health_check.business_health_check import (
     BusinessHealthCheck,
 )
+from helpdesk.helpdesk.doctype.hd_lead_mirror.hd_lead_mirror import HDLeadMirror
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.patches.v16_0_2.setup_health_check_api_role import (
     API_ROLE,
@@ -468,3 +469,72 @@ class TestHealthChecksVisibility(FrappeTestCase):
         self.no_lead.db_set({"lead": "CRM-LEAD-0103", "lead_owner": self.bde})
         frappe.set_user(self.bde)
         self.assertIn(self.no_lead.name, self.names())
+
+
+def mirror_lead(name: str, **row) -> HDLeadMirror:
+    """The hub's copy of one ERP lead (docs/lead-mirror.md), as the sync writes it."""
+    return HDLeadMirror.upsert(
+        {
+            "name": name,
+            "row": {"lead_name": name, "lead_owner": "ann@erp.example", **row},
+            "payload": {"lead": {}},
+            "modified": "2031-03-04 05:06:07",
+        }
+    )
+
+
+class TestBusinessHealthCheckLeadMirror(FrappeTestCase):
+    """With the hub's copy of the ERP's leads, a check reads its lead from the copy and
+    follows the lead's owner when the ERP gives it to someone else."""
+
+    def setUp(self):
+        hold_commits(self)
+        enable_leads()
+        self.addCleanup(frappe.set_user, "Administrator")
+        self.crm = FakeCRM()
+        patcher = patch(FROM_SETTINGS, return_value=self.crm)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_typed_lead_id_is_read_from_the_copy(self):
+        mirror_lead(
+            "CRM-LEAD-0201", lead_name="Asha Nair", lead_owner="asha@example.com"
+        )
+        doc = make_business_health_check(business_name="Copy Ltd")
+        doc.lead = "CRM-LEAD-0201"
+        doc.save()
+        self.assertEqual(
+            (doc.lead_name, doc.lead_owner), ("Asha Nair", "asha@example.com")
+        )
+        self.assertEqual(self.crm.lead_calls, [])  # the ERP site wasn't asked
+
+    def test_a_lead_given_to_someone_else_moves_the_check(self):
+        mirror_lead("CRM-LEAD-0202", lead_name="Ravi", lead_owner="asha@example.com")
+        doc = make_business_health_check(business_name="Moves Ltd")
+        doc.lead = "CRM-LEAD-0202"
+        doc.save()
+        modified = frappe.db.get_value(DOCTYPE, doc.name, "modified")
+
+        mirror_lead(
+            "CRM-LEAD-0202", lead_name="Ravi Menon", lead_owner="ben@example.com"
+        )
+        self.assertEqual(
+            frappe.db.get_value(DOCTYPE, doc.name, ["lead_name", "lead_owner"]),
+            ("Ravi Menon", "ben@example.com"),
+        )
+        # the website's sync order (modified) is left alone
+        self.assertEqual(frappe.db.get_value(DOCTYPE, doc.name, "modified"), modified)
+
+    def test_managers_find_leads_in_the_copy(self):
+        mirror_lead("CRM-LEAD-0203", lead_name="Meena", company_name="Kerala Spices")
+        mirror_lead("CRM-LEAD-0204", lead_name="Other", company_name="Elsewhere")
+        found = health_checks.find_leads("kerala")
+        self.assertTrue(found["mirror"])
+        self.assertEqual([lead.name for lead in found["leads"]], ["CRM-LEAD-0203"])
+        self.assertEqual(health_checks.find_leads("k")["leads"], [])
+
+        agent = "bhc.finder@example.com"
+        create_agent(agent)
+        frappe.set_user(agent)
+        with self.assertRaises(frappe.PermissionError):
+            health_checks.find_leads("kerala")

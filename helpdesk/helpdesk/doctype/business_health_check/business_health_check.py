@@ -46,6 +46,8 @@ LEAD_FORM_FIELDS = (
 # who sees every check: managers, and the website's API user (Health Check API). Everyone
 # else sees only the checks whose lead they own (Health checks in the helpdesk)
 SEE_ALL_ROLES = ("System Manager", "Agent Manager", "Health Check API")
+# the hub's local copy of the ERP's leads (docs/lead-mirror.md): read first when it has the lead
+LEAD_MIRROR = "HD Lead Mirror"
 # each report on the record, as the lead's note names it
 REPORT_LABELS = (
     ("report_link", "Stage 1 report"),
@@ -94,16 +96,20 @@ class BusinessHealthCheck(Document):
             )
 
     def fill_lead_name(self):
-        """The lead's name next to its ID. Create Lead and a merge set both; a lead ID
-        typed in by hand is looked up on the ERP site (as the person saving), and an ID
-        it doesn't know is refused. When the ERP site can't be asked, the ID is kept and
-        the name stays empty."""
+        """The lead's name and owner next to its ID. Create Lead and a merge set them; a
+        lead ID typed in by hand is looked up in the hub's copy of the leads, else on the
+        ERP site (as the person saving), and an ID it doesn't know is refused. When the
+        ERP site can't be asked, the ID is kept and the name stays empty."""
         if not self.lead:
             self.lead_name = self.lead_owner = None
             return
         if self.flags.lead_name_known or not self.has_value_changed("lead"):
             return
         self.lead_name = self.lead_owner = None
+        copy = mirrored_lead(self.lead)
+        if copy:
+            self.lead_name, self.lead_owner = copy.lead_name, copy.lead_owner
+            return
         try:
             detail = leads_api.get_lead(self.lead)
         except (LeadsUnavailableError, frappe.PermissionError) as e:
@@ -128,16 +134,18 @@ class BusinessHealthCheck(Document):
         self.lead_owner = lead.get("lead_owner") or None
 
     def refresh_lead(self):
-        """The lead's name and owner read again from the ERP site (as the person asking),
-        kept when they changed there, e.g. the lead was given to someone else. Quietly
-        does nothing when the ERP site can't say."""
+        """The lead's name and owner read again (from the hub's copy of the lead, else the
+        ERP site, as the person asking), kept when they changed there, e.g. the lead was
+        given to someone else. Quietly does nothing when neither can say."""
         if not self.lead:
             return
-        try:
-            lead = leads_api.get_lead(self.lead).get("lead") or {}
-        except (LeadsError, frappe.PermissionError):
-            frappe.clear_last_message()
-            return
+        lead = mirrored_lead(self.lead)
+        if not lead:
+            try:
+                lead = leads_api.get_lead(self.lead).get("lead") or {}
+            except (LeadsError, frappe.PermissionError):
+                frappe.clear_last_message()
+                return
         values = {
             "lead_name": lead.get("lead_name") or self.lead_name,
             "lead_owner": lead.get("lead_owner") or self.lead_owner,
@@ -392,3 +400,41 @@ def has_permission(doc, ptype: str | None = None, user: str | None = None) -> bo
     """One check (and its voice note): the same rule as the lists."""
     user = user or frappe.session.user
     return can_see_all(user) or bool(doc.lead_owner and doc.lead_owner == user)
+
+
+def mirror_on() -> bool:
+    """The hub has its copy of the ERP's leads (docs/lead-mirror.md) on this site."""
+    if "lead_mirror_on" not in frappe.local.flags:
+        frappe.local.flags.lead_mirror_on = bool(
+            frappe.db.exists("DocType", LEAD_MIRROR)
+        )
+    return frappe.local.flags.lead_mirror_on
+
+
+def mirrored_lead(lead: str):
+    """The lead's name and owner from the hub's copy, or None when it isn't copied (the
+    copy is off, the lead is too new, or this site has no copy)."""
+    if not lead or not mirror_on():
+        return None
+    return frappe.db.get_value(
+        LEAD_MIRROR, lead, ["lead_name", "lead_owner"], as_dict=True
+    )
+
+
+def follow_lead_mirror(doc, method=None):
+    """doc_events on HD Lead Mirror: when the ERP changes a lead (given to someone else,
+    renamed), every check with that lead takes its new name and owner, so the check moves
+    to the new owner's Health checks within a minute, with nobody opening it."""
+    for name, lead_name, lead_owner in frappe.get_all(
+        "Business Health Check",
+        filters={"lead": doc.name},
+        fields=["name", "lead_name", "lead_owner"],
+        as_list=True,
+    ):
+        if (lead_name, lead_owner) != (doc.lead_name, doc.lead_owner):
+            frappe.db.set_value(
+                "Business Health Check",
+                name,
+                {"lead_name": doc.lead_name, "lead_owner": doc.lead_owner},
+                update_modified=False,
+            )
