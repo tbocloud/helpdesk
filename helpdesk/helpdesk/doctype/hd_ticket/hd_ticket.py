@@ -756,6 +756,9 @@ class HDTicket(Document):
         round robin. A rule's assignment that got in first is withdrawn; a person's is kept.
         Called again (06:45, a customer set later) it adds only who is missing.
         """
+        # a Messages chat goes to its front-desk team; Move to Support calls this then
+        if self.get("custom_section") == "Messages":
+            return
         if not self.customer and not self.is_alert():
             return
         from helpdesk import ticket_assignment
