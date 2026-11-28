@@ -240,6 +240,31 @@ class TestWhoHearsAnAlert(InfraCase):
         # Copilot looks only into the watcher's alerts
         self.assertIsNone(self.run_of(ticket))
 
+    def test_only_its_people_see_an_alert(self):
+        # the owner, 28 Nov 2026: Infrastructure, Infrastructure Senior, Leaders and Project
+        # Coordinators; no other agent, and not the customer's ticket owner
+        set_customer_people(self.customer, coordinators=[self.own_coordinator])
+        ticket = self.open_alert()
+        allowed = (
+            self.devops,
+            self.senior,
+            self.leader,
+            self.own_coordinator,
+            self.every_coordinator,
+        )
+        for user in (*allowed, self.every_developer, self.owner_of):
+            with self.subTest(user=user):
+                sees = user in allowed
+                self.assertEqual(
+                    frappe.has_permission("HD Ticket", doc=ticket, user=user), sees
+                )
+                frappe.set_user(user)
+                listed = frappe.get_list(
+                    "HD Ticket", filters={"name": ticket}, pluck="name"
+                )
+                frappe.set_user("Administrator")
+                self.assertEqual(listed == [ticket], sees)
+
     def test_without_its_own_coordinators_no_coordinator_hears_it(self):
         self.open_alert()
         told = self.told()

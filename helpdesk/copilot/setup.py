@@ -263,7 +263,7 @@ def checks(customer: str, enabled: bool, conns: list[dict], cards: list[dict]) -
             ", ".join(get_fullname(u) for u in developers)
             if developers
             else _(
-                "Set a Ticket Owner on the customer, or a Developer in Copilot People"
+                "Set a Developer in the customer's Copilot People, or a Senior or Developer for every customer"
             ),
         )
     )
@@ -315,12 +315,7 @@ def _ready(found: list[dict]) -> dict:
 def _work_goes_to(customer: str) -> dict:
     """Who Copilot's work for the customer goes to, and where that comes from."""
     own = people.groups(people.DEVELOPER, "customer", customer)
-    if own and own[0]["where"] == "owner":
-        developers_from = "owner"
-    elif own:
-        developers_from = "customer"
-    else:
-        developers_from = "common"
+    developers_from = "customer" if own else "common"
     approvers = [
         u
         for group in people.groups(people.FIX_APPROVER, "customer", customer)

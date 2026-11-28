@@ -59,7 +59,7 @@ export type CopilotSetup = {
   copilot: { enabled: boolean; shadow: boolean };
   work_goes_to: {
     developers: Person[];
-    developers_from: "owner" | "customer" | "common";
+    developers_from: "customer" | "common";
     fix_approvers: Person[];
     coordinators: Person[];
     coordinators_from: "customer" | "common";

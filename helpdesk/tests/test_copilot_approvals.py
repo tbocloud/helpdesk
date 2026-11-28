@@ -17,6 +17,7 @@ from helpdesk.test_utils import (
     make_copilot_run,
     make_copilot_settings,
     make_ticket,
+    set_customer_people,
 )
 
 
@@ -81,9 +82,7 @@ class TestAssignment(ApprovalCase):
         self.assertEqual(approvals.pick_approver(self.run, sensitive=True), self.senior)
 
     def test_the_customers_developer_comes_first_when_allowed(self):
-        frappe.db.set_value(
-            "HD Customer", self.customer, "custom_assigned_developer", self.two
-        )
+        set_customer_people(self.customer, developers=[self.two])
         self.approval(self.two)
         self.assertEqual(approvals.pick_approver(self.run, sensitive=False), self.two)
 

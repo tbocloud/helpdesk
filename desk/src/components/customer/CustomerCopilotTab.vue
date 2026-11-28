@@ -571,13 +571,14 @@ const developersText = computed(() => {
   const who = names(w.developers);
   if (!who)
     return __(
-      "Nobody yet: set a Ticket Owner, or a Developer in Copilot People"
+      "Nobody yet: set a Developer in Copilot People, or a Senior or Developer for every customer"
     );
-  if (w.developers_from === "owner")
-    return __("{0} (the Ticket Owner, then the Backup Ticket Owner)", who);
   if (w.developers_from === "common")
-    return __("{0} (the common Developers in HDS Copilot Settings)", who);
-  return who;
+    return __(
+      "{0} (the common Seniors, then Developers, in HDS Copilot Settings)",
+      who
+    );
+  return __("{0} (its own, then the common Seniors and Developers)", who);
 });
 
 const coordinatorsText = computed(() => {
