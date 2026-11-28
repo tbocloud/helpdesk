@@ -189,6 +189,8 @@ def open_alert(
         ticket.flags.no_copilot_run = (
             True  # an infrastructure alert, not a customer's problem
         )
+        # Copilot tells the people below (on_alert_opened); after_insert tells only a mail's
+        ticket.flags.alert_from_watcher = True
         ticket.insert(ignore_permissions=True)  # after_insert announces the alert
     _copilot("on_alert_opened", ticket.name)
     return {"ticket": ticket.name, "action": "opened"}

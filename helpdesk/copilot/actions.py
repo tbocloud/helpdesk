@@ -487,16 +487,14 @@ def send_card(person: str, approval) -> str | None:
 def announce(
     approval, subject: str, also: list[str] | None = None, escalate: bool = False
 ):
-    """The approver (or, with none, the Infrastructure people's chain) gets the card with its
-    buttons: in Teams when the bot can reach them, else in the TBO Support panel plus the usual chat
-    message or email."""
+    """The approver (or, with none, the Infrastructure people and Infrastructure Seniors working
+    today, else a Leader) gets the card with its buttons: in Teams when the bot can reach them, else
+    in the TBO Support panel plus the usual chat message or email."""
     from helpdesk.copilot import people as copilot_people
     from helpdesk.work_reminders import helpdesk_path, new_notification, notify_users
 
     people = (
-        [approval.assigned_to]
-        if approval.assigned_to
-        else copilot_people.resolve(copilot_people.INFRA)["users"]
+        [approval.assigned_to] if approval.assigned_to else copilot_people.infra_today()
     )
     people = list(dict.fromkeys(people + (also or [])))
     doctype, name = (

@@ -742,10 +742,16 @@ class HDTicket(Document):
         Runs in after_insert, before Frappe's Assignment Rules (an on_update doc event),
         which skip a ticket that already has an open assignment, so the owner wins over
         the team round robin without a second ToDo. A rule's assignment that got in first
-        is withdrawn; a person's is kept.
+        is withdrawn; a person's is kept. An infrastructure alert goes to the
+        Infrastructure people instead (`assign_alert`).
         """
         # a Messages chat goes to its front-desk team; Move to Support calls this then
-        if not self.customer or self.get("custom_section") == "Messages":
+        if self.get("custom_section") == "Messages":
+            return
+        if self.is_alert():
+            self.assign_alert()
+            return
+        if not self.customer:
             return
         from helpdesk import ticket_assignment
 
@@ -777,6 +783,51 @@ class HDTicket(Document):
         self.notify_ticket_owner(pick)
         self.notify_backup_owner(pick, customer.backup_ticket_owner)
         ticket_assignment.tell_chat_about(self.name, pick, customer.name)
+
+    def assign_alert(self):
+        """An infrastructure alert (the owner, 28 Nov 2026): the least busy Infrastructure
+        person working today (else Infrastructure Senior, else a Leader), as repair work goes;
+        never the customer's ticket owner. A rule's assignment that got in first is
+        withdrawn; a person's is kept."""
+        from helpdesk.repairs import devops_engineers
+        from helpdesk.ticket_assignment import least_busy
+        from helpdesk.work_reminders import notify_users
+
+        open_todos = self.open_assignments()
+        if any(not todo.assignment_rule for todo in open_todos):
+            return
+        user = least_busy(devops_engineers())
+        if not user:
+            return
+        for todo in open_todos:
+            remove_assignment(
+                "HD Ticket", self.name, todo.allocated_to, ignore_permissions=True
+            )
+        add_assignment(
+            {
+                "assign_to": [user],
+                "doctype": "HD Ticket",
+                "name": self.name,
+                "assigned_by": automation_user(),
+            },
+            ignore_permissions=True,
+        )
+        # as in assign_customer_owner: keep this copy in step with the ToDo's _assign
+        self.update({"_assign": frappe.db.get_value("HD Ticket", self.name, "_assign")})
+        activity = log_ticket_activity(
+            self.name,
+            _(
+                "assigned {0}: an infrastructure alert, for the Infrastructure people"
+            ).format(get_fullname(user)),
+        )
+        activity.db_set("owner", automation_user(), update_modified=False)
+        notify_users(
+            [user],
+            "HD Ticket",
+            self.name,
+            _("New alert #{0} assigned to you: {1}").format(self.name, self.subject),
+            notification_type="New Ticket",
+        )
 
     def assign_owner_of_customer_set_later(self):
         """A ticket that came in without a customer and is still unassigned gets the
@@ -1058,6 +1109,16 @@ class HDTicket(Document):
         from helpdesk.intake import announce
 
         announce(self.name, _("Alert opened: {0}").format(self.subject))
+        # an alert mail: Copilot's alert card reaches the alert's people as the watcher's
+        # alerts do (the owner, 28 Nov 2026); the watcher's own are told by helpdesk.monitor
+        if not self.flags.get("alert_from_watcher"):
+            frappe.enqueue(
+                "helpdesk.copilot.infra.on_mail_alert",
+                queue="short",
+                ticket=self.name,
+                enqueue_after_commit=True,
+                now=frappe.flags.in_test,
+            )
 
     def reply_to_address(self, sender_email=None) -> str | None:
         """Where the customer's reply should go: a mailbox we read.

@@ -723,6 +723,42 @@ class TestCopilotPeople(FrappeTestCase):
             ),
         )
 
+    def test_infrastructure_news_reaches_the_seniors_too(self):
+        # the owner, 28 Nov 2026: Infrastructure Seniors hear what the Infrastructure people hear
+        self.settings(
+            rows=[
+                *self.COMMON_ROWS,
+                row(people.INFRA, INFRA[0]),
+                row(people.INFRA_SENIOR, INFRA_SENIOR[0]),
+            ]
+        )
+        self.assertEqual(people.infra_today(), [INFRA[0], INFRA_SENIOR[0]])
+        with patch("helpdesk.work_reminders.notify_users") as notify:
+            told = people.tell_infra("The monitor went quiet")
+        self.assertEqual(told, [INFRA[0], INFRA_SENIOR[0]])
+        self.assertEqual(notify.call_args.args[0], [INFRA[0], INFRA_SENIOR[0]])
+        # an approval nobody was given goes to both as well
+        approval = frappe._dict(assigned_to=None, ticket=None, name="x", risk="normal")
+        with patch.object(actions, "send_card") as card, patch(
+            "helpdesk.work_reminders.notify_users"
+        ):
+            actions.announce(approval, "Restart bench-0015?")
+        self.assertEqual(
+            [c.args[0] for c in card.call_args_list], [INFRA[0], INFRA_SENIOR[0]]
+        )
+
+    def test_with_no_infrastructure_working_a_leader_hears_it(self):
+        self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, INFRA[0])])
+        only_the_leader = patch.object(
+            people,
+            "working",
+            side_effect=lambda users, acting=True: [u for u in users if u == LEAD[0]],
+        )
+        with only_the_leader:
+            self.assertEqual(people.infra_today(), [LEAD[0]])
+            # an alert's own messages never fall back to a Leader (they see it in their panel)
+            self.assertEqual(people.infra_today(leader_fallback=False), [INFRA[0]])
+
     def test_with_no_infrastructure_senior_a_leader_decides_heavy_actions(self):
         self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, INFRA[0])])
         # A3: a senior action can always be decided by someone

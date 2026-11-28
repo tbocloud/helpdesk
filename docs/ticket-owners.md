@@ -3,7 +3,10 @@
 The owner's request (2026-10-14): every customer has a **ticket owner**. A new ticket from
 that customer is assigned to the owner automatically, anyone can still reassign it, and the
 owner hears about it on Microsoft Teams. Many tickets sat unassigned (Hydrotech, Adka General
-Contracting); tickets with no customer (Grafana alerts, system mails) stay as they are.
+Contracting); tickets with no customer (system mails) stay as they are. An infrastructure alert
+(type Alert: the watcher's, or a Grafana mail) never goes to a ticket owner: it goes to the least
+busy Infrastructure person working today (`HDTicket.assign_alert`, the owner's rule of 28 Nov 2026;
+[tbo-copilot.md](tbo-copilot.md)).
 
 ## Fields
 

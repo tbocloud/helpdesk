@@ -368,6 +368,23 @@ def on_alert_opened(ticket: str):
     return run
 
 
+def on_mail_alert(ticket: str):
+    """Background, after an alert mail opened a ticket: the people hear it from the bot, as for
+    the watcher's alerts (the owner, 28 Nov 2026). Copilot looks only into the watcher's alerts."""
+    alert = _alert(ticket)
+    if not alert.name:
+        return
+    _post(
+        ticket,
+        _card(
+            _("Alert: {0}").format(alert.subject),
+            [_("It came in by mail; a person takes it.")],
+            facts=[(_("Priority"), alert.priority), (_("Ticket"), alert.name)],
+            tone="warning",
+        ),
+    )
+
+
 # --- the worker's report ----------------------------------------------------------------------
 
 
