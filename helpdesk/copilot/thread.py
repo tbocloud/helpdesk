@@ -158,21 +158,56 @@ def post(
 def deliver(
     message: str, people: list[str] | None = None, skip: list[str] | None = None
 ):
-    """Background: a status message to the people on the ticket, headed with the ticket."""
+    """Background: a status message to the people on the ticket, headed with the ticket. On an
+    infrastructure alert, who the bot cannot reach in Teams also gets TBO Support's notice (its
+    chat message or email), not only the panel (the owner, 28 Nov 2026)."""
+    from helpdesk.consts import ALERT_TICKET_TYPE
+
     doc = frappe.get_doc(MESSAGE, message)
     ticket = doc.ticket
     card = frappe.parse_json(doc.card) or {}
     reply = headed(card, ticket)
     told = people if people is not None else on_ticket(ticket)
+    alert = frappe.db.get_value("HD Ticket", ticket, "ticket_type") == ALERT_TICKET_TYPE
+    unreached = []
     for person in told:
         if person in (skip or []) or muted(ticket, person):
             continue
         try:
-            assistant.send(person, reply, ticket=ticket, run=doc.run)
+            used = assistant.send(person, reply, ticket=ticket, run=doc.run)
             set_current(person, ticket)
+            if alert and used != "Teams":
+                unreached.append(person)
         except Exception:
             frappe.log_error(title=f"Copilot could not tell {person} about {ticket}")
+    if unreached:
+        _notify_of_alert(unreached, ticket, card)
     tell_leaders(ticket, card, already=set(told) | set(skip or []))
+
+
+def _notify_of_alert(people: list[str], ticket: str, card: dict):
+    from helpdesk.work_reminders import notify_users
+
+    try:
+        notify_users(
+            people,
+            "HD Ticket",
+            str(ticket),
+            _line(ticket, card)[:300],
+            notification_type="Ticket Update",
+            once=False,
+        )
+    except Exception:
+        frappe.log_error(title=f"Copilot could not notify about the alert {ticket}")
+
+
+def _line(ticket: str, card: dict) -> str:
+    """The line "#123 · subject: what happened" of a notification about a ticket's step."""
+    words = card.get("title") or next(
+        (line for line in card.get("lines") or [] if line), ""
+    )
+    subject = frappe.db.get_value("HD Ticket", ticket, "subject") or ""
+    return f"#{ticket} · {subject}: {words}" if words else f"#{ticket} · {subject}"
 
 
 def tell_leaders(ticket: str, card: dict, already=()):
@@ -189,17 +224,12 @@ def tell_leaders(ticket: str, card: dict, already=()):
     ]
     if not leaders:
         return
-    words = card.get("title") or next(
-        (line for line in card.get("lines") or [] if line), ""
-    )
-    subject = frappe.db.get_value("HD Ticket", ticket, "subject") or ""
-    text = f"#{ticket} · {subject}: {words}" if words else f"#{ticket} · {subject}"
     try:
         notify_users(
             leaders,
             "HD Ticket",
             str(ticket),
-            text[:300],
+            _line(ticket, card)[:300],
             notification_type="Ticket Update",
             once=False,
             deliver=False,
@@ -240,31 +270,40 @@ def headed(reply: dict, ticket: str) -> dict:
 def on_ticket(ticket: str) -> list[str]:
     """Who hears a ticket's status: the agents assigned to it, the customer's developer, its
     project coordinators (Phase 24), the approver of a waiting fix, anyone who wrote in its chat,
-    and whoever started its work from a chat. Agents only."""
-    people = set(
-        frappe.parse_json(frappe.db.get_value("HD Ticket", ticket, "_assign") or "[]")
-        or []
-    )
+    and whoever started its work from a chat. An infrastructure alert: its customer's own project
+    coordinators and the Infrastructure people and Seniors instead of the first three. Agents
+    only."""
+    from helpdesk.consts import ALERT_TICKET_TYPE
     from helpdesk.copilot import people as copilot_people
 
-    customer = frappe.db.get_value("HD Ticket", ticket, "customer")
-    # the same chain as everything else (Copilot People; Phase 23, A22)
-    developer = copilot_people.developer(customer, ticket)
-    if developer:
-        people.add(developer)
-    # Phase 24 (the owner, 17 Nov 2026): the customer's project coordinators hear every step of
-    # its tickets (its own, else the common ones), as long as they are not on leave
-    people.update(
-        copilot_people.working(copilot_people.coordinators(customer), acting=False)
+    row = (
+        frappe.db.get_value(
+            "HD Ticket", ticket, ["_assign", "customer", "ticket_type"], as_dict=True
+        )
+        or frappe._dict()
     )
-    # an infrastructure alert (Phase 25): the Infrastructure people working today are on it too
-    from helpdesk.consts import ALERT_TICKET_TYPE
-
-    if frappe.db.get_value("HD Ticket", ticket, "ticket_type") == ALERT_TICKET_TYPE:
+    customer = row.customer
+    if row.ticket_type == ALERT_TICKET_TYPE:
+        # the owner, 28 Nov 2026: an alert goes only to the project coordinators set on its
+        # customer itself (not on leave), and to the Infrastructure people and Infrastructure
+        # Seniors working today; not its ticket owner or assignees, the developers, or the
+        # coordinators for every customer
+        people = set(
+            copilot_people.working(
+                copilot_people.own_coordinators(customer), acting=False
+            )
+        )
+        people.update(copilot_people.infra_today(leader_fallback=False))
+    else:
+        people = set(frappe.parse_json(row._assign or "[]") or [])
+        # the same chain as everything else (Copilot People; Phase 23, A22)
+        developer = copilot_people.developer(customer, ticket)
+        if developer:
+            people.add(developer)
+        # Phase 24 (the owner, 17 Nov 2026): the customer's project coordinators hear every step
+        # of its tickets (its own, else the common ones), as long as they are not on leave
         people.update(
-            copilot_people.resolve(
-                copilot_people.INFRA, steps=((copilot_people.INFRA, "common"),)
-            )["users"]
+            copilot_people.working(copilot_people.coordinators(customer), acting=False)
         )
     people.update(
         frappe.get_all(

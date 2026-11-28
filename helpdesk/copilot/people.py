@@ -30,6 +30,7 @@ from frappe.utils import (
 )
 
 from helpdesk import ticket_assignment
+from helpdesk.consts import ALERT_TICKET_TYPE
 from helpdesk.copilot import settings as copilot_settings
 
 CUSTOMER = "HD Customer"
@@ -443,17 +444,39 @@ def infra_seniors() -> list[str]:
     return everyone(INFRA_SENIOR)
 
 
+def infra_today(leader_fallback: bool = True) -> list[str]:
+    """Who hears infrastructure news (the owner, 28 Nov 2026): the Infrastructure people and the
+    Infrastructure Seniors alike, each role's working people (Main, then its fallbacks). With
+    `leader_fallback`, neither working means the Infrastructure chain (a Leader; with nobody working
+    anywhere, whoever is set); without it, a role with nobody working is told as set."""
+    found = []
+    for role in (INFRA, INFRA_SENIOR):
+        found += resolve(role, steps=((role, "common"),), anyone=not leader_fallback)[
+            "users"
+        ]
+    found = list(dict.fromkeys(found))
+    if found or not leader_fallback:
+        return found
+    return resolve(INFRA)["users"]
+
+
 def notice_people(role: str) -> list[str]:
     """For a role that only hears news (Risk Alerts, Deploy Notices): everyone set in it, else
     the next role in its chain."""
     return everyone(role) or resolve(role)["users"]
 
 
-def coordinators(customer: str | None) -> list[str]:
-    """The customer's project coordinators as set (its own, else the common ones), working or not."""
-    own = [
+def own_coordinators(customer: str | None) -> list[str]:
+    """The project coordinators set on the customer itself, working or not (never the ones for
+    every customer)."""
+    return [
         u for group in groups(COORDINATOR, "customer", customer) for u in group["users"]
     ]
+
+
+def coordinators(customer: str | None) -> list[str]:
+    """The customer's project coordinators as set (its own, else the common ones), working or not."""
+    own = own_coordinators(customer)
     return own or [u for group in groups(COORDINATOR, "common") for u in group["users"]]
 
 
@@ -800,7 +823,8 @@ def _configured(customer: str | None) -> bool:
 def on_ticket_insert(doc, method=None):
     """Hook: a new ticket's project coordinators hear of it, or choose who takes it, and the
     Leaders see it in TBO Support's panel (Phase 24). The error watch's own tickets are left to the
-    infrastructure people."""
+    infrastructure people; an infrastructure alert's people hear it from Copilot's alert card
+    (`thread.on_ticket`), so the coordinators get no second card for it (the owner, 28 Nov 2026)."""
     try:
         if not doc.get("custom_copilot_source"):
             frappe.enqueue(
@@ -810,7 +834,11 @@ def on_ticket_insert(doc, method=None):
                 enqueue_after_commit=True,
                 now=frappe.flags.in_test,
             )
-        if doc.get("custom_copilot_source") or not _configured(doc.customer):
+        if (
+            doc.get("custom_copilot_source")
+            or doc.get("ticket_type") == ALERT_TICKET_TYPE
+            or not _configured(doc.customer)
+        ):
             return
         frappe.enqueue(
             "helpdesk.copilot.people.tell_coordinators",
@@ -1312,11 +1340,11 @@ def send_risk_alert(
 
 
 def tell_infra(subject: str, doctype: str = SETTINGS, name=None) -> list[str]:
-    """A watcher message for the infrastructure people working today (else Infrastructure
-    Senior, else a Leader)."""
+    """A watcher message for the Infrastructure people and Infrastructure Seniors working today
+    (else a Leader)."""
     from helpdesk.work_reminders import notify_users
 
-    people = resolve(INFRA)["users"]
+    people = infra_today()
     notify_users(people, doctype, name or doctype, subject, escalate=True, once=False)
     return people
 

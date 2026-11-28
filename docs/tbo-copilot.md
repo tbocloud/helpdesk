@@ -674,8 +674,17 @@ Diagnosis**, **Copilot May Change** (one bench, group or site per line; the patc
 `v16_0_3.copilot_infra_defaults` sets the demo bench and its sites).
 
 1. **The alert opens** (`monitor.open_alert` → `infra.on_alert_opened`, in the background): a card
-   "Alert: …" in the alert's chat, delivered by the bot to the people on it (its owner, and the
-   Infrastructure people working today, `thread.on_ticket`; the Leaders in the bell). Copilot starts a
+   "Alert: …" in the alert's chat, delivered by the bot to the people on it (`thread.on_ticket`; the
+   owner, 28 Nov 2026): the project coordinators set on the alert's customer itself (not on leave),
+   and the Infrastructure people and Infrastructure Seniors working today (`people.infra_today`).
+   Not its ticket owner or assignees, the developers, or the coordinators for every customer; the
+   Leaders see it in the bell. It is the only card: an alert gets no coordinators' new-ticket card
+   (`people.on_ticket_insert`). Whoever the bot cannot reach in Teams gets TBO Support's notice for
+   each of the alert's cards too (its chat message or email, `thread.deliver`), not only the panel.
+   An **alert mail** (the intake rules made it type Alert) gets the same card from
+   `infra.on_mail_alert` ("It came in by mail; a person takes it."; no Copilot run), sent from
+   `HDTicket.announce_alert`; the watcher's own alerts carry `flags.alert_from_watcher`, so they are
+   told once. For the watcher's alert, Copilot starts a
    run of kind `infra` (never shadow; the alert stays "no Copilot run" for the customer flow).
 2. **The investigation:** only a worker that claims with capability `infra` gets it (`runs.claim`).
    Its context (`infra.context`) is the alert, its monitor updates, Press (site status, recent and
@@ -736,10 +745,11 @@ from"; `monitor.status`, Phase 24): the heartbeat lives in the cache, not in a f
   never Infrastructure Senior (`monitor.followup_assignee`, Phase 24); of them the one with the fewest
   open follow-ups, with a comment saying why. Nobody set: it stays unassigned, and the next time the watcher
   reports it while still open, it is assigned the same way (testing fixes 3; one made before Phase 24 too).
-- Alert tickets (above) are assigned like any ticket of the internal customer: its ticket owner, else
-  the backup, else the least busy of the internal project's team working today.
+- Alert tickets (above), from the watcher or an alert mail, go to the least busy Infrastructure person
+  working today (else Infrastructure Senior, else a Leader), as repair work does; never the customer's
+  ticket owner (`HDTicket.assign_alert`; the owner, 28 Nov 2026).
 - `heartbeat(source)`: every minute from the watcher. `monitor.watch_heartbeats` (every 5 minutes)
-  tells the Infrastructure people (else Infrastructure Senior, else a Leader) when a watcher that was once heard goes quiet for the quiet time, once an
+  tells the Infrastructure people and Infrastructure Seniors working today (else a Leader) when a watcher that was once heard goes quiet for the quiet time, once an
   hour while it lasts, and once when it is back.
 - `self_check()`: the hub's own numbers for the watcher (and any agent): the scheduler, the queues
   and failed jobs, stuck mail, the error rate, when the error watch and the deploy train last ran,

@@ -15,6 +15,7 @@ from frappe.utils import add_to_date, now_datetime
 from helpdesk import intake, monitor
 from helpdesk.api.copilot_worker import WORKER_ROLE, claim_job, ensure_role
 from helpdesk.automation import automation_user, create_automation_user
+from helpdesk.consts import ALERT_TICKET_TYPE
 from helpdesk.copilot import actions, assistant, infra, press_tools, runs
 from helpdesk.copilot.mcp import registry
 from helpdesk.copilot.mcp.auth import identify_from
@@ -26,6 +27,7 @@ from helpdesk.test_utils import (
     make_copilot_settings,
     make_project,
     mcp_tool_result,
+    set_customer_people,
 )
 
 KEY = "site-down:demo-alpha.tbocloud.in"
@@ -83,7 +85,7 @@ class InfraCase(FrappeTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def settings(self, **values):
+    def settings(self, more_people=(), **values):
         values.setdefault("infra_investigate", 1)
         values.setdefault("infra_propose", 1)
         values.setdefault("infra_may_change", "bench-0015\n" + SITE)
@@ -99,6 +101,10 @@ class InfraCase(FrappeTestCase):
                     "active": 1,
                 },
                 {"role": "Leader", "person": self.leader, "level": "Main", "active": 1},
+                *(
+                    {"role": role, "person": person, "level": "Main", "active": 1}
+                    for role, person in more_people
+                ),
             ],
             **values,
         )
@@ -141,6 +147,105 @@ class InfraCase(FrappeTestCase):
             for who, reply in self.delivered
             if who == person
         ]
+
+
+class TestWhoHearsAnAlert(InfraCase):
+    """The owner, 28 Nov 2026: an alert reaches the project coordinators set on its customer
+    itself and the Infrastructure people and Seniors; nobody else set for the customer or for every
+    customer."""
+
+    def setUp(self):
+        super().setUp()
+        self.senior = create_agent("infra.senior@example.com").name
+        self.owner_of = create_agent("infra.owner@example.com").name
+        self.own_coordinator = create_agent("infra.coordinator@example.com").name
+        self.every_coordinator = create_agent("every.coordinator@example.com").name
+        self.every_developer = create_agent("every.developer@example.com").name
+        self.settings(
+            more_people=(
+                ("Infrastructure Senior", self.senior),
+                ("Project Coordinator", self.every_coordinator),
+                ("Developer", self.every_developer),
+            )
+        )
+        frappe.db.set_value("HD Customer", self.customer, "ticket_owner", self.owner_of)
+
+    def told(self) -> set[str]:
+        return {who for who, _reply in self.delivered}
+
+    def test_its_customers_coordinators_and_infrastructure_and_seniors_only(self):
+        set_customer_people(self.customer, coordinators=[self.own_coordinator])
+        with patch("helpdesk.work_reminders.notify_users") as notify:
+            ticket = self.open_alert()
+        told = self.told()
+        for person in (self.devops, self.senior, self.own_coordinator):
+            self.assertIn(person, told)
+        for person in (self.owner_of, self.every_coordinator, self.every_developer):
+            self.assertNotIn(person, told)
+        # the Infrastructure person working today takes it, not the customer's ticket owner,
+        # who is not even told of the assignment
+        self.assertEqual(
+            json.loads(frappe.db.get_value("HD Ticket", ticket, "_assign") or "[]"),
+            [self.devops],
+        )
+        noticed = {p for c in notify.call_args_list for p in c.args[0]}
+        self.assertNotIn(self.owner_of, noticed)
+        # one card each: Copilot's alert card, no coordinators' new-ticket card besides it
+        cards = self.said_to(self.own_coordinator)
+        self.assertEqual(len(cards), 1, cards)
+        self.assertIn("Alert: Site down", cards[0])
+        # nobody here is reachable in Teams (send is patched): TBO Support's notice reaches
+        # each of them too, not only the panel
+        about_it = {
+            p
+            for c in notify.call_args_list
+            if c.args[2] == ticket and "Alert: Site down" in c.args[3]
+            for p in c.args[0]
+        }
+        self.assertEqual(
+            about_it & {self.devops, self.senior, self.own_coordinator},
+            {self.devops, self.senior, self.own_coordinator},
+        )
+
+    def test_an_alert_mail_reaches_the_same_people(self):
+        set_customer_people(self.customer, coordinators=[self.own_coordinator])
+        ticket = (
+            frappe.get_doc(
+                {
+                    "doctype": "HD Ticket",
+                    "subject": "[FIRING:1] Disk almost full (bench-0015)",
+                    "raised_by": "grafana@monitoring.example",
+                    "customer": self.customer,
+                    "ticket_type": ALERT_TICKET_TYPE,
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+        )
+        told = self.told()
+        for person in (self.devops, self.senior, self.own_coordinator):
+            self.assertTrue(
+                any(
+                    "Alert: [FIRING:1] Disk almost full" in t and "by mail" in t
+                    for t in self.said_to(person)
+                ),
+                person,
+            )
+        for person in (self.owner_of, self.every_coordinator, self.every_developer):
+            self.assertNotIn(person, told)
+        self.assertEqual(
+            json.loads(frappe.db.get_value("HD Ticket", ticket, "_assign") or "[]"),
+            [self.devops],
+        )
+        # Copilot looks only into the watcher's alerts
+        self.assertIsNone(self.run_of(ticket))
+
+    def test_without_its_own_coordinators_no_coordinator_hears_it(self):
+        self.open_alert()
+        told = self.told()
+        self.assertEqual(told & {self.devops, self.senior}, {self.devops, self.senior})
+        self.assertNotIn(self.every_coordinator, told)
+        self.assertNotIn(self.leader, told)
 
 
 class TestTheAlertOpens(InfraCase):
