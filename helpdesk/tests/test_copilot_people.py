@@ -65,8 +65,13 @@ class TestCopilotPeople(FrappeTestCase):
         ):
             make_tasky_user(*person)
         self.settings(new_ticket_notice="Off")
+        # a ticket owner, so a new ticket here needs no choice (the owner, 28 Nov 2026: with no
+        # owner or backup working the coordinators choose)
         self.customer(
-            CUSTOMER, developers=[FIRST[0], SECOND[0]], coordinators=[COORD[0]]
+            CUSTOMER,
+            developers=[FIRST[0], SECOND[0]],
+            coordinators=[COORD[0]],
+            ticket_owner=OTHER[0],
         )
         self.customer(BARE)
 
@@ -114,17 +119,18 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertIn("Asha First is on leave until", found["why"])
         self.assertIn("Fallback 1", found["why"])
 
-    def test_several_at_one_level_go_to_the_least_busy(self):
-        self.customer(
-            CUSTOMER, coordinators=[COORD[0]], developers=[]
-        )  # reset, then two at Main
+    def test_several_at_one_level_take_turns(self):
+        # the owner, 28 Nov 2026: never "the least busy"; whoever TBO AI gave a ticket longest ago
         set_customer_people(
             CUSTOMER,
             rows=[row(people.DEVELOPER, FIRST[0]), row(people.DEVELOPER, SECOND[0])],
         )
-        busy = self.ticket(BARE)
-        make_assignment("HD Ticket", busy, FIRST[0])
+        self.assertEqual(people.for_ticket(CUSTOMER)["user"], FIRST[0])
+        first = self.ticket()
+        self.assertIn(FIRST[0], get_open_assignees(first))  # beside the ticket owner
         self.assertEqual(people.for_ticket(CUSTOMER)["user"], SECOND[0])
+        # a ticket already with one of them stays with them
+        self.assertEqual(people.for_ticket(CUSTOMER, first)["user"], FIRST[0])
 
     def test_a_row_past_until_or_paused_does_not_count(self):
         set_customer_people(
@@ -145,9 +151,21 @@ class TestCopilotPeople(FrappeTestCase):
         )
         self.assertEqual(people.for_ticket(CUSTOMER)["user"], FIRST[0])
 
+    def test_the_common_senior_takes_it_when_no_own_developer_works(self):
+        make_hd_leave(FIRST[0], nowdate(), nowdate())
+        make_hd_leave(SECOND[0], nowdate(), nowdate())
+        found = people.for_ticket(CUSTOMER)
+        self.assertEqual((found["user"], found["step"]), (SENIOR[0], "developer"))
+        self.assertTrue(found["why"].startswith("senior"))
+        # then a common Developer
+        make_hd_leave(SENIOR[0], nowdate(), nowdate())
+        self.settings(rows=[*self.COMMON_ROWS, row(people.DEVELOPER, OTHER[0])])
+        self.assertEqual(people.for_ticket(CUSTOMER)["user"], OTHER[0])
+
     def test_the_customers_coordinator_chooses_when_no_developer_works(self):
         make_hd_leave(FIRST[0], nowdate(), nowdate())
         make_hd_leave(SECOND[0], nowdate(), nowdate())
+        make_hd_leave(SENIOR[0], nowdate(), nowdate())
         found = people.for_ticket(CUSTOMER)
         self.assertEqual((found["user"], found["step"]), (COORD[0], "coordinator"))
         self.assertTrue(found["no_developer"])
@@ -155,6 +173,8 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertEqual(found["coordinators"], [COORD[0]])
 
     def test_a_customer_without_coordinators_uses_the_common_ones(self):
+        # nobody set to take tickets anywhere (no Senior either)
+        self.settings(rows=[r for r in self.COMMON_ROWS if r["role"] != people.SENIOR])
         self.assertEqual(people.coordinators(BARE), [COMMON[0]])
         self.assertEqual(people.coordinators_from(BARE), "common")
         found = people.for_ticket(BARE)
@@ -169,22 +189,21 @@ class TestCopilotPeople(FrappeTestCase):
     def test_no_coordinator_working_a_leader_chooses(self):
         make_hd_leave(FIRST[0], nowdate(), nowdate())
         make_hd_leave(SECOND[0], nowdate(), nowdate())
+        make_hd_leave(SENIOR[0], nowdate(), nowdate())
         make_hd_leave(COORD[0], nowdate(), nowdate())
         make_hd_leave(COMMON[0], nowdate(), nowdate())
         found = people.for_ticket(CUSTOMER)
         self.assertEqual((found["user"], found["step"]), (LEAD[0], "leader"))
 
-    def test_an_empty_developer_follows_the_ticket_owners(self):
+    def test_a_ticket_owner_is_never_a_developer(self):
+        # the owner, 28 Nov 2026: a customer with no Developer goes to the common people
         self.customer(BARE, ticket_owner=OTHER[0], backup_ticket_owner=BACKUP[0])
-        self.assertEqual(people.developers(BARE), [OTHER[0], BACKUP[0]])
-        self.assertEqual(people.for_ticket(BARE)["user"], OTHER[0])
-        self.assertIn("ticket owner", people.for_ticket(BARE)["why"])
-        # a manager changes the owner: Copilot follows at once (A14)
-        frappe.db.set_value("HD Customer", BARE, "ticket_owner", FIXER[0])
-        self.assertEqual(people.for_ticket(BARE)["user"], FIXER[0])
-        # a Developer row of the customer's own wins over the owners
+        self.assertEqual(people.developers(BARE), [SENIOR[0]])
+        self.assertEqual(people.for_ticket(BARE)["user"], SENIOR[0])
+        # a Developer row of the customer's own comes first
         self.customer(BARE, developers=[FIRST[0]])
-        self.assertEqual(people.developers(BARE), [FIRST[0]])
+        self.assertEqual(people.developers(BARE), [FIRST[0], SENIOR[0]])
+        self.assertEqual(people.for_ticket(BARE)["user"], FIRST[0])
 
     def test_only_active_agents_take_work_but_anyone_can_hear_news(self):
         plain = (
@@ -307,8 +326,8 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertEqual(card["inputs"][0]["type"], "choice")
         offered = [value for _title, value in card["inputs"][0]["choices"]]
         self.assertIn(OTHER[0], offered)
-        # the customer's own people first (A13)
-        self.assertEqual(offered[:3], [FIRST[0], SECOND[0], COORD[0]])
+        # the people who may take it first (its own, the common Senior), then its coordinator
+        self.assertEqual(offered[:4], [FIRST[0], SECOND[0], SENIOR[0], COORD[0]])
         self.assertEqual(card["actions"][0]["verb"], people.ASSIGN)
         self.assertIn(
             ("Copilot goes to", "Asha First"), [tuple(f) for f in card["facts"]]
@@ -341,22 +360,23 @@ class TestCopilotPeople(FrappeTestCase):
         with self.sent() as send:
             self.ticket()
         self.assertFalse(send.call_args_list)
-        make_hd_leave(FIRST[0], nowdate(), nowdate())
-        make_hd_leave(SECOND[0], nowdate(), nowdate())
+        make_hd_leave(OTHER[0], nowdate(), nowdate())  # the owner; no backup
         with self.sent() as send:
             ticket = self.ticket()
         (call,) = send.call_args_list
-        self.assertIn("no developer is working today", call.args[1]["title"])
+        self.assertIn("the ticket owner and backup are away", call.args[1]["title"])
         self.assertTrue(
             frappe.db.get_value("HD Ticket", ticket, "custom_copilot_waiting")
         )
 
-    def test_no_developer_set_is_said_so(self):
+    def test_no_ticket_owner_set_is_said_so(self):
         self.settings(new_ticket_notice="Teams and TBO Support")
         with self.sent() as send:
-            self.ticket(BARE)
+            ticket = self.ticket(BARE)
         (call,) = [c for c in send.call_args_list if c.args[0] == COMMON[0]]
-        self.assertIn("no developer is set", call.args[1]["title"])
+        self.assertIn("no ticket owner is set", call.args[1]["title"])
+        # its developer (here the common Senior) still has it meanwhile
+        self.assertEqual(get_open_assignees(ticket), [SENIOR[0]])
 
     def test_the_notice_goes_only_to_coordinators_actually_set(self):
         # nobody set as coordinator: no new-ticket card to stand-ins or leaders (A11)
@@ -387,14 +407,16 @@ class TestCopilotPeople(FrappeTestCase):
         ]
         self.assertEqual(leaders, ["Y"])
 
-    def test_a_customer_without_anyone_set_is_left_alone(self):
+    def test_no_owner_and_no_coordinator_a_leader_chooses(self):
         self.settings(
             new_ticket_notice="Teams and TBO Support",
             rows=[r for r in self.COMMON_ROWS if r["role"] != people.COORDINATOR],
         )
         with self.sent() as send:
             self.ticket(BARE)
-        self.assertFalse(send.call_args_list)
+        (call,) = send.call_args_list
+        self.assertEqual(call.args[0], LEAD[0])
+        self.assertIn("no ticket owner is set", call.args[1]["title"])
 
     def press(self, user, ticket, verb=people.ASSIGN, person=None, at=None):
         return people.press(
@@ -475,24 +497,29 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertIn("Kept with", result["replies"][0]["lines"][0])
 
     def test_coordinators_are_asked_again_each_morning_until_one_chooses(self):
-        make_hd_leave(FIRST[0], nowdate(), add_days(nowdate(), 1))
-        make_hd_leave(SECOND[0], nowdate(), add_days(nowdate(), 1))
+        make_hd_leave(OTHER[0], nowdate(), add_days(nowdate(), 1))  # the owner
         with self.sent():
             ticket = self.ticket()
+        self.assertEqual(
+            get_open_assignees(ticket), [FIRST[0]]
+        )  # its developer meanwhile
         with self.sent() as send:
             people.ask_again()
         self.assertTrue(send.call_args_list)
-        frappe.db.delete("HD Leave", {"user": FIRST[0]})
+        frappe.db.delete("HD Leave", {"user": OTHER[0]})
         with self.sent() as send:
             people.ask_again()
-        self.assertFalse(send.call_args_list)  # the main developer is back
+        self.assertFalse(send.call_args_list)  # the owner is back
         self.assertFalse(
             frappe.db.get_value("HD Ticket", ticket, "custom_copilot_waiting")
         )
+        # and TBO AI gives it to them too
+        self.assertEqual(get_open_assignees(ticket), sorted([FIRST[0], OTHER[0]]))
 
     def test_a_normal_assignment_ends_the_wait(self):
         make_hd_leave(FIRST[0], nowdate(), add_days(nowdate(), 1))
         make_hd_leave(SECOND[0], nowdate(), add_days(nowdate(), 1))
+        make_hd_leave(SENIOR[0], nowdate(), add_days(nowdate(), 1))
         with self.sent():
             ticket = self.ticket()
         for holder in get_open_assignees(ticket):
@@ -556,7 +583,7 @@ class TestCopilotPeople(FrappeTestCase):
             ticket = self.ticket()
         self.assertTrue(thread.may_write(COORD[0], ticket))
         self.assertTrue(thread.may_write(LEAD[0], ticket))
-        self.assertFalse(thread.may_write(OTHER[0], ticket))
+        self.assertFalse(thread.may_write(BACKUP[0], ticket))  # nothing to do with it
 
     # --- risk alerts ---------------------------------------------------------------------
 
@@ -789,9 +816,12 @@ class TestCopilotPeople(FrappeTestCase):
             SECOND[0], FIRST[0], customer=CUSTOMER, dry_run=0
         )
         self.assertEqual(counts["rows"], 1)
-        self.assertEqual(
-            people.developers(CUSTOMER), [FIRST[0]]
-        )  # one row left at each level
+        own = {
+            u
+            for group in people.groups(people.DEVELOPER, "customer", CUSTOMER)
+            for u in group["users"]
+        }
+        self.assertEqual(own, {FIRST[0]})  # one row left at each level
         people.hand_over_places(COORD[0], OTHER[0], customer=CUSTOMER, dry_run=0)
         self.assertEqual(
             people.coordinators(BARE), [COORD[0]]

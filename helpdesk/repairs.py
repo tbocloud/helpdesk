@@ -233,9 +233,11 @@ def finished(
 
 
 def assign_to_devops(ticket: str | None, why: str) -> str | None:
-    """The least busy DevOps Engineer of the internal project, else the least busy Agent
-    Manager; nobody when there is no ticket."""
-    from helpdesk.ticket_assignment import _open_assignees, least_busy
+    """The Infrastructure people working today (else Infrastructure Senior, else a Leader),
+    taking turns (`people.next_in_turn`, the owner's rule of 28 Nov 2026: no "least busy" for
+    tickets); someone of them who has the ticket keeps it; nobody when there is no ticket."""
+    from helpdesk.copilot.people import next_in_turn
+    from helpdesk.ticket_assignment import _open_assignees
 
     if not ticket:
         return None
@@ -244,7 +246,7 @@ def assign_to_devops(ticket: str | None, why: str) -> str | None:
     already = [p for p in current if p in people]
     if already:
         return already[0]
-    to = least_busy(people)
+    to = next_in_turn(people)
     if not to:
         return None
     add_assignment(

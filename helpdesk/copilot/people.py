@@ -12,9 +12,16 @@ Phase 23 keeps everyone in one kind of table (HDS Copilot Role Person): a role, 
 
 For each role Copilot walks `CHAINS`: the customer's rows level by level, the common rows level
 by level, then the next role, and takes the first group with someone working today (TBO Support's
-rule: an active agent, not on approved leave, not Unavailable). An empty Developer is the
-customer's Ticket Owner, then its Backup Ticket Owner. With no Leader set anywhere, the Agent
-Managers are the last resort, and the settings page warns.
+rule: an active agent, not on approved leave, not Unavailable). With no Leader set anywhere, the
+Agent Managers are the last resort, and the settings page warns.
+
+A ticket's developer (the owner, 28 Nov 2026) comes from this table only, never a customer's
+Ticket Owner or "the least busy": the customer's own Developers, then the common Seniors, then
+the common Developers (`TICKET_STEPS`); an infrastructure alert's taker is Infrastructure, then
+Infrastructure Senior (`ALERT_STEPS`). The people working at a step take turns (`next_in_turn`).
+A customer's ticket goes to its Ticket Owner (or Backup) and its developer
+(`HDTicket.assign_customer_owner`); with neither owner nor backup working, or nobody in
+Infrastructure for an alert, the project coordinators choose (`waits_for_a_choice`).
 """
 
 import frappe
@@ -113,6 +120,11 @@ CHAINS = {
         (LEADER, "common"),
     ),
 }
+
+# who takes a new ticket (the owner, 28 Nov 2026); nobody working at any step: the coordinators
+# choose (their own, else the common ones, else a Leader)
+TICKET_STEPS = ((DEVELOPER, "customer"), (SENIOR, "common"), (DEVELOPER, "common"))
+ALERT_STEPS = ((INFRA, "common"), (INFRA_SENIOR, "common"))
 
 
 # --- the table -------------------------------------------------------------------------------
@@ -219,43 +231,14 @@ def agent_managers() -> list[str]:
     )
 
 
-def _owner_groups(customer: str) -> list[dict]:
-    """A customer with no Developer of its own: its Ticket Owner (else Copilot's older Assigned
-    Developer), then its Backup Ticket Owner."""
-    row = (
-        frappe.db.get_value(
-            CUSTOMER,
-            customer,
-            ["ticket_owner", "backup_ticket_owner", "custom_assigned_developer"],
-            as_dict=True,
-        )
-        or {}
-    )
-    found = []
-    main = _enabled([row.get("ticket_owner") or row.get("custom_assigned_developer")])
-    if main:
-        found.append(
-            {"role": DEVELOPER, "where": "owner", "level": LEVELS[0], "users": main}
-        )
-    backup = [u for u in _enabled([row.get("backup_ticket_owner")]) if u not in main]
-    if backup:
-        found.append(
-            {"role": DEVELOPER, "where": "owner", "level": LEVELS[1], "users": backup}
-        )
-    return found
-
-
 def groups(role: str, where: str, customer: str | None = None) -> list[dict]:
     """The people set for `role` in one place, level by level: [{"role", "where", "level",
-    "users"}]. `where` is "customer" (a customer's own rows; for Developer, its ticket owners when
-    it has none) or "common"."""
+    "users"}]. `where` is "customer" (a customer's own rows) or "common". A customer's Ticket
+    Owner is never one of them (the owner, 28 Nov 2026)."""
     if where == "customer":
         if not customer or role not in CUSTOMER_ROLES:
             return []
-        found = _by_level(_live(_customer_rows(customer)), role, "customer")
-        if not found and role == DEVELOPER:
-            found = _owner_groups(customer)
-        return found
+        return _by_level(_live(_customer_rows(customer)), role, "customer")
     found = _by_level(_live(_common_rows()), role, "common")
     if not found and role == LEADER:
         managers = agent_managers()
@@ -384,12 +367,6 @@ def label(found: dict) -> str:
     role, where, level = found.get("role"), found.get("where"), found.get("level")
     if not role:
         return _("nobody is set")
-    if where == "owner":
-        return (
-            _("the customer's ticket owner")
-            if level == LEVELS[0]
-            else _("the customer's backup ticket owner")
-        )
     if where == "agent managers":
         return _("an Agent Manager (no Leader is set)")
     level_text = _(level) if level != LEVELS[0] else ""
@@ -444,6 +421,38 @@ def infra_seniors() -> list[str]:
     return everyone(INFRA_SENIOR)
 
 
+def sees_alerts(user: str) -> bool:
+    """Who may see every infrastructure alert (the owner, 28 Nov 2026): the Infrastructure
+    people, the Infrastructure Seniors, the Leaders and the Project Coordinators for every
+    customer, as set (working or not); and TBO AI, which raises and resolves them. A customer's
+    own coordinators see its alerts (`coordinated_customers`)."""
+    from helpdesk.automation import automation_user
+
+    if not user:
+        return False
+    if user == automation_user():
+        return True
+    for role in (INFRA, INFRA_SENIOR, COORDINATOR):
+        if any(user in group["users"] for group in groups(role, "common")):
+            return True
+    return user in leaders()
+
+
+def coordinated_customers(user: str) -> list[str]:
+    """The customers whose own Project Coordinators (Copilot People) include `user`."""
+    rows = frappe.get_all(
+        ROLE_PERSON,
+        filters={
+            "parenttype": CUSTOMER,
+            "parentfield": CUSTOMER_TABLE,
+            "role": COORDINATOR,
+            "person": user,
+        },
+        fields=["parent", "person", "active", "until"],
+    )
+    return sorted({row.parent for row in _live(rows)})
+
+
 def infra_today(leader_fallback: bool = True) -> list[str]:
     """Who hears infrastructure news (the owner, 28 Nov 2026): the Infrastructure people and the
     Infrastructure Seniors alike, each role's working people (Main, then its fallbacks). With
@@ -496,16 +505,51 @@ def coordinators_today(customer: str | None) -> list[str]:
 
 
 def developers(customer: str | None) -> list[str]:
-    """The customer's developers as set, in order (its own rows, else its ticket owners; then
-    the common ones)."""
+    """Who may take the customer's tickets, as set, in order: its own Developers, then the
+    common Seniors and Developers (`TICKET_STEPS`), working or not."""
     return list(
         dict.fromkeys(
             u
-            for group in chain_groups(
-                DEVELOPER, customer, ((DEVELOPER, "customer"), (DEVELOPER, "common"))
-            )
+            for group in chain_groups(DEVELOPER, customer, TICKET_STEPS)
             for u in group["users"]
         )
+    )
+
+
+def next_in_turn(users) -> str | None:
+    """Of `users` (all able to take a ticket), the one TBO AI gave a ticket to longest ago, or
+    never; ties keep the list's order. The people at one step take turns (the owner, 28 Nov
+    2026), never "the least busy"."""
+    from frappe.query_builder.functions import Max
+
+    from helpdesk.automation import automation_user
+
+    users = [u for u in dict.fromkeys(users or []) if u]
+    if len(users) < 2:
+        return users[0] if users else None
+    todo = frappe.qb.DocType("ToDo")
+    last = dict(
+        frappe.qb.from_(todo)
+        .select(todo.allocated_to, Max(todo.creation))
+        .where(todo.reference_type == TICKET)
+        .where(todo.allocated_to.isin(users))
+        .where(todo.assigned_by == automation_user())
+        .groupby(todo.allocated_to)
+        .run()
+    )
+    return min(
+        users,
+        key=lambda u: (
+            u in last,
+            last.get(u) or get_datetime("1900-01-01"),
+            users.index(u),
+        ),
+    )
+
+
+def is_alert(ticket: str | None) -> bool:
+    return bool(ticket) and (
+        frappe.db.get_value(TICKET, str(ticket), "ticket_type") == ALERT_TICKET_TYPE
     )
 
 
@@ -534,12 +578,20 @@ def chosen(ticket: str | None) -> str | None:
 def for_ticket(
     customer: str | None, ticket: str | None = None, fix: bool = False
 ) -> dict:
-    """Who Copilot goes to for this customer's work today, and why.
+    """Who takes this ticket today, and why (the owner, 28 Nov 2026).
+
+    A customer's ticket: its own Developers, then the common Seniors, then the common Developers
+    (`TICKET_STEPS`); an infrastructure alert: Infrastructure, then Infrastructure Senior
+    (`ALERT_STEPS`). The first step with someone working; of them, whoever already has the
+    ticket, else the next in turn (`next_in_turn`). A person a coordinator chose comes first;
+    `fix`: the customer's fix approver comes before the developers. With nobody working, the
+    project coordinators choose (its own, else the common ones, else a Leader).
 
     {"user", "step": chosen, fix_approver, developer, coordinator, leader or None, "why",
-     "away": why each skipped person is away, "coordinators": those who choose when no developer
-     can take it, "no_developer": no developer can take it, "developer_set": anyone is set as a
-     developer at all}. `fix`: the customer's fix approver comes before the developers."""
+     "away": why each skipped person is away, "coordinators": those who choose when nobody can
+     take it, "no_developer": nobody can take it, "developer_set": anyone is set to take it at
+     all, "alert": an infrastructure alert}."""
+    alert = is_alert(ticket)
     away = []
     person = chosen(ticket)
     if person:
@@ -552,38 +604,52 @@ def for_ticket(
                 "coordinators": [],
                 "no_developer": False,
                 "developer_set": True,
+                "alert": alert,
             }
         away.append(away_text(person))
-    steps = ((DEVELOPER, "customer"), (DEVELOPER, "common"))
-    if fix:
+    steps = ALERT_STEPS if alert else TICKET_STEPS
+    if fix and not alert:
         steps = ((FIX_APPROVER, "customer"), *steps)
-    found = resolve(DEVELOPER, customer, steps=steps, anyone=False)
+    found = resolve(INFRA if alert else DEVELOPER, customer, steps=steps, anyone=False)
     away += found["away"]
     if found["users"]:
         why = label(found)
         if away:
             why = "{0} ({1})".format(why, "; ".join(away))
+        holders = [u for u in _open_assignees(ticket) if u in found["users"]]
         return {
-            "user": ticket_assignment.least_busy(found["users"]),
+            "user": holders[0] if holders else next_in_turn(found["users"]),
             "step": "fix_approver" if found["role"] == FIX_APPROVER else "developer",
             "why": why,
             "away": away,
             "coordinators": [],
             "no_developer": False,
             "developer_set": True,
+            "alert": alert,
         }
-    developer_set = bool(developers(customer))
+    developer_set = bool(
+        [
+            u
+            for group in chain_groups(DEVELOPER, customer, steps)
+            for u in group["users"]
+        ]
+    )
     choosers = resolve(COORDINATOR, customer, anyone=False)
-    lead = ticket_assignment.least_busy(choosers["users"])
+    lead = next_in_turn(choosers["users"])
     if lead:
-        why = label(choosers)
-        why = "{0} ({1})".format(
-            why,
-            "; ".join(away)
-            if away
+        nobody = (
+            _("no Infrastructure person is working today")
+            if alert
+            else _("no developer is working today")
+        )
+        unset = (
+            _("nobody is set in Infrastructure")
+            if alert
             else _("the customer has no developer set")
-            if not developer_set
-            else _("no developer is working today"),
+        )
+        why = "{0} ({1})".format(
+            label(choosers),
+            "; ".join(away) if away else nobody if developer_set else unset,
         )
     else:
         why = (
@@ -601,6 +667,7 @@ def for_ticket(
         "coordinators": choosers["users"],
         "no_developer": True,
         "developer_set": developer_set,
+        "alert": alert,
     }
 
 
@@ -710,8 +777,8 @@ def _came_in_by(doc) -> str:
     return _("email")
 
 
-def _open_assignees(ticket: str) -> list[str]:
-    return ticket_assignment._open_assignees(str(ticket))
+def _open_assignees(ticket: str | None) -> list[str]:
+    return ticket_assignment._open_assignees(str(ticket)) if ticket else []
 
 
 def can_take_tickets(user: str) -> bool:
@@ -750,18 +817,51 @@ def notice_card(doc, found: dict, sent_at: str) -> dict:
 
     holders = _open_assignees(doc.name)
     holding = ", ".join(get_fullname(u) for u in holders) or _("nobody yet")
-    if found["no_developer"]:
+    if found.get("no_owner"):
+        owner = frappe.db.get_value(CUSTOMER, doc.customer, "ticket_owner")
+        if owner:
+            title = _(
+                "Ticket #{0} from {1}: the ticket owner and backup are away"
+            ).format(doc.name, doc.customer)
+            reason = _("Neither the ticket owner nor the backup is working today.")
+        else:
+            title = _("Ticket #{0} from {1}: no ticket owner is set").format(
+                doc.name, doc.customer
+            )
+            reason = _("The customer has no Ticket Owner (HD Customer → Ticket Owner).")
+        lines = [doc.subject or "", reason, _("Choose who takes it.")]
+    elif found["no_developer"] and found.get("alert"):
+        if found.get("developer_set"):
+            title = _("Alert #{0}: no Infrastructure person is working today").format(
+                doc.name
+            )
+            reason = "; ".join(found["away"]) or _(
+                "No Infrastructure person is working today."
+            )
+        else:
+            title = _("Alert #{0}: nobody is set in Infrastructure").format(doc.name)
+            reason = _(
+                "Nobody is set as Infrastructure or Infrastructure Senior (HDS Copilot Settings → People)."
+            )
+        lines = [
+            doc.subject or "",
+            reason,
+            _(
+                "Choose who takes it. Until you do, Copilot brings its work on this alert to you."
+            ),
+        ]
+    elif found["no_developer"]:
         if found.get("developer_set"):
             title = _("Ticket #{0} from {1}: no developer is working today").format(
                 doc.name, doc.customer or _("an unknown customer")
             )
             reason = "; ".join(found["away"]) or _("No developer is working today.")
         else:
-            title = _("Ticket #{0} from {1}: no developer is set").format(
+            title = _("Ticket #{0} from {1}: nobody is set to take it").format(
                 doc.name, doc.customer or _("an unknown customer")
             )
             reason = _(
-                "The customer has no developer set (HD Customer → Copilot People, or its Ticket Owner)."
+                "No Developer is set on the customer (HD Customer → Copilot People), and no Senior or Developer for every customer."
             )
         lines = [
             doc.subject or "",
@@ -823,8 +923,9 @@ def _configured(customer: str | None) -> bool:
 def on_ticket_insert(doc, method=None):
     """Hook: a new ticket's project coordinators hear of it, or choose who takes it, and the
     Leaders see it in TBO Support's panel (Phase 24). The error watch's own tickets are left to the
-    infrastructure people; an infrastructure alert's people hear it from Copilot's alert card
-    (`thread.on_ticket`), so the coordinators get no second card for it (the owner, 28 Nov 2026)."""
+    infrastructure people. An infrastructure alert's people hear it from Copilot's alert card
+    (`thread.on_ticket`); the coordinators are asked only when no Infrastructure person can take
+    it (the owner, 28 Nov 2026)."""
     try:
         if not doc.get("custom_copilot_source"):
             frappe.enqueue(
@@ -834,10 +935,9 @@ def on_ticket_insert(doc, method=None):
                 enqueue_after_commit=True,
                 now=frappe.flags.in_test,
             )
-        if (
-            doc.get("custom_copilot_source")
-            or doc.get("ticket_type") == ALERT_TICKET_TYPE
-            or not _configured(doc.customer)
+        alert = doc.get("ticket_type") == ALERT_TICKET_TYPE
+        if doc.get("custom_copilot_source") or (
+            not alert and not _configured(doc.customer)
         ):
             return
         frappe.enqueue(
@@ -880,25 +980,31 @@ def tell_leaders_of_ticket(ticket: str) -> list[str]:
 
 
 def tell_coordinators(ticket: str, again: bool = False) -> list[str]:
-    """Background: the coordinators' card for a ticket, and the choice when no developer can take
-    it. A new ticket is told only to project coordinators actually set; the choice, with nobody
-    set, goes to a Leader. Asked again, only people working today are asked (nothing on days
-    off). Returns who was told."""
+    """Background: the coordinators' card for a ticket, and the choice when nobody can take it. A
+    new ticket is told only to project coordinators actually set; the choice, with nobody set,
+    goes to a Leader. An alert gets only the choice (its people hear it from Copilot's alert card).
+    Asked again, only people working today are asked (nothing on days off). Returns who was
+    told."""
     settings = _settings()
     mode = settings.get("new_ticket_notice") or NOTICE_BOTH
     doc = frappe.get_doc(TICKET, str(ticket))
     found = for_ticket(doc.customer, doc.name)
-    if found["no_developer"] and _taken(doc.name):
-        # TBO Support already gave it to someone working today (its project team): nobody needs to
-        # choose
-        found = {**found, "no_developer": False}
-    if mode == NOTICE_OFF and not found["no_developer"]:
+    choose = waits_for_a_choice(doc, found)
+    if found.get("alert") and not choose:
         return []
-    if found["no_developer"]:
-        people = found["coordinators"] or (
-            [] if again else resolve(COORDINATOR, doc.customer)["users"]
+    if mode == NOTICE_OFF and not choose:
+        return []
+    if choose:
+        if not found.get("alert"):
+            found = {**found, "no_developer": True, "no_owner": True}
+        people = (
+            found["coordinators"]
+            or resolve(COORDINATOR, doc.customer, anyone=False)["users"]
+            or ([] if again else resolve(COORDINATOR, doc.customer)["users"])
         )
     else:
+        # someone has it: the card is news, with Assign to for a change
+        found = {**found, "no_developer": False}
         people = coordinators_today(doc.customer) or coordinators(doc.customer)
     people = [p for p in people if p not in (doc.raised_by, doc.owner)]
     if not people:
@@ -908,22 +1014,63 @@ def tell_coordinators(ticket: str, again: bool = False) -> list[str]:
     if again:
         subject = _("Still waiting: {0}").format(subject)
     told = deliver(people, reply, subject, doc.name, panel_only=mode == NOTICE_PANEL)
-    if found["no_developer"]:
+    if choose:
         doc.db_set("custom_copilot_waiting", 1, update_modified=False)
         if not again:
-            ticket_assignment.chat_line(
-                doc.name,
-                (
+            if found.get("no_owner"):
+                line = _(
+                    "No ticket owner or backup can take it; {0} asked to choose who takes it."
+                )
+            elif found.get("alert"):
+                line = (
                     _(
-                        "No developer is working today; {0} asked to choose who takes it."
+                        "No Infrastructure person is working today; {0} asked to choose who takes it."
                     )
                     if found.get("developer_set")
                     else _(
-                        "The customer has no developer set; {0} asked to choose who takes it."
+                        "Nobody is set in Infrastructure; {0} asked to choose who takes it."
                     )
-                ).format(", ".join(get_fullname(u) for u in told)),
+                )
+            else:
+                line = _(
+                    "No developer is working today; {0} asked to choose who takes it."
+                )
+            ticket_assignment.chat_line(
+                doc.name, line.format(", ".join(get_fullname(u) for u in told))
             )
     return told
+
+
+def waits_for_a_choice(doc, found: dict | None = None) -> bool:
+    """Whether the project coordinators must choose who takes the ticket (the owner, 28 Nov 2026):
+    an alert nobody in Infrastructure can take; a customer's ticket whose ticket owner and
+    backup can't (none set, or both away), unless someone already gave it to a person."""
+    if doc.get("ticket_type") == ALERT_TICKET_TYPE:
+        found = found or for_ticket(doc.customer, doc.name)
+        return bool(found["no_developer"]) and not _taken(doc.name)
+    if not doc.get("customer"):
+        return False
+    if ticket_assignment.pick(doc.customer) or chosen(doc.name):
+        return False
+    return not _given_by_a_person(doc.name)
+
+
+def _given_by_a_person(ticket: str) -> bool:
+    """Someone working today was given the ticket by a person (not TBO AI, not a team's rule)."""
+    from helpdesk.automation import automation_user
+
+    users = frappe.get_all(
+        "ToDo",
+        filters={
+            "reference_type": TICKET,
+            "reference_name": str(ticket),
+            "status": "Open",
+            "assignment_rule": ["is", "not set"],
+            "assigned_by": ["!=", automation_user()],
+        },
+        pluck="allocated_to",
+    )
+    return bool(working(users))
 
 
 def _taken(ticket: str) -> bool:
@@ -933,8 +1080,9 @@ def _taken(ticket: str) -> bool:
 
 
 def ask_again():
-    """06:45: tickets whose coordinators have not chosen yet are asked again; a ticket whose
-    developer is back, or that someone working today was given, stops waiting."""
+    """06:45: tickets whose coordinators have not chosen yet are asked again. One that a person
+    gave to someone stops waiting; one whose people are back goes to them (TBO AI assigns it,
+    `HDTicket.assign_customer_owner`) and stops waiting."""
     for name in frappe.get_all(
         TICKET,
         filters={
@@ -945,7 +1093,9 @@ def ask_again():
     ):
         try:
             doc = frappe.get_doc(TICKET, name)
-            if _taken(name) or not for_ticket(doc.customer, doc.name)["no_developer"]:
+            if not waits_for_a_choice(doc):
+                # someone has it, or its people are back: they take it (only who is missing)
+                doc.assign_customer_owner()
                 doc.db_set("custom_copilot_waiting", 0, update_modified=False)
                 continue
             tell_coordinators(name, again=True)

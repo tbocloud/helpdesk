@@ -395,9 +395,10 @@ class HDTicket(Document):
     def ticket_followers(self) -> list[str]:
         """The assignees and the customer's ticket owner, plus the backup while they
         cover for the owner; not the person making the change. A Sales Employee among
-        them is skipped by new_notification."""
+        them is skipped by new_notification. An infrastructure alert's updates never go to
+        the customer's ticket owner (the owner, 28 Nov 2026)."""
         people = set(_assignees(self._assign))
-        if self.customer:
+        if self.customer and not self.is_alert():
             customer = frappe.get_doc("HD Customer", self.customer)
             people.add(customer.ticket_owner)
             pick = customer.ticket_owner_today()
@@ -735,71 +736,66 @@ class HDTicket(Document):
             self.notify_agent(agent, "Assignment")
 
     def assign_customer_owner(self):
-        """Give a new ticket to its customer's ticket owner, the backup while the owner is
-        away, or else the least busy on the customer's project team who is working today
-        (helpdesk.ticket_assignment, docs/ticket-owners.md).
+        """Give a new ticket to its people (the owner, 28 Nov 2026; docs/ticket-owners.md).
 
-        Runs in after_insert, before Frappe's Assignment Rules (an on_update doc event),
-        which skip a ticket that already has an open assignment, so the owner wins over
-        the team round robin without a second ToDo. A rule's assignment that got in first
-        is withdrawn; a person's is kept. An infrastructure alert goes to the
-        Infrastructure people instead (`assign_alert`).
+        A customer's ticket: its ticket owner, else the backup while the owner is away
+        (`ticket_assignment.pick`), and beside them the ticket's developer from Copilot People
+        (`people.for_ticket`: the customer's own Developers, then the common Seniors, then the
+        common Developers, taking turns). With neither owner nor backup working, the project
+        coordinators choose (`people.tell_coordinators`); never the project team, "the least
+        busy" or the team's rotation. An infrastructure alert: Infrastructure, then
+        Infrastructure Senior (else the coordinators choose).
+
+        Runs in after_insert, before Frappe's Assignment Rules (an on_update doc event), which
+        skip a ticket that already has an open assignment, so the owner wins over the team
+        round robin. A rule's assignment that got in first is withdrawn; a person's is kept.
+        Called again (06:45, a customer set later) it adds only who is missing.
         """
-        if self.is_alert():
-            self.assign_alert()
-            return
-        if not self.customer:
+        if not self.customer and not self.is_alert():
             return
         from helpdesk import ticket_assignment
+        from helpdesk.copilot import people
 
-        customer = frappe.get_doc("HD Customer", self.customer)
-        pick = ticket_assignment.pick(customer)
-        if not pick:
-            return
         open_todos = self.open_assignments()
-        if any(not todo.assignment_rule for todo in open_todos):
+        ours = automation_user()
+        if any(
+            not todo.assignment_rule and todo.assigned_by != ours for todo in open_todos
+        ):
             return
         # every rule ToDo goes, even one for the owner, so the assignment is the owner's
         for todo in open_todos:
-            remove_assignment(
-                "HD Ticket", self.name, todo.allocated_to, ignore_permissions=True
-            )
-        add_assignment(
-            {
-                "assign_to": [pick["user"]],
-                "doctype": "HD Ticket",
-                "name": self.name,
-                "assigned_by": automation_user(),
-            },
-            ignore_permissions=True,
+            if todo.assignment_rule:
+                remove_assignment(
+                    "HD Ticket", self.name, todo.allocated_to, ignore_permissions=True
+                )
+        have = {todo.allocated_to for todo in open_todos if not todo.assignment_rule}
+        if not self.is_alert():
+            customer = frappe.get_doc("HD Customer", self.customer)
+            pick = ticket_assignment.pick(customer)
+            if pick and pick["user"] not in have:
+                self.give_to(pick["user"])
+                have.add(pick["user"])
+                self.log_owner_assignment(pick, customer.name)
+                self.notify_ticket_owner(pick)
+                self.notify_backup_owner(pick, customer.backup_ticket_owner)
+                ticket_assignment.tell_chat_about(self.name, pick, customer.name)
+        found = people.for_ticket(self.customer, self.name)
+        if found["no_developer"] or not found["user"] or found["user"] in have:
+            return
+        self.give_to(found["user"])
+        name = get_fullname(found["user"])
+        activity = log_ticket_activity(
+            self.name, _("assigned {0}: {1}").format(name, found["why"])
         )
-        # the ToDo wrote _assign to the database; keep this copy in step with it, so a
-        # later save of this document in the same request doesn't write the old value back
-        self.update({"_assign": frappe.db.get_value("HD Ticket", self.name, "_assign")})
-        self.log_owner_assignment(pick, customer.name)
-        self.notify_ticket_owner(pick)
-        self.notify_backup_owner(pick, customer.backup_ticket_owner)
-        ticket_assignment.tell_chat_about(self.name, pick, customer.name)
+        # credited to the automation user, not whoever's session created the ticket
+        activity.db_set("owner", automation_user(), update_modified=False)
+        self.notify_assignee(found)
+        ticket_assignment.chat_line(
+            self.name, _("Assigned to {0}: {1}.").format(name, found["why"])
+        )
 
-    def assign_alert(self):
-        """An infrastructure alert (the owner, 28 Nov 2026): the least busy Infrastructure
-        person working today (else Infrastructure Senior, else a Leader), as repair work goes;
-        never the customer's ticket owner. A rule's assignment that got in first is
-        withdrawn; a person's is kept."""
-        from helpdesk.repairs import devops_engineers
-        from helpdesk.ticket_assignment import least_busy
-        from helpdesk.work_reminders import notify_users
-
-        open_todos = self.open_assignments()
-        if any(not todo.assignment_rule for todo in open_todos):
-            return
-        user = least_busy(devops_engineers())
-        if not user:
-            return
-        for todo in open_todos:
-            remove_assignment(
-                "HD Ticket", self.name, todo.allocated_to, ignore_permissions=True
-            )
+    def give_to(self, user: str):
+        """One more assignee, by TBO AI."""
         add_assignment(
             {
                 "assign_to": [user],
@@ -809,22 +805,9 @@ class HDTicket(Document):
             },
             ignore_permissions=True,
         )
-        # as in assign_customer_owner: keep this copy in step with the ToDo's _assign
+        # the ToDo wrote _assign to the database; keep this copy in step with it, so a
+        # later save of this document in the same request doesn't write the old value back
         self.update({"_assign": frappe.db.get_value("HD Ticket", self.name, "_assign")})
-        activity = log_ticket_activity(
-            self.name,
-            _(
-                "assigned {0}: an infrastructure alert, for the Infrastructure people"
-            ).format(get_fullname(user)),
-        )
-        activity.db_set("owner", automation_user(), update_modified=False)
-        notify_users(
-            [user],
-            "HD Ticket",
-            self.name,
-            _("New alert #{0} assigned to you: {1}").format(self.name, self.subject),
-            notification_type="New Ticket",
-        )
 
     def assign_owner_of_customer_set_later(self):
         """A ticket that came in without a customer and is still unassigned gets the
@@ -846,7 +829,41 @@ class HDTicket(Document):
                 "reference_name": str(self.name),
                 "status": "Open",
             },
-            fields=["allocated_to", "assignment_rule"],
+            fields=["allocated_to", "assignment_rule", "assigned_by"],
+        )
+
+    def notify_assignee(self, found: dict):
+        """The assignee's notice: the helpdesk panel plus a Teams DM (or email) through
+        notify_users. A plain assignment sends no chat message, so this is the only one.
+        None when they raised the ticket themselves."""
+        user = found["user"]
+        if user in self.raisers():
+            return
+        if found.get("alert"):
+            first = _("New alert #{0} assigned to you: {1}").format(
+                self.name, self.subject
+            )
+        else:
+            first = _("New ticket #{0} from {1} assigned to you: {2}").format(
+                self.name, self.customer, self.subject
+            )
+        lines = [first]
+        details = [_("Priority: {0}").format(self.priority)] if self.priority else []
+        if self.response_by:
+            details.append(
+                _("First response due {0}").format(
+                    format_datetime(self.response_by, "d MMM, HH:mm")
+                )
+            )
+        if details:
+            lines.append(" · ".join(details))
+        lines.append(_("Why you: {0}.").format(found["why"]))
+        notify_users(
+            [user],
+            "HD Ticket",
+            self.name,
+            "\n".join(lines),
+            notification_type="New Ticket",
         )
 
     def log_owner_assignment(self, pick: dict, customer: str):
@@ -1824,6 +1841,8 @@ def has_permission(doc, user=None):
     user = user or frappe.session.user
     if is_admin(user):
         return True
+    if doc.get("ticket_type") == ALERT_TICKET_TYPE and not _may_see_alert(doc, user):
+        return False
     # everyone, content-only users included, opens the tickets they raised or own;
     # this matches _get_base_visibility, which their list query uses
     if user in (doc.contact, doc.raised_by, doc.owner):
@@ -1849,6 +1868,15 @@ def _agent_has_permission(doc, user: str) -> bool:
         "HD Settings", "do_not_restrict_tickets_without_an_agent_group"
     )
     if show_tickets_without_team and not doc.get("agent_group"):
+        return True
+    # a customer's ticket owner and backup see its tickets: they follow them, though they no
+    # longer take them (the owner, 28 Nov 2026)
+    if doc.get("customer") and user in (
+        frappe.db.get_value(
+            "HD Customer", doc.customer, ["ticket_owner", "backup_ticket_owner"]
+        )
+        or ()
+    ):
         return True
 
     if doc.get("_assign"):
@@ -1877,10 +1905,45 @@ def permission_query(user: str | None = None):
         return
     if sees_no_tickets(user):
         # content and department staff don't work tickets; tickets they raised stay theirs
-        return _get_base_visibility(user)
-    if not is_agent(user):
-        return _customer_query(user)
-    return _agent_query(user)
+        query = _get_base_visibility(user)
+    elif not is_agent(user):
+        query = _customer_query(user)
+    else:
+        query = _agent_query(user)
+    return _without_others_alerts(user, query)
+
+
+def _sees_every_alert(user: str) -> bool:
+    """Infrastructure alerts are seen only by their people (the owner, 28 Nov 2026): the
+    Infrastructure people, Infrastructure Seniors, Leaders and the Project Coordinators for
+    every customer (`people.sees_alerts`), and the System Managers who run the site."""
+    from helpdesk.copilot import people
+
+    return "System Manager" in frappe.get_roles(user) or people.sees_alerts(user)
+
+
+def _may_see_alert(doc, user: str) -> bool:
+    """`_sees_every_alert`, or one of the alert customer's own Project Coordinators."""
+    from helpdesk.copilot import people
+
+    return _sees_every_alert(user) or user in people.own_coordinators(
+        doc.get("customer")
+    )
+
+
+def _without_others_alerts(user: str, query: str | None) -> str | None:
+    """`query` without the alerts `user` may not see (`_may_see_alert`)."""
+    from helpdesk.copilot import people
+
+    if _sees_every_alert(user):
+        return query
+    clause = "ifnull(`tabHD Ticket`.ticket_type, '') != " + frappe.db.escape(
+        ALERT_TICKET_TYPE
+    )
+    own = people.coordinated_customers(user)
+    if own:
+        clause = f"({clause} OR {_build_in_clause('customer', own)})"
+    return f"({query}) AND {clause}" if query else clause
 
 
 def _customer_query(user: str) -> str:
@@ -1915,6 +1978,12 @@ def _agent_query(user: str) -> str | None:
             query += " OR (`tabHD Ticket`.agent_group is null)"
         return query
 
+    # a customer's ticket owner and backup see its tickets (the owner, 28 Nov 2026)
+    u = frappe.db.escape(user)
+    query += (
+        " OR (`tabHD Ticket`.customer in (select `name` from `tabHD Customer` "
+        f"where `ticket_owner` = {u} or `backup_ticket_owner` = {u}))"
+    )
     # tickets assigned to the user, matched exactly through their open ToDos
     # (JSON_SEARCH on `_assign` reads `_` and `%` in a user ID as wildcards)
     query += (

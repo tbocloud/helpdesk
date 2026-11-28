@@ -88,21 +88,15 @@ class TicketAssignmentCase(FrappeTestCase):
 
 
 class TestNewTickets(TicketAssignmentCase):
-    def test_the_least_busy_on_the_project_team_takes_it_when_owner_and_backup_are_away(
-        self,
-    ):
+    def test_the_project_team_never_takes_it_when_owner_and_backup_are_away(self):
+        # the owner, 28 Nov 2026: no "least busy on the project team"; the coordinators choose
         self.away(OWNER, BACKUP)
-        # an older ticket keeps the developer busy
         make_assignment("HD Ticket", self.ticket(), DEV_BUSY[0])
 
         ticket = self.ticket(customer=CUSTOMER)
 
-        self.assertEqual(get_open_assignees(ticket), [DEV_FREE[0]])
-        notes = get_ticket_chat_notes(ticket)
-        self.assertEqual(len(notes), 1)
-        self.assertIn("Arjun Menon, the least busy on", notes[0])
-        self.assertIn("Rahul Nair is on leave until", notes[0])
-        self.assertTrue(
+        self.assertEqual(get_open_assignees(ticket), [])
+        self.assertFalse(
             frappe.db.exists(
                 "HD Ticket Activity",
                 {"ticket": ticket, "action": ("like", "%least busy on%project team%")},
@@ -141,18 +135,25 @@ class TestNewTickets(TicketAssignmentCase):
         self.assertNotIn(COORDINATOR[0], get_open_assignees(ticket))
 
     def test_the_team_rule_skips_people_on_leave_and_picks_the_least_busy(self):
-        self.away(OWNER, BACKUP, ROTA_AWAY)
+        # a ticket with no customer still follows its team's rule
+        self.away(ROTA_AWAY)
         make_assignment("HD Ticket", self.ticket(), ROTA_BUSY[0])
 
-        ticket = self.ticket(customer=NO_PROJECT, agent_group=TEAM)
+        ticket = self.ticket(agent_group=TEAM)
 
         self.assertEqual(get_open_assignees(ticket), [ROTA_FREE[0]])
 
     def test_nobody_on_leave_is_picked_when_the_whole_team_is_away(self):
-        self.away(OWNER, BACKUP, ROTA_AWAY, ROTA_BUSY, ROTA_FREE)
+        self.away(ROTA_AWAY, ROTA_BUSY, ROTA_FREE)
 
+        ticket = self.ticket(agent_group=TEAM)
+
+        self.assertEqual(get_open_assignees(ticket), [])
+
+    def test_the_team_rule_never_takes_a_customers_ticket(self):
+        # the owner, 28 Nov 2026: with no owner or backup working, the coordinators choose
+        self.away(OWNER, BACKUP)
         ticket = self.ticket(customer=NO_PROJECT, agent_group=TEAM)
-
         self.assertEqual(get_open_assignees(ticket), [])
 
 
@@ -269,20 +270,6 @@ class TestLeave(TicketAssignmentCase):
 
 
 class TestCopilotDeveloper(TicketAssignmentCase):
-    def test_the_developer_is_whoever_takes_the_customers_tickets_today(self):
-        self.assertEqual(ticket_assignment.developer_of(CUSTOMER), OWNER[0])
-        self.away(OWNER)
-        self.assertEqual(ticket_assignment.developer_of(CUSTOMER), BACKUP[0])
-
-    def test_the_old_field_counts_only_without_owners(self):
-        make_owned_customer(NO_PROJECT, None, None)
-        frappe.db.set_value(
-            "HD Customer", NO_PROJECT, "custom_assigned_developer", DEV_FREE[0]
-        )
-        self.assertEqual(ticket_assignment.developer_of(NO_PROJECT), DEV_FREE[0])
-        self.away(DEV_FREE)
-        self.assertIsNone(ticket_assignment.developer_of(NO_PROJECT))
-
     def test_the_patch_makes_the_old_developer_the_owner(self):
         from helpdesk.patches.v16_0_2 import copilot_developer_is_ticket_owner
 

@@ -89,7 +89,11 @@ class TestChecklist(SetupCase):
 
     def test_each_step_turns_its_line_green(self):
         frappe.db.set_value("HDS Support Connection", self.conn, NEW_CLIENT)
-        frappe.db.set_value("HD Customer", self.customer, "ticket_owner", self.owner)
+        # someone in Copilot People takes the customer's tickets (a Ticket Owner no longer does)
+        setup.save_people(
+            self.customer,
+            [{"role": "Developer", "person": self.owner, "level": "Main"}],
+        )
         self.card(apps=APPS, last_synced=now_datetime())
         frappe.db.set_value("HD Customer", self.customer, "custom_copilot_enabled", 1)
 
@@ -97,7 +101,7 @@ class TestChecklist(SetupCase):
 
         self.assertEqual(result["ready"], {"done": 6, "of": 6, "needs": []})
         self.assertEqual(result["work_goes_to"]["developers"][0]["user"], self.owner)
-        self.assertEqual(result["work_goes_to"]["developers_from"], "owner")
+        self.assertEqual(result["work_goes_to"]["developers_from"], "customer")
 
     def test_a_card_without_apps_asks_for_them(self):
         self.card()
@@ -335,11 +339,15 @@ class TestPeople(SetupCase):
             ["Developer", "Fix Approver", "Project Coordinator"],
         )
 
-        # an empty list clears them, and the Ticket Owner takes the developer's place again
+        # an empty list clears them; a Ticket Owner never takes the developer's place (the
+        # owner, 28 Nov 2026): the common people do
         frappe.db.set_value("HD Customer", self.customer, "ticket_owner", self.agent)
         result = setup.save_people(self.customer, [])
         self.assertEqual(result["people"]["rows"], [])
-        self.assertEqual(result["work_goes_to"]["developers_from"], "owner")
+        self.assertEqual(result["work_goes_to"]["developers_from"], "common")
+        self.assertNotIn(
+            self.agent, [p["user"] for p in result["work_goes_to"]["developers"]]
+        )
 
     def test_rows_that_are_refused(self):
         outsider = create_user("setup.outsider@example.com").name

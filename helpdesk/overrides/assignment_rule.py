@@ -77,8 +77,16 @@ class HelpdeskAssignmentRule(AssignmentRule):
         agent, not a Sales Employee), Active before Away: the least busy for Round Robin
         and Load Balancing, the weighted pick for Weighted Distribution. Nobody when no one
         in the rule is working: the ticket then waits for its coordinators
-        (ticket_assignment.ask_for_unassigned) instead of going to someone away."""
+        (ticket_assignment.ask_for_unassigned) instead of going to someone away.
+
+        Never a customer's ticket or an infrastructure alert: Copilot People names who takes
+        those, and with nobody working the project coordinators choose (the owner, 28 Nov
+        2026)."""
+        from helpdesk.consts import ALERT_TICKET_TYPE
         from helpdesk.ticket_assignment import least_busy, working_today
+
+        if doc.get("customer") or doc.get("ticket_type") == ALERT_TICKET_TYPE:
+            return None
 
         fieldname = (
             "weighted_users" if self.rule == "Weighted Distribution" else "users"

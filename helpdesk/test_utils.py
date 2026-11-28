@@ -215,6 +215,23 @@ def get_ticket_owner_activity(ticket) -> list[str]:
     )
 
 
+def get_auto_assignment_activity(ticket) -> list[str]:
+    """The ticket's activity lines in which TBO AI gave it to someone (Copilot People's
+    choice, HDTicket.assign_customer_owner), oldest first."""
+    from helpdesk.automation import automation_user
+
+    return frappe.get_all(
+        "HD Ticket Activity",
+        filters={
+            "ticket": str(ticket),
+            "action": ("like", "assigned %: %"),
+            "owner": automation_user(),
+        },
+        order_by="creation asc",
+        pluck="action",
+    )
+
+
 def get_ticket_chat_notes(ticket) -> list[str]:
     """The note lines in a ticket's Copilot chat (who it was assigned to and why, moves while
     someone is on leave), oldest first."""

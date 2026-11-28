@@ -1,15 +1,18 @@
-"""Who takes a ticket today (Phase 12, docs/ticket-owners.md).
+"""Who takes a ticket today (Phase 12, docs/ticket-owners.md; the owner's rules of 28 Nov 2026).
 
-A new ticket goes to the first of these who is working today: the customer's ticket owner,
-the backup owner (HDCustomer.ticket_owner_today), the least busy developer or support engineer
-on the customer's project team, then the least busy agent of the team's assignment rule
-(overrides/assignment_rule.py). Working today means an active agent, not a Sales Employee,
-not on approved leave (a half day still counts as working) and not set to Unavailable.
+A customer's new ticket goes to its ticket owner, or the backup owner while the owner isn't
+working (HDCustomer.ticket_owner_today), and beside them to the ticket's developer from Copilot
+People (helpdesk.copilot.people.for_ticket: the customer's own Developers, then the common Seniors,
+then the common Developers, taking turns). Never the customer's project team or "the least busy".
+Working today means an active agent, not a Sales Employee, not on approved leave (a half day still
+counts as working) and not set to Unavailable. An infrastructure alert goes to Infrastructure,
+then Infrastructure Senior. A ticket with no customer follows the team's assignment rule
+(overrides/assignment_rule.py), which never takes a customer's ticket or an alert.
 
-When nobody can take it, the ticket waits unassigned and the customer's project coordinators
-are asked to assign someone. Each morning, after the leave sync, the open tickets of people
-on leave move along the same chain, and go back when they return if nobody worked on them
-meanwhile. Each step leaves a line in the ticket's chat, so everyone sees why.
+When neither the owner nor the backup can take it, the project coordinators choose (their card,
+helpdesk.copilot.people.tell_coordinators). Each morning, after the leave sync, the open tickets
+of people on leave move along the same chain, and go back when they return if nobody worked on
+them meanwhile. Each step leaves a line in the ticket's chat, so everyone sees why.
 """
 
 import frappe
@@ -19,8 +22,6 @@ from frappe.utils import add_days, add_to_date, formatdate, get_fullname, now_da
 from helpdesk.automation import automation_user
 from helpdesk.utils import add_assignment, remove_assignment
 
-# Project User.custom_role values whose members take the customer's tickets
-PROJECT_TEAM_ROLES = ("Developer", "Support Engineer")
 # status categories of tickets someone still has to work on
 OPEN_CATEGORIES = ("Open", "Paused")
 # a new ticket still unassigned after this long is brought to the coordinators
@@ -146,52 +147,22 @@ def admins() -> list[str]:
     )
 
 
-def developer_of(customer: str | None) -> str | None:
-    """The customer's developer for Copilot's hand-overs, approvals and news: whoever takes
-    the customer's tickets today (the owner, else the backup, else the project team), else the
-    older Copilot "Assigned Developer" field when they are not on leave."""
-    if not customer:
-        return None
-    found = pick(customer)
-    if found:
-        return found["user"]
-    from helpdesk.work_calendar import on_leave
-
-    legacy = frappe.db.get_value("HD Customer", customer, "custom_assigned_developer")
-    if legacy and legacy not in on_leave(users=[legacy]):
-        return legacy
-    return None
-
-
 # --- the chain -----------------------------------------------------------------------------------
 
 
 def pick(customer) -> dict | None:
-    """The first of the customer's owner, backup and project team who is working today:
-    {"user", "step": owner, backup or project, "backup": not the owner, "away", "until",
-    "reason"}. None when none of them is, and the team's assignment rule decides."""
+    """The customer's owner, else its backup, whoever is working today: {"user", "step": owner
+    or backup, "backup": not the owner, "away", "until", "reason"}. None when neither is (or none
+    is set): the project coordinators choose; never the project team or the team's rule (the
+    owner, 28 Nov 2026)."""
+    if not customer:
+        return None
     doc = (
         frappe.get_doc("HD Customer", customer)
         if isinstance(customer, str)
         else customer
     )
-    return doc.ticket_owner_today() or from_project_team(doc)
-
-
-def from_project_team(customer) -> dict | None:
-    """The least busy developer or support engineer on the customer's project team who is
-    working today."""
-    team = project_members(customer_projects(customer.name), PROJECT_TEAM_ROLES)
-    working = working_today(team)
-    user = least_busy([u for u in team if u in working])
-    if not user:
-        return None
-    why = (
-        absence(customer.ticket_owner)
-        if customer.ticket_owner
-        else {"away": None, "until": None, "reason": None}
-    )
-    return {"user": user, "step": "project", "backup": True, **why}
+    return doc.ticket_owner_today()
 
 
 def why_text(found: dict) -> str:
@@ -224,17 +195,9 @@ def tell_chat_about(ticket: str, found: dict, customer: str):
     why = why_text(found)
     if found["step"] == "owner":
         text = _("Assigned to {0}, {1}'s ticket owner.").format(name, customer)
-    elif found["step"] == "backup":
+    else:
         text = _("Assigned to {0}, {1}'s backup ticket owner, because {2}.").format(
             name, customer, why
-        )
-    elif why:
-        text = _(
-            "Assigned to {0}, the least busy on {1}'s project team, because {2}."
-        ).format(name, customer, why)
-    else:
-        text = _("Assigned to {0}, the least busy on {1}'s project team.").format(
-            name, customer
         )
     chat_line(ticket, text)
 
@@ -245,7 +208,8 @@ def tell_chat_about(ticket: str, found: dict, customer: str):
 def ask_for_unassigned():
     """Scheduler: a customer's open ticket nobody has taken a few minutes after it came in
     (everyone who could take it is away) goes to the customer's coordinators, else the
-    admins, working today. Once per ticket."""
+    admins, working today. Once per ticket; not one Copilot People's coordinators were already
+    asked about (`custom_copilot_waiting`)."""
     since = add_days(now_datetime(), -2)
     before = add_to_date(now_datetime(), minutes=-ASK_AFTER_MINUTES)
     for row in frappe.get_all(
@@ -254,6 +218,7 @@ def ask_for_unassigned():
             "status_category": "Open",
             "customer": ["is", "set"],
             "creation": ["between", [since, before]],
+            "custom_copilot_waiting": ["!=", 1],
         },
         fields=["name", "customer", "subject", "_assign"],
     ):
@@ -308,9 +273,10 @@ def daily():
 
 
 def hand_over_from_leave(day=None) -> list[dict]:
-    """Every open ticket whose assignees are all on leave today goes to the next in the chain
-    (owner, backup, project team, the team's rule); when nobody is free, the coordinators
-    are asked. Returns [{"ticket", "from", "to"}]."""
+    """Every open ticket whose assignees are all on leave today goes to the next in the chain: a
+    customer's ticket to its owner or backup and its developer, an alert to Infrastructure or
+    Infrastructure Senior, any other ticket to the team's rule. When nobody is free, the
+    coordinators choose. Returns [{"ticket", "from", "to"}]."""
     from helpdesk.work_calendar import on_leave
 
     away = on_leave(day)
@@ -356,30 +322,41 @@ def _open_assignees(ticket: str) -> list[str]:
 
 
 def _move(ticket, assignees: list[str], away: dict) -> str | None:
-    """Give `ticket` to the next person in the chain instead of `assignees` (all away)."""
+    """Give `ticket` to the next people in the chain instead of `assignees` (all away)."""
+    from helpdesk.consts import ALERT_TICKET_TYPE
+    from helpdesk.copilot import people
+
     first = assignees[0]
     until = away.get(first)
-    found = pick(ticket.customer) if ticket.customer else None
     for user in assignees:
         remove_assignment("HD Ticket", ticket.name, user, ignore_permissions=True)
-    if found:
-        to = found["user"]
-        add_assignment(
-            {
-                "assign_to": [to],
-                "doctype": "HD Ticket",
-                "name": ticket.name,
-                "assigned_by": automation_user(),
-            },
-            ignore_permissions=True,
-        )
+    alert = ticket.get("ticket_type") == ALERT_TICKET_TYPE
+    by_people = alert or bool(ticket.customer)
+    if by_people:
+        given = []
+        found = None if alert else pick(ticket.customer)
+        if found:
+            given.append(found["user"])
+        developer = people.for_ticket(ticket.customer, ticket.name)
+        if not developer["no_developer"] and developer["user"] not in given + [None]:
+            given.append(developer["user"])
+        for user in given:
+            add_assignment(
+                {
+                    "assign_to": [user],
+                    "doctype": "HD Ticket",
+                    "name": ticket.name,
+                    "assigned_by": automation_user(),
+                },
+                ignore_permissions=True,
+            )
     else:
         # the team's assignment rule, which only picks people working today
         from frappe.automation.doctype.assignment_rule.assignment_rule import apply
 
         apply(frappe.get_doc("HD Ticket", ticket.name))
-        now = _open_assignees(ticket.name)
-        to = now[0] if now else None
+        given = _open_assignees(ticket.name)[:1]
+    to = given[0] if given else None
     if not ticket.get("custom_away_assignee"):
         frappe.db.set_value(
             "HD Ticket",
@@ -390,13 +367,14 @@ def _move(ticket, assignees: list[str], away: dict) -> str | None:
     why = _("{0} is on leave until {1}").format(
         get_fullname(first), formatdate(until, "EEE d MMM")
     )
-    if to:
-        _log(ticket.name, _("moved to {0}: {1}").format(get_fullname(to), why))
-        chat_line(ticket.name, _("Moved to {0}: {1}.").format(get_fullname(to), why))
+    if given:
+        names = ", ".join(get_fullname(u) for u in given)
+        _log(ticket.name, _("moved to {0}: {1}").format(names, why))
+        chat_line(ticket.name, _("Moved to {0}: {1}.").format(names, why))
         from helpdesk.work_reminders import notify_users
 
         notify_users(
-            [to],
+            given,
             "HD Ticket",
             ticket.name,
             _("Ticket #{0} from {1} moved to you while {2}: {3}").format(
@@ -409,8 +387,11 @@ def _move(ticket, assignees: list[str], away: dict) -> str | None:
         chat_line(
             ticket.name, _("Unassigned: {0}, and nobody else is free.").format(why)
         )
-        if ticket.customer:
-            ask_coordinators(ticket.name, ticket.customer, ticket.subject)
+    if by_people and people.waits_for_a_choice(
+        frappe.get_doc("HD Ticket", ticket.name)
+    ):
+        # no owner or backup (or, for an alert, nobody in Infrastructure): the coordinators choose
+        people.tell_coordinators(ticket.name)
     return to
 
 

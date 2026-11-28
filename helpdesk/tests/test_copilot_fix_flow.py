@@ -23,6 +23,7 @@ from helpdesk.test_utils import (
     make_hd_pull_request,
     make_site_registry,
     make_ticket,
+    set_customer_people,
 )
 
 REPO = "tbocloud/tbo-copilot-sandbox"
@@ -39,9 +40,9 @@ class FixCase(FrappeTestCase):
         self.senior = create_agent("fix.senior@example.com").name
         self.settings(shadow_mode=0)
         self.customer = create_customer("Fix Flow Co").name
-        frappe.db.set_value(
-            "HD Customer", self.customer, "custom_assigned_developer", self.developer
-        )
+        # the customer's own developer in Copilot People (a Ticket Owner or the older Assigned
+        # Developer field no longer counts: the owner, 28 Nov 2026)
+        set_customer_people(self.customer, developers=[self.developer])
         self.project = make_customer_project(
             self.customer,
             "Fix Flow Co support",
