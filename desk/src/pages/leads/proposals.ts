@@ -126,12 +126,16 @@ export interface Questionnaire {
 export type StepSkipStatus = "Skipped" | "Not used";
 /** a proposal made and sent by hand, recorded with the file that went */
 export const SENT_OUTSIDE = "Sent outside";
+/** that proposal accepted by the client, as a person recorded: done, and not undone */
+export const ACCEPTED_OUTSIDE = "Accepted outside";
+type SettledOutside = typeof SENT_OUTSIDE | typeof ACCEPTED_OUTSIDE;
 
 /** What the signed-in person may do with a step (the ERP site decides). */
 export type StepAction =
   | "open"
   | "create"
   | "send_outside"
+  | "mark_accepted"
   | "skip"
   | "bring_back";
 
@@ -141,13 +145,8 @@ export interface DocumentStep {
   label: string;
   name: string | null;
   title: string | null;
-  /** the step's status: its document's, or Skipped / Not used / Sent outside */
-  status:
-    | ProposalStatus
-    | StepSkipStatus
-    | typeof SENT_OUTSIDE
-    | "Created"
-    | null;
+  /** the step's status: its document's, or Skipped / Not used / Sent or Accepted outside */
+  status: ProposalStatus | StepSkipStatus | SettledOutside | "Created" | null;
   status_label: string | null;
   /** the document's own status, whatever the step shows */
   document_status?: ProposalStatus | null;
@@ -157,14 +156,14 @@ export interface DocumentStep {
   quotation_status: string | null;
   /** the project's link (the Project step) */
   url?: string | null;
-  /** skipped, marked not used or sent outside: who, when and why */
+  /** skipped, marked not used, sent or accepted outside: who, when and why */
   skipped?: null | {
-    status: StepSkipStatus | typeof SENT_OUTSIDE;
+    status: StepSkipStatus | SettledOutside;
     reason: string;
     by: string;
     by_name: string | null;
     on: string;
-    /** sent outside: the lead's file that went, while it is still on the lead */
+    /** sent or accepted outside: the lead's file that went, while it is still on the lead */
     file?: string | null;
     file_name?: string | null;
   };
@@ -851,8 +850,15 @@ export interface Proposal {
     decided_by_email?: string | null;
     decided_by_designation?: string | null;
     decline_reason?: string | null;
+    /** the client accepted outside the page: who recorded it, and how they accepted */
+    accepted_by_user?: string | null;
+    acceptance_note?: string | null;
   };
+  /** who marked it accepted for the client (full name), else null */
+  accepted_by?: string | null;
   can_write: boolean;
+  /** with the client and the person may steer the lead: Mark accepted (the ERP site decides) */
+  can_mark_accepted?: boolean;
   /** why Send is off now, in words; empty when it can be sent */
   send_blockers: string[];
   /** the same without the email account: why Share link is off */

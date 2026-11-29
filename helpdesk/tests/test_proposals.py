@@ -378,6 +378,35 @@ class TestProposals(FrappeTestCase):
             ],
         )
 
+    def test_a_proposal_accepted_outside_its_page_goes_to_the_erp_site(self):
+        chain = {"steps": [], "next": None}
+        self.crm.lead_answers["mark_accepted"] = chain
+        self.assertEqual(
+            proposals_api.mark_accepted("CRM-LEAD-1", "  Yes on the call  "), chain
+        )
+        # refused here before anything is sent: no note, a note too long
+        for bad in (
+            lambda: proposals_api.mark_accepted("CRM-LEAD-1", "   "),
+            lambda: proposals_api.mark_accepted("CRM-LEAD-1", "x" * 501),
+        ):
+            with self.assertRaises(frappe.ValidationError):
+                bad()
+        calls = [c for c in self.crm.lead_calls if c[0] != "get_proposal_options"]
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "mark_accepted",
+                    True,
+                    {
+                        "lead": "CRM-LEAD-1",
+                        "note": "Yes on the call",
+                        "acting_user": BDE,
+                    },
+                )
+            ],
+        )
+
     def test_a_proposal_sent_outside_goes_to_the_erp_site_with_its_file(self):
         chain = {"steps": [], "next": None}
         self.crm.lead_answers["mark_sent_outside"] = chain

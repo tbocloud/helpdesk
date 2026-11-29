@@ -74,6 +74,7 @@ sending `acting_user`; each maps 1:1 to `tbo_smart.api.hub_proposals.<same name>
 | `create_document(source, document_type, lead)`, `get_document_chain(lead)` | A step's document (`Quotation`, `Work Order`, `BRD`, `SRS`, `Implementation Plan`; anything else refused here) from the accepted `source`, or from the `lead` when no document before it is accepted (one of the two is required here); the lead's chain. `get_lead` carries the chain too (`documents`) |
 | `skip_steps(lead, document_types, reason, status)`, `bring_back_step(lead, document_type)` | Skip steps (`Skipped`) or mark earlier ones `Not used`, with a reason; bring one back. Refused here before sending: no step, steps not sent as a list, a blank reason or one over 500 characters, another status. The ERP site decides who may and what may be skipped |
 | `mark_sent_outside(lead, filename, content, note)` | A proposal sent outside the system, with the file that went (below, Sent outside the system). Refused here before sending: no file, one over 10 MB, a note over 500 characters. Needs TBO Smart's hub proposals API v3.1 on the ERP site; an older one answers that TBO Smart needs updating |
+| `mark_accepted(lead, note)` | The client accepted the proposal outside its page (below, Accepted outside the page). Refused here before sending: a blank note or one over 500 characters. Needs TBO Smart's hub proposals API v3.3 on the ERP site; an older one answers that TBO Smart needs updating |
 | `create_project_from_lead(lead)` | The hub project straight from the lead, once, when no plan makes it (below) |
 | `upload_proposal_image(name, filename, content)`, `use_library_image(name, image)` | Images over 5 MB or not base64 are refused here before anything is sent |
 | `save_template(data)`, `set_default_letter_head(letter_head)` | |
@@ -127,12 +128,20 @@ do with it:
 - **Sent outside the system…** (the Proposal step only, for the same people and with the same
   refusals as Skip): the dialog below. It shows when the step offers `send_outside` (TBO Smart's
   hub proposals API v3.2), or, from an older ERP site, `skip`.
+- **Mark accepted…** (the Proposal step only, for the same people as Skip): the dialog below. It
+  shows when the step offers `mark_accepted` (TBO Smart's hub proposals API v3.3): the proposal
+  is with the client (Sent or Viewed, the latest version) or was sent outside the system. While
+  it does, the card's header also shows **Mark accepted** as a secondary button beside the
+  primary one, so it isn't hidden in the menu.
 - **Bring back** a skipped step: it is a step to do again. On a proposal sent outside it reads
-  **Undo sent outside**; the file stays on the lead.
+  **Undo sent outside**; the file stays on the lead. A proposal accepted outside has no Bring
+  back: accepted stays, as the client's own acceptance does.
 
 A proposal **sent outside** shows a send icon, a *Sent outside* badge in the Sent colour, who,
 when and the note, and a link to the file that went (it opens from the ERP site, like the lead's
 Attachments); the card itself doesn't open (a draft left on it stays on the Proposals card).
+Once marked accepted it shows the green check, an *Accepted outside* badge in the Accepted colour,
+who marked it, when and how the client accepted, and the same file link.
 
 A chain started further on (a repeat client straight at the plan) shows the steps before it as
 **Not used**, with "…weren't used: the documents started further on." and **Mark them not used**:
@@ -166,6 +175,28 @@ lead to **Proposal Sent** (so the sales targets and the reports count it as a se
 owner. From the new-proposal page the lead opens afterwards; on the lead the chain is read again.
 A refusal (not the owner, a head or a manager; the proposal already with the client; a lost lead)
 shows in the dialog in the ERP site's words.
+
+### Accepted outside the page (`ProposalAcceptedDialog.vue`)
+
+The owner's request of 2026-11-28: a client who says yes by email, on a call or on a signed copy
+never presses Accept on the proposal's page, so the chain stopped at *Sent*. **Mark accepted** on
+the lead's Documents card (the header's secondary button, or the Proposal step's ⋯ menu) and in
+the proposal's own header (beside *Send again*, while the proposal says `can_mark_accepted`; its
+icon only on a phone) opens one dialog: what happens in plain words, **How did the client
+accept? (required)**, up to 500 characters, and **Mark accepted**, off until it is filled. The
+ERP site (TBO Smart's `client-documents.md` §9.1) then:
+
+- **sent from here**: marks the proposal **Accepted** exactly as the client's Accept does (its
+  quotation Accepted or the lead Closed – Won, and the next document prepared as a draft), with
+  who marked it and how; the proposal's tracking card shows "Marked accepted by Bina: The
+  director confirmed by email on 27 Nov";
+- **sent outside the system**: shows the step **Accepted outside** (done, the file kept), moves
+  the lead to **Closed – Won** and the chain on, the next document made from the lead.
+
+Either way it is a line on the lead's timeline and the owner is told. It can't be undone. A
+refusal (not sent yet, already accepted, an older version, past its validity or its price, not
+the owner, a head or a manager, a lost lead) shows in the dialog in the ERP site's words. On the
+lead the chain is read again; on the proposal the proposal is.
 
 ### Lead page: Proposals (`LeadProposals.vue`)
 

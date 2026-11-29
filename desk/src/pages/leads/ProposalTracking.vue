@@ -58,6 +58,18 @@
       </div>
     </dl>
     <p
+      v-if="proposal.accepted_by && t.acceptance_note"
+      class="mt-3 rounded-md bg-surface-gray-1 px-3 py-2 text-p-sm text-ink-gray-7"
+    >
+      {{
+        __(
+          "Marked accepted by {0}: {1}",
+          proposal.accepted_by,
+          t.acceptance_note
+        )
+      }}
+    </p>
+    <p
       v-if="t.decline_reason"
       class="mt-3 rounded-md bg-surface-gray-1 px-3 py-2 text-p-sm text-ink-gray-7"
     >
