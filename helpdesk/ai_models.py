@@ -463,7 +463,8 @@ def job_settings(days: int = 30) -> dict:
             {
                 "name": app["name"],
                 "note": _(app["note"]),
-                "coming": bool(app.get("coming")),
+                # every purpose of the application still waits for its phase
+                "coming": all(job in ai_engine.COMING_JOBS for job in app["purposes"]),
                 "own_only": bool(app.get("own_models_only")),
             }
             for app in ai_engine.APPLICATIONS
