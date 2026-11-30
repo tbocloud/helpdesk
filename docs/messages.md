@@ -636,7 +636,7 @@ the move at once (their choice confirms it).
 - A purpose **only its team sees**: its chats (Messages, the REST API), their messages and files, and their tickets
   (HD Ticket's list and record permissions) are seen only by that team's members (blank team: the front desk), the
   person who has the chat and System Managers (`hidden_purposes`, `may_see_chat`, `may_see_ticket`,
-  `ticket_condition`). The customer who raised a ticket still sees their own.
+  `ticket_condition`), while purposes are on. The customer who raised a ticket still sees their own.
 - Vacancies come from company knowledge (kind *Vacancy*, purpose *Jobs*); no ERP Job Applicant (decision 11).
 
 ### The AI receptionist per purpose (`ai_receptionist.take_turn`)

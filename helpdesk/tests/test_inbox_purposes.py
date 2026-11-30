@@ -331,6 +331,22 @@ class TestReading(PurposesCase):
         # the fallback purpose's AI still answers
         self.assertTrue(self.public_posts())
 
+    def test_a_routing_failure_leaves_the_chat_with_the_front_desk(self):
+        with patch.object(
+            inbox_purposes, "route", side_effect=frappe.ValidationError("broken")
+        ):
+            self.sales_chat()
+        row = self.row()
+        # the message is kept, the ticket stays with the front desk, and the AI still answers
+        self.assertTrue(
+            frappe.db.exists(chat_messages.MESSAGE, {"chatwoot_message_id": self.mid})
+        )
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", row.hd_ticket, "agent_group"), self.team
+        )
+        self.assertFalse(row.purpose)
+        self.assertTrue(self.public_posts())
+
     def test_an_unsure_chat_is_read_again_from_the_next_message(self):
         self.say("Hello", read=reading("", 0), answer=reply("Hi! How can we help?"))
         self.sales_chat(message_id=self.mid + 1)
@@ -785,6 +801,14 @@ class TestJobs(PurposesCase):
         self.assertIn(row.name, self.listed())
         self.assertTrue(frappe.has_permission("HD Ticket", doc=ticket, user=self.hr))
         frappe.set_user("Administrator")
+
+    def test_with_purposes_off_no_purpose_hides_anything(self):
+        self.job_chat()
+        self.assertIn(self.jobs, inbox_purposes.hidden_purposes(self.front))
+        self.settings(purposes_on=0)
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+        self.assertEqual(inbox_purposes.hidden_purposes(self.front), [])
+        self.assertIsNone(inbox_purposes.ticket_condition(self.front, None))
 
     def listed(self) -> list[str]:
         return [r["name"] for r in api.get_conversations(view="team")["data"]] + [

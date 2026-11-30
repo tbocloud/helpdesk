@@ -419,7 +419,7 @@
           }}
         </div>
       </div>
-      <div v-if="purpose && (purpose.label || purpose.name)" class="mb-4">
+      <div v-if="fromTheChat" class="mb-4">
         <div class="mb-1 text-xs uppercase text-ink-gray-5">
           {{ __("From the chat") }}
         </div>
@@ -689,6 +689,14 @@ const scroller = ref<HTMLElement | null>(null);
 
 const chat = computed(() => data.value?.conversation || null);
 const purpose = computed(() => data.value?.purpose || null);
+// what the customer gave in the chat: name, company, language and the purpose's details
+const fromTheChat = computed(() => {
+  const p = purpose.value;
+  return (
+    !!p &&
+    !!(p.name || p.company || p.language || Object.keys(p.details || {}).length)
+  );
+});
 const messages = computed(() => data.value?.messages || []);
 const windowClosed = computed(
   () => !!chat.value?.window && !chat.value.window.open
