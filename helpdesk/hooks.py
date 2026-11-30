@@ -257,7 +257,11 @@ doc_events = {
     },
     "ToDo": {
         # nobody is given a task in a department their team keeps out of
-        "validate": "helpdesk.tasky.permissions.check_assignment_department",
+        "validate": [
+            "helpdesk.tasky.permissions.check_assignment_department",
+            # an infrastructure alert only goes to the people who may see it (review of 30 Nov)
+            "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.refuse_alert_to_outsider",
+        ],
         "after_insert": [
             # the person given a task hears about it (docs/workspace-pages.md, "New tasks")
             "helpdesk.tasky.new_assignments.notify_assignee",

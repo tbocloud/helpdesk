@@ -790,14 +790,19 @@ def can_take_tickets(user: str) -> bool:
     ) and not sees_no_tickets(user)
 
 
-def choices(customer: str | None = None, exclude=()) -> list[list[str]]:
+def choices(
+    customer: str | None = None, exclude=(), alert: bool = False
+) -> list[list[str]]:
     """Assign to: the customer's own people working today first (developers, then coordinators),
     then every other agent who works tickets and is working today, least busy first, each with
-    their open tickets."""
+    their open tickets. For an infrastructure alert, only the people who may see it."""
     from helpdesk.content_team import sees_no_tickets
+    from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import may_see_alert
 
     agents = frappe.get_all("HD Agent", filters={"is_active": 1}, pluck="name")
     people = [u for u in working(agents) if u not in exclude and not sees_no_tickets(u)]
+    if alert:
+        people = [u for u in people if may_see_alert(u, customer)]
     load = ticket_assignment.open_load(people)
     own = [u for u in developers(customer) + coordinators(customer) if u in load]
     own = list(dict.fromkeys(own))
@@ -907,7 +912,7 @@ def notice_card(doc, found: dict, sent_at: str) -> dict:
                 "id": "person",
                 "type": "choice",
                 "label": _("Assign to"),
-                "choices": choices(doc.customer),
+                "choices": choices(doc.customer, alert=bool(found.get("alert"))),
             }
         ],
         tone="warning" if found["no_developer"] else "default",
@@ -1270,12 +1275,19 @@ def choose(ticket: str, person: str, by: str, keep: bool = False) -> str:
     """The coordinator's choice: the ticket (and its Copilot task) goes to `person`, Copilot's
     approvals and news for it follow, and the ticket's chat says so. Returns that line."""
     from helpdesk.copilot import assistant
+    from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import may_see_alert
     from helpdesk.utils import add_assignment, remove_assignment
 
     ticket = str(ticket)
     waiting, customer = frappe.db.get_value(
         TICKET, ticket, ["custom_copilot_waiting", "customer"]
     )
+    if is_alert(ticket) and not may_see_alert(person, customer):
+        frappe.throw(
+            _(
+                "{0} may not take an infrastructure alert: only the Infrastructure people, Infrastructure Seniors, Leaders and Project Coordinators do."
+            ).format(get_fullname(person) or person)
+        )
     template = (
         _("Kept with {0} by {1} {2}") if keep else _("Assigned to {0} by {1} {2}")
     )
