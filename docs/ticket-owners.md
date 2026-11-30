@@ -84,16 +84,21 @@ working**, as in the follow-ups.
 Every morning at 06:30, after the leave sync (and after **Sync holidays now**),
 `ticket_assignment.daily` runs:
 
-- **Give back** (`give_back`): a ticket moved away from someone goes back to them once they work
-  again, **if nobody worked on it meanwhile** (no reply sent, no comment and no chat message
-  by a person since the move). Otherwise it stays with whoever has it.
-- **Move** (`hand_over_from_leave`): an open or paused ticket whose assignees are **all** on
-  leave today goes to the next in the chain above: the owner or backup and the developer (an
-  alert: Infrastructure or Infrastructure Senior; no customer: the team's rule). Someone working
-  who still has it keeps it. The ticket remembers whose it was (`custom_away_assignee`,
-  `custom_moved_on`); the new assignees are told in Teams; the ticket's chat says "Moved to
-  Vishnu Prasad: Rahul Nair is on leave until Fri 31 Oct." When no owner or backup is free, the
-  coordinators choose.
+- **Give back** (`give_back`): each person moved off a ticket gets it back once they work
+  again, **if the people given it in their place didn't work on it meanwhile** (no reply sent,
+  no comment and no chat message by them since the move; the other side's work doesn't count).
+  Only those stand-ins are taken off; the other side keeps it. Otherwise it stays with whoever
+  has it. A stand-in who was away later doesn't get it back once the person is back.
+- **Move** (`hand_over_from_leave`), per side (review of 30 Nov 2026): on a customer's ticket,
+  the **ticket owner or backup** TBO AI gave it to goes to whichever of the two is working, and
+  the **developer** TBO AI gave it to goes to the next developer (an alert: the next in
+  Infrastructure or Infrastructure Senior), while the other side keeps it. Someone **a person
+  assigned** moves only when everyone on the ticket is away (to the owner or backup and the
+  developer), as does a ticket with no customer (to the team's rule). Each move is noted per
+  person (`custom_away_moves`, hidden; `custom_away_assignee` and `custom_moved_on` show the
+  first); the new assignees are told in Teams; the ticket's chat says "Moved to Vishnu Prasad:
+  Rahul Nair is on leave until Fri 31 Oct." When no owner or backup is free, the developer
+  keeps it ("…, and nobody is free to stand in; it stays with …") and the coordinators choose.
 
 The assignee picker on the ticket shows "On leave until …" and does not offer someone on
 leave all day (a half day still can); they can still be taken off a ticket.
