@@ -1,6 +1,7 @@
 """TBO Chat's AI receptionist (phase 32, docs/messages.md step 7): its own AI job, the 24-hour
 window checked in code, its limits, its last line on Move to Support, and "Is it fixed?"."""
 
+import html
 import time
 from unittest.mock import patch
 
@@ -294,7 +295,10 @@ class TestMoveToSupport(TicketsCase):
             filters={"reference_ticket": self.ticket_name},
             pluck="content",
         )
-        self.assertTrue(any(UPDATE in n and "isn't verified" in n for n in notes))
+        # the note is escaped HTML; Frappe v15 writes the apostrophe as &apos;
+        self.assertTrue(
+            any(UPDATE in n and "isn't verified" in html.unescape(n) for n in notes)
+        )
         # still the customer's reply on the ticket, as any message after the move
         self.assertTrue(
             frappe.db.exists(

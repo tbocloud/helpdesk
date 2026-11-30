@@ -681,5 +681,9 @@ def clear_spam(name: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def load_inboxes() -> dict:
     """HD Chatwoot Settings → Channels → Load inboxes: the account's inboxes from TBO Chat."""
-    frappe.only_for("System Manager")
+    # not frappe.only_for: Frappe v15 skips it in tests, so the rule would go untested
+    if "System Manager" not in frappe.get_roles():
+        frappe.throw(
+            _("Only System Managers can load the inboxes."), frappe.PermissionError
+        )
     return chat_messages.load_inboxes()
