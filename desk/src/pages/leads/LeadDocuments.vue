@@ -221,7 +221,7 @@
               "
               target="_blank"
               rel="noopener"
-              class="inline-flex min-h-[24px] min-w-0 items-center gap-1 self-start rounded text-xs font-medium text-ink-gray-8 underline decoration-outline-gray-3 underline-offset-2 hover:text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+              class="inline-flex min-h-[24px] min-w-0 max-w-full items-center gap-1 self-start rounded text-xs font-medium text-ink-gray-8 underline decoration-outline-gray-3 underline-offset-2 hover:text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
             >
               <LucidePaperclip class="size-3.5 shrink-0" aria-hidden="true" />
               <span class="truncate">{{ step.skipped.file_name }}</span>
@@ -241,22 +241,21 @@
             >
           </span>
         </component>
-        <!-- beside the card, not in it: a link can't hold a button -->
-        <Dropdown
-          v-if="menuFor(step).length"
-          :options="menuFor(step)"
-          class="absolute right-1 top-1"
-        >
-          <Button
-            variant="ghost"
-            class="size-11 sm:size-8"
-            :aria-label="__('More for {0}', step.label)"
-          >
-            <template #icon>
-              <LucideEllipsis class="size-4" aria-hidden="true" />
-            </template>
-          </Button>
-        </Dropdown>
+        <!-- over the card, not in it: a link can't hold a button. The wrapper carries the
+             position because Dropdown doesn't pass its class to its root -->
+        <div v-if="menuFor(step).length" class="absolute right-1 top-1">
+          <Dropdown :options="menuFor(step)">
+            <Button
+              variant="ghost"
+              class="size-11 sm:size-8"
+              :aria-label="__('More for {0}', step.label)"
+            >
+              <template #icon>
+                <LucideEllipsis class="size-4" aria-hidden="true" />
+              </template>
+            </Button>
+          </Dropdown>
+        </div>
       </li>
     </ol>
     <!-- a chain started further on: the steps before it, marked not used in one go -->
