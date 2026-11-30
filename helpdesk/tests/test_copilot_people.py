@@ -440,7 +440,8 @@ class TestCopilotPeople(FrappeTestCase):
             "Assigned to Ivan Other by project coordinator Deepa Coordinator",
             result["replies"][0]["lines"][0],
         )
-        self.assertEqual(get_open_assignees(ticket), [OTHER[0]])
+        # the developer TBO AI put beside the owner (the common Senior) stays
+        self.assertEqual(get_open_assignees(ticket), sorted([OTHER[0], SENIOR[0]]))
         row_ = frappe.db.get_value(
             "HD Ticket",
             ticket,
@@ -466,7 +467,7 @@ class TestCopilotPeople(FrappeTestCase):
             sent_at = str(add_to_date(now_datetime(), seconds=-5))
             self.press(COORD[0], ticket, person=OTHER[0], at=sent_at)
             late = self.press(COMMON[0], ticket, person=FIXER[0], at=sent_at)
-        self.assertEqual(get_open_assignees(ticket), [OTHER[0]])
+        self.assertEqual(get_open_assignees(ticket), sorted([FIRST[0], OTHER[0]]))
         self.assertIn("Ivan Other", late["card"]["lines"][0])
 
     def test_only_the_coordinators_and_leaders_choose(self):
@@ -515,6 +516,16 @@ class TestCopilotPeople(FrappeTestCase):
         )
         # and TBO AI gives it to them too
         self.assertEqual(get_open_assignees(ticket), sorted([FIRST[0], OTHER[0]]))
+
+    def test_a_coordinators_choice_keeps_the_developer(self):
+        # review of 30 Nov: choosing replaced the developer TBO AI had put beside the owner
+        make_hd_leave(OTHER[0], nowdate(), nowdate())  # the owner; no backup
+        with self.sent():
+            ticket = self.ticket()
+        self.assertEqual(get_open_assignees(ticket), [FIRST[0]])
+        with self.sent():
+            people.choose(ticket, BACKUP[0], COORD[0])
+        self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], FIRST[0]]))
 
     def test_a_normal_assignment_ends_the_wait(self):
         make_hd_leave(FIRST[0], nowdate(), add_days(nowdate(), 1))
