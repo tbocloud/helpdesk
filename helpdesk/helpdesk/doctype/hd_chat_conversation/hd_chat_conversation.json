@@ -37,7 +37,13 @@
 		"email_asked",
 		"column_break_ai_receptionist",
 		"update_email",
-		"fixed_asked_at"
+		"fixed_asked_at",
+		"waiting_since",
+		"spam_section",
+		"spam",
+		"column_break_spam",
+		"spam_marked_by",
+		"spam_marked_at"
 	],
 	"fields": [
 		{
@@ -256,6 +262,44 @@
 			"label": "Asked If Fixed At",
 			"read_only": 1,
 			"description": "The chat was asked \"Is it fixed? Reply YES or NO\" and the answer hasn't come yet."
+		},
+		{
+			"fieldname": "waiting_since",
+			"fieldtype": "Datetime",
+			"label": "Waiting For a Person Since",
+			"read_only": 1,
+			"description": "The customer's first message that no person has answered yet (the AI's replies don't count). Cleared by a person's reply and when the chat is resolved. Measured against the response target."
+		},
+		{
+			"fieldname": "spam_section",
+			"fieldtype": "Section Break",
+			"label": "Spam"
+		},
+		{
+			"default": "0",
+			"fieldname": "spam",
+			"fieldtype": "Check",
+			"in_standard_filter": 1,
+			"label": "Spam",
+			"read_only": 1,
+			"description": "Marked as spam in Messages. The contact's new messages are still kept, but open no ticket and get no AI reply until a person clears the mark."
+		},
+		{
+			"fieldname": "column_break_spam",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "spam_marked_by",
+			"fieldtype": "Link",
+			"label": "Marked As Spam By",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "spam_marked_at",
+			"fieldtype": "Datetime",
+			"label": "Marked As Spam At",
+			"read_only": 1
 		}
 	],
 	"in_create": 1,

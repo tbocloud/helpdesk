@@ -22,7 +22,7 @@ from urllib.parse import unquote, urlparse
 import frappe
 import requests
 from frappe import _
-from frappe.query_builder.functions import Max
+from frappe.query_builder.functions import Count, Max
 from frappe.utils import (
     add_to_date,
     cint,
@@ -79,6 +79,8 @@ CAME_IN_BY = {
     "Channel::TwilioSms": "SMS",
     "Channel::Email": "Email",
 }
+# support@ reaches TBO Support through its own email account: its TBO Chat inbox stays out
+EMAIL_CHANNEL = "Channel::Email"
 
 
 def enabled(settings=None) -> bool:
@@ -131,6 +133,242 @@ def tickets_for_all(settings=None) -> bool:
     """Every conversation gets a ticket in the Messages section (docs/messages.md, step 2)."""
     settings = settings or frappe.get_cached_doc(SETTINGS)
     return enabled(settings) and bool(cint(settings.get("ticket_every_conversation")))
+
+
+# --- channels: which inboxes feed Messages (docs/messages.md, step 7) ------------------------------
+
+
+def inbox_rows(settings) -> dict:
+    """The Channels table by inbox id."""
+    return {
+        cint(row.get("inbox_id")): row
+        for row in settings.get("inboxes") or []
+        if cint(row.get("inbox_id"))
+    }
+
+
+def inbox_switch(settings, inbox_id, channel: str | None, field: str) -> bool:
+    """An inbox's "In Messages" or "AI replies". With the table empty, every inbox but email
+    (support@ is TBO Support's own email account). Once the table has rows it is the list: an
+    inbox missing from it is off until Load inboxes adds it."""
+    rows = inbox_rows(settings)
+    if not rows:
+        return (channel or "") != EMAIL_CHANNEL
+    row = rows.get(cint(inbox_id))
+    return bool(row and cint(row.get(field)))
+
+
+def in_messages_inbox(settings, inbox_id, channel: str | None) -> bool:
+    """Whether this inbox's messages are kept and get Messages tickets."""
+    return enabled(settings) and inbox_switch(
+        settings, inbox_id, channel, "in_messages"
+    )
+
+
+def ai_replies_in(settings, inbox_id, channel: str | None) -> bool:
+    """Whether the AI answers new chats in this inbox. The Channels table applies while the
+    Messages section is on; before that, the AI answers in every bot inbox, as it always did."""
+    if not enabled(settings):
+        return True
+    return inbox_switch(settings, inbox_id, channel, "ai_replies")
+
+
+def payload_inbox(payload: dict) -> tuple[int, str]:
+    """(inbox id, channel) of a webhook payload: a message's conversation, or the conversation."""
+    details = payload.get("conversation") or payload
+    inbox = cint(details.get("inbox_id")) or cint(
+        (payload.get("inbox") or {}).get("id")
+    )
+    return inbox, str(details.get("channel") or "")
+
+
+def row_in_messages(settings, row) -> bool:
+    """Whether a conversation (an HD Chat Conversation row) belongs to Messages by its inbox."""
+    return in_messages_inbox(settings, row.get("inbox_id"), row.get("channel"))
+
+
+def inbox_condition(chat, settings):
+    """The same rule as a query condition on HD Chat Conversation (`chat`)."""
+    rows = inbox_rows(settings)
+    if not rows:
+        # NULL spelled out: a row without a channel is no email inbox
+        return chat.channel.isnull() | (chat.channel != EMAIL_CHANNEL)
+    chosen = [inbox for inbox, row in rows.items() if cint(row.get("in_messages"))]
+    return chat.inbox_id.isin(chosen or [0])
+
+
+def load_inboxes(settings=None) -> dict:
+    """Reads the account's inboxes from TBO Chat into the Channels table. Known inboxes keep their
+    switches; new ones start as an empty table would treat them (on, but email off); inboxes TBO
+    Chat no longer has leave the table. Raises in words when TBO Chat does not answer."""
+    from helpdesk.chatwoot_bridge import ChatwootClient
+
+    settings = settings or frappe.get_single(SETTINGS)
+    if not settings.base_url:
+        frappe.throw(_("Add the Chatwoot URL and the Bridge User Access Token first."))
+    answer = ChatwootClient(settings).list_inboxes()
+    found = answer.get("payload") if isinstance(answer, dict) else answer
+    if not isinstance(found, list):
+        frappe.throw(
+            _("TBO Chat did not answer. Check the Chatwoot URL, account and token.")
+        )
+    known = inbox_rows(settings)
+    rows, added = [], 0
+    for inbox in sorted(
+        (i for i in found if isinstance(i, dict) and cint(i.get("id"))),
+        key=lambda i: cint(i.get("id")),
+    ):
+        inbox_id = cint(inbox["id"])
+        channel = str(inbox.get("channel_type") or "")[:140]
+        row = known.get(inbox_id)
+        default = int(channel != EMAIL_CHANNEL)
+        rows.append(
+            {
+                "inbox_id": inbox_id,
+                "inbox_name": str(inbox.get("name") or "")[:140],
+                "channel_type": channel,
+                "in_messages": cint(row.in_messages) if row else default,
+                "ai_replies": cint(row.ai_replies) if row else default,
+            }
+        )
+        added += not row
+    removed = len(set(known) - {row["inbox_id"] for row in rows})
+    settings.set("inboxes", rows)
+    settings.save(ignore_permissions=True)
+    return {
+        "found": len(rows),
+        "added": added,
+        "removed": removed,
+        "message": _("{0} inboxes found: {1} new, {2} no longer in TBO Chat.").format(
+            len(rows), added, removed
+        ),
+    }
+
+
+# --- response target and spam (docs/messages.md, step 7) ------------------------------------------
+
+
+def response_target(settings=None) -> int:
+    """Minutes a customer may wait for a person's reply; 0 for no target."""
+    settings = settings or frappe.get_cached_doc(SETTINGS)
+    return max(cint(settings.get("response_target_minutes")), 0)
+
+
+def over_target(row, settings=None) -> tuple[bool, int]:
+    """(over the response target, minutes waited) for a chat with a person. The AI's own chats
+    and spam don't count: the AI answers within seconds, and spam waits for nobody."""
+    since = row.get("waiting_since")
+    if not since or row.get("status") != "Open" or cint(row.get("spam")):
+        return False, 0
+    minutes = max(int((now_datetime() - get_datetime(since)).total_seconds() // 60), 0)
+    target = response_target(settings)
+    return bool(target) and minutes >= target, minutes
+
+
+def overdue_count(user: str) -> int:
+    """Chats over the response target that are this person's, or nobody's yet: the sidebar."""
+    settings = frappe.get_cached_doc(SETTINGS)
+    target = response_target(settings)
+    if not target or not can_use(user):
+        return 0
+    from helpdesk.utils import assigned_names_query
+
+    chat = frappe.qb.DocType(CONVERSATION)
+    ticket = frappe.qb.DocType(TICKET)
+    mine = ticket.name.isin(assigned_names_query(TICKET, user, finished=False))
+    # a chat without a ticket is nobody's too
+    nobodys = ticket._assign.isnull() | ticket._assign.isin(["", "[]"])
+    return (
+        frappe.qb.from_(chat)
+        .left_join(ticket)
+        .on(ticket.name == chat.hd_ticket)
+        .select(Count(chat.name))
+        .where(ticket.name.isnull() | (ticket.custom_section == MESSAGES))
+        .where(chat.status == "Open")
+        .where(chat.spam == 0)
+        .where(chat.waiting_since.notnull())
+        .where(chat.waiting_since <= add_to_date(now_datetime(), minutes=-target))
+        .where(inbox_condition(chat, settings))
+        .where(mine | nobodys)
+        .run()[0][0]
+    )
+
+
+def is_spam(row) -> bool:
+    """The conversation, or another one of the same contact, was marked as spam."""
+    if cint(row.get("spam")):
+        return True
+    contact = cint(row.get("chatwoot_contact_id"))
+    return bool(contact) and bool(
+        frappe.db.exists(CONVERSATION, {"chatwoot_contact_id": contact, "spam": 1})
+    )
+
+
+def contacts_conversations(row) -> list[str]:
+    """This conversation and the contact's others (one Chatwoot contact can have several)."""
+    names = {row.name}
+    contact = cint(row.get("chatwoot_contact_id"))
+    if contact:
+        names.update(
+            frappe.get_all(
+                CONVERSATION, filters={"chatwoot_contact_id": contact}, pluck="name"
+            )
+        )
+    return sorted(names)
+
+
+def mark_spam(chat, user: str) -> list[str]:
+    """Marks the contact's conversations as spam and closes their Messages tickets; the chats
+    close in TBO Chat too. Their new messages are still kept, but open no ticket and get no AI
+    reply until a person clears the mark. `chat` is the bridge's ChatConversation."""
+    from helpdesk.chatwoot_bridge import ChatConversation
+
+    marked, stamp = [], now_datetime()
+    for name in contacts_conversations(chat.row):
+        other = (
+            chat
+            if name == chat.row.name
+            else ChatConversation(frappe.get_doc(CONVERSATION, name), chat.settings)
+        )
+        if other is not chat and other.in_support():
+            # the contact's chat with Support (a customer's ERP problem) is left alone
+            continue
+        other.set_values({"spam": 1, "spam_marked_by": user, "spam_marked_at": stamp})
+        close_as_spam(other, user)
+        marked.append(name)
+    return marked
+
+
+def close_as_spam(chat, user: str):
+    """Its Messages ticket closed (resolving it closes the chat in TBO Chat, docs step 2); a chat
+    without one is resolved in TBO Chat directly."""
+    ticket = chat.row.hd_ticket
+    if ticket:
+        doc = frappe.get_doc(TICKET, str(ticket))
+        if doc.status != "Closed":
+            doc.status = "Closed"
+            doc.save(ignore_permissions=True)
+            doc.add_comment(
+                "Info", _("Closed as spam from Messages by {0}.").format(user)
+            )
+        return
+    if chat.row.status != "Resolved":
+        chat.client.toggle_status(chat.conversation_id, "resolved")
+        chat.set_values({"status": "Resolved"})
+
+
+def clear_spam(chat) -> list[str]:
+    """The mark taken off the contact's conversations: their next message opens a new ticket and
+    the AI answers again."""
+    names = contacts_conversations(chat.row)
+    for name in names:
+        frappe.db.set_value(
+            CONVERSATION,
+            name,
+            {"spam": 0, "spam_marked_by": None, "spam_marked_at": None},
+        )
+    chat.row.update({"spam": 0, "spam_marked_by": None, "spam_marked_at": None})
+    return names
 
 
 def in_messages(ticket) -> bool:
@@ -302,6 +540,9 @@ def keep(
     mid = cint(message.get("id"))
     if not mid or not conversation.row.name:
         return None
+    if not row_in_messages(conversation.settings, conversation.row):
+        # an inbox left out of Messages (Channels): nothing of it is kept
+        return None
     status, error = delivery(message)
     existing = frappe.db.get_value(
         MESSAGE,
@@ -420,8 +661,14 @@ def touch(conversation, doc, files: list[dict]):
                 else None
             ),
         )
+        if not row.get("waiting_since"):
+            # the response target counts from the first message no person has answered
+            values["waiting_since"] = when
     else:
         values["waiting_on"] = "Customer"
+        if doc.sender_type == "Staff":
+            # a person answered (text, files or a template); the AI's replies don't count
+            values["waiting_since"] = None
     conversation.set_values(values)
 
 

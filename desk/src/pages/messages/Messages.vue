@@ -102,6 +102,19 @@
                   :theme="r.window.open ? 'green' : 'red'"
                   size="sm"
                 />
+                <!-- waiting for a person's reply longer than the response target -->
+                <Badge
+                  v-if="r.overdue"
+                  :label="__('Waiting {0}', waitedLabel(r.waiting_minutes))"
+                  theme="red"
+                  size="sm"
+                />
+                <Badge
+                  v-if="r.spam"
+                  :label="__('Spam')"
+                  theme="orange"
+                  size="sm"
+                />
               </div>
             </div>
           </button>
@@ -175,6 +188,9 @@ type Row = {
   unread: boolean;
   state: string;
   window: { open: boolean; closes_at: string | null } | null;
+  waiting_minutes: number;
+  overdue: boolean;
+  spam: boolean;
 };
 
 const auth = useAuthStore();
@@ -188,6 +204,7 @@ const views = computed(() => {
     { value: "unassigned", label: __("Unassigned") },
     { value: "waiting", label: __("Waiting for us") },
     { value: "ai", label: __("AI talking") },
+    { value: "spam", label: __("Spam") },
   ];
   if (auth.isAdmin || auth.isManager)
     all.push({ value: "all", label: __("All") });
@@ -249,6 +266,11 @@ function windowLabel(window: { open: boolean; closes_at: string | null }) {
   if (!window.open) return __("Window closed");
   const hours = Math.max(dayjs(window.closes_at).diff(dayjs(), "hour"), 0);
   return hours < 1 ? __("Closes soon") : __("Closes in {0} h", String(hours));
+}
+
+function waitedLabel(minutes: number) {
+  if (minutes < 60) return __("{0} min", String(minutes));
+  return __("{0} h", String(Math.floor(minutes / 60)));
 }
 
 // the view and the open chat stay in the address, so a link or a reload keeps them

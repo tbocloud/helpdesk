@@ -92,6 +92,19 @@
                 />
                 <span class="flex-1 truncate">{{ item.label }}</span>
                 <span
+                  v-if="badge(item.alertKey)"
+                  class="rounded-full bg-surface-red-6 px-2 py-0.5 text-xs font-semibold tabular-nums text-white"
+                  :aria-label="
+                    __(
+                      '{0} over the response target',
+                      String(badge(item.alertKey))
+                    )
+                  "
+                  :title="__('Over the response target')"
+                >
+                  {{ badge(item.alertKey) > 99 ? "99+" : badge(item.alertKey) }}
+                </span>
+                <span
                   v-if="badge(item.countKey)"
                   class="rounded-full bg-brand px-2 py-0.5 text-xs font-semibold tabular-nums text-brand-on"
                   :aria-label="__('{0} waiting', String(badge(item.countKey)))"

@@ -1,0 +1,70 @@
+{
+	"actions": [],
+	"creation": "2026-11-30 10:00:00.000000",
+	"doctype": "DocType",
+	"editable_grid": 1,
+	"engine": "InnoDB",
+	"istable": 1,
+	"field_order": [
+		"inbox_id",
+		"inbox_name",
+		"channel_type",
+		"in_messages",
+		"ai_replies"
+	],
+	"fields": [
+		{
+			"fieldname": "inbox_id",
+			"fieldtype": "Int",
+			"label": "Inbox ID",
+			"reqd": 1,
+			"in_list_view": 1,
+			"columns": 1,
+			"description": "The number in the inbox's address in TBO Chat (Settings > Inboxes)."
+		},
+		{
+			"fieldname": "inbox_name",
+			"fieldtype": "Data",
+			"label": "Name",
+			"in_list_view": 1,
+			"columns": 3
+		},
+		{
+			"fieldname": "channel_type",
+			"fieldtype": "Data",
+			"label": "Channel",
+			"in_list_view": 1,
+			"columns": 2,
+			"description": "As TBO Chat names it, e.g. Channel::Whatsapp, Channel::Email."
+		},
+		{
+			"default": "0",
+			"fieldname": "in_messages",
+			"fieldtype": "Check",
+			"label": "In Messages",
+			"in_list_view": 1,
+			"columns": 2,
+			"description": "Its messages are kept and get Messages tickets. Off: TBO Support treats the inbox as before the Messages section."
+		},
+		{
+			"default": "0",
+			"fieldname": "ai_replies",
+			"fieldtype": "Check",
+			"label": "AI replies",
+			"in_list_view": 1,
+			"columns": 2,
+			"description": "The AI answers new chats in this inbox first (where TBO AI is its agent bot). Off: they go straight to a person."
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-11-30 10:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Chatwoot Inbox",
+	"owner": "Administrator",
+	"permissions": [],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}

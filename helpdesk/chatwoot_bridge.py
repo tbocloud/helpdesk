@@ -207,8 +207,11 @@ def ignore_reason(settings, event: str, payload: dict) -> str | None:
         return _("Account {0} isn't the configured account.").format(account_id)
     if not conversation_id_of(event, payload):
         return _("The delivery names no conversation.")
-    # the Messages section keeps every message and its delivery: people's, the AI's, notes
-    keeps_all = chat_messages.enabled(settings)
+    # the Messages section keeps every message and its delivery: people's, the AI's, notes;
+    # only for the inboxes in Messages (Channels)
+    keeps_all = chat_messages.in_messages_inbox(
+        settings, *chat_messages.payload_inbox(payload)
+    )
     if event == "message_updated":
         if keeps_all or whatsapp_outreach.is_receipt(settings, payload):
             return None
@@ -376,14 +379,20 @@ class ChatwootEvent:
         conversation = ChatConversation.sync(
             self.settings, details, self.payload.get("sender")
         )
-        if (
-            chat_messages.tickets_for_all(self.settings)
+        in_messages = (
+            chat_messages.row_in_messages(self.settings, conversation.row)
             and not conversation.in_support()
-        ):
+        )
+        if in_messages and chat_messages.is_spam(conversation.row):
+            # kept (keep_message), but no ticket and no AI until a person clears the mark
+            if not cint(conversation.row.get("spam")):
+                conversation.set_values({"spam": 1})
+            return True
+        if in_messages and chat_messages.tickets_for_all(self.settings):
             # the Messages section: every conversation has a ticket, and the AI still answers first
             conversation.open_messages_ticket(self.payload)
             if conversation.row.status == "Pending":
-                return conversation.first_reply(self.payload)
+                return self.answer_first(conversation)
             return True
         if conversation.row.hd_ticket and conversation.ticket_status() == CLOSED:
             conversation.release_closed_ticket(details.get("labels") or [])
@@ -394,8 +403,17 @@ class ChatwootEvent:
             ai_receptionist.take_email(conversation, self.payload)
             return conversation.add_customer_message(self.payload)
         if conversation.row.status == "Pending":
-            return conversation.first_reply(self.payload)
+            return self.answer_first(conversation)
         return False
+
+    def answer_first(self, conversation: "ChatConversation") -> bool:
+        """The AI's first reply, unless the inbox's AI is off (Channels): a person answers then."""
+        if not chat_messages.ai_replies_in(
+            self.settings, conversation.row.inbox_id, conversation.row.channel
+        ):
+            # as with "AI answers new chats first" off; without the bot, nothing to hand over
+            return conversation.hand_off() if conversation.client.bot_token else False
+        return conversation.first_reply(self.payload)
 
 
 class ChatConversation:
@@ -518,6 +536,9 @@ class ChatConversation:
     def set_values(self, values: dict):
         if not values or not self.row.name:
             return
+        if values.get("status") == "Resolved":
+            # a resolved chat waits for nobody (the response target, docs/messages.md step 7)
+            values = {**values, "waiting_since": None}
         self.row.update(values)
         frappe.db.set_value(CONVERSATION, self.row.name, values)
 
@@ -1290,6 +1311,10 @@ class ChatwootClient:
 
     def get_inbox(self, inbox_id: int):
         return self.request("GET", f"/inboxes/{inbox_id}")
+
+    def list_inboxes(self):
+        """The account's inboxes: {"payload": [{id, name, channel_type, ...}]}."""
+        return self.request("GET", "/inboxes")
 
     def search_contacts(self, query: str):
         return self.request("GET", f"/contacts/search?q={quote(query)}")

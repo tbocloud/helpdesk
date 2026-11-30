@@ -45,12 +45,37 @@
             @click="confirmMove = true"
           />
           <Button
+            v-if="!data?.spam"
+            :label="__('Mark as spam')"
+            :loading="busy === 'spam'"
+            @click="confirmSpam = true"
+          />
+          <Button
+            v-else
+            :label="__('Not spam')"
+            :loading="busy === 'spam'"
+            @click="clearSpam"
+          />
+          <Button
             v-if="chat.ticket"
             variant="ghost"
             :label="__('Ticket #{0}', chat.ticket)"
             @click="openTicket"
           />
         </div>
+      </div>
+
+      <div
+        v-if="data?.spam"
+        class="mx-4 mt-2 rounded-lg bg-surface-amber-1 px-3 py-2 text-p-sm text-ink-gray-8"
+      >
+        {{
+          __(
+            "Marked as spam by {0} {1}. New messages from this contact are still kept here, but open no ticket and get no AI reply. Not spam takes the mark off.",
+            data.spam.by || __("someone"),
+            data.spam.at ? dayjs(data.spam.at).fromNow() : ""
+          )
+        }}
       </div>
 
       <div
@@ -373,6 +398,24 @@
     </Dialog>
 
     <Dialog
+      v-model="confirmSpam"
+      :options="{
+        title: __('Mark as spam?'),
+        message: __(
+          'The ticket closes and the chat closes in TBO Chat. New messages from this contact are still kept, but open no ticket and get no AI reply until someone presses Not spam.'
+        ),
+        actions: [
+          {
+            label: __('Mark as spam'),
+            variant: 'solid',
+            theme: 'red',
+            onClick: markSpam,
+          },
+        ],
+      }"
+    />
+
+    <Dialog
       v-model="confirmMove"
       :options="{
         title: __('Move to Support?'),
@@ -458,6 +501,7 @@ type Data = {
   earlier: { name: string; subject: string; status: string }[];
   messages: Message[];
   can_move_to_support: boolean;
+  spam: { by: string; at: string | null } | null;
 };
 
 const props = defineProps<{ name: string }>();
@@ -467,7 +511,7 @@ const router = useRouter();
 const data = ref<Data | null>(null);
 const loading = ref(false);
 const sending = ref(false);
-const busy = ref<"" | "take" | "move" | "template">("");
+const busy = ref<"" | "take" | "move" | "template" | "spam">("");
 const attachments = ref<{ file_url: string; file_name: string }[]>([]);
 const templatesOpen = ref(false);
 const templates = ref<
@@ -479,6 +523,7 @@ const notice = ref<{ ok: boolean; text: string } | null>(null);
 const draft = ref("");
 const asNote = ref(false);
 const confirmMove = ref(false);
+const confirmSpam = ref(false);
 const scroller = ref<HTMLElement | null>(null);
 
 const chat = computed(() => data.value?.conversation || null);
@@ -629,6 +674,42 @@ async function moveToSupport() {
   } finally {
     busy.value = "";
   }
+}
+
+async function markSpam() {
+  confirmSpam.value = false;
+  busy.value = "spam";
+  notice.value = null;
+  try {
+    await call(`${API}.mark_spam`, { name: props.name });
+    notice.value = { ok: true, text: __("Marked as spam; the ticket closed.") };
+    emit("changed");
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not marked")) };
+  } finally {
+    busy.value = "";
+  }
+  await load();
+}
+
+async function clearSpam() {
+  busy.value = "spam";
+  notice.value = null;
+  try {
+    await call(`${API}.clear_spam`, { name: props.name });
+    notice.value = {
+      ok: true,
+      text: __(
+        "Not spam any more: the contact's next message opens a new ticket."
+      ),
+    };
+    emit("changed");
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not changed")) };
+  } finally {
+    busy.value = "";
+  }
+  await load();
 }
 
 function openTicket(name?: string | Event) {
