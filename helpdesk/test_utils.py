@@ -1838,11 +1838,16 @@ def get_chat_secret(fieldname: str) -> str | None:
     )
 
 
-def make_error_log(title: str, at=None):
-    """Creates an Error Log entry titled `title`, logged at `at` (default: now)."""
+def make_error_log(title: str, at=None, test_case=None):
+    """Creates an Error Log entry titled `title`, logged at `at` (default: now).
+
+    Error Log is a MyISAM table: a rollback never removes its rows. With `test_case`, the row
+    is deleted when the test ends, so a run leaves the site's Error Log as it was."""
     doc = frappe.get_doc(
         {"doctype": "Error Log", "method": title, "error": "Traceback (test)"}
     ).insert(ignore_permissions=True)
+    if test_case:
+        test_case.addCleanup(frappe.db.delete, "Error Log", {"name": doc.name})
     if at:
         frappe.db.set_value(
             "Error Log", doc.name, "creation", at, update_modified=False
