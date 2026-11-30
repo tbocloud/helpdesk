@@ -159,9 +159,10 @@ shows each part with its post, not as a bare task. `helpdesk/standup_content.py`
 
 ## The Teams summary (`compose_summary`)
 
-One message per department, to its own channel (a Teams Workflows URL per department in
-Settings → Stand-up), else the escalation channel of **Chat & Teams** (also for Slack, which
-has no per-department channel here). Nothing is posted while chat is off. Markdown, as Teams
+One message per department, to its own channel (on Teams: the TBO Copilot bot in the
+department's channel picked in Settings → Stand-up, else the department's Workflows URL,
+Phase 38), else the escalation channel of **Chat & Teams** (also for Slack, which has no
+per-department channel here). Nothing is posted while chat is off. Markdown, as Teams
 cards show it:
 
 ```
@@ -261,9 +262,11 @@ Managers (`helpdesk.api.standup.get_settings` / `save_settings`, which check the
 - **Times:** drafts open, reminder, summary posts (24-hour Data fields, in that order;
   Frappe fills a new document's Time fields with the current time, see follow-ups).
 - **Show hours logged** (on).
-- **Departments and channels:** the departments in the stand-up, each with its Teams channel
-  workflow URL (a secret: masked once saved, sent only to replace or remove it, checked like
-  Chat & Teams' URLs). None listed: everyone, posted to the escalation channel.
+- **Departments and channels:** the departments in the stand-up, each with its **Teams
+  channel (TBO Copilot bot)**, a choice among the channels the bot knows (HDS Teams Channel;
+  a newly picked one must still have the bot), and its Teams channel workflow URL, the
+  fallback until release B (a secret: masked once saved, sent only to replace or remove it,
+  checked like Chat & Teams' URLs). None listed: everyone, posted to the escalation channel.
 - **Team view:** department heads, project leads and coordinators, project managers (each on).
 - **Content calendar:** "Include content calendar" per department, listed for every active
   department with content work (Digital, and the departments of Content Calendar projects
@@ -308,7 +311,7 @@ team view with `content_today` ([tbo-smart-api.md](tbo-smart-api.md#stand-up)).
   reference_doctype, reference_name, project, auto, helper, help_task; on content lines
   content_post, content_role, customer, go_live, stage.
 - **HD Standup Settings** (Single) with **HD Standup Department** rows (department,
-  channel_webhook) and `content_off` (Table MultiSelect of **HD Standup Content Off**,
+  bot_channel, channel_webhook) and `content_off` (Table MultiSelect of **HD Standup Content Off**,
   department): the departments without the content calendar.
 
 ## Files
