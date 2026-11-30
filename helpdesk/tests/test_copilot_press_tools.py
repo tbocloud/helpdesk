@@ -407,6 +407,29 @@ class TestActions(PressCase):
             self.senior,
         )
 
+    def test_a_deploy_named_by_a_site_deploys_its_bench_group(self):
+        # the owner, 30 Nov 2026: a site's name was taken for a bench group, and Press said 403
+        asked = press_tools.run("deploy", "galom.tbo365.cloud", self.one, "Web")
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        payload = frappe.parse_json(approval.payload)
+        self.assertEqual(
+            approval.title, "Deploy the bench group bench-group-1 and update its sites"
+        )
+        self.assertEqual(payload["args"], {"name": "bench-group-1"})
+        self.assertIn("Asked for the site galom.tbo365.cloud", approval.details)
+        self.assertEqual(
+            (asked["target"], asked["for_site"]),
+            ("bench-group-1", "galom.tbo365.cloud"),
+        )
+        # what the approver reads is still exactly what runs
+        self.assertTrue(press_tools.as_copilot_asks(approval, payload))
+
+    def test_a_deploy_of_an_unknown_name_is_refused_before_anyone_is_asked(self):
+        before = frappe.db.count(actions.ACTION)
+        with self.assertRaises(frappe.ValidationError):
+            press_tools.run("deploy", "india.example.com", self.one, "Web")
+        self.assertEqual(frappe.db.count(actions.ACTION), before)
+
     def test_a_tampered_payload_never_runs(self):
         asked = press_tools.run("restart_bench", "bench-0020", self.one, "Web")
         approval = frappe.get_doc(actions.ACTION, asked["approval"])
@@ -522,6 +545,31 @@ class TestChat(PressCase):
             self.calls("press.api.site.backup"), [{"name": "demoerp.tbo365.cloud"}]
         )
         self.assertIn("job 48213 success", replies[0]["lines"][0])
+
+    def test_a_deploy_in_chat_for_a_site_asks_for_its_bench_group(self):
+        replies = self.say(
+            "deploy galom",
+            {"intent": "press_action", "site": "galom", "press_action": "deploy"},
+        )
+        self.assertIn("Deploy the bench group bench-group-1", replies[0]["title"])
+        self.assertIn(
+            "galom.tbo365.cloud is a site: Press deploys its bench group bench-group-1",
+            " ".join(replies[0]["lines"]),
+        )
+
+    def test_a_deploy_in_chat_for_an_unknown_name_asks_nobody(self):
+        replies = self.say(
+            "deploy india.teambackoffice.com",
+            {
+                "intent": "press_action",
+                "site": "india.teambackoffice.com",
+                "press_action": "deploy",
+            },
+        )
+        self.assertIn("neither a bench group nor a site", " ".join(replies[0]["lines"]))
+        self.assertEqual(
+            frappe.db.count(actions.ACTION, {"kind": "Press", "status": "Pending"}), 0
+        )
 
     def test_a_restart_in_chat_asks_an_approver(self):
         replies = self.say(

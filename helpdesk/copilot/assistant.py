@@ -1092,9 +1092,7 @@ def press_reply(
     action = (intent.get("press_action") or "").strip()
     try:
         if kind == "press_action" and action == "deploy":
-            target, problem = named, None  # a bench group, named as Press names it
-            if not target:
-                problem = text_card(_("Which bench group? Name it as Press shows it."))
+            target, problem = deploy_target(named)
         elif kind == "press_action" and action == "new_site":
             return [
                 text_card(
@@ -1150,6 +1148,15 @@ def press_reply(
             _("Asked {0} to approve: {1}").format(who, asked["title"]),
             [
                 *(
+                    [
+                        _(
+                            "{0} is a site: Press deploys its bench group {1}, and every site on that group is updated."
+                        ).format(asked["for_site"], asked["target"])
+                    ]
+                    if asked.get("for_site")
+                    else []
+                ),
+                *(
                     [_("{0} is asked as {1}.").format(who, asked["why"])]
                     if asked.get("why")
                     else []
@@ -1161,6 +1168,33 @@ def press_reply(
             facts=[(_("Approval"), asked["approval"])],
         )
     ]
+
+
+def deploy_target(named: str):
+    """What a deploy asked in chat is for: a bench group Copilot sees in Press, or a site, named
+    loosely, whose bench group `press_tools.run` deploys (the owner, 30 Nov 2026: a site's name was
+    taken for a bench group). (target, problem card)."""
+    from helpdesk.copilot import press_tools
+
+    if not named:
+        return None, text_card(
+            _("Which bench group or site? Name it as Press shows it.")
+        )
+    if named.lower() in {group.lower() for group in press_tools.release_groups()}:
+        return named, None
+    sites = press_tools.find_site(named)
+    if len(sites) == 1:
+        return sites[0]["name"], None
+    if sites:
+        return None, card(
+            _("Which site do you mean?"), [", ".join(s["name"] for s in sites[:8])]
+        )
+    return None, text_card(
+        _(
+            "{0} is neither a bench group nor a site Copilot can see in Press. Name the bench group or the site as Press shows it."
+        ).format(named),
+        "warning",
+    )
 
 
 def resolve_site(text: str):
