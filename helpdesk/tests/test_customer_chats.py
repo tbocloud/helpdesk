@@ -373,8 +373,11 @@ class TestFilesToTheChat(CustomerChatsCase):
         self.site_takes_files()
         customer_chats.take_over(self.chat)
         picture = self.upload()
-        with patch("helpdesk.client_api.hub_api", side_effect=RuntimeError("down")):
+        with patch(
+            "helpdesk.client_api.hub_api", side_effect=RuntimeError("down")
+        ), patch("helpdesk.copilot.conversation.frappe.log_error") as logged:
             customer_chats.send_reply(self.chat, "", files=[picture.file_url])
+        logged.assert_called_once()  # (an Error Log outlives the test's rollback)
         [kept] = self.our_messages()
         self.assertFalse(kept.delivered)
         delivered = conversation._deliver(
