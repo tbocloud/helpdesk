@@ -814,6 +814,17 @@ def get_custom_fields():
                 "read_only": 1,
                 "no_copy": 1,
             },
+            # each person moved off while on leave and who was given it instead
+            # (helpdesk.ticket_assignment.give_back takes off only those stand-ins)
+            {
+                "fieldname": "custom_away_moves",
+                "fieldtype": "JSON",
+                "label": "Moves While On Leave",
+                "insert_after": "custom_moved_on",
+                "read_only": 1,
+                "no_copy": 1,
+                "hidden": 1,
+            },
             {
                 "fieldname": "custom_triage_status",
                 "fieldtype": "Select",
