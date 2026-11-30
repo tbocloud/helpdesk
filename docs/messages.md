@@ -833,8 +833,10 @@ its own copy: its retention is set in Chatwoot.
   Company knowledge links and the content calendar's published posts.
 - The transcript on a Support ticket (a chat moved to Support): it shows in Messages only.
 
-**For the integrator (phase 34):** the purpose reader reads messages through `ai_receptionist.message_text`; make
-it return `inbox_media.text_for_ai(message)`, and let it wait for a reading the same way (`answer_after_reading`).
+**With phase 34:** the purpose reader and the receptionist read messages through `ai_receptionist.message_text`,
+which gives `inbox_media.text_for_ai(message)`. With purposes on, a message that comes while a voice note or file is
+still being read waits before its purpose is read (`chatwoot_bridge.on_message` asks `answer_after_reading` first);
+once read, `answer_now` hands the chat to `inbox_purposes.handle` (test: `TestPurposesWaitForTheReading`).
 
 **Code:** `helpdesk/inbox_media.py`; `ai_engine.transcribe` and `TRANSCRIPTION_JOBS`; `chat_messages.keep`,
 `copy_files` and `may_fetch`; the bridge's `message_text`, `find_articles` and `answer_first`;
