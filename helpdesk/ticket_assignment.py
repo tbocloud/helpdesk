@@ -1,15 +1,18 @@
-"""Who takes a ticket today (Phase 12, docs/ticket-owners.md).
+"""Who takes a ticket today (Phase 12, docs/ticket-owners.md; the owner's rules of 28 Nov 2026).
 
-A new ticket goes to the first of these who is working today: the customer's ticket owner,
-the backup owner (HDCustomer.ticket_owner_today), the least busy developer or support engineer
-on the customer's project team, then the least busy agent of the team's assignment rule
-(overrides/assignment_rule.py). Working today means an active agent, not a Sales Employee,
-not on approved leave (a half day still counts as working) and not set to Unavailable.
+A customer's new ticket goes to its ticket owner, or the backup owner while the owner isn't
+working (HDCustomer.ticket_owner_today), and beside them to the ticket's developer from Copilot
+People (helpdesk.copilot.people.for_ticket: the customer's own Developers, then the common Seniors,
+then the common Developers, taking turns). Never the customer's project team or "the least busy".
+Working today means an active agent, not a Sales Employee, not on approved leave (a half day still
+counts as working) and not set to Unavailable. An infrastructure alert goes to Infrastructure,
+then Infrastructure Senior. A ticket with no customer follows the team's assignment rule
+(overrides/assignment_rule.py), which never takes a customer's ticket or an alert.
 
-When nobody can take it, the ticket waits unassigned and the customer's project coordinators
-are asked to assign someone. Each morning, after the leave sync, the open tickets of people
-on leave move along the same chain, and go back when they return if nobody worked on them
-meanwhile. Each step leaves a line in the ticket's chat, so everyone sees why.
+When neither the owner nor the backup can take it, the project coordinators choose (their card,
+helpdesk.copilot.people.tell_coordinators). Each morning, after the leave sync, the open tickets
+of people on leave move along the same chain, and go back when they return if nobody worked on
+them meanwhile. Each step leaves a line in the ticket's chat, so everyone sees why.
 """
 
 import frappe
@@ -19,8 +22,6 @@ from frappe.utils import add_days, add_to_date, formatdate, get_fullname, now_da
 from helpdesk.automation import automation_user
 from helpdesk.utils import add_assignment, remove_assignment
 
-# Project User.custom_role values whose members take the customer's tickets
-PROJECT_TEAM_ROLES = ("Developer", "Support Engineer")
 # status categories of tickets someone still has to work on
 OPEN_CATEGORIES = ("Open", "Paused")
 # a new ticket still unassigned after this long is brought to the coordinators
@@ -146,52 +147,22 @@ def admins() -> list[str]:
     )
 
 
-def developer_of(customer: str | None) -> str | None:
-    """The customer's developer for Copilot's hand-overs, approvals and news: whoever takes
-    the customer's tickets today (the owner, else the backup, else the project team), else the
-    older Copilot "Assigned Developer" field when they are not on leave."""
-    if not customer:
-        return None
-    found = pick(customer)
-    if found:
-        return found["user"]
-    from helpdesk.work_calendar import on_leave
-
-    legacy = frappe.db.get_value("HD Customer", customer, "custom_assigned_developer")
-    if legacy and legacy not in on_leave(users=[legacy]):
-        return legacy
-    return None
-
-
 # --- the chain -----------------------------------------------------------------------------------
 
 
 def pick(customer) -> dict | None:
-    """The first of the customer's owner, backup and project team who is working today:
-    {"user", "step": owner, backup or project, "backup": not the owner, "away", "until",
-    "reason"}. None when none of them is, and the team's assignment rule decides."""
+    """The customer's owner, else its backup, whoever is working today: {"user", "step": owner
+    or backup, "backup": not the owner, "away", "until", "reason"}. None when neither is (or none
+    is set): the project coordinators choose; never the project team or the team's rule (the
+    owner, 28 Nov 2026)."""
+    if not customer:
+        return None
     doc = (
         frappe.get_doc("HD Customer", customer)
         if isinstance(customer, str)
         else customer
     )
-    return doc.ticket_owner_today() or from_project_team(doc)
-
-
-def from_project_team(customer) -> dict | None:
-    """The least busy developer or support engineer on the customer's project team who is
-    working today."""
-    team = project_members(customer_projects(customer.name), PROJECT_TEAM_ROLES)
-    working = working_today(team)
-    user = least_busy([u for u in team if u in working])
-    if not user:
-        return None
-    why = (
-        absence(customer.ticket_owner)
-        if customer.ticket_owner
-        else {"away": None, "until": None, "reason": None}
-    )
-    return {"user": user, "step": "project", "backup": True, **why}
+    return doc.ticket_owner_today()
 
 
 def why_text(found: dict) -> str:
@@ -224,17 +195,9 @@ def tell_chat_about(ticket: str, found: dict, customer: str):
     why = why_text(found)
     if found["step"] == "owner":
         text = _("Assigned to {0}, {1}'s ticket owner.").format(name, customer)
-    elif found["step"] == "backup":
+    else:
         text = _("Assigned to {0}, {1}'s backup ticket owner, because {2}.").format(
             name, customer, why
-        )
-    elif why:
-        text = _(
-            "Assigned to {0}, the least busy on {1}'s project team, because {2}."
-        ).format(name, customer, why)
-    else:
-        text = _("Assigned to {0}, the least busy on {1}'s project team.").format(
-            name, customer
         )
     chat_line(ticket, text)
 
@@ -245,7 +208,8 @@ def tell_chat_about(ticket: str, found: dict, customer: str):
 def ask_for_unassigned():
     """Scheduler: a customer's open ticket nobody has taken a few minutes after it came in
     (everyone who could take it is away) goes to the customer's coordinators, else the
-    admins, working today. Once per ticket."""
+    admins, working today. Once per ticket; not one Copilot People's coordinators were already
+    asked about (`custom_copilot_waiting`)."""
     since = add_days(now_datetime(), -2)
     before = add_to_date(now_datetime(), minutes=-ASK_AFTER_MINUTES)
     for row in frappe.get_all(
@@ -254,6 +218,7 @@ def ask_for_unassigned():
             "status_category": "Open",
             "customer": ["is", "set"],
             "creation": ["between", [since, before]],
+            "custom_copilot_waiting": ["!=", 1],
         },
         fields=["name", "customer", "subject", "_assign"],
     ):
@@ -308,9 +273,14 @@ def daily():
 
 
 def hand_over_from_leave(day=None) -> list[dict]:
-    """Every open ticket whose assignees are all on leave today goes to the next in the chain
-    (owner, backup, project team, the team's rule); when nobody is free, the coordinators
-    are asked. Returns [{"ticket", "from", "to"}]."""
+    """The open tickets of people on leave today move on (the review of 30 Nov 2026).
+
+    A customer's ticket or an alert moves per side: the ticket owner or backup TBO AI gave it to
+    goes to whichever of the two is working, the developer TBO AI gave it to goes to the next
+    developer (an alert: the next in Infrastructure), and the other side keeps it meanwhile.
+    Someone a person assigned moves only when everyone on the ticket is away, as does any other
+    ticket (to the team's rule). When nobody is free, the coordinators choose. Each move is
+    noted per person (`give_back`). Returns [{"ticket", "from", "to"}]."""
     from helpdesk.work_calendar import on_leave
 
     away = on_leave(day)
@@ -332,15 +302,56 @@ def hand_over_from_leave(day=None) -> list[dict]:
         if ticket.status_category not in OPEN_CATEGORIES:
             continue
         assignees = _open_assignees(name)
-        if not assignees or any(user not in away for user in assignees):
+        everyone_away = all(user in away for user in assignees)
+        sides = _sides(ticket) if _by_people(ticket) else None
+        leaving = [
+            user
+            for user in assignees
+            if user in away and (everyone_away or user in (sides or {}))
+        ]
+        if not leaving:
             continue  # someone working still has it
         try:
-            to = _move(ticket, assignees, away)
+            to = _move(ticket, leaving, away, sides)
         except Exception:
             frappe.log_error(title=f"Could not move ticket {name} from people on leave")
             continue
-        moved.append({"ticket": name, "from": assignees, "to": to})
+        moved.append({"ticket": name, "from": leaving, "to": to})
     return moved
+
+
+def _by_people(ticket) -> bool:
+    """A customer's ticket or an alert: Copilot People and the customer's owners name who takes
+    it, never the team's rule."""
+    from helpdesk.consts import ALERT_TICKET_TYPE
+
+    return ticket.get("ticket_type") == ALERT_TICKET_TYPE or bool(ticket.customer)
+
+
+def _sides(ticket) -> dict[str, str]:
+    """{user: "owner" or "developer"} for the people TBO AI gave the ticket to: "owner" for the
+    customer's ticket owner and backup, "developer" for the rest (an alert's Infrastructure)."""
+    from helpdesk.consts import ALERT_TICKET_TYPE
+
+    given = frappe.get_all(
+        "ToDo",
+        filters={
+            "reference_type": "HD Ticket",
+            "reference_name": str(ticket.name),
+            "status": "Open",
+            "assigned_by": automation_user(),
+        },
+        pluck="allocated_to",
+    )
+    owners = set()
+    if ticket.customer and ticket.get("ticket_type") != ALERT_TICKET_TYPE:
+        owners = set(
+            frappe.db.get_value(
+                "HD Customer", ticket.customer, ["ticket_owner", "backup_ticket_owner"]
+            )
+            or ()
+        )
+    return {user: "owner" if user in owners else "developer" for user in given}
 
 
 def _open_assignees(ticket: str) -> list[str]:
@@ -355,48 +366,79 @@ def _open_assignees(ticket: str) -> list[str]:
     )
 
 
-def _move(ticket, assignees: list[str], away: dict) -> str | None:
-    """Give `ticket` to the next person in the chain instead of `assignees` (all away)."""
-    first = assignees[0]
-    until = away.get(first)
-    found = pick(ticket.customer) if ticket.customer else None
-    for user in assignees:
+def _move(ticket, leaving: list[str], away: dict, sides: dict | None) -> str | None:
+    """Give `ticket` to the next people instead of `leaving` (on leave); `sides`: the ticket's
+    sides (`_sides`) when Copilot People names who takes it, else None (the team's rule). Notes
+    each move per person. Returns the first person given it, or None."""
+    from helpdesk.consts import ALERT_TICKET_TYPE
+    from helpdesk.copilot import people
+
+    for user in leaving:
         remove_assignment("HD Ticket", ticket.name, user, ignore_permissions=True)
-    if found:
-        to = found["user"]
-        add_assignment(
-            {
-                "assign_to": [to],
-                "doctype": "HD Ticket",
-                "name": ticket.name,
-                "assigned_by": automation_user(),
-            },
-            ignore_permissions=True,
-        )
-    else:
+    kept = _open_assignees(ticket.name)
+    given = {user: [] for user in leaving}
+    if sides is None:
         # the team's assignment rule, which only picks people working today
         from frappe.automation.doctype.assignment_rule.assignment_rule import apply
 
         apply(frappe.get_doc("HD Ticket", ticket.name))
-        now = _open_assignees(ticket.name)
-        to = now[0] if now else None
-    if not ticket.get("custom_away_assignee"):
-        frappe.db.set_value(
-            "HD Ticket",
-            ticket.name,
-            {"custom_away_assignee": first, "custom_moved_on": now_datetime()},
-            update_modified=False,
-        )
+        given[leaving[0]] = [u for u in _open_assignees(ticket.name) if u not in kept][
+            :1
+        ]
+    else:
+        alert = ticket.get("ticket_type") == ALERT_TICKET_TYPE
+        # someone a person assigned (moving only with everyone away) wants both sides back
+        wants = {
+            user: [sides[user]] if user in sides else ["owner", "developer"]
+            for user in leaving
+        }
+        stand_in = {}
+        if not alert and any("owner" in w for w in wants.values()):
+            found = pick(ticket.customer)
+            stand_in["owner"] = found["user"] if found else None
+        if any("developer" in w for w in wants.values()):
+            found = people.for_ticket(ticket.customer, ticket.name)
+            stand_in["developer"] = None if found["no_developer"] else found["user"]
+        taken = set(kept)
+        for side, user in stand_in.items():
+            if not user or user in taken:
+                continue
+            taken.add(user)
+            first = next(u for u in leaving if side in wants[u])
+            given[first].append(user)
+            add_assignment(
+                {
+                    "assign_to": [user],
+                    "doctype": "HD Ticket",
+                    "name": ticket.name,
+                    "assigned_by": automation_user(),
+                },
+                ignore_permissions=True,
+            )
+    _note_moves(ticket.name, given)
+    for user in leaving:
+        _say_moved(ticket, user, given[user], away.get(user))
+    if sides is not None and people.waits_for_a_choice(
+        frappe.get_doc("HD Ticket", ticket.name)
+    ):
+        # no owner or backup (or, for an alert, nobody in Infrastructure): the coordinators choose
+        people.tell_coordinators(ticket.name)
+    return next((u for user in leaving for u in given[user]), None)
+
+
+def _say_moved(ticket, person: str, given: list[str], until):
+    """The activity line, the chat line and the stand-ins' notice for one person's move."""
     why = _("{0} is on leave until {1}").format(
-        get_fullname(first), formatdate(until, "EEE d MMM")
+        get_fullname(person), formatdate(until, "EEE d MMM")
     )
-    if to:
-        _log(ticket.name, _("moved to {0}: {1}").format(get_fullname(to), why))
-        chat_line(ticket.name, _("Moved to {0}: {1}.").format(get_fullname(to), why))
+    if given:
+        names = ", ".join(get_fullname(u) for u in given)
+        _log(ticket.name, _("moved to {0}: {1}").format(names, why))
+        chat_line(ticket.name, _("Moved to {0}: {1}.").format(names, why))
         from helpdesk.work_reminders import notify_users
 
         notify_users(
-            [to],
+            given,
             "HD Ticket",
             ticket.name,
             _("Ticket #{0} from {1} moved to you while {2}: {3}").format(
@@ -404,69 +446,176 @@ def _move(ticket, assignees: list[str], away: dict) -> str | None:
             ),
             notification_type="New Ticket",
         )
+        return
+    _log(ticket.name, _("unassigned: {0}, and nobody is free").format(why))
+    holders = _open_assignees(ticket.name)
+    if holders:
+        chat_line(
+            ticket.name,
+            _(
+                "Unassigned: {0}, and nobody is free to stand in; it stays with {1}."
+            ).format(why, ", ".join(get_fullname(u) for u in holders)),
+        )
     else:
-        _log(ticket.name, _("unassigned: {0}, and nobody is free").format(why))
         chat_line(
             ticket.name, _("Unassigned: {0}, and nobody else is free.").format(why)
         )
-        if ticket.customer:
-            ask_coordinators(ticket.name, ticket.customer, ticket.subject)
-    return to
+
+
+def _moves(row) -> list[dict]:
+    """The ticket's moves still to undo: [{"from", "to": people given it instead, or None for
+    a move noted before 30 Nov 2026 (everyone on it), "at"}]."""
+    import json
+
+    moves = json.loads(row.get("custom_away_moves") or "[]")
+    if not moves and row.get("custom_away_assignee"):
+        moves = [
+            {
+                "from": row.custom_away_assignee,
+                "to": None,
+                "at": str(row.custom_moved_on or ""),
+            }
+        ]
+    return moves
+
+
+def _note_moves(ticket: str, given: dict[str, list[str]]):
+    """Note who moved off `ticket` and who was given it instead (`given`), for `give_back`."""
+    row = frappe.db.get_value(
+        "HD Ticket",
+        ticket,
+        ["custom_away_assignee", "custom_moved_on", "custom_away_moves"],
+        as_dict=True,
+    )
+    at = str(now_datetime())
+    moves = [m for m in _moves(row) if m["from"] not in given]
+    for person, to in given.items():
+        earlier = next((m for m in _moves(row) if m["from"] == person), None)
+        if earlier and earlier["to"] is not None:
+            to = list(dict.fromkeys(earlier["to"] + to))
+        moves.append({"from": person, "to": to, "at": at})
+    _set_moves(ticket, moves)
+
+
+def _set_moves(ticket: str, moves: list[dict]):
+    import json
+
+    frappe.db.set_value(
+        "HD Ticket",
+        ticket,
+        {
+            # who moved off first, shown on the ticket
+            "custom_away_assignee": moves[0]["from"] if moves else None,
+            "custom_moved_on": (moves[0]["at"] or None) if moves else None,
+            "custom_away_moves": json.dumps(moves) if moves else None,
+        },
+        update_modified=False,
+    )
 
 
 def give_back(day=None) -> list[str]:
-    """Tickets moved away from someone on leave go back to them once they work again, if
-    nobody worked on the ticket since; otherwise they stay. Returns the tickets given back."""
+    """Each person moved off a ticket while on leave gets it back once they work again, if the
+    people it was given to in their place, still on it, didn't work on it meanwhile; only those
+    stand-ins are taken off, the other side keeps it. Work by the other side, or by someone a
+    person added since (who keeps it too), doesn't keep it from them. Otherwise it stays with
+    the stand-ins. Returns the tickets given back."""
     back = []
     for row in frappe.get_all(
         "HD Ticket",
         filters={"custom_away_assignee": ["is", "set"]},
-        fields=["name", "status_category", "custom_away_assignee", "custom_moved_on"],
+        fields=[
+            "name",
+            "status_category",
+            "custom_away_assignee",
+            "custom_moved_on",
+            "custom_away_moves",
+        ],
     ):
-        person = row.custom_away_assignee
-        if row.status_category in OPEN_CATEGORIES and person not in working_today(
-            [person], day
-        ):
-            continue  # still away
-        if row.status_category in OPEN_CATEGORIES and not worked_on_since(
-            row.name, row.custom_moved_on
-        ):
-            for user in _open_assignees(row.name):
-                remove_assignment("HD Ticket", row.name, user, ignore_permissions=True)
-            add_assignment(
-                {
-                    "assign_to": [person],
-                    "doctype": "HD Ticket",
-                    "name": row.name,
-                    "assigned_by": automation_user(),
-                },
-                ignore_permissions=True,
-            )
-            _log(
-                row.name,
-                _("given back to {0}, who is back").format(get_fullname(person)),
-            )
-            chat_line(
-                row.name,
-                _(
-                    "Back with {0}: they are working again and nobody worked on it meanwhile."
-                ).format(get_fullname(person)),
-            )
+        moves = _moves(row)
+        if row.status_category not in OPEN_CATEGORIES:
+            _set_moves(row.name, [])
+            continue
+        working = working_today([m["from"] for m in moves], day)
+        by_person = {m["from"]: m for m in moves}
+        stood_in = {u for m in moves for u in (m["to"] or [])}
+        ended, returned = set(), False
+        # the people first moved off come before their stand-ins' own moves
+        for move in sorted(moves, key=lambda m: m["from"] in stood_in):
+            person = move["from"]
+            if person in ended or person not in working:
+                continue  # covered by a return already, or still away
+            chain = _chain(move, by_person)
+            ended.add(person)
+            if _give_back_one(row.name, move, chain):
+                returned = True
+                # the stand-ins' own moves end with the person they stood in for back
+                ended |= set(chain)
+        _set_moves(row.name, [m for m in moves if m["from"] not in ended])
+        if returned:
             back.append(row.name)
-        frappe.db.set_value(
-            "HD Ticket",
-            row.name,
-            {"custom_away_assignee": None, "custom_moved_on": None},
-            update_modified=False,
-        )
     return back
 
 
-def worked_on_since(ticket: str, since) -> bool:
-    """Whether a person replied, commented or wrote in the ticket's chat since `since`."""
+def _chain(move: dict, by_person: dict) -> list[str]:
+    """Everyone standing in for `move`'s person, through every link: the people given it in their
+    place, then the people given it in a stand-in's place while that stand-in was away, and so
+    on (CodeRabbit on PR #380: A moved to B, B to C; A back must end C's cover too)."""
+    chain, queue = [], list(move["to"] or [])
+    while queue:
+        user = queue.pop(0)
+        if user == move["from"] or user in chain:
+            continue
+        chain.append(user)
+        queue += (by_person.get(user) or {}).get("to") or []
+    return chain
+
+
+def _give_back_one(ticket: str, move: dict, chain: list[str]) -> bool:
+    """Give `ticket` back to the person of `move`, unless its stand-ins still on it (`chain`:
+    through every link) worked on it since the move (CodeRabbit on PR #380: the other side's
+    later stand-in kept the owner away). Those stand-ins are taken off; the other side keeps it.
+    Whether it went back."""
+    person = move["from"]
+    current = _open_assignees(ticket)
+    if move["to"] is None:  # noted before 30 Nov 2026: it was everyone's
+        since_on = None
+        stand_ins = [u for u in current if u != person]
+    else:
+        stand_ins = [u for u in chain if u in current and u != person]
+        since_on = stand_ins
+    if worked_on_since(ticket, move["at"], by=since_on):
+        return False
+    for user in stand_ins:
+        remove_assignment("HD Ticket", ticket, user, ignore_permissions=True)
+    if person not in current:
+        add_assignment(
+            {
+                "assign_to": [person],
+                "doctype": "HD Ticket",
+                "name": ticket,
+                "assigned_by": automation_user(),
+            },
+            ignore_permissions=True,
+        )
+    _log(ticket, _("given back to {0}, who is back").format(get_fullname(person)))
+    chat_line(
+        ticket,
+        _(
+            "Back with {0}: they are working again and nobody worked on it meanwhile."
+        ).format(get_fullname(person)),
+    )
+    return True
+
+
+def worked_on_since(ticket: str, since, by: list[str] | None = None) -> bool:
+    """Whether a person replied, commented or wrote in the ticket's chat since `since`; `by`:
+    only those people (none: nobody did)."""
     if not since:
         return True
+    if by is not None and not by:
+        return False
     bot = automation_user()
+    people_filter = ["in", by] if by is not None else ["!=", bot]
     # Copilot's own updates to the customer are sent as the automation user
     if frappe.db.exists(
         "Communication",
@@ -475,7 +624,7 @@ def worked_on_since(ticket: str, since) -> bool:
             "reference_name": str(ticket),
             "sent_or_received": "Sent",
             "creation": [">", since],
-            "owner": ["!=", bot],
+            "owner": people_filter,
         },
     ):
         return True
@@ -484,18 +633,15 @@ def worked_on_since(ticket: str, since) -> bool:
         {
             "reference_ticket": str(ticket),
             "creation": [">", since],
-            "commented_by": ["!=", bot],
+            "commented_by": people_filter,
         },
     ):
         return True
     chat = frappe.db.get_value("HDS Copilot Chat", {"ticket": str(ticket)})
-    return bool(
-        chat
-        and frappe.db.exists(
-            "HDS Copilot Chat Message",
-            {"chat": chat, "direction": "In", "creation": [">", since]},
-        )
-    )
+    message = {"chat": chat, "direction": "In", "creation": [">", since]}
+    if by is not None:
+        message["user"] = ["in", by]
+    return bool(chat and frappe.db.exists("HDS Copilot Chat Message", message))
 
 
 def _log(ticket: str, action: str):

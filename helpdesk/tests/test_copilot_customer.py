@@ -23,6 +23,7 @@ from helpdesk.test_utils import (
     make_support_connection,
     make_ticket,
     make_ticket_communication,
+    set_customer_people,
 )
 
 
@@ -150,9 +151,7 @@ class TestHandOver(CustomerCase):
         developer = create_agent(
             "dev.copilot@example.com"
         ).name  # only an active agent takes work
-        frappe.db.set_value(
-            "HD Customer", self.customer, "custom_assigned_developer", developer
-        )
+        set_customer_people(self.customer, developers=[developer])
         project = make_project("Copilot Customer Co support", owner=developer)
         project.db_set("customer", self.customer)
 

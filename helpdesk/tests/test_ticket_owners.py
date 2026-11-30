@@ -5,22 +5,27 @@ from frappe.cache_manager import clear_doctype_map
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
+from helpdesk import intake
 from helpdesk.api.directory import get_customer_directory
 from helpdesk.automation import automation_user
+from helpdesk.consts import ALERT_TICKET_TYPE
 from helpdesk.test_utils import (
     FakeCRM,
     call_as_user,
     call_mobile_as,
+    clear_common_people,
     get_open_assignees,
     get_ticket_owner_activity,
     hold_commits,
     make_assignment,
+    make_copilot_settings,
     make_department,
     make_hd_leave,
     make_owned_customer,
     make_tasky_user,
     make_team,
     make_ticket,
+    set_customer_people,
 )
 from helpdesk.utils import remove_assignment
 
@@ -54,6 +59,8 @@ class TestTicketOwners(FrappeTestCase):
         make_tasky_user(*MANAGER, roles=("Agent Manager",))
         make_team(TEAM, [ROTATION[0]])
         make_owned_customer(CUSTOMER, OWNER[0], BACKUP[0])
+        # a developer from the site's common Copilot People would join every ticket here
+        clear_common_people()
 
     def ticket(self, **values) -> str:
         values.setdefault("status", "Open")
@@ -101,14 +108,71 @@ class TestTicketOwners(FrappeTestCase):
         self.assertEqual(get_open_assignees(ticket), [BACKUP[0]])
         self.assertIn("Reshma Rao is inactive", get_ticket_owner_activity(ticket)[0])
 
-    def test_the_assignment_rule_decides_when_neither_can_take_it(self):
+    def test_neither_working_nobody_takes_it_not_the_team_rotation(self):
+        # the owner, 28 Nov 2026: no project team or team rotation for a customer's ticket;
+        # the project coordinators choose
         make_hd_leave(OWNER[0], nowdate(), nowdate())
         frappe.db.set_value("User", BACKUP[0], "enabled", 0)
 
         ticket = self.ticket(customer=CUSTOMER, agent_group=TEAM)
 
-        self.assertEqual(get_open_assignees(ticket), [ROTATION[0]])
+        self.assertEqual(get_open_assignees(ticket), [])
         self.assertEqual(get_ticket_owner_activity(ticket), [])
+
+    def test_the_tickets_developer_is_assigned_beside_the_owner(self):
+        set_customer_people(CUSTOMER, developers=[OTHER[0]])
+        with patch(NOTIFY) as notify:
+            ticket = self.ticket(customer=CUSTOMER)
+
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], OTHER[0]]))
+        self.assertEqual(
+            get_ticket_owner_activity(ticket),
+            [f"assigned Reshma Rao, ticket owner of {CUSTOMER}"],
+        )
+        self.assertEqual(
+            {c.args[0][0] for c in notify.call_args_list}, {OWNER[0], OTHER[0]}
+        )
+
+    def test_no_owner_the_developer_takes_it_and_the_coordinators_choose(self):
+        make_owned_customer(SECOND)
+        set_customer_people(SECOND, developers=[OTHER[0]], coordinators=[PM[0]])
+        with patch("helpdesk.copilot.people.deliver", return_value=[PM[0]]) as cards:
+            ticket = self.ticket(customer=SECOND, agent_group=TEAM)
+
+        self.assertEqual(get_open_assignees(ticket), [OTHER[0]])
+        self.assertEqual(cards.call_args.args[0], [PM[0]])
+        self.assertIn("no ticket owner is set", cards.call_args.args[1]["title"])
+        self.assertTrue(
+            frappe.db.get_value("HD Ticket", ticket, "custom_copilot_waiting")
+        )
+
+    def test_the_ticket_owner_sees_the_customers_tickets_but_not_its_alerts(self):
+        # tickets restricted to teams: the owner still sees the customer's tickets; an alert is
+        # only for its people (the owner, 28 Nov 2026)
+        before = frappe.db.get_single_value(
+            "HD Settings", "restrict_tickets_by_agent_group"
+        )
+        frappe.db.set_single_value("HD Settings", "restrict_tickets_by_agent_group", 1)
+        self.addCleanup(
+            frappe.db.set_single_value,
+            "HD Settings",
+            "restrict_tickets_by_agent_group",
+            before or 0,
+        )
+        intake.ensure_intake_defaults()
+        ticket = self.ticket(customer=CUSTOMER)
+        remove_assignment("HD Ticket", ticket, OWNER[0], ignore_permissions=True)
+        make_assignment("HD Ticket", ticket, OTHER[0])
+        alert = self.ticket(customer=CUSTOMER, ticket_type=ALERT_TICKET_TYPE)
+
+        self.assertTrue(frappe.has_permission("HD Ticket", doc=ticket, user=OWNER[0]))
+        self.assertFalse(frappe.has_permission("HD Ticket", doc=alert, user=OWNER[0]))
+        frappe.set_user(OWNER[0])
+        listed = frappe.get_list(
+            "HD Ticket", filters={"name": ["in", [ticket, alert]]}, pluck="name"
+        )
+        frappe.set_user("Administrator")
+        self.assertEqual(listed, [ticket])
 
     def test_owner_wins_over_the_team_rotation_with_one_todo(self):
         # the owner isn't in the team, and still gets it
@@ -161,6 +225,64 @@ class TestTicketOwners(FrappeTestCase):
         ticket.save()
         self.assertNotIn(OTHER[0], get_open_assignees(name))
         self.assertEqual(len(get_ticket_owner_activity(name)), 1)
+
+    def test_the_sites_common_people_are_cleared_for_these_tests(self):
+        from helpdesk.copilot import people
+
+        make_copilot_settings(
+            copilot_people=[
+                {
+                    "role": people.SENIOR,
+                    "person": ROTATION[0],
+                    "level": "Main",
+                    "active": 1,
+                }
+            ]
+        )
+        self.assertEqual(people.developers(CUSTOMER), [ROTATION[0]])
+
+        clear_common_people()
+
+        self.assertEqual(people.developers(CUSTOMER), [])
+        self.assertEqual(get_open_assignees(self.ticket(customer=CUSTOMER)), [OWNER[0]])
+
+    def test_a_team_change_never_clears_a_customers_ticket(self):
+        # review of 30 Nov: the owner isn't in the new team, and keeps the ticket
+        name = self.ticket(customer=CUSTOMER)
+
+        ticket = frappe.get_doc("HD Ticket", name)
+        ticket.agent_group = TEAM
+        ticket.save()
+
+        self.assertEqual(get_open_assignees(name), [OWNER[0]])
+
+    def test_a_team_change_still_clears_a_ticket_without_customer(self):
+        name = self.ticket()
+        for user in get_open_assignees(name):
+            remove_assignment("HD Ticket", name, user, ignore_permissions=True)
+        make_assignment("HD Ticket", name, OTHER[0])
+
+        ticket = frappe.get_doc("HD Ticket", name)
+        ticket.agent_group = TEAM
+        ticket.save()
+
+        self.assertNotIn(OTHER[0], get_open_assignees(name))
+
+    def test_a_customer_set_later_with_nobody_working_asks_the_coordinators(self):
+        # review of 30 Nov: as for a new ticket, the coordinators choose
+        for person in (OWNER, BACKUP):
+            make_hd_leave(person[0], nowdate(), nowdate())
+        name = self.ticket()
+        for user in get_open_assignees(name):
+            remove_assignment("HD Ticket", name, user, ignore_permissions=True)
+
+        ticket = frappe.get_doc("HD Ticket", name)
+        ticket.customer = CUSTOMER
+        with patch("helpdesk.copilot.people.tell_coordinators") as ask:
+            ticket.save()
+
+        ask.assert_called_once()
+        self.assertEqual(str(ask.call_args.kwargs["ticket"]), name)
 
     # --- the owner's notice ------------------------------------------------------
 

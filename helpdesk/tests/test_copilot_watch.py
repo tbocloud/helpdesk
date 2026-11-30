@@ -22,6 +22,7 @@ from helpdesk.test_utils import (
     make_copilot_settings,
     make_site_registry,
     make_support_connection,
+    set_customer_people,
 )
 
 ISSUE = "HDS Known Issue"
@@ -81,9 +82,9 @@ class WatchCase(FrappeTestCase):
             {
                 "custom_copilot_watch": 1,
                 "custom_copilot_enabled": 1,
-                "custom_assigned_developer": self.developer,
             },
         )
+        set_customer_people(customer_name, developers=[self.developer])
         frappe.get_doc(
             {
                 "doctype": "Contact",

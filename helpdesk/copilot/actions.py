@@ -119,9 +119,22 @@ def deciders(risk: str, exclude: set[str] | None = None) -> list[str]:
 
 def pick_approver(risk: str, exclude: set[str] | None = None) -> str | None:
     """The least loaded of `deciders`; never the requester."""
-    candidates = deciders(risk, exclude)
+    return approver_and_why(risk, exclude)[0]
+
+
+def approver_and_why(
+    risk: str, exclude: set[str] | None = None
+) -> tuple[str | None, str]:
+    """`pick_approver`, and why it is them when someone was passed over (the owner, 29 Nov 2026):
+    "infrastructure (Fallback 1), because Gopal is on leave until Mon 1 Dec"; "" when the first
+    people asked are working."""
+    from helpdesk.copilot import people
+
+    steps = _steps(risk)
+    found = people.resolve(_role(risk), exclude=exclude or (), steps=steps)
+    candidates = found["users"]
     if not candidates:
-        return None
+        return None, ""
 
     def load(user: str):
         pending = frappe.db.count(ACTION, {"assigned_to": user, "status": PENDING})
@@ -130,7 +143,52 @@ def pick_approver(risk: str, exclude: set[str] | None = None) -> str | None:
         )
         return (pending, get_datetime(last) if last else get_datetime("2000-01-01"))
 
-    return min(candidates, key=load)
+    away = "; ".join(found["away"])
+    first_role, first_where = steps[0]
+    if not found.get("working"):
+        why = _("nobody set is working today ({0})").format(away)
+    elif away:
+        why = _("{0}, because {1}").format(people.label(found), away)
+    elif found.get("role") != first_role:
+        everyone = people.everyone(first_role) if first_where == "common" else []
+        if everyone and set(everyone) <= set(exclude or ()):
+            # set, but only the person who asked: nobody approves their own request
+            why = _("{0}, because {1} asked for it").format(
+                people.label(found),
+                ", ".join(frappe.utils.get_fullname(u) for u in everyone),
+            )
+        else:
+            why = _("{0}, because nobody is set as {1}").format(
+                people.label(found), _(first_role).lower()
+            )
+    elif found.get("level") != people.LEVELS[0]:
+        why = _passed_main(found, first_role, first_where, exclude or set())
+    else:
+        why = ""
+    return min(candidates, key=load), why
+
+
+def _passed_main(found: dict, role: str, where: str, exclude: set[str]) -> str:
+    """Why a later level of the first role approves, with nobody away: the Main level has
+    nobody set, or only the person who asked (nobody approves their own request)."""
+    from helpdesk.copilot import people
+
+    main = [
+        user
+        for group in people.groups(role, where)
+        if group["level"] == people.LEVELS[0]
+        for user in group["users"]
+    ]
+    if main and set(main) <= set(exclude):
+        return _("{0}, because {1} asked for it").format(
+            people.label(found),
+            ", ".join(frappe.utils.get_fullname(u) for u in main),
+        )
+    if not main:
+        return _("{0}, because nobody is set as {1} ({2})").format(
+            people.label(found), _(role).lower(), _(people.LEVELS[0])
+        )
+    return ""
 
 
 def request(
@@ -158,7 +216,7 @@ def request(
     existing = open_request(kind, digest, user)
     if existing:
         return existing
-    approver = pick_approver(risk, exclude={user})
+    approver, why = approver_and_why(risk, exclude={user})
     now = now_datetime()
     doc = frappe.get_doc(
         {
@@ -175,6 +233,7 @@ def request(
             "ticket": ticket,
             "assigned_to": approver,
             "assigned_at": now,
+            "assigned_why": why,
             "expires_at": add_to_date(now, minutes=EXPIRES_MINUTES),
         }
     ).insert(ignore_permissions=True)
@@ -369,6 +428,19 @@ def remind_and_escalate(now=None):
 # --- cards ---------------------------------------------------------------------------------
 
 
+def asked_as(approval) -> list[str]:
+    """The card's line on why this approver, when someone was passed over: "Hana is asked as
+    infrastructure (Fallback 1), because Gopal is on leave until Mon 1 Dec." (none otherwise)."""
+    why = approval.get("assigned_why")
+    if not why or not approval.get("assigned_to"):
+        return []
+    return [
+        _("{0} is asked as {1}.").format(
+            frappe.utils.get_fullname(approval.assigned_to), why
+        )
+    ]
+
+
 def card(approval) -> dict:
     """The action waiting for approval, with Approve and Reject (a reason)."""
     from helpdesk.copilot.assistant import button
@@ -386,6 +458,7 @@ def card(approval) -> dict:
                 frappe.utils.get_fullname(approval.requested_by),
                 approval.requested_via or _("the hub"),
             ),
+            *asked_as(approval),
             _("Expires at {0}").format(
                 frappe.utils.format_datetime(approval.expires_at, "d MMM, HH:mm")
             ),
@@ -487,16 +560,14 @@ def send_card(person: str, approval) -> str | None:
 def announce(
     approval, subject: str, also: list[str] | None = None, escalate: bool = False
 ):
-    """The approver (or, with none, the Infrastructure people's chain) gets the card with its
-    buttons: in Teams when the bot can reach them, else in the TBO Support panel plus the usual chat
-    message or email."""
+    """The approver (or, with none, the Infrastructure people and Infrastructure Seniors working
+    today, else a Leader) gets the card with its buttons: in Teams when the bot can reach them, else
+    in the TBO Support panel plus the usual chat message or email."""
     from helpdesk.copilot import people as copilot_people
     from helpdesk.work_reminders import helpdesk_path, new_notification, notify_users
 
     people = (
-        [approval.assigned_to]
-        if approval.assigned_to
-        else copilot_people.resolve(copilot_people.INFRA)["users"]
+        [approval.assigned_to] if approval.assigned_to else copilot_people.infra_today()
     )
     people = list(dict.fromkeys(people + (also or [])))
     doctype, name = (

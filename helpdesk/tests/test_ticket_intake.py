@@ -24,6 +24,7 @@ from helpdesk.test_utils import (
     INTAKE_INBOX,
     FakeCRM,
     call_as_user,
+    clear_common_people,
     get_feedback_mails,
     get_intake_logs,
     get_open_assignees,
@@ -334,6 +335,8 @@ class TestRouting(IntakeCase):
         make_team(TEAM, [AGENT[0]])
         make_ticket_type("Question")
         set_intake_settings(routes=[{"category": "Billing", "team": TEAM}])
+        # a developer from the site's common Copilot People would join the customer's tickets
+        clear_common_people()
 
     def ticket(self, **values) -> str:
         values.setdefault("status", "Open")
@@ -406,6 +409,14 @@ class TestRouting(IntakeCase):
         self.assertEqual(frappe.db.get_value("HD Ticket", ticket, "agent_group"), TEAM)
         # neither the round robin nor the team change takes it from the owner
         self.assertEqual(get_open_assignees(ticket), [OWNER[0]])
+
+    def test_the_team_rotation_never_takes_a_customers_ticket(self):
+        # no ticket owner: it waits for the project coordinators, not the team's round robin
+        make_owned_customer(CUSTOMER)
+        ticket = self.ticket(customer=CUSTOMER)
+        apply_triage(ticket, {"category": "Billing"})
+        self.assertEqual(frappe.db.get_value("HD Ticket", ticket, "agent_group"), TEAM)
+        self.assertEqual(get_open_assignees(ticket), [])
 
     def test_routing_can_be_switched_off(self):
         set_intake_settings(apply_triage=0)

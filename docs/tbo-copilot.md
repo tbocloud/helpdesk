@@ -503,7 +503,7 @@ Lines in the chat that are notes, not Copilot speaking (`tone` "note"), show cen
 - needs a person, failed, handed over;
 - a fix that could not be made or deployed.
 
-The people on a ticket are: the agents assigned to it, the customer's developer (whoever takes the customer's tickets today: the ticket owner, else the backup, else the project team, `ticket_assignment.developer_of`; see [ticket-owners.md](ticket-owners.md#copilots-developer)), the approvers of its fixes, anyone who wrote in its chat, and whoever started its work from a chat. Each can mute a ticket. The fix card itself goes to its approver as before. What people type on the ticket page stays there.
+The people on a ticket are: the agents assigned to it, the customer's developer (whoever takes the customer's tickets today in Copilot People's order, `people.developer`; see [ticket-owners.md](ticket-owners.md#who-gets-a-new-ticket)), the approvers of its fixes, anyone who wrote in its chat, and whoever started its work from a chat. Each can mute a ticket. The fix card itself goes to its approver as before. What people type on the ticket page stays there.
 
 **Talking to it** (`thread.receive`, the Phase 6 engine with the ticket fixed):
 
@@ -650,7 +650,10 @@ runs is what the approver saw.
   action, the Infrastructure people, else a Leader; a risky one, `risk="senior"`, Infrastructure
   Senior, else a Leader; Infrastructure Senior may also decide normal ones), never the requester; the
   same ask twice returns the live request. The card goes out like a fix's card: Teams when the bot
-  can reach the approver, else the panel plus the usual notification.
+  can reach the approver, else the panel plus the usual notification. When someone was passed over,
+  the request keeps why (`assigned_why`, `actions.approver_and_why`) and the card, the requester's
+  answer and the alert's chat say it: "Hana is asked as infrastructure (Fallback 1), because Gopal is
+  on leave until Mon 1 Dec." (the owner, 29 Nov 2026).
 - `actions.decide(name, user, approve, note, via)`: first decision wins; the requester may not decide
   their own; a risky action refuses anyone but Infrastructure Senior and the Leaders; an expired request is refused and marked
   Expired. Buttons `action_approve` / `action_reject` in the assistant's `_press`; the panel calls
@@ -674,8 +677,17 @@ Diagnosis**, **Copilot May Change** (one bench, group or site per line; the patc
 `v16_0_3.copilot_infra_defaults` sets the demo bench and its sites).
 
 1. **The alert opens** (`monitor.open_alert` → `infra.on_alert_opened`, in the background): a card
-   "Alert: …" in the alert's chat, delivered by the bot to the people on it (its owner, and the
-   Infrastructure people working today, `thread.on_ticket`; the Leaders in the bell). Copilot starts a
+   "Alert: …" in the alert's chat, delivered by the bot to the people on it (`thread.on_ticket`; the
+   owner, 28 Nov 2026): the project coordinators set on the alert's customer itself (not on leave),
+   and the Infrastructure people and Infrastructure Seniors working today (`people.infra_today`).
+   Not its ticket owner or assignees, the developers, or the coordinators for every customer; the
+   Leaders see it in the bell. It is the only card: an alert gets no coordinators' new-ticket card
+   (`people.on_ticket_insert`). Whoever the bot cannot reach in Teams gets TBO Support's notice for
+   each of the alert's cards too (its chat message or email, `thread.deliver`), not only the panel.
+   An **alert mail** (the intake rules made it type Alert) gets the same card from
+   `infra.on_mail_alert` ("It came in by mail; a person takes it."; no Copilot run), sent from
+   `HDTicket.announce_alert`; the watcher's own alerts carry `flags.alert_from_watcher`, so they are
+   told once. For the watcher's alert, Copilot starts a
    run of kind `infra` (never shadow; the alert stays "no Copilot run" for the customer flow).
 2. **The investigation:** only a worker that claims with capability `infra` gets it (`runs.claim`).
    Its context (`infra.context`) is the alert, its monitor updates, Press (site status, recent and
@@ -736,10 +748,15 @@ from"; `monitor.status`, Phase 24): the heartbeat lives in the cache, not in a f
   never Infrastructure Senior (`monitor.followup_assignee`, Phase 24); of them the one with the fewest
   open follow-ups, with a comment saying why. Nobody set: it stays unassigned, and the next time the watcher
   reports it while still open, it is assigned the same way (testing fixes 3; one made before Phase 24 too).
-- Alert tickets (above) are assigned like any ticket of the internal customer: its ticket owner, else
-  the backup, else the least busy of the internal project's team working today.
+- Alert tickets (above), from the watcher or an alert mail, go to Infrastructure, then Infrastructure
+  Senior, the people working at a step taking turns; never the customer's ticket owner. With neither
+  working, the internal customer's project coordinators choose, else the common ones
+  (`HDTicket.assign_customer_owner` → `people.for_ticket`; the owner, 28 Nov 2026). Only the
+  Infrastructure people, Infrastructure Seniors, Leaders and Project Coordinators (and System
+  Managers) see alert tickets; other agents and the customer's ticket owner don't
+  ([ticket-owners.md](ticket-owners.md#who-sees-an-infrastructure-alert)).
 - `heartbeat(source)`: every minute from the watcher. `monitor.watch_heartbeats` (every 5 minutes)
-  tells the Infrastructure people (else Infrastructure Senior, else a Leader) when a watcher that was once heard goes quiet for the quiet time, once an
+  tells the Infrastructure people and Infrastructure Seniors working today (else a Leader) when a watcher that was once heard goes quiet for the quiet time, once an
   hour while it lasts, and once when it is back.
 - `self_check()`: the hub's own numbers for the watcher (and any agent): the scheduler, the queues
   and failed jobs, stuck mail, the error rate, when the error watch and the deploy train last ran,
@@ -763,6 +780,12 @@ is the guard**:
   by its exact name, then the name it starts with, then the name that contains it; two matches ask
   which. "Restart the bench of galom" restarts galom's bench (`bench-NNNN`) after approval. A
   restore or a new site needs files or a form, so the chat sends the person to the desktop app.
+- **A deploy named by a site** (the owner, 30 Nov 2026: "deploy india.teambackoffice.com" went to
+  Press as a bench group, and Press answered 403): `press_tools.group_for_deploy` takes a bench
+  group Copilot sees as it is, else finds the named site's bench group; the card says "Asked for
+  the site …, which is on this bench group; every site on the group is updated", and the chat's
+  answer says the same. A name that is neither a bench group nor a site Copilot sees is refused at
+  once, before anyone is asked to approve.
 - **Endpoints** (agents only): `sites`, `site_status`, `jobs`, `job`, `failed_jobs`, `benches`,
   `deploy_history`, `servers`, `logs`, `backup`, `request_action`, `actions_table`.
 - **MCP** (people only): `press_site_status`, `press_sites`, `press_jobs`, `press_job`,
@@ -836,19 +859,20 @@ A customer's own table holds only Developer, Fix Approver and Project Coordinato
 
 | Role | Copilot uses it for |
 |---|---|
-| Developer | fix and hand-over tasks, Copilot's news on the ticket, the digest. Empty on a customer: its Ticket Owner (Main), then its Backup Ticket Owner (Fallback 1), so a manager's change of owner moves Copilot too |
+| Developer | being assigned the customer's tickets beside its Ticket Owner (its own, then the common Seniors, then the common Developers; the Ticket Owner is never a developer, the owner's rule of 28 Nov 2026), fix and hand-over tasks, approval cards, Copilot's news on the ticket, the digest |
 | Fix Approver | approving the customer's fixes; the common rows stand in for every customer after the customer's own people |
 | Project Coordinator | every new ticket, choosing a person when no developer can take a ticket, "Talk to a person", risk alerts, writing in the ticket chat |
-| Senior | sensitive fixes, corrections, releases that need a senior, Deploy Now, letting a release through without green CI |
+| Senior | being a customer's ticket's developer when none of its own Developers works (before the common Developers), sensitive fixes, corrections, releases that need a senior, Deploy Now, letting a release through without green CI |
 | Leader | the last resort for everything: escalations, approvals nobody else can take, "Copilot needs a person", failed deploys, the AI budget and worker alerts, the weekly pilot email. With no Leader set, the Agent Managers (the settings page warns) |
-| Infrastructure, Infrastructure Senior | Press, AWS and repair actions (normal: Infrastructure, else a Leader; risky: Infrastructure Senior, else a Leader), Copilot's infrastructure alerts, the watcher's follow-ups, pausing auto-repair |
+| Infrastructure, Infrastructure Senior | taking alert tickets (Infrastructure, then Infrastructure Senior), Press, AWS and repair actions (normal: Infrastructure, else a Leader; risky: Infrastructure Senior, else a Leader), Copilot's infrastructure alerts, the watcher's follow-ups, pausing auto-repair |
 | Risk Alerts, Deploy Notices | news only: everyone in the role is told |
 
-**The fallback order** (`people.CHAINS`, `people.resolve`). For each role Copilot looks at the customer's rows (Main, then Fallback 1, 2, 3), then the common rows, then the next role, and takes the first group with someone **working today** (TBO Support's rule, `ticket_assignment.working_today`: an active agent, not on approved leave, not Unavailable). Several people at one level: the least busy takes single work (a fix approval, a ticket), and all of them hear news. With nobody working anywhere, the first group with anybody at all, so work is never lost.
+**The fallback order** (`people.CHAINS`, `people.resolve`). For each role Copilot looks at the customer's rows (Main, then Fallback 1, 2, 3), then the common rows, then the next role, and takes the first group with someone **working today** (TBO Support's rule, `ticket_assignment.working_today`: an active agent, not on approved leave, not Unavailable). Several people at one level: a ticket goes to them in turn (`people.next_in_turn`: the one TBO AI gave a ticket longest ago; the owner, 28 Nov 2026), and all of them hear news. With nobody working anywhere, the first group with anybody at all, so work is never lost.
 
 | Role | Then |
 |---|---|
-| Developer | Project Coordinator → Leader |
+| Developer (a ticket's developer, `people.TICKET_STEPS`) | the customer's Developers → the common Seniors → the common Developers (beside the ticket owner; with no owner or backup working, the Project Coordinators choose → Leader) |
+| A ticket that is an alert (`people.ALERT_STEPS`) | Infrastructure → Infrastructure Senior → nobody working: the Project Coordinators choose (the internal customer's, else the common ones) → Leader |
 | Fix Approver | the customer's Developers → the common Developers → the common Fix Approvers → Senior → Leader (never Project Coordinators: they assign and are told, Phase 24) |
 | Project Coordinator | Leader |
 | Senior | Leader |

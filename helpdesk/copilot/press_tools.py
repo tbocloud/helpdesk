@@ -239,6 +239,38 @@ def release_groups() -> list[str]:
     return [str(row["name"]) for row in rows if row.get("name")]
 
 
+def find_group(name: str) -> str | None:
+    """The bench group `name` as Press names it, when Copilot's Press role shows it; None
+    otherwise. Asked of Press by name, so it works however many groups the role shows."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    rows = press.get_list("Release Group", {"name": name}, ["name"], limit=1)
+    found = str(rows[0].get("name") or "") if rows else ""
+    return found if found.lower() == name.lower() else None
+
+
+def group_for_deploy(name: str) -> tuple[str, str | None]:
+    """The bench group a deploy is for (the owner, 30 Nov 2026): `name` itself when it is a bench
+    group Copilot sees in Press, else the group of the site `name`, with that site. Refused when it
+    is neither, before anyone is asked to approve."""
+    name = (name or "").strip()
+    if not name:
+        frappe.throw(_("Which bench group or site? Name it as Press shows it."))
+    group = find_group(name)
+    if group:
+        return group, None
+    rows = press.get_list("Site", {"name": name}, ["group"], limit=1)
+    group = rows[0].get("group") if rows else None
+    if not group:
+        frappe.throw(
+            _(
+                "{0} is neither a bench group nor a site Copilot can see in Press. Name the bench group or the site as Press shows it."
+            ).format(name)
+        )
+    return str(group), name
+
+
 def agent_jobs(filters: dict, fields: list[str], limit: int) -> list[dict]:
     """Agent Jobs the way Press allows them: Press answers an Agent Job list only with a site,
     bench, group or (owned) server filter (`AgentJob.get_list_query`), whatever the role. With a
@@ -377,6 +409,15 @@ def describe(action: str, target: str, extra: dict | None = None) -> tuple[str, 
     details = f"{rule['method']} " + " ".join(
         f"{k}={json.dumps(v, default=str)[:200]}" for k, v in args.items()
     )
+    if action == "deploy" and (extra or {}).get("for_site"):
+        # the approver reads which site was asked for, and that the whole group moves
+        details = (
+            _(
+                "Asked for the site {0}, which is on this bench group; every site on the group is updated."
+            ).format(extra["for_site"])
+            + "\n"
+            + details
+        )
     return title, details
 
 
@@ -398,6 +439,12 @@ def run(
     from helpdesk.copilot.assistant import log_action
 
     rule = spec(action)
+    for_site = None
+    if action == "deploy":
+        # a person may name the site; Press deploys its bench group (the owner, 30 Nov 2026)
+        target, for_site = group_for_deploy(target)
+        if for_site:
+            extra = {**(extra or {}), "for_site": for_site}
     title, details = describe(action, target, extra)
     args = arguments(action, target, extra)
     if rule["level"] == LOGGED:
@@ -439,7 +486,10 @@ def run(
         "approval": approval.name,
         "title": approval.title,
         "approver": approval.assigned_to,
+        "why": approval.get("assigned_why") or "",
         "status": approval.status,
+        "target": target,
+        "for_site": for_site,
     }
 
 

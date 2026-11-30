@@ -65,8 +65,13 @@ class TestCopilotPeople(FrappeTestCase):
         ):
             make_tasky_user(*person)
         self.settings(new_ticket_notice="Off")
+        # a ticket owner, so a new ticket here needs no choice (the owner, 28 Nov 2026: with no
+        # owner or backup working the coordinators choose)
         self.customer(
-            CUSTOMER, developers=[FIRST[0], SECOND[0]], coordinators=[COORD[0]]
+            CUSTOMER,
+            developers=[FIRST[0], SECOND[0]],
+            coordinators=[COORD[0]],
+            ticket_owner=OTHER[0],
         )
         self.customer(BARE)
 
@@ -114,40 +119,54 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertIn("Asha First is on leave until", found["why"])
         self.assertIn("Fallback 1", found["why"])
 
-    def test_several_at_one_level_go_to_the_least_busy(self):
-        self.customer(
-            CUSTOMER, coordinators=[COORD[0]], developers=[]
-        )  # reset, then two at Main
+    def test_several_at_one_level_take_turns(self):
+        # the owner, 28 Nov 2026: never "the least busy"; whoever TBO AI gave a ticket longest ago
         set_customer_people(
             CUSTOMER,
             rows=[row(people.DEVELOPER, FIRST[0]), row(people.DEVELOPER, SECOND[0])],
         )
-        busy = self.ticket(BARE)
-        make_assignment("HD Ticket", busy, FIRST[0])
+        self.assertEqual(people.for_ticket(CUSTOMER)["user"], FIRST[0])
+        first = self.ticket()
+        self.assertIn(FIRST[0], get_open_assignees(first))  # beside the ticket owner
         self.assertEqual(people.for_ticket(CUSTOMER)["user"], SECOND[0])
+        # a ticket already with one of them stays with them
+        self.assertEqual(people.for_ticket(CUSTOMER, first)["user"], FIRST[0])
 
     def test_a_row_past_until_or_paused_does_not_count(self):
+        # Chitra, not Ivan: Ivan is the customer's ticket owner, never its developer
         set_customer_people(
             CUSTOMER,
             rows=[
                 row(people.DEVELOPER, FIRST[0], until=add_days(nowdate(), -1)),
                 row(people.DEVELOPER, SECOND[0], active=0),
-                row(people.DEVELOPER, OTHER[0], "Fallback 1"),
+                row(people.DEVELOPER, FIXER[0], "Fallback 1"),
             ],
         )
-        self.assertEqual(people.for_ticket(CUSTOMER)["user"], OTHER[0])
+        self.assertEqual(people.for_ticket(CUSTOMER)["user"], FIXER[0])
         set_customer_people(
             CUSTOMER,
             rows=[
                 row(people.DEVELOPER, FIRST[0], until=nowdate()),  # the last day counts
-                row(people.DEVELOPER, OTHER[0], "Fallback 1"),
+                row(people.DEVELOPER, FIXER[0], "Fallback 1"),
             ],
         )
         self.assertEqual(people.for_ticket(CUSTOMER)["user"], FIRST[0])
 
+    def test_the_common_senior_takes_it_when_no_own_developer_works(self):
+        make_hd_leave(FIRST[0], nowdate(), nowdate())
+        make_hd_leave(SECOND[0], nowdate(), nowdate())
+        found = people.for_ticket(CUSTOMER)
+        self.assertEqual((found["user"], found["step"]), (SENIOR[0], "developer"))
+        self.assertTrue(found["why"].startswith("senior"))
+        # then a common Developer
+        make_hd_leave(SENIOR[0], nowdate(), nowdate())
+        self.settings(rows=[*self.COMMON_ROWS, row(people.DEVELOPER, FIXER[0])])
+        self.assertEqual(people.for_ticket(CUSTOMER)["user"], FIXER[0])
+
     def test_the_customers_coordinator_chooses_when_no_developer_works(self):
         make_hd_leave(FIRST[0], nowdate(), nowdate())
         make_hd_leave(SECOND[0], nowdate(), nowdate())
+        make_hd_leave(SENIOR[0], nowdate(), nowdate())
         found = people.for_ticket(CUSTOMER)
         self.assertEqual((found["user"], found["step"]), (COORD[0], "coordinator"))
         self.assertTrue(found["no_developer"])
@@ -155,6 +174,8 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertEqual(found["coordinators"], [COORD[0]])
 
     def test_a_customer_without_coordinators_uses_the_common_ones(self):
+        # nobody set to take tickets anywhere (no Senior either)
+        self.settings(rows=[r for r in self.COMMON_ROWS if r["role"] != people.SENIOR])
         self.assertEqual(people.coordinators(BARE), [COMMON[0]])
         self.assertEqual(people.coordinators_from(BARE), "common")
         found = people.for_ticket(BARE)
@@ -169,22 +190,35 @@ class TestCopilotPeople(FrappeTestCase):
     def test_no_coordinator_working_a_leader_chooses(self):
         make_hd_leave(FIRST[0], nowdate(), nowdate())
         make_hd_leave(SECOND[0], nowdate(), nowdate())
+        make_hd_leave(SENIOR[0], nowdate(), nowdate())
         make_hd_leave(COORD[0], nowdate(), nowdate())
         make_hd_leave(COMMON[0], nowdate(), nowdate())
         found = people.for_ticket(CUSTOMER)
         self.assertEqual((found["user"], found["step"]), (LEAD[0], "leader"))
 
-    def test_an_empty_developer_follows_the_ticket_owners(self):
+    def test_a_ticket_owner_is_never_a_developer(self):
+        # the owner, 28 Nov 2026: a customer with no Developer goes to the common people
         self.customer(BARE, ticket_owner=OTHER[0], backup_ticket_owner=BACKUP[0])
-        self.assertEqual(people.developers(BARE), [OTHER[0], BACKUP[0]])
-        self.assertEqual(people.for_ticket(BARE)["user"], OTHER[0])
-        self.assertIn("ticket owner", people.for_ticket(BARE)["why"])
-        # a manager changes the owner: Copilot follows at once (A14)
-        frappe.db.set_value("HD Customer", BARE, "ticket_owner", FIXER[0])
-        self.assertEqual(people.for_ticket(BARE)["user"], FIXER[0])
-        # a Developer row of the customer's own wins over the owners
+        self.assertEqual(people.developers(BARE), [SENIOR[0]])
+        self.assertEqual(people.for_ticket(BARE)["user"], SENIOR[0])
+        # a Developer row of the customer's own comes first
         self.customer(BARE, developers=[FIRST[0]])
-        self.assertEqual(people.developers(BARE), [FIRST[0]])
+        self.assertEqual(people.developers(BARE), [FIRST[0], SENIOR[0]])
+        self.assertEqual(people.for_ticket(BARE)["user"], FIRST[0])
+
+    def test_the_backup_owner_is_never_the_developer_either(self):
+        # review of 30 Nov: also not as a holder of the ticket
+        frappe.db.set_value("HD Customer", CUSTOMER, "backup_ticket_owner", FIRST[0])
+        self.assertEqual(people.for_ticket(CUSTOMER)["user"], SECOND[0])
+        self.assertIn(FIRST[0], people.developers(CUSTOMER))  # still shown as set
+
+    def test_a_ticket_got_as_owner_is_not_a_developer_turn(self):
+        # review of 30 Nov: Asha owns the bare customer; its ticket isn't her turn as developer
+        self.customer(BARE, ticket_owner=FIRST[0])
+        with self.sent():
+            ticket = self.ticket(BARE)
+        self.assertIn(FIRST[0], get_open_assignees(ticket))
+        self.assertEqual(people.next_in_turn([FIRST[0], SECOND[0]]), FIRST[0])
 
     def test_only_active_agents_take_work_but_anyone_can_hear_news(self):
         plain = (
@@ -307,8 +341,8 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertEqual(card["inputs"][0]["type"], "choice")
         offered = [value for _title, value in card["inputs"][0]["choices"]]
         self.assertIn(OTHER[0], offered)
-        # the customer's own people first (A13)
-        self.assertEqual(offered[:3], [FIRST[0], SECOND[0], COORD[0]])
+        # the people who may take it first (its own, the common Senior), then its coordinator
+        self.assertEqual(offered[:4], [FIRST[0], SECOND[0], SENIOR[0], COORD[0]])
         self.assertEqual(card["actions"][0]["verb"], people.ASSIGN)
         self.assertIn(
             ("Copilot goes to", "Asha First"), [tuple(f) for f in card["facts"]]
@@ -341,22 +375,23 @@ class TestCopilotPeople(FrappeTestCase):
         with self.sent() as send:
             self.ticket()
         self.assertFalse(send.call_args_list)
-        make_hd_leave(FIRST[0], nowdate(), nowdate())
-        make_hd_leave(SECOND[0], nowdate(), nowdate())
+        make_hd_leave(OTHER[0], nowdate(), nowdate())  # the owner; no backup
         with self.sent() as send:
             ticket = self.ticket()
         (call,) = send.call_args_list
-        self.assertIn("no developer is working today", call.args[1]["title"])
+        self.assertIn("the ticket owner and backup are away", call.args[1]["title"])
         self.assertTrue(
             frappe.db.get_value("HD Ticket", ticket, "custom_copilot_waiting")
         )
 
-    def test_no_developer_set_is_said_so(self):
+    def test_no_ticket_owner_set_is_said_so(self):
         self.settings(new_ticket_notice="Teams and TBO Support")
         with self.sent() as send:
-            self.ticket(BARE)
+            ticket = self.ticket(BARE)
         (call,) = [c for c in send.call_args_list if c.args[0] == COMMON[0]]
-        self.assertIn("no developer is set", call.args[1]["title"])
+        self.assertIn("no ticket owner is set", call.args[1]["title"])
+        # its developer (here the common Senior) still has it meanwhile
+        self.assertEqual(get_open_assignees(ticket), [SENIOR[0]])
 
     def test_the_notice_goes_only_to_coordinators_actually_set(self):
         # nobody set as coordinator: no new-ticket card to stand-ins or leaders (A11)
@@ -387,11 +422,33 @@ class TestCopilotPeople(FrappeTestCase):
         ]
         self.assertEqual(leaders, ["Y"])
 
-    def test_a_customer_without_anyone_set_is_left_alone(self):
+    def test_no_owner_and_no_coordinator_a_leader_chooses(self):
         self.settings(
             new_ticket_notice="Teams and TBO Support",
             rows=[r for r in self.COMMON_ROWS if r["role"] != people.COORDINATOR],
         )
+        with self.sent() as send:
+            self.ticket(BARE)
+        (call,) = send.call_args_list
+        self.assertEqual(call.args[0], LEAD[0])
+        self.assertIn("no ticket owner is set", call.args[1]["title"])
+
+    def test_with_nobody_in_copilot_people_a_leader_still_chooses(self):
+        # review of #380: a customer counted as "not set up" must still get the choice when
+        # nobody can take its ticket; one whose ticket owner works gets no card
+        self.settings(
+            new_ticket_notice="Teams and TBO Support",
+            rows=[row(people.LEADER, LEAD[0])],
+        )
+        with self.sent() as send:
+            ticket = self.ticket(BARE)
+        (call,) = send.call_args_list
+        self.assertEqual(call.args[0], LEAD[0])
+        self.assertIn("no ticket owner is set", call.args[1]["title"])
+        self.assertTrue(
+            frappe.db.get_value("HD Ticket", ticket, "custom_copilot_waiting")
+        )
+        self.customer(BARE, ticket_owner=OTHER[0])
         with self.sent() as send:
             self.ticket(BARE)
         self.assertFalse(send.call_args_list)
@@ -418,7 +475,8 @@ class TestCopilotPeople(FrappeTestCase):
             "Assigned to Ivan Other by project coordinator Deepa Coordinator",
             result["replies"][0]["lines"][0],
         )
-        self.assertEqual(get_open_assignees(ticket), [OTHER[0]])
+        # the developer TBO AI put beside the owner (the common Senior) stays
+        self.assertEqual(get_open_assignees(ticket), sorted([OTHER[0], SENIOR[0]]))
         row_ = frappe.db.get_value(
             "HD Ticket",
             ticket,
@@ -444,7 +502,7 @@ class TestCopilotPeople(FrappeTestCase):
             sent_at = str(add_to_date(now_datetime(), seconds=-5))
             self.press(COORD[0], ticket, person=OTHER[0], at=sent_at)
             late = self.press(COMMON[0], ticket, person=FIXER[0], at=sent_at)
-        self.assertEqual(get_open_assignees(ticket), [OTHER[0]])
+        self.assertEqual(get_open_assignees(ticket), sorted([FIRST[0], OTHER[0]]))
         self.assertIn("Ivan Other", late["card"]["lines"][0])
 
     def test_only_the_coordinators_and_leaders_choose(self):
@@ -475,24 +533,52 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertIn("Kept with", result["replies"][0]["lines"][0])
 
     def test_coordinators_are_asked_again_each_morning_until_one_chooses(self):
-        make_hd_leave(FIRST[0], nowdate(), add_days(nowdate(), 1))
-        make_hd_leave(SECOND[0], nowdate(), add_days(nowdate(), 1))
+        make_hd_leave(OTHER[0], nowdate(), add_days(nowdate(), 1))  # the owner
         with self.sent():
             ticket = self.ticket()
+        self.assertEqual(
+            get_open_assignees(ticket), [FIRST[0]]
+        )  # its developer meanwhile
         with self.sent() as send:
             people.ask_again()
         self.assertTrue(send.call_args_list)
-        frappe.db.delete("HD Leave", {"user": FIRST[0]})
+        frappe.db.delete("HD Leave", {"user": OTHER[0]})
         with self.sent() as send:
             people.ask_again()
-        self.assertFalse(send.call_args_list)  # the main developer is back
+        self.assertFalse(send.call_args_list)  # the owner is back
         self.assertFalse(
             frappe.db.get_value("HD Ticket", ticket, "custom_copilot_waiting")
         )
+        # and TBO AI gives it to them too
+        self.assertEqual(get_open_assignees(ticket), sorted([FIRST[0], OTHER[0]]))
+
+    def test_a_coordinators_choice_keeps_the_developer(self):
+        # review of 30 Nov: choosing replaced the developer TBO AI had put beside the owner
+        make_hd_leave(OTHER[0], nowdate(), nowdate())  # the owner; no backup
+        with self.sent():
+            ticket = self.ticket()
+        self.assertEqual(get_open_assignees(ticket), [FIRST[0]])
+        with self.sent():
+            people.choose(ticket, BACKUP[0], COORD[0])
+        self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], FIRST[0]]))
+
+    def test_a_chosen_person_on_leave_no_longer_ends_the_wait(self):
+        # review of 30 Nov: a stale choice kept the coordinators from being asked again
+        make_hd_leave(OTHER[0], nowdate(), nowdate())  # the owner; no backup
+        with self.sent():
+            ticket = self.ticket()
+            people.choose(ticket, BACKUP[0], COORD[0])
+        doc = frappe.get_doc("HD Ticket", ticket)
+        self.assertFalse(people.waits_for_a_choice(doc))
+
+        make_hd_leave(BACKUP[0], nowdate(), nowdate())
+
+        self.assertTrue(people.waits_for_a_choice(doc))
 
     def test_a_normal_assignment_ends_the_wait(self):
         make_hd_leave(FIRST[0], nowdate(), add_days(nowdate(), 1))
         make_hd_leave(SECOND[0], nowdate(), add_days(nowdate(), 1))
+        make_hd_leave(SENIOR[0], nowdate(), add_days(nowdate(), 1))
         with self.sent():
             ticket = self.ticket()
         for holder in get_open_assignees(ticket):
@@ -556,7 +642,7 @@ class TestCopilotPeople(FrappeTestCase):
             ticket = self.ticket()
         self.assertTrue(thread.may_write(COORD[0], ticket))
         self.assertTrue(thread.may_write(LEAD[0], ticket))
-        self.assertFalse(thread.may_write(OTHER[0], ticket))
+        self.assertFalse(thread.may_write(BACKUP[0], ticket))  # nothing to do with it
 
     # --- risk alerts ---------------------------------------------------------------------
 
@@ -723,6 +809,139 @@ class TestCopilotPeople(FrappeTestCase):
             ),
         )
 
+    def test_infrastructure_news_reaches_the_seniors_too(self):
+        # the owner, 28 Nov 2026: Infrastructure Seniors hear what the Infrastructure people hear
+        self.settings(
+            rows=[
+                *self.COMMON_ROWS,
+                row(people.INFRA, INFRA[0]),
+                row(people.INFRA_SENIOR, INFRA_SENIOR[0]),
+            ]
+        )
+        self.assertEqual(people.infra_today(), [INFRA[0], INFRA_SENIOR[0]])
+        with patch("helpdesk.work_reminders.notify_users") as notify:
+            told = people.tell_infra("The monitor went quiet")
+        self.assertEqual(told, [INFRA[0], INFRA_SENIOR[0]])
+        self.assertEqual(notify.call_args.args[0], [INFRA[0], INFRA_SENIOR[0]])
+        # an approval nobody was given goes to both as well
+        approval = frappe._dict(assigned_to=None, ticket=None, name="x", risk="normal")
+        with patch.object(actions, "send_card") as card, patch(
+            "helpdesk.work_reminders.notify_users"
+        ):
+            actions.announce(approval, "Restart bench-0015?")
+        self.assertEqual(
+            [c.args[0] for c in card.call_args_list], [INFRA[0], INFRA_SENIOR[0]]
+        )
+
+    def test_the_card_says_why_a_fallback_approves(self):
+        # the owner, 29 Nov 2026: the card says who was passed over and why
+        self.settings(
+            rows=[
+                *self.COMMON_ROWS,
+                row(people.INFRA, INFRA[0]),
+                row(people.INFRA, OTHER[0], "Fallback 1"),
+            ]
+        )
+        make_hd_leave(INFRA[0], nowdate(), add_days(nowdate(), 2))
+        payload = {"action": "restart_bench", "target": "bench-0015"}
+        with patch.object(actions, "send_card"), patch(
+            "helpdesk.work_reminders.notify_users"
+        ):
+            approval = actions.request(
+                "Press", "Restart bench-0015", "", payload, user=FIRST[0]
+            )
+        self.assertEqual(approval.assigned_to, OTHER[0])
+        self.assertTrue(
+            approval.assigned_why.startswith("infrastructure (Fallback 1), because"),
+            approval.assigned_why,
+        )
+        self.assertIn("Gopal Infra is on leave until", approval.assigned_why)
+        self.assertIn(
+            f"Ivan Other is asked as {approval.assigned_why}.",
+            actions.card(approval)["lines"],
+        )
+        # nobody passed over: no such line
+        frappe.db.delete("HD Leave", {"user": INFRA[0]})
+        with patch.object(actions, "send_card"), patch(
+            "helpdesk.work_reminders.notify_users"
+        ):
+            second = actions.request(
+                "Press", "Restart bench-0016", "", {**payload, "target": "bench-0016"}
+            )
+        self.assertEqual((second.assigned_to, second.assigned_why), (INFRA[0], ""))
+        self.assertEqual(actions.asked_as(second), [])
+
+    def test_the_card_says_when_main_is_unset_or_only_the_asker(self):
+        # review of #380: nobody away, yet a later level approves
+        payload = {"action": "restart_bench", "target": "bench-0015"}
+
+        def ask(target, user):
+            with patch.object(actions, "send_card"), patch(
+                "helpdesk.work_reminders.notify_users"
+            ):
+                return actions.request(
+                    "Press",
+                    f"Restart {target}",
+                    "",
+                    {**payload, "target": target},
+                    user=user,
+                )
+
+        self.settings(
+            rows=[*self.COMMON_ROWS, row(people.INFRA, OTHER[0], "Fallback 1")]
+        )
+        approval = ask("bench-0015", FIRST[0])
+        self.assertEqual(approval.assigned_to, OTHER[0])
+        self.assertEqual(
+            approval.assigned_why,
+            "infrastructure (Fallback 1), because nobody is set as infrastructure (Main)",
+        )
+        # Main is only the person who asked: nobody approves their own request
+        self.settings(
+            rows=[
+                *self.COMMON_ROWS,
+                row(people.INFRA, FIRST[0]),
+                row(people.INFRA, OTHER[0], "Fallback 1"),
+            ]
+        )
+        approval = ask("bench-0016", FIRST[0])
+        self.assertEqual(
+            approval.assigned_why,
+            "infrastructure (Fallback 1), because Asha First asked for it",
+        )
+        # the only Infrastructure person asked: a Leader approves, and the card says why
+        self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, FIRST[0])])
+        approval = ask("bench-0017", FIRST[0])
+        self.assertEqual(approval.assigned_to, LEAD[0])
+        self.assertEqual(
+            approval.assigned_why, "leader, because Asha First asked for it"
+        )
+
+    def test_agent_managers_see_alerts_only_while_standing_in_for_leaders(self):
+        # review of #380: the Agent Managers see alerts only as the Leaders' stand-ins, while no
+        # Leader is set (the alert chains end at them then); a set Leader takes that away
+        manager = make_tasky_user(
+            "manager.p380@people.example", "Mira Manager", roles=("Agent Manager",)
+        )
+        self.settings(rows=[r for r in self.COMMON_ROWS if r["role"] != people.LEADER])
+        self.assertIn(manager, people.leaders())
+        self.assertTrue(people.sees_alerts(manager))
+        self.settings()
+        self.assertTrue(people.sees_alerts(LEAD[0]))
+        self.assertFalse(people.sees_alerts(manager))
+
+    def test_with_no_infrastructure_working_a_leader_hears_it(self):
+        self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, INFRA[0])])
+        only_the_leader = patch.object(
+            people,
+            "working",
+            side_effect=lambda users, acting=True: [u for u in users if u == LEAD[0]],
+        )
+        with only_the_leader:
+            self.assertEqual(people.infra_today(), [LEAD[0]])
+            # an alert's own messages never fall back to a Leader (they see it in their panel)
+            self.assertEqual(people.infra_today(leader_fallback=False), [INFRA[0]])
+
     def test_with_no_infrastructure_senior_a_leader_decides_heavy_actions(self):
         self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, INFRA[0])])
         # A3: a senior action can always be decided by someone
@@ -753,9 +972,12 @@ class TestCopilotPeople(FrappeTestCase):
             SECOND[0], FIRST[0], customer=CUSTOMER, dry_run=0
         )
         self.assertEqual(counts["rows"], 1)
-        self.assertEqual(
-            people.developers(CUSTOMER), [FIRST[0]]
-        )  # one row left at each level
+        own = {
+            u
+            for group in people.groups(people.DEVELOPER, "customer", CUSTOMER)
+            for u in group["users"]
+        }
+        self.assertEqual(own, {FIRST[0]})  # one row left at each level
         people.hand_over_places(COORD[0], OTHER[0], customer=CUSTOMER, dry_run=0)
         self.assertEqual(
             people.coordinators(BARE), [COORD[0]]

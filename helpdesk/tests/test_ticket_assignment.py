@@ -13,6 +13,7 @@ from helpdesk import ticket_assignment
 from helpdesk.copilot import thread
 from helpdesk.test_utils import (
     age_ticket,
+    clear_common_people,
     get_open_assignees,
     get_ticket_chat_notes,
     hold_commits,
@@ -77,10 +78,24 @@ class TicketAssignmentCase(FrappeTestCase):
             ],
         )
         make_team(TEAM, [ROTA_AWAY[0], ROTA_BUSY[0], ROTA_FREE[0]])
+        # a developer from the site's common Copilot People would join every ticket here
+        clear_common_people()
 
     def ticket(self, **values) -> str:
         values.setdefault("status", "Open")
         return str(make_ticket(subject="Invoice will not submit", **values).name)
+
+    def assign_by_person(self, ticket: str, user: str):
+        """`user` is given the ticket by a person (the coordinator), not by TBO AI."""
+        ticket_assignment.add_assignment(
+            {
+                "doctype": "HD Ticket",
+                "name": ticket,
+                "assign_to": [user],
+                "assigned_by": COORDINATOR[0],
+            },
+            ignore_permissions=True,
+        )
 
     def away(self, *people, days=2):
         for email, _name in people:
@@ -88,21 +103,15 @@ class TicketAssignmentCase(FrappeTestCase):
 
 
 class TestNewTickets(TicketAssignmentCase):
-    def test_the_least_busy_on_the_project_team_takes_it_when_owner_and_backup_are_away(
-        self,
-    ):
+    def test_the_project_team_never_takes_it_when_owner_and_backup_are_away(self):
+        # the owner, 28 Nov 2026: no "least busy on the project team"; the coordinators choose
         self.away(OWNER, BACKUP)
-        # an older ticket keeps the developer busy
         make_assignment("HD Ticket", self.ticket(), DEV_BUSY[0])
 
         ticket = self.ticket(customer=CUSTOMER)
 
-        self.assertEqual(get_open_assignees(ticket), [DEV_FREE[0]])
-        notes = get_ticket_chat_notes(ticket)
-        self.assertEqual(len(notes), 1)
-        self.assertIn("Arjun Menon, the least busy on", notes[0])
-        self.assertIn("Rahul Nair is on leave until", notes[0])
-        self.assertTrue(
+        self.assertEqual(get_open_assignees(ticket), [])
+        self.assertFalse(
             frappe.db.exists(
                 "HD Ticket Activity",
                 {"ticket": ticket, "action": ("like", "%least busy on%project team%")},
@@ -141,18 +150,25 @@ class TestNewTickets(TicketAssignmentCase):
         self.assertNotIn(COORDINATOR[0], get_open_assignees(ticket))
 
     def test_the_team_rule_skips_people_on_leave_and_picks_the_least_busy(self):
-        self.away(OWNER, BACKUP, ROTA_AWAY)
+        # a ticket with no customer still follows its team's rule
+        self.away(ROTA_AWAY)
         make_assignment("HD Ticket", self.ticket(), ROTA_BUSY[0])
 
-        ticket = self.ticket(customer=NO_PROJECT, agent_group=TEAM)
+        ticket = self.ticket(agent_group=TEAM)
 
         self.assertEqual(get_open_assignees(ticket), [ROTA_FREE[0]])
 
     def test_nobody_on_leave_is_picked_when_the_whole_team_is_away(self):
-        self.away(OWNER, BACKUP, ROTA_AWAY, ROTA_BUSY, ROTA_FREE)
+        self.away(ROTA_AWAY, ROTA_BUSY, ROTA_FREE)
 
+        ticket = self.ticket(agent_group=TEAM)
+
+        self.assertEqual(get_open_assignees(ticket), [])
+
+    def test_the_team_rule_never_takes_a_customers_ticket(self):
+        # the owner, 28 Nov 2026: with no owner or backup working, the coordinators choose
+        self.away(OWNER, BACKUP)
         ticket = self.ticket(customer=NO_PROJECT, agent_group=TEAM)
-
         self.assertEqual(get_open_assignees(ticket), [])
 
 
@@ -218,14 +234,26 @@ class TestLeave(TicketAssignmentCase):
         )
         self.assertIn(BACKUP[0], [c.args[0][0] for c in notify.call_args_list])
 
-    def test_a_ticket_someone_working_still_has_stays(self):
+    def test_the_owner_side_moves_while_someone_else_works(self):
+        # review of 30 Nov: each side moves on its own
         ticket = self.ticket(customer=CUSTOMER)
-        make_assignment("HD Ticket", ticket, DEV_FREE[0])
+        self.assign_by_person(ticket, DEV_FREE[0])
         self.away(OWNER)
 
         with patch(NOTIFY):
             ticket_assignment.hand_over_from_leave()
 
+        self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], DEV_FREE[0]]))
+
+    def test_someone_a_person_assigned_stays_while_someone_works(self):
+        ticket = self.ticket(customer=CUSTOMER)
+        self.assign_by_person(ticket, DEV_FREE[0])
+        self.away(DEV_FREE)
+
+        with patch(NOTIFY):
+            moved = ticket_assignment.hand_over_from_leave()
+
+        self.assertNotIn(ticket, [m["ticket"] for m in moved])
         self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_FREE[0]]))
 
     def test_it_goes_back_when_they_return_if_nobody_worked_on_it(self):
@@ -268,21 +296,190 @@ class TestLeave(TicketAssignmentCase):
         )
 
 
-class TestCopilotDeveloper(TicketAssignmentCase):
-    def test_the_developer_is_whoever_takes_the_customers_tickets_today(self):
-        self.assertEqual(ticket_assignment.developer_of(CUSTOMER), OWNER[0])
-        self.away(OWNER)
-        self.assertEqual(ticket_assignment.developer_of(CUSTOMER), BACKUP[0])
+class TestLeavePerSide(TicketAssignmentCase):
+    """Review of 30 Nov 2026: the owner side and the developer side move and come back on
+    their own; give_back takes off only the stand-ins."""
 
-    def test_the_old_field_counts_only_without_owners(self):
-        make_owned_customer(NO_PROJECT, None, None)
-        frappe.db.set_value(
-            "HD Customer", NO_PROJECT, "custom_assigned_developer", DEV_FREE[0]
+    def setUp(self):
+        super().setUp()
+        set_customer_people(CUSTOMER, developers=[DEV_BUSY[0], DEV_FREE[0]])
+
+    def test_the_owner_moves_and_the_developer_keeps_it(self):
+        ticket = self.ticket(customer=CUSTOMER)
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
+        self.away(OWNER, days=0)
+
+        with patch(NOTIFY):
+            moved = ticket_assignment.hand_over_from_leave()
+
+        self.assertIn({"ticket": ticket, "from": [OWNER[0]], "to": BACKUP[0]}, moved)
+        self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], DEV_BUSY[0]]))
+
+        back = ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertIn(ticket, back)
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
+        self.assertIsNone(frappe.db.get_value("HD Ticket", ticket, "custom_away_moves"))
+
+    def test_the_developer_moves_and_the_owner_keeps_it(self):
+        ticket = self.ticket(customer=CUSTOMER)
+        self.away(DEV_BUSY, days=0)
+
+        with patch(NOTIFY):
+            ticket_assignment.hand_over_from_leave()
+
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_FREE[0]]))
+        self.assertIn(
+            "Moved to Arjun Menon: Meera Das is on leave until",
+            get_ticket_chat_notes(ticket)[-1],
         )
-        self.assertEqual(ticket_assignment.developer_of(NO_PROJECT), DEV_FREE[0])
-        self.away(DEV_FREE)
-        self.assertIsNone(ticket_assignment.developer_of(NO_PROJECT))
 
+        ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
+
+    def test_the_other_sides_work_does_not_keep_it_from_the_owner(self):
+        ticket = self.ticket(customer=CUSTOMER)
+        self.away(OWNER, days=0)
+        with patch(NOTIFY):
+            ticket_assignment.hand_over_from_leave()
+        frappe.get_doc(
+            {
+                "doctype": "HD Ticket Comment",
+                "reference_ticket": ticket,
+                "commented_by": DEV_BUSY[0],
+                "content": "Checked the tax template.",
+            }
+        ).insert(ignore_permissions=True)
+
+        back = ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertIn(ticket, back)
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
+
+    def test_the_other_sides_later_stand_in_does_not_keep_the_owner_away(self):
+        # CodeRabbit on PR #380: the developer's stand-in commented, and the owner never came back
+        ticket = self.ticket(customer=CUSTOMER)
+        self.away(OWNER, days=0)
+        with patch(NOTIFY):
+            ticket_assignment.hand_over_from_leave()
+        self.away(DEV_BUSY, days=0)
+        with patch(NOTIFY):
+            ticket_assignment.hand_over_from_leave()
+        self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], DEV_FREE[0]]))
+        self.comment(ticket, DEV_FREE[0])
+
+        ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        # the owner is back; the developer's stand-in worked on it, so it stays with them
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_FREE[0]]))
+
+    def test_the_owners_own_stand_in_working_keeps_it_with_them(self):
+        ticket = self.ticket(customer=CUSTOMER)
+        self.away(OWNER, days=0)
+        with patch(NOTIFY):
+            ticket_assignment.hand_over_from_leave()
+        self.comment(ticket, BACKUP[0])
+
+        ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], DEV_BUSY[0]]))
+
+    def test_a_chain_of_stand_ins_ends_when_the_first_person_is_back(self):
+        # CodeRabbit on PR #380: Meera's stand-in Arjun was away in turn and Nikhil took it; with
+        # Meera back, Nikhil stayed on the ticket with no record
+        set_customer_people(
+            CUSTOMER, developers=[DEV_BUSY[0], DEV_FREE[0], ROTA_FREE[0]]
+        )
+        ticket = self.ticket(customer=CUSTOMER)
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
+        for person in (DEV_BUSY, DEV_FREE):
+            self.away(person, days=0)
+            with patch(NOTIFY):
+                ticket_assignment.hand_over_from_leave()
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], ROTA_FREE[0]]))
+
+        back = ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertIn(ticket, back)
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
+        self.assertIsNone(frappe.db.get_value("HD Ticket", ticket, "custom_away_moves"))
+
+    def test_a_chain_stand_in_who_worked_on_it_keeps_it(self):
+        set_customer_people(
+            CUSTOMER, developers=[DEV_BUSY[0], DEV_FREE[0], ROTA_FREE[0]]
+        )
+        ticket = self.ticket(customer=CUSTOMER)
+        for person in (DEV_BUSY, DEV_FREE):
+            self.away(person, days=0)
+            with patch(NOTIFY):
+                ticket_assignment.hand_over_from_leave()
+        self.comment(ticket, ROTA_FREE[0])
+
+        ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], ROTA_FREE[0]]))
+        self.assertIsNone(frappe.db.get_value("HD Ticket", ticket, "custom_away_moves"))
+
+    def comment(self, ticket: str, user: str):
+        frappe.get_doc(
+            {
+                "doctype": "HD Ticket Comment",
+                "reference_ticket": ticket,
+                "commented_by": user,
+                "content": "Checked the tax template.",
+            }
+        ).insert(ignore_permissions=True)
+
+    def test_with_nobody_to_stand_in_the_other_side_keeps_it(self):
+        ticket = self.ticket(customer=CUSTOMER)
+        self.away(OWNER, BACKUP, days=0)
+
+        with patch(NOTIFY), patch("helpdesk.copilot.people.tell_coordinators") as ask:
+            ticket_assignment.hand_over_from_leave()
+
+        self.assertEqual(get_open_assignees(ticket), [DEV_BUSY[0]])
+        self.assertIn("it stays with Meera Das", get_ticket_chat_notes(ticket)[-1])
+        ask.assert_called_once()
+        self.assertEqual(str(ask.call_args.args[0]), ticket)
+
+    def test_a_stand_in_does_not_get_it_back_once_the_owner_is_back(self):
+        ticket = self.ticket(customer=CUSTOMER)
+        self.away(OWNER, days=0)
+        with patch(NOTIFY):
+            ticket_assignment.hand_over_from_leave()
+        # later the backup was away too and nobody could stand in for them
+        ticket_assignment.remove_assignment(
+            "HD Ticket", ticket, BACKUP[0], ignore_permissions=True
+        )
+        ticket_assignment._note_moves(ticket, {BACKUP[0]: []})
+
+        ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
+        self.assertIsNone(
+            frappe.db.get_value("HD Ticket", ticket, "custom_away_assignee")
+        )
+
+    def test_a_move_noted_before_the_change_gives_back_as_before(self):
+        ticket = self.ticket(customer=CUSTOMER)
+        ticket_assignment.remove_assignment(
+            "HD Ticket", ticket, OWNER[0], ignore_permissions=True
+        )
+        make_assignment("HD Ticket", ticket, BACKUP[0])
+        frappe.db.set_value(
+            "HD Ticket",
+            ticket,
+            {"custom_away_assignee": OWNER[0], "custom_moved_on": frappe.utils.now()},
+        )
+
+        back = ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertIn(ticket, back)
+        self.assertEqual(get_open_assignees(ticket), [OWNER[0]])
+
+
+class TestCopilotDeveloper(TicketAssignmentCase):
     def test_the_patch_makes_the_old_developer_the_owner(self):
         from helpdesk.patches.v16_0_2 import copilot_developer_is_ticket_owner
 

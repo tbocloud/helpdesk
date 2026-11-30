@@ -3,7 +3,14 @@
 The owner's request (2026-10-14): every customer has a **ticket owner**. A new ticket from
 that customer is assigned to the owner automatically, anyone can still reassign it, and the
 owner hears about it on Microsoft Teams. Many tickets sat unassigned (Hydrotech, Adka General
-Contracting); tickets with no customer (Grafana alerts, system mails) stay as they are.
+Contracting); tickets with no customer (system mails) stay as they are.
+
+**The owner's rules of 28 Nov 2026:** beside the ticket owner, the ticket's **developer** from
+Copilot People is assigned too; with neither the owner nor the backup working, the **project
+coordinators choose** (no project team, "least busy" or team rotation any more). An
+infrastructure alert (type Alert: the watcher's, or a Grafana mail) never goes to a ticket
+owner: Infrastructure, then Infrastructure Senior take it, and only they, the Leaders and the
+Project Coordinators see it ([tbo-copilot.md](tbo-copilot.md)).
 
 ## Fields
 
@@ -39,22 +46,33 @@ Everyone else sees the owners read-only.
 
 A ticket only ever goes to someone **working today** (the owner's rule of 29 Oct 2026,
 Phase 12): an active agent, not a Sales Employee, not on approved leave and not set to an
-**Unavailable** status (`ticket_assignment.working_today`). `ticket_assignment.pick` follows
-this chain, and the first person working today takes it:
+**Unavailable** status (`ticket_assignment.working_today`). `HDTicket.assign_customer_owner`
+gives a customer's new ticket to:
 
-1. The **owner** (`HDCustomer.ticket_owner_today`).
-2. The **backup**, while the owner is not working.
-3. The **least busy on the customer's project team**: members of the customer's open projects
-   whose project role is Developer or Support Engineer, the fewest open ticket assignments
-   first (`ticket_assignment.from_project_team`).
-4. The **team's assignment rule**, which for tickets only picks people working today, the
-   Active ones before the Away ones, and of those the least busy (Weighted Distribution keeps
-   its weights among them). It never falls back to someone on leave or Unavailable
-   (`HelpdeskAssignmentRule.get_ticket_user`); other doctypes keep the old rule.
-5. **Nobody**: the ticket waits. Every 10 minutes `ticket_assignment.ask_for_unassigned` brings
-   a customer's open ticket that is still unassigned 5 minutes after it came in to the
-   customer's **Project Coordinators** working today, else the admins (System Manager, Agent
-   Manager), once per ticket: a Teams message (or email) and a line in the ticket's chat.
+1. The **owner** (`HDCustomer.ticket_owner_today`), else the **backup** while the owner is not
+   working (`ticket_assignment.pick`).
+2. **And** the ticket's **developer** from Copilot People (`people.for_ticket`, the owner's rule
+   of 28 Nov 2026): the customer's own Developers (HD Customer → Copilot People), then the common
+   **Seniors**, then the common **Developers** (HDS Copilot Settings → People), Main before the
+   fallbacks; the people working at one step **take turns** (`people.next_in_turn`: the one TBO AI
+   gave a ticket longest ago; a ticket someone got as its customer's owner or backup isn't a
+   turn). The customer's owner and backup are never its developer, even when set in a Developer
+   row (`people.ticket_owners`). Copilot's fix and hand-over tasks and approval cards go to the
+   developer, never to the ticket owner. Nobody is added twice.
+3. **Neither owner nor backup working, or none set:** the developer still takes it, and the
+   customer's **Project Coordinators** choose who takes it: their card "Ticket #… from …: no ticket
+   owner is set" (or "… the ticket owner and backup are away") with **Assign**
+   (`people.tell_coordinators`, `people.waits_for_a_choice`); the customer's own coordinators,
+   else the common ones, else a Leader. It is asked again each morning at 06:45
+   (`people.ask_again`), which gives the ticket to the owner once they are back.
+
+**Never** the customer's project team, "the least busy" or the **team's assignment rule** for a
+customer's ticket (`HelpdeskAssignmentRule.get_ticket_user` returns nobody for it; it still
+assigns tickets with no customer, working-today people only, Active before Away). When Copilot
+People is not set up for the customer, `ticket_assignment.ask_for_unassigned` (every 10 minutes)
+still asks the customer's project's **Project Coordinators** working today, else the admins,
+about a ticket nobody took 5 minutes after it came in (not one Copilot's coordinators were already
+asked about, `custom_copilot_waiting`).
 
 A Sales Employee counts as not working here (they can't be given tickets,
 [departments.md](departments.md#sales-wall-sales-employee)).
@@ -68,25 +86,49 @@ working**, as in the follow-ups.
 Every morning at 06:30, after the leave sync (and after **Sync holidays now**),
 `ticket_assignment.daily` runs:
 
-- **Give back** (`give_back`): a ticket moved away from someone goes back to them once they work
-  again, **if nobody worked on it meanwhile** (no reply sent, no comment and no chat message
-  by a person since the move). Otherwise it stays with whoever has it.
-- **Move** (`hand_over_from_leave`): an open or paused ticket whose assignees are **all** on
-  leave today goes to the next in the chain above (someone working who still has it keeps
-  it). The ticket remembers whose it was (`custom_away_assignee`, `custom_moved_on`); the new
-  assignee is told in Teams; the ticket's chat says "Moved to Vishnu Prasad: Rahul Nair is on
-  leave until Fri 31 Oct." When nobody is free, the coordinators are asked.
+- **Give back** (`give_back`): each person moved off a ticket gets it back once they work
+  again, **if their stand-ins still on it didn't work on it meanwhile** (no reply sent, no
+  comment and no chat message by them since the move). Their stand-ins are followed through
+  every link: owner A moved to B, then B, away in turn, to C; when A is back, C counts and
+  is taken off, and B's own move ends too (CodeRabbit on PR #380). Work by the other side, or
+  by someone a person added since (who keeps it too), doesn't keep it from them. Only those
+  stand-ins are taken off; the other side keeps it. Otherwise it stays with the stand-ins.
+- **Move** (`hand_over_from_leave`), per side (review of 30 Nov 2026): on a customer's ticket,
+  the **ticket owner or backup** TBO AI gave it to goes to whichever of the two is working, and
+  the **developer** TBO AI gave it to goes to the next developer (an alert: the next in
+  Infrastructure or Infrastructure Senior), while the other side keeps it. Someone **a person
+  assigned** moves only when everyone on the ticket is away (to the owner or backup and the
+  developer), as does a ticket with no customer (to the team's rule). Each move is noted per
+  person (`custom_away_moves`, hidden; `custom_away_assignee` and `custom_moved_on` show the
+  first); the new assignees are told in Teams; the ticket's chat says "Moved to Vishnu Prasad:
+  Rahul Nair is on leave until Fri 31 Oct." When no owner or backup is free, the developer
+  keeps it ("…, and nobody is free to stand in; it stays with …") and the coordinators choose.
 
 The assignee picker on the ticket shows "On leave until …" and does not offer someone on
 leave all day (a half day still can); they can still be taken off a ticket.
 
 ### Copilot's developer
 
-Copilot's "the customer's developer" (hand-overs, approvals, the error watch, ticket news) is
-whoever takes the customer's tickets today: `ticket_assignment.developer_of`. The older
-Copilot field **Assigned Developer** on HD Customer is hidden; it only counts for a customer
-with no owner, and the patch `copilot_developer_is_ticket_owner` made it the owner where a
-customer had none.
+Copilot's "the customer's developer" (hand-overs, fix tasks, approvals, the error watch, ticket
+news) is the developer above (`people.developer`), never the ticket owner (the owner, 28 Nov
+2026). The older Copilot field **Assigned Developer** on HD Customer is no longer read.
+
+### What the ticket owner sees and does
+
+The ticket owner and the backup **see** every ticket of their customer, also when tickets are
+restricted to teams (HD Settings "Restrict tickets by agent group"): `HDTicket._agent_query` and
+`_agent_has_permission` let them in. They get no Copilot fix or hand-over task and no approval card:
+those go to the ticket's developer. An infrastructure alert is never shown to them (below).
+
+### Who sees an infrastructure alert
+
+Only its people (the owner, 28 Nov 2026): the **Infrastructure** people, the **Infrastructure
+Seniors**, the **Leaders** and the **Project Coordinators** for every customer
+(`people.sees_alerts`), the alert customer's own Project Coordinators, and the System Managers
+who run the site (and TBO AI, which raises and resolves alerts). For everyone else the ticket
+list leaves alerts out (`HDTicket._without_others_alerts` on `permission_query`) and the ticket
+does not open (`has_permission`), whatever the team settings. The escalation channel post
+("Alert opened", Settings → Ticket intake) reaches whoever is in that Teams channel.
 
 ### When it runs
 
@@ -134,6 +176,9 @@ isn't in that team. The owner knows the customer; the team stays on the ticket. 
 also returns during the insert (`flags.in_insert`), where it used to return only because
 the in-memory `_assign` was still empty. `assign_customer_owner` keeps that copy in step with
 the database, so without the guard it would have taken the owner off on insert.
+A later team change never clears a customer's ticket or an alert either (review of 30 Nov
+2026): their people come from the owners and Copilot People, not the team's rule, so only a
+ticket with no customer loses an assignee who isn't in its new team.
 
 **Routing after triage** ([ticket-intake.md](ticket-intake.md#routing)) sets the team later,
 as the automation user. It saves with `flags.keep_assignment`, so
@@ -150,6 +195,9 @@ robin skips the ticket because it already has an open assignment: the owner keep
   the least busy on Hydrotech's project team (…)".
 - The same, in a sentence, in the ticket's chat (`ticket_assignment.tell_chat_about`), so
   everyone who opens the ticket sees who has it and why.
+- The developer's own line, also credited to the automation user: "assigned Arjun Menon:
+  developer" (or "… senior", "… developer for every customer", with the level and why someone
+  was passed over), and "Assigned to Arjun Menon: developer." in the chat.
 
 ## Notification
 
@@ -168,6 +216,9 @@ plus a mobile push when Mobile push is on:
 > not showing
 > Priority: High · First response due 14 Oct, 13:12
 > You're the backup owner while Reshma Rao is away. (backup only)
+
+The ticket's **developer** gets the same kind of notice (`HDTicket.notify_assignee`), ending
+"Why you: developer (Fallback 1) (…)."
 
 `HDTicket.notify_backup_owner` gives the **backup** a quiet copy while the owner takes it:
 panel and realtime only, no Teams message, email or push (`deliver=False`), so a backup isn't
