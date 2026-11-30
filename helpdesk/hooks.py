@@ -192,6 +192,8 @@ scheduler_events = {
         "helpdesk.lead_mirror.check_drift",
         # nightly: every lead of every ERP site, which drops deleted ones
         "helpdesk.crm_dashboard.sync.full_sync_all",
+        # expired company knowledge drops out; new sources and missing vectors are indexed
+        "helpdesk.company_knowledge.refresh",
     ],
     "hourly": [
         "helpdesk.triage.fail_stuck_triages",
@@ -365,6 +367,11 @@ doc_events = {
         "on_update": "helpdesk.customer_health.clear_health_cache",
         "on_trash": "helpdesk.customer_health.clear_health_cache",
     },
+    # published articles are searched by meaning beside company knowledge (phase 33)
+    "HD Article": {
+        "on_update": "helpdesk.company_knowledge.on_article_change",
+        "on_trash": "helpdesk.company_knowledge.on_article_trash",
+    },
 }
 
 # For List View
@@ -383,6 +390,8 @@ permission_query_conditions = {
     # Messages' chats: managers and the Messages team only (docs/messages.md)
     "HD Chat Conversation": "helpdesk.chat_messages.permission_query",
     "HD Chat Message": "helpdesk.chat_messages.permission_query",
+    # company knowledge: its editors and the people who work Messages (docs/messages.md)
+    "HD Company Knowledge": "helpdesk.company_knowledge.permission_query",
 }
 
 has_permission = {
@@ -399,6 +408,7 @@ has_permission = {
     "HD Project Status Update": "helpdesk.helpdesk.doctype.hd_project_status_update.hd_project_status_update.has_permission",
     "HD Chat Conversation": "helpdesk.chat_messages.has_permission",
     "HD Chat Message": "helpdesk.chat_messages.has_permission",
+    "HD Company Knowledge": "helpdesk.company_knowledge.has_permission",
 }
 
 

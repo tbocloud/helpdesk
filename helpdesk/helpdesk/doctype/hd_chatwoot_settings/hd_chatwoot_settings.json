@@ -33,6 +33,10 @@
 		"column_break_messages_settings",
 		"max_file_mb",
 		"ticket_update_template",
+		"knowledge_section",
+		"knowledge_in_replies",
+		"column_break_knowledge",
+		"knowledge_editors_team",
 		"sso_section",
 		"sso_enabled",
 		"platform_api_token",
@@ -246,6 +250,30 @@
 			"label": "Ticket update template (WhatsApp)",
 			"depends_on": "messages_section",
 			"description": "An approved WhatsApp template with two blanks: {{1}} the customer's first name, {{2}} the update. After the 24-hour window, a person's reply or Copilot's line on a chat ticket goes as this template; without it, the ticket gets a note that it was not delivered."
+		},
+		{
+			"fieldname": "knowledge_section",
+			"fieldtype": "Section Break",
+			"label": "Company knowledge",
+			"description": "TBO's own, current facts (offers, prices, vacancies, hours…) kept on Company knowledge, /helpdesk/company-knowledge (docs/messages.md)."
+		},
+		{
+			"default": "0",
+			"fieldname": "knowledge_in_replies",
+			"fieldtype": "Check",
+			"label": "Company knowledge in AI replies",
+			"description": "The AI's TBO Chat replies answer from the published items found by meaning, name the items they used, and give a price only from an item marked AI may give this price. Off: replies use the knowledge base only, as before."
+		},
+		{
+			"fieldname": "column_break_knowledge",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "knowledge_editors_team",
+			"fieldtype": "Link",
+			"label": "Knowledge editors",
+			"options": "HD Team",
+			"description": "Besides System and Agent Managers, this team's members add and change company knowledge. Everyone who works Messages may read it."
 		},
 		{
 			"fieldname": "sso_section",
