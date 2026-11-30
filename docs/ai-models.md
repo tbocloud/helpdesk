@@ -51,7 +51,7 @@ Each purpose gets a model and a backup. A new application or purpose is one entr
 | Inbox | `inbox_reply` (AI receptionist, TBO Chat's replies; phase 32) | follows the sections, as before |
 | Inbox | `inbox_voice` (Voice notes; phase 35) | not used: it takes a speech-to-text model of its own (`OWN_MODEL_JOBS`), one that speaks OpenAI's transcriptions API, for example `gpt-4o-transcribe` or `whisper-1`, also through the gateway (docs/messages.md, phase 35) |
 | Inbox | `inbox_files` (Pictures and files; phase 35) | follows the sections, as before; its model must read pictures (and PDFs, for scans) |
-| Inbox | `inbox_purpose` | waits for phase 34 (`COMING_JOBS`); no model can be chosen yet |
+| Inbox | `inbox_purpose` (Purpose of a message; phase 34) | follows the sections, as before |
 | Company knowledge | `knowledge_search` (Search by meaning) | keyword search only: it takes an embedding model of its own (`OWN_MODEL_JOBS`), never a section's chat model (docs/messages.md, company knowledge) |
 
 - **Desktop levels:** a level takes only a model and a backup; the section settings don't apply to it. The desktop

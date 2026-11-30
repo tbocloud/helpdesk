@@ -33,6 +33,7 @@ from helpdesk.test_utils import (
     make_team,
     openai_http_response,
 )
+from helpdesk.tests import test_inbox_purposes as purposes_tests
 from helpdesk.tests.test_ai_engine import POST, AIProviderCase
 from helpdesk.tests.test_chat_messages import (
     DOWNLOAD,
@@ -255,8 +256,8 @@ class TestTheJobs(MediaCase):
         for job in ("inbox_voice", "inbox_files"):
             self.assertIn(job, ai_engine.JOBS)
             self.assertNotIn(job, ai_engine.COMING_JOBS)
-        # the purpose of a message waits for phase 34
-        self.assertIn("inbox_purpose", ai_engine.COMING_JOBS)
+        # and the purpose of a message, which came with phase 34
+        self.assertNotIn("inbox_purpose", ai_engine.COMING_JOBS)
         # voice notes take a speech-to-text model of their own, never a section's chat model
         self.assertIn("inbox_voice", ai_engine.OWN_MODEL_JOBS)
         self.assertEqual(ai_engine.job_chain("inbox_voice"), [])
@@ -789,6 +790,51 @@ class TestTheAIAnswersIt(TicketsCase, MediaCase):
         return chatwoot_bridge.ChatConversation(
             self.media_chat(), frappe.get_single(SETTINGS)
         )
+
+
+class TestPurposesWaitForTheReading(purposes_tests.PurposesCase, MediaCase):
+    """With purposes on (phase 34), a voice note still being read holds the purpose's reading and
+    the receptionist's turn; once it is read, the purpose is read with what was heard and the
+    receptionist answers by the purpose's mode."""
+
+    def setUp(self):
+        super().setUp()
+        enable_chatwoot_bridge(voice_notes=1)
+
+    def test_the_purpose_is_read_from_the_voice_note_once_it_is_heard(self):
+        voice = [
+            {"id": 1, "file_type": "audio", "data_url": f"{CHATWOOT_TEST_URL}/v/v.ogg"}
+        ]
+        # the webhook keeps the note, and its reading job hasn't run yet
+        with patch(DOWNLOAD, FakeDownload(ogg(4))), patch(
+            "helpdesk.inbox_media.read_message"
+        ):
+            first = self.say("", attachments=voice)
+        self.assertNotIn("inbox_purpose", first.jobs())
+        self.assertNotIn("inbox_reply", first.jobs())
+        self.assertEqual(self.api.posted(), [])
+        note = kept(self.mid)
+        self.assertEqual(
+            frappe.db.get_value(MESSAGE, note.name, "answer_after_reading"), 1
+        )
+
+        ai = purposes_tests.FakeAI(
+            purposes_tests.reading(self.sales, 92, name="Anita"),
+            purposes_tests.reply("We do! Shall we book a free demo?"),
+        )
+        with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, ai), patch(
+            purposes_tests.CALL_AI, ai
+        ), patch(purposes_tests.SUMMARY_AI, ai), patch(
+            TRANSCRIBE, return_value=heard()
+        ):
+            inbox_media.read_message(note.name)
+        self.assertIn(ENGLISH, ai.prompt("inbox_purpose"))
+        self.assertIn("inbox_reply", ai.jobs())
+        self.assertEqual(self.row().purpose, self.sales)
+        # one answer, after the receptionist's first-reply disclosure
+        posted = self.api.posted()
+        self.assertEqual(len(posted), 1)
+        self.assertTrue(posted[0].endswith("We do! Shall we book a free demo?"))
 
 
 class TestSharedPosts(MediaCase):
