@@ -172,6 +172,9 @@ isn't in that team. The owner knows the customer; the team stays on the ticket. 
 also returns during the insert (`flags.in_insert`), where it used to return only because
 the in-memory `_assign` was still empty. `assign_customer_owner` keeps that copy in step with
 the database, so without the guard it would have taken the owner off on insert.
+A later team change never clears a customer's ticket or an alert either (review of 30 Nov
+2026): their people come from the owners and Copilot People, not the team's rule, so only a
+ticket with no customer loses an assignee who isn't in its new team.
 
 **Routing after triage** ([ticket-intake.md](ticket-intake.md#routing)) sets the team later,
 as the automation user. It saves with `flags.keep_assignment`, so

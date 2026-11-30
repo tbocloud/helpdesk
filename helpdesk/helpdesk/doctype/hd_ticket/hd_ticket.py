@@ -680,6 +680,11 @@ class HDTicket(Document):
         # nor does routing after triage, which never takes an assignment away
         if self.is_new() or self.flags.in_insert or self.flags.keep_assignment:
             return
+        # a customer's ticket or an alert follows its owners and Copilot People, never the
+        # team's rule (overrides/assignment_rule.get_ticket_user): a team change keeps its
+        # people (review of 30 Nov 2026)
+        if self.customer or self.ticket_type == ALERT_TICKET_TYPE:
+            return
         if not self.agent_group or (hasattr(self, "_assign") and not self._assign):
             return
         if self.has_value_changed("agent_group") and self.status_category == "Open":

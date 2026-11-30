@@ -222,6 +222,28 @@ class TestTicketOwners(FrappeTestCase):
         self.assertNotIn(OTHER[0], get_open_assignees(name))
         self.assertEqual(len(get_ticket_owner_activity(name)), 1)
 
+    def test_a_team_change_never_clears_a_customers_ticket(self):
+        # review of 30 Nov: the owner isn't in the new team, and keeps the ticket
+        name = self.ticket(customer=CUSTOMER)
+
+        ticket = frappe.get_doc("HD Ticket", name)
+        ticket.agent_group = TEAM
+        ticket.save()
+
+        self.assertEqual(get_open_assignees(name), [OWNER[0]])
+
+    def test_a_team_change_still_clears_a_ticket_without_customer(self):
+        name = self.ticket()
+        for user in get_open_assignees(name):
+            remove_assignment("HD Ticket", name, user, ignore_permissions=True)
+        make_assignment("HD Ticket", name, OTHER[0])
+
+        ticket = frappe.get_doc("HD Ticket", name)
+        ticket.agent_group = TEAM
+        ticket.save()
+
+        self.assertNotIn(OTHER[0], get_open_assignees(name))
+
     def test_a_customer_set_later_with_nobody_working_asks_the_coordinators(self):
         # review of 30 Nov: as for a new ticket, the coordinators choose
         for person in (OWNER, BACKUP):
