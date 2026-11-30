@@ -222,6 +222,22 @@ class TestTicketOwners(FrappeTestCase):
         self.assertNotIn(OTHER[0], get_open_assignees(name))
         self.assertEqual(len(get_ticket_owner_activity(name)), 1)
 
+    def test_a_customer_set_later_with_nobody_working_asks_the_coordinators(self):
+        # review of 30 Nov: as for a new ticket, the coordinators choose
+        for person in (OWNER, BACKUP):
+            make_hd_leave(person[0], nowdate(), nowdate())
+        name = self.ticket()
+        for user in get_open_assignees(name):
+            remove_assignment("HD Ticket", name, user, ignore_permissions=True)
+
+        ticket = frappe.get_doc("HD Ticket", name)
+        ticket.customer = CUSTOMER
+        with patch("helpdesk.copilot.people.tell_coordinators") as ask:
+            ticket.save()
+
+        ask.assert_called_once()
+        self.assertEqual(str(ask.call_args.kwargs["ticket"]), name)
+
     # --- the owner's notice ------------------------------------------------------
 
     def test_the_owner_is_notified_once(self):

@@ -814,7 +814,11 @@ class HDTicket(Document):
 
     def assign_owner_of_customer_set_later(self):
         """A ticket that came in without a customer and is still unassigned gets the
-        owner once, when its customer is first set; later changes never reassign."""
+        owner once, when its customer is first set; later changes never reassign. With no
+        owner or backup working, its coordinators are asked to choose, as for a new ticket
+        (review of 30 Nov 2026)."""
+        from helpdesk.copilot import people
+
         if self.flags.in_insert:
             return
         previous = self.get_doc_before_save()
@@ -823,6 +827,14 @@ class HDTicket(Document):
         if self.open_assignments():
             return
         self.assign_customer_owner()
+        if people.waits_for_a_choice(self):
+            frappe.enqueue(
+                "helpdesk.copilot.people.tell_coordinators",
+                queue="short",
+                ticket=self.name,
+                enqueue_after_commit=True,
+                now=frappe.flags.in_test,
+            )
 
     def open_assignments(self) -> list:
         return frappe.get_all(

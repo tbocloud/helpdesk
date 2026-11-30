@@ -1052,13 +1052,17 @@ def tell_coordinators(ticket: str, again: bool = False) -> list[str]:
 def waits_for_a_choice(doc, found: dict | None = None) -> bool:
     """Whether the project coordinators must choose who takes the ticket (the owner, 28 Nov 2026):
     an alert nobody in Infrastructure can take; a customer's ticket whose ticket owner and
-    backup can't (none set, or both away), unless someone already gave it to a person."""
+    backup can't (none set, or both away), unless someone already gave it to a person working
+    today. A person a coordinator chose counts only while they work (review of 30 Nov 2026)."""
     if doc.get("ticket_type") == ALERT_TICKET_TYPE:
         found = found or for_ticket(doc.customer, doc.name)
         return bool(found["no_developer"]) and not _taken(doc.name)
     if not doc.get("customer") or doc.get("custom_section") == "Messages":
         return False
-    if ticket_assignment.pick(doc.customer) or chosen(doc.name):
+    if ticket_assignment.pick(doc.customer):
+        return False
+    person = chosen(doc.name)
+    if person and working([person]):
         return False
     return not _given_by_a_person(doc.name)
 

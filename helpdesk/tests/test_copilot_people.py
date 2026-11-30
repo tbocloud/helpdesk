@@ -527,6 +527,19 @@ class TestCopilotPeople(FrappeTestCase):
             people.choose(ticket, BACKUP[0], COORD[0])
         self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], FIRST[0]]))
 
+    def test_a_chosen_person_on_leave_no_longer_ends_the_wait(self):
+        # review of 30 Nov: a stale choice kept the coordinators from being asked again
+        make_hd_leave(OTHER[0], nowdate(), nowdate())  # the owner; no backup
+        with self.sent():
+            ticket = self.ticket()
+            people.choose(ticket, BACKUP[0], COORD[0])
+        doc = frappe.get_doc("HD Ticket", ticket)
+        self.assertFalse(people.waits_for_a_choice(doc))
+
+        make_hd_leave(BACKUP[0], nowdate(), nowdate())
+
+        self.assertTrue(people.waits_for_a_choice(doc))
+
     def test_a_normal_assignment_ends_the_wait(self):
         make_hd_leave(FIRST[0], nowdate(), add_days(nowdate(), 1))
         make_hd_leave(SECOND[0], nowdate(), add_days(nowdate(), 1))
