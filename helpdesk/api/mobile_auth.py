@@ -168,13 +168,20 @@ def site_user(claims: dict, client) -> str:
     user = rows[0]
     if not user.enabled:
         refuse("disabled_user", not_set_up, frappe.PermissionError)
-    roles = set(frappe.get_roles(user.name))
-    if not is_app_user(user.name, roles):
+    check_app_user(user.name, client)
+    return user.name
+
+
+def check_app_user(user: str, client) -> None:
+    """`user` may use the app here: an active agent with one of the OAuth Client's
+    Allowed Roles, as Frappe's own sign-in checks them. The password sign-in
+    (mobile_password) applies the same."""
+    not_set_up = _("Your TBO account isn't set up for TBO Support.")
+    roles = set(frappe.get_roles(user))
+    if not is_app_user(user, roles):
         refuse("not_agent", not_set_up, frappe.PermissionError)
-    # the OAuth Client's Allowed Roles, as Frappe's own sign-in checks them
     if not {r.role for r in client.allowed_roles} & roles:
         refuse("client_role", not_set_up, frappe.PermissionError)
-    return user.name
 
 
 def is_app_user(user: str, roles: set) -> bool:
@@ -186,19 +193,21 @@ def is_app_user(user: str, roles: set) -> bool:
     return bool(APP_ROLES & roles)
 
 
-def issue_tokens(user: str, client) -> dict:
+def issue_tokens(user: str, client, refresh: bool = False) -> dict:
     """An OAuth Bearer Token made by Frappe's own OAuth server: its token generator,
     lifetime (3600 s) and save_bearer_token, so the token works like one issued at
-    get_token. Without a refresh token, so access never outlives the Microsoft account:
+    get_token. A password sign-in (`refresh`) gets a refresh token, renewed through
+    mobile_password.refresh_password_session. A Microsoft one has none, so access never
+    outlives the Microsoft account:
     a refresh at get_token would skip Microsoft."""
     server = get_oauth_server()
     request = Request(get_url())
     request.client = client.as_dict()
     request.user = user
     request.scopes = list(SCOPES)
-    token = server.bearer.create_token(request, refresh_token=False)
+    token = server.bearer.create_token(request, refresh_token=refresh)
     server.bearer.request_validator.save_bearer_token(token, request)
-    return {
+    answer = {
         "access_token": token["access_token"],
         "expires_in": token["expires_in"],
         "token_type": "Bearer",
@@ -206,3 +215,6 @@ def issue_tokens(user: str, client) -> dict:
         "user": user,
         "full_name": frappe.db.get_value("User", user, "full_name") or user,
     }
+    if refresh:
+        answer["refresh_token"] = token["refresh_token"]
+    return answer
