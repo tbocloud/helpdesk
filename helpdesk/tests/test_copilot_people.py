@@ -774,6 +774,44 @@ class TestCopilotPeople(FrappeTestCase):
             [c.args[0] for c in card.call_args_list], [INFRA[0], INFRA_SENIOR[0]]
         )
 
+    def test_the_card_says_why_a_fallback_approves(self):
+        # the owner, 29 Nov 2026: the card says who was passed over and why
+        self.settings(
+            rows=[
+                *self.COMMON_ROWS,
+                row(people.INFRA, INFRA[0]),
+                row(people.INFRA, OTHER[0], "Fallback 1"),
+            ]
+        )
+        make_hd_leave(INFRA[0], nowdate(), add_days(nowdate(), 2))
+        payload = {"action": "restart_bench", "target": "bench-0015"}
+        with patch.object(actions, "send_card"), patch(
+            "helpdesk.work_reminders.notify_users"
+        ):
+            approval = actions.request(
+                "Press", "Restart bench-0015", "", payload, user=FIRST[0]
+            )
+        self.assertEqual(approval.assigned_to, OTHER[0])
+        self.assertTrue(
+            approval.assigned_why.startswith("infrastructure (Fallback 1), because"),
+            approval.assigned_why,
+        )
+        self.assertIn("Gopal Infra is on leave until", approval.assigned_why)
+        self.assertIn(
+            f"Ivan Other is asked as {approval.assigned_why}.",
+            actions.card(approval)["lines"],
+        )
+        # nobody passed over: no such line
+        frappe.db.delete("HD Leave", {"user": INFRA[0]})
+        with patch.object(actions, "send_card"), patch(
+            "helpdesk.work_reminders.notify_users"
+        ):
+            second = actions.request(
+                "Press", "Restart bench-0016", "", {**payload, "target": "bench-0016"}
+            )
+        self.assertEqual((second.assigned_to, second.assigned_why), (INFRA[0], ""))
+        self.assertEqual(actions.asked_as(second), [])
+
     def test_with_no_infrastructure_working_a_leader_hears_it(self):
         self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, INFRA[0])])
         only_the_leader = patch.object(

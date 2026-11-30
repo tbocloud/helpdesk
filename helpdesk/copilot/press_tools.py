@@ -439,6 +439,7 @@ def run(
         "approval": approval.name,
         "title": approval.title,
         "approver": approval.assigned_to,
+        "why": approval.get("assigned_why") or "",
         "status": approval.status,
     }
 

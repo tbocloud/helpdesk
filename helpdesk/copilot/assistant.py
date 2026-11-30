@@ -1149,9 +1149,14 @@ def press_reply(
         card(
             _("Asked {0} to approve: {1}").format(who, asked["title"]),
             [
+                *(
+                    [_("{0} is asked as {1}.").format(who, asked["why"])]
+                    if asked.get("why")
+                    else []
+                ),
                 _(
                     "It runs as soon as they press Approve, and I will tell you how it went. The request expires in an hour."
-                )
+                ),
             ],
             facts=[(_("Approval"), asked["approval"])],
         )

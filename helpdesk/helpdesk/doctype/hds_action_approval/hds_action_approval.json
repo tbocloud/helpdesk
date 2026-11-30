@@ -21,6 +21,7 @@
 		"section_decision",
 		"assigned_to",
 		"assigned_at",
+		"assigned_why",
 		"reminded_at",
 		"escalated_at",
 		"column_break_2",
@@ -149,6 +150,13 @@
 			"read_only": 1
 		},
 		{
+			"description": "Who was passed over and why, when a fallback was asked (on leave, Unavailable).",
+			"fieldname": "assigned_why",
+			"fieldtype": "Small Text",
+			"label": "Why this approver",
+			"read_only": 1
+		},
+		{
 			"fieldname": "reminded_at",
 			"fieldtype": "Datetime",
 			"label": "Reminded at",
@@ -208,7 +216,7 @@
 		}
 	],
 	"links": [],
-	"modified": "2026-11-12 12:00:00.000000",
+	"modified": "2026-11-29 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Action Approval",
