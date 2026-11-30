@@ -145,8 +145,10 @@ System Managers only). No new storage: it is the same Single the desk form edits
     is added to a team; `chat_settings.channel_options`). A channel the bot has since left
     still shows, marked "(the bot left it)". Escalations, the error digest and the stand-up
     summaries of departments without a channel go to the escalation channel; alert notices
-    (opened, resolved) and repair lines go **only** to the infrastructure channel, a channel
-    only the infrastructure people are in, and are not posted at all while none is picked.
+    (opened, resolved), repair lines, a quiet monitor and infrastructure actions that keep
+    waiting go **only** to the infrastructure channel, and are not posted at all while none is
+    picked. Use a standard channel in a team whose members are only the infrastructure people:
+    a bot can't be added to a private channel, and Bot Framework doesn't list them.
     `HDChatSettings.validate_bot_channels` refuses a newly picked channel the bot has left,
     and the same channel for both.
   - **Who the bot can't reach** (`chat_settings.unreachable_people`): active agents (HD
