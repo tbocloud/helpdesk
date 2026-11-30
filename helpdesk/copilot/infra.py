@@ -640,6 +640,7 @@ def _ask(run, proposal: dict, found: dict):
     found["lines"] = list(found["lines"]) + [
         _("Copilot proposes: {0}. {1}").format(title, why).strip(),
         _("{0} decides: nothing runs before Approve.").format(who),
+        *actions.asked_as(approval),
     ]
     _post(run.ticket, found, run=run)
     return runs.transition(

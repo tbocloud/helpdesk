@@ -650,7 +650,10 @@ runs is what the approver saw.
   action, the Infrastructure people, else a Leader; a risky one, `risk="senior"`, Infrastructure
   Senior, else a Leader; Infrastructure Senior may also decide normal ones), never the requester; the
   same ask twice returns the live request. The card goes out like a fix's card: Teams when the bot
-  can reach the approver, else the panel plus the usual notification.
+  can reach the approver, else the panel plus the usual notification. When someone was passed over,
+  the request keeps why (`assigned_why`, `actions.approver_and_why`) and the card, the requester's
+  answer and the alert's chat say it: "Hana is asked as infrastructure (Fallback 1), because Gopal is
+  on leave until Mon 1 Dec." (the owner, 29 Nov 2026).
 - `actions.decide(name, user, approve, note, via)`: first decision wins; the requester may not decide
   their own; a risky action refuses anyone but Infrastructure Senior and the Leaders; an expired request is refused and marked
   Expired. Buttons `action_approve` / `action_reject` in the assistant's `_press`; the panel calls
