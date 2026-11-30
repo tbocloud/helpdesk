@@ -197,8 +197,26 @@ def mark_sent_outside(
 
 
 @frappe.whitelist(methods=["POST"])
+def mark_accepted(lead: str, note: str) -> dict:
+    """The client accepted the proposal outside its page (by email, on a call, a signed
+    copy): how, in a few words, is required. The ERP site marks the proposal Accepted (sent
+    from here) or the step Accepted outside (sent outside), moves the lead on as an
+    acceptance does, and decides who may (as for a skip). Returns the chain."""
+    require_leads()
+    note = cstr(note).strip()
+    if not note:
+        frappe.throw(_("Say how the client accepted, in a few words."))
+    if len(note) > MAX_SKIP_REASON:
+        frappe.throw(_("Keep the note under {0} characters.").format(MAX_SKIP_REASON))
+    chain = proposals("mark_accepted", post=True, lead=lead, note=note)
+    clear_cached_reads()
+    return chain
+
+
+@frappe.whitelist(methods=["POST"])
 def bring_back_step(lead: str, document_type: str) -> dict:
-    """A skipped, not-used or sent-outside step wanted again. Returns the chain."""
+    """A skipped, not-used or sent-outside step wanted again (an accepted one isn't).
+    Returns the chain."""
     require_leads()
     chain = proposals(
         "bring_back_step", post=True, lead=lead, document_type=document_type

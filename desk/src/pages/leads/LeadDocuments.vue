@@ -58,18 +58,31 @@
           }}
         </p>
       </template>
-      <Button
+      <div
         v-else-if="canWrite && chain.next && !deliveryStep(chain.next.action)"
-        class="ml-auto"
-        variant="solid"
-        :label="chain.next.label"
-        :loading="busy"
-        @click="runNext"
+        class="ml-auto flex flex-wrap items-center gap-2"
       >
-        <template #prefix>
-          <component :is="nextIcon" class="size-4" aria-hidden="true" />
-        </template>
-      </Button>
+        <!-- the proposal is with the client, who may say yes outside its page -->
+        <Button
+          v-if="acceptable"
+          :label="__('Mark accepted')"
+          @click="askAccept(acceptable)"
+        >
+          <template #prefix>
+            <LucideCircleCheck class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
+        <Button
+          variant="solid"
+          :label="chain.next.label"
+          :loading="busy"
+          @click="runNext"
+        >
+          <template #prefix>
+            <component :is="nextIcon" class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
+      </div>
       <p
         v-else-if="!chain.next && !chain.note"
         class="ml-auto flex items-center gap-1.5 text-sm text-success"
@@ -170,14 +183,21 @@
               {{ __("Signed PDF") }}
             </a>
           </span>
-          <!-- skipped or not used: gray, with who, when and why; sent outside also the file -->
+          <!-- skipped or not used: gray, with who, when and why; sent or accepted outside
+               also the file -->
           <span
             v-else-if="step.skipped || step.implicit"
             class="flex min-w-0 flex-col gap-1"
           >
             <TaskyBadge
               :label="step.status_label || __('Skipped')"
-              :tone="sentOutside(step) ? proposalTone('Sent') : 'neutral'"
+              :tone="
+                acceptedOutside(step)
+                  ? proposalTone('Accepted')
+                  : sentOutside(step)
+                  ? proposalTone('Sent')
+                  : 'neutral'
+              "
               class="self-start"
             />
             <span
@@ -303,6 +323,12 @@
       :lead-id="leadId"
       @saved="emit('changed')"
     />
+    <ProposalAcceptedDialog
+      v-model:open="accepting.open"
+      :lead-id="leadId"
+      :outside="accepting.outside"
+      @saved="emit('changed')"
+    />
     <!-- inside the one root, so the page's grid class (col-span) reaches the section -->
     <SignoffFormDialog
       v-if="uat.data?.project && uat.data.can_send"
@@ -345,8 +371,10 @@ import LucidePaperclip from "~icons/lucide/paperclip";
 import LucidePlus from "~icons/lucide/plus";
 import LucideSend from "~icons/lucide/send";
 import { leadFileUrl } from "./leadFiles";
+import ProposalAcceptedDialog from "./ProposalAcceptedDialog.vue";
 import ProposalSentOutsideDialog from "./ProposalSentOutsideDialog.vue";
 import {
+  ACCEPTED_OUTSIDE,
   proposalTone,
   SENT_OUTSIDE,
   type DocumentChain,
@@ -382,13 +410,17 @@ function sentOutside(step: DocumentStep) {
   return step.skipped?.status === SENT_OUTSIDE;
 }
 
+function acceptedOutside(step: DocumentStep) {
+  return step.skipped?.status === ACCEPTED_OUTSIDE;
+}
+
 function opens(step: DocumentStep) {
   // the UAT step holds its own Signed PDF link once the hub has its sign-off, and the
   // header's Open sign-off opens it
   if (step.document_type === "UAT" && uat.data?.signoff) return false;
-  // a proposal sent outside holds the link to the file that went (a draft left on it
-  // stays on the lead's Proposals)
-  if (sentOutside(step)) return false;
+  // a proposal sent (or accepted) outside holds the link to the file that went (a draft
+  // left on it stays on the lead's Proposals)
+  if (sentOutside(step) || acceptedOutside(step)) return false;
   return (
     !!step.name &&
     !(authStore.isSalesEmployee && DELIVERY_TYPES.has(step.document_type))
@@ -545,8 +577,9 @@ const busy = computed(
 
 // ---------- a flexible chain: make a step out of order, skip one, bring one back ----------
 
+// accepted outside is done, not skipped
 const anySkipped = computed(
-  () => !!props.chain?.steps.some((s) => s.skipped || s.implicit)
+  () => !!props.chain?.steps.some((s) => (s.skipped && !s.done) || s.implicit)
 );
 /** shown Not used because the chain started further on, not marked yet */
 const unusedSteps = computed(
@@ -585,6 +618,13 @@ function menuFor(step: DocumentStep) {
           : __("Create {0}", step.label),
       icon: "plus",
       onClick: () => createStep(step),
+    });
+  // the client said yes outside the page (TBO Smart's hub proposals API v3.3)
+  if (actions.includes("mark_accepted"))
+    options.push({
+      label: __("Mark accepted…"),
+      icon: "check-circle",
+      onClick: () => askAccept(step),
     });
   // the same people and the same refusals as a skip (the ERP site decides); an older TBO
   // Smart offers it as the proposal's skip, a newer one as send_outside (never skipped)
@@ -626,6 +666,19 @@ function stepAfter(skipped: DocumentStep[]) {
 }
 
 const sentOutsideOpen = ref(false);
+const accepting = reactive({ open: false, outside: false });
+
+/** The proposal step, when the client may have said yes outside its page. */
+const acceptable = computed(() =>
+  props.chain?.steps.find(
+    (s) =>
+      s.document_type === "Proposal" && s.actions?.includes("mark_accepted")
+  )
+);
+
+function askAccept(step: DocumentStep) {
+  Object.assign(accepting, { open: true, outside: sentOutside(step) });
+}
 
 const skipping = reactive({
   open: false,

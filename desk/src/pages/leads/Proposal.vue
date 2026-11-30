@@ -103,6 +103,21 @@
             <LucideCircleCheck class="size-4" aria-hidden="true" />
           </template>
         </Button>
+        <!-- the client said yes outside the page (email, a call, a signed copy) -->
+        <Button
+          v-if="proposal.can_mark_accepted"
+          size="md"
+          :label="__('Mark accepted')"
+          :tooltip="
+            __('The client accepted by email, on a call or on a signed copy')
+          "
+          @click="showAccept = true"
+        >
+          <!-- its icon only on a phone (the label stays its accessible name) -->
+          <template #[iconSlot]>
+            <LucideCircleCheck class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
         <Button
           v-if="proposal.can_write && canSendStatus"
           variant="solid"
@@ -619,6 +634,12 @@
       </template>
     </Dialog>
 
+    <ProposalAcceptedDialog
+      v-model:open="showAccept"
+      :lead-id="leadId"
+      @saved="detail.reload()"
+    />
+
     <!-- one confirm for the actions that can't be undone or write over edits -->
     <Dialog v-model:open="confirm.open" :title="confirm.title" size="md">
       <p class="text-p-base text-ink-gray-7">{{ confirm.message }}</p>
@@ -669,6 +690,7 @@ import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import ClientProfileForm from "./ClientProfileForm.vue";
 import DocumentQuestionnaire from "./DocumentQuestionnaire.vue";
+import ProposalAcceptedDialog from "./ProposalAcceptedDialog.vue";
 import ProposalAssistant from "./ProposalAssistant.vue";
 import ProposalBlocks from "./ProposalBlocks.vue";
 import ProposalPaymentTermsField from "./ProposalPaymentTermsField.vue";
@@ -1209,6 +1231,11 @@ const revisionResource = createResource({
     toast.error(errorText(e, __("Couldn't create the revision.")));
   },
 });
+
+// --- accepted outside the page ---
+
+const showAccept = ref(false);
+const iconSlot = computed(() => (isMobileView.value ? "icon" : "prefix"));
 
 // --- send ---
 
