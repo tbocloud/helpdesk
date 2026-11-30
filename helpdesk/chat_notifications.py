@@ -33,6 +33,9 @@ BOT = "bot"
 WORKFLOWS = "workflows"
 SLACK_ROUTE = "slack"
 EMAIL = "email"
+# which channel a notify_users(…, escalate=True) copy goes to
+ESCALATION_CHANNEL = "escalation"
+INFRA_CHANNEL = "infra"
 BOT_DIRECT_ERROR = "TBO Copilot bot could not carry a chat message"
 BOT_CHANNEL_ERROR = "TBO Copilot bot could not post to a channel"
 
@@ -292,10 +295,32 @@ def deliver_notification(notification: str):
 
 
 def post_escalation(text: str, path: str | None = None):
-    """Queue a channel post, once per message text (recorded in HD Chat Escalation)."""
+    """Queue a post to the escalation channel, once per message text (recorded in HD Chat
+    Escalation)."""
+    queue_channel_post(text, path, ESCALATION_CHANNEL)
+
+
+def post_infra_notice(text: str, path: str | None = None):
+    """Infrastructure news (a quiet monitor, an infrastructure action that keeps waiting): its
+    channel copy goes only to the infrastructure channel, once per text, never the shared
+    escalation channel (the owner, 30 Nov 2026); nothing while none is picked."""
+    if has_infra_channel():
+        queue_channel_post(text, path, INFRA_CHANNEL)
+
+
+def has_infra_channel() -> bool:
+    settings = get_settings()
+    if settings.platform == SLACK:
+        return bool(settings.slack_escalation_channel)
+    return bool(settings.get("teams_infra_channel"))
+
+
+def queue_channel_post(text: str, path: str | None, channel: str):
     if not is_enabled():
         return
-    digest = hashlib.sha1(text.encode()).hexdigest()
+    # the infrastructure channel keeps its own record of what it was told
+    key = text if channel == ESCALATION_CHANNEL else f"{channel}:{text}"
+    digest = hashlib.sha1(key.encode()).hexdigest()
     if frappe.db.exists("HD Chat Escalation", digest):
         return
     frappe.get_doc(
@@ -310,14 +335,20 @@ def post_escalation(text: str, path: str | None = None):
         "helpdesk.chat_notifications.deliver_escalation",
         text=text,
         path=path,
+        channel=channel,
         enqueue_after_commit=True,
         now=frappe.flags.in_test,
     )
 
 
-def deliver_escalation(text: str, path: str | None = None):
+def deliver_escalation(
+    text: str, path: str | None = None, channel: str = ESCALATION_CHANNEL
+):
     try:
-        post_to_channel(text, helpdesk_url(path))
+        if channel == INFRA_CHANNEL:
+            post_to_infra_channel(text, helpdesk_url(path))
+        else:
+            post_to_channel(text, helpdesk_url(path))
     except (ChatError, requests.RequestException):
         frappe.log_error(title="Chat escalation not posted")
 

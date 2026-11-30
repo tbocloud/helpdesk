@@ -271,6 +271,31 @@ class TestTheBotStaysQuietInChannels(BotCase):
             frappe.db.exists(teams.TEAMS_USER, {"aad_object_id": "aad-one-bot-dev"})
         )
 
+    def test_a_cards_button_pressed_in_a_channel_does_nothing(self):
+        with patch.object(assistant, "press") as press:
+            answer = teams.handle_activity(
+                {
+                    "type": "invoke",
+                    "name": "adaptiveCard/action",
+                    "id": "i1",
+                    "serviceUrl": SERVICE,
+                    "channelData": {"tenant": {"id": "tenant-1"}},
+                    "from": {"id": "29:dev", "aadObjectId": "aad-one-bot-dev"},
+                    "recipient": {"id": BOT},
+                    "conversation": {
+                        "id": f"{INFRA};messageid=1700",
+                        "conversationType": "channel",
+                    },
+                    "value": {"action": {"verb": "approve", "data": {"approval": "x"}}},
+                }
+            )
+        press.assert_not_called()
+        self.assertEqual((answer["statusCode"], answer["type"]), (200, teams.CARD))
+        self.assertIn("personal chat", answer["value"]["body"][0]["text"])
+        self.assertFalse(
+            frappe.db.exists(teams.TEAMS_USER, {"aad_object_id": "aad-one-bot-dev"})
+        )
+
     def test_the_app_can_be_added_to_a_team_and_answers_only_in_a_personal_chat(self):
         bot = teams.manifest()["bots"][0]
         self.assertEqual(bot["scopes"], ["personal", "team"])
@@ -424,6 +449,80 @@ class TestInfrastructureNeverEscalates(SendersCase):
         self.assertEqual(frappe.db.count("HD Chat Escalation"), escalations)
         self.assertEqual(self.posts_to(TEAM), [])
         self.assertNotIn(TEST_TEAMS_CHANNEL_URL, self.workflow_urls())
+
+    def check_only_the_infrastructure_channel(self, tell, words: str):
+        """`tell()` sends infrastructure news: never the escalation channel (by the bot or its
+        workflow); with an infrastructure channel picked, there."""
+        self.chat(teams_bot_channel=self.general)  # no infrastructure channel yet
+        with patch.object(chat_notifications, "post_escalation") as escalated:
+            tell()
+        escalated.assert_not_called()
+        self.assertEqual(self.posted(), [])
+        self.assertNotIn(TEST_TEAMS_CHANNEL_URL, self.workflow_urls())
+        self.chat(teams_bot_channel=self.general, teams_infra_channel=self.infra)
+        with patch.object(chat_notifications, "post_escalation") as escalated:
+            tell()
+        escalated.assert_not_called()
+        (body,) = self.posts_to(INFRA)
+        self.assertIn(words, text_of(body))
+        self.assertEqual(self.posts_to(TEAM), [])
+        self.assertNotIn(TEST_TEAMS_CHANNEL_URL, self.workflow_urls())
+
+    def test_a_quiet_monitor_nobody_is_set_for_reaches_only_the_infrastructure_channel(
+        self,
+    ):
+        from datetime import timedelta
+
+        from helpdesk import monitor
+        from helpdesk.copilot import approvals
+
+        keys = [
+            key.format(source="watcher")
+            for key in (
+                monitor.HEARTBEAT_KEY,
+                monitor.LAST_SEEN_KEY,
+                monitor.QUIET_TOLD_KEY,
+            )
+        ]
+        once = frappe.cache.make_key(monitor.QUIET_ONCE_KEY.format(source="watcher"))
+
+        def clear():
+            for key in keys:
+                frappe.cache.delete_value(key)
+            frappe.cache.delete(once)
+
+        clear()
+        self.addCleanup(clear)
+        now = frappe.utils.now_datetime()
+
+        def quiet():
+            frappe.cache.delete(once)  # told once an hour: each check may tell again
+            frappe.cache.set_value(keys[1], str(now - timedelta(hours=2)))
+            monitor.watch_heartbeats(now)
+
+        # with no Infrastructure person working, the Leaders hear it (Phase 23)
+        with patch.object(people, "tell_infra", return_value=[]), patch.object(
+            approvals, "leaders", return_value=[]
+        ):
+            self.check_only_the_infrastructure_channel(quiet, "has been quiet")
+
+    def test_an_infrastructure_action_that_keeps_waiting_reaches_only_its_channel(self):
+        from helpdesk.copilot import actions
+
+        approval = frappe._dict(
+            assigned_to=None, ticket=None, name="one-bot-action", risk="normal"
+        )
+        with patch.object(actions, "send_card"), patch.object(
+            people, "infra_today", return_value=[]
+        ):
+            self.check_only_the_infrastructure_channel(
+                lambda: actions.announce(
+                    approval,
+                    "An action has waited 45 minutes for approval: restart a bench",
+                    escalate=True,
+                ),
+                "restart a bench",
+            )
 
 
 class TestWhoTheBotCantReach(SendersCase):

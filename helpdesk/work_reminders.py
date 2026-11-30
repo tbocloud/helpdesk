@@ -35,9 +35,12 @@ def notify_users(
     user_from: str | None = None,
     once: bool = True,
     deliver: bool = True,
+    channel: str = "escalation",
 ):
     """Reminder in the helpdesk notification panel, plus an email or chat message
-    (see HDNotification); `escalate` also posts it to the team's chat channel.
+    (see HDNotification); `escalate` also posts it to the team's chat channel: the
+    escalation channel, or with `channel="infra"` only the infrastructure channel
+    (infrastructure news never goes to the shared channel, Phase 38).
     `link` replaces the usual page, e.g. a pull request on GitHub. Another
     `notification_type` (e.g. Task Completed) stays in the panel only, as does
     one with `deliver=False` (the caller emails it its own way).
@@ -45,11 +48,18 @@ def notify_users(
     Sent once per person, document and subject, so a daily run doesn't repeat itself;
     `once=False` sends it again, for events that can happen more than once.
     """
-    from helpdesk.chat_notifications import post_escalation
+    from helpdesk.chat_notifications import (
+        INFRA_CHANNEL,
+        post_escalation,
+        post_infra_notice,
+    )
 
     link = link or helpdesk_path(doctype, name)
     if escalate:
-        post_escalation(subject, link)
+        if channel == INFRA_CHANNEL:
+            post_infra_notice(subject, link)
+        else:
+            post_escalation(subject, link)
     users = enabled_users(users)
     if not users:
         return

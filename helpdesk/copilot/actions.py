@@ -562,7 +562,10 @@ def announce(
 ):
     """The approver (or, with none, the Infrastructure people and Infrastructure Seniors working
     today, else a Leader) gets the card with its buttons: in Teams when the bot can reach them, else
-    in the TBO Support panel plus the usual chat message or email."""
+    in the TBO Support panel plus the usual chat message or email. `escalate`: a copy in the
+    infrastructure channel, never the shared escalation channel (every kind here is
+    infrastructure work, Phase 38)."""
+    from helpdesk.chat_notifications import INFRA_CHANNEL
     from helpdesk.copilot import people as copilot_people
     from helpdesk.work_reminders import helpdesk_path, new_notification, notify_users
 
@@ -592,6 +595,7 @@ def announce(
         subject,
         escalate=escalate,
         once=False,
+        channel=INFRA_CHANNEL,
     )
 
 
