@@ -415,7 +415,7 @@ def _move(ticket, leaving: list[str], away: dict, sides: dict | None) -> str | N
                 },
                 ignore_permissions=True,
             )
-    _note_moves(ticket.name, given, kept)
+    _note_moves(ticket.name, given)
     for user in leaving:
         _say_moved(ticket, user, given[user], away.get(user))
     if sides is not None and people.waits_for_a_choice(
@@ -464,7 +464,7 @@ def _say_moved(ticket, person: str, given: list[str], until):
 
 def _moves(row) -> list[dict]:
     """The ticket's moves still to undo: [{"from", "to": people given it instead, or None for
-    a move noted before 30 Nov 2026 (everyone on it), "kept": who still had it then, "at"}]."""
+    a move noted before 30 Nov 2026 (everyone on it), "at"}]."""
     import json
 
     moves = json.loads(row.get("custom_away_moves") or "[]")
@@ -473,14 +473,13 @@ def _moves(row) -> list[dict]:
             {
                 "from": row.custom_away_assignee,
                 "to": None,
-                "kept": [],
                 "at": str(row.custom_moved_on or ""),
             }
         ]
     return moves
 
 
-def _note_moves(ticket: str, given: dict[str, list[str]], kept: list[str]):
+def _note_moves(ticket: str, given: dict[str, list[str]]):
     """Note who moved off `ticket` and who was given it instead (`given`), for `give_back`."""
     row = frappe.db.get_value(
         "HD Ticket",
@@ -494,7 +493,7 @@ def _note_moves(ticket: str, given: dict[str, list[str]], kept: list[str]):
         earlier = next((m for m in _moves(row) if m["from"] == person), None)
         if earlier and earlier["to"] is not None:
             to = list(dict.fromkeys(earlier["to"] + to))
-        moves.append({"from": person, "to": to, "kept": kept, "at": at})
+        moves.append({"from": person, "to": to, "at": at})
     _set_moves(ticket, moves)
 
 
@@ -516,9 +515,10 @@ def _set_moves(ticket: str, moves: list[dict]):
 
 def give_back(day=None) -> list[str]:
     """Each person moved off a ticket while on leave gets it back once they work again, if the
-    people it was given to (or anyone given it since) didn't work on it meanwhile; only those
-    stand-ins are taken off, the other side keeps it. Otherwise it stays with them. Returns the
-    tickets given back."""
+    people it was given to in their place, still on it, didn't work on it meanwhile; only those
+    stand-ins are taken off, the other side keeps it. Work by the other side, or by someone a
+    person added since (who keeps it too), doesn't keep it from them. Otherwise it stays with
+    the stand-ins. Returns the tickets given back."""
     back = []
     for row in frappe.get_all(
         "HD Ticket",
@@ -559,16 +559,17 @@ def give_back(day=None) -> list[str]:
 
 
 def _give_back_one(ticket: str, move: dict) -> bool:
-    """Give `ticket` back to the person of `move`, unless the people now on it in their place
-    worked on it since the move. Whether it went back."""
+    """Give `ticket` back to the person of `move`, unless its stand-ins still on it worked on it
+    since the move (CodeRabbit on PR #380: the other side's later stand-in kept the owner
+    away). Whether it went back."""
     person = move["from"]
     current = _open_assignees(ticket)
     if move["to"] is None:  # noted before 30 Nov 2026: it was everyone's
         since_on = None
         stand_ins = [u for u in current if u != person]
     else:
-        since_on = [u for u in current if u != person and u not in move["kept"]]
         stand_ins = [u for u in move["to"] if u in current and u != person]
+        since_on = stand_ins
     if worked_on_since(ticket, move["at"], by=since_on):
         return False
     for user in stand_ins:
