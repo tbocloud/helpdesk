@@ -296,11 +296,12 @@ class TestTheSettings(PurposesCase):
             fields["whatsapp_month_warning"].get("depends_on"), "messages_section"
         )
 
-    def test_the_purpose_reader_left_coming(self):
+    def test_no_inbox_job_is_coming_any_more(self):
         from helpdesk import ai_engine
 
-        self.assertNotIn("inbox_purpose", ai_engine.COMING_JOBS)
-        self.assertIn("inbox_voice", ai_engine.COMING_JOBS)
+        # phases 32 to 35 are all built: the purpose reader, voice notes and files take models
+        for job in ("inbox_reply", "inbox_purpose", "inbox_voice", "inbox_files"):
+            self.assertNotIn(job, ai_engine.COMING_JOBS)
 
 
 class TestReading(PurposesCase):

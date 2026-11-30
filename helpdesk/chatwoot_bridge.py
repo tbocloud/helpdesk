@@ -546,6 +546,12 @@ class ChatwootEvent:
         if in_messages and chat_messages.tickets_for_all(self.settings):
             # the Messages section: every conversation has a ticket, and the AI still answers first
             conversation.open_messages_ticket(self.payload)
+            # a voice note or file still being read: the purpose is read, and the chat answered,
+            # once it is (phase 35's reading job calls inbox_purposes.handle then)
+            if inbox_purposes.for_chats(
+                self.settings
+            ) and inbox_media.answer_after_reading(conversation, self.payload):
+                return True
             # phase 34: the purpose read and routed, and the AI receptionist per purpose
             if inbox_purposes.handle(conversation, self.payload):
                 return True

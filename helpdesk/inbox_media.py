@@ -885,13 +885,19 @@ def finish_stale() -> int:
 
 def answer_now(conversation: str) -> bool:
     """The AI's answer to the customer's latest message, as the bridge gives it (its window, limits
-    and hand-over), while the bot still has the chat."""
+    and hand-over), while the bot still has the chat. With purposes on, the purpose is read and the
+    AI receptionist takes its turn by the purpose's mode (inbox_purposes.handle), now that the
+    message's voice notes and files are read."""
+    from helpdesk import inbox_purposes
     from helpdesk.chatwoot_bridge import ChatConversation, ChatwootEvent
 
     settings = frappe.get_single(SETTINGS)
     row = frappe.get_doc(CONVERSATION, conversation)
     chat = ChatConversation(row, settings)
-    if row.status != "Pending" or chat.in_support() or chat_messages.is_spam(row):
+    by_purpose = bool(row.hd_ticket) and inbox_purposes.for_chats(settings)
+    if chat.in_support() or chat_messages.is_spam(row):
+        return False
+    if row.status != "Pending" and not by_purpose:
         return False
     latest = frappe.get_all(
         MESSAGE,
@@ -902,9 +908,10 @@ def answer_now(conversation: str) -> bool:
     )
     if not latest:
         return False
-    return ChatwootEvent(
-        settings, "message_created", as_payload(latest[0])
-    ).answer_first(chat)
+    event = ChatwootEvent(settings, "message_created", as_payload(latest[0]))
+    if by_purpose:
+        return inbox_purposes.handle(chat, event.payload)
+    return event.answer_first(chat)
 
 
 def as_payload(row) -> dict:
