@@ -435,8 +435,10 @@ def sees_alerts(user: str) -> bool:
     for role in (INFRA, INFRA_SENIOR, COORDINATOR):
         if any(user in group["users"] for group in groups(role, "common")):
             return True
-    # the Leaders as set: not the Agent Managers who stand in for Leaders while none is set
-    return user in set_leaders()
+    # the Leaders; while no Leader is set, the Agent Managers who stand in for them (the last
+    # resort the alert chains end at, so they can open what they are given). Once a Leader is
+    # set, the Agent Managers no longer see alerts.
+    return user in leaders()
 
 
 def coordinated_customers(user: str) -> list[str]:
@@ -969,10 +971,13 @@ def on_ticket_insert(doc, method=None):
                 now=frappe.flags.in_test,
             )
         alert = doc.get("ticket_type") == ALERT_TICKET_TYPE
-        # a customer with nobody in Copilot People still needs the choice when its owner and
-        # backup can't take the ticket (a Leader is asked then)
+        # a customer with nobody in Copilot People still gets the choice when its owner and
+        # backup can't take the ticket and a Leader is set (the Leader is asked); with no Leader
+        # either, ticket_assignment.ask_for_unassigned asks the project's coordinators or admins
         if doc.get("custom_copilot_source") or (
-            not alert and not _configured(doc.customer) and not waits_for_a_choice(doc)
+            not alert
+            and not _configured(doc.customer)
+            and not (set_leaders() and waits_for_a_choice(doc))
         ):
             return
         frappe.enqueue(
@@ -1042,6 +1047,12 @@ def tell_coordinators(ticket: str, again: bool = False) -> list[str]:
         found = {**found, "no_developer": False}
         people = coordinators_today(doc.customer) or coordinators(doc.customer)
     people = [p for p in people if p not in (doc.raised_by, doc.owner)]
+    if found.get("alert"):
+        # only people who may open an alert are asked about one (an Agent Manager standing in
+        # for a Leader who isn't set may not)
+        from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import _may_see_alert
+
+        people = [p for p in people if _may_see_alert(doc, p)]
     if not people:
         return []
     reply = notice_card(doc, found, str(now_datetime()))
