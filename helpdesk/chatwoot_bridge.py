@@ -45,7 +45,7 @@ from frappe.utils import (
 )
 from pypika.functions import Replace
 
-from helpdesk import ai_receptionist, chat_messages, whatsapp_outreach
+from helpdesk import ai_receptionist, chat_messages, company_knowledge, whatsapp_outreach
 from helpdesk.ai_engine import call_haiku
 from helpdesk.ai_suggestion import find_related_articles, is_ai_configured
 from helpdesk.api.ticket_ai import html_to_text, text_to_html, truncate
@@ -749,14 +749,17 @@ class ChatConversation:
         if not customer_text:
             return []
         # find_related_articles reads keywords from a ticket's subject and description
-        return find_related_articles(
+        articles = find_related_articles(
             frappe._dict(
                 subject=customer_text[-1][:200],
                 description="\n".join(reversed(customer_text)),
             )
         )
+        # TBO's own facts found by meaning, while "Company knowledge in AI replies" is on (phase 33)
+        return company_knowledge.add_to_articles(articles, customer_text, self.settings)
 
     def build_prompt(self, messages: list[dict], articles: list[dict]) -> str:
+        knowledge, articles = company_knowledge.split(articles)
         lines = []
         if self.row.contact_name:
             lines.append(f"Customer name: {self.row.contact_name}")
@@ -780,6 +783,8 @@ class ChatConversation:
             )
         else:
             lines.append("Knowledge base articles: none match this chat.")
+        if knowledge:
+            lines.append(company_knowledge.prompt_block(knowledge))
         lines.append("The chat so far, oldest first (the last one is the latest):")
         lines.extend(transcript_lines(messages))
         prompt = "\n\n".join(lines)
@@ -1567,8 +1572,11 @@ def is_enabled() -> bool:
 
 
 def remove_unknown_urls(text: str, articles: list[dict]) -> str:
-    """The customer reads this unreviewed, so only the article URLs we gave the model survive."""
-    allowed = [a["url"] for a in articles]
+    """The customer reads this unreviewed, so only the article URLs we gave the model survive (and
+    a company knowledge item's links and file, its `urls`)."""
+    allowed = [
+        url for a in articles for url in (a.get("url"), *(a.get("urls") or ())) if url
+    ]
 
     def keep(match):
         url = match.group(0).rstrip(".,;:!?")
