@@ -473,7 +473,7 @@ const BOT_CHANNELS = [
     name: "teams_infra_channel",
     label: __("Infrastructure channel (TBO Copilot bot)"),
     description: __(
-      "A private channel for the infrastructure people. Alert notices and repair lines go only here, never to the escalation channel. Empty: they are not posted."
+      "A standard channel in a team whose members are only the infrastructure people (a bot can't be added to a private channel). Alert notices, repair lines and other infrastructure news go only here, never to the escalation channel. Empty: they are not posted."
     ),
   },
 ];

@@ -95,7 +95,7 @@
 			"fieldtype": "Link",
 			"label": "Infrastructure channel (TBO Copilot bot)",
 			"options": "HDS Teams Channel",
-			"description": "A private channel for the infrastructure people. Alert notices (opened, resolved) and repair lines go only here, never to the escalation channel. Empty: they are not posted."
+			"description": "A standard channel in a team whose members are only the infrastructure people (a bot can't be added to a private channel). Alert notices (opened, resolved), repair lines, a quiet monitor and infrastructure actions that keep waiting go only here, never to the escalation channel. Empty: they are not posted."
 		},
 		{
 			"fieldname": "error_alerts_section",
@@ -128,7 +128,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-11-30 10:00:00.000000",
+	"modified": "2026-11-30 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Settings",
