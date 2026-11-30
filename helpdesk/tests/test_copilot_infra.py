@@ -26,6 +26,7 @@ from helpdesk.test_utils import (
     hold_commits,
     make_copilot_settings,
     make_project,
+    make_ticket,
     mcp_tool_result,
     set_customer_people,
 )
@@ -293,6 +294,52 @@ class TestWhoHearsAnAlert(InfraCase):
             self.senior,
             json.loads(frappe.db.get_value("HD Ticket", ticket, "_assign") or "[]"),
         )
+
+    def test_an_alert_todo_opened_again_or_moved_to_an_alert_is_checked_too(self):
+        # CodeRabbit on PR #380: only a new ToDo or another person was checked
+        ticket = self.open_alert()
+        closed = frappe.get_doc(
+            {
+                "doctype": "ToDo",
+                "allocated_to": self.every_developer,
+                "reference_type": "HD Ticket",
+                "reference_name": ticket,
+                "status": "Closed",
+                "description": "Site down",
+            }
+        ).insert(ignore_permissions=True)
+        closed.status = "Open"
+        with self.assertRaises(frappe.ValidationError):
+            closed.save(ignore_permissions=True)
+
+        other = str(make_ticket(subject="Invoice total is wrong").name)
+        moved = frappe.get_doc(
+            {
+                "doctype": "ToDo",
+                "allocated_to": self.every_developer,
+                "reference_type": "HD Ticket",
+                "reference_name": other,
+                "status": "Open",
+                "description": "Invoice total is wrong",
+            }
+        ).insert(ignore_permissions=True)
+        moved.reference_name = ticket
+        with self.assertRaises(frappe.ValidationError):
+            moved.save(ignore_permissions=True)
+
+        # someone who may see alerts may still have one opened again
+        allowed = frappe.get_doc(
+            {
+                "doctype": "ToDo",
+                "allocated_to": self.senior,
+                "reference_type": "HD Ticket",
+                "reference_name": ticket,
+                "status": "Closed",
+                "description": "Site down",
+            }
+        ).insert(ignore_permissions=True)
+        allowed.status = "Open"
+        allowed.save(ignore_permissions=True)
 
     def test_without_its_own_coordinators_no_coordinator_hears_it(self):
         self.open_alert()

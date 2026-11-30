@@ -1954,11 +1954,15 @@ def may_see_alert(user: str, customer: str | None) -> bool:
 def refuse_alert_to_outsider(doc, method=None):
     """ToDo validate: an infrastructure alert is never given to someone who may not see it.
     Frappe would share the ticket with them, which would outlast the assignment (review of
-    30 Nov 2026); refusing here rolls the share back too."""
+    30 Nov 2026); refusing here rolls the share back too. Checked whenever an Open ToDo is
+    made: a new one, another person, a closed one opened again, or one moved to an alert."""
     if doc.reference_type != "HD Ticket" or not doc.allocated_to:
         return
-    if doc.status != "Open" or not (
-        doc.is_new() or doc.has_value_changed("allocated_to")
+    if doc.status != "Open":
+        return
+    if not doc.is_new() and not any(
+        doc.has_value_changed(field)
+        for field in ("allocated_to", "status", "reference_type", "reference_name")
     ):
         return
     ticket = frappe.db.get_value(
