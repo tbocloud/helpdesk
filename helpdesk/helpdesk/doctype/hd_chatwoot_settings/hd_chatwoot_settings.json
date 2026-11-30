@@ -20,6 +20,11 @@
 		"column_break_behaviour",
 		"handoff_team_id",
 		"default_customer",
+		"ai_receptionist_section",
+		"ai_contact_per_minute",
+		"ai_contact_per_day",
+		"column_break_ai_receptionist",
+		"ai_month_cap",
 		"messages_settings_section",
 		"messages_section",
 		"ticket_every_conversation",
@@ -142,6 +147,40 @@
 			"label": "Customer for unknown contacts",
 			"options": "HD Customer",
 			"description": "Optional. New chat contacts that match no existing contact or customer are added to this customer."
+		},
+		{
+			"fieldname": "ai_receptionist_section",
+			"fieldtype": "Section Break",
+			"label": "AI receptionist",
+			"description": "The AI that answers TBO Chat: its model is the job inbox_reply on the AI models page. It never writes after a chat's 24-hour window has closed, and it stops for good on a chat moved to Support (docs/messages.md). Past a limit below, the chat goes to a person without an AI message. Blank or 0: the default."
+		},
+		{
+			"default": "5",
+			"fieldname": "ai_contact_per_minute",
+			"fieldtype": "Int",
+			"label": "AI answers per contact a minute",
+			"non_negative": 1,
+			"description": "Default 5."
+		},
+		{
+			"default": "30",
+			"fieldname": "ai_contact_per_day",
+			"fieldtype": "Int",
+			"label": "AI answers per contact a day",
+			"non_negative": 1,
+			"description": "Default 30. One contact's chats together, on every channel."
+		},
+		{
+			"fieldname": "column_break_ai_receptionist",
+			"fieldtype": "Column Break"
+		},
+		{
+			"default": "3000",
+			"fieldname": "ai_month_cap",
+			"fieldtype": "Int",
+			"label": "AI answers a month",
+			"non_negative": 1,
+			"description": "Default 3000. All chats together, this calendar month. The AI models page shows what they cost."
 		},
 		{
 			"fieldname": "messages_settings_section",
@@ -282,7 +321,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-11-28 14:00:00.000000",
+	"modified": "2026-11-30 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",

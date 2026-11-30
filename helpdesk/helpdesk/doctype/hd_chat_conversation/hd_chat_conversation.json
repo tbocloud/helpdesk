@@ -31,7 +31,13 @@
 		"unread",
 		"column_break_messages",
 		"customer_last_message_at",
-		"window_closes_at"
+		"window_closes_at",
+		"ai_receptionist_section",
+		"ai_stopped",
+		"email_asked",
+		"column_break_ai_receptionist",
+		"update_email",
+		"fixed_asked_at"
 	],
 	"fields": [
 		{
@@ -211,12 +217,51 @@
 			"label": "Reply Window Closes At",
 			"read_only": 1,
 			"description": "WhatsApp, Instagram and Facebook: free-form replies only within 24 hours of the customer's last message. Empty for channels without a window."
+		},
+		{
+			"fieldname": "ai_receptionist_section",
+			"fieldtype": "Section Break",
+			"label": "AI Receptionist"
+		},
+		{
+			"default": "0",
+			"fieldname": "ai_stopped",
+			"fieldtype": "Check",
+			"label": "AI Stopped",
+			"read_only": 1,
+			"description": "The chat moved to Support: the AI said its last line and never writes here again."
+		},
+		{
+			"default": "0",
+			"fieldname": "email_asked",
+			"fieldtype": "Check",
+			"label": "Email Asked",
+			"read_only": 1,
+			"description": "Instagram and Facebook: the customer was asked once for an email address, for updates after the 24-hour window."
+		},
+		{
+			"fieldname": "column_break_ai_receptionist",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "update_email",
+			"fieldtype": "Data",
+			"label": "Email for Updates",
+			"options": "Email",
+			"description": "The address the customer typed in the chat (not verified). Updates go there when the chat's window has closed."
+		},
+		{
+			"fieldname": "fixed_asked_at",
+			"fieldtype": "Datetime",
+			"label": "Asked If Fixed At",
+			"read_only": 1,
+			"description": "The chat was asked \"Is it fixed? Reply YES or NO\" and the answer hasn't come yet."
 		}
 	],
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-28 10:00:00.000000",
+	"modified": "2026-11-30 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Conversation",

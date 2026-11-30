@@ -514,8 +514,9 @@ def move_to_support(ticket: str) -> str:
     What a Support ticket gets when it arrives, and a Messages ticket skipped, runs now: the
     customer's own people (ticket owner or project team), triage, Copilot and the coordinators'
     notice. The chat stays the ticket's channel: the customer's next messages become replies on the
-    ticket, as for any chat ticket, and replies go back on the same channel."""
-    from helpdesk import triage
+    ticket, as for any chat ticket, and replies go back on the same channel. The AI receptionist
+    says its last line and stops on the chat (helpdesk.ai_receptionist.hand_to_support)."""
+    from helpdesk import ai_receptionist, triage
     from helpdesk.chatwoot_bridge import ChatConversation
     from helpdesk.copilot import conversation as copilot_chat
     from helpdesk.copilot import people, runs
@@ -537,6 +538,13 @@ def move_to_support(ticket: str) -> str:
         chat.set_values({"last_synced_message_id": cint(last[0][0] if last else 0)})
         # Copilot's stage lines reach the chat, as for a ticket the AI raised
         copilot_chat.tbo_chat_ticket(chat.row.name, doc.name)
+        # the AI receptionist's last line; it never writes in this chat again
+        try:
+            ai_receptionist.hand_to_support(chat, doc.name)
+        except Exception:  # noqa: BLE001 - the move must not fail over the chat's last line
+            frappe.log_error(
+                title=_("TBO Chat's last AI line failed for {0}").format(doc.name)
+            )
     # the front desk's person keeps it; the customer's owner and developer join them
     doc.assign_customer_owner(beside_people=True)
     triage.auto_triage_ticket(doc, None)

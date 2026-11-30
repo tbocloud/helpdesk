@@ -617,7 +617,9 @@ def _greet(doc, context: dict, user: dict):
 # --- the model's turn ----------------------------------------------------------------------------
 
 
-def _within_limits(doc) -> bool:
+def _within_limits(doc, rate: bool = True) -> bool:
+    """`rate`: the ERP chat's own rate limit. TBO Chat's AI receptionist has a limit per contact
+    and a monthly cap of its own (helpdesk.ai_receptionist), checked before it gets here."""
     from helpdesk.copilot import pilot
 
     settings = copilot_settings.get_settings()
@@ -627,6 +629,8 @@ def _within_limits(doc) -> bool:
         return False
     if not pilot.budget_allows_work():
         return False
+    if not rate:
+        return True
     return _rate_ok(doc.connection or doc.customer or doc.name, doc.site_user or "")
 
 
@@ -1502,12 +1506,14 @@ def chatwoot_decision(row, chat_prompt: str, articles: list[dict]) -> dict | Non
     """The Chatwoot bot's reply and action ("answer", "ticket" or "human"), from this engine.
 
     `row` is the HD Chat Conversation; `chat_prompt` is the bridge's own view of the chat
-    (who wrote, their open tickets, the matching articles, the transcript).
+    (who wrote, their open tickets, the matching articles, the transcript). It runs as the AI
+    receptionist's own job, `inbox_reply` (phase 32); the ERP chat stays on `chat`.
     """
     from helpdesk.ai_engine import call_haiku
+    from helpdesk.ai_receptionist import JOB
 
     doc = _tbo_chat(row)
-    if not _within_limits(doc):
+    if not _within_limits(doc, rate=False):
         return {
             "action": "human",
             "reply": "",
@@ -1529,7 +1535,7 @@ def chatwoot_decision(row, chat_prompt: str, articles: list[dict]) -> dict | Non
             ">>>",
         ]
     )
-    result = call_haiku(PROMPT, message, job="chat")
+    result = call_haiku(PROMPT, message, job=JOB)
     answer = result.get("response") if isinstance(result.get("response"), dict) else {}
     doc.db_set(
         {
@@ -1542,7 +1548,7 @@ def chatwoot_decision(row, chat_prompt: str, articles: list[dict]) -> dict | Non
 
     model = result.get("model")
     if not answer or answer.get("parse_error"):
-        ai_models.record_event("Bad answer format", model, job="chat")
+        ai_models.record_event("Bad answer format", model, job=JOB)
         return None
     for field, value in (answer.get("fields") or {}).items():
         if field in FIELDS and value:
@@ -1562,16 +1568,16 @@ def chatwoot_decision(row, chat_prompt: str, articles: list[dict]) -> dict | Non
     text = safe_text(raw, articles)
     if cut_for_safety(raw, text):
         # a link, a price or a promise was taken out before the customer saw it
-        ai_models.record_event("Safety cut", model, job="chat")
+        ai_models.record_event("Safety cut", model, job=JOB)
     sources = cited(answer, articles)
     if step == "answer" and not sources:
         # an answer with no article behind it never reaches the customer; it is counted
-        ai_models.record_event("Unsupported answer", model, job="chat")
+        ai_models.record_event("Unsupported answer", model, job=JOB)
         step, text = "question", _offer(doc)
     elif step == "answer":
-        ai_models.record_event("Answered", model, job="chat")
+        ai_models.record_event("Answered", model, job=JOB)
     elif step == "handover":
-        ai_models.record_event("Hand-over", model, job="chat")
+        ai_models.record_event("Hand-over", model, job=JOB)
     if step == "summary" and doc.title and doc.actual:
         summary = "\n".join(
             f"{_(FIELD_LABELS[f])}: {doc.get(f)}"

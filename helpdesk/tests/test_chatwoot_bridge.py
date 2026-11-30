@@ -37,6 +37,12 @@ class ChatwootCase(FrappeTestCase):
         self.addCleanup(commit.stop)
 
         enable_chatwoot_bridge()
+        # the AI receptionist's limits (Redis) count every test's answers: each test starts afresh
+        from helpdesk import ai_receptionist
+
+        for key in ai_receptionist.CACHE_KEYS:
+            frappe.cache().delete_keys(key)
+            self.addCleanup(frappe.cache().delete_keys, key)
         # other tests' rows must never collide with ours; message ids stay within an Int column
         self.cid = random.randint(10**6, 10**8)
         self.mid = self.cid * 10
