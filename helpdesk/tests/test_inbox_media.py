@@ -432,14 +432,15 @@ class TestVoiceNotes(MediaCase):
         self.switch(voice_notes=1, voice_month_cap=1)
         self.keep(ogg(3), status="Read", read_at=now_datetime())
         doc = self.keep(ogg(3))
-        logs = frappe.db.count("Error Log")
-        with patch(TRANSCRIBE) as transcribe:
+        # an Error Log outlives the test's rollback: it is only counted here
+        with patch(TRANSCRIBE) as transcribe, patch.object(frappe, "log_error") as told:
             inbox_media.read_message(doc.name)
             inbox_media.read_message(self.keep(ogg(3)).name)
         transcribe.assert_not_called()
         self.assertIn("cap", self.file_row(doc).ai_note)
         # told once a month
-        self.assertEqual(frappe.db.count("Error Log"), logs + 1)
+        titles = [c.kwargs.get("title") for c in told.call_args_list]
+        self.assertEqual(titles, ["TBO Chat: Voice notes reached its monthly cap"])
 
     def test_a_failing_model_marks_it_failed(self):
         doc = self.keep(ogg(3))
