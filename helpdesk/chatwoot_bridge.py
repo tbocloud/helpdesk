@@ -45,7 +45,12 @@ from frappe.utils import (
 )
 from pypika.functions import Replace
 
-from helpdesk import ai_receptionist, chat_messages, company_knowledge, whatsapp_outreach
+from helpdesk import (
+    ai_receptionist,
+    chat_messages,
+    company_knowledge,
+    whatsapp_outreach,
+)
 from helpdesk.ai_engine import call_haiku
 from helpdesk.ai_suggestion import find_related_articles, is_ai_configured
 from helpdesk.api.ticket_ai import html_to_text, text_to_html, truncate
