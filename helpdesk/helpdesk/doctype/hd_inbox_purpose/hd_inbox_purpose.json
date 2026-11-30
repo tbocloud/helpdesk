@@ -1,0 +1,288 @@
+{
+	"actions": [],
+	"autoname": "field:purpose_name",
+	"creation": "2026-11-30 18:00:00.000000",
+	"description": "What a Messages chat is about, where it goes and what the AI receptionist does with it (docs/messages.md, Phase 34).",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"purpose_name",
+		"enabled",
+		"is_fallback",
+		"column_break_main",
+		"ai_mode",
+		"sort_order",
+		"about_section",
+		"description",
+		"routing_section",
+		"routing",
+		"team",
+		"team_only",
+		"column_break_routing",
+		"ticket_type",
+		"priority",
+		"ai_section",
+		"knowledge_purpose",
+		"knowledge_kinds",
+		"may_give_prices",
+		"column_break_ai",
+		"max_ai_replies",
+		"hand_over_when",
+		"instructions_section",
+		"instructions",
+		"ask_for",
+		"column_break_instructions",
+		"handover_message",
+		"out_of_hours_message",
+		"actions_section",
+		"creates_lead",
+		"column_break_actions",
+		"keeps_cv"
+	],
+	"fields": [
+		{
+			"fieldname": "purpose_name",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Purpose",
+			"length": 140,
+			"reqd": 1,
+			"unique": 1
+		},
+		{
+			"default": "1",
+			"fieldname": "enabled",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Enabled"
+		},
+		{
+			"default": "0",
+			"description": "The chat the AI is not sure about goes to the front desk with this purpose's AI (one purpose only; the starting set's Other).",
+			"fieldname": "is_fallback",
+			"fieldtype": "Check",
+			"label": "Use When the AI Is Unsure"
+		},
+		{
+			"fieldname": "column_break_main",
+			"fieldtype": "Column Break"
+		},
+		{
+			"default": "Off",
+			"description": "Off: the AI never writes in these chats and takes no action. Suggest: the AI drafts each reply for a person to send or edit, and suggests its action (a lead, Move to Support, spam) for one click. Automatic: the AI answers and acts by itself.",
+			"fieldname": "ai_mode",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "AI",
+			"options": "Off\nSuggest\nAutomatic"
+		},
+		{
+			"default": "0",
+			"description": "The order in which the purposes are listed to the AI and to staff.",
+			"fieldname": "sort_order",
+			"fieldtype": "Int",
+			"label": "Order"
+		},
+		{
+			"fieldname": "about_section",
+			"fieldtype": "Section Break",
+			"label": "What Belongs to It"
+		},
+		{
+			"description": "For the AI that reads the purpose: what chats of this purpose are about, in plain words.",
+			"fieldname": "description",
+			"fieldtype": "Small Text",
+			"label": "What Belongs to It",
+			"reqd": 1
+		},
+		{
+			"fieldname": "routing_section",
+			"fieldtype": "Section Break",
+			"label": "Where It Goes"
+		},
+		{
+			"default": "Team",
+			"description": "Team: the team below (a returning contact goes back to their person). Move to Support: a known, verified customer's chat moves to Support, to the customer's own people; anyone else goes to the team below. Close as spam: the chat is marked as spam and its ticket closed.",
+			"fieldname": "routing",
+			"fieldtype": "Select",
+			"label": "Routing",
+			"options": "Team\nMove to Support\nClose as spam"
+		},
+		{
+			"description": "Blank: the front-desk team (HD Chatwoot Settings → Messages section).",
+			"fieldname": "team",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"label": "Team",
+			"options": "HD Team"
+		},
+		{
+			"default": "0",
+			"description": "Only the team's members, the person who has the chat and System Managers see these chats, their tickets and their files (job chats: HR only).",
+			"fieldname": "team_only",
+			"fieldtype": "Check",
+			"label": "Only Its Team Sees These Chats"
+		},
+		{
+			"fieldname": "column_break_routing",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "ticket_type",
+			"fieldtype": "Link",
+			"label": "Ticket Type",
+			"options": "HD Ticket Type"
+		},
+		{
+			"fieldname": "priority",
+			"fieldtype": "Link",
+			"label": "Priority",
+			"options": "HD Ticket Priority"
+		},
+		{
+			"fieldname": "ai_section",
+			"fieldtype": "Section Break",
+			"label": "The AI Receptionist"
+		},
+		{
+			"description": "Company knowledge items for this purpose (and those for All). Blank: every item.",
+			"fieldname": "knowledge_purpose",
+			"fieldtype": "Select",
+			"label": "Company Knowledge For",
+			"options": "\nSales\nJobs\nSupport\nAccounts"
+		},
+		{
+			"description": "Kinds of company knowledge the AI may answer from, one per line (Service, Offer, Vacancy…). Blank: every kind. Knowledge base articles always count.",
+			"fieldname": "knowledge_kinds",
+			"fieldtype": "Small Text",
+			"label": "Knowledge Kinds"
+		},
+		{
+			"default": "0",
+			"description": "Off: the safety filter removes every price and amount from the AI's replies, even from items that allow them.",
+			"fieldname": "may_give_prices",
+			"fieldtype": "Check",
+			"label": "May Give Prices"
+		},
+		{
+			"fieldname": "column_break_ai",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "Blank: AI replies before hand-off in HD Chatwoot Settings.",
+			"fieldname": "max_ai_replies",
+			"fieldtype": "Int",
+			"label": "Maximum AI Replies"
+		},
+		{
+			"default": "AI decides",
+			"description": "AI decides: the AI hands over when it should (a person asked for, a complaint, no answer…). Details collected: also once every detail to ask for is given. At once: the AI says the hand-over message and a person takes the chat.",
+			"fieldname": "hand_over_when",
+			"fieldtype": "Select",
+			"label": "Hand Over",
+			"options": "AI decides\nDetails collected\nAt once"
+		},
+		{
+			"fieldname": "instructions_section",
+			"fieldtype": "Section Break",
+			"label": "Instructions"
+		},
+		{
+			"description": "Tone, and what to tell or not to tell, for this purpose.",
+			"fieldname": "instructions",
+			"fieldtype": "Small Text",
+			"label": "Instructions"
+		},
+		{
+			"description": "One per line, for example Name, Company, What they need. The answers go on the ticket.",
+			"fieldname": "ask_for",
+			"fieldtype": "Small Text",
+			"label": "Ask For"
+		},
+		{
+			"fieldname": "column_break_instructions",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "What the AI says when it hands over. Blank: \"I'm bringing in a teammate…\".",
+			"fieldname": "handover_message",
+			"fieldtype": "Small Text",
+			"label": "Hand-over Message"
+		},
+		{
+			"description": "Out of office hours, said once with the first reply. {back} becomes when people are back, e.g. \"tomorrow at 9:30\". Blank: \"Our team is away now and back {back}.\"",
+			"fieldname": "out_of_hours_message",
+			"fieldtype": "Small Text",
+			"label": "Out-of-hours Message"
+		},
+		{
+			"fieldname": "actions_section",
+			"fieldtype": "Section Break",
+			"label": "Sales and Jobs"
+		},
+		{
+			"default": "0",
+			"description": "A sales chat makes one ERP lead (duplicates checked by phone and email), owned by the person of the purpose's team who has the chat.",
+			"fieldname": "creates_lead",
+			"fieldtype": "Check",
+			"label": "Creates an ERP Lead"
+		},
+		{
+			"fieldname": "column_break_actions",
+			"fieldtype": "Column Break"
+		},
+		{
+			"default": "0",
+			"description": "The customer's files (a CV) are kept on the ticket as well.",
+			"fieldname": "keeps_cv",
+			"fieldtype": "Check",
+			"label": "Keeps the CV"
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-11-30 18:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Inbox Purpose",
+	"naming_rule": "By fieldname",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Agent Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Agent"
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "purpose_name",
+	"track_changes": 1
+}

@@ -43,7 +43,27 @@
 		"spam",
 		"column_break_spam",
 		"spam_marked_by",
-		"spam_marked_at"
+		"spam_marked_at",
+		"purpose_section",
+		"purpose",
+		"purpose_ticket",
+		"purpose_sure",
+		"purpose_unsure",
+		"purpose_reads",
+		"purpose_set_by",
+		"language",
+		"given_name",
+		"given_company",
+		"details",
+		"column_break_purpose",
+		"ai_suggestion",
+		"ai_draft",
+		"ai_draft_at",
+		"handover_reason",
+		"disclosed",
+		"out_of_hours_told_at",
+		"erp_lead",
+		"lead_owner"
 	],
 	"fields": [
 		{
@@ -301,12 +321,145 @@
 			"fieldtype": "Datetime",
 			"label": "Marked As Spam At",
 			"read_only": 1
+		},
+		{
+			"fieldname": "purpose_section",
+			"fieldtype": "Section Break",
+			"label": "Purpose"
+		},
+		{
+			"fieldname": "purpose",
+			"fieldtype": "Link",
+			"in_standard_filter": 1,
+			"label": "Purpose",
+			"options": "HD Inbox Purpose",
+			"read_only": 1,
+			"search_index": 1
+		},
+		{
+			"description": "The ticket the purpose was read for; a new ticket reads it again.",
+			"fieldname": "purpose_ticket",
+			"fieldtype": "Link",
+			"label": "Purpose Read For",
+			"options": "HD Ticket",
+			"read_only": 1
+		},
+		{
+			"fieldname": "purpose_sure",
+			"fieldtype": "Int",
+			"label": "Sureness (%)",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"fieldname": "purpose_unsure",
+			"fieldtype": "Check",
+			"label": "AI Unsure",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"fieldname": "purpose_reads",
+			"fieldtype": "Int",
+			"label": "Purpose Reads",
+			"read_only": 1
+		},
+		{
+			"description": "The person who chose the purpose; blank: the AI.",
+			"fieldname": "purpose_set_by",
+			"fieldtype": "Link",
+			"label": "Purpose Set By",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "language",
+			"fieldtype": "Data",
+			"label": "Language",
+			"read_only": 1
+		},
+		{
+			"fieldname": "given_name",
+			"fieldtype": "Data",
+			"label": "Name Given",
+			"read_only": 1
+		},
+		{
+			"fieldname": "given_company",
+			"fieldtype": "Data",
+			"label": "Company Given",
+			"read_only": 1
+		},
+		{
+			"description": "What the customer said for the purpose's questions (JSON).",
+			"fieldname": "details",
+			"fieldtype": "Long Text",
+			"label": "Details Collected",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_purpose",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "Suggest mode: what the AI suggests doing, for a person to confirm with one click.",
+			"fieldname": "ai_suggestion",
+			"fieldtype": "Select",
+			"label": "AI Suggests",
+			"options": "\nMove to Support\nClose as spam\nCreate lead",
+			"read_only": 1
+		},
+		{
+			"description": "The AI's draft of the next reply, never sent by itself.",
+			"fieldname": "ai_draft",
+			"fieldtype": "Long Text",
+			"label": "AI Draft",
+			"read_only": 1
+		},
+		{
+			"fieldname": "ai_draft_at",
+			"fieldtype": "Datetime",
+			"label": "AI Draft At",
+			"read_only": 1
+		},
+		{
+			"fieldname": "handover_reason",
+			"fieldtype": "Data",
+			"label": "Handed Over Because",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"description": "The AI said it is TBO's assistant and how to reach a person.",
+			"fieldname": "disclosed",
+			"fieldtype": "Check",
+			"label": "AI Disclosed",
+			"read_only": 1
+		},
+		{
+			"fieldname": "out_of_hours_told_at",
+			"fieldtype": "Datetime",
+			"label": "Out of Hours Told At",
+			"read_only": 1
+		},
+		{
+			"fieldname": "erp_lead",
+			"fieldtype": "Data",
+			"label": "ERP Lead",
+			"read_only": 1
+		},
+		{
+			"fieldname": "lead_owner",
+			"fieldtype": "Link",
+			"label": "Lead Owner",
+			"options": "User",
+			"read_only": 1
 		}
 	],
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-30 12:00:00.000000",
+	"modified": "2026-11-30 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Conversation",

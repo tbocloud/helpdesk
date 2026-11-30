@@ -22,7 +22,8 @@
 		"sent_at",
 		"status",
 		"column_break_delivery",
-		"error"
+		"error",
+		"ai_draft_use"
 	],
 	"fields": [
 		{
@@ -145,12 +146,20 @@
 			"fieldtype": "Small Text",
 			"label": "Why It Failed",
 			"read_only": 1
+		},
+		{
+			"description": "A person's reply while the AI had a draft: sent as drafted, edited, or not used (Suggest mode's measure).",
+			"fieldname": "ai_draft_use",
+			"fieldtype": "Select",
+			"label": "AI Draft",
+			"options": "\nAccepted\nEdited\nNot used",
+			"read_only": 1
 		}
 	],
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-28 10:00:00.000000",
+	"modified": "2026-11-30 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Message",

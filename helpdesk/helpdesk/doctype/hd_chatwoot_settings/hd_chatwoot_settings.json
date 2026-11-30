@@ -37,6 +37,16 @@
 		"knowledge_in_replies",
 		"column_break_knowledge",
 		"knowledge_editors_team",
+		"purposes_section",
+		"purposes_on",
+		"purpose_sure_percent",
+		"returning_days",
+		"purpose_email_accounts",
+		"column_break_purposes",
+		"ai_disclosure",
+		"office_opens",
+		"office_closes",
+		"whatsapp_month_warning",
 		"sso_section",
 		"sso_enabled",
 		"platform_api_token",
@@ -276,6 +286,75 @@
 			"description": "Besides System and Agent Managers, this team's members add and change company knowledge. Everyone who works Messages may read it."
 		},
 		{
+			"depends_on": "messages_section",
+			"fieldname": "purposes_section",
+			"fieldtype": "Section Break",
+			"label": "Purposes and the AI receptionist"
+		},
+		{
+			"default": "0",
+			"depends_on": "ticket_every_conversation",
+			"description": "Off: nothing changes. On: the AI reads what each new Messages ticket is about (its purpose, HD Inbox Purpose) from the first messages, routes it to the purpose's team and person, and answers per purpose: Off, Suggest or Automatic, set on each purpose (docs/messages.md, Phase 34).",
+			"fieldname": "purposes_on",
+			"fieldtype": "Check",
+			"label": "Read each chat's purpose"
+		},
+		{
+			"default": "70",
+			"depends_on": "purposes_on",
+			"description": "Below this, the chat goes to the front desk marked AI unsure, and the purpose is read again from the next messages.",
+			"fieldname": "purpose_sure_percent",
+			"fieldtype": "Int",
+			"label": "Sure enough (%)"
+		},
+		{
+			"default": "30",
+			"depends_on": "purposes_on",
+			"description": "A contact who spoke with a person within these days goes back to that person, when they are working today.",
+			"fieldname": "returning_days",
+			"fieldtype": "Int",
+			"label": "Same person for a returning contact (days)"
+		},
+		{
+			"depends_on": "purposes_on",
+			"description": "Email Accounts whose new tickets are routed by purpose too (info@, careers@…), one per line. Blank: no email.",
+			"fieldname": "purpose_email_accounts",
+			"fieldtype": "Small Text",
+			"label": "Email accounts routed by purpose"
+		},
+		{
+			"fieldname": "column_break_purposes",
+			"fieldtype": "Column Break"
+		},
+		{
+			"depends_on": "purposes_on",
+			"description": "Said once, before the AI's first message in a chat. Blank: \"Hi, I'm TBO's AI assistant. Type *person* at any time to talk to a person.\"",
+			"fieldname": "ai_disclosure",
+			"fieldtype": "Small Text",
+			"label": "The AI's first line"
+		},
+		{
+			"depends_on": "purposes_on",
+			"description": "The office's hours on working days (the company calendar's holidays and weekly off). Blank: the default SLA's hours.",
+			"fieldname": "office_opens",
+			"fieldtype": "Time",
+			"label": "Office opens"
+		},
+		{
+			"depends_on": "purposes_on",
+			"fieldname": "office_closes",
+			"fieldtype": "Time",
+			"label": "Office closes"
+		},
+		{
+			"default": "800",
+			"depends_on": "purposes_on",
+			"description": "An Error Log once a month when WhatsApp replies this month reach this many (Meta's free replies: 1,000).",
+			"fieldname": "whatsapp_month_warning",
+			"fieldtype": "Int",
+			"label": "Warn at WhatsApp replies a month"
+		},
+		{
 			"fieldname": "sso_section",
 			"fieldtype": "Section Break",
 			"label": "Sign-in with Microsoft",
@@ -406,7 +485,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-11-30 12:00:00.000000",
+	"modified": "2026-11-30 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",
