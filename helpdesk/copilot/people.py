@@ -516,11 +516,23 @@ def developers(customer: str | None) -> list[str]:
     )
 
 
+def ticket_owners(customer: str | None) -> set[str]:
+    """The customer's ticket owner and backup: they see its tickets but never take them as its
+    developer (the owner, 28 Nov 2026)."""
+    if not customer:
+        return set()
+    row = frappe.db.get_value(
+        CUSTOMER, customer, ["ticket_owner", "backup_ticket_owner"], as_dict=True
+    )
+    return {u for u in (row or {}).values() if u}
+
+
 def next_in_turn(users) -> str | None:
     """Of `users` (all able to take a ticket), the one TBO AI gave a ticket to longest ago, or
     never; ties keep the list's order. The people at one step take turns (the owner, 28 Nov
-    2026), never "the least busy"."""
-    from frappe.query_builder.functions import Max
+    2026), never "the least busy". A ticket someone got as its customer's ticket owner or backup
+    isn't a turn (review of 30 Nov 2026)."""
+    from frappe.query_builder.functions import Coalesce, Max
 
     from helpdesk.automation import automation_user
 
@@ -528,12 +540,20 @@ def next_in_turn(users) -> str | None:
     if len(users) < 2:
         return users[0] if users else None
     todo = frappe.qb.DocType("ToDo")
+    ticket = frappe.qb.DocType(TICKET)
+    owned = frappe.qb.DocType(CUSTOMER)
     last = dict(
         frappe.qb.from_(todo)
+        .left_join(ticket)
+        .on(ticket.name == todo.reference_name)
+        .left_join(owned)
+        .on(owned.name == ticket.customer)
         .select(todo.allocated_to, Max(todo.creation))
         .where(todo.reference_type == TICKET)
         .where(todo.allocated_to.isin(users))
         .where(todo.assigned_by == automation_user())
+        .where(Coalesce(owned.ticket_owner, "") != todo.allocated_to)
+        .where(Coalesce(owned.backup_ticket_owner, "") != todo.allocated_to)
         .groupby(todo.allocated_to)
         .run()
     )
@@ -610,7 +630,14 @@ def for_ticket(
     steps = ALERT_STEPS if alert else TICKET_STEPS
     if fix and not alert:
         steps = ((FIX_APPROVER, "customer"), *steps)
-    found = resolve(INFRA if alert else DEVELOPER, customer, steps=steps, anyone=False)
+    # the customer's ticket owner and backup are never its developer, nor a holder as one
+    found = resolve(
+        INFRA if alert else DEVELOPER,
+        customer,
+        exclude=() if alert else ticket_owners(customer),
+        steps=steps,
+        anyone=False,
+    )
     away += found["away"]
     if found["users"]:
         why = label(found)
@@ -1370,11 +1397,7 @@ def _developers_by_tbo_ai(ticket: str, customer: str | None) -> set[str]:
             pluck="allocated_to",
         )
     )
-    owners = set(
-        frappe.db.get_value(CUSTOMER, customer, ["ticket_owner", "backup_ticket_owner"])
-        or ()
-    )
-    return {u for u in given & set(developers(customer)) if u not in owners}
+    return (given & set(developers(customer))) - ticket_owners(customer)
 
 
 def _give_task(ticket: str, person: str, by: str, note: str):
