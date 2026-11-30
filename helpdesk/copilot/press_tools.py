@@ -239,6 +239,17 @@ def release_groups() -> list[str]:
     return [str(row["name"]) for row in rows if row.get("name")]
 
 
+def find_group(name: str) -> str | None:
+    """The bench group `name` as Press names it, when Copilot's Press role shows it; None
+    otherwise. Asked of Press by name, so it works however many groups the role shows."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    rows = press.get_list("Release Group", {"name": name}, ["name"], limit=1)
+    found = str(rows[0].get("name") or "") if rows else ""
+    return found if found.lower() == name.lower() else None
+
+
 def group_for_deploy(name: str) -> tuple[str, str | None]:
     """The bench group a deploy is for (the owner, 30 Nov 2026): `name` itself when it is a bench
     group Copilot sees in Press, else the group of the site `name`, with that site. Refused when it
@@ -246,9 +257,9 @@ def group_for_deploy(name: str) -> tuple[str, str | None]:
     name = (name or "").strip()
     if not name:
         frappe.throw(_("Which bench group or site? Name it as Press shows it."))
-    for group in release_groups():
-        if group.lower() == name.lower():
-            return group, None
+    group = find_group(name)
+    if group:
+        return group, None
     rows = press.get_list("Site", {"name": name}, ["group"], limit=1)
     group = rows[0].get("group") if rows else None
     if not group:

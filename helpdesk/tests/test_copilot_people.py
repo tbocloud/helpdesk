@@ -433,6 +433,26 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertEqual(call.args[0], LEAD[0])
         self.assertIn("no ticket owner is set", call.args[1]["title"])
 
+    def test_with_nobody_in_copilot_people_a_leader_still_chooses(self):
+        # review of #380: a customer counted as "not set up" must still get the choice when
+        # nobody can take its ticket; one whose ticket owner works gets no card
+        self.settings(
+            new_ticket_notice="Teams and TBO Support",
+            rows=[row(people.LEADER, LEAD[0])],
+        )
+        with self.sent() as send:
+            ticket = self.ticket(BARE)
+        (call,) = send.call_args_list
+        self.assertEqual(call.args[0], LEAD[0])
+        self.assertIn("no ticket owner is set", call.args[1]["title"])
+        self.assertTrue(
+            frappe.db.get_value("HD Ticket", ticket, "custom_copilot_waiting")
+        )
+        self.customer(BARE, ticket_owner=OTHER[0])
+        with self.sent() as send:
+            self.ticket(BARE)
+        self.assertFalse(send.call_args_list)
+
     def press(self, user, ticket, verb=people.ASSIGN, person=None, at=None):
         return people.press(
             user,
@@ -850,6 +870,56 @@ class TestCopilotPeople(FrappeTestCase):
             )
         self.assertEqual((second.assigned_to, second.assigned_why), (INFRA[0], ""))
         self.assertEqual(actions.asked_as(second), [])
+
+    def test_the_card_says_when_main_is_unset_or_only_the_asker(self):
+        # review of #380: nobody away, yet a later level approves
+        payload = {"action": "restart_bench", "target": "bench-0015"}
+
+        def ask(target, user):
+            with patch.object(actions, "send_card"), patch(
+                "helpdesk.work_reminders.notify_users"
+            ):
+                return actions.request(
+                    "Press",
+                    f"Restart {target}",
+                    "",
+                    {**payload, "target": target},
+                    user=user,
+                )
+
+        self.settings(
+            rows=[*self.COMMON_ROWS, row(people.INFRA, OTHER[0], "Fallback 1")]
+        )
+        approval = ask("bench-0015", FIRST[0])
+        self.assertEqual(approval.assigned_to, OTHER[0])
+        self.assertEqual(
+            approval.assigned_why,
+            "infrastructure (Fallback 1), because nobody is set as infrastructure (Main)",
+        )
+        # Main is only the person who asked: nobody approves their own request
+        self.settings(
+            rows=[
+                *self.COMMON_ROWS,
+                row(people.INFRA, FIRST[0]),
+                row(people.INFRA, OTHER[0], "Fallback 1"),
+            ]
+        )
+        approval = ask("bench-0016", FIRST[0])
+        self.assertEqual(
+            approval.assigned_why,
+            "infrastructure (Fallback 1), because Asha First asked for it",
+        )
+
+    def test_agent_managers_standing_in_for_leaders_do_not_see_alerts(self):
+        # review of #380: only the Leaders as set see alerts, not their Agent Manager stand-ins
+        manager = make_tasky_user(
+            "manager.p380@people.example", "Mira Manager", roles=("Agent Manager",)
+        )
+        self.settings(rows=[r for r in self.COMMON_ROWS if r["role"] != people.LEADER])
+        self.assertIn(manager, people.leaders())
+        self.assertFalse(people.sees_alerts(manager))
+        self.settings()
+        self.assertTrue(people.sees_alerts(LEAD[0]))
 
     def test_with_no_infrastructure_working_a_leader_hears_it(self):
         self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, INFRA[0])])

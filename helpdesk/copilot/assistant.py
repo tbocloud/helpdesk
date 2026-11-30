@@ -1180,8 +1180,9 @@ def deploy_target(named: str):
         return None, text_card(
             _("Which bench group or site? Name it as Press shows it.")
         )
-    if named.lower() in {group.lower() for group in press_tools.release_groups()}:
-        return named, None
+    group = press_tools.find_group(named)
+    if group:
+        return group, None
     sites = press_tools.find_site(named)
     if len(sites) == 1:
         return sites[0]["name"], None
