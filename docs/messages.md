@@ -257,8 +257,47 @@ waiting for a person) follow it, and so does every call (`helpdesk.api.customer_
 - **Live:** each new message of an ERP chat (`conversation._record`) sends `helpdesk:customer-chat` (the
   conversation's name and who wrote, no text) to each person who may use the page, in their own room.
 
-**Not yet:** files from staff to the customer's ERP chat need the TBO Support Client app's next version. For now,
-attach them on the ticket.
+Files from staff to the customer's chat: step 7.
+
+## Step 7: files from staff to the customer's ERP chat (built)
+
+**What:** in Support → Customer chats, *Attach* in the reply box takes pictures (PNG, JPG, GIF, WebP) and PDFs. They
+go with the reply to the customer's Support chat in their ERP, where a picture shows and a PDF opens as a link.
+
+**It needs the TBO Support Client app's update** (capability `chat_files`, advertised beside `chat_v1`). TBO
+Support learns what a site's app can do when the site is connected and at the daily check (`refresh_capabilities`),
+so a site that updates today gets files from tomorrow, or at once when it is connected again.
+
+**A site without the update:**
+- the reply box says so above the text: "This customer's site needs the app update to receive files";
+- a reply with files still goes: the text reaches the chat, the files go on the ticket only, and the person is told
+  in words: "this customer's site can't receive files yet; update the TBO Support Client app";
+- files without text send nothing to the chat, and the note says that too. Nothing is dropped without a word.
+
+**The rules** (`send_reply(files=…)`, `customer_chats._uploads`):
+- only the person's own fresh uploads (private, not attached to anything yet), as in Messages;
+- pictures and PDFs only, judged by the file's name and its first bytes (an SVG, or a `.png` that isn't one, is
+  refused);
+- at most 10 files, 10 MB each and 25 MB together (`conversation.MAX_CHAT_FILES`, `MAX_CHAT_FILE_MB`,
+  `MAX_CHAT_TOTAL_MB`). The customer's site checks the same again.
+
+**Where the files are kept:**
+- **on the ticket**, as the ticket page's own attachments (the reply's Communication has them too, and an emailed
+  reply carries them);
+- **on the chat's message** (HDS Conversation Message `files`: the hub's File, its name and type), so the thread shows
+  them (a picture shows, a PDF is a link) and the five-minute resend (`delivery.resend_undelivered`) sends them again
+  with the text when the site was down;
+- **on the customer's site**, as private files attached to their chat (Support Conversation): its user, and the
+  colleagues who read that ticket's chat, can open them.
+
+**How they travel:** the reply is saved on the ticket as before (`reply_via_agent`). Its chat copy (`tell`, from
+`conversation.on_communication_insert`) carries the files `send_reply` hands over (`REPLY_FILES_FLAG`, for that
+ticket only and taken once). `_deliver` adds them to the site's `hub_api.post_message` as `files` (name and base64
+content), only for a site that advertises `chat_files`. The site keeps each `hub_ref` once, so a resend never makes a
+second copy. The customer's own files (screenshots, recordings) stay as they were: the AI's "attached" list counts
+only theirs (`conversation._files`).
+
+**Settings:** none. It is on for each site that has the update; nothing changes for a site without it.
 
 ## Step 7: the AI receptionist (built)
 
@@ -439,4 +478,4 @@ blocked contact's messages would not reach TBO Support at all).
 
 ## Next steps
 
-1. Files from staff to the customer's ERP chat (TBO Support Client app: a `chat_files` capability).
+1. Owner's local test of steps 1–7.
