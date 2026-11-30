@@ -35,7 +35,7 @@
               form.platform === SLACK
                 ? __('People whose email isn\'t in the Slack workspace.')
                 : __(
-                    'When there\'s no Direct Message Workflow URL, or the workflow fails.'
+                    'When neither the TBO Copilot bot nor the Direct Message Workflow URL can reach them, or sending fails.'
                   )
             "
           >
@@ -45,10 +45,89 @@
 
         <SettingsSection
           v-if="form.platform === TEAMS"
-          :title="__('Microsoft Teams')"
+          :title="__('TBO Copilot bot')"
           :description="
             __(
-              'Two Teams Workflows, no Azure app: one messages each person, one posts escalations to a channel. How to create them is below.'
+              'The bot messages each person in their personal chat, and posts in the channels picked here. Add TBO Copilot to a team in Teams and its channels appear in the lists.'
+            )
+          "
+        >
+          <p
+            v-if="!bot.enabled"
+            class="flex items-start gap-1.5 text-p-sm text-warning"
+          >
+            <LucideTriangleAlert
+              class="mt-0.5 size-4 shrink-0"
+              aria-hidden="true"
+            />
+            {{
+              __(
+                "The bot is off (HDS Copilot Settings → Teams bot): messages go by the Workflows URLs below, else by email."
+              )
+            }}
+          </p>
+          <SettingRow
+            v-for="field in BOT_CHANNELS"
+            :key="field.name"
+            v-slot="{ id }"
+            :label="field.label"
+            :description="field.description"
+          >
+            <FormControl
+              :id="id"
+              v-model="form[field.name]"
+              type="select"
+              class="w-full sm:w-64"
+              :options="channelOptions"
+            />
+          </SettingRow>
+          <p
+            v-if="fieldErrors.channels"
+            role="alert"
+            class="text-p-sm text-danger"
+          >
+            {{ fieldErrors.channels }}
+          </p>
+          <div class="flex flex-col gap-2">
+            <h3 class="text-base-medium text-ink-gray-8">
+              {{ __("Who the bot can't reach") }}
+            </h3>
+            <p class="text-p-sm text-ink-gray-6">
+              {{
+                __(
+                  "Active agents without a personal chat with the bot. The Teams admin installs the app for everyone with an app setup policy (Teams admin center → Teams apps → Setup policies → Installed apps → TBO Copilot)."
+                )
+              }}
+            </p>
+            <p
+              v-if="!unreachable.length"
+              class="flex items-start gap-1.5 text-p-sm text-success"
+            >
+              <LucideCircleCheck
+                class="mt-0.5 size-4 shrink-0"
+                aria-hidden="true"
+              />
+              {{ __("The bot can reach every active agent.") }}
+            </p>
+            <ul
+              v-else
+              role="list"
+              class="flex flex-col gap-1 text-p-sm text-ink-gray-8"
+            >
+              <li v-for="person in unreachable" :key="person.user">
+                {{ person.name }}
+                <span class="text-ink-gray-5">{{ person.user }}</span>
+              </li>
+            </ul>
+          </div>
+        </SettingsSection>
+
+        <SettingsSection
+          v-if="form.platform === TEAMS"
+          :title="__('Microsoft Teams Workflows')"
+          :description="
+            __(
+              'The fallback while the bot can\'t reach someone or has no channel picked: one workflow messages each person, one posts escalations to a channel. How to create them is below.'
             )
           "
         >
@@ -146,6 +225,22 @@
               :unsaved="isDirty"
             />
           </div>
+        </SettingsSection>
+
+        <SettingsSection
+          :title="__('Test each kind')"
+          :description="
+            __(
+              'One sample of each kind, marked Test: mentions, reminders, new tickets, task assignments, the follow-up digest and stand-up drafts to you; escalations, the error digest, stand-up summaries, alert notices and repair lines to their channels. Each says how it went.'
+            )
+          "
+        >
+          <SettingsAction
+            :key="`each-${saves}`"
+            method="helpdesk.api.chat_settings.send_test_of_each_kind"
+            :label="__('Send a test of each kind')"
+            :unsaved="isDirty"
+          />
         </SettingsSection>
 
         <SettingsSection
@@ -304,6 +399,7 @@ import { createResource, FormControl, Switch, toast } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
 import LucideCheckCheck from "~icons/lucide/check-check";
 import LucideChevronRight from "~icons/lucide/chevron-right";
+import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import SettingRow from "../SettingRow.vue";
 import SettingsSection from "../SettingsSection.vue";
@@ -364,28 +460,59 @@ type Secret = typeof SECRETS[number];
 // Check fields come as 0/1 and go back the same way
 const CHECKS = ["enabled", "email_when_unreachable", "post_error_alerts"];
 
+// the TBO Copilot bot's channels (HDS Teams Channel), picked from the ones it knows
+const BOT_CHANNELS = [
+  {
+    name: "teams_bot_channel",
+    label: __("Escalation channel (TBO Copilot bot)"),
+    description: __(
+      "Escalations, the error digest and stand-up summaries of departments without a channel. Empty: the Escalation Channel Workflow URL."
+    ),
+  },
+  {
+    name: "teams_infra_channel",
+    label: __("Infrastructure channel (TBO Copilot bot)"),
+    description: __(
+      "A private channel for the infrastructure people. Alert notices and repair lines go only here, never to the escalation channel. Empty: they are not posted."
+    ),
+  },
+];
+
+interface ChannelOption {
+  value: string;
+  label: string;
+  active: boolean;
+}
+
 interface SettingsData {
   settings: Record<string, any>;
   secrets: Record<Secret, SecretStatus>;
   last_problem: { title: string; at: string } | null;
+  teams_channels: ChannelOption[];
+  bot: { enabled: boolean; unreachable: { user: string; name: string }[] };
 }
 
 const form = ref<Record<string, any> | null>(null);
 const initial = ref("");
 const edits = reactive({} as Record<Secret, SecretEdit>);
-const fieldErrors = reactive({} as Partial<Record<Secret, string>>);
+const fieldErrors = reactive(
+  {} as Partial<Record<Secret | "channels", string>>
+);
 // remounts the test buttons after a save, so an old result isn't shown for new settings
 const saves = ref(0);
 
 function load(data: SettingsData) {
   const f = { ...data.settings };
   for (const key of CHECKS) f[key] = Boolean(f[key]);
+  // an empty Link comes as null; the select's "None" is ""
+  for (const field of BOT_CHANNELS) f[field.name] = f[field.name] || "";
   form.value = f;
   initial.value = JSON.stringify(f);
   for (const key of SECRETS) {
     edits[key] = { mode: "keep", value: "" };
     delete fieldErrors[key];
   }
+  delete fieldErrors.channels;
 }
 
 const settings = createResource({
@@ -399,6 +526,17 @@ const secrets = computed(
   () => data.value?.secrets ?? ({} as Record<Secret, SecretStatus>)
 );
 const lastProblem = computed(() => data.value?.last_problem);
+const bot = computed(
+  () => data.value?.bot ?? { enabled: false, unreachable: [] }
+);
+const unreachable = computed(() => bot.value.unreachable);
+const channelOptions = computed(() => [
+  { label: __("None"), value: "" },
+  ...(data.value?.teams_channels ?? []).map((c) => ({
+    value: c.value,
+    label: c.active ? c.label : __("{0} (the bot left it)", c.label),
+  })),
+]);
 
 function secretParam(key: Secret): string | undefined {
   return secretValue(edits[key]);
@@ -441,6 +579,11 @@ const save = createResource({
       fieldErrors[key] = message.startsWith(`${LABELS[key]}:`)
         ? message
         : undefined;
+    fieldErrors.channels = BOT_CHANNELS.some((field) =>
+      message.startsWith(`${field.label}:`)
+    )
+      ? message
+      : undefined;
     toast.error(message);
   },
 });
