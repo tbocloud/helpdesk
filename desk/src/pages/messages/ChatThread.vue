@@ -63,12 +63,79 @@
             @click="clearSpam"
           />
           <Button
+            :label="__('Summarise')"
+            :loading="busy === 'summary'"
+            @click="summarise"
+          />
+          <Button
             v-if="chat.ticket"
             variant="ghost"
             :label="__('Ticket #{0}', chat.ticket)"
             @click="openTicket"
           />
         </div>
+      </div>
+
+      <!-- phase 34: the chat's purpose, as the AI read it or a person chose; a person may change it -->
+      <div
+        v-if="purpose"
+        class="flex flex-wrap items-center gap-2 border-b border-outline-gray-1 px-4 py-2 text-p-sm"
+      >
+        <span class="text-ink-gray-5">{{ __("Purpose") }}</span>
+        <Badge
+          v-if="purpose.unsure"
+          :label="__('AI unsure')"
+          theme="orange"
+          size="sm"
+        />
+        <select
+          v-model="chosenPurpose"
+          class="rounded border border-outline-gray-2 px-2 py-1 text-p-sm"
+          :aria-label="__('Change the purpose')"
+          :disabled="busy === 'purpose'"
+          @change="changePurpose"
+        >
+          <option value="">{{ __("Not set") }}</option>
+          <option v-for="c in purpose.choices" :key="c.name" :value="c.name">
+            {{ c.label }}
+          </option>
+        </select>
+        <span v-if="purpose.purpose && !purpose.set_by" class="text-ink-gray-5">
+          {{ __("AI, {0}% sure", String(purpose.sure)) }}
+        </span>
+        <span v-else-if="purpose.set_by" class="text-ink-gray-5">
+          {{ __("set by {0}", purpose.set_by) }}
+        </span>
+        <span v-if="purpose.mode" class="text-ink-gray-5">
+          · {{ __("AI: {0}", modeLabel(purpose.mode)) }}
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
+          :label="__('Read again')"
+          :loading="busy === 'read'"
+          @click="readAgain"
+        />
+      </div>
+      <div
+        v-if="purpose?.suggestion"
+        class="mx-4 mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-surface-blue-1 px-3 py-2 text-p-sm text-ink-gray-8"
+      >
+        <span>{{ __("The AI suggests: {0}", purpose.suggestion) }}</span>
+        <Button
+          size="sm"
+          variant="solid"
+          :label="__('Do it')"
+          :loading="busy === 'suggest'"
+          @click="acceptSuggestion"
+        />
+        <Button size="sm" :label="__('Dismiss')" @click="dismissSuggestion" />
+      </div>
+      <div
+        v-if="purpose?.handover_reason"
+        class="mx-4 mt-2 text-center text-xs text-ink-gray-5"
+      >
+        {{ __("Handed over: {0}", purpose.handover_reason) }}
       </div>
 
       <div
@@ -165,6 +232,12 @@
               )
             }}
           </div>
+          <div
+            v-if="fromAI && draft.trim() && !asNote"
+            class="mb-1 text-xs text-ink-blue-3"
+          >
+            {{ __("The AI's draft: edit it or send it as it is.") }}
+          </div>
           <div v-if="attachments.length" class="mb-2 flex flex-wrap gap-2">
             <span
               v-for="(f, i) in attachments"
@@ -206,6 +279,15 @@
         </template>
         <template #below>
           <div class="mt-2 flex flex-wrap items-center gap-3">
+            <Button
+              size="sm"
+              variant="subtle"
+              icon-left="lucide-sparkles"
+              :label="__('AI draft')"
+              :loading="busy === 'draft'"
+              :disabled="sending || asNote || windowClosed"
+              @click="aiDraft"
+            />
             <span
               v-if="!asNote && chat?.state === 'AI talking'"
               class="text-p-sm text-ink-gray-6"
@@ -270,6 +352,48 @@
             __("nobody yet")
           }}
         </div>
+      </div>
+      <div v-if="fromTheChat" class="mb-4">
+        <div class="mb-1 text-xs uppercase text-ink-gray-5">
+          {{ __("From the chat") }}
+        </div>
+        <div v-if="purpose.name" class="text-p-sm text-ink-gray-7">
+          {{ __("Name") }}: {{ purpose.name }}
+        </div>
+        <div v-if="purpose.company" class="text-p-sm text-ink-gray-7">
+          {{ __("Company") }}: {{ purpose.company }}
+        </div>
+        <div v-if="purpose.language" class="text-p-sm text-ink-gray-7">
+          {{ __("Language") }}: {{ purpose.language }}
+        </div>
+        <div
+          v-for="(value, key) in purpose.details"
+          :key="key"
+          class="text-p-sm text-ink-gray-7"
+        >
+          {{ key }}: {{ value }}
+        </div>
+      </div>
+      <div
+        v-if="purpose && (purpose.lead || purpose.can_create_lead)"
+        class="mb-4"
+      >
+        <div class="mb-1 text-xs uppercase text-ink-gray-5">
+          {{ __("ERP lead") }}
+        </div>
+        <div v-if="purpose.lead" class="text-p-sm text-ink-gray-8">
+          {{ purpose.lead }}
+          <span v-if="purpose.lead_owner" class="text-ink-gray-5">
+            · {{ purpose.lead_owner }}
+          </span>
+        </div>
+        <Button
+          v-else
+          size="sm"
+          :label="__('Create lead')"
+          :loading="busy === 'lead'"
+          @click="createLead"
+        />
       </div>
       <div v-if="data.earlier.length">
         <div class="mb-1 text-xs uppercase text-ink-gray-5">
@@ -384,7 +508,14 @@ import {
   call,
   dayjs,
 } from "frappe-ui";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { useRouter } from "vue-router";
 import LucidePaperclip from "~icons/lucide/paperclip";
 import { peopleLeft, type ReplyWindow } from "./replyWindow";
@@ -424,6 +555,27 @@ type Data = {
   messages: ChatMessage[];
   can_move_to_support: boolean;
   spam: { by: string; at: string | null } | null;
+  purpose: Purpose | null;
+  draft: string;
+};
+type Purpose = {
+  purpose: string;
+  label: string;
+  mode: string;
+  sure: number;
+  unsure: boolean;
+  set_by: string;
+  language: string;
+  name: string;
+  company: string;
+  details: Record<string, string>;
+  suggestion: string;
+  draft: string;
+  handover_reason: string;
+  lead: string;
+  lead_owner: string;
+  can_create_lead: boolean;
+  choices: { name: string; label: string }[];
 };
 
 const props = defineProps<{ name: string }>();
@@ -433,7 +585,23 @@ const router = useRouter();
 const data = ref<Data | null>(null);
 const loading = ref(false);
 const sending = ref(false);
-const busy = ref<"" | "take" | "move" | "template" | "spam">("");
+const busy = ref<
+  | ""
+  | "take"
+  | "move"
+  | "template"
+  | "spam"
+  | "purpose"
+  | "read"
+  | "suggest"
+  | "draft"
+  | "lead"
+  | "summary"
+>("");
+// phase 34: the purpose shown in the picker, and whether the box holds the AI's draft
+const chosenPurpose = ref("");
+const fromAI = ref(false);
+let draftShown = "";
 const attachments = ref<{ file_url: string; file_name: string }[]>([]);
 const templatesOpen = ref(false);
 const templates = ref<
@@ -449,6 +617,15 @@ const confirmSpam = ref(false);
 const view = ref<InstanceType<typeof ChannelChat> | null>(null);
 
 const chat = computed(() => data.value?.conversation || null);
+const purpose = computed(() => data.value?.purpose || null);
+// what the customer gave in the chat: name, company, language and the purpose's details
+const fromTheChat = computed(() => {
+  const p = purpose.value;
+  return (
+    !!p &&
+    !!(p.name || p.company || p.language || Object.keys(p.details || {}).length)
+  );
+});
 const messages = computed(() => data.value?.messages || []);
 const windowClosed = computed(
   () =>
@@ -489,6 +666,8 @@ async function load(scroll = false) {
     data.value = (await call(`${API}.get_conversation`, {
       name: props.name,
     })) as Data;
+    chosenPurpose.value = data.value.purpose?.purpose || "";
+    offerDraft(data.value.draft);
   } catch (err) {
     notice.value = { ok: false, text: errorText(err, __("Not loaded")) };
   } finally {
@@ -503,6 +682,7 @@ function isAtBottom() {
 }
 
 async function scrollToEnd() {
+  await nextTick();
   await view.value?.scrollToEnd();
 }
 
@@ -521,7 +701,10 @@ async function send() {
       files,
     });
     // only what was sent is cleared: text typed or files added meanwhile stay
-    if (draft.value.trim() === text) draft.value = "";
+    if (draft.value.trim() === text) {
+      draft.value = "";
+      fromAI.value = false;
+    }
     attachments.value = attachments.value.filter(
       (f) => !files.includes(f.file_url)
     );
@@ -532,6 +715,141 @@ async function send() {
     sending.value = false;
   }
   await load(true);
+}
+
+// Suggest mode: the AI's draft fills an empty reply box once; the person edits or sends it
+function offerDraft(text: string) {
+  if (!text || text === draftShown) return;
+  draftShown = text;
+  if (!draft.value.trim() && !asNote.value) {
+    draft.value = text;
+    fromAI.value = true;
+  }
+}
+
+async function aiDraft() {
+  busy.value = "draft";
+  notice.value = null;
+  try {
+    const answer = (await call(`${API}.ai_draft`, { name: props.name })) as {
+      draft: string;
+    };
+    draftShown = answer.draft;
+    draft.value = answer.draft;
+    fromAI.value = true;
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("No draft")) };
+  } finally {
+    busy.value = "";
+  }
+}
+
+async function changePurpose() {
+  if (!chosenPurpose.value) return;
+  busy.value = "purpose";
+  notice.value = null;
+  try {
+    await call(`${API}.set_purpose`, {
+      name: props.name,
+      purpose: chosenPurpose.value,
+    });
+    notice.value = {
+      ok: true,
+      text: __("Purpose changed; the chat went to its team."),
+    };
+    emit("changed");
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not changed")) };
+  } finally {
+    busy.value = "";
+  }
+  await load();
+}
+
+async function readAgain() {
+  busy.value = "read";
+  notice.value = null;
+  try {
+    await call(`${API}.read_again`, { name: props.name });
+    emit("changed");
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not read")) };
+  } finally {
+    busy.value = "";
+  }
+  await load();
+}
+
+async function acceptSuggestion() {
+  busy.value = "suggest";
+  notice.value = null;
+  try {
+    await call(`${API}.accept_suggestion`, { name: props.name });
+    emit("changed");
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not done")) };
+  } finally {
+    busy.value = "";
+  }
+  await load();
+}
+
+async function dismissSuggestion() {
+  try {
+    await call(`${API}.dismiss_suggestion`, { name: props.name });
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not changed")) };
+  }
+  await load();
+}
+
+async function createLead() {
+  busy.value = "lead";
+  notice.value = null;
+  try {
+    const lead = (await call(`${API}.create_lead`, { name: props.name })) as {
+      lead: string;
+      created: boolean;
+    };
+    notice.value = {
+      ok: true,
+      text: lead.created
+        ? __("ERP lead {0} made.", lead.lead)
+        : __("Linked to the existing ERP lead {0}.", lead.lead),
+    };
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("No lead made")) };
+  } finally {
+    busy.value = "";
+  }
+  await load();
+}
+
+async function summarise() {
+  busy.value = "summary";
+  notice.value = null;
+  try {
+    const answer = (await call(`${API}.summarise`, { name: props.name })) as {
+      subject: string;
+      summary: string;
+    };
+    notice.value = {
+      ok: true,
+      text: [answer.subject, answer.summary].filter(Boolean).join(": "),
+    };
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not summarised")) };
+  } finally {
+    busy.value = "";
+  }
+}
+
+function modeLabel(mode: string) {
+  return (
+    { Off: __("Off"), Suggest: __("Suggest"), Automatic: __("Automatic") }[
+      mode
+    ] || mode
+  );
 }
 
 async function openTemplates() {
@@ -673,6 +991,10 @@ onBeforeUnmount(() => {
   window.clearInterval(timer);
 });
 watch(asNote, () => (notice.value = null));
+// typing over the box empties it of the AI's draft
+watch(draft, (text) => {
+  if (!text.trim()) fromAI.value = false;
+});
 // a template's blanks: one box per {{n}}
 watch(chosenTemplate, (t) => {
   blanks.value = Array.from({ length: t?.blanks || 0 }, () => "");
