@@ -258,6 +258,80 @@ call (`helpdesk.api.customer_chats`). The customer's project team sees the chat 
 **Not yet:** files from staff to the customer's ERP chat need the TBO Support Client app's next version. For now,
 attach them on the ticket.
 
+## Step 7: the AI receptionist (built)
+
+The AI that answers TBO Chat (WhatsApp, Instagram, Facebook and the website chat) is the **AI receptionist**. It
+talks to the customer in the chat. Copilot is a different AI: it works on Support tickets, and the customer gets only
+its short progress lines.
+
+**Its own AI job, `inbox_reply`.** The AI's first reply in TBO Chat used the customers' ERP chat's job, `chat`. Now
+it has its own job on the AI models page (Inbox → AI receptionist): its own model, backup, sections and fallback, and
+its own usage, cost and errors. The customers' ERP chats keep the job `chat`, unchanged. A site whose `chat` row
+chose models gets the same choices for `inbox_reply` at the migrate
+(`patches/v16_0_3/inbox_reply_from_chat`), so nothing changes until a System Manager picks other models.
+
+**Checks in code, before the AI writes anything** (not only lines in the prompt):
+- **The 24-hour window** (WhatsApp, Instagram, Facebook). The window runs from the customer's last message: the one
+  being answered, or the last one the Messages section kept.
+  - The AI doesn't start on a message whose window closes within 10 minutes. The chat goes to a person, without an
+    AI message.
+  - Every AI message (answer, hand-over line, last line) is checked again when it is posted
+    (`ChatConversation.post_as_ai`).
+  - When the window can't be known, it counts as closed.
+  - The website chat has no window.
+- **A limit per contact:** at most 5 AI answers a minute and 30 a day. A contact is TBO Support's contact when
+  matched, else the Chatwoot contact. All their chats and channels count together.
+- **A monthly cap:** at most 3,000 AI answers a month, all chats together (counted from the AI usage log). When the
+  cap is reached, an Error Log says so, once a month.
+- Past a limit or the cap, the chat goes to a person **without an AI message**.
+- The ERP chat's own rate limit (per customer) no longer applies here: anonymous chats share the stand-in
+  customer, so one busy day silenced them all.
+
+**Settings:** Settings → TBO Chat → **AI receptionist**: *AI answers per contact a minute* (5), *a day* (30) and
+*AI answers a month* (3,000). Blank or 0 means the default.
+
+**Move to Support** (`ai_receptionist.hand_to_support`, from `chat_messages.move_to_support`):
+1. While the window is open, the AI sends one last line: "Our support team for *customer* has this now and will
+   update you here." The customer's name is left out for a contact without a known customer.
+2. On Instagram and Facebook, when no email address is known, the line also asks for one, once.
+   - The address the customer then types is kept on the chat as *Email for updates*.
+   - It is noted on the ticket as typed in the chat and not verified.
+   - The contact's own email is not changed.
+3. The AI then **never writes in this chat again** (*AI Stopped* on the chat). Copilot's progress lines and people's
+   replies still go, as before.
+
+**"Is it fixed? Reply YES or NO".** With the Messages section on, a Support ticket from a WhatsApp, Instagram or
+Facebook chat asks this when it is resolved, instead of "This has been resolved".
+- **YES** confirms the fix, as the ERP chat's *It's fixed* does: the ticket closes (confirmation *Confirmed*, the
+  Copilot run closed). The chat thanks the customer and is resolved again.
+- **NO** reopens the ticket with a note ("Replied NO in the chat: …"), and the chat says a person is on it.
+- **Anything else** is an ordinary reply on the ticket, which reopens it, as before.
+- While the answer is awaited, Chatwoot reopening the conversation doesn't reopen the ticket: the answer decides.
+- A website chat ticket, and every ticket while the Messages section is off, still get "This has been resolved".
+
+**After the window, for automatic messages** (Copilot's progress lines, the resolved question):
+- **WhatsApp:** the ticket update template carries them (step 5b).
+- **Instagram and Facebook**, and WhatsApp without the template: no automatic message at all.
+  - **With an email address** (the one the customer gave, the chat contact's or the TBO Support contact's), the
+    update goes by email from the ticket's mail account. Replies come back to the ticket. The ticket notes *Chat
+    window closed. Sent by email to …* with the text. The resolved question goes by email as "This has been
+    resolved — reply here if anything else comes up", without YES or NO.
+  - **Without one**, the ticket gets the note **Chat window closed. Update by email.** with the text, so a person can
+    send it by email, or from TBO Chat within 7 days.
+- A person's reply after the window is never emailed by the chat. The ticket says it was not delivered (step 5b).
+
+**New fields:**
+- HD Chatwoot Settings: the section *AI receptionist*.
+- HD Chat Conversation: *AI Stopped*, *Email Asked*, *Email for Updates* and *Asked If Fixed At*.
+
+**Code:**
+- `helpdesk/ai_receptionist.py`;
+- the bridge's `first_reply`, `post_as_ai`, `announce_resolution` and `deliver_after_window`;
+- `copilot/conversation.chatwoot_decision`, which now runs as `inbox_reply`;
+- `ai_engine.APPLICATIONS`: `inbox_reply` no longer "coming".
+
+**Tests:** `helpdesk/tests/test_ai_receptionist.py`.
+
 ## Next steps
 
 1. Files from staff to the customer's ERP chat (TBO Support Client app: a `chat_files` capability).

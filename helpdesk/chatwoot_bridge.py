@@ -45,7 +45,7 @@ from frappe.utils import (
 )
 from pypika.functions import Replace
 
-from helpdesk import chat_messages, whatsapp_outreach
+from helpdesk import ai_receptionist, chat_messages, whatsapp_outreach
 from helpdesk.ai_engine import call_haiku
 from helpdesk.ai_suggestion import find_related_articles, is_ai_configured
 from helpdesk.api.ticket_ai import html_to_text, text_to_html, truncate
@@ -388,6 +388,10 @@ class ChatwootEvent:
         if conversation.row.hd_ticket and conversation.ticket_status() == CLOSED:
             conversation.release_closed_ticket(details.get("labels") or [])
         if conversation.row.hd_ticket:
+            # the answer to "Is it fixed? Reply YES or NO" closes or reopens the ticket itself
+            if ai_receptionist.answer_if_fixed(conversation, self.payload):
+                return True
+            ai_receptionist.take_email(conversation, self.payload)
             return conversation.add_customer_message(self.payload)
         if conversation.row.status == "Pending":
             return conversation.first_reply(self.payload)
@@ -401,6 +405,8 @@ class ChatConversation:
         self.row = row
         self.settings = settings
         self.client = client or ChatwootClient(settings)
+        # the customer's message the AI is answering: its window decides what the AI may post
+        self.answering = None
 
     @property
     def conversation_id(self) -> int:
@@ -551,6 +557,9 @@ class ChatConversation:
         """Reopened by the customer: the ticket reopens too, unless it was Closed."""
         if self.row.status != "Open" or not self.row.hd_ticket:
             return True
+        if self.row.get("fixed_asked_at"):
+            # the customer is answering "Is it fixed?": the answer decides (on_message)
+            return True
         ticket = frappe.get_doc("HD Ticket", self.row.hd_ticket)
         if ticket.status_category != "Resolved" or ticket.status == CLOSED:
             return True
@@ -621,7 +630,11 @@ class ChatConversation:
         if not self.client.bot_token:
             # without the bot, people answer in Chatwoot as usual
             return False
+        self.answering = message
         if not self.settings.ai_first_reply or not is_ai_configured():
+            return self.hand_off()
+        if not ai_receptionist.may_answer(self, message):
+            # the window has closed, or the chat moved to Support: a person, without an AI word
             return self.hand_off()
         max_replies = cint(self.settings.max_ai_replies or DEFAULT_MAX_AI_REPLIES)
         if cint(self.row.ai_reply_count) >= max_replies:
@@ -635,6 +648,9 @@ class ChatConversation:
         ):
             # a newer message is on its way; its job answers with the fuller chat
             return False
+        if not ai_receptionist.within_limits(self.settings, self.row):
+            # the contact's limit or the month's cap: a person, without an AI message
+            return self.hand_off()
         try:
             from helpdesk.copilot import conversation
 
@@ -681,12 +697,7 @@ class ChatConversation:
             return self.hand_off(reply)
         if decision["action"] == "human":
             return self.hand_off(decision["reply"] or handoff_text())
-        if (
-            self.client.post_message(
-                self.conversation_id, decision["reply"], as_bot=True
-            )
-            is None
-        ):
+        if self.post_as_ai(decision["reply"]) is None:
             return self.hand_off()
         self.set_values({"ai_reply_count": cint(self.row.ai_reply_count) + 1})
         return True
@@ -694,7 +705,7 @@ class ChatConversation:
     def hand_off(self, text: str | None = None) -> bool:
         """The chat leaves the bot: open for people, and on the hand-off team when one is set."""
         if text:
-            self.client.post_message(self.conversation_id, text, as_bot=True)
+            self.post_as_ai(text)
         self.client.toggle_status(self.conversation_id, "open", as_bot=True)
         if cint(self.settings.handoff_team_id):
             self.client.assign_team(
@@ -702,6 +713,13 @@ class ChatConversation:
             )
         self.set_values({"status": "Open"})
         return True
+
+    def post_as_ai(self, text: str):
+        """The AI's message, checked in code first (ai_receptionist.may_write): never after the
+        chat's window has closed, never on a chat moved to Support. None when not posted."""
+        if not text or not ai_receptionist.may_write(self, self.answering):
+            return None
+        return self.client.post_message(self.conversation_id, text, as_bot=True)
 
     def find_articles(self, messages: list[dict]) -> list[dict]:
         customer_text = [
@@ -981,13 +999,18 @@ class ChatConversation:
     # --- messages from TBO Support ---
 
     def post_agent_reply(
-        self, content: str, author: str | None = None, sender_type: str = "Staff"
+        self,
+        content: str,
+        author: str | None = None,
+        sender_type: str = "Staff",
+        email_text: str | None = None,
     ) -> bool:
+        """`email_text`: what an automatic message says instead when it can only go by email."""
         text = html_to_chat_text(content)
         if not text:
             return False
         if self.window_closed():
-            return self.deliver_after_window(text, author, sender_type)
+            return self.deliver_after_window(text, author, sender_type, email_text)
         posted = self.client.post_message(self.conversation_id, text)
         if posted is None:
             return False
@@ -997,7 +1020,11 @@ class ChatConversation:
     def announce_resolution(self):
         # a Messages ticket (a sale, a job, a question) closes without "This has been resolved"
         if not chat_messages.in_messages(self.row.hd_ticket):
-            self.post_agent_reply(resolved_text(), sender_type="System")
+            if ai_receptionist.asks_if_fixed(self):
+                # a Meta chat: "Is it fixed? Reply YES or NO"; the answer closes or reopens it
+                ai_receptionist.ask_if_fixed(self)
+            else:
+                self.post_agent_reply(resolved_text(), sender_type="System")
         self.client.toggle_status(self.conversation_id, "resolved")
         self.set_values({"status": "Resolved"})
 
@@ -1013,9 +1040,16 @@ class ChatConversation:
             and get_datetime(closes) <= now_datetime()
         )
 
-    def deliver_after_window(self, text: str, author: str | None, sender_type: str):
-        """Free text can't go any more: on WhatsApp the ticket update template carries it; else the
-        ticket says it was not delivered, so a person can reply another way."""
+    def deliver_after_window(
+        self,
+        text: str,
+        author: str | None,
+        sender_type: str,
+        email_text: str | None = None,
+    ):
+        """Free text can't go any more: on WhatsApp the ticket update template carries it; else an
+        automatic update goes by email when the customer has an address; else the ticket says it
+        was not delivered, so a person can reply another way."""
         template = self.update_template()
         if template:
             values = [
@@ -1046,6 +1080,10 @@ class ChatConversation:
                         kind="Template",
                     )
                 return True
+        if sender_type == "System" and ai_receptionist.email_update(
+            self, email_text or text
+        ):
+            return False
         self.note_undelivered(text)
         return False
 
@@ -1075,11 +1113,20 @@ class ChatConversation:
                 "the 24-hour window closed; reply by email, or from TBO Chat within 7 days"
             )
         )
+        # Instagram and Facebook allow nothing automatic after the window (docs/messages.md)
+        heading = (
+            ""
+            if self.row.channel == "Channel::Whatsapp"
+            else "<p><strong>{}</strong></p>".format(
+                escape_html(_("Chat window closed. Update by email."))
+            )
+        )
         frappe.get_doc(
             {
                 "doctype": "HD Ticket Comment",
                 "reference_ticket": self.row.hd_ticket,
-                "content": "<p><strong>{}</strong> {}</p>{}".format(
+                "content": heading
+                + "<p><strong>{}</strong> {}</p>{}".format(
                     escape_html(_("Not delivered on {0}:").format(channel)),
                     escape_html(why),
                     text_to_html(text),
