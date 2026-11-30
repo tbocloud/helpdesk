@@ -909,17 +909,26 @@ class TestCopilotPeople(FrappeTestCase):
             approval.assigned_why,
             "infrastructure (Fallback 1), because Asha First asked for it",
         )
+        # the only Infrastructure person asked: a Leader approves, and the card says why
+        self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, FIRST[0])])
+        approval = ask("bench-0017", FIRST[0])
+        self.assertEqual(approval.assigned_to, LEAD[0])
+        self.assertEqual(
+            approval.assigned_why, "leader, because Asha First asked for it"
+        )
 
-    def test_agent_managers_standing_in_for_leaders_do_not_see_alerts(self):
-        # review of #380: only the Leaders as set see alerts, not their Agent Manager stand-ins
+    def test_agent_managers_see_alerts_only_while_standing_in_for_leaders(self):
+        # review of #380: the Agent Managers see alerts only as the Leaders' stand-ins, while no
+        # Leader is set (the alert chains end at them then); a set Leader takes that away
         manager = make_tasky_user(
             "manager.p380@people.example", "Mira Manager", roles=("Agent Manager",)
         )
         self.settings(rows=[r for r in self.COMMON_ROWS if r["role"] != people.LEADER])
         self.assertIn(manager, people.leaders())
-        self.assertFalse(people.sees_alerts(manager))
+        self.assertTrue(people.sees_alerts(manager))
         self.settings()
         self.assertTrue(people.sees_alerts(LEAD[0]))
+        self.assertFalse(people.sees_alerts(manager))
 
     def test_with_no_infrastructure_working_a_leader_hears_it(self):
         self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, INFRA[0])])

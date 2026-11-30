@@ -150,9 +150,17 @@ def approver_and_why(
     elif away:
         why = _("{0}, because {1}").format(people.label(found), away)
     elif found.get("role") != first_role:
-        why = _("{0}, because nobody is set as {1}").format(
-            people.label(found), _(first_role).lower()
-        )
+        everyone = people.everyone(first_role) if first_where == "common" else []
+        if everyone and set(everyone) <= set(exclude or ()):
+            # set, but only the person who asked: nobody approves their own request
+            why = _("{0}, because {1} asked for it").format(
+                people.label(found),
+                ", ".join(frappe.utils.get_fullname(u) for u in everyone),
+            )
+        else:
+            why = _("{0}, because nobody is set as {1}").format(
+                people.label(found), _(first_role).lower()
+            )
     elif found.get("level") != people.LEVELS[0]:
         why = _passed_main(found, first_role, first_where, exclude or set())
     else:
