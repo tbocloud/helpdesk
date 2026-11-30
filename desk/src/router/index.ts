@@ -420,6 +420,20 @@ const portalRoutes = [
     component: () => import("@/pages/messages/Messages.vue"),
     beforeEnter: () => useAuthStore().canUseMessages || { name: "Home" },
   },
+  // the Messages report per purpose and channel (phase 34): managers; the server checks again
+  {
+    path: "/messages/report",
+    name: "MessagesReport",
+    component: () => import("@/pages/messages/MessagesReport.vue"),
+    beforeEnter: () => {
+      const auth = useAuthStore();
+      return (
+        (auth.canUseMessages && (auth.isAdmin || auth.isManager)) || {
+          name: "Messages",
+        }
+      );
+    },
+  },
   // Support → Customer chats: customers' ERP chats, live (docs/messages.md, step 6)
   {
     path: "/customer-chats",

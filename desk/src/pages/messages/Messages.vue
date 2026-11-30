@@ -10,6 +10,14 @@
     >
       <template #right-header>
         <Button
+          v-if="auth.isAdmin || auth.isManager"
+          size="sm"
+          variant="subtle"
+          icon-left="lucide-bar-chart-3"
+          :label="__('Report')"
+          @click="router.push({ name: 'MessagesReport' })"
+        />
+        <Button
           v-if="canNotify"
           size="sm"
           :variant="notifyOn ? 'subtle' : 'solid'"
@@ -115,6 +123,31 @@
                   theme="orange"
                   size="sm"
                 />
+                <!-- phase 34: what the chat is about, as the AI read it or a person chose -->
+                <Badge
+                  v-if="r.purpose"
+                  :label="r.purpose"
+                  theme="green"
+                  size="sm"
+                />
+                <Badge
+                  v-else-if="r.purpose_unsure"
+                  :label="__('AI unsure')"
+                  theme="orange"
+                  size="sm"
+                />
+                <Badge
+                  v-if="r.ai_draft"
+                  :label="__('AI draft')"
+                  theme="blue"
+                  size="sm"
+                />
+                <Badge
+                  v-if="r.ai_suggestion"
+                  :label="__('AI suggests: {0}', r.ai_suggestion)"
+                  theme="blue"
+                  size="sm"
+                />
               </div>
             </div>
           </button>
@@ -191,6 +224,10 @@ type Row = {
   waiting_minutes: number;
   overdue: boolean;
   spam: boolean;
+  purpose: string;
+  purpose_unsure: boolean;
+  ai_draft: boolean;
+  ai_suggestion: string;
 };
 
 const auth = useAuthStore();
