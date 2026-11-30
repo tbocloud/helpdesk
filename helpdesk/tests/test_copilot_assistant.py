@@ -611,7 +611,9 @@ class TestTheTeamsBot(TeamsCase):
         self.assertEqual(
             (manifest["id"], manifest["bots"][0]["botId"]), ("bot-app-id", "bot-app-id")
         )
-        self.assertEqual(manifest["bots"][0]["scopes"], ["personal"])
+        # Phase 38: added to a team, it posts in channels; its commands stay personal
+        self.assertEqual(manifest["bots"][0]["scopes"], ["personal", "team"])
+        self.assertEqual(manifest["bots"][0]["commandLists"][0]["scopes"], ["personal"])
 
 
 class TestTheCardsReachPeople(TeamsCase):
