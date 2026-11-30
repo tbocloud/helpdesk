@@ -532,12 +532,11 @@ const portalRoutes = [
     name: "WorkCalendar",
     component: () => import("@/pages/work/WorkCalendar.vue"),
   },
-  // the same calendar with meetings only: a click on a day schedules one
+  // the team's meetings: cards, filters, starting them and their minutes (?meeting= opens one)
   {
     path: "/meetings",
-    name: "MeetingCalendar",
-    component: () => import("@/pages/work/WorkCalendar.vue"),
-    props: { meetingsOnly: true },
+    name: "Meetings",
+    component: () => import("@/pages/meetings/Meetings.vue"),
   },
   {
     path: "/meetings/types",

@@ -9,10 +9,14 @@
 		"starts_on",
 		"ends_on",
 		"status",
+		"started_at",
+		"completed_at",
 		"column_break_when",
 		"reference_doctype",
 		"reference_name",
 		"customer",
+		"lead",
+		"client",
 		"organizer",
 		"scheduled_by",
 		"teams_section",
@@ -21,7 +25,11 @@
 		"column_break_teams",
 		"external_id",
 		"reminder_sent",
+		"organizer_reminder_sent",
+		"start_reminder_sent",
+		"overrun_reminder_sent",
 		"details_section",
+		"parent_meeting",
 		"agenda",
 		"attendees",
 		"cancel_reason"
@@ -60,10 +68,24 @@
 			"fieldname": "status",
 			"fieldtype": "Select",
 			"label": "Status",
-			"options": "Scheduled\nCancelled",
+			"options": "Scheduled\nIn Progress\nCompleted\nCancelled",
 			"default": "Scheduled",
 			"in_list_view": 1,
 			"in_standard_filter": 1
+		},
+		{
+			"fieldname": "started_at",
+			"fieldtype": "Datetime",
+			"label": "Started At",
+			"read_only": 1,
+			"no_copy": 1
+		},
+		{
+			"fieldname": "completed_at",
+			"fieldtype": "Datetime",
+			"label": "Completed At",
+			"read_only": 1,
+			"no_copy": 1
 		},
 		{
 			"fieldname": "column_break_when",
@@ -88,6 +110,22 @@
 			"label": "Customer",
 			"options": "HD Customer",
 			"in_standard_filter": 1
+		},
+		{
+			"fieldname": "lead",
+			"fieldtype": "Link",
+			"label": "Lead",
+			"options": "HD Lead Mirror"
+		},
+		{
+			"fieldname": "client",
+			"fieldtype": "Data",
+			"label": "Client",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"search_index": 1,
+			"length": 255,
+			"description": "The customer's or lead's name, or one typed in."
 		},
 		{
 			"fieldname": "organizer",
@@ -140,13 +178,43 @@
 			"no_copy": 1
 		},
 		{
+			"fieldname": "organizer_reminder_sent",
+			"fieldtype": "Check",
+			"label": "Organizer Reminded",
+			"read_only": 1,
+			"no_copy": 1
+		},
+		{
+			"fieldname": "start_reminder_sent",
+			"fieldtype": "Check",
+			"label": "Start Reminder Sent",
+			"read_only": 1,
+			"no_copy": 1
+		},
+		{
+			"fieldname": "overrun_reminder_sent",
+			"fieldtype": "Check",
+			"label": "Stop Reminder Sent",
+			"read_only": 1,
+			"no_copy": 1,
+			"description": "The organizer was told the meeting passed its end without being stopped."
+		},
+		{
 			"fieldname": "details_section",
 			"fieldtype": "Section Break",
 			"label": "Details"
 		},
 		{
+			"fieldname": "parent_meeting",
+			"fieldtype": "Link",
+			"label": "Follows Meeting",
+			"options": "HD Meeting",
+			"search_index": 1,
+			"description": "The earlier meeting this one follows up; its action items become this agenda."
+		},
+		{
 			"fieldname": "agenda",
-			"fieldtype": "Small Text",
+			"fieldtype": "Text",
 			"label": "Agenda"
 		},
 		{
@@ -165,7 +233,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-13 18:00:00.000000",
+	"modified": "2026-11-28 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

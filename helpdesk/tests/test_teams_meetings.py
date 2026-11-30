@@ -293,19 +293,30 @@ class TestCancelAndRemind(MeetingCase):
     def test_staff_get_a_reminder_once(self):
         self.graph()
         self.start = str(add_to_date(now_datetime(), minutes=5))
-        name = self.schedule()["name"]
+        name = self.schedule(
+            attendees=json.dumps([{"email": CUSTOMER_EMAIL}, {"email": OTHER_AGENT[0]}])
+        )["name"]
 
         send_reminders()
         send_reminders()
 
         messages = [
             m
-            for m in get_reminder_messages(AGENT[0], self.ticket)
-            if m.startswith("Teams meeting at")
+            for m in get_reminder_messages(OTHER_AGENT[0], self.ticket)
+            if m.startswith("Meeting at")
         ]
         self.assertEqual(len(messages), 1)
         self.assertIn(JOIN_URL, messages[0])
         self.assertTrue(frappe.db.get_value("HD Meeting", name, "reminder_sent"))
+        # whoever scheduled it gets their own reminder instead
+        self.assertEqual(
+            [
+                m
+                for m in get_reminder_messages(AGENT[0], name)
+                if m.startswith("Reminder")
+            ],
+            ["Reminder: Walk through the GST report at {0}".format(self.start[11:16])],
+        )
 
 
 class TestAccessDenied(MeetingCase):

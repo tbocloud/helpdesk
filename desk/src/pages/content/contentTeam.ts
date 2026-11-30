@@ -65,7 +65,7 @@ export const SALES_EMPLOYEE_ROUTES = new Set([
   // their meetings, holidays and leave; the server lists them no tasks
   "WorkCalendar",
   // their own meetings (no Team view) and the meeting types, to schedule calls
-  "MeetingCalendar",
+  "Meetings",
   "MeetingTypes",
   "Notifications",
   "Invalid Page",

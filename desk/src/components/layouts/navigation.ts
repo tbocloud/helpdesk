@@ -276,10 +276,10 @@ export const agentNavAreas: NavArea[] = [
       {
         items: [
           {
-            id: "meeting-calendar",
-            label: __("Meeting calendar"),
+            id: "all-meetings",
+            label: __("All meetings"),
             icon: LucideCalendarRange,
-            to: "MeetingCalendar",
+            to: "Meetings",
           },
           {
             id: "meeting-types",

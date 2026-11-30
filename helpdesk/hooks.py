@@ -52,6 +52,8 @@ scheduler_events = {
             "helpdesk.whatsapp_outreach.send_pending",
             # the local copy of the ERP's leads, while it is on (docs/lead-mirror.md)
             "helpdesk.lead_mirror.sync_lead_changes",
+            # meeting reminders, and the organizer's at the start and when one runs over
+            "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.send_reminders",
         ],
         # every 15 minutes: follow-ups and escalation for tasks and tickets, and the
         # digests at their times (docs/follow-ups.md)
@@ -93,7 +95,6 @@ scheduler_events = {
             "helpdesk.content_sync.sync_content_approvals",
             # posts the content calendar scheduled for Facebook / Instagram (docs/meta-publishing.md)
             "helpdesk.integrations.meta.publisher.publish_due",
-            "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.send_reminders",
             "helpdesk.copilot.runs.expire_stale_leases",
             # the TBO AI gateway while every AI call goes through it (Phase 37): the managers are
             # told when it stops answering and when it answers again

@@ -2,7 +2,7 @@
   <!-- kept open on outside clicks so a half-filled meeting isn't lost -->
   <Dialog
     v-model:open="open"
-    :title="__('Schedule a meeting')"
+    :title="editing ? __('Edit meeting') : __('Schedule a meeting')"
     size="xl"
     :dismissible="false"
   >
@@ -26,8 +26,21 @@
           type="select"
           :label="__('Meeting type')"
           :options="typeOptions"
+          :placeholder="__('Pick a type')"
+          required
         />
       </div>
+      <p
+        v-if="meetingTypes.data && !meetingTypes.data.length"
+        role="alert"
+        class="-mt-2 text-p-xs text-ink-gray-6"
+      >
+        {{
+          __(
+            "There are no meeting types yet. Ask an Agent Manager to add them under Meetings → Meeting types."
+          )
+        }}
+      </p>
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <TextInput
@@ -55,6 +68,47 @@
       <p v-if="timeError" role="alert" class="-mt-2 text-xs text-danger">
         {{ timeError }}
       </p>
+
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div class="flex flex-col gap-1.5">
+          <span :id="`${formId}-client`" class="text-xs text-ink-gray-5">
+            {{ __("Client") }}
+          </span>
+          <!-- a customer, a lead, or a name typed in -->
+          <Autocomplete
+            v-model="form.client"
+            :options="clientOptions"
+            :filterable="false"
+            :labelledby="`${formId}-client`"
+            :placeholder="__('Customer or lead (optional)')"
+            @update:query="(q: string) => (clientQuery = q)"
+          >
+            <template #footer="{ close }">
+              <Button
+                v-if="clientQuery.trim()"
+                variant="ghost"
+                class="mb-1 w-full justify-start"
+                :label="__('Use “{0}” as the client', clientQuery.trim())"
+                @click="useTypedClient(close)"
+              />
+            </template>
+          </Autocomplete>
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <span :id="`${formId}-parent`" class="text-xs text-ink-gray-5">
+            {{ __("Follows meeting") }}
+          </span>
+          <!-- a follow-up starts with the earlier meeting's action items as its agenda -->
+          <Autocomplete
+            v-model="form.parent"
+            :options="parentOptions"
+            :filterable="false"
+            :labelledby="`${formId}-parent`"
+            :placeholder="__('None: a new topic')"
+            @update:query="(q: string) => (parentQuery = q)"
+          />
+        </div>
+      </div>
 
       <fieldset class="flex flex-col gap-2">
         <legend
@@ -114,10 +168,10 @@
             <li
               v-for="person in visiblePeople"
               :key="person.user"
-              class="border-b border-outline-gray-1 last:border-b-0"
+              class="flex items-center gap-2 border-b border-outline-gray-1 pr-3 last:border-b-0"
             >
               <label
-                class="flex items-center gap-3 px-3 py-2"
+                class="flex min-w-0 flex-1 items-center gap-3 py-2 pl-3"
                 :class="
                   person.busy && !isPicked(person)
                     ? 'cursor-not-allowed opacity-60'
@@ -163,20 +217,50 @@
                   {{ __("Busy") }}
                 </span>
               </label>
+              <!-- assigned people are in; requested people accept or decline -->
+              <div
+                v-if="isPicked(person)"
+                role="group"
+                :aria-label="__('How {0} is added', person.full_name)"
+                class="flex shrink-0 overflow-hidden rounded-md text-xs ring-1 ring-inset ring-outline-gray-2"
+              >
+                <button
+                  v-for="choice in ROLE_CHOICES"
+                  :key="choice.requested ? 'request' : 'assign'"
+                  type="button"
+                  class="px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-highlight"
+                  :class="
+                    isRequested(person) === choice.requested
+                      ? 'bg-brand text-brand-on'
+                      : 'text-ink-gray-7 hover:bg-surface-gray-2'
+                  "
+                  :aria-pressed="isRequested(person) === choice.requested"
+                  @click="setRequested(person, choice.requested)"
+                >
+                  {{ choice.label }}
+                </button>
+              </div>
             </li>
           </ul>
         </div>
       </fieldset>
 
-      <Textarea
-        v-model="form.agenda"
-        :label="__('Notes (optional)')"
-        :placeholder="__('What will you go through?')"
-        :rows="3"
-      />
+      <div class="flex flex-col gap-1">
+        <Textarea
+          v-model="form.agenda"
+          :label="__('Agenda')"
+          :placeholder="__('What will you go through?')"
+          :rows="4"
+          required
+        />
+        <p v-if="agendaNote" class="text-p-xs text-ink-gray-5" role="status">
+          {{ agendaNote }}
+        </p>
+      </div>
 
+      <!-- a meeting keeps the Teams link (or none) it was made with -->
       <label
-        v-if="meetingsEnabled.data"
+        v-if="meetingsEnabled.data && !editing"
         class="flex items-center gap-2 text-sm text-ink-gray-8"
       >
         <input
@@ -204,8 +288,8 @@
           variant="solid"
           type="submit"
           :form="formId"
-          :label="__('Schedule meeting')"
-          :loading="schedule.loading"
+          :label="editing ? __('Save changes') : __('Schedule meeting')"
+          :loading="saving"
           :disabled="!canSubmit"
         />
       </div>
@@ -214,6 +298,7 @@
 </template>
 
 <script setup lang="ts">
+import Autocomplete from "@/components/Autocomplete.vue";
 import { errorText } from "@/utils";
 import { __ } from "@/translation";
 import { watchDebounced } from "@vueuse/core";
@@ -224,13 +309,15 @@ import {
   FormControl,
   TextInput,
   Textarea,
+  call,
   createListResource,
   createResource,
   dayjs,
   toast,
 } from "frappe-ui";
-import { computed, reactive, ref, useId, watch } from "vue";
+import { computed, nextTick, reactive, ref, useId, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import type { MeetingDetail } from "./meetingBoard";
 import { meetingsEnabled } from "./meetingsBus";
 
 interface BusyWith {
@@ -248,12 +335,25 @@ interface Person {
   busy: BusyWith | null;
 }
 
+interface Option {
+  label: string;
+  /** customer:<name>, lead:<name>, text:<name> for a client; a meeting's name */
+  value: string;
+}
+
 const props = defineProps<{
-  /** the day clicked on the calendar (YYYY-MM-DD) */
-  date?: string;
-  /** the hour clicked in the week or day view (HH:mm) */
-  time?: string;
+  /** the meeting this one follows up (Schedule follow-up), with its client */
+  parent?: { name: string; subject: string; client?: string | null } | null;
+  /** a meeting to change instead of a new one */
+  meeting?: MeetingDetail | null;
 }>();
+
+const editing = computed(() => !!props.meeting);
+// true while the form is filled from a meeting, so the watchers that fill in the
+// end time or the agenda leave what the meeting has alone
+let filling = false;
+// the meeting's people, by email, until the list of employees arrives
+let pendingPeople: { email: string; role: string }[] = [];
 
 const emit = defineEmits<{ scheduled: [name: string] }>();
 
@@ -272,8 +372,138 @@ const form = reactive({
   agenda: "",
   teamsLink: false,
   people: [] as string[],
+  /** the people asked rather than assigned */
+  requested: [] as string[],
+  client: null as Option | null,
+  parent: null as Option | null,
 });
 const search = ref("");
+
+const ROLE_CHOICES = [
+  { requested: false, label: __("Assign") },
+  { requested: true, label: __("Request") },
+];
+
+// --- the client: a customer, a lead, or a name typed in ---
+
+const clientQuery = ref("");
+const clients = createResource({
+  url: "helpdesk.api.meetings.search_clients",
+  makeParams: () => ({ txt: clientQuery.value }),
+  onError() {},
+});
+watchDebounced(clientQuery, () => open.value && clients.fetch(), {
+  debounce: 250,
+});
+
+const clientOptions = computed(() => {
+  const found = clients.data ?? { customers: [], leads: [] };
+  return [
+    {
+      group: __("Customers"),
+      items: found.customers.map((name: string) => ({
+        label: name,
+        value: `customer:${name}`,
+      })),
+    },
+    {
+      group: __("Leads"),
+      items: found.leads.map(
+        (lead: { name: string; label: string; contact: string | null }) => ({
+          label: lead.contact ? `${lead.label} (${lead.contact})` : lead.label,
+          value: `lead:${lead.name}`,
+        })
+      ),
+    },
+  ].filter((group) => group.items.length);
+});
+
+function useTypedClient(close: () => void) {
+  const name = clientQuery.value.trim();
+  form.client = { label: name, value: `text:${name}` };
+  close();
+}
+
+function clientParams() {
+  const [kind, ...rest] = (form.client?.value || "").split(":");
+  const value = rest.join(":");
+  return {
+    customer: kind === "customer" ? value : null,
+    lead: kind === "lead" ? value : null,
+    client: kind === "text" ? value : null,
+  };
+}
+
+// --- the meeting this one follows up, whose action items become the agenda ---
+
+const parentQuery = ref("");
+const parents = createResource({
+  url: "helpdesk.api.meetings.search_meetings",
+  makeParams: () => ({ txt: parentQuery.value }),
+  onError() {},
+});
+watchDebounced(parentQuery, () => open.value && parents.fetch(), {
+  debounce: 250,
+});
+
+const parentOptions = computed<Option[]>(() =>
+  (parents.data ?? []).map(
+    (m: {
+      name: string;
+      subject: string;
+      client: string | null;
+      starts_on: string;
+      has_minutes: boolean;
+    }) => ({
+      label: [
+        m.subject,
+        dayjs(m.starts_on).format("D MMM"),
+        m.client,
+        m.has_minutes ? __("has minutes") : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      value: m.name,
+    })
+  )
+);
+
+// the agenda filled from the earlier meeting, so picking another one replaces
+// it, but never what was typed
+const filledAgenda = ref("");
+const agendaNote = ref("");
+
+watch(
+  () => form.parent?.value,
+  async (parent) => {
+    if (filling) return;
+    agendaNote.value = "";
+    const untouched = !form.agenda.trim() || form.agenda === filledAgenda.value;
+    if (!parent) {
+      if (untouched) form.agenda = filledAgenda.value = "";
+      return;
+    }
+    try {
+      const agenda: string = await call(
+        "helpdesk.api.meetings.get_parent_agenda",
+        { meeting: parent }
+      );
+      if (form.parent?.value !== parent) return;
+      if (!agenda) {
+        agendaNote.value = __(
+          "That meeting has no action items yet, so write the agenda."
+        );
+      } else if (untouched) {
+        form.agenda = filledAgenda.value = agenda;
+        agendaNote.value = __(
+          "Filled from the action items of the earlier meeting. Edit it as you need."
+        );
+      }
+    } catch (err) {
+      agendaNote.value = errorText(err, __("Couldn't read that meeting."));
+    }
+  }
+);
 
 const meetingTypes = createListResource({
   doctype: "HD Meeting Type",
@@ -284,13 +514,12 @@ const meetingTypes = createListResource({
   auto: true,
 });
 
-const typeOptions = computed(() => [
-  { label: __("None"), value: "" },
-  ...(meetingTypes.data ?? []).map((t: { name: string }) => ({
+const typeOptions = computed(() =>
+  (meetingTypes.data ?? []).map((t: { name: string }) => ({
     label: t.name,
     value: t.name,
-  })),
-]);
+  }))
+);
 
 function lengthOf(type: string) {
   const found = (meetingTypes.data ?? []).find(
@@ -309,6 +538,7 @@ const length = ref(DEFAULT_MINUTES);
 watch(
   () => form.meetingType,
   (type) => {
+    if (filling) return;
     length.value = lengthOf(type);
     if (form.start) form.end = addMinutes(form.start, length.value);
   }
@@ -316,7 +546,7 @@ watch(
 watch(
   () => form.start,
   (start) => {
-    if (start) form.end = addMinutes(start, length.value);
+    if (start && !filling) form.end = addMinutes(start, length.value);
   }
 );
 watch(
@@ -347,7 +577,22 @@ const timeIsValid = computed(
 
 const people = createResource({
   url: "helpdesk.api.meetings.get_meeting_people",
-  makeParams: () => ({ starts_on: startsOn.value, ends_on: endsOn.value }),
+  // the meeting being changed keeps no one busy
+  makeParams: () => ({
+    starts_on: startsOn.value,
+    ends_on: endsOn.value,
+    meeting: props.meeting?.name || null,
+  }),
+  onSuccess(list: Person[]) {
+    if (!pendingPeople.length) return;
+    const roles = new Map(pendingPeople.map((p) => [p.email, p.role]));
+    const found = list.filter((p) => roles.has((p.email || "").toLowerCase()));
+    form.people = found.map((p) => p.user);
+    form.requested = found
+      .filter((p) => roles.get((p.email || "").toLowerCase()) === "Requested")
+      .map((p) => p.user);
+    pendingPeople = [];
+  },
   onError() {},
 });
 
@@ -386,6 +631,17 @@ function toggle(person: Person) {
   form.people = isPicked(person)
     ? form.people.filter((u) => u !== person.user)
     : [...form.people, person.user];
+  setRequested(person, false);
+}
+
+function isRequested(person: Person) {
+  return form.requested.includes(person.user);
+}
+
+function setRequested(person: Person, requested: boolean) {
+  form.requested = requested
+    ? [...new Set([...form.requested, person.user])]
+    : form.requested.filter((u) => u !== person.user);
 }
 
 function busyTime(busy: BusyWith) {
@@ -404,41 +660,99 @@ const schedule = createResource({
   onError() {},
 });
 
+const update = createResource({
+  url: "helpdesk.api.meetings.update_team_meeting",
+  onSuccess(data: { name: string }) {
+    toast.success(__("Meeting changed. The people in it have been told."));
+    emit("scheduled", data.name);
+    open.value = false;
+  },
+  onError() {},
+});
+
+const saving = computed(() => schedule.loading || update.loading);
+
 const errorMessage = computed(() =>
-  errorText(schedule.error, __("Couldn't schedule the meeting."))
+  editing.value
+    ? errorText(update.error, __("Couldn't change the meeting."))
+    : errorText(schedule.error, __("Couldn't schedule the meeting."))
 );
 
 const canSubmit = computed(
   () =>
     !!form.subject.trim() &&
+    !!form.meetingType &&
+    !!form.agenda.trim() &&
     timeIsValid.value &&
     form.people.length > 0 &&
     !busySelected.value.length &&
-    !schedule.loading
+    !saving.value
 );
 
 function firstSlot() {
-  // the hour clicked, else the next full hour (10:00 when that is outside 8:00–19:00)
-  if (props.time) return props.time;
+  // the next full hour, else 10:00 when that is outside 8:00–19:00
   const next = dayjs().add(1, "hour").startOf("hour");
-  const isToday = !props.date || props.date === today;
-  return isToday && next.hour() >= 8 && next.hour() < 19
-    ? next.format("HH:mm")
-    : "10:00";
+  return next.hour() >= 8 && next.hour() < 19 ? next.format("HH:mm") : "10:00";
 }
 
 function reset() {
   form.subject = "";
   form.meetingType = "";
-  form.date = props.date && props.date >= today ? props.date : today;
+  form.date = today;
   length.value = DEFAULT_MINUTES;
   form.start = firstSlot();
   form.end = addMinutes(form.start, DEFAULT_MINUTES);
-  form.agenda = "";
+  form.agenda = filledAgenda.value = agendaNote.value = "";
   form.teamsLink = false;
   form.people = [];
+  form.requested = [];
+  form.client = props.parent?.client
+    ? { label: props.parent.client, value: `text:${props.parent.client}` }
+    : null;
+  form.parent = props.parent
+    ? { label: props.parent.subject, value: props.parent.name }
+    : null;
+  clientQuery.value = parentQuery.value = "";
   search.value = "";
+  pendingPeople = [];
   schedule.reset();
+  update.reset();
+  if (props.meeting) fillFrom(props.meeting);
+  clients.fetch();
+  parents.fetch();
+}
+
+/** the form as the meeting has it, to change it */
+function fillFrom(m: MeetingDetail) {
+  filling = true;
+  const start = dayjs(m.starts_on);
+  const end = dayjs(m.ends_on);
+  form.subject = m.subject;
+  form.meetingType = m.meeting_type || "";
+  form.date = start.format("YYYY-MM-DD");
+  form.start = start.format("HH:mm");
+  form.end = end.format("HH:mm");
+  length.value = end.diff(start, "minute");
+  form.agenda = m.agenda || "";
+  form.client = m.client
+    ? {
+        label: m.client,
+        value: m.customer
+          ? `customer:${m.customer}`
+          : m.lead
+          ? `lead:${m.lead}`
+          : `text:${m.client}`,
+      }
+    : null;
+  form.parent = m.parent
+    ? { label: m.parent.subject, value: m.parent.name }
+    : null;
+  pendingPeople = m.attendees.map((a) => ({
+    email: a.email.toLowerCase(),
+    role: a.role,
+  }));
+  // the watchers run before the next tick, while this is still set
+  nextTick(() => (filling = false));
 }
 
 // after the resources exist: reset() clears their last error
@@ -446,14 +760,21 @@ watch(open, (isOpen) => isOpen && reset(), { immediate: true });
 
 function submit() {
   if (!canSubmit.value) return;
-  schedule.submit({
+  const requested = form.people.filter((u) => form.requested.includes(u));
+  const values = {
     subject: form.subject.trim(),
     meeting_type: form.meetingType || null,
     starts_on: startsOn.value,
     ends_on: endsOn.value,
-    attendees: JSON.stringify(form.people),
+    attendees: JSON.stringify(
+      form.people.filter((u) => !requested.includes(u))
+    ),
+    requested: JSON.stringify(requested),
     agenda: form.agenda.trim(),
-    teams_link: form.teamsLink ? 1 : 0,
-  });
+    parent_meeting: form.parent?.value || null,
+    ...clientParams(),
+  };
+  if (props.meeting) update.submit({ meeting: props.meeting.name, ...values });
+  else schedule.submit({ ...values, teams_link: form.teamsLink ? 1 : 0 });
 }
 </script>

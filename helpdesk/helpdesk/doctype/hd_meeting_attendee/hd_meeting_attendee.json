@@ -6,6 +6,7 @@
 	"field_order": [
 		"email",
 		"full_name",
+		"role",
 		"is_internal",
 		"response"
 	],
@@ -25,6 +26,15 @@
 			"in_list_view": 1
 		},
 		{
+			"fieldname": "role",
+			"fieldtype": "Select",
+			"label": "Role",
+			"options": "Assigned\nRequested",
+			"default": "Assigned",
+			"in_list_view": 1,
+			"description": "Assigned people are in the meeting; requested people are in once they accept."
+		},
+		{
 			"fieldname": "is_internal",
 			"fieldtype": "Check",
 			"label": "TBO Staff",
@@ -38,12 +48,12 @@
 			"options": "\nAccepted\nTentative\nDeclined\nNo reply",
 			"read_only": 1,
 			"in_list_view": 1,
-			"description": "From Outlook, updated every 15 minutes."
+			"description": "From Outlook (updated every 15 minutes), or a requested person's answer in TBO Support."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-10-02 14:00:00.000000",
+	"modified": "2026-11-28 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

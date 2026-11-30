@@ -1,0 +1,601 @@
+"""The Meetings page: assign or request, follow-ups, start and stop, minutes, the
+organizer's reminders and the board's cards and filters (docs/meetings.md)."""
+
+import json
+from unittest.mock import patch
+
+import frappe
+from frappe.utils import add_to_date, now_datetime, nowdate
+
+from helpdesk.api import meetings
+from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import send_reminders
+from helpdesk.test_utils import create_customer, get_reminder_messages, make_lead_copy
+from helpdesk.tests.test_team_meetings import (
+    COLLEAGUE,
+    MEETING_TYPE,
+    ORGANISER,
+    OTHER,
+    TeamMeetingCase,
+)
+
+ACTIONS = [
+    {
+        "action": "Share the operations flow chart",
+        "responsible": "Arun, Strategic Manager",
+        "deadline": "2026-12-01",
+    },
+    {
+        "action": "Share the earlier emails",
+        "responsible": "Arun, Strategic Manager",
+        "deadline": "2026-12-01",
+    },
+    {
+        "action": "Review the proposal",
+        "responsible": "Client",
+        "deadline": "2026-12-04",
+    },
+]
+
+
+class BoardCase(TeamMeetingCase):
+    def as_user(self, user: str, fn, *args, **kwargs):
+        frappe.set_user(user)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            frappe.set_user("Administrator")
+
+    def move(self, name: str, starts_on, ends_on):
+        frappe.db.set_value(
+            "HD Meeting", name, {"starts_on": starts_on, "ends_on": ends_on}
+        )
+
+    def started(self, **values) -> str:
+        """A meeting under way now, started by the organiser."""
+        name = self.schedule(**values)["name"]
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+        self.as_user(ORGANISER[0], meetings.start_meeting, name)
+        return name
+
+    def busy_now(self, user: str) -> bool:
+        now = now_datetime()
+        people = self.as_user(
+            ORGANISER[0],
+            meetings.get_meeting_people,
+            str(add_to_date(now, minutes=1)),
+            str(add_to_date(now, minutes=30)),
+        )
+        return bool(next(p for p in people if p["user"] == user)["busy"])
+
+    def board(self, user=ORGANISER[0], **params) -> dict:
+        return self.as_user(user, meetings.get_meeting_board, **params)
+
+
+class TestAssignOrRequest(BoardCase):
+    def test_each_person_is_told_whether_they_are_assigned_or_requested(self):
+        name = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+
+        meeting = frappe.get_doc("HD Meeting", name)
+        roles = {a.email: (a.role, a.response) for a in meeting.attendees}
+        self.assertEqual(roles[COLLEAGUE[0]], ("Assigned", ""))
+        self.assertEqual(roles[OTHER[0]], ("Requested", "No reply"))
+        self.assertIn("assigned you", get_reminder_messages(COLLEAGUE[0], name)[0])
+        self.assertIn("requested you", get_reminder_messages(OTHER[0], name)[0])
+        mails = {
+            tuple(c.kwargs["recipients"]): c.kwargs["subject"]
+            for c in self.sendmail.call_args_list
+        }
+        self.assertTrue(mails[(COLLEAGUE[0],)].startswith("Meeting assigned"))
+        self.assertTrue(mails[(OTHER[0],)].startswith("Meeting request"))
+
+    def test_someone_both_assigned_and_requested_is_assigned(self):
+        name = self.schedule(requested=json.dumps([COLLEAGUE[0]]))["name"]
+
+        [row] = frappe.get_doc("HD Meeting", name).attendees
+        self.assertEqual(row.role, "Assigned")
+
+    def test_a_requested_person_is_busy_only_once_they_accept(self):
+        name = self.schedule(people=(), requested=json.dumps([OTHER[0]]))["name"]
+        self.assertIsNone(self.people()[OTHER[0]]["busy"])
+
+        self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Accepted")
+        self.assertTrue(self.people()[OTHER[0]]["busy"])
+        self.assertTrue(
+            any("accepted" in m for m in get_reminder_messages(ORGANISER[0], name))
+        )
+
+        self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Declined")
+        self.assertIsNone(self.people()[OTHER[0]]["busy"])
+
+    def test_accepting_a_clashing_meeting_is_refused(self):
+        name = self.schedule(people=(), requested=json.dumps([OTHER[0]]))["name"]
+        self.schedule(start="10:15", end="10:45", people=(OTHER,))
+
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Accepted")
+
+    def test_only_the_requested_can_answer(self):
+        name = self.schedule()["name"]
+
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(COLLEAGUE[0], meetings.respond_to_meeting, name, "Declined")
+
+
+class TestClientAndAgenda(BoardCase):
+    def test_the_client_is_a_customer_a_lead_or_a_name(self):
+        create_customer("Board Customer Ltd")
+        make_lead_copy("CRM-LEAD-BOARD-1", "Green Bio Products", "Sajith Nair")
+
+        by_customer = self.schedule(customer="Board Customer Ltd")["name"]
+        typed = self.schedule(start="12:00", end="12:30", client="  Walk-in Traders ")[
+            "name"
+        ]
+        with (
+            patch("helpdesk.lead_mirror_read.ready", return_value=True),
+            patch("helpdesk.lead_mirror_read.scope_of", return_value={"all": True}),
+        ):
+            by_lead = self.schedule(
+                start="14:00", end="14:30", lead="CRM-LEAD-BOARD-1"
+            )["name"]
+            found = self.as_user(ORGANISER[0], meetings.search_clients, "green")
+
+        self.assertEqual(
+            [
+                frappe.db.get_value("HD Meeting", name, "client")
+                for name in (by_customer, typed, by_lead)
+            ],
+            ["Board Customer Ltd", "Walk-in Traders", "Green Bio Products"],
+        )
+        self.assertEqual(
+            found["leads"],
+            [
+                {
+                    "name": "CRM-LEAD-BOARD-1",
+                    "label": "Green Bio Products",
+                    "contact": "Sajith Nair",
+                }
+            ],
+        )
+
+    def test_a_lead_outside_my_copy_is_refused(self):
+        make_lead_copy("CRM-LEAD-BOARD-2", "Hidden Traders")
+
+        with self.assertRaises(frappe.ValidationError):
+            self.schedule(lead="CRM-LEAD-BOARD-2")
+
+    def test_leads_come_from_the_copy_even_when_it_no_longer_syncs(self):
+        make_lead_copy("CRM-LEAD-BOARD-3", "Mine Traders", lead_owner=ORGANISER[0])
+        make_lead_copy("CRM-LEAD-BOARD-4", "Others Traders", lead_owner=COLLEAGUE[0])
+
+        mine = self.as_user(ORGANISER[0], meetings.search_clients, "traders")
+        every = self.as_user("Administrator", meetings.search_clients, "traders")
+
+        # without a scope from a sync: the leads I own (or am assigned to)
+        self.assertEqual([lead["label"] for lead in mine["leads"]], ["Mine Traders"])
+        # a manager sees every lead
+        self.assertEqual(
+            [lead["label"] for lead in every["leads"]],
+            ["Mine Traders", "Others Traders"],
+        )
+
+    def test_a_meeting_needs_an_agenda(self):
+        for agenda in ("", "   "):
+            with self.assertRaises(frappe.ValidationError):
+                self.schedule(agenda=agenda)
+
+    def test_a_follow_up_takes_the_earlier_action_items_as_its_agenda(self):
+        first = self.started()
+        self.as_user(
+            ORGANISER[0],
+            meetings.save_minutes,
+            first,
+            json.dumps(
+                {
+                    "agenda": "Proposal",
+                    "attendees": [{"full_name": "Anu Joseph"}],
+                    "action_items": ACTIONS,
+                }
+            ),
+        )
+
+        follow_up = self.schedule(
+            start="15:00", end="15:30", agenda="", parent_meeting=first
+        )["name"]
+
+        meeting = frappe.get_doc("HD Meeting", follow_up)
+        self.assertEqual(meeting.parent_meeting, first)
+        self.assertEqual(
+            meeting.agenda.splitlines(),
+            [
+                "• Share the operations flow chart (Arun, Strategic Manager, by 1 Dec 2026)",
+                "• Share the earlier emails (Arun, Strategic Manager, by 1 Dec 2026)",
+                "• Review the proposal (Client, by 4 Dec 2026)",
+            ],
+        )
+        # a written agenda is kept as it is
+        written = self.schedule(
+            start="16:00", end="16:30", agenda="Only pricing", parent_meeting=first
+        )["name"]
+        self.assertEqual(
+            frappe.db.get_value("HD Meeting", written, "agenda"), "Only pricing"
+        )
+
+    def test_a_follow_up_of_a_meeting_without_minutes_needs_an_agenda(self):
+        first = self.schedule()["name"]
+
+        with self.assertRaises(frappe.ValidationError):
+            self.schedule(start="15:00", end="15:30", agenda="", parent_meeting=first)
+
+
+class TestStartAndStop(BoardCase):
+    def test_only_the_organiser_starts_and_stops(self):
+        name = self.schedule()["name"]
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=10), add_to_date(now, minutes=40))
+
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(COLLEAGUE[0], meetings.start_meeting, name)
+        detail = self.as_user(ORGANISER[0], meetings.start_meeting, name)
+        self.assertEqual(detail["status"], "In Progress")
+        self.assertTrue(detail["started_at"])
+
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(COLLEAGUE[0], meetings.stop_meeting, name)
+        detail = self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        self.assertEqual(detail["status"], "Completed")
+        self.assertTrue(detail["completed_at"])
+
+    def test_a_meeting_cannot_start_long_before_its_time(self):
+        name = self.schedule()["name"]
+
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(ORGANISER[0], meetings.start_meeting, name)
+        self.assertFalse(
+            self.as_user(ORGANISER[0], meetings.get_meeting, name)["can_start"]
+        )
+
+    def test_a_meeting_running_over_keeps_its_people_until_it_is_stopped(self):
+        name = self.started()
+        now = now_datetime()
+        self.move(name, add_to_date(now, hours=-2), add_to_date(now, hours=-1))
+
+        self.assertTrue(self.busy_now(COLLEAGUE[0]))
+        # but not for a meeting later on: it will have stopped by then
+        self.assertIsNone(self.people()[COLLEAGUE[0]]["busy"])
+
+        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        self.assertFalse(self.busy_now(COLLEAGUE[0]))
+
+    def test_a_started_meeting_cannot_be_cancelled(self):
+        name = self.started()
+
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(ORGANISER[0], meetings.cancel_meeting, name, "Too late")
+
+
+class TestMinutes(BoardCase):
+    def minutes(self, **values) -> dict:
+        return {
+            "agenda": "To discuss the proposed ERP",
+            "next_meeting": "",
+            "attendees": [
+                {
+                    "full_name": "Anu Joseph",
+                    "designation": "Strategic Manager",
+                    "organisation": "TBO",
+                },
+                {
+                    "full_name": "Sajith Nair",
+                    "designation": "General Manager",
+                    "organisation": "Green Bio Products",
+                },
+                {"full_name": "   "},
+            ],
+            "discussion_points": [
+                {"discussion": "The proposed ERP", "outcome": "Client to review"},
+                {"discussion": ""},
+            ],
+            "action_items": ACTIONS,
+            **values,
+        }
+
+    def test_the_draft_lists_the_organiser_and_the_people_in_the_meeting(self):
+        name = self.started(requested=json.dumps([OTHER[0]]))
+
+        draft = self.as_user(ORGANISER[0], meetings.get_minutes, name)
+
+        self.assertFalse(draft["exists"])
+        self.assertEqual(draft["minutes"]["agenda"], "Go through the numbers")
+        # the requested person who never accepted is not listed
+        self.assertEqual(
+            [a["full_name"] for a in draft["minutes"]["attendees"]],
+            [ORGANISER[1], COLLEAGUE[1]],
+        )
+
+    def test_minutes_are_written_once_the_meeting_has_started(self):
+        name = self.schedule()["name"]
+
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(
+                ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
+            )
+
+    def test_the_organiser_writes_them_and_the_people_in_it_read_them(self):
+        name = self.started()
+
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(
+                COLLEAGUE[0], meetings.save_minutes, name, json.dumps(self.minutes())
+            )
+        self.as_user(
+            ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
+        )
+
+        read = self.as_user(COLLEAGUE[0], meetings.get_minutes, name)
+        self.assertTrue(read["exists"])
+        self.assertFalse(read["can_edit"])
+        self.assertEqual(len(read["minutes"]["attendees"]), 2)
+        self.assertEqual(len(read["minutes"]["discussion_points"]), 1)
+        self.assertEqual(read["minutes"]["action_items"][2]["deadline"], "2026-12-04")
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(OTHER[0], meetings.get_minutes, name)
+
+    def test_the_minutes_print_on_the_letterhead(self):
+        name = self.started(client="Green Bio Products")
+        self.as_user(
+            ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
+        )
+
+        with patch("shutil.which", return_value=None):
+            self.as_user(COLLEAGUE[0], meetings.download_minutes, name)
+
+        html = frappe.response.filecontent
+        self.assertTrue(frappe.response.filename.startswith("MOM_Green_Bio_Products_"))
+        for text in (
+            "Green Bio Products",
+            "Sales review",
+            "Strategic Manager, TBO",
+            "Client to review",
+            "Date and time to be confirmed",
+        ):
+            self.assertIn(text, html)
+        # the two actions for the same person and deadline share a row
+        self.assertEqual(html.count("Arun, Strategic Manager"), 1)
+
+    def test_action_items_with_the_same_person_and_deadline_group(self):
+        rows = [
+            frappe._dict(a, deadline=frappe.utils.getdate(a["deadline"]))
+            for a in ACTIONS
+        ]
+
+        groups = meetings.action_groups(rows)
+
+        self.assertEqual(
+            [(len(g["actions"]), g["responsible"], g["deadline"]) for g in groups],
+            [(2, "Arun, Strategic Manager", "1 Dec 2026"), (1, "Client", "4 Dec 2026")],
+        )
+
+
+class TestOrganiserReminders(BoardCase):
+    def setUp(self):
+        super().setUp()
+        frappe.db.set_single_value("HD Meeting Settings", "reminder_minutes", 15)
+
+    def mails_to(self, email: str) -> list[str]:
+        return [
+            c.kwargs["subject"]
+            for c in self.sendmail.call_args_list
+            if c.kwargs["recipients"] == [email]
+        ]
+
+    def test_before_at_the_start_and_when_it_is_not_stopped(self):
+        name = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=10), add_to_date(now, minutes=40))
+        self.sendmail.reset_mock()
+
+        send_reminders()
+        send_reminders()
+        self.assertEqual(len(self.mails_to(ORGANISER[0])), 1)
+        self.assertTrue(self.mails_to(ORGANISER[0])[0].startswith("Reminder:"))
+        self.assertEqual(len(get_reminder_messages(COLLEAGUE[0], name)), 2)
+        # a request nobody answered gets no reminder
+        self.assertEqual(len(get_reminder_messages(OTHER[0], name)), 1)
+
+        self.move(name, add_to_date(now, minutes=-1), add_to_date(now, minutes=29))
+        send_reminders()
+        send_reminders()
+        self.assertTrue(self.mails_to(ORGANISER[0])[-1].startswith("Starting now:"))
+
+        self.as_user(ORGANISER[0], meetings.start_meeting, name)
+        self.move(name, add_to_date(now, minutes=-40), add_to_date(now, minutes=-2))
+        send_reminders()
+        send_reminders()
+        subjects = self.mails_to(ORGANISER[0])
+        self.assertEqual(len(subjects), 3)
+        self.assertTrue(subjects[-1].startswith("Still running:"))
+
+    def test_a_stopped_meeting_is_not_chased(self):
+        name = self.started()
+        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-40), add_to_date(now, minutes=-2))
+        self.sendmail.reset_mock()
+
+        send_reminders()
+
+        self.assertEqual(self.mails_to(ORGANISER[0]), [])
+
+
+class TestBoard(BoardCase):
+    def setUp(self):
+        super().setUp()
+        create_customer("Board Customer Ltd")
+        self.today = self.schedule(subject="Today's call", client="Zeta Foods")["name"]
+        self.move(self.today, f"{nowdate()} 00:05:00", f"{nowdate()} 00:35:00")
+        self.later = self.schedule(
+            start="12:00", end="12:30", subject="Pricing", customer="Board Customer Ltd"
+        )["name"]
+        # one from before a type was required
+        self.untyped = self.schedule(
+            start="15:00", end="15:30", subject="Internal sync"
+        )["name"]
+        frappe.db.set_value("HD Meeting", self.untyped, "meeting_type", None)
+
+    def names(self, **params) -> list[str]:
+        return [m["name"] for m in self.board(**params)["meetings"]]
+
+    def test_the_cards_count_today_upcoming_and_completed(self):
+        # one from yesterday, never closed, is not today's
+        yesterday = self.schedule(start="17:00", end="17:30", subject="Missed")["name"]
+        self.move(
+            yesterday,
+            frappe.utils.add_days(f"{nowdate()} 10:00:00", -1),
+            frappe.utils.add_days(f"{nowdate()} 10:30:00", -1),
+        )
+        board = self.board()
+
+        self.assertEqual(
+            {k: board["counts"][k] for k in ("today", "upcoming", "completed")},
+            {"today": 1, "upcoming": 2, "completed": 0},
+        )
+        self.assertEqual(self.names(view="today"), [self.today])
+        self.assertEqual(self.names(view="upcoming"), [self.later, self.untyped])
+        self.assertEqual(board["clients"], ["Board Customer Ltd", "Zeta Foods"])
+        [row] = board["meetings"]
+        self.assertTrue(row["can_start"])
+        self.assertEqual(row["attendees"][0]["role"], "Assigned")
+
+    def test_filters_and_orders(self):
+        self.assertEqual(self.names(view="all", client="Zeta Foods"), [self.today])
+        self.assertEqual(
+            self.names(view="all", meeting_type=MEETING_TYPE), [self.today, self.later]
+        )
+        self.assertEqual(self.names(view="all", search="pric"), [self.later])
+        self.assertEqual(
+            self.names(view="all", sort="date_desc"),
+            [self.untyped, self.later, self.today],
+        )
+        # by client: the meeting without one goes last
+        self.assertEqual(
+            self.names(view="all", sort="client"),
+            [self.later, self.today, self.untyped],
+        )
+        self.assertEqual(
+            self.names(view="all", from_date=self.day), [self.later, self.untyped]
+        )
+
+    def test_each_person_sees_their_own_meetings(self):
+        self.assertEqual(
+            set(self.names(user=COLLEAGUE[0], view="all")),
+            {self.today, self.later, self.untyped},
+        )
+        self.assertEqual(self.names(user=OTHER[0], view="all"), [])
+        with self.assertRaises(frappe.PermissionError):
+            self.board(user=OTHER[0], team=1)
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(OTHER[0], meetings.get_meeting, self.later)
+
+    def test_a_completed_meeting_moves_to_its_card(self):
+        self.as_user(ORGANISER[0], meetings.start_meeting, self.today)
+        self.as_user(ORGANISER[0], meetings.stop_meeting, self.today)
+
+        board = self.board(view="completed")
+        # still today's meeting, now completed
+        self.assertEqual(board["counts"]["today"], 1)
+        self.assertEqual([m["name"] for m in board["meetings"]], [self.today])
+
+
+class TestEditMeeting(BoardCase):
+    def edit(self, name: str, user=ORGANISER[0], people=(COLLEAGUE,), **values):
+        return self.as_user(
+            user,
+            meetings.update_team_meeting,
+            **{
+                "meeting": name,
+                "subject": "Sales review",
+                "starts_on": self.at("10:00"),
+                "ends_on": self.at("10:30"),
+                "attendees": json.dumps([p[0] for p in people]),
+                "meeting_type": MEETING_TYPE,
+                "agenda": "Go through the numbers",
+                **values,
+            },
+        )
+
+    def test_moving_it_tells_the_people_in_it_and_frees_its_old_time(self):
+        name = self.schedule()["name"]
+
+        # its own old time is no clash
+        detail = self.edit(name, starts_on=self.at("10:15"), ends_on=self.at("10:45"))
+
+        self.assertEqual(detail["starts_on"], self.at("10:15"))
+        self.assertTrue(
+            any(
+                "moved the meeting" in m
+                for m in get_reminder_messages(COLLEAGUE[0], name)
+            )
+        )
+        self.assertIn(
+            "Meeting changed",
+            self.sendmail.call_args_list[-1].kwargs["subject"],
+        )
+        self.assertIsNone(self.people(start="09:30", end="09:50")[COLLEAGUE[0]]["busy"])
+
+    def test_people_added_are_invited_and_people_removed_are_told(self):
+        name = self.schedule()["name"]
+        self.sendmail.reset_mock()
+
+        self.edit(name, people=(), requested=json.dumps([OTHER[0]]), agenda="New")
+
+        [row] = frappe.get_doc("HD Meeting", name).attendees
+        self.assertEqual(
+            (row.email, row.role, row.response), (OTHER[0], "Requested", "No reply")
+        )
+        self.assertTrue(
+            any("requested you" in m for m in get_reminder_messages(OTHER[0], name))
+        )
+        self.assertTrue(
+            any("removed you" in m for m in get_reminder_messages(COLLEAGUE[0], name))
+        )
+        mails = {
+            tuple(c.kwargs["recipients"]): c.kwargs["subject"]
+            for c in self.sendmail.call_args_list
+        }
+        self.assertTrue(mails[(OTHER[0],)].startswith("Meeting request"))
+        self.assertTrue(mails[(COLLEAGUE[0],)].startswith("Removed from meeting"))
+
+    def test_a_requested_person_keeps_their_answer(self):
+        name = self.schedule(people=(), requested=json.dumps([OTHER[0]]))["name"]
+        self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Accepted")
+
+        self.edit(name, people=(), requested=json.dumps([OTHER[0]]), agenda="New")
+
+        [row] = frappe.get_doc("HD Meeting", name).attendees
+        self.assertEqual(row.response, "Accepted")
+
+    def test_only_the_organiser_changes_a_meeting_not_yet_started(self):
+        name = self.schedule()["name"]
+        with self.assertRaises(frappe.PermissionError):
+            self.edit(name, user=COLLEAGUE[0])
+
+        started = self.started(start="12:00", end="12:30")
+        with self.assertRaises(frappe.ValidationError):
+            self.edit(started, starts_on=self.at("13:00"), ends_on=self.at("13:30"))
+
+    def test_someone_busy_elsewhere_still_cannot_be_added(self):
+        name = self.schedule()["name"]
+        self.schedule(start="10:00", end="10:30", people=(OTHER,), subject="Other")
+
+        with self.assertRaises(frappe.ValidationError):
+            self.edit(name, people=(COLLEAGUE, OTHER))
+
+    def test_a_teams_meeting_changes_in_outlook(self):
+        name = self.schedule()["name"]
+        frappe.db.set_value("HD Meeting", name, "external_id", "AAMk-edit")
+
+        with patch("helpdesk.teams_meetings.update_event") as update:
+            self.edit(name, subject="Sales review (moved)")
+
+        self.assertEqual(update.call_args.args[0].subject, "Sales review (moved)")

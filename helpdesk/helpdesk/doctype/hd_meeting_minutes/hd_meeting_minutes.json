@@ -1,0 +1,128 @@
+{
+	"actions": [],
+	"autoname": "field:meeting",
+	"creation": "2026-11-28 18:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"meeting",
+		"subject",
+		"column_break_meeting",
+		"next_meeting",
+		"agenda_section",
+		"agenda",
+		"attendees_section",
+		"attendees",
+		"discussion_section",
+		"discussion_points",
+		"action_section",
+		"action_items"
+	],
+	"fields": [
+		{
+			"fieldname": "meeting",
+			"fieldtype": "Link",
+			"label": "Meeting",
+			"options": "HD Meeting",
+			"reqd": 1,
+			"unique": 1,
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "subject",
+			"fieldtype": "Data",
+			"label": "Subject",
+			"fetch_from": "meeting.subject",
+			"read_only": 1,
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "column_break_meeting",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "next_meeting",
+			"fieldtype": "Data",
+			"label": "Next Meeting",
+			"description": "When the next meeting is, e.g. \"Date and time to be confirmed\"."
+		},
+		{
+			"fieldname": "agenda_section",
+			"fieldtype": "Section Break",
+			"label": "Agenda"
+		},
+		{
+			"fieldname": "agenda",
+			"fieldtype": "Text",
+			"label": "Agenda",
+			"reqd": 1
+		},
+		{
+			"fieldname": "attendees_section",
+			"fieldtype": "Section Break",
+			"label": "Attendees"
+		},
+		{
+			"fieldname": "attendees",
+			"fieldtype": "Table",
+			"label": "Attendees",
+			"options": "HD Meeting Minutes Attendee",
+			"reqd": 1
+		},
+		{
+			"fieldname": "discussion_section",
+			"fieldtype": "Section Break",
+			"label": "Discussion Points"
+		},
+		{
+			"fieldname": "discussion_points",
+			"fieldtype": "Table",
+			"label": "Discussion Points",
+			"options": "HD Meeting Discussion Point"
+		},
+		{
+			"fieldname": "action_section",
+			"fieldtype": "Section Break",
+			"label": "Action Items"
+		},
+		{
+			"fieldname": "action_items",
+			"fieldtype": "Table",
+			"label": "Action Items",
+			"options": "HD Meeting Action Item"
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-11-28 18:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Meeting Minutes",
+	"owner": "Administrator",
+	"title_field": "subject",
+	"track_changes": 1,
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"read": 1,
+			"report": 1,
+			"export": 1,
+			"print": 1,
+			"role": "Agent Manager"
+		}
+	]
+}

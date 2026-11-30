@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ title|e }} · {{ subject|e }}</title>
+    <style>
+      /* Laid out after TBO's own minutes (MOM_Green_Bio_Products): the letterhead across
+         the top, the content set in from it, teal table headings with every other row
+         tinted, and the letterhead's footer with the page number on every page. The teal
+         is the letterhead's own (#177892). wkhtmltopdf has no flexbox, so the layout is
+         tables; its margins come from download_minutes. */
+      @page {
+        size: A4;
+        margin: 10mm 9mm 8mm;
+      }
+      /* a browser leaves backgrounds out of a print unless asked, which turned the teal
+         table headings white */
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body {
+        font-family: "Lato", "Carlito", "Calibri", -apple-system, "Segoe UI",
+          Helvetica, Arial, sans-serif;
+        color: #2b2b2b;
+        font-size: 11.5px;
+        line-height: 1.45;
+        margin: 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      /* Frappe's Letter Head gives its image a fixed pixel width; it spans the page here */
+      .letterhead-html img {
+        width: 100% !important;
+        height: auto !important;
+        display: block;
+      }
+      /* without a Letter Head: the logo, and the brand on a teal band */
+      .letterhead td {
+        vertical-align: middle;
+      }
+      .letterhead .logo {
+        max-height: 54px;
+        max-width: 200px;
+      }
+      .letterhead .band {
+        background: #177892;
+        color: #ffffff;
+        font-weight: 700;
+        font-size: 14px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        text-align: right;
+        padding: 14px 18px;
+        border-bottom: 4px solid #f89921;
+      }
+      /* the content sits in from the letterhead's edges */
+      .sheet {
+        padding: 0 7.5mm;
+      }
+      h1 {
+        text-align: center;
+        font-size: 23px;
+        font-weight: 800;
+        letter-spacing: 0.01em;
+        text-transform: uppercase;
+        color: #241934;
+        margin: 18px 0 2px;
+      }
+      .subtitle {
+        text-align: center;
+        color: #c0461f;
+        font-size: 13px;
+        margin: 0 0 14px;
+      }
+      .facts {
+        width: 56%;
+        border: 1px solid #c9dde4;
+      }
+      .facts th,
+      .facts td {
+        border: 1px solid #c9dde4;
+        padding: 6px 11px;
+        text-align: left;
+        vertical-align: top;
+      }
+      .facts th {
+        width: 32%;
+        background: #ecf3f6;
+        font-weight: 700;
+        color: #2b2b2b;
+      }
+      .facts .strong {
+        font-weight: 700;
+      }
+      h2 {
+        font-size: 15.5px;
+        font-weight: 700;
+        color: #241934;
+        margin: 16px 0 6px;
+      }
+      .grid {
+        border: 1px solid #c9dde4;
+      }
+      .grid th {
+        background: #177892;
+        color: #ffffff;
+        font-weight: 700;
+        text-align: left;
+        padding: 8px 11px;
+        border-right: 1px solid #ffffff;
+      }
+      .grid th:last-child {
+        border-right: 0;
+      }
+      .grid td {
+        border-top: 1px solid #c9dde4;
+        border-right: 1px solid #c9dde4;
+        padding: 8px 11px;
+        vertical-align: top;
+      }
+      .grid td:last-child {
+        border-right: 0;
+      }
+      .grid tr:nth-child(odd) td {
+        background: #ecf3f6;
+      }
+      .grid tr:nth-child(even) td {
+        background: #ffffff;
+      }
+      .grid .no {
+        width: 6%;
+        color: #177892;
+        font-weight: 700;
+        text-align: center;
+      }
+      .grid th.no {
+        color: #ffffff;
+      }
+      .grid .name {
+        font-weight: 700;
+      }
+      .grid ul {
+        margin: 0;
+        padding-left: 14px;
+      }
+      .grid li {
+        margin: 0 0 6px;
+      }
+      .grid li:last-child {
+        margin-bottom: 0;
+      }
+      .text {
+        margin: 0;
+        white-space: pre-line;
+      }
+      .muted {
+        color: #5d6472;
+      }
+      .next {
+        margin: 16px 0 0;
+        border-bottom: 1px solid #c9dde4;
+        padding: 0 0 6px;
+      }
+      .next b {
+        display: inline-block;
+        min-width: 124px;
+        color: #2b2b2b;
+      }
+      .closing {
+        color: #5d6472;
+        font-style: italic;
+        margin: 12px 0 0 10px;
+      }
+      tr,
+      li {
+        page-break-inside: avoid;
+      }
+      /* the footer on every page (Frappe hands #footer-html to wkhtmltopdf) */
+      html body {
+        padding: 0 !important;
+      }
+      #footer-html {
+        font-family: "Lato", "Carlito", "Calibri", -apple-system, "Segoe UI",
+          Helvetica, Arial, sans-serif;
+        font-size: 9px;
+        color: #5d6472;
+      }
+      .footer-rule {
+        border-top: 1px solid #cbd5e1;
+        padding-top: 5px;
+      }
+      .footer-right {
+        text-align: right;
+        white-space: nowrap;
+      }
+      .letterhead-footer img {
+        width: 100% !important;
+        height: auto !important;
+        display: block;
+      }
+      .page-no {
+        text-align: center;
+        font-size: 10px;
+        color: #5d6472;
+        margin-top: 4mm;
+      }
+      /* printed from the browser (no wkhtmltopdf): the footer is pinned to the foot of
+         every page, and the frame's repeating tfoot keeps the text clear of it */
+      .frame,
+      .frame > tbody > tr > td,
+      .frame > tfoot > tr > td {
+        padding: 0;
+      }
+      .frame .footer-space {
+        height: 38mm;
+      }
+      .frame-plain .footer-space {
+        height: 12mm;
+      }
+      .pinned {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+      }
+    </style>
+  </head>
+  <body>
+    {% if auto_print %}
+    <table class="frame{% if not brand.letter_head_footer %} frame-plain{% endif %}">
+      <tfoot>
+        <tr>
+          <td><div class="footer-space"></div></td>
+        </tr>
+      </tfoot>
+      <tbody>
+        <tr>
+          <td>
+    {% endif %}
+
+    {% if brand.letter_head %}
+    <!-- the site's default Letter Head, as Frappe prints it -->
+    <div class="letterhead-html">{{ brand.letter_head }}</div>
+    {% else %}
+    <table class="letterhead">
+      <tr>
+        <td style="width: 34%">
+          {% if brand.logo %}<img
+            class="logo"
+            src="{{ brand.logo }}"
+            alt=""
+          />{% endif %}
+        </td>
+        <td class="band">{{ brand.name|e }}</td>
+      </tr>
+    </table>
+    {% endif %}
+
+    <div class="sheet">
+      <h1>{{ title|e }}</h1>
+      <p class="subtitle">{{ subject|e }}</p>
+
+      <table class="facts">
+        {% if client %}
+        <tr>
+          <th>{{ _("Client") }}:</th>
+          <td class="strong">{{ client|e }}</td>
+        </tr>
+        {% endif %}
+        <tr>
+          <th>{{ _("Meeting") }}:</th>
+          <td>{{ subject|e }}</td>
+        </tr>
+        {% if meeting_type %}
+        <tr>
+          <th>{{ _("Type") }}:</th>
+          <td>{{ meeting_type|e }}</td>
+        </tr>
+        {% endif %}
+        <tr>
+          <th>{{ _("Organised by") }}:</th>
+          <td>{{ organised_by|e }}</td>
+        </tr>
+        <tr>
+          <th>{{ _("Date") }}:</th>
+          <td>{{ date|e }}</td>
+        </tr>
+        <tr>
+          <th>{{ _("Time") }}:</th>
+          <td>{{ time|e }}</td>
+        </tr>
+      </table>
+
+      <h2>1. {{ _("Attendees") }}</h2>
+      <table class="grid">
+        <tr>
+          <th class="no">{{ _("No.") }}</th>
+          <th style="width: 30%">{{ _("Name") }}</th>
+          <th>{{ _("Designation") }}</th>
+        </tr>
+        {% for person in attendees %}
+        <tr>
+          <td class="no">{{ loop.index }}</td>
+          <td class="name">{{ person.full_name|e }}</td>
+          <td>
+            {{ [person.designation, person.organisation]|select|join(", ")|e }}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+
+      <h2>2. {{ _("Agenda") }}</h2>
+      <p class="text">{{ agenda|e }}</p>
+
+      <h2>3. {{ _("Discussion Points") }}</h2>
+      {% if discussion_points %}
+      <table class="grid">
+        <tr>
+          <th style="width: 64%">{{ _("Discussion") }}</th>
+          <th>{{ _("Outcome") }}</th>
+        </tr>
+        {% for point in discussion_points %}
+        <tr>
+          <td><p class="text">{{ point.discussion|e }}</p></td>
+          <td><p class="text">{{ (point.outcome or "")|e }}</p></td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}
+      <p class="muted">{{ _("None recorded.") }}</p>
+      {% endif %}
+
+      <h2>4. {{ _("Action Items") }}</h2>
+      {% if action_groups %}
+      <table class="grid">
+        <tr>
+          <th style="width: 52%">{{ _("Action") }}</th>
+          <th>{{ _("Responsible") }}</th>
+          <th style="width: 22%">{{ _("Deadline") }}</th>
+        </tr>
+        {% for group in action_groups %}
+        <tr>
+          <td>
+            <ul>
+              {% for action in group.actions %}
+              <li>{{ action|e }}</li>
+              {% endfor %}
+            </ul>
+          </td>
+          <td>{{ group.responsible|e }}</td>
+          <td>{{ group.deadline|e }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}
+      <p class="muted">{{ _("None recorded.") }}</p>
+      {% endif %}
+
+      <p class="next">
+        <b>{{ _("Next meeting") }}:</b>
+        <span class="muted"
+          >{{ (next_meeting or _("Date and time to be confirmed"))|e }}</span
+        >
+      </p>
+      <p class="closing">
+        {{ _("Kindly review these minutes and share any corrections or additions
+        within 2 working days.") }}
+      </p>
+    </div>
+
+    {% if auto_print %}
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    {% endif %}
+
+    <div id="footer-html" {% if auto_print %}class="pinned"{% endif %}>
+      {% if brand.letter_head_footer %}
+      <!-- the Letter Head's footer, and the page number under it, as on TBO's minutes -->
+      <div class="letterhead-footer">{{ brand.letter_head_footer }}</div>
+      {% if not auto_print %}
+      <div class="page-no">{{ _("Page") }} <span class="page"></span></div>
+      {% endif %}
+      {% else %}
+      <table class="footer-rule">
+        <tr>
+          <td>
+            <b>{{ brand.name|e }}</b> · {{ title|e }} · {{ subject|e }} · {{
+            date|e }}
+          </td>
+          <td class="footer-right">
+            {% if not auto_print %}{{ _("Page") }} <span class="page"></span> {{
+            _("of") }} <span class="topage"></span>{% endif %}
+          </td>
+        </tr>
+      </table>
+      {% endif %}
+    </div>
+
+    {% if auto_print %}
+    <script>
+      window.onload = () => window.print();
+    </script>
+    {% endif %}
+  </body>
+</html>
