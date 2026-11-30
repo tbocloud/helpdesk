@@ -1298,8 +1298,10 @@ def choose(ticket: str, person: str, by: str, keep: bool = False) -> str:
         note = "{0}: {1}".format(note, _("no developer could take it"))
     if not keep:
         holders = _open_assignees(ticket)
+        # the choice replaces the owner side: the developer TBO AI put beside it stays
+        stays = {person} | _developers_by_tbo_ai(ticket, customer)
         for other in holders:
-            if other != person:
+            if other not in stays:
                 remove_assignment(TICKET, ticket, other, ignore_permissions=True)
         if person not in holders:
             frappe.flags.copilot_choosing = True
@@ -1343,6 +1345,32 @@ def choose(ticket: str, person: str, by: str, keep: bool = False) -> str:
             ticket,
         )
     return note
+
+
+def _developers_by_tbo_ai(ticket: str, customer: str | None) -> set[str]:
+    """The ticket's developers TBO AI assigned beside its owner (review of 30 Nov 2026): not on an
+    alert, never the customer's ticket owner or backup."""
+    from helpdesk.automation import automation_user
+
+    if not customer or is_alert(ticket):
+        return set()
+    given = set(
+        frappe.get_all(
+            "ToDo",
+            filters={
+                "reference_type": TICKET,
+                "reference_name": str(ticket),
+                "status": "Open",
+                "assigned_by": automation_user(),
+            },
+            pluck="allocated_to",
+        )
+    )
+    owners = set(
+        frappe.db.get_value(CUSTOMER, customer, ["ticket_owner", "backup_ticket_owner"])
+        or ()
+    )
+    return {u for u in given & set(developers(customer)) if u not in owners}
 
 
 def _give_task(ticket: str, person: str, by: str, note: str):
