@@ -9,7 +9,8 @@ HDS Conversation. Until now staff saw a chat only once its ticket existed. Here 
 while the AI talks, step in with "I'll answer", and reply.
 
 Who: the people who work Support's tickets (System and Agent Managers and the ERP team,
-`content_team.can_work_tickets`). Every call checks it.
+`content_team.can_work_tickets`), while HD Chatwoot Settings → Customer chats in Support is on.
+Every call checks it.
 """
 
 import contextlib
@@ -25,6 +26,7 @@ from helpdesk.tasky.permissions import ADMIN_ROLES
 from helpdesk.utils import add_assignment, agent_only, assigned_names_query
 
 CONVERSATION, MESSAGE = "HDS Conversation", "HDS Conversation Message"
+SETTINGS = "HD Chatwoot Settings"
 ERP = "ERP"
 VIEWS = ("waiting", "ai", "mine", "answered", "all")
 PAGE = 30
@@ -60,8 +62,13 @@ FIELD_LABELS = (
 )
 
 
+def enabled() -> bool:
+    """The switch "Customer chats in Support" (HD Chatwoot Settings), off by default."""
+    return bool(cint(frappe.get_cached_doc(SETTINGS).get("customer_chats")))
+
+
 def can_use(user: str | None = None) -> bool:
-    return can_work_tickets(user or frappe.session.user)
+    return enabled() and can_work_tickets(user or frappe.session.user)
 
 
 def _require_use():
@@ -104,7 +111,10 @@ def audience() -> list[str]:
 
 def notify(conversation: str, direction: str):
     """A new message in a customer's ERP chat: each Customer chats screen reloads it. Only its
-    name and who wrote travel, and only to the people who may see the chats."""
+    name and who wrote travel, and only to the people who may see the chats; nothing while the
+    screen is switched off."""
+    if not enabled():
+        return
     for user in audience():
         frappe.publish_realtime(
             EVENT,

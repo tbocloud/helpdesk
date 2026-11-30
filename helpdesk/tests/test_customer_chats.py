@@ -9,10 +9,21 @@ from helpdesk.copilot import conversation
 from helpdesk.test_utils import make_agent
 from helpdesk.tests.test_copilot_conversation import ChatCase
 
+SETTINGS = "HD Chatwoot Settings"
+
+
+def switch_customer_chats(on: int):
+    frappe.db.set_single_value(SETTINGS, "customer_chats", on)
+    frappe.clear_document_cache(SETTINGS, SETTINGS)
+
 
 class CustomerChatsCase(ChatCase):
     def setUp(self):
+        # registered first, so it runs after the rollback: the cached settings must not keep the
+        # switch for the next test
+        self.addCleanup(frappe.clear_document_cache, SETTINGS, SETTINGS)
         super().setUp()
+        switch_customer_chats(1)
         # the audience of live updates is cached: never from another test
         frappe.cache().delete_value(customer_chats.AUDIENCE_KEY)
         self.addCleanup(frappe.cache().delete_value, customer_chats.AUDIENCE_KEY)
@@ -138,3 +149,47 @@ class TestLiveUpdates(CustomerChatsCase):
         self.assertFalse(
             [c for c in published.call_args_list if c.args[0] == customer_chats.EVENT]
         )
+
+
+class TestTheSwitch(CustomerChatsCase):
+    """HD Chatwoot Settings → Customer chats in Support, off by default."""
+
+    def test_off_closes_every_call_the_menu_and_the_count(self):
+        from helpdesk.api.auth import get_user
+        from helpdesk.api.sidebar import get_nav_counts
+
+        self.say(action="start")
+        self.answers.append({"next": "handover", "text": "", "language": "en"})
+        self.say(action="person")
+        self.assertEqual(get_nav_counts()["customer_chats"], 1)
+        switch_customer_chats(0)
+        for call in (
+            lambda: customer_chats.get_customer_chats(view="all"),
+            lambda: customer_chats.get_customer_chat(self.chat),
+            lambda: customer_chats.take_over(self.chat),
+            lambda: customer_chats.send_reply(self.chat, "Hello"),
+        ):
+            with self.subTest(call=call), self.assertRaises(frappe.PermissionError):
+                call()
+        self.assertFalse(get_user()["can_use_customer_chats"])
+        self.assertEqual(get_nav_counts()["customer_chats"], 0)
+        # the chat itself goes on: the AI still answers and keeps the messages
+        self.assertEqual(self.doc().state, "Before a person")
+
+    def test_off_sends_no_live_updates(self):
+        switch_customer_chats(0)
+        with patch.object(
+            customer_chats, "audience", return_value=["a@example.com"]
+        ), patch("helpdesk.api.customer_chats.frappe.publish_realtime") as published:
+            self.say(action="start")
+        self.assertFalse(
+            [c for c in published.call_args_list if c.args[0] == customer_chats.EVENT]
+        )
+
+    def test_on_opens_them_to_the_people_who_work_tickets_only(self):
+        from helpdesk.api.auth import get_user
+
+        self.assertTrue(get_user()["can_use_customer_chats"])
+        outsider = make_agent("cc-switch-outsider@example.com")
+        frappe.set_user(outsider)
+        self.assertFalse(get_user()["can_use_customer_chats"])
