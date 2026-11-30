@@ -4496,6 +4496,24 @@ def set_customer_people(
     return doc
 
 
+def clear_common_people():
+    """Empties the common Copilot People (HDS Copilot Settings → People) for this test, so a
+    customer's ticket gets only what the test sets up, whatever the site has set. Nothing else in
+    the settings changes; the test's rollback brings the rows back."""
+    from helpdesk.copilot import people
+
+    settings = frappe.get_single("HDS Copilot Settings")
+    if not settings.get(people.TABLE):
+        return
+    settings.set(people.TABLE, [])
+    settings.save(ignore_permissions=True)
+    frappe.db.after_rollback.add(
+        lambda: frappe.clear_document_cache(
+            "HDS Copilot Settings", "HDS Copilot Settings"
+        )
+    )
+
+
 def make_copilot_settings(templates: dict[str, str] | None = None, **values):
     """Saves HDS Copilot Settings with `values`; `templates` maps a stage to its message text.
 

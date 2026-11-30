@@ -13,6 +13,7 @@ from helpdesk import ticket_assignment
 from helpdesk.copilot import thread
 from helpdesk.test_utils import (
     age_ticket,
+    clear_common_people,
     get_open_assignees,
     get_ticket_chat_notes,
     hold_commits,
@@ -77,6 +78,8 @@ class TicketAssignmentCase(FrappeTestCase):
             ],
         )
         make_team(TEAM, [ROTA_AWAY[0], ROTA_BUSY[0], ROTA_FREE[0]])
+        # a developer from the site's common Copilot People would join every ticket here
+        clear_common_people()
 
     def ticket(self, **values) -> str:
         values.setdefault("status", "Open")
