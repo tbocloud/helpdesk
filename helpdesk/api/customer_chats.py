@@ -22,6 +22,7 @@ from frappe.utils import cint, get_fullname
 
 from helpdesk.api.ticket_ai import text_to_html
 from helpdesk.content_team import ERP_EMPLOYEE_ROLE, can_work_tickets
+from helpdesk.copilot import conversation as engine
 from helpdesk.tasky.permissions import ADMIN_ROLES
 from helpdesk.utils import add_assignment, agent_only, assigned_names_query
 
@@ -32,6 +33,7 @@ VIEWS = ("waiting", "ai", "mine", "answered", "all")
 PAGE = 30
 SHOWN = 200
 MAX_TEXT = 4096
+MB = 1024 * 1024
 EVENT = "helpdesk:customer-chat"
 AUDIENCE_KEY = "helpdesk:customer-chat-audience"
 AUDIENCE_SECONDS = 300
@@ -316,6 +318,8 @@ def get_customer_chat(name: str) -> dict:
         "open_tickets": _open_tickets(doc.customer, doc.ticket),
         "messages": [_message(m) for m in messages],
         "can_take_over": doc.state in OPEN_STATES and doc.state != "With a person",
+        # the site's app takes pictures and PDFs from us (TBO Support Client `chat_files`)
+        "can_send_files": engine.can_send_files(doc),
     }
 
 
@@ -331,13 +335,20 @@ def _message(m) -> dict:
         "kind": m.kind,
         "text": m.text or "",
         "card": card,
-        "files": [
-            {"name": f.get("file_name") or f.get("name") or _("File")}
-            for f in files
-            if isinstance(f, dict)
-        ],
+        "files": [_file(m.direction, f) for f in files if isinstance(f, dict)],
         "delivered": bool(m.delivered),
         "at": m.creation,
+    }
+
+
+def _file(direction: str, f: dict) -> dict:
+    """A file by its name; one we sent opens here too (the customer's stay on their site, and
+    reach the ticket when it is raised)."""
+    ours = direction != "Customer" and bool(f.get("file"))
+    return {
+        "name": f.get("file_name") or f.get("name") or _("File"),
+        "url": (f.get("file_url") or "") if ours else "",
+        "type": (f.get("type") or "File") if ours else "",
     }
 
 
@@ -389,7 +400,6 @@ def take_over(name: str) -> dict:
     """ "I'll answer": the AI stops; a ticket is raised from the chat if there is none (without
     starting Copilot: the person may start it); the ticket is the person's; the customer sees them
     join."""
-    from helpdesk.copilot import conversation as engine
     from helpdesk.copilot.assistant import card
 
     _require_use()
@@ -425,20 +435,112 @@ def take_over(name: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @agent_only
-def send_reply(name: str, text: str) -> dict:
+def send_reply(name: str, text: str = "", files: list | str | None = None) -> dict:
     """A person's reply: a reply on the ticket, as from the ticket page, so it reaches the customer's
     chat at once (and by email where the ticket page's reply would). A chat without a person yet is
-    taken over first."""
+    taken over first.
+
+    `files`: the File URLs of the person's own fresh uploads, pictures and PDFs. They go on the
+    ticket, and with the reply to the customer's chat when the site's app takes them (`chat_files`).
+    A site without that update gets the text only, and the answer's `note` says so."""
     _require_use()
     doc = _conversation(name)
     text = (text or "").strip()
-    if not text:
-        frappe.throw(_("Write a message first."))
+    uploads = _uploads(files)
+    if not text and not uploads:
+        frappe.throw(_("Write a message or add a file first."))
     if len(text) > MAX_TEXT:
         frappe.throw(_("A message is at most {0} characters.").format(MAX_TEXT))
     if not doc.ticket or doc.state != "With a person":
         take_over(name)
         doc.reload()
     ticket = frappe.get_doc("HD Ticket", doc.ticket)
-    ticket.reply_via_agent(message=text_to_html(text))
-    return {"ticket": str(doc.ticket)}
+    for file, _content in uploads:
+        # on the ticket, as the ticket page's own attachments are
+        file.db_set(
+            {"attached_to_doctype": "HD Ticket", "attached_to_name": str(ticket.name)},
+            update_modified=False,
+        )
+    to_chat = bool(uploads) and engine.can_send_files(doc)
+    if to_chat:
+        frappe.flags[engine.REPLY_FILES_FLAG] = {
+            "ticket": str(ticket.name),
+            "files": [engine.chat_file(file, content) for file, content in uploads],
+        }
+    try:
+        ticket.reply_via_agent(
+            message=text_to_html(text),
+            attachments=[file.name for file, _content in uploads],
+        )
+    finally:
+        frappe.flags.pop(engine.REPLY_FILES_FLAG, None)
+    answer = {"ticket": str(ticket.name), "files_sent": to_chat}
+    if uploads and not to_chat:
+        answer["note"] = (
+            _(
+                "Your text went to the chat without the files: this customer's site can't receive files yet; update the TBO Support Client app. The files are on the ticket."
+            )
+            if text
+            else _(
+                "Nothing went to the chat: this customer's site can't receive files yet; update the TBO Support Client app. The files are on the ticket."
+            )
+        )
+    return answer
+
+
+def _uploads(files) -> list[tuple]:
+    """The person's own fresh uploads, as (File, content): pictures and PDFs, within the limits a
+    customer's chat takes (`conversation.MAX_CHAT_FILES` and the sizes)."""
+    urls = frappe.parse_json(files) if isinstance(files, str) else (files or [])
+    if not isinstance(urls, list):
+        frappe.throw(_("Files must be a list."))
+    urls = list(dict.fromkeys(str(url) for url in urls))
+    if len(urls) > engine.MAX_CHAT_FILES:
+        frappe.throw(
+            _("At most {0} files in one message.").format(engine.MAX_CHAT_FILES)
+        )
+    each, total = engine.MAX_CHAT_FILE_MB * MB, engine.MAX_CHAT_TOTAL_MB * MB
+    found, size = [], 0
+    table = frappe.qb.DocType("File")
+    for url in urls:
+        # not attached to anything yet; NULL spelled out, since Frappe 15 turns
+        # ["in", ["", None]] into IN ('', NULL), which never matches NULL
+        names = (
+            frappe.qb.from_(table)
+            .select(table.name)
+            .where(table.file_url == url)
+            .where(table.owner == frappe.session.user)
+            .where(
+                table.attached_to_doctype.isnull() | (table.attached_to_doctype == "")
+            )
+            .orderby(table.creation, order=frappe.qb.desc)
+            .limit(1)
+            .run(pluck=True)
+        )
+        if not names:
+            frappe.throw(_("A file to send was not found among your uploads."))
+        file = frappe.get_doc("File", names[0])
+        content = file.get_content()
+        if isinstance(content, str):
+            content = content.encode()
+        if not engine.chat_file_type(file.file_name, content):
+            frappe.throw(
+                _(
+                    "{0}: only pictures (PNG, JPG, GIF, WebP) and PDFs go to a customer's chat."
+                ).format(file.file_name)
+            )
+        if len(content) > each:
+            frappe.throw(
+                _("{0} is bigger than {1} MB.").format(
+                    file.file_name, engine.MAX_CHAT_FILE_MB
+                )
+            )
+        size += len(content)
+        if size > total:
+            frappe.throw(
+                _("The files of one message are at most {0} MB together.").format(
+                    engine.MAX_CHAT_TOTAL_MB
+                )
+            )
+        found.append((file, content))
+    return found

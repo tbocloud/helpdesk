@@ -46,7 +46,9 @@
         v-if="notice"
         class="mx-4 mt-2 rounded-lg px-3 py-2 text-p-sm"
         :class="
-          notice.ok
+          notice.warn
+            ? 'bg-surface-amber-1 text-ink-gray-8'
+            : notice.ok
             ? 'bg-surface-green-1 text-ink-green-4'
             : 'bg-surface-red-1 text-ink-red-4'
         "
@@ -115,12 +117,31 @@
                 >
               </div>
             </div>
-            <div
-              v-for="(f, i) in m.files"
-              :key="i"
-              class="mt-1 text-p-sm text-ink-gray-6"
-            >
-              📎 {{ f.name }}
+            <!-- ours open here (a picture shows); the customer's stay on their site -->
+            <div v-for="(f, i) in m.files" :key="i" class="mt-1">
+              <a
+                v-if="f.type === 'Image' && f.url"
+                :href="f.url"
+                target="_blank"
+                rel="noopener"
+              >
+                <img
+                  :src="f.url"
+                  :alt="f.name || __('Picture')"
+                  class="max-h-60 rounded-lg"
+                />
+              </a>
+              <a
+                v-else-if="f.url"
+                :href="f.url"
+                target="_blank"
+                rel="noopener"
+                class="text-p-sm text-ink-blue-3 underline"
+                >{{ f.name || __("File") }}</a
+              >
+              <div v-else class="text-p-sm text-ink-gray-6">
+                📎 {{ f.name }}
+              </div>
             </div>
           </div>
         </div>
@@ -128,6 +149,16 @@
 
       <!-- reply box -->
       <div class="border-t border-outline-gray-2 px-4 py-3">
+        <div
+          v-if="data && !data.can_send_files && chat?.state !== 'Closed'"
+          class="mb-2 rounded-lg bg-surface-amber-1 px-3 py-2 text-p-sm text-ink-gray-8"
+        >
+          {{
+            __(
+              "This customer's site needs the app update to receive files (TBO Support Client). Files you attach go on the ticket only."
+            )
+          }}
+        </div>
         <textarea
           v-model="draft"
           rows="3"
@@ -139,22 +170,52 @@
           @keydown.enter.ctrl.prevent="send"
           @keydown.enter.meta.prevent="send"
         />
+        <div v-if="attachments.length" class="mt-2 flex flex-wrap gap-2">
+          <span
+            v-for="(f, i) in attachments"
+            :key="f.file_url"
+            class="flex items-center gap-1 rounded bg-surface-gray-2 px-2 py-1 text-p-sm text-ink-gray-8"
+          >
+            {{ f.file_name }}
+            <button
+              type="button"
+              class="text-ink-gray-5 hover:text-ink-gray-8"
+              :aria-label="__('Remove {0}', f.file_name)"
+              @click="attachments.splice(i, 1)"
+            >
+              ×
+            </button>
+          </span>
+        </div>
         <div class="mt-2 flex items-center gap-3">
-          <span class="text-p-sm text-ink-gray-5">
-            {{
-              data?.can_take_over
-                ? __(
-                    "Sending takes the chat over from the AI. Files: attach them on the ticket for now."
-                  )
-                : __("Files: attach them on the ticket for now.")
-            }}
+          <FileUploader
+            :upload-args="{ private: true }"
+            :file-types="FILE_TYPES"
+            @success="(f) => attachments.push(f)"
+          >
+            <template #default="{ openFileSelector, uploading }">
+              <Button
+                size="sm"
+                variant="subtle"
+                icon-left="lucide-paperclip"
+                :label="uploading ? __('Uploading…') : __('Attach')"
+                :title="__('Pictures and PDFs')"
+                :disabled="uploading || sending || chat?.state === 'Closed'"
+                @click="openFileSelector()"
+              />
+            </template>
+          </FileUploader>
+          <span v-if="data?.can_take_over" class="text-p-sm text-ink-gray-5">
+            {{ __("Sending takes the chat over from the AI.") }}
           </span>
           <Button
             class="ml-auto"
             variant="solid"
             :label="__('Send')"
             :loading="sending"
-            :disabled="!draft.trim() || chat?.state === 'Closed'"
+            :disabled="
+              (!draft.trim() && !attachments.length) || chat?.state === 'Closed'
+            "
             @click="send"
           />
         </div>
@@ -255,12 +316,14 @@
 import { globalStore } from "@/stores/globalStore";
 import { __ } from "@/translation";
 import { dateFormat, errorText } from "@/utils";
-import { Badge, Button, call } from "frappe-ui";
+import { Badge, Button, FileUploader, call } from "frappe-ui";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
 const API = "helpdesk.api.customer_chats";
 const REFRESH_MS = 60000;
+// what a customer's chat takes from us (the hub and the site check it again)
+const FILE_TYPES = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf"];
 
 type Card = {
   title?: string;
@@ -274,7 +337,7 @@ type Message = {
   kind: string;
   text: string;
   card: Card | null;
-  files: { name: string }[];
+  files: { name: string; url: string; type: string }[];
   delivered: boolean;
   at: string;
 };
@@ -306,6 +369,7 @@ type Data = {
   open_tickets: { name: string; subject: string; status: string }[];
   messages: Message[];
   can_take_over: boolean;
+  can_send_files: boolean;
 };
 
 const props = defineProps<{ name: string }>();
@@ -316,8 +380,9 @@ const data = ref<Data | null>(null);
 const loading = ref(false);
 const sending = ref(false);
 const busy = ref(false);
-const notice = ref<{ ok: boolean; text: string } | null>(null);
+const notice = ref<{ ok: boolean; warn?: boolean; text: string } | null>(null);
 const draft = ref("");
+const attachments = ref<{ file_url: string; file_name: string }[]>([]);
 const scroller = ref<HTMLElement | null>(null);
 
 const chat = computed(() => data.value?.chat || null);
@@ -362,12 +427,24 @@ async function takeOver() {
 
 async function send() {
   const text = draft.value.trim();
-  if (!text || sending.value) return;
+  const files = attachments.value.map((f) => f.file_url);
+  if ((!text && !files.length) || sending.value) return;
   sending.value = true;
   notice.value = null;
   try {
-    await call(`${API}.send_reply`, { name: props.name, text });
+    const answer = (await call(`${API}.send_reply`, {
+      name: props.name,
+      text,
+      files,
+    })) as { note?: string };
+    // only what was sent is cleared: text typed or files added meanwhile stay
     if (draft.value.trim() === text) draft.value = "";
+    attachments.value = attachments.value.filter(
+      (f) => !files.includes(f.file_url)
+    );
+    // a site without the app update got the text only: the person is told
+    if (answer?.note)
+      notice.value = { ok: true, warn: true, text: answer.note };
     emit("changed");
   } catch (err) {
     notice.value = { ok: false, text: errorText(err, __("Not sent")) };

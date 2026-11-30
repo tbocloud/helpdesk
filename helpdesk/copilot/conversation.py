@@ -13,9 +13,11 @@ customer's messages become received replies on it, and Copilot's stages and the 
 replies go back to the chat at once (`tell`).
 """
 
+import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import time
 
@@ -71,6 +73,23 @@ FORM_ACTIONS = ("Save", "Submit", "Cancel", "Update", "Amend")
 MAX_ERROR = 500
 # what a customer's site advertises when its Support button opens the chat (helpdesk_client)
 CHAT_CAPABILITY = "chat_v1"
+# ... and when its chat takes TBO Support's files (phase 32, step 7, docs/messages.md): pictures and
+# PDFs only, within the limits below, which the site checks again
+FILES_CAPABILITY = "chat_files"
+CHAT_FILE_TYPES = {
+    ".png": "Image",
+    ".jpg": "Image",
+    ".jpeg": "Image",
+    ".gif": "Image",
+    ".webp": "Image",
+    ".pdf": "PDF",
+}
+MAX_CHAT_FILES = 10
+MAX_CHAT_FILE_MB = 10
+MAX_CHAT_TOTAL_MB = 25  # one message's files together, so the call stays well within a site's upload limit
+# the files a person sends with a reply from Support → Customer chats (`customer_chats.send_reply`):
+# a ticket's reply is saved before its attachments, so they reach the chat this way
+REPLY_FILES_FLAG = "customer_chat_reply_files"
 SIGNING_CONTEXT = b"conversation-v1"
 MAX_SKEW_SECONDS = 300
 NONCE_KEY = "copilot-conversation-nonce:"
@@ -1345,15 +1364,87 @@ def on_ticket_update(doc, method=None):
 
 
 def tell(
-    ticket: str, direction: str, kind: str, text: str, the_card: dict | None = None
+    ticket: str,
+    direction: str,
+    kind: str,
+    text: str,
+    the_card: dict | None = None,
+    files: list[dict] | None = None,
 ) -> bool:
-    """A message to the chat of the ticket, if it has one: kept here, and sent to the site at once."""
+    """A message to the chat of the ticket, if it has one: kept here, and sent to the site at once.
+    `files`: a person's files with it (as `chat_file` lists them), for a site that takes them."""
     name = for_ticket(ticket)
-    if not name or not text:
+    if not name or not (text or files):
         return False
     doc = frappe.get_doc(CONVERSATION, name)
-    message = _record(doc, direction, kind, text, card=the_card or card("", [text]))
+    message = _record(
+        doc,
+        direction,
+        kind,
+        text,
+        card=the_card or card("", [text]),
+        files=files or None,
+    )
     return _deliver(doc, message)
+
+
+def chat_file_type(file_name: str, content: bytes) -> str | None:
+    """'Image' or 'PDF' when a customer's chat may take the file (its name and its first bytes
+    agree), else None. The customer's site checks the same."""
+    kind = CHAT_FILE_TYPES.get(os.path.splitext(file_name or "")[1].lower())
+    head = bytes(content[:16])
+    if kind == "PDF":
+        return kind if head.startswith(b"%PDF-") else None
+    picture = head.startswith(
+        (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
+    ) or (head.startswith(b"RIFF") and head[8:12] == b"WEBP")
+    return kind if kind == "Image" and picture else None
+
+
+def chat_file(file, content: bytes) -> dict:
+    """A person's file as a chat message keeps it: the hub's File, so it can be sent again."""
+    return {
+        "file": file.name,
+        "file_url": file.file_url,
+        "file_name": file.file_name,
+        "type": chat_file_type(file.file_name, content) or "File",
+        "size": len(content),
+    }
+
+
+def can_send_files(doc) -> bool:
+    """Whether the chat's site takes files from TBO Support (its app advertises `chat_files`)."""
+    if doc.channel != "ERP" or not doc.connection:
+        return False
+    conn = frappe.get_doc("HDS Support Connection", doc.connection)
+    return client_api.supports(conn, CHAT_CAPABILITY) and client_api.supports(
+        conn, FILES_CAPABILITY
+    )
+
+
+def _files_to_send(conn, message) -> list[dict]:
+    """A person's files on the message, as the site's `post_message` takes them (base64), when
+    the site takes files. A file removed since is left out."""
+    if (
+        message.direction == "Customer"
+        or not message.files
+        or not client_api.supports(conn, FILES_CAPABILITY)
+    ):
+        return []
+    sent = []
+    for f in frappe.parse_json(message.files) or []:
+        if not isinstance(f, dict) or not frappe.db.exists("File", f.get("file") or ""):
+            continue
+        content = frappe.get_doc("File", f["file"]).get_content()
+        if isinstance(content, str):
+            content = content.encode()
+        sent.append(
+            {
+                "file_name": f.get("file_name") or "",
+                "content": base64.b64encode(content).decode(),
+            }
+        )
+    return sent
 
 
 def _deliver(doc, message, quiet: bool = False) -> bool:
@@ -1363,19 +1454,19 @@ def _deliver(doc, message, quiet: bool = False) -> bool:
     conn = frappe.get_doc("HDS Support Connection", doc.connection)
     if not client_api.supports(conn, CHAT_CAPABILITY):
         return False
+    payload = {
+        "conversation": doc.client_conversation,
+        "hub_ref": message.name,
+        "direction": message.direction,
+        "kind": message.kind,
+        "text": message.text,
+        "card": message.card,
+    }
+    files = _files_to_send(conn, message)
+    if files:
+        payload["files"] = files
     try:
-        client_api.hub_api(
-            conn,
-            "post_message",
-            {
-                "conversation": doc.client_conversation,
-                "hub_ref": message.name,
-                "direction": message.direction,
-                "kind": message.kind,
-                "text": message.text,
-                "card": message.card,
-            },
-        )
+        client_api.hub_api(conn, "post_message", payload)
     except Exception:
         if not quiet:
             frappe.log_error(
@@ -1491,7 +1582,16 @@ def on_communication_insert(doc, method=None):
         "Text",
         text,
         card(get_fullname(doc.sender) or _("TBO Support"), [text]),
+        files=_reply_files(doc),
     )
+
+
+def _reply_files(communication) -> list[dict] | None:
+    """The files `customer_chats.send_reply` handed over for this reply, taken once."""
+    held = frappe.flags.pop(REPLY_FILES_FLAG, None)
+    if held and held.get("ticket") == str(communication.reference_name):
+        return held.get("files")
+    return None
 
 
 # --- TBO Chat (Chatwoot): the same engine behind the bot (H27) ------------------------------------
@@ -1666,10 +1766,15 @@ def _customer_text(doc) -> list[str]:
 
 
 def _files(doc) -> list[dict]:
+    """The customer's files (screenshots, recordings), not the ones TBO Support sent them."""
     files = []
     for raw in frappe.get_all(
         MESSAGE,
-        filters={"conversation": doc.name, "files": ["is", "set"]},
+        filters={
+            "conversation": doc.name,
+            "direction": "Customer",
+            "files": ["is", "set"],
+        },
         pluck="files",
     ):
         files.extend(frappe.parse_json(raw) or [])
