@@ -1296,6 +1296,9 @@
                       </td>
                       <td class="px-3 py-2 tabular-nums">
                         {{ money(m.input_price) }} / {{ money(m.output_price) }}
+                        <div v-if="m.minute_price" class="text-ink-gray-5">
+                          {{ __("{0} a minute", money(m.minute_price)) }}
+                        </div>
                       </td>
                       <td class="px-3 py-2 text-right tabular-nums">
                         {{ m.benchmark ? pct(m.benchmark.accuracy) : "-" }}
@@ -1936,6 +1939,16 @@
             />
           </div>
           <FormControl
+            v-model="mform.minute_price"
+            type="number"
+            :label="__('Audio, $ per minute')"
+            :description="
+              __(
+                'Only for a speech-to-text model priced by the minute, such as whisper-1. Empty for the others.'
+              )
+            "
+          />
+          <FormControl
             v-model="mform.limit_m"
             type="number"
             :label="__('Monthly token limit, millions')"
@@ -2186,6 +2199,7 @@ type CatalogModel = {
   used_m: number;
   input_price: number;
   output_price: number;
+  minute_price: number;
   benchmark: Score | null;
   used_for: UsedFor;
   used_by: UsedBy[];
@@ -2434,6 +2448,8 @@ function jobsOf(app: string) {
 function jobModelOptions(job: JobRow) {
   const empty = job.coming
     ? __("Chosen in its phase")
+    : job.own_only && job.application !== "Desktop app"
+    ? __("None: not used")
     : job.own_only
     ? __("As today (the gateway's own models)")
     : __("As today (the sections)");
@@ -2455,6 +2471,8 @@ function backupOptions(job: JobRow) {
 }
 function chainText(job: JobRow) {
   if (job.coming) return __("comes with its phase");
+  if (!job.primary && job.own_only && job.application !== "Desktop app")
+    return __("no model chosen: not used");
   if (!job.primary && job.own_only)
     return __("the gateway's own models, as today");
   if (!job.primary) return __("not set up");
@@ -2945,6 +2963,7 @@ const mform = reactive({
   provider: "",
   input_price: "" as string | number,
   output_price: "" as string | number,
+  minute_price: "" as string | number,
   limit_m: "" as string | number,
   listed: true,
 });
@@ -2967,6 +2986,7 @@ function openModel(m?: CatalogModel) {
           provider: m.provider,
           input_price: m.input_price,
           output_price: m.output_price,
+          minute_price: m.minute_price || "",
           limit_m: m.limit_m || "",
           listed: m.listed,
         }
@@ -2978,6 +2998,7 @@ function openModel(m?: CatalogModel) {
             settings.value?.providers.find((p) => !p.section)?.name || "",
           input_price: "",
           output_price: "",
+          minute_price: "",
           limit_m: "",
           listed: true,
         }
@@ -2994,6 +3015,7 @@ async function saveModelDialog() {
     provider: mform.provider,
     input_price: Number(mform.input_price) || 0,
     output_price: Number(mform.output_price) || 0,
+    minute_price: Number(mform.minute_price) || 0,
     limit_m: Number(mform.limit_m) || 0,
     listed: mform.listed ? 1 : 0,
     new: mform.existing ? 0 : 1,
