@@ -54,6 +54,10 @@ OVERVIEW_ROLES = {
     PROJECT_MANAGER,
 }
 
+# see every project and task of the division (read only) and its people's work, as their
+# team's managers; Sales Managers see their team's leads on the ERP site instead
+TEAM_ROLES = {GROUP_ADMIN, DIVISION_ADMIN, DIVISION_MANAGER, PROJECT_MANAGER}
+
 
 def divisions_on() -> bool:
     return bool(frappe.db.count(DIVISION))
@@ -144,6 +148,110 @@ def overview_divisions(user: str | None = None) -> list[str]:
         elif role in OVERVIEW_ROLES:
             allowed.append(d.name)
     return allowed
+
+
+def team_divisions(user: str | None = None) -> list[str]:
+    """The active divisions whose projects, tasks and people the user oversees as a
+    manager (`TEAM_ROLES`). Super Admins see everything anyway and get none here."""
+    return [d for d, role in memberships(user).items() if role in TEAM_ROLES]
+
+
+def division_members(divisions: list[str] | set[str]) -> set[str]:
+    """The users who are members of any of `divisions`."""
+    if not divisions:
+        return set()
+    return set(
+        frappe.get_all(
+            MEMBER,
+            filters={"parenttype": DIVISION, "parent": ("in", list(divisions))},
+            pluck="user",
+        )
+    )
+
+
+def team_scope(user: str | None = None) -> set[str] | None:
+    """Whose work the user's team views may hold, by division: None when divisions don't
+    narrow them (no divisions, or a Super Admin on "All divisions"); else the members of
+    the active division (a Super Admin, or a manager who switched), and for a manager
+    without an active division, of the divisions they oversee. Always includes the user."""
+    user = user or frappe.session.user
+    if not divisions_on():
+        return None
+    active = active_division(user)
+    if is_super_admin(user):
+        return None if not active else division_members([active]) | {user}
+    if active:
+        return division_members([active]) | {user}
+    return division_members(team_divisions(user)) | {user}
+
+
+def mobile_divisions(user: str | None = None) -> dict:
+    """The TBO Smart app's division payload (docs/tbo-smart-api.md, Divisions): every
+    division the user is in (all for a Super Admin), each with its ERP site's URL (the
+    app's HR and CRM site while it is active), currency, time zone and language; the
+    active one; and whether they may switch. Never an ERP key or secret."""
+    user = user or frappe.session.user
+    super_admin = is_super_admin(user)
+    mine = memberships(user)
+    switchable = set(switchable_divisions(user))
+    rows = frappe.get_all(
+        DIVISION,
+        filters={"status": "Active"},
+        fields=["name", "division_name", "country", "currency", "time_zone", "language", "crm_source"],
+        order_by="division_name asc",
+    )
+    out = []
+    for d in rows:
+        if not (super_admin or d.name in mine):
+            continue
+        role = mine.get(d.name)
+        out.append(
+            {
+                "code": d.name,
+                "name": d.division_name,
+                "country": d.country,
+                "currency": d.currency,
+                "time_zone": d.time_zone,
+                "language": d.language,
+                "erp_url": erp_url(d.crm_source),
+                "role": role,
+                "can_switch": d.name in switchable,
+                "manages": super_admin or role in OVERVIEW_ROLES,
+            }
+        )
+    return {
+        "divisions": out,
+        "active": active_division(user),
+        "can_switch": can_switch_division(user),
+        "is_super_admin": super_admin,
+    }
+
+
+def erp_url(source: str | None) -> str | None:
+    """The public URL of an ERP site (an HD CRM Source), or of the CRM connection when the
+    source reuses it; None when there is none."""
+    if not source:
+        return None
+    row = frappe.db.get_value("HD CRM Source", source, ["site_url", "use_crm_connection", "enabled"], as_dict=True)
+    if not row or not row.enabled:
+        return None
+    url = row.site_url
+    if row.use_crm_connection:
+        url = frappe.db.get_single_value("HD CRM Settings", "site_url")
+    return (url or "").strip().rstrip("/") or None
+
+
+def is_division_manager(user: str | None = None) -> bool:
+    """A Super Admin, or someone holding a manager role in their active division (any of
+    their divisions when none is active): the app's management view."""
+    user = user or frappe.session.user
+    if is_super_admin(user):
+        return True
+    mine = memberships(user)
+    active = active_division(user)
+    if active:
+        return mine.get(active) in OVERVIEW_ROLES
+    return any(role in OVERVIEW_ROLES for role in mine.values())
 
 
 def division_condition(column: str, user: str | None = None) -> str | None:
@@ -282,15 +390,18 @@ def is_division_sales_user(user: str | None = None) -> bool:
 
 
 def scoreboard_people(user: str | None = None) -> set[str] | None:
-    """Whose numbers the user sees on the Scoreboard: a Division Admin their division's
-    members, a Division Sales User only themselves; None for everyone else, who sees the
-    whole team as before."""
+    """Whose numbers the user sees on the Scoreboard and the app's Compete boards: a
+    Division Sales User only themselves; anyone else in a division, its members (the
+    active one); None (the whole team) for a Super Admin on "All divisions" and for
+    people in no division."""
     user = user or frappe.session.user
     role = leads_role(user)
-    if not role or is_super_admin(user):
-        return None
-    if role == DIVISION_SALES_USER:
+    if role == DIVISION_SALES_USER and not is_super_admin(user):
         return {user}
+    if not divisions_on():
+        return None
+    if not active_division(user):
+        return None
     return set(
         frappe.get_all(
             MEMBER,

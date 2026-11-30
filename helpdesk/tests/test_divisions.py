@@ -698,7 +698,9 @@ class TestDivisionSalesRoles(DivisionCase):
         self.assertEqual(divisions.scoreboard_people(ANN), {ANN})
         self.assertEqual(divisions.scoreboard_people(CARA), {ANN, CARA})
         self.assertIsNone(divisions.scoreboard_people(DEV))
-        self.assertIsNone(divisions.scoreboard_people(BOB), "KSA's Sales Executive")
+        # everyone in a division sees their division's people only (TBO Smart isolation)
+        self.assertIn(BOB, divisions.scoreboard_people(BOB), "KSA's Sales Executive")
+        self.assertNotIn(ANN, divisions.scoreboard_people(BOB), "India's people stay out")
 
     def test_the_two_roles_get_the_sales_area_of_the_sidebar(self):
         self.india.db_set("crm_source", self.source.name)

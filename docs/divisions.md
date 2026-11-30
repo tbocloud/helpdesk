@@ -144,6 +144,17 @@ rather than filtering leads itself, so every Leads screen keeps the site's one r
   active division the CRM connection is used. The Leads cache key carries the
   division. The lead mirror (docs/lead-mirror.md) holds only the CRM connection's leads, so a
   division on another site never falls back to it.
+- **Division managers read their division** (owner, 2026-11-30, for TBO Smart's management
+  view): a Group Admin, Division Admin, Division Manager or Project Manager of a division
+  (`TEAM_ROLES`) reads every project and task of it (`project_query`, `task_query`,
+  `project_has_permission`, `task_has_permission`) and sees its people's work
+  (`api.work._team_members`, `can_see_overview`). Sales-wall roles stay on the sales wall.
+- **Team views follow the active division** (`team_scope`): the team workload, a member's
+  work, teammates and stand-ups hold only the active division's people; a Super Admin on
+  "All divisions" sees everyone.
+- **Scoreboard and Compete boards** (`scoreboard_people`): everyone in a division sees its
+  people only (a Division Sales User only themselves); a Super Admin on "All divisions" and
+  people in no division see the whole team.
 - **Not divided (yet):** tickets and HD Customers (the support desk is shared), timesheets (own
   and managed projects' time, as before), and the scheduled jobs that read the ERP (stale-lead
   follow-ups, daily sales report, WhatsApp outreach, lead mirror, user, customer and holiday

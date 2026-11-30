@@ -410,7 +410,7 @@ def previous_positions(prev_people: dict, period: str) -> dict[str, int]:
     return {r["user"]: i for i, r in enumerate(td.rank(active, period), start=1)}
 
 
-def leaderboard(data, prev, period, scope, by_department, limit, user):
+def leaderboard(data, prev, period, scope, by_department, limit, user, people=None):
     """One scope's board (the whole team, a department or a department group, as
     team_dashboard.scope_of gives it), ranked as the web Scoreboard's People view,
     with each person's rank change since the comparison period; and the ranked
@@ -424,6 +424,9 @@ def leaderboard(data, prev, period, scope, by_department, limit, user):
     departments = scope.departments
     keep = td.scope_filter(departments)
     members = department_members(departments)
+    if people is not None:
+        # a division's boards: only its people, as on the web Scoreboard
+        members = {d: users & people for d, users in members.items()}
     ranked = ranked_people(data, period, departments, members)
     champion = td.champion_of(ranked)
     prev_people = td.tally(prev, lambda r: True if keep(r) else None)[True]
@@ -560,15 +563,22 @@ def competition(
     start, end = td.period_bounds(period, day or today)
     closed = end < getdate(today)
     c_start, c_end = td.comparison_bounds(period, start, end, today)
+    from helpdesk.divisions import scoreboard_people
+
     data = td.collect(start, end, with_overdue=not closed, today=today)
     prev = td.collect(c_start, c_end, with_overdue=False, today=today)
+    # a division's people see their division's boards only (docs/divisions.md)
+    people = scoreboard_people(user)
+    if people is not None:
+        data, prev = td.only_people(data, people), td.only_people(prev, people)
     by_department = td.tally(data, lambda r: r["department"] or NO_DEPARTMENT)
-    champions = Champions(period, start, closed)
+    # stored champions are the whole team's: worked out from the narrowed rows instead
+    champions = Champions(period, start, closed and people is None)
 
     def board(department=None, group=None):
         scope = scope_of(access, department, group)
         found, ranked = leaderboard(
-            data, prev, period, scope, by_department, limit, user
+            data, prev, period, scope, by_department, limit, user, people
         )
         if closed:
             card = champions.card(scope.group or scope.department, scope.group, ranked)
@@ -586,8 +596,10 @@ def competition(
         "range": {"start": str(start), "end": str(end)},
         "compare": {"start": str(c_start), "end": str(c_end)},
         "closed": closed,
-        "previous_champion": previous_champion(
-            period, start, scope_of(access, None, None)
+        "previous_champion": (
+            previous_champion(period, start, scope_of(access, None, None))
+            if people is None
+            else None
         ),
         "me": team["me"],
         "team": team,
