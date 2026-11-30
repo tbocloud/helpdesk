@@ -332,6 +332,20 @@
               </span>
             </div>
             <div class="flex-1" />
+            <!-- the rows on screen, under the same filters, as a PDF -->
+            <Button
+              v-if="view === 'sheet'"
+              size="md"
+              :title="__('Download this {0} as a PDF', periodNoun)"
+              @click="downloadSheetPdf"
+            >
+              <template #prefix>
+                <LucideFileDown class="size-4" aria-hidden="true" />
+              </template>
+              <span class="sr-only sm:not-sr-only">{{
+                __("Download PDF")
+              }}</span>
+            </Button>
             <div
               class="inline-flex h-10 items-center rounded-[10px] bg-surface-gray-2 p-1"
               role="group"
@@ -639,6 +653,7 @@ import LucidePlus from "~icons/lucide/plus";
 import LucideRadio from "~icons/lucide/radio";
 import LucideMail from "~icons/lucide/mail";
 import LucideShare2 from "~icons/lucide/share-2";
+import LucideFileDown from "~icons/lucide/file-down";
 import LucideSheet from "~icons/lucide/sheet";
 import LucideCalendarSync from "~icons/lucide/calendar-sync";
 import LucideSparkles from "~icons/lucide/sparkles";
@@ -766,6 +781,26 @@ const fetchKey = computed(
       "YYYY-MM-DD"
     )}`
 );
+
+// the Sheet's day, week or month under the same filters (helpdesk.content_sheet_report)
+function downloadSheetPdf() {
+  const params = new URLSearchParams({
+    start: rangeStart.value.format("YYYY-MM-DD"),
+    end: rangeEnd.value.format("YYYY-MM-DD"),
+  });
+  for (const key of [
+    "customer",
+    "branch",
+    "channel",
+    "status",
+    "person",
+  ] as const)
+    if (filters[key]) params.set(key, filters[key]);
+  window.open(
+    `/api/method/helpdesk.api.content_board.export_sheet_pdf?${params}`,
+    "_blank"
+  );
+}
 
 const visiblePosts = computed(() =>
   (monthPosts.data ?? []).filter((p: ContentPost) => {

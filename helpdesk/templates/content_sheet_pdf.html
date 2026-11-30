@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ title|e }} · {{ period|e }}</title>
+    <style>
+      /* wkhtmltopdf's WebKit is old: tables, no flex or grid. Colours are the TBO
+         theme's brand teal, slate neutrals and status colours (desk/src/theme.css),
+         as timesheet_report_pdf.html uses them. */
+      @page {
+        size: A4 landscape;
+        margin: 12mm 12mm 18mm;
+      }
+      body {
+        /* Malayalam and Arabic copy falls back to Noto where the server has it */
+        font-family: -apple-system, "Segoe UI", Helvetica, Arial, "Noto Sans",
+          "Noto Sans Malayalam", "Noto Sans Arabic", sans-serif;
+        color: #0f172a;
+        font-size: 10px;
+        line-height: 1.4;
+        margin: 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      thead {
+        display: table-header-group;
+      }
+      tr {
+        page-break-inside: avoid;
+      }
+      .mono {
+        font-family: "SF Mono", Menlo, Consolas, monospace;
+        font-size: 9px;
+      }
+      .muted {
+        color: #64748b;
+      }
+
+      /* letterhead */
+      .letterhead-html {
+        margin-bottom: 6px;
+      }
+      .letterhead-html img {
+        max-width: 100%;
+      }
+      .letterhead {
+        border-bottom: 2.5px solid #17657f;
+        margin-bottom: 14px;
+      }
+      .letterhead td {
+        vertical-align: middle;
+        padding-bottom: 8px;
+      }
+      .letterhead img {
+        max-height: 38px;
+        max-width: 180px;
+        vertical-align: middle;
+      }
+      .brand {
+        font-size: 17px;
+        font-weight: 700;
+        color: #17657f;
+        vertical-align: middle;
+      }
+      .logo + .brand {
+        margin-left: 8px;
+      }
+      .doc-type {
+        text-align: right;
+        color: #64748b;
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+
+      /* title and counts */
+      h1 {
+        font-size: 20px;
+        margin: 0 0 3px;
+      }
+      .lede {
+        color: #475569;
+        margin: 0 0 12px;
+      }
+      table.stats {
+        border-collapse: separate;
+        border-spacing: 8px 0;
+        margin: 0 -8px 16px;
+        width: auto;
+        min-width: 100%;
+      }
+      table.stats td {
+        width: 25%;
+        border: 1px solid #e2e8f0;
+        border-top: 3px solid #17657f;
+        border-radius: 6px;
+        padding: 8px 12px 9px;
+        background: #f8fafc;
+      }
+      .stat-label {
+        font-size: 8.5px;
+        font-weight: 600;
+        color: #64748b;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .stat-value {
+        font-size: 19px;
+        font-weight: 700;
+        margin-top: 2px;
+      }
+
+      /* the sheet */
+      table.list {
+        table-layout: fixed;
+      }
+      table.list th {
+        text-align: left;
+        font-size: 8px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #475569;
+        background: #f1f5f9;
+        border-bottom: 1.5px solid #cbd5e1;
+        padding: 6px 6px;
+      }
+      table.list td {
+        border-bottom: 1px solid #e2e8f0;
+        padding: 6px 6px;
+        vertical-align: top;
+        word-wrap: break-word;
+      }
+      table.list tr.odd td {
+        background: #fbfcfe;
+      }
+      .copy {
+        font-weight: 600;
+      }
+      .special {
+        display: block;
+        margin-top: 2px;
+        font-size: 8.5px;
+        color: #92400e;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 8px;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 8px;
+        margin: 0 2px 2px 0;
+        white-space: nowrap;
+      }
+      .tag.stage {
+        background: #f1f5f9;
+        color: #334155;
+      }
+      .tag.missed,
+      .tag.awaiting {
+        background: #fdecec;
+        color: #b42318;
+      }
+      .tag.approved {
+        background: #e7f5ee;
+        color: #166534;
+      }
+      .person {
+        display: block;
+      }
+      .none {
+        color: #94a3b8;
+      }
+      .empty {
+        border: 1px dashed #cbd5e1;
+        border-radius: 6px;
+        padding: 28px;
+        text-align: center;
+        color: #64748b;
+      }
+      .note {
+        margin-top: 10px;
+        color: #64748b;
+      }
+
+      /* the footer on every page (Frappe hands #footer-html to wkhtmltopdf) */
+      html body {
+        padding: 0 !important;
+      }
+      #footer-html {
+        padding-top: 4mm;
+        font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+        font-size: 8.5px;
+        color: #64748b;
+      }
+      .footer-rule {
+        border-top: 1px solid #cbd5e1;
+        padding-top: 5px;
+      }
+      .footer-right {
+        text-align: right;
+        white-space: nowrap;
+      }
+      .letterhead-footer {
+        margin-top: 5px;
+      }
+      .letterhead-footer img {
+        width: 100%;
+        height: auto !important;
+      }
+    </style>
+  </head>
+  <body>
+    {% if brand.letter_head %}
+    <!-- the site's default Letter Head, as Frappe prints it -->
+    <div class="letterhead-html">{{ brand.letter_head }}</div>
+    {% endif %}
+    <table class="letterhead">
+      <tr>
+        <td>
+          {% if not brand.letter_head %}{% if brand.logo %}<img
+            class="logo"
+            src="{{ brand.logo }}"
+            alt=""
+          />{% endif %}<span class="brand">{{ brand.name|e }}</span>{% endif %}
+        </td>
+        <td class="doc-type">{{ _("Content sheet") }}</td>
+      </tr>
+    </table>
+
+    <h1>{{ title|e }}</h1>
+    <p class="lede">
+      {{ period|e }}{% if filters %} · {{ filters|e }}{% endif %}
+    </p>
+
+    <table class="stats">
+      <tr>
+        <td>
+          <div class="stat-label">{{ _("Posts") }}</div>
+          <div class="stat-value">{{ counts.posts }}</div>
+        </td>
+        <td>
+          <div class="stat-label">{{ _("Published") }}</div>
+          <div class="stat-value">{{ counts.published }}</div>
+        </td>
+        <td>
+          <div class="stat-label">{{ _("Missed") }}</div>
+          <div class="stat-value">{{ counts.missed }}</div>
+        </td>
+        <td>
+          <div class="stat-label">{{ _("Awaiting client") }}</div>
+          <div class="stat-value">{{ counts.awaiting }}</div>
+        </td>
+      </tr>
+    </table>
+
+    {% if not rows %}
+    <div class="empty">{{ _("Nothing planned in these dates.") }}</div>
+    {% else %}
+    <table class="list">
+      <colgroup>
+        <col style="width: 10%" />
+        <col style="width: {{ '22%' if with_customer else '32%' }}" />
+        {% if with_customer %}
+        <col style="width: 10%" />
+        {% endif %}
+        <col style="width: 9%" />
+        <col style="width: 7%" />
+        <col style="width: 10%" />
+        {% for _field, _label in roles %}
+        <col style="width: 8%" />
+        {% endfor %}
+      </colgroup>
+      <thead>
+        <tr>
+          <th>{{ _("Date") }}</th>
+          <th>{{ _("Copy") }}</th>
+          {% if with_customer %}
+          <th>{{ _("Customer") }}</th>
+          {% endif %}
+          <th>{{ _("Platform") }}</th>
+          <th>{{ _("Type") }}</th>
+          <th>{{ _("Status") }}</th>
+          {% for _field, label in roles %}
+          <th>{{ _(label) }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr class="{{ 'odd' if loop.index is odd else '' }}">
+          <td class="mono">{{ row.when|e }}</td>
+          <td>
+            <span class="copy">{{ row.text|e }}</span>{% if row.special_day
+            %}<span class="special">{{ row.special_day|e }}</span>{% endif %}
+          </td>
+          {% if with_customer %}
+          <td class="muted">{{ row.client|e }}</td>
+          {% endif %}
+          <td class="muted">{{ row.platforms|e }}</td>
+          <td class="muted">{{ row.format|e }}</td>
+          <td>
+            {% if row.missed %}<span class="tag missed">{{ _("Missed") }}</span
+            >{% endif %}<span class="tag stage">{{ _(row.status)|e }}</span>{%
+            if row.approval == "awaiting" %}<span class="tag awaiting"
+              >{{ _("Awaiting client") }}</span
+            >{% elif row.approval == "approved" %}<span class="tag approved"
+              >{{ _("Client approved") }}</span
+            >{% endif %}
+          </td>
+          {% for field, _label in roles %}
+          <td>
+            {% for name in row.people[field] %}<span class="person"
+              >{{ name|e }}</span
+            >{% else %}<span class="none">—</span>{% endfor %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if truncated %}
+    <p class="note">
+      {{ _("Only the first {0} posts are listed. Narrow the filters to see the
+      rest.").format(rows|length) }}
+    </p>
+    {% endif %} {% endif %}
+
+    <div id="footer-html">
+      <table class="footer-rule">
+        <tr>
+          <td>
+            <b>{{ brand.name|e }}</b> · {{ title|e }} · {{ period|e }}<br />{{
+            _("Generated by {0} on {1}").format(generated_by, generated_on)|e }}
+          </td>
+          <td class="footer-right">
+            {{ _("Page") }} <span class="page"></span> {{ _("of") }}
+            <span class="topage"></span>
+          </td>
+        </tr>
+      </table>
+      {% if brand.letter_head_footer %}
+      <div class="letterhead-footer">{{ brand.letter_head_footer }}</div>
+      {% endif %}
+    </div>
+    {% if auto_print %}
+    <script>
+      window.onload = () => window.print();
+    </script>
+    {% endif %}
+  </body>
+</html>
