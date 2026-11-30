@@ -720,6 +720,10 @@ def keep(
 
     files = files if files is not None else file_rows(message)
     doc = new_message(conversation.row, message, author, sender_type, kind, files)
+    # phase 35: the voice notes and files to read are marked, and our shared post recognised
+    from helpdesk import inbox_media
+
+    inbox_media.before_keep(doc, message, conversation.settings)
     # a duplicate id (the other webhook's copy, a moment earlier) raises; the bridge retries
     # the event in a new transaction, which then finds the row
     doc.insert(ignore_permissions=True)
@@ -916,7 +920,10 @@ def person_replied_since(row, when) -> bool:
 
 
 def copy_files(message: str):
-    """Background job: a private copy of each file of the message, within the size limit."""
+    """Background job: a private copy of each file of the message, within the size limit. Then the
+    voice notes and files to read are read (phase 35, `inbox_media.after_copy`)."""
+    from helpdesk import inbox_media
+
     doc = frappe.get_doc(MESSAGE, message)
     if copy_rows(doc):
         doc.save(ignore_permissions=True)
@@ -924,12 +931,14 @@ def copy_files(message: str):
         from helpdesk.inbox_purposes import files_copied
 
         files_copied(doc)
+    # voice notes, pictures and files read for staff and the AI (phase 35)
+    inbox_media.after_copy(doc)
 
 
 def copy_rows(doc) -> bool:
     """A private copy of each of the message's files not copied yet, within the size limit;
-    whether any row changed (the caller saves). The copy of Chatwoot's history uses it too
-    (phase 36.6)."""
+    whether any row changed (the caller saves). The copy of Chatwoot's history uses it alone
+    (phase 36.6): no CV on a ticket, nothing read by the AI."""
     settings = frappe.get_cached_doc(SETTINGS)
     limit = max(cint(settings.get("max_file_mb")) or 25, 1) * MB
     host = urlparse(settings.get("base_url") or "").hostname

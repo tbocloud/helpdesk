@@ -37,6 +37,21 @@
 		"knowledge_in_replies",
 		"column_break_knowledge",
 		"knowledge_editors_team",
+		"media_section",
+		"voice_notes",
+		"pictures_and_files",
+		"shared_posts",
+		"cv_team",
+		"column_break_media",
+		"max_voice_minutes",
+		"max_read_mb",
+		"max_pdf_pages",
+		"voice_month_cap",
+		"files_month_cap",
+		"retention_section",
+		"delete_old_files",
+		"column_break_retention",
+		"keep_files_months",
 		"purposes_section",
 		"purposes_on",
 		"purpose_sure_percent",
@@ -290,6 +305,110 @@
 			"label": "Knowledge editors",
 			"options": "HD Team",
 			"description": "Besides System and Agent Managers, this team's members add and change company knowledge. Everyone who works Messages may read it."
+		},
+		{
+			"fieldname": "media_section",
+			"fieldtype": "Section Break",
+			"label": "Voice notes, pictures and files",
+			"depends_on": "messages_section",
+			"description": "What customers send besides text, read by the AI for staff and for its replies (docs/messages.md, phase 35). The models are chosen on the AI models page: Inbox → Voice notes and Pictures and files. Each switch is off by default; off, nothing is read."
+		},
+		{
+			"default": "0",
+			"fieldname": "voice_notes",
+			"fieldtype": "Check",
+			"label": "Voice notes",
+			"description": "A customer's voice note is turned into text (with English for staff when it is in another language). The text shows under the player, and the AI answers it."
+		},
+		{
+			"default": "0",
+			"fieldname": "pictures_and_files",
+			"fieldtype": "Check",
+			"label": "Pictures and files",
+			"description": "A customer's picture is described and its text read; a PDF's or document's text is read; a CV's key facts are kept for HR."
+		},
+		{
+			"default": "0",
+			"fieldname": "shared_posts",
+			"fieldtype": "Check",
+			"label": "Shared posts",
+			"description": "Our post, reel or ad shared into a chat (or its link pasted) is matched to Company knowledge by its Meta ID or link, and the AI answers from that campaign's items."
+		},
+		{
+			"fieldname": "cv_team",
+			"fieldtype": "Link",
+			"label": "CV facts for",
+			"options": "HD Team",
+			"description": "Besides System and Agent Managers, only this team's members see the key facts read from a CV. Empty: everyone who works Messages, as with the file itself."
+		},
+		{
+			"fieldname": "column_break_media",
+			"fieldtype": "Column Break"
+		},
+		{
+			"default": "5",
+			"fieldname": "max_voice_minutes",
+			"fieldtype": "Int",
+			"label": "Longest voice note (minutes)",
+			"non_negative": 1,
+			"description": "A longer voice note isn't turned into text; staff listen to it. Default 5."
+		},
+		{
+			"default": "10",
+			"fieldname": "max_read_mb",
+			"fieldtype": "Int",
+			"label": "Largest picture or file to read (MB)",
+			"non_negative": 1,
+			"description": "Bigger voice notes, pictures and files are kept but not read. Default 10."
+		},
+		{
+			"default": "10",
+			"fieldname": "max_pdf_pages",
+			"fieldtype": "Int",
+			"label": "PDF pages read",
+			"non_negative": 1,
+			"description": "The first pages of a PDF whose text is read. A scan sends its first 3 pages to the model. Default 10."
+		},
+		{
+			"default": "1000",
+			"fieldname": "voice_month_cap",
+			"fieldtype": "Int",
+			"label": "Voice notes a month",
+			"non_negative": 1,
+			"description": "At most this many voice notes turned into text this calendar month. Default 1000."
+		},
+		{
+			"default": "1000",
+			"fieldname": "files_month_cap",
+			"fieldtype": "Int",
+			"label": "Pictures and files a month",
+			"non_negative": 1,
+			"description": "At most this many pictures and files read this calendar month. Default 1000."
+		},
+		{
+			"fieldname": "retention_section",
+			"fieldtype": "Section Break",
+			"label": "Keeping customers' files",
+			"depends_on": "messages_section"
+		},
+		{
+			"default": "0",
+			"fieldname": "delete_old_files",
+			"fieldtype": "Check",
+			"label": "Delete customers' old files",
+			"description": "Every night, customers' files and voice notes older than the months below are deleted from TBO Support. The messages, transcripts and what the AI read stay. Off: files are kept."
+		},
+		{
+			"fieldname": "column_break_retention",
+			"fieldtype": "Column Break"
+		},
+		{
+			"default": "12",
+			"fieldname": "keep_files_months",
+			"fieldtype": "Int",
+			"label": "Keep customers' files (months)",
+			"non_negative": 1,
+			"description": "The owner's decision: 12 months."
 		},
 		{
 			"depends_on": "messages_section",

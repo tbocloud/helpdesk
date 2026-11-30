@@ -17,7 +17,13 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime, get_fullname, now_datetime, strip_html
 
-from helpdesk import ai_receptionist, channels, chat_messages, inbox_purposes
+from helpdesk import (
+    ai_receptionist,
+    channels,
+    chat_messages,
+    inbox_media,
+    inbox_purposes,
+)
 from helpdesk.utils import (
     add_assignment,
     agent_only,
@@ -46,6 +52,7 @@ MESSAGE_FIELDS = [
     "error",
     "reply_to",
     "chatwoot_message_id",
+    "shared_items",
     "copied_from_chatwoot",
 ]
 NEWEST_FIRST = "sent_at desc, chatwoot_message_id desc"
@@ -351,9 +358,19 @@ def _files_of(names: list[str]) -> dict:
             "size",
             "note",
             "source_url",
+            # what the AI read (phase 35)
+            "ai_status",
+            "ai_note",
+            "language",
+            "transcript",
+            "english",
+            "reading_kind",
+            "reading",
+            "cv_facts",
         ],
         order_by="idx asc",
     )
+    cv_allowed = inbox_media.can_see_cv()
     found = {}
     for f in rows:
         found.setdefault(f.parent, []).append(
@@ -365,6 +382,7 @@ def _files_of(names: list[str]) -> dict:
                 "note": f.note or "",
                 # a location's map link; a file's Chatwoot address stays on the server
                 "link": f.source_url if f.file_type == "Location" else "",
+                "ai": inbox_media.file_view(f, cv_allowed),
             }
         )
     return found
@@ -386,6 +404,8 @@ def _message(m, files: list[dict]) -> dict:
         # the ticket it came in on: the ticket page marks where each ticket starts (phase 39)
         "ticket": str(m.get("hd_ticket") or ""),
         "files": files,
+        # our post the customer shared, as Company knowledge items (phase 35)
+        "shared": inbox_media.shared_view(m.get("shared_items")),
         # copied from Chatwoot's history, not received live (phase 36.6)
         "copied": bool(m.get("copied_from_chatwoot")),
     }

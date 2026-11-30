@@ -57,6 +57,7 @@ from helpdesk import (
     channels,
     chat_messages,
     company_knowledge,
+    inbox_media,
     inbox_purposes,
     whatsapp_outreach,
 )
@@ -122,6 +123,8 @@ SELF_ASSERTED_CHANNELS = ("Channel::WebWidget",)
 
 MAX_TRANSCRIPT_MESSAGES = 20
 MAX_MESSAGE_CHARS = 800
+# a message with files: room for a voice note's transcript and what a file says (phase 35)
+MAX_MEDIA_MESSAGE_CHARS = 2400
 MAX_PROMPT_CHARS = 12000
 MAX_DESCRIPTION_TRANSCRIPT_CHARS = 4000
 MAX_SUBJECT_CHARS = 140
@@ -572,6 +575,9 @@ class ChatwootEvent:
                 if conversation.sender.can_answer_as_ai
                 else False
             )
+        if inbox_media.answer_after_reading(conversation, self.payload):
+            # a voice note or file is being read: its job answers once it is (phase 35)
+            return True
         return conversation.first_reply(self.payload)
 
 
@@ -955,7 +961,11 @@ class ChatConversation:
             )
         )
         # TBO's own facts found by meaning, while "Company knowledge in AI replies" is on (phase 33)
-        return company_knowledge.add_to_articles(articles, customer_text, self.settings)
+        articles = company_knowledge.add_to_articles(
+            articles, customer_text, self.settings
+        )
+        # our post the customer shared: its campaign's items first, while "Shared posts" is on
+        return inbox_media.add_shared_items(articles, messages, self.settings)
 
     def build_prompt(self, messages: list[dict], articles: list[dict]) -> str:
         knowledge, articles = company_knowledge.split(articles)
@@ -1862,7 +1872,12 @@ def transcript_lines(
         kind = message_type_of(message)
         if kind not in ("incoming", "outgoing") or message.get("private"):
             continue
-        text = truncate(message_text(message), MAX_MESSAGE_CHARS)
+        text = truncate(
+            message_text(message),
+            MAX_MEDIA_MESSAGE_CHARS
+            if message.get("attachments")
+            else MAX_MESSAGE_CHARS,
+        )
         if not text:
             continue
         if kind == "incoming":
@@ -1876,12 +1891,9 @@ def transcript_lines(
 
 
 def message_text(message: dict) -> str:
-    text = html_to_text(str(message.get("content") or ""))
-    attachments = [a for a in message.get("attachments") or [] if isinstance(a, dict)]
-    if attachments:
-        kinds = ", ".join(str(a.get("file_type") or "file") for a in attachments)
-        text = f"{text}\n[{_('Attachment')}: {kinds}]".strip()
-    return text
+    """A chat message as the AI reads it: its text and its attachments, with what was heard in its
+    voice notes and read in its pictures and files, and our post it shared (phase 35)."""
+    return inbox_media.text_for_ai(message)
 
 
 def message_html(message: dict) -> str:
