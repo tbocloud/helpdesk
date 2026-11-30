@@ -607,6 +607,10 @@ def keep(
             "files": files,
         }
     )
+    # phase 35: the voice notes and files to read are marked, and our shared post recognised
+    from helpdesk import inbox_media
+
+    inbox_media.before_keep(doc, message, conversation.settings)
     # a duplicate id (the other webhook's copy, a moment earlier) raises; the bridge retries
     # the event in a new transaction, which then finds the row
     doc.insert(ignore_permissions=True)
@@ -708,7 +712,10 @@ def touch(conversation, doc, files: list[dict]):
 
 
 def copy_files(message: str):
-    """Background job: a private copy of each file of the message, within the size limit."""
+    """Background job: a private copy of each file of the message, within the size limit. Then the
+    voice notes and files to read are read (phase 35, `inbox_media.after_copy`)."""
+    from helpdesk import inbox_media
+
     doc = frappe.get_doc(MESSAGE, message)
     settings = frappe.get_cached_doc(SETTINGS)
     limit = max(cint(settings.get("max_file_mb")) or 25, 1) * MB
@@ -727,13 +734,33 @@ def copy_files(message: str):
         from helpdesk.inbox_purposes import files_copied
 
         files_copied(doc)
+    # voice notes, pictures and files read for staff and the AI (phase 35)
+    inbox_media.after_copy(doc)
+
+
+# Instagram's media come from Meta's own servers, not TBO Chat's (Chatwoot passes Meta's address
+# for them): only these hosts, over https
+META_MEDIA_HOSTS = ("lookaside.fbsbx.com", "lookaside.facebook.com")
+META_MEDIA_DOMAINS = (".fbcdn.net", ".cdninstagram.com")
+
+
+def may_fetch(url: str, host: str | None) -> bool:
+    """A file TBO Chat itself serves, or Meta's media server for an Instagram file; never an
+    address a message could point anywhere."""
+    parsed = urlparse(url)
+    if host and parsed.hostname == host:
+        return True
+    name = (parsed.hostname or "").lower()
+    return parsed.scheme == "https" and (
+        name in META_MEDIA_HOSTS or name.endswith(META_MEDIA_DOMAINS)
+    )
 
 
 def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]:
     """(note, (file url, name, size) or None)."""
     url = row.source_url
-    if not host or urlparse(url).hostname != host:
-        # only files TBO Chat itself serves; never an address a message could point anywhere
+    if not may_fetch(url, host):
+        # only files TBO Chat (or Meta, for Instagram) serves
         return _("Not copied: the file isn't served by TBO Chat."), None
     try:
         data = download(url, limit)

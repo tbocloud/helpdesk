@@ -98,6 +98,8 @@ scheduler_events = {
             # the TBO AI gateway while every AI call goes through it (Phase 37): the managers are
             # told when it stops answering and when it answers again
             "helpdesk.ai_gateway.watch",
+            # a voice note or file whose reading never finished: the AI answers the chat anyway
+            "helpdesk.inbox_media.finish_stale",
         ],
         # every 10 minutes: new hub errors to the team's chat channel
         "*/10 * * * *": [
@@ -194,6 +196,9 @@ scheduler_events = {
         "helpdesk.crm_dashboard.sync.full_sync_all",
         # expired company knowledge drops out; new sources and missing vectors are indexed
         "helpdesk.company_knowledge.refresh",
+        # customers' files and voice notes past the months kept are deleted; the text stays
+        # (off by default; docs/messages.md, phase 35)
+        "helpdesk.inbox_media.clean_up_files",
     ],
     "hourly": [
         "helpdesk.triage.fail_stuck_triages",

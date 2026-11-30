@@ -233,6 +233,91 @@
               <div v-else class="text-p-sm italic text-ink-gray-6">
                 {{ f.note || __("{0} (not kept)", f.type) }}
               </div>
+              <!-- what the AI read of it (phase 35) -->
+              <div v-if="f.ai" class="mt-1 text-p-sm">
+                <div
+                  v-if="f.ai.status === 'Waiting'"
+                  class="italic text-ink-gray-5"
+                >
+                  {{
+                    f.type === "Audio"
+                      ? __("Turning into text…")
+                      : __("Reading…")
+                  }}
+                </div>
+                <template v-else-if="f.ai.status === 'Read'">
+                  <div
+                    v-if="f.type === 'Audio'"
+                    class="whitespace-pre-wrap break-words text-ink-gray-8"
+                  >
+                    <span
+                      v-if="f.ai.language"
+                      class="mr-1 rounded bg-surface-gray-3 px-1 text-xs uppercase text-ink-gray-6"
+                      >{{ f.ai.language }}</span
+                    >{{ f.ai.transcript || __("No words heard.") }}
+                  </div>
+                  <div
+                    v-if="f.ai.english"
+                    class="mt-1 whitespace-pre-wrap break-words text-ink-gray-6"
+                  >
+                    <span class="font-medium">{{ __("In English") }}:</span>
+                    {{ f.ai.english }}
+                  </div>
+                  <details v-if="f.ai.reading" class="mt-1">
+                    <summary class="cursor-pointer text-xs text-ink-gray-6">
+                      {{
+                        f.ai.kind
+                          ? __("What the AI read: {0}", __(f.ai.kind))
+                          : __("What the AI read")
+                      }}
+                    </summary>
+                    <div
+                      class="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-ink-gray-7"
+                    >
+                      {{ f.ai.reading }}
+                    </div>
+                  </details>
+                  <div
+                    v-if="Object.keys(f.ai.cv || {}).length"
+                    class="mt-1 rounded-lg bg-surface-gray-2 px-2 py-1"
+                  >
+                    <div class="text-xs font-medium text-ink-gray-7">
+                      {{ __("CV, for HR") }}
+                    </div>
+                    <div
+                      v-for="(value, key) in f.ai.cv"
+                      :key="key"
+                      class="text-xs text-ink-gray-7"
+                    >
+                      <span class="text-ink-gray-5">{{ cvLabel(key) }}:</span>
+                      {{ value }}
+                    </div>
+                  </div>
+                  <div
+                    v-else-if="f.ai.cv_hidden"
+                    class="mt-1 text-xs italic text-ink-gray-5"
+                  >
+                    {{ __("A CV: its key facts are shown to the HR team.") }}
+                  </div>
+                </template>
+                <div
+                  v-else-if="f.ai.note"
+                  class="text-xs italic text-ink-gray-5"
+                >
+                  {{ f.ai.note }}
+                </div>
+              </div>
+            </div>
+            <div
+              v-if="m.shared && m.shared.length"
+              class="mt-1 text-xs text-ink-gray-6"
+            >
+              {{
+                __(
+                  "Shared our post: {0}",
+                  m.shared.map((item) => item.title).join(", ")
+                )
+              }}
             </div>
             <div
               v-if="m.direction === 'Out' && m.kind !== 'Note' && m.status"
@@ -574,9 +659,36 @@ import {
 import { useRouter } from "vue-router";
 
 const API = "helpdesk.api.messages";
+const CV_LABELS: Record<string, string> = {
+  name: "Name",
+  role: "Role",
+  experience: "Experience",
+  current_job: "Current job",
+  skills: "Skills",
+  education: "Education",
+  location: "Location",
+  email: "Email",
+  phone: "Phone",
+  languages: "Languages",
+  summary: "Summary",
+};
+function cvLabel(key: string | number) {
+  return __(CV_LABELS[String(key)] || String(key));
+}
 // live updates do the work; this only covers a lost socket
 const REFRESH_MS = 60000;
 
+type Reading = {
+  status: "Waiting" | "Read" | "Skipped" | "Failed";
+  note: string;
+  language: string;
+  transcript: string;
+  english: string;
+  kind: string;
+  reading: string;
+  cv: Record<string, string>;
+  cv_hidden: boolean;
+};
 type FileItem = {
   type: string;
   url: string;
@@ -584,6 +696,7 @@ type FileItem = {
   size: number;
   note: string;
   link: string;
+  ai: Reading | null;
 };
 type Message = {
   name: string;
@@ -596,6 +709,7 @@ type Message = {
   status: string;
   error: string;
   files: FileItem[];
+  shared: { name: string; title: string }[];
 };
 type Conversation = {
   name: string;

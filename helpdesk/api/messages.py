@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime, get_fullname, now_datetime
 
-from helpdesk import ai_receptionist, chat_messages, inbox_purposes
+from helpdesk import ai_receptionist, chat_messages, inbox_media, inbox_purposes
 from helpdesk.utils import (
     add_assignment,
     agent_only,
@@ -243,6 +243,7 @@ def get_conversation(name: str) -> dict:
             "error",
             "reply_to",
             "chatwoot_message_id",
+            "shared_items",
         ],
         order_by="sent_at desc, chatwoot_message_id desc",
         limit=MESSAGES_SHOWN,
@@ -311,9 +312,19 @@ def _files_of(names: list[str]) -> dict:
             "size",
             "note",
             "source_url",
+            # what the AI read (phase 35)
+            "ai_status",
+            "ai_note",
+            "language",
+            "transcript",
+            "english",
+            "reading_kind",
+            "reading",
+            "cv_facts",
         ],
         order_by="idx asc",
     )
+    cv_allowed = inbox_media.can_see_cv()
     found = {}
     for f in rows:
         found.setdefault(f.parent, []).append(
@@ -325,6 +336,7 @@ def _files_of(names: list[str]) -> dict:
                 "note": f.note or "",
                 # a location's map link; a file's Chatwoot address stays on the server
                 "link": f.source_url if f.file_type == "Location" else "",
+                "ai": inbox_media.file_view(f, cv_allowed),
             }
         )
     return found
@@ -344,6 +356,8 @@ def _message(m, files: list[dict]) -> dict:
         "reply_to": cint(m.reply_to),
         "id": cint(m.chatwoot_message_id),
         "files": files,
+        # our post the customer shared, as Company knowledge items (phase 35)
+        "shared": inbox_media.shared_view(m.get("shared_items")),
     }
 
 
