@@ -844,6 +844,13 @@ def handle_activity(activity: dict) -> dict | None:
         )
         return None
     if kind == "invoke" and activity.get("name") == "adaptiveCard/action":
+        if not is_personal(activity):
+            # a card's button pressed in a channel or a group chat: nothing is done there
+            return invoke_answer(
+                assistant.text_card(
+                    _("Open this in your personal chat with TBO Copilot.")
+                )
+            )
         user = remember(activity)
         if not user:
             return invoke_answer(unknown_card(activity))
