@@ -133,20 +133,21 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertEqual(people.for_ticket(CUSTOMER, first)["user"], FIRST[0])
 
     def test_a_row_past_until_or_paused_does_not_count(self):
+        # Chitra, not Ivan: Ivan is the customer's ticket owner, never its developer
         set_customer_people(
             CUSTOMER,
             rows=[
                 row(people.DEVELOPER, FIRST[0], until=add_days(nowdate(), -1)),
                 row(people.DEVELOPER, SECOND[0], active=0),
-                row(people.DEVELOPER, OTHER[0], "Fallback 1"),
+                row(people.DEVELOPER, FIXER[0], "Fallback 1"),
             ],
         )
-        self.assertEqual(people.for_ticket(CUSTOMER)["user"], OTHER[0])
+        self.assertEqual(people.for_ticket(CUSTOMER)["user"], FIXER[0])
         set_customer_people(
             CUSTOMER,
             rows=[
                 row(people.DEVELOPER, FIRST[0], until=nowdate()),  # the last day counts
-                row(people.DEVELOPER, OTHER[0], "Fallback 1"),
+                row(people.DEVELOPER, FIXER[0], "Fallback 1"),
             ],
         )
         self.assertEqual(people.for_ticket(CUSTOMER)["user"], FIRST[0])
@@ -159,8 +160,8 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertTrue(found["why"].startswith("senior"))
         # then a common Developer
         make_hd_leave(SENIOR[0], nowdate(), nowdate())
-        self.settings(rows=[*self.COMMON_ROWS, row(people.DEVELOPER, OTHER[0])])
-        self.assertEqual(people.for_ticket(CUSTOMER)["user"], OTHER[0])
+        self.settings(rows=[*self.COMMON_ROWS, row(people.DEVELOPER, FIXER[0])])
+        self.assertEqual(people.for_ticket(CUSTOMER)["user"], FIXER[0])
 
     def test_the_customers_coordinator_chooses_when_no_developer_works(self):
         make_hd_leave(FIRST[0], nowdate(), nowdate())
@@ -204,6 +205,20 @@ class TestCopilotPeople(FrappeTestCase):
         self.customer(BARE, developers=[FIRST[0]])
         self.assertEqual(people.developers(BARE), [FIRST[0], SENIOR[0]])
         self.assertEqual(people.for_ticket(BARE)["user"], FIRST[0])
+
+    def test_the_backup_owner_is_never_the_developer_either(self):
+        # review of 30 Nov: also not as a holder of the ticket
+        frappe.db.set_value("HD Customer", CUSTOMER, "backup_ticket_owner", FIRST[0])
+        self.assertEqual(people.for_ticket(CUSTOMER)["user"], SECOND[0])
+        self.assertIn(FIRST[0], people.developers(CUSTOMER))  # still shown as set
+
+    def test_a_ticket_got_as_owner_is_not_a_developer_turn(self):
+        # review of 30 Nov: Asha owns the bare customer; its ticket isn't her turn as developer
+        self.customer(BARE, ticket_owner=FIRST[0])
+        with self.sent():
+            ticket = self.ticket(BARE)
+        self.assertIn(FIRST[0], get_open_assignees(ticket))
+        self.assertEqual(people.next_in_turn([FIRST[0], SECOND[0]]), FIRST[0])
 
     def test_only_active_agents_take_work_but_anyone_can_hear_news(self):
         plain = (

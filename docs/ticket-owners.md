@@ -55,7 +55,9 @@ gives a customer's new ticket to:
    of 28 Nov 2026): the customer's own Developers (HD Customer → Copilot People), then the common
    **Seniors**, then the common **Developers** (HDS Copilot Settings → People), Main before the
    fallbacks; the people working at one step **take turns** (`people.next_in_turn`: the one TBO AI
-   gave a ticket longest ago). Copilot's fix and hand-over tasks and approval cards go to the
+   gave a ticket longest ago; a ticket someone got as its customer's owner or backup isn't a
+   turn). The customer's owner and backup are never its developer, even when set in a Developer
+   row (`people.ticket_owners`). Copilot's fix and hand-over tasks and approval cards go to the
    developer, never to the ticket owner. Nobody is added twice.
 3. **Neither owner nor backup working, or none set:** the developer still takes it, and the
    customer's **Project Coordinators** choose who takes it: their card "Ticket #… from …: no ticket
