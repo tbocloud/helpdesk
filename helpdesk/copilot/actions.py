@@ -144,17 +144,43 @@ def approver_and_why(
         return (pending, get_datetime(last) if last else get_datetime("2000-01-01"))
 
     away = "; ".join(found["away"])
+    first_role, first_where = steps[0]
     if not found.get("working"):
         why = _("nobody set is working today ({0})").format(away)
     elif away:
         why = _("{0}, because {1}").format(people.label(found), away)
-    elif found.get("role") != steps[0][0]:
+    elif found.get("role") != first_role:
         why = _("{0}, because nobody is set as {1}").format(
-            people.label(found), _(steps[0][0]).lower()
+            people.label(found), _(first_role).lower()
         )
+    elif found.get("level") != people.LEVELS[0]:
+        why = _passed_main(found, first_role, first_where, exclude or set())
     else:
         why = ""
     return min(candidates, key=load), why
+
+
+def _passed_main(found: dict, role: str, where: str, exclude: set[str]) -> str:
+    """Why a later level of the first role approves, with nobody away: the Main level has
+    nobody set, or only the person who asked (nobody approves their own request)."""
+    from helpdesk.copilot import people
+
+    main = [
+        user
+        for group in people.groups(role, where)
+        if group["level"] == people.LEVELS[0]
+        for user in group["users"]
+    ]
+    if main and set(main) <= set(exclude):
+        return _("{0}, because {1} asked for it").format(
+            people.label(found),
+            ", ".join(frappe.utils.get_fullname(u) for u in main),
+        )
+    if not main:
+        return _("{0}, because nobody is set as {1} ({2})").format(
+            people.label(found), _(role).lower(), _(people.LEVELS[0])
+        )
+    return ""
 
 
 def request(

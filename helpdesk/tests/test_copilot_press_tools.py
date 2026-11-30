@@ -42,6 +42,8 @@ SITES = [
         "bench": "bench-0020",
     },
 ]
+# the release groups Copilot's Press role shows (a test may add more)
+GROUPS = ["bench-group-1"]
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -163,7 +165,13 @@ class FakePress:
             ]
             return rows[: args.get("limit") or 20]
         if doctype == "Release Group":
-            return [{"name": "bench-group-1"}]
+            # Press compares names without case (MariaDB's collation)
+            rows = [{"name": group} for group in GROUPS]
+            if filters.get("name"):
+                rows = [
+                    r for r in rows if r["name"].lower() == str(filters["name"]).lower()
+                ]
+            return rows[: args.get("limit") or 20]
         return []
 
 
@@ -429,6 +437,21 @@ class TestActions(PressCase):
         with self.assertRaises(frappe.ValidationError):
             press_tools.run("deploy", "india.example.com", self.one, "Web")
         self.assertEqual(frappe.db.count(actions.ACTION), before)
+
+    def test_a_group_past_the_first_page_is_found_by_its_name(self):
+        # review of #380: 250 groups sort before it, so the first 200 of a list would miss it
+        many = [f"aa-group-{i:03d}" for i in range(250)] + ["bench-group-1"]
+        patcher = patch(f"{__name__}.GROUPS", many)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.assertNotIn("bench-group-1", press_tools.release_groups())
+        self.assertEqual(press_tools.find_group("BENCH-GROUP-1"), "bench-group-1")
+        asked = press_tools.run("deploy", "Bench-Group-1", self.one, "Web")
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        self.assertEqual(
+            frappe.parse_json(approval.payload)["args"], {"name": "bench-group-1"}
+        )
+        self.assertIsNone(press_tools.find_group("bench-group"))
 
     def test_a_tampered_payload_never_runs(self):
         asked = press_tools.run("restart_bench", "bench-0020", self.one, "Web")

@@ -435,7 +435,8 @@ def sees_alerts(user: str) -> bool:
     for role in (INFRA, INFRA_SENIOR, COORDINATOR):
         if any(user in group["users"] for group in groups(role, "common")):
             return True
-    return user in leaders()
+    # the Leaders as set: not the Agent Managers who stand in for Leaders while none is set
+    return user in set_leaders()
 
 
 def coordinated_customers(user: str) -> list[str]:
@@ -971,8 +972,10 @@ def on_ticket_insert(doc, method=None):
                 now=frappe.flags.in_test,
             )
         alert = doc.get("ticket_type") == ALERT_TICKET_TYPE
+        # a customer with nobody in Copilot People still needs the choice when its owner and
+        # backup can't take the ticket (a Leader is asked then)
         if doc.get("custom_copilot_source") or (
-            not alert and not _configured(doc.customer)
+            not alert and not _configured(doc.customer) and not waits_for_a_choice(doc)
         ):
             return
         frappe.enqueue(
