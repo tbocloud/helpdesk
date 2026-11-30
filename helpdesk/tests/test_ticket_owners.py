@@ -13,10 +13,12 @@ from helpdesk.test_utils import (
     FakeCRM,
     call_as_user,
     call_mobile_as,
+    clear_common_people,
     get_open_assignees,
     get_ticket_owner_activity,
     hold_commits,
     make_assignment,
+    make_copilot_settings,
     make_department,
     make_hd_leave,
     make_owned_customer,
@@ -57,6 +59,8 @@ class TestTicketOwners(FrappeTestCase):
         make_tasky_user(*MANAGER, roles=("Agent Manager",))
         make_team(TEAM, [ROTATION[0]])
         make_owned_customer(CUSTOMER, OWNER[0], BACKUP[0])
+        # a developer from the site's common Copilot People would join every ticket here
+        clear_common_people()
 
     def ticket(self, **values) -> str:
         values.setdefault("status", "Open")
@@ -221,6 +225,26 @@ class TestTicketOwners(FrappeTestCase):
         ticket.save()
         self.assertNotIn(OTHER[0], get_open_assignees(name))
         self.assertEqual(len(get_ticket_owner_activity(name)), 1)
+
+    def test_the_sites_common_people_are_cleared_for_these_tests(self):
+        from helpdesk.copilot import people
+
+        make_copilot_settings(
+            copilot_people=[
+                {
+                    "role": people.SENIOR,
+                    "person": ROTATION[0],
+                    "level": "Main",
+                    "active": 1,
+                }
+            ]
+        )
+        self.assertEqual(people.developers(CUSTOMER), [ROTATION[0]])
+
+        clear_common_people()
+
+        self.assertEqual(people.developers(CUSTOMER), [])
+        self.assertEqual(get_open_assignees(self.ticket(customer=CUSTOMER)), [OWNER[0]])
 
     def test_a_team_change_never_clears_a_customers_ticket(self):
         # review of 30 Nov: the owner isn't in the new team, and keeps the ticket

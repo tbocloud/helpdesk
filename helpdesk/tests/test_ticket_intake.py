@@ -24,6 +24,7 @@ from helpdesk.test_utils import (
     INTAKE_INBOX,
     FakeCRM,
     call_as_user,
+    clear_common_people,
     get_feedback_mails,
     get_intake_logs,
     get_open_assignees,
@@ -334,6 +335,8 @@ class TestRouting(IntakeCase):
         make_team(TEAM, [AGENT[0]])
         make_ticket_type("Question")
         set_intake_settings(routes=[{"category": "Billing", "team": TEAM}])
+        # a developer from the site's common Copilot People would join the customer's tickets
+        clear_common_people()
 
     def ticket(self, **values) -> str:
         values.setdefault("status", "Open")
