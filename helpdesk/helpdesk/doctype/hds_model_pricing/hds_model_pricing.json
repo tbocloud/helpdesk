@@ -18,6 +18,7 @@
 		"column_break_pricing",
 		"cache_read_cost_per_1m",
 		"cache_write_cost_per_1m",
+		"audio_cost_per_minute",
 		"section_meta",
 		"pricing_source_url",
 		"last_synced_on",
@@ -105,6 +106,13 @@
 			"precision": "4"
 		},
 		{
+			"description": "USD per minute of audio, for a speech-to-text model priced by the minute (whisper-1). A model priced by tokens leaves it empty.",
+			"fieldname": "audio_cost_per_minute",
+			"fieldtype": "Float",
+			"label": "Audio (per minute)",
+			"precision": "4"
+		},
+		{
 			"fieldname": "section_meta",
 			"fieldtype": "Section Break",
 			"label": "Reference"
@@ -168,7 +176,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-26 18:00:00.000000",
+	"modified": "2026-11-30 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Model Pricing",

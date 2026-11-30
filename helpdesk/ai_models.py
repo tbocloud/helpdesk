@@ -684,6 +684,11 @@ def try_job(job: str) -> dict:
         if job in ai_engine.EMBEDDING_JOBS:
             # an embedding model makes vectors, not answers
             ai_engine.embed_with(provider, ["Connection test"], job=job)
+        elif job in ai_engine.TRANSCRIPTION_JOBS:
+            # a speech-to-text model hears a second of silence
+            ai_engine.transcribe_with(
+                provider, ai_engine.silent_wav(), "connection-test.wav", job=job
+            )
         else:
             ai_engine.complete(
                 provider,
@@ -887,6 +892,7 @@ def catalog(plan: list[dict] | None = None) -> list[dict]:
             "monthly_token_limit",
             "input_cost_per_1m",
             "output_cost_per_1m",
+            "audio_cost_per_minute",
             "on_gateway",
         ],
         order_by="listed desc, ai_provider asc, name asc",
@@ -905,6 +911,8 @@ def catalog(plan: list[dict] | None = None) -> list[dict]:
                 "used_m": round(ai_engine.month_tokens(row.name) / MILLION, 2),
                 "input_price": row.input_cost_per_1m or 0,
                 "output_price": row.output_cost_per_1m or 0,
+                # a speech-to-text model priced by the minute (phase 35)
+                "minute_price": row.audio_cost_per_minute or 0,
                 "benchmark": scores.get(row.name),
                 "used_for": jobs,
                 "used_by": used_by.get(row.name, []),
@@ -1326,6 +1334,7 @@ def save_model(values: dict) -> dict:
     for field, key in (
         ("input_cost_per_1m", "input_price"),
         ("output_cost_per_1m", "output_price"),
+        ("audio_cost_per_minute", "minute_price"),
     ):
         if key in values:
             price = flt(values.get(key))
