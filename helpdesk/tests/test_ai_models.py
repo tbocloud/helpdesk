@@ -719,8 +719,14 @@ class TestEveryApplication(ModelsCase):
         )
         # a level without a model leaves the gateway's own models; nothing of the sections
         self.assertIsNone(simple["primary"])
-        self.assertTrue(jobs["inbox_reply"]["coming"])
-        self.assertIsNone(jobs["inbox_reply"]["primary"])
+        self.assertTrue(jobs["inbox_purpose"]["coming"])
+        self.assertIsNone(jobs["inbox_purpose"]["primary"])
+        # the AI receptionist came with phase 32: it follows the sections until it has a model
+        self.assertFalse(jobs["inbox_reply"]["coming"])
+        self.assertEqual(jobs["inbox_reply"]["label"], "AI receptionist")
+        self.assertEqual(jobs["inbox_reply"]["primary"]["model"], "gpt-test-model")
+        inbox = next(a for a in result["applications"] if a["name"] == "Inbox")
+        self.assertFalse(inbox["coming"])
         # TBO Support's jobs still follow the sections
         self.assertEqual(jobs["triage"]["primary"]["model"], "gpt-test-model")
 
@@ -754,10 +760,29 @@ class TestEveryApplication(ModelsCase):
 
     def test_an_inbox_purpose_waits_for_its_phase(self):
         with self.assertRaises(frappe.ValidationError):
-            ai_models.save_job("inbox_reply", {"model": "deepseek-chat"})
+            ai_models.save_job("inbox_purpose", {"model": "deepseek-chat"})
         with self.assertRaises(frappe.ValidationError):
-            ai_models.try_job("inbox_reply")
-        self.assertEqual(ai_engine.get_providers("inbox_reply"), [])
+            ai_models.try_job("inbox_purpose")
+        self.assertEqual(ai_engine.get_providers("inbox_purpose"), [])
+
+    def test_the_ai_receptionist_takes_its_own_model_and_backup(self):
+        result = ai_models.save_job(
+            "inbox_reply", {"model": "deepseek-chat", "backup_model": "kimi-k2.6"}
+        )
+
+        reply = next(j for j in result["jobs"] if j["job"] == "inbox_reply")
+        self.assertEqual(
+            (reply["primary"]["model"], reply["fallback"]["model"]),
+            ("deepseek-chat", "kimi-k2.6"),
+        )
+        self.assertEqual(
+            [p.model for p in ai_engine.get_providers("inbox_reply")],
+            ["deepseek-chat", "kimi-k2.6"],
+        )
+        # the customers' ERP chat keeps its own job and model
+        self.assertNotIn(
+            "deepseek-chat", [p.model for p in ai_engine.get_providers("chat")]
+        )
 
     def test_trying_a_level_without_a_model_says_so(self):
         self.assertIn("Choose a model", ai_models.try_job("desktop_simple")["message"])
