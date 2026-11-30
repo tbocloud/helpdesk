@@ -6,6 +6,9 @@ from frappe.utils import add_to_date, now_datetime
 
 from helpdesk import error_alerts
 from helpdesk.api import chat_settings
+from helpdesk.helpdesk.doctype.hds_support_connection.hds_support_connection import (
+    OUTAGE_TITLE,
+)
 from helpdesk.test_utils import (
     TEST_TEAMS_CHANNEL_URL,
     enable_chat_notifications,
@@ -18,11 +21,11 @@ CHANNEL = TEST_TEAMS_CHANNEL_URL
 
 
 class TestErrorAlerts(FrappeTestCase):
+    # Error Log is a MyISAM table: a rollback never removes its rows, so the tests never delete
+    # the site's errors; the checkpoint starts now (only this test's errors are new) and each
+    # error a test makes is deleted when it ends
     def setUp(self):
-        self.addCleanup(frappe.db.rollback)
-        commit = patch.object(frappe.db, "commit")
-        commit.start()
-        self.addCleanup(commit.stop)
+        hold_commits(self)
         self.addCleanup(
             frappe.clear_document_cache, "HD Chat Settings", "HD Chat Settings"
         )
@@ -31,10 +34,11 @@ class TestErrorAlerts(FrappeTestCase):
             teams_channel_webhook=CHANNEL,
             post_error_alerts=1,
             ignored_error_titles="",
-            errors_checked_until=add_to_date(self.now, minutes=-10),
+            errors_checked_until=self.now,
         )
-        # only this test's errors count
-        frappe.db.delete("Error Log")
+
+    def error(self, title: str, at=None):
+        return make_error_log(title, at=at, test_case=self)
 
     def run_digest(self):
         with patch("helpdesk.error_alerts.post_to_channel") as post:
@@ -43,8 +47,8 @@ class TestErrorAlerts(FrappeTestCase):
 
     def test_new_errors_are_posted_once_grouped_by_title(self):
         for _i in range(3):
-            make_error_log("Ticket pull failed")
-        make_error_log("Triage failed")
+            self.error("Ticket pull failed")
+        self.error("Triage failed")
 
         post = self.run_digest()
 
@@ -60,7 +64,7 @@ class TestErrorAlerts(FrappeTestCase):
         self.assertFalse(self.run_digest().called)
 
     def test_errors_before_the_checkpoint_are_not_posted(self):
-        make_error_log("Old failure", at=add_to_date(self.now, hours=-2))
+        self.error("Old failure", at=add_to_date(self.now, hours=-2))
         self.assertFalse(self.run_digest().called)
 
     def test_ignored_and_chat_errors_are_left_out(self):
@@ -68,25 +72,25 @@ class TestErrorAlerts(FrappeTestCase):
             teams_channel_webhook=CHANNEL,
             post_error_alerts=1,
             ignored_error_titles="Noisy Import\n",
-            errors_checked_until=add_to_date(self.now, minutes=-15),
+            errors_checked_until=self.now,
         )
-        make_error_log("noisy import of contacts")
-        make_error_log("Chat escalation not posted")
+        self.error("noisy import of contacts")
+        self.error("Chat escalation not posted")
         self.assertFalse(self.run_digest().called)
 
-        make_error_log("Invoice sync failed")
+        self.error("Invoice sync failed")
         text = self.run_digest().call_args.args[0]
         self.assertIn("1 × Invoice sync failed", text)
         self.assertNotIn("Chat escalation", text)
 
     def test_long_lists_are_cut_short(self):
         for i in range(error_alerts.MAX_TITLES + 2):
-            make_error_log(f"Failure {chr(ord('A') + i)}")
+            self.error(f"Failure {chr(ord('A') + i)}")
         text = self.run_digest().call_args.args[0]
         self.assertIn("…and 2 more kind(s).", text)
 
     def test_nothing_is_posted_when_alerts_or_chat_are_off(self):
-        make_error_log("Ticket pull failed")
+        self.error("Ticket pull failed")
         frappe.db.set_single_value("HD Chat Settings", "post_error_alerts", 0)
         self.assertFalse(self.run_digest().called)
 
@@ -96,8 +100,8 @@ class TestErrorAlerts(FrappeTestCase):
 
     def test_titles_that_differ_only_by_a_number_are_one_line(self):
         for ticket in (101, 102, 103):
-            make_error_log(f"Status push failed for {ticket}")
-        make_error_log("Triage failed")
+            self.error(f"Status push failed for {ticket}")
+        self.error("Triage failed")
 
         text = self.run_digest().call_args.args[0]
         self.assertIn("3 × Status push failed for", text)
@@ -107,21 +111,33 @@ class TestErrorAlerts(FrappeTestCase):
 
 
 class TestMarkOldSyncErrorsSeen(FrappeTestCase):
+    # Error Log is a MyISAM table (no rollback): the site's own errors are never deleted or
+    # marked; the sync titles are narrowed to this test's own, and its errors are deleted after
     def setUp(self):
         hold_commits(self)
         self.addCleanup(frappe.set_user, "Administrator")
-        frappe.db.delete("Error Log")
+        self.assertIn("Ticket pull failed for ", error_alerts.SYNC_ERROR_TITLES)
+        self.assertIn(OUTAGE_TITLE, error_alerts.SYNC_ERROR_TITLES)
+        titles = patch.object(
+            error_alerts,
+            "SYNC_ERROR_TITLES",
+            ("Ticket pull failed for TBO-TEST-", f"{OUTAGE_TITLE} Test site"),
+        )
+        titles.start()
+        self.addCleanup(titles.stop)
         two_days_ago = add_to_date(now_datetime(), days=-2)
         self.old_sync = make_error_log(
-            "Ticket pull failed for TBO-CONN-2026-00002", at=two_days_ago
+            "Ticket pull failed for TBO-TEST-00002", at=two_days_ago, test_case=self
         ).name
         self.old_outage = make_error_log(
-            "Customer site unreachable: Metta", at=two_days_ago
+            f"{OUTAGE_TITLE} Test site", at=two_days_ago, test_case=self
         ).name
         self.new_sync = make_error_log(
-            "Ticket pull failed for TBO-CONN-2026-00001"
+            "Ticket pull failed for TBO-TEST-00001", test_case=self
         ).name
-        self.old_other = make_error_log("Triage failed", at=two_days_ago).name
+        self.old_other = make_error_log(
+            "Triage failed", at=two_days_ago, test_case=self
+        ).name
 
     def seen(self, name) -> int:
         return frappe.db.get_value("Error Log", name, "seen")
