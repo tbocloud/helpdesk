@@ -16,7 +16,7 @@ from helpdesk import intake, monitor
 from helpdesk.api.copilot_worker import WORKER_ROLE, claim_job, ensure_role
 from helpdesk.automation import automation_user, create_automation_user
 from helpdesk.consts import ALERT_TICKET_TYPE
-from helpdesk.copilot import actions, assistant, infra, press_tools, runs
+from helpdesk.copilot import actions, assistant, infra, people, press_tools, runs
 from helpdesk.copilot.mcp import registry
 from helpdesk.copilot.mcp.auth import identify_from
 from helpdesk.test_utils import (
@@ -264,6 +264,35 @@ class TestWhoHearsAnAlert(InfraCase):
                 )
                 frappe.set_user("Administrator")
                 self.assertEqual(listed == [ticket], sees)
+
+    def test_an_alert_is_only_given_to_its_people(self):
+        # review of 30 Nov: a coordinator could give an alert to anyone, who then kept a share
+        set_customer_people(self.customer, coordinators=[self.own_coordinator])
+        ticket = self.open_alert()
+        offered = [value for _title, value in people.choices(self.customer, alert=True)]
+        for user in (self.devops, self.senior, self.own_coordinator):
+            self.assertIn(user, offered)
+        for user in (self.every_developer, self.owner_of):
+            self.assertNotIn(user, offered)
+        with self.assertRaises(frappe.ValidationError):
+            people.choose(ticket, self.every_developer, self.own_coordinator)
+        from helpdesk.utils import add_assignment
+
+        with self.assertRaises(frappe.ValidationError):
+            add_assignment(
+                {
+                    "assign_to": [self.every_developer],
+                    "doctype": "HD Ticket",
+                    "name": ticket,
+                },
+                ignore_permissions=True,
+            )
+        # a person who may see it can be given it
+        people.choose(ticket, self.senior, self.own_coordinator)
+        self.assertIn(
+            self.senior,
+            json.loads(frappe.db.get_value("HD Ticket", ticket, "_assign") or "[]"),
+        )
 
     def test_without_its_own_coordinators_no_coordinator_hears_it(self):
         self.open_alert()

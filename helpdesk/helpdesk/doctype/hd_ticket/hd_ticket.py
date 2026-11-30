@@ -1923,12 +1923,38 @@ def _sees_every_alert(user: str) -> bool:
 
 
 def _may_see_alert(doc, user: str) -> bool:
-    """`_sees_every_alert`, or one of the alert customer's own Project Coordinators."""
+    return may_see_alert(user, doc.get("customer"))
+
+
+def may_see_alert(user: str, customer: str | None) -> bool:
+    """`_sees_every_alert`, or one of the alert customer's own Project Coordinators: the only
+    people an alert is shown to or may be given to (the owner, 28 Nov 2026)."""
     from helpdesk.copilot import people
 
-    return _sees_every_alert(user) or user in people.own_coordinators(
-        doc.get("customer")
+    return _sees_every_alert(user) or user in people.own_coordinators(customer)
+
+
+def refuse_alert_to_outsider(doc, method=None):
+    """ToDo validate: an infrastructure alert is never given to someone who may not see it.
+    Frappe would share the ticket with them, which would outlast the assignment (review of
+    30 Nov 2026); refusing here rolls the share back too."""
+    if doc.reference_type != "HD Ticket" or not doc.allocated_to:
+        return
+    if doc.status != "Open" or not (
+        doc.is_new() or doc.has_value_changed("allocated_to")
+    ):
+        return
+    ticket = frappe.db.get_value(
+        "HD Ticket", doc.reference_name, ["ticket_type", "customer"], as_dict=True
     )
+    if not ticket or ticket.ticket_type != ALERT_TICKET_TYPE:
+        return
+    if not may_see_alert(doc.allocated_to, ticket.customer):
+        frappe.throw(
+            _(
+                "{0} may not take an infrastructure alert: only the Infrastructure people, Infrastructure Seniors, Leaders and Project Coordinators do."
+            ).format(get_fullname(doc.allocated_to) or doc.allocated_to)
+        )
 
 
 def _without_others_alerts(user: str, query: str | None) -> str | None:
