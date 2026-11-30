@@ -58,7 +58,7 @@
           :title="__('Departments and channels')"
           :description="
             __(
-              'Who is in the stand-up, and the Teams channel each department\'s summary goes to. With none listed, everyone is in and every summary goes to the escalation channel.'
+              'Who is in the stand-up, and the Teams channel each department\'s summary goes to: the TBO Copilot bot\'s channel first, else the workflow URL. With none listed, everyone is in and every summary goes to the escalation channel.'
             )
           "
         >
@@ -107,13 +107,26 @@
                   </template>
                 </Button>
               </div>
+              <FormControl
+                v-if="data?.chat.platform === 'Microsoft Teams'"
+                v-model="row.botChannel"
+                type="select"
+                class="w-full sm:w-64"
+                :label="__('Teams channel (TBO Copilot bot)')"
+                :description="
+                  __(
+                    'Add TBO Copilot to the team in Teams and its channels appear here. Empty: the workflow URL below.'
+                  )
+                "
+                :options="channelOptions"
+              />
               <SecretField
                 v-if="data?.chat.platform === 'Microsoft Teams'"
                 v-model="row.edit"
                 :label="__('Teams channel workflow URL')"
                 :description="
                   __(
-                    'Teams Workflow template \'Post to a channel when a webhook request is received\'. Empty: the escalation channel.'
+                    'The fallback until Workflows are removed. Teams Workflow template \'Post to a channel when a webhook request is received\'. Empty: the escalation channel.'
                   )
                 "
                 :status="row.status"
@@ -198,9 +211,15 @@ import SettingsSection from "../SettingsSection.vue";
 
 interface SettingsData {
   settings: Record<string, any>;
-  departments: { department: string; channel: SecretStatus }[];
+  departments: {
+    department: string;
+    bot_channel: string;
+    channel: SecretStatus;
+  }[];
   /** departments with content work, and whether their stand-up shows it */
   content: ContentRow[];
+  /** the channels the TBO Copilot bot knows (HDS Teams Channel) */
+  teams_channels: { value: string; label: string; active: boolean }[];
   chat: { enabled: boolean; platform: string; fallback_channel: boolean };
 }
 
@@ -212,6 +231,7 @@ interface ContentRow {
 interface Row {
   key: number;
   department: string;
+  botChannel: string;
   status: SecretStatus;
   edit: SecretEdit;
 }
@@ -281,6 +301,7 @@ function load(data: SettingsData) {
   rows.value = data.departments.map((d) => ({
     key: nextKey++,
     department: d.department,
+    botChannel: d.bot_channel || "",
     status: d.channel,
     edit: { mode: "keep", value: "" },
   }));
@@ -291,7 +312,7 @@ function load(data: SettingsData) {
 function snapshot() {
   return JSON.stringify([
     form.value,
-    rows.value.map((r) => [r.department, secretValue(r.edit)]),
+    rows.value.map((r) => [r.department, r.botChannel, secretValue(r.edit)]),
     content.value,
   ]);
 }
@@ -302,12 +323,20 @@ const settings = createResource({
   onSuccess: load,
 });
 const data = computed(() => settings.data as SettingsData | undefined);
+const channelOptions = computed(() => [
+  { label: __("None"), value: "" },
+  ...(data.value?.teams_channels ?? []).map((c) => ({
+    value: c.value,
+    label: c.active ? c.label : __("{0} (the bot left it)", c.label),
+  })),
+]);
 const isDirty = computed(() => !!form.value && snapshot() !== initial.value);
 
 function addRow() {
   rows.value.push({
     key: nextKey++,
     department: "",
+    botChannel: "",
     status: { set: false, masked: "" },
     edit: { mode: "replace", value: "" },
   });
@@ -322,9 +351,12 @@ const save = createResource({
       .filter((r) => r.department)
       .map((r) => {
         const webhook = secretValue(r.edit);
-        return webhook === undefined
-          ? { department: r.department }
-          : { department: r.department, channel_webhook: webhook };
+        const row: Record<string, string> = {
+          department: r.department,
+          bot_channel: r.botChannel,
+        };
+        if (webhook !== undefined) row.channel_webhook = webhook;
+        return row;
       });
     values.content_off = content.value
       .filter((c) => !c.include)

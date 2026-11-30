@@ -4,9 +4,10 @@ The rules live in helpdesk.standup; docs/standup.md describes both.
 """
 
 import frappe
+from frappe import _
 
 from helpdesk import standup
-from helpdesk.api.chat_settings import mask
+from helpdesk.api.chat_settings import channel_options, mask
 from helpdesk.api.follow_ups import check_admin
 from helpdesk.utils import agent_only
 
@@ -105,7 +106,8 @@ def get_settings() -> dict:
 def save_settings(values: dict | str) -> dict:
     """Plain fields as sent. Departments in the order sent; a row's channel URL only
     changes when `channel_webhook` is sent (a value replaces it, "" removes it), since
-    a Teams workflow URL is a secret and never goes back to the browser.
+    a Teams workflow URL is a secret and never goes back to the browser; its TBO Copilot
+    bot channel only when `bot_channel` is sent ("" or null clears it).
     `content_off`: the departments whose stand-up leaves out the content calendar."""
     check_admin()
     values = frappe.parse_json(values) or {}
@@ -126,7 +128,19 @@ def save_settings(values: dict | str) -> dict:
                     if old
                     else ""
                 )
-            rows.append({"department": department, "channel_webhook": webhook or ""})
+            if "bot_channel" in raw:
+                bot_channel = raw.get("bot_channel") or None
+                if bot_channel and bot_channel != (old and old.get("bot_channel")):
+                    check_bot_channel(bot_channel, department)
+            else:
+                bot_channel = old.get("bot_channel") if old else None
+            rows.append(
+                {
+                    "department": department,
+                    "channel_webhook": webhook or "",
+                    "bot_channel": bot_channel,
+                }
+            )
         doc.set("departments", rows)
     if "content_off" in values:
         doc.set(
@@ -141,10 +155,21 @@ def save_settings(values: dict | str) -> dict:
     return settings_payload(frappe.get_doc(standup.SETTINGS))
 
 
+def check_bot_channel(channel: str, department: str):
+    """A newly picked bot channel must be one the TBO Copilot bot is still in."""
+    if not frappe.db.get_value("HDS Teams Channel", channel, "active"):
+        frappe.throw(
+            _(
+                "{0}: the bot is no longer in that channel. Add the bot to its team again, or pick another channel."
+            ).format(department)
+        )
+
+
 def settings_payload(doc) -> dict:
     from helpdesk.chat_notifications import get_settings as chat_settings
 
     chat = chat_settings()
+    teams = chat.platform == "Microsoft Teams"
     return {
         "settings": {
             f: (doc.get(f) if doc.get(f) is not None else default(f))
@@ -153,6 +178,7 @@ def settings_payload(doc) -> dict:
         "departments": [
             {
                 "department": row.department,
+                "bot_channel": row.get("bot_channel") or "",
                 "channel": channel_status(
                     row.get_password("channel_webhook", raise_exception=False)
                 ),
@@ -160,12 +186,20 @@ def settings_payload(doc) -> dict:
             for row in doc.departments
         ],
         "content": content_switches(doc),
+        "teams_channels": channel_options(
+            [row.get("bot_channel") for row in doc.departments]
+        )
+        if teams
+        else [],
         "chat": {
             "enabled": bool(chat.enabled),
             "platform": chat.platform,
             "fallback_channel": bool(
-                chat.get_password("teams_channel_webhook", raise_exception=False)
-                if chat.platform == "Microsoft Teams"
+                (
+                    chat.get("teams_bot_channel")
+                    or chat.get_password("teams_channel_webhook", raise_exception=False)
+                )
+                if teams
                 else chat.slack_escalation_channel
             ),
         },
