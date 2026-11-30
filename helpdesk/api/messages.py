@@ -23,7 +23,7 @@ from helpdesk.utils import (
     get_agents_team,
 )
 
-VIEWS = ("mine", "team", "unassigned", "waiting", "ai", "all")
+VIEWS = ("mine", "team", "unassigned", "waiting", "ai", "spam", "all")
 MAX_TEXT = 4096
 MAX_FILES = 10
 PAGE = 30
@@ -49,7 +49,11 @@ def _chat(name: str):
     row = frappe.get_doc(chat_messages.CONVERSATION, name)
     if row.hd_ticket and not chat_messages.in_messages(row.hd_ticket):
         frappe.throw(_("This conversation's ticket is in Support now."))
-    return ChatConversation(row, frappe.get_single(chat_messages.SETTINGS))
+    settings = frappe.get_single(chat_messages.SETTINGS)
+    if not chat_messages.row_in_messages(settings, row):
+        # its inbox is left out of Messages (HD Chatwoot Settings → Channels)
+        frappe.throw(_("This conversation's inbox isn't in Messages."))
+    return ChatConversation(row, settings)
 
 
 # --- the list ---------------------------------------------------------------------------------------
@@ -63,7 +67,8 @@ def get_conversations(
     cursor: int | str | None = None,
     limit: int | str = PAGE,
 ) -> dict:
-    """The Messages list: newest message first. Every view but All leaves closed chats out."""
+    """The Messages list: newest message first. Every view but All and Spam leaves closed chats
+    out; every view but Spam leaves spam out."""
     _require_use()
     if view not in VIEWS:
         frappe.throw(_("Unknown view: {0}").format(view))
@@ -91,14 +96,22 @@ def get_conversations(
             chat.last_message,
             chat.last_message_at,
             chat.window_closes_at,
+            chat.waiting_since,
+            chat.spam,
             ticket.status.as_("ticket_status"),
             ticket.agent_group,
             ticket._assign,
         )
         # Messages only: a chat whose ticket moved to Support is worked there
         .where(ticket.name.isnull() | (ticket.custom_section == chat_messages.MESSAGES))
+        # and only the inboxes in Messages (Channels)
+        .where(chat_messages.inbox_condition(chat, _settings()))
     )
-    if view != "all":
+    if view == "spam":
+        query = query.where(chat.spam == 1)
+    else:
+        query = query.where(chat.spam == 0)
+    if view not in ("all", "spam"):
         query = query.where(chat.status != "Resolved")
     user = frappe.session.user
     if view == "mine":
@@ -142,6 +155,7 @@ def _row(r) -> dict:
     assignees = []
     with contextlib.suppress(ValueError):
         assignees = json.loads(r._assign or "[]")
+    overdue, waited = chat_messages.over_target(r, _settings())
     return {
         "name": r.name,
         "channel": CHANNEL_LABELS.get(r.channel or "", r.channel or ""),
@@ -159,6 +173,10 @@ def _row(r) -> dict:
         "last_message": r.last_message or "",
         "last_message_at": r.last_message_at,
         "window": _window(r.channel, r.window_closes_at),
+        # waiting for a person's reply: minutes, and whether over the response target
+        "waiting_minutes": waited,
+        "overdue": overdue,
+        "spam": bool(r.spam),
     }
 
 
@@ -232,7 +250,17 @@ def get_conversation(name: str) -> dict:
         "ticket": _ticket_card(row.hd_ticket),
         "earlier": _earlier_tickets(row),
         "messages": [_message(m, files.get(m.name, [])) for m in messages],
-        "can_move_to_support": bool(row.hd_ticket),
+        "can_move_to_support": bool(row.hd_ticket) and not row.spam,
+        "spam": _spam_card(row),
+    }
+
+
+def _spam_card(row) -> dict | None:
+    if not row.spam:
+        return None
+    return {
+        "by": get_fullname(row.spam_marked_by) if row.spam_marked_by else "",
+        "at": row.spam_marked_at,
     }
 
 
@@ -368,9 +396,12 @@ def send_message(
     uploads = _uploads(files)
     if not text and not uploads:
         frappe.throw(_("Write a message or add a file first."))
+    private = bool(cint(private))
+    if not private:
+        # the signature counts towards the limit: the channel takes the whole text
+        text = _signed(text)
     if len(text) > MAX_TEXT:
         frappe.throw(_("A message is at most {0} characters.").format(MAX_TEXT))
-    private = bool(cint(private))
     window = _window(chat.row.channel, chat.row.window_closes_at)
     if not private and window and not window["open"]:
         frappe.throw(
@@ -413,6 +444,18 @@ def send_message(
             {"attached_to_doctype": chat_messages.MESSAGE, "attached_to_name": kept},
         )
     return {"message": kept}
+
+
+def _signed(text: str) -> str:
+    """A person's reply with the signature of the settings under it, when one is set; not on a
+    message of files alone."""
+    signature = (_settings().get("reply_signature") or "").strip()
+    if not signature or not text:
+        return text
+    full = get_fullname(frappe.session.user) or ""
+    first = full.split(" ")[0]
+    signature = signature.replace("{first_name}", first).replace("{full_name}", full)
+    return f"{text}\n\n{signature.strip()}"
 
 
 def _uploads(files) -> list[tuple]:
@@ -613,3 +656,30 @@ def move_to_support(ticket: str) -> dict:
         "ticket": chat_messages.move_to_support(ticket),
         "section": chat_messages.SUPPORT,
     }
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def mark_spam(name: str) -> dict:
+    """ "Mark as spam": the ticket closes and the chat closes in TBO Chat. The contact's new messages
+    are still kept, but open no ticket and get no AI reply until a person clears the mark."""
+    _require_use()
+    chat = _chat(name)
+    marked = chat_messages.mark_spam(chat, frappe.session.user)
+    return {"conversations": marked}
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def clear_spam(name: str) -> dict:
+    """ "Not spam": the contact's next message opens a new ticket and the AI answers again."""
+    _require_use()
+    chat = _chat(name)
+    return {"conversations": chat_messages.clear_spam(chat)}
+
+
+@frappe.whitelist(methods=["POST"])
+def load_inboxes() -> dict:
+    """HD Chatwoot Settings → Channels → Load inboxes: the account's inboxes from TBO Chat."""
+    frappe.only_for("System Manager")
+    return chat_messages.load_inboxes()

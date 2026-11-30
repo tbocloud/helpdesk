@@ -61,6 +61,8 @@ export interface NavItem {
   query?: Record<string, string>;
   /** key of `helpdesk.api.sidebar.get_nav_counts` shown as the badge */
   countKey?: string;
+  /** a count shown in red beside the badge: work over its target (Messages' response target) */
+  alertKey?: string;
   ticketWorkersOnly?: boolean;
   /** Messages: managers and the front-desk team, while the Messages section is on */
   messagesOnly?: boolean;
@@ -310,6 +312,7 @@ export const agentNavAreas: NavArea[] = [
             icon: LucideMessagesSquare,
             to: "Messages",
             countKey: "messages",
+            alertKey: "messages_overdue",
             messagesOnly: true,
           },
           {

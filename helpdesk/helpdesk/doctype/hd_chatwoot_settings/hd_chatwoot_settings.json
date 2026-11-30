@@ -45,7 +45,15 @@
 		"whatsapp_country_code",
 		"column_break_whatsapp",
 		"whatsapp_auto_send",
-		"whatsapp_templates"
+		"whatsapp_templates",
+		"channels_section",
+		"inboxes",
+		"messages_replies_section",
+		"response_target_minutes",
+		"column_break_messages_replies",
+		"reply_signature",
+		"customer_chats_section",
+		"customer_chats"
 	],
 	"fields": [
 		{
@@ -316,6 +324,55 @@
 			"fieldtype": "Table",
 			"label": "Approved templates",
 			"options": "HD WhatsApp Template"
+		},
+		{
+			"fieldname": "channels_section",
+			"fieldtype": "Section Break",
+			"label": "Channels",
+			"depends_on": "messages_section",
+			"description": "Which TBO Chat inboxes feed Messages. Load inboxes (the button at the top) reads them from TBO Chat and keeps what you ticked. With the table empty, every inbox but email is in Messages and has the AI. Once it has rows, it is the list: an inbox missing from it is off until Load inboxes adds it."
+		},
+		{
+			"fieldname": "inboxes",
+			"fieldtype": "Table",
+			"label": "Inboxes",
+			"options": "HD Chatwoot Inbox"
+		},
+		{
+			"fieldname": "messages_replies_section",
+			"fieldtype": "Section Break",
+			"label": "Messages",
+			"depends_on": "messages_section"
+		},
+		{
+			"default": "0",
+			"fieldname": "response_target_minutes",
+			"fieldtype": "Int",
+			"label": "Response target (minutes)",
+			"non_negative": 1,
+			"description": "A chat with a person whose customer has waited longer than this for a person's reply shows as over the target in Messages and in the sidebar, e.g. 15. 0: no target."
+		},
+		{
+			"fieldname": "column_break_messages_replies",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "reply_signature",
+			"fieldtype": "Data",
+			"label": "Signature on replies",
+			"description": "Added under each reply a person sends from Messages, never under the AI's, notes or templates. {first_name} and {full_name} become the sender's name, e.g. \"— {first_name}, TBO\". Empty: no signature."
+		},
+		{
+			"fieldname": "customer_chats_section",
+			"fieldtype": "Section Break",
+			"label": "Support: customer chats"
+		},
+		{
+			"default": "0",
+			"fieldname": "customer_chats",
+			"fieldtype": "Check",
+			"label": "Customer chats in Support",
+			"description": "Support → Customer chats: the chats in customers' ERP (TBO Support Client app), live while the AI talks, for the people who work Support's tickets. Off: the menu, its count and its screen are closed; the chats themselves go on as before."
 		}
 	],
 	"index_web_pages_for_search": 0,
