@@ -1,6 +1,6 @@
 # Messages section (TBO Copilot phase 32)
 
-**Status:** phase 32 built (steps 1–6), waiting for the owner's local test; not released yet. Plan: the design
+**Status:** phase 32 built (steps 1–7), waiting for the owner's local test; not released yet. Plan: the design
 repo's `phases/one-inbox-plan.md`, section 5.
 
 TBO Support answers WhatsApp, Instagram, the Facebook Page and the website chat itself. Chatwoot (TBO Chat) stays
@@ -224,9 +224,11 @@ moved to Support or raised by the AI. With the Messages section on, the bridge k
 The Support chat in each customer's ERP (the TBO Support Client app) already reached TBO Support: Copilot's chat engine
 answers it and keeps every message (HDS Conversation). Until now, staff saw a chat only once its ticket existed.
 
-**Who:** the people who work Support's tickets (System and Agent Managers, and the ERP team, `can_work_tickets`).
-The menu item **Support → Customer chats** and its badge (chats waiting for a person) follow it, and so does every
-call (`helpdesk.api.customer_chats`). The customer's project team sees the chat once its ticket exists, as before
+**Switch:** HD Chatwoot Settings → *Support: customer chats* → **Customer chats in Support** (off by default; step 7).
+
+**Who:** the people who work Support's tickets (System and Agent Managers, and the ERP team, `can_work_tickets`),
+while the switch is on (`customer_chats.can_use`). The menu item **Support → Customer chats** and its badge (chats
+waiting for a person) follow it, and so does every call (`helpdesk.api.customer_chats`). The customer's project team sees the chat once its ticket exists, as before
 (decision 14's fuller version is later).
 
 **The page** (`/helpdesk/customer-chats`; `desk/src/pages/customer-chats/`):
@@ -331,6 +333,109 @@ Facebook chat asks this when it is resolved, instead of "This has been resolved"
 - `ai_engine.APPLICATIONS`: `inbox_reply` no longer "coming".
 
 **Tests:** `helpdesk/tests/test_ai_receptionist.py`.
+
+## Step 8: channels, response target, signature and spam (built)
+
+All of these are in **HD Chatwoot Settings** (`/app/hd-chatwoot-settings`), each off or empty by default.
+
+### Channels: which inboxes feed Messages
+
+**The table** (*Channels*, child doctype **HD Chatwoot Inbox**): one row per TBO Chat inbox, with
+- the inbox id, its name and its channel (`Channel::Whatsapp`, `Channel::Email` and so on);
+- **In Messages:** its messages are kept and get Messages tickets;
+- **AI replies:** the AI answers its new chats first (where TBO AI is the inbox's agent bot).
+
+**Load inboxes** (the button at the top of the form; `helpdesk.api.messages.load_inboxes`, System Managers) reads the
+account's inboxes from TBO Chat (`GET /inboxes`):
+- inboxes already in the table keep their ticks; their names are refreshed;
+- new inboxes start with both ticks on, except email inboxes, which start with both off;
+- inboxes TBO Chat no longer has leave the table;
+- when TBO Chat doesn't answer, it says so and changes nothing.
+
+**The rule** (`chat_messages.inbox_switch`), decided for this step:
+- **An empty table:** every inbox is in Messages and has the AI, except email inboxes. support@ reaches TBO Support
+  through its own email account already, and its TBO Chat inbox also gets the Grafana alert mails.
+- **A table with rows is the list:** an inbox missing from it is out of Messages and has no AI until *Load inboxes*
+  adds it. A new inbox in TBO Chat therefore changes nothing until someone looks at it.
+- **The table applies while *Keep messages in TBO Support* is on.** With that switch off, the AI answers in every bot
+  inbox, as before.
+
+**An inbox out of Messages** is treated as before the Messages section:
+- nothing of it is kept, and its agents' messages are ignored (`ignore_reason`, `chat_messages.keep`);
+- no Messages ticket: a ticket only when the AI raises one or an agent adds the label `ticket`;
+- it is not in the Messages list, and its chats can't be opened there.
+
+**AI replies off:** a new chat in that inbox goes straight to a person (opened in TBO Chat, on the hand-off team),
+as with *AI answers new chats first* off (`ChatwootEvent.answer_first`). `chat_messages.ai_replies_in` is the one
+check for it.
+
+### Response target
+
+**Setting:** *Messages* → **Response target (minutes)**, 0 by default (no target); 15 is the plan's figure.
+
+**How the wait is measured** (HD Chat Conversation's new field **Waiting For a Person Since**, kept by
+`chat_messages.touch`):
+- it starts at the customer's first message that no person has answered yet;
+- a person's reply ends it: text, files or a template, from Messages, the ticket page or TBO Chat's own screens;
+- the AI's replies don't end it;
+- a resolved chat waits for nobody (`ChatConversation.set_values`).
+
+**Over the target** (`chat_messages.over_target`) means: the chat is with a person (not the AI's, not spam), and the
+customer has waited the target or longer. It shows:
+- in the Messages list, as a red *Waiting 20 min* badge on the chat;
+- in the sidebar, as a red count beside the Messages badge (`messages_overdue` in `get_nav_counts`): the chats over
+  the target that are the person's own, or nobody's yet.
+
+The AI's own chats never count: it answers within seconds, and a chat it hands over starts counting from the
+customer's first unanswered message. SLA (step 3) stays the measure on the tickets themselves.
+
+### Signature on replies
+
+**Setting:** *Messages* → **Signature on replies**, empty by default (no signature), for example `— {first_name}, TBO`.
+`{first_name}` and `{full_name}` become the sender's name.
+
+It goes under each reply a person sends from Messages (`send_message`), after a blank line. Never under the AI's
+replies, internal notes, templates (Meta fixes their text) or a message of files alone. It counts towards the 4,096
+characters a message may have.
+
+### Spam
+
+**Mark as spam** (in the chat's header; `helpdesk.api.messages.mark_spam`, for those who may use Messages):
+- the conversation is marked **Spam**, with who marked it and when;
+- its Messages ticket is **Closed** (so it never reopens), with a comment; closing it resolves the chat in TBO
+  Chat (step 2); a chat without a ticket is resolved in TBO Chat directly;
+- the same contact's other Messages chats (one Chatwoot contact can have several) are marked and closed too; a chat
+  of theirs that was moved to Support is left alone.
+
+**After that, a new message from the contact** (`ChatwootEvent.on_message`):
+- is still kept and shows in the chat;
+- opens no ticket;
+- gets no AI reply;
+- a new conversation of the same contact is marked Spam at its first message.
+
+**Not spam** (`clear_spam`) takes the mark off the contact's chats. Their next message opens a new ticket (the closed
+one stays closed) and the AI answers again.
+
+**The list:** a **Spam** view shows the marked chats; every other view leaves them out. Nothing is blocked in TBO
+Chat itself, so the messages keep arriving and stay readable here (the plan's "block in Chatwoot" was set aside: a
+blocked contact's messages would not reach TBO Support at all).
+
+### Customer chats switch
+
+**Customer chats in Support** (*Support: customer chats*), off by default. Off:
+- the menu item and its count are hidden (`can_use_customer_chats`, `get_nav_counts`);
+- every call of `helpdesk.api.customer_chats` is refused;
+- no live updates are sent;
+- the customers' ERP chats themselves go on as before: the AI answers, tickets are raised, replies on the ticket page
+  reach the chat.
+
+**Code:** `helpdesk/chat_messages.py` (channels, response target, spam), `ChatwootEvent.on_message` and
+`answer_first`, `helpdesk/api/messages.py`, `helpdesk/api/customer_chats.py`, `helpdesk/api/sidebar.py`,
+`desk/src/pages/messages/`, `hd_chatwoot_settings.js`.
+
+**Tests:** `helpdesk/tests/test_messages_settings.py`; the switch in `helpdesk/tests/test_customer_chats.py`.
+
+**How the owner tests phase 32:** `docs/messages-test-guide.md`.
 
 ## Next steps
 
