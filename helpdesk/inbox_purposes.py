@@ -61,6 +61,13 @@ READS = 3
 READ_MESSAGES = 5
 READ_MESSAGE_CHARS = 600
 MAX_ASK_FOR = 8
+READ_SAVEPOINT = "inbox_purpose"
+# what the bridge retries in a new transaction (chatwoot_bridge.SIBLING_RACE_ERRORS)
+RETRIED = (
+    frappe.DuplicateEntryError,
+    frappe.UniqueValidationError,
+    frappe.QueryDeadlockError,
+)
 FIELDS = [
     "name",
     "purpose_name",
@@ -318,7 +325,20 @@ def handle(conversation, message: dict) -> bool:
         return False
     ticket = str(ticket)
     if needs_reading(conversation, ticket):
-        read_chat(conversation, ticket)
+        frappe.db.savepoint(READ_SAVEPOINT)
+        try:
+            read_chat(conversation, ticket)
+        except RETRIED:
+            # the bridge runs the event again in a new transaction (apply_event)
+            raise
+        except Exception:  # noqa: BLE001 - the chat stays with the front desk, and is answered
+            frappe.db.rollback(save_point=READ_SAVEPOINT)
+            frappe.log_error(
+                title=_("TBO Chat conversation {0} wasn't routed by purpose").format(
+                    conversation.conversation_id
+                )
+            )
+            conversation.row.reload()
     if conversation.in_support() or cint(conversation.row.get("spam")):
         # moved to Support (the AI said its last line) or closed as spam: nothing more to say
         return True
@@ -1050,6 +1070,17 @@ def private_teams() -> dict:
     return {r.name: r.team or front for r in rows}
 
 
+def purposes_switched_on() -> bool:
+    """Off (the default), no purpose hides anything: a deploy changes nothing."""
+    try:
+        return on()
+    except Exception as e:
+        # the code arrived before its migrate
+        if frappe.db.is_table_missing(e) or frappe.db.is_missing_column(e):
+            return False
+        raise
+
+
 def sees_every_purpose(user: str) -> bool:
     return user == "Administrator" or "System Manager" in frappe.get_roles(user)
 
@@ -1057,7 +1088,7 @@ def sees_every_purpose(user: str) -> bool:
 def hidden_purposes(user: str | None = None) -> list[str]:
     """The purposes whose chats `user` may not see: those only another team sees."""
     user = user or frappe.session.user
-    if sees_every_purpose(user):
+    if sees_every_purpose(user) or not purposes_switched_on():
         return []
     private = private_teams()
     if not private:
@@ -1117,15 +1148,13 @@ def hidden_sql(hidden: list[str], field: str) -> str:
 
 def ticket_condition(user: str, query: str | None) -> str | None:
     """HD Ticket's list query for agents, without the tickets of purposes only another team sees
-    (their own assignments and the tickets they raised stay)."""
+    (their own assignments stay; a ticket they raised still opens, by has_permission)."""
     hidden = hidden_purposes(user)
     if not hidden:
         return query
-    u = frappe.db.escape(user)
     clause = (
         f"({hidden_sql(hidden, '`tabHD Ticket`.custom_purpose')} "
-        f"or {assigned_sql(user, '`tabHD Ticket`.`name`')} "
-        f"or `tabHD Ticket`.raised_by = {u} or `tabHD Ticket`.owner = {u})"
+        f"or {assigned_sql(user, '`tabHD Ticket`.`name`')})"
     )
     return f"({query}) and {clause}" if query else clause
 
