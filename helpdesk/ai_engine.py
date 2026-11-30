@@ -428,10 +428,10 @@ APPLICATIONS = (
     },
     {
         "name": "Inbox",
-        "note": "Facebook, Instagram, WhatsApp, the website chat and email (phases 32 to 35). The AI receptionist answers TBO Chat; the other purposes arrive with their phases.",
+        "note": "Facebook, Instagram, WhatsApp, the website chat and email (phases 32 to 35). The AI receptionist answers TBO Chat; the purpose reader routes each chat (phase 34); voice notes and pictures arrive with phase 35.",
         "purposes": ("inbox_reply", "inbox_purpose", "inbox_voice", "inbox_files"),
         # the purposes shown before their phase builds them (True: all of them)
-        "coming": ("inbox_purpose", "inbox_voice", "inbox_files"),
+        "coming": ("inbox_voice", "inbox_files"),
     },
     {
         "name": "Company knowledge",

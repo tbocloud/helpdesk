@@ -93,6 +93,7 @@ def after_install():
     ensure_customization_ticket_type()
     ensure_intake_defaults()
     ensure_copilot_roles_and_users()
+    ensure_inbox_purposes()
     # phase 36.2: the numbers of direct chats and messages (helpdesk/channels); a sequence is DDL,
     # which commits, so it comes last with the index
     ensure_chat_numbers()
@@ -104,6 +105,14 @@ def ensure_chat_numbers():
     from helpdesk.channels import ensure_numbers
 
     ensure_numbers()
+
+
+def ensure_inbox_purposes():
+    """The starting set of purposes (phase 34, decision 2), each with its AI off; the owner edits
+    them. A new site gets them here; an existing one from a patch."""
+    from helpdesk.inbox_purposes import ensure_starting_set
+
+    ensure_starting_set()
 
 
 def ensure_copilot_roles_and_users():
@@ -668,6 +677,39 @@ def get_custom_fields():
                 "insert_after": "custom_section",
                 "read_only": 1,
                 "in_standard_filter": 1,
+            },
+            # phase 34 (docs/messages.md): what the chat or general-address email is about, where it
+            # went and what came of it, for the Messages report
+            {
+                "fieldname": "custom_purpose",
+                "fieldtype": "Link",
+                "options": "HD Inbox Purpose",
+                "label": "Purpose",
+                "insert_after": "custom_came_in_by",
+                "read_only": 1,
+                "in_standard_filter": 1,
+            },
+            {
+                "fieldname": "custom_ai_purpose",
+                "fieldtype": "Link",
+                "options": "HD Inbox Purpose",
+                "label": "Purpose the AI Read",
+                "insert_after": "custom_purpose",
+                "read_only": 1,
+            },
+            {
+                "fieldname": "custom_handover_reason",
+                "fieldtype": "Data",
+                "label": "AI Handed Over Because",
+                "insert_after": "custom_ai_purpose",
+                "read_only": 1,
+            },
+            {
+                "fieldname": "custom_erp_lead",
+                "fieldtype": "Data",
+                "label": "ERP Lead",
+                "insert_after": "custom_handover_reason",
+                "read_only": 1,
             },
             {
                 "fieldname": "custom_qcs_connection",

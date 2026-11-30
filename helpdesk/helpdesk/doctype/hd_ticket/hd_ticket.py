@@ -26,6 +26,7 @@ from pypika.functions import Count
 from pypika.queries import Query
 from pypika.terms import Criterion
 
+from helpdesk import inbox_purposes
 from helpdesk.automation import automation_user
 from helpdesk.consts import ALERT_TICKET_TYPE
 from helpdesk.content_team import sees_no_tickets
@@ -1876,6 +1877,9 @@ def has_permission(doc, user=None):
         return True
     if not is_agent(user) or sees_no_tickets(user):
         return False
+    # a purpose only its team sees (a job chat and its CV, phase 34): that team and its person
+    if not inbox_purposes.may_see_ticket(doc, user):
+        return False
     return _agent_has_permission(doc, user)
 
 
@@ -1934,7 +1938,8 @@ def permission_query(user: str | None = None):
     elif not is_agent(user):
         query = _customer_query(user)
     else:
-        query = _agent_query(user)
+        # without the tickets of a purpose only another team sees (phase 34)
+        query = inbox_purposes.ticket_condition(user, _agent_query(user))
     return _without_others_alerts(user, query)
 
 

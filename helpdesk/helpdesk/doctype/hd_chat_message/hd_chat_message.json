@@ -25,6 +25,7 @@
 		"status",
 		"column_break_delivery",
 		"error",
+		"ai_draft_use",
 		"copied_from_chatwoot"
 	],
 	"fields": [
@@ -163,6 +164,14 @@
 			"fieldname": "error",
 			"fieldtype": "Small Text",
 			"label": "Why It Failed",
+			"read_only": 1
+		},
+		{
+			"description": "A person's reply while the AI had a draft: sent as drafted, edited, or not used (Suggest mode's measure).",
+			"fieldname": "ai_draft_use",
+			"fieldtype": "Select",
+			"label": "AI Draft",
+			"options": "\nAccepted\nEdited\nNot used",
 			"read_only": 1
 		},
 		{

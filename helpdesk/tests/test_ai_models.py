@@ -725,8 +725,11 @@ class TestEveryApplication(ModelsCase):
         )
         # a level without a model leaves the gateway's own models; nothing of the sections
         self.assertIsNone(simple["primary"])
-        self.assertTrue(jobs["inbox_purpose"]["coming"])
-        self.assertIsNone(jobs["inbox_purpose"]["primary"])
+        self.assertTrue(jobs["inbox_voice"]["coming"])
+        self.assertIsNone(jobs["inbox_voice"]["primary"])
+        # the purpose reader came with phase 34
+        self.assertFalse(jobs["inbox_purpose"]["coming"])
+        self.assertEqual(jobs["inbox_purpose"]["label"], "Purpose of a message")
         # the AI receptionist came with phase 32: it follows the sections until it has a model
         self.assertFalse(jobs["inbox_reply"]["coming"])
         self.assertEqual(jobs["inbox_reply"]["label"], "AI receptionist")
@@ -770,10 +773,10 @@ class TestEveryApplication(ModelsCase):
 
     def test_an_inbox_purpose_waits_for_its_phase(self):
         with self.assertRaises(frappe.ValidationError):
-            ai_models.save_job("inbox_purpose", {"model": "deepseek-chat"})
+            ai_models.save_job("inbox_voice", {"model": "deepseek-chat"})
         with self.assertRaises(frappe.ValidationError):
-            ai_models.try_job("inbox_purpose")
-        self.assertEqual(ai_engine.get_providers("inbox_purpose"), [])
+            ai_models.try_job("inbox_voice")
+        self.assertEqual(ai_engine.get_providers("inbox_voice"), [])
 
     def test_the_ai_receptionist_takes_its_own_model_and_backup(self):
         result = ai_models.save_job(

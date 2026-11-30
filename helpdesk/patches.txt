@@ -111,3 +111,4 @@ helpdesk.patches.v16_0_3.copilot_assistant_replies
 helpdesk.patches.v16_0_3.inbox_reply_from_chat
 helpdesk.patches.v16_0_3.content_post_manager_decision
 helpdesk.patches.v16_0_3.content_post_drop_head_review
+helpdesk.patches.v16_0_3.inbox_purposes_starting_set
