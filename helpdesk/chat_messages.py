@@ -537,7 +537,8 @@ def move_to_support(ticket: str) -> str:
         chat.set_values({"last_synced_message_id": cint(last[0][0] if last else 0)})
         # Copilot's stage lines reach the chat, as for a ticket the AI raised
         copilot_chat.tbo_chat_ticket(chat.row.name, doc.name)
-    doc.assign_customer_owner()
+    # the front desk's person keeps it; the customer's owner and developer join them
+    doc.assign_customer_owner(beside_people=True)
     triage.auto_triage_ticket(doc, None)
     runs.on_ticket_insert(doc)
     people.on_ticket_insert(doc)

@@ -219,6 +219,8 @@ def ask_for_unassigned():
             "customer": ["is", "set"],
             "creation": ["between", [since, before]],
             "custom_copilot_waiting": ["!=", 1],
+            # a Messages chat is its front desk's, not the customer's coordinators'
+            "custom_section": ["!=", "Messages"],
         },
         fields=["name", "customer", "subject", "_assign"],
     ):
@@ -322,9 +324,11 @@ def hand_over_from_leave(day=None) -> list[dict]:
 
 def _by_people(ticket) -> bool:
     """A customer's ticket or an alert: Copilot People and the customer's owners name who takes
-    it, never the team's rule."""
+    it, never the team's rule. A Messages chat stays with its front desk's team rule."""
     from helpdesk.consts import ALERT_TICKET_TYPE
 
+    if ticket.get("custom_section") == "Messages":
+        return False
     return ticket.get("ticket_type") == ALERT_TICKET_TYPE or bool(ticket.customer)
 
 

@@ -16,9 +16,11 @@ from helpdesk.test_utils import (
     make_agent,
     make_chat_conversation,
     make_chatwoot_payload,
+    make_hd_leave,
     make_team,
     make_ticket,
     send_chatwoot_webhook,
+    set_customer_people,
 )
 from helpdesk.tests.test_chatwoot_bridge import ChatwootCase
 
@@ -398,6 +400,50 @@ class TestNoSupportMachinery(TicketsCase):
             messages_team=self.team,
             default_customer=self.customer,
         )
+
+    def people_and_front_desk(self):
+        owner = make_agent(f"owner-{self.cid}@example.com")
+        developer = make_agent(f"dev-{self.cid}@example.com")
+        front = make_agent(f"front-{self.cid}@example.com")
+        frappe.db.set_value("HD Customer", self.customer, "ticket_owner", owner)
+        set_customer_people(self.customer, developers=[developer])
+        self.customer_says("Hi")
+        ticket = str(self.row().hd_ticket)
+        from helpdesk.utils import add_assignment
+
+        add_assignment(
+            {
+                "assign_to": [front],
+                "doctype": "HD Ticket",
+                "name": ticket,
+                "assigned_by": front,
+            },
+            ignore_permissions=True,
+        )
+        return ticket, owner, developer, front
+
+    def assignees(self, ticket):
+        return frappe.parse_json(
+            frappe.db.get_value("HD Ticket", ticket, "_assign") or "[]"
+        )
+
+    def test_moved_to_support_the_customers_people_join_the_front_desk(self):
+        # review of 30 Nov: Move to Support kept only the front desk's person
+        ticket, owner, developer, front = self.people_and_front_desk()
+        chat_messages.move_to_support(ticket)
+        for user in (front, owner, developer):
+            self.assertIn(user, self.assignees(ticket))
+
+    def test_on_leave_a_messages_chat_stays_with_its_front_desk(self):
+        # review of 30 Nov: a Messages chat went to the customer's people on leave
+        from helpdesk import ticket_assignment
+
+        ticket, owner, developer, front = self.people_and_front_desk()
+        make_hd_leave(front, frappe.utils.nowdate(), frappe.utils.nowdate())
+        with patch("helpdesk.work_reminders.notify_users"):
+            ticket_assignment.hand_over_from_leave()
+        for user in (owner, developer):
+            self.assertNotIn(user, self.assignees(ticket))
 
     def test_no_email_customer_owner_copilot_or_notices(self):
         frappe.db.set_single_value("HD Settings", "send_acknowledgement_email", 1)
