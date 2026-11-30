@@ -1775,6 +1775,8 @@ def enable_chat_notifications(platform: str = "Microsoft Teams", **settings):
             "slack_escalation_channel": "",
             "teams_direct_webhook": TEST_TEAMS_DIRECT_URL,
             "teams_channel_webhook": "",
+            "teams_bot_channel": None,
+            "teams_infra_channel": None,
             **settings,
         }
     )
@@ -1782,6 +1784,51 @@ def enable_chat_notifications(platform: str = "Microsoft Teams", **settings):
     frappe.clear_document_cache("HD Chat Settings", "HD Chat Settings")
     frappe.cache.delete_keys("helpdesk:slack_user:")
     return doc
+
+
+def make_teams_channel(
+    channel_name: str | None = "Delivery",
+    team_name: str = "Bot Test Team",
+    channel_id: str | None = None,
+    active: int = 1,
+):
+    """An HDS Teams Channel the TBO Copilot bot knows, as if it had been added to the team."""
+    channel_id = channel_id or f"19:{frappe.generate_hash(length=12)}@thread.tacv2"
+    return frappe.get_doc(
+        {
+            "doctype": "HDS Teams Channel",
+            "team_id": "19:bot-test-team@thread.tacv2",
+            "team_name": team_name,
+            "channel_id": channel_id,
+            "channel_name": channel_name,
+            "service_url": "https://smba.trafficmanager.net/emea/",
+            "tenant_id": "tenant-1",
+            "active": active,
+        }
+    ).insert(ignore_permissions=True)
+
+
+def enable_teams_bot(test_case):
+    """The TBO Copilot bot set up (HDS Copilot Settings → Teams bot), its Bot Framework calls
+    recorded in `test_case.bot_calls` (method, service URL, path, body) and never sent."""
+    from helpdesk.copilot import teams
+
+    make_copilot_settings(
+        enabled=1,
+        teams_bot_enabled=1,
+        teams_bot_app_id="bot-app-id",
+        teams_bot_secret="s3cret",
+        teams_tenant_id="tenant-1",
+    )
+    test_case.bot_calls = []
+
+    def fake_call(method, service_url, path, body=None):
+        test_case.bot_calls.append((method, service_url, path, body))
+        return {"id": f"act-{len(test_case.bot_calls)}"}
+
+    patcher = patch.object(teams, "call", side_effect=fake_call)
+    patcher.start()
+    test_case.addCleanup(patcher.stop)
 
 
 def get_chat_secret(fieldname: str) -> str | None:

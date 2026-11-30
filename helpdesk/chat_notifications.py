@@ -6,10 +6,15 @@ the person directly; escalations are also posted once to a team channel.
 - Slack: a Slack app bot token; people are matched by email
   (users.lookupByEmail), so the app needs chat:write, users:read and
   users:read.email.
-- Microsoft Teams: Teams Workflows webhooks (no Azure app). The direct-message
-  workflow receives `recipient` (the person's email) plus an Adaptive Card and
-  posts it to them as the Flow bot; the channel workflow is Teams' standard
-  "Post to a channel when a webhook request is received" template.
+- Microsoft Teams: the TBO Copilot bot (helpdesk.copilot.teams) first: it messages a
+  person in their personal chat, and posts in the channels picked in the settings
+  (escalation and infrastructure; Phase 38). Teams Workflows webhooks stay as the fallback
+  until release B removes them: the direct-message workflow receives `recipient` (the
+  person's email) plus an Adaptive Card and posts it to them as the Flow bot; the channel
+  workflow is Teams' standard "Post to a channel when a webhook request is received"
+  template.
+- Infrastructure lines (alert opened or closed, repairs) go only to the infrastructure
+  channel, never to the shared escalation channel (`post_to_infra_channel`).
 """
 
 import hashlib
@@ -23,6 +28,13 @@ TEAMS = "Microsoft Teams"
 SLACK_API = "https://slack.com/api/"
 TIMEOUT = 10
 SLACK_USER_CACHE_SECONDS = 24 * 60 * 60
+# how a message went (the settings' "Send a test of each kind" shows it)
+BOT = "bot"
+WORKFLOWS = "workflows"
+SLACK_ROUTE = "slack"
+EMAIL = "email"
+BOT_DIRECT_ERROR = "TBO Copilot bot could not carry a chat message"
+BOT_CHANNEL_ERROR = "TBO Copilot bot could not post to a channel"
 
 
 class ChatError(Exception):
@@ -164,22 +176,28 @@ def teams_post_url(url: str | None, payload: dict):
 def send_direct(email: str, text: str, url: str | None = None) -> bool:
     """Message one person; False when chat can't reach them, so they get an email.
 
-    That is someone missing from Slack, or Teams without the direct-message
-    workflow (only the escalation channel is set up).
+    That is someone missing from Slack, or on Teams someone the bot can't reach
+    without the direct-message workflow.
     """
+    return bool(direct_route(email, text, url))
+
+
+def direct_route(email: str, text: str, url: str | None = None) -> str | None:
+    """`send_direct`, saying how it went: SLACK_ROUTE, BOT or WORKFLOWS; None when chat
+    can't reach the person."""
     settings = get_settings()
     if settings.platform == SLACK:
         user_id = slack_user_id(email)
         if not user_id:
-            return False
+            return None
         slack_post(user_id, text, url)
-        return True
+        return SLACK_ROUTE
     if send_by_copilot_bot(email, text, url):
-        return True
+        return BOT
     if not settings.get_password("teams_direct_webhook", raise_exception=False):
-        return False
+        return None
     teams_post("teams_direct_webhook", {"recipient": email, **teams_message(text, url)})
-    return True
+    return WORKFLOWS
 
 
 def send_by_copilot_bot(email: str, text: str, url: str | None) -> bool:
@@ -196,23 +214,69 @@ def send_by_copilot_bot(email: str, text: str, url: str | None) -> bool:
     try:
         teams.send_card(user, reply)
     except Exception:
-        frappe.log_error(title="TBO Copilot bot could not carry a chat message")
+        frappe.log_error(title=BOT_DIRECT_ERROR)
+        return False
+    return True
+
+
+def post_by_copilot_bot(channel: str | None, text: str, url: str | None) -> bool:
+    """A post by the TBO Copilot bot in one of the channels it knows (HDS Teams Channel);
+    False when the bot is off, isn't in that channel any more, or the post failed."""
+    from helpdesk.copilot import assistant, teams
+
+    if not teams.can_post(channel):
+        return False
+    # Teams only breaks lines on blank lines, as in teams_message
+    reply = assistant.card(
+        "",
+        [text.replace("\n", "\n\n")],
+        links=[(_("Open in TBO Support"), url)] if url else [],
+    )
+    try:
+        teams.post_to_channel(channel, reply)
+    except Exception:
+        frappe.log_error(title=BOT_CHANNEL_ERROR)
         return False
     return True
 
 
 def post_to_channel(text: str, url: str | None = None) -> bool:
-    """False when no escalation channel is set up."""
+    """A post to the escalation channel; False when none is set up."""
+    return bool(channel_route(text, url))
+
+
+def channel_route(text: str, url: str | None = None) -> str | None:
+    """`post_to_channel`, saying how it went. On Teams the bot posts in its escalation
+    channel first; the Workflows URL is the fallback (until release B)."""
     settings = get_settings()
     if settings.platform == SLACK:
-        if not settings.slack_escalation_channel:
-            return False
-        slack_post(settings.slack_escalation_channel, text, url)
-        return True
+        return slack_channel_post(settings, text, url)
+    if post_by_copilot_bot(settings.get("teams_bot_channel"), text, url):
+        return BOT
     if not settings.get_password("teams_channel_webhook", raise_exception=False):
-        return False
+        return None
     teams_post("teams_channel_webhook", teams_message(text, url))
-    return True
+    return WORKFLOWS
+
+
+def post_to_infra_channel(text: str, url: str | None = None) -> str | None:
+    """An infrastructure line (an alert opened or closed, a repair): on Teams only to the
+    infrastructure channel, by the bot, and nothing when none is picked; never the shared
+    escalation channel (the owner, 30 Nov 2026: only the infrastructure people, Project
+    Coordinators and Leaders see alerts). Slack as before: its escalation channel."""
+    settings = get_settings()
+    if settings.platform == SLACK:
+        return slack_channel_post(settings, text, url)
+    if post_by_copilot_bot(settings.get("teams_infra_channel"), text, url):
+        return BOT
+    return None
+
+
+def slack_channel_post(settings, text: str, url: str | None) -> str | None:
+    if not settings.slack_escalation_channel:
+        return None
+    slack_post(settings.slack_escalation_channel, text, url)
+    return SLACK_ROUTE
 
 
 def deliver_notification(notification: str):

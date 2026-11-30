@@ -8,6 +8,8 @@ from frappe import _
 from frappe.model.document import Document
 
 TEAMS_WEBHOOK_FIELDS = ("teams_direct_webhook", "teams_channel_webhook")
+# the channels the TBO Copilot bot posts in (HDS Teams Channel, Phase 38)
+BOT_CHANNEL_FIELDS = ("teams_bot_channel", "teams_infra_channel")
 # Teams Workflows (Power Automate) URLs, old and new hosts
 WORKFLOW_HOSTS = ("logic.azure.com", "powerplatform.com")
 # retired Office 365 connector webhooks still post to channels, without a signature
@@ -18,6 +20,37 @@ class HDChatSettings(Document):
     def validate(self):
         self.validate_slack_channel()
         self.validate_teams_urls()
+        self.validate_bot_channels()
+
+    def validate_bot_channels(self):
+        """A newly picked channel must be one the bot is still in, and infrastructure lines
+        never go to the shared escalation channel (Phase 38)."""
+        for fieldname in BOT_CHANNEL_FIELDS:
+            channel = self.get(fieldname)
+            if (
+                channel
+                and self.has_value_changed(fieldname)
+                and not frappe.db.get_value("HDS Teams Channel", channel, "active")
+            ):
+                frappe.throw(
+                    _("{0}: {1}").format(
+                        _(self.meta.get_label(fieldname)),
+                        _(
+                            "the bot is no longer in that channel. Add the bot to its team again, or pick another channel."
+                        ),
+                    )
+                )
+        if self.teams_infra_channel and (
+            self.teams_infra_channel == self.teams_bot_channel
+        ):
+            frappe.throw(
+                _("{0}: {1}").format(
+                    _(self.meta.get_label("teams_infra_channel")),
+                    _(
+                        "pick a channel only the infrastructure people are in, not the escalation channel."
+                    ),
+                )
+            )
 
     def validate_slack_channel(self):
         channel = (self.slack_escalation_channel or "").strip()

@@ -11,8 +11,8 @@ The watcher runs the runbooks; the hub holds the switch and the record:
 - an approval-level repair is an **action approval** of kind Repair, requested by the watcher's
   user; the watcher runs it once it is approved and says how it went;
 - a failed repair puts the ticket with the internal project's DevOps Engineers;
-- every Monday, the week's repairs to the channel, and a root-cause task for a repair that keeps
-  coming back (docs/tbo-copilot.md, Auto-repair).
+- every Monday, the week's repairs to the infrastructure channel, and a root-cause task for a
+  repair that keeps coming back (docs/tbo-copilot.md, Auto-repair).
 """
 
 import json
@@ -420,7 +420,8 @@ def weekly(now=None):
 
 
 def tell_channel(text: str, ticket: str | None = None):
-    """A line to the team's channel after the commit (an alert ticket's line when there is one)."""
+    """A line to the infrastructure channel after the commit (an alert ticket's line when there
+    is one); never the shared escalation channel (Phase 38)."""
     from helpdesk.chat_notifications import is_enabled
 
     if not is_enabled():
@@ -434,11 +435,18 @@ def tell_channel(text: str, ticket: str | None = None):
     )
 
 
-def post_now(text: str, path: str | None = None):
-    from helpdesk.chat_notifications import ChatError, helpdesk_url, post_to_channel
+def post_now(text: str, path: str | None = None) -> str | None:
+    """By the TBO Copilot bot in the infrastructure channel (Slack: its escalation channel);
+    nothing when none is picked. How it went, None when not posted."""
+    from helpdesk.chat_notifications import (
+        ChatError,
+        helpdesk_url,
+        post_to_infra_channel,
+    )
 
     try:
-        post_to_channel(text, helpdesk_url(path) if path else None)
+        return post_to_infra_channel(text, helpdesk_url(path) if path else None)
     except (ChatError, requests.RequestException) as e:
-        # not log_error: the error digest posts to the same channel, which just failed
+        # not log_error: on Slack the error digest posts to the same channel, which just failed
         frappe.logger("helpdesk").warning(f"Repair line not posted to the channel: {e}")
+    return None
