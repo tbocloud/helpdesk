@@ -50,6 +50,7 @@ Each purpose gets a model and a backup. A new application or purpose is one entr
 | Desktop app | `desktop_simple`, `desktop_medium`, `desktop_hard`, `desktop_very_hard` (Simple … Very hard) | nothing: the gateway's own models answer (`OWN_MODEL_JOBS`) |
 | Inbox | `inbox_reply` (AI receptionist, TBO Chat's replies; phase 32) | follows the sections, as before |
 | Inbox | `inbox_purpose`, `inbox_voice`, `inbox_files` | waits for phases 34–35 (`COMING_JOBS`); no model can be chosen yet |
+| Company knowledge | `knowledge_search` (Search by meaning) | keyword search only: it takes an embedding model of its own (`OWN_MODEL_JOBS`), never a section's chat model (docs/messages.md, company knowledge) |
 
 - **Desktop levels:** a level takes only a model and a backup; the section settings don't apply to it. The desktop
   app follows its level only once the gateway connection is built (plan addendum 31.9, step 2, with DevOps):

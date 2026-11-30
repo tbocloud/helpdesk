@@ -433,6 +433,13 @@ APPLICATIONS = (
         # the purposes shown before their phase builds them (True: all of them)
         "coming": ("inbox_purpose", "inbox_voice", "inbox_files"),
     },
+    {
+        "name": "Company knowledge",
+        "note": "Search by meaning in company knowledge and the knowledge base (phase 33): an embedding model that speaks OpenAI's embeddings API, for example text-embedding-3-small. Without one, the search uses keywords only.",
+        "purposes": ("knowledge_search",),
+        # an embedding model or none: a section's chat model makes no vectors
+        "own_models_only": True,
+    },
 )
 # a desktop level's name on the gateway, the one the desktop app asks for
 DESKTOP_GATEWAY_NAMES = {
@@ -451,6 +458,7 @@ PURPOSE_LABELS = {
     "inbox_purpose": "Purpose of a message",
     "inbox_voice": "Voice notes",
     "inbox_files": "Pictures and files",
+    "knowledge_search": "Search by meaning",
 }
 # every purpose (the Models per job rows); TBO Support's own, then the Copilot worker's, then the rest
 JOBS = tuple(job for app in APPLICATIONS for job in app["purposes"])
@@ -1069,6 +1077,124 @@ def complete(
         if text.strip() or not ran_out:
             break
     return text, usage
+
+
+# --- embeddings: search by meaning (phase 33, docs/messages.md) ---
+
+# the purposes that make vectors, not answers: an embedding model's "Try" embeds a word
+EMBEDDING_JOBS = ("knowledge_search",)
+# texts per request; OpenAI takes up to 2048, gateways and other providers fewer
+EMBED_BATCH = 64
+EMBED_TIMEOUT = 60
+
+
+def embed(texts: list[str], job: str = "knowledge_search") -> dict | None:
+    """Vectors for `texts`, in order, from the job's embedding model: {vectors, model}. None when
+    the job has no model that makes them (no model chosen, or its provider doesn't speak OpenAI's
+    embeddings API): search then uses keywords only. Tries the model, then its backup, as
+    call_haiku does; raises the last AIProviderError when every one fails."""
+    texts = [str(text or "") for text in texts or []]
+    providers = [p for p in get_providers(job) if p.speaks_openai]
+    if not texts or not providers:
+        return None
+    ready = [p for p in providers if not circuit_open(p)]
+    if not ready:
+        raise AIProviderError(providers[0], "paused", "")
+    error = None
+    for index, provider in enumerate(ready):
+        try:
+            vectors = embed_with(
+                provider, texts, job=job, fallback=provider is not providers[0]
+            )
+        except AIProviderError as e:
+            error = e
+            record_failure(e, ready[index + 1] if index + 1 < len(ready) else None)
+            if not e.fails_over:
+                raise
+            continue
+        record_success(provider)
+        return {"vectors": vectors, "model": provider.model}
+    raise error
+
+
+def embed_with(
+    provider: AIProvider,
+    texts: list[str],
+    job: str | None = None,
+    fallback: bool = False,
+) -> list[list[float]]:
+    """One provider's vectors for `texts`, in batches; each request is a usage row (input tokens
+    only), and a failed one a Failed row, like a chat call."""
+    if not provider.speaks_openai:
+        raise AIProviderError(
+            provider, "config", "this provider has no OpenAI-style embeddings API"
+        )
+    vectors = []
+    for start in range(0, len(texts), EMBED_BATCH):
+        began = perf_counter()
+        try:
+            batch, usage = _openai_embeddings(
+                provider, texts[start : start + EMBED_BATCH], EMBED_TIMEOUT
+            )
+        except AIProviderError as e:
+            keep_failed_attempt(
+                provider,
+                e,
+                job=job,
+                fallback=fallback,
+                duration_ms=round((perf_counter() - began) * 1000),
+            )
+            raise
+        log_usage(
+            provider.model,
+            usage,
+            provider=provider.slot,
+            job=job,
+            fallback=fallback,
+            duration_ms=round((perf_counter() - began) * 1000),
+        )
+        vectors.extend(batch)
+    return vectors
+
+
+def _openai_embeddings(provider: AIProvider, texts: list[str], timeout: float):
+    """One /embeddings call, through requests as `_openai_chat`. Returns (vectors, _Usage)."""
+    import requests
+
+    try:
+        response = requests.post(
+            f"{provider.base_url}/embeddings",
+            json={"model": provider.model, "input": texts},
+            headers={
+                "Authorization": f"Bearer {provider.api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=timeout,
+        )
+    except requests.RequestException as e:
+        # only the kind: the text can hold the request
+        raise AIProviderError(provider, "timeout", type(e).__name__) from None
+    if not response.ok:
+        try:
+            detail = error_detail(response.json())
+        except ValueError:
+            detail = ""
+        status = response.status_code
+        raise AIProviderError(
+            provider, classify(status, detail), detail or response.reason, status
+        )
+    try:
+        data = response.json()
+        rows = sorted(data["data"], key=lambda row: row.get("index", 0))
+        vectors = [[float(x) for x in row["embedding"]] for row in rows]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise AIProviderError(
+            provider, "server", "the answer had no embeddings"
+        ) from None
+    if len(vectors) != len(texts) or not all(vectors):
+        raise AIProviderError(provider, "server", "the answer had a vector missing")
+    usage = data.get("usage") or {}
+    return vectors, _Usage(usage.get("prompt_tokens") or usage.get("total_tokens"), 0)
 
 
 # --- failover state: circuit breaker, status and alerts (Redis, site-prefixed) ---
