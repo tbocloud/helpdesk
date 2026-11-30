@@ -214,6 +214,8 @@ scheduler_events = {
         "helpdesk.crm_dashboard.sync.full_sync_all",
         # nightly: each client's Facebook and Instagram reach (docs/meta-insights.md)
         "helpdesk.integrations.meta.insights.sync_all",
+        # expired company knowledge drops out; new sources and missing vectors are indexed
+        "helpdesk.company_knowledge.refresh",
         # the approved WhatsApp templates from Meta, while outreach sends from a WhatsApp account
         # connected directly (docs/messages.md, phase 36.3)
         "helpdesk.whatsapp_outreach.refresh_templates",
@@ -392,6 +394,11 @@ doc_events = {
         "on_update": "helpdesk.customer_health.clear_health_cache",
         "on_trash": "helpdesk.customer_health.clear_health_cache",
     },
+    # published articles are searched by meaning beside company knowledge (phase 33)
+    "HD Article": {
+        "on_update": "helpdesk.company_knowledge.on_article_change",
+        "on_trash": "helpdesk.company_knowledge.on_article_trash",
+    },
 }
 
 # For List View
@@ -411,6 +418,8 @@ permission_query_conditions = {
     # Messages' chats: managers and the Messages team only (docs/messages.md)
     "HD Chat Conversation": "helpdesk.chat_messages.permission_query",
     "HD Chat Message": "helpdesk.chat_messages.permission_query",
+    # company knowledge: its editors and the people who work Messages (docs/messages.md)
+    "HD Company Knowledge": "helpdesk.company_knowledge.permission_query",
 }
 
 has_permission = {
@@ -428,6 +437,7 @@ has_permission = {
     "HD Meeting": "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.has_permission",
     "HD Chat Conversation": "helpdesk.chat_messages.has_permission",
     "HD Chat Message": "helpdesk.chat_messages.has_permission",
+    "HD Company Knowledge": "helpdesk.company_knowledge.has_permission",
 }
 
 

@@ -1,0 +1,139 @@
+{
+	"actions": [],
+	"autoname": "hash",
+	"creation": "2026-11-30 12:00:00.000000",
+	"description": "A short passage of a published company knowledge item or knowledge base article, with its vector, for search by meaning. Written by helpdesk.company_knowledge only.",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"source_doctype",
+		"source_name",
+		"title",
+		"kind",
+		"position",
+		"column_break_main",
+		"purposes",
+		"valid_from",
+		"valid_to",
+		"price_allowed",
+		"text_section",
+		"text",
+		"vector_section",
+		"model",
+		"text_hash",
+		"embedding"
+	],
+	"fields": [
+		{
+			"fieldname": "source_doctype",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"label": "Source Type",
+			"options": "DocType",
+			"reqd": 1
+		},
+		{
+			"fieldname": "source_name",
+			"fieldtype": "Dynamic Link",
+			"in_list_view": 1,
+			"label": "Source",
+			"options": "source_doctype",
+			"reqd": 1,
+			"search_index": 1
+		},
+		{
+			"fieldname": "title",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Title"
+		},
+		{
+			"fieldname": "kind",
+			"fieldtype": "Data",
+			"label": "Kind"
+		},
+		{
+			"fieldname": "position",
+			"fieldtype": "Int",
+			"label": "Position"
+		},
+		{
+			"fieldname": "column_break_main",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "purposes",
+			"fieldtype": "Data",
+			"label": "Purposes"
+		},
+		{
+			"fieldname": "valid_from",
+			"fieldtype": "Date",
+			"label": "Valid From"
+		},
+		{
+			"fieldname": "valid_to",
+			"fieldtype": "Date",
+			"label": "Valid To"
+		},
+		{
+			"default": "0",
+			"fieldname": "price_allowed",
+			"fieldtype": "Check",
+			"label": "AI May Give This Price"
+		},
+		{
+			"fieldname": "text_section",
+			"fieldtype": "Section Break"
+		},
+		{
+			"fieldname": "text",
+			"fieldtype": "Long Text",
+			"label": "Text"
+		},
+		{
+			"fieldname": "vector_section",
+			"fieldtype": "Section Break",
+			"label": "Vector"
+		},
+		{
+			"description": "Blank: no vector, found by keywords only.",
+			"fieldname": "model",
+			"fieldtype": "Data",
+			"label": "Embedding Model"
+		},
+		{
+			"fieldname": "text_hash",
+			"fieldtype": "Data",
+			"label": "Text Hash"
+		},
+		{
+			"description": "The passage's vector: unit length, float32, base64.",
+			"fieldname": "embedding",
+			"fieldtype": "Long Text",
+			"label": "Embedding"
+		}
+	],
+	"in_create": 1,
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-11-30 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Knowledge Passage",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"delete": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager"
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "title"
+}
