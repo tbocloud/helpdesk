@@ -780,6 +780,12 @@ is the guard**:
   by its exact name, then the name it starts with, then the name that contains it; two matches ask
   which. "Restart the bench of galom" restarts galom's bench (`bench-NNNN`) after approval. A
   restore or a new site needs files or a form, so the chat sends the person to the desktop app.
+- **A deploy named by a site** (the owner, 30 Nov 2026: "deploy india.teambackoffice.com" went to
+  Press as a bench group, and Press answered 403): `press_tools.group_for_deploy` takes a bench
+  group Copilot sees as it is, else finds the named site's bench group; the card says "Asked for
+  the site …, which is on this bench group; every site on the group is updated", and the chat's
+  answer says the same. A name that is neither a bench group nor a site Copilot sees is refused at
+  once, before anyone is asked to approve.
 - **Endpoints** (agents only): `sites`, `site_status`, `jobs`, `job`, `failed_jobs`, `benches`,
   `deploy_history`, `servers`, `logs`, `backup`, `request_action`, `actions_table`.
 - **MCP** (people only): `press_site_status`, `press_sites`, `press_jobs`, `press_job`,
