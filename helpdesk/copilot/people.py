@@ -1572,11 +1572,12 @@ def send_risk_alert(
 
 def tell_infra(subject: str, doctype: str = SETTINGS, name=None) -> list[str]:
     """A watcher message for the Infrastructure people and Infrastructure Seniors working today
-    (else a Leader)."""
+    (else a Leader). Only to them: never the shared escalation channel (the owner, 30 Nov
+    2026: "why everyone?")."""
     from helpdesk.work_reminders import notify_users
 
     people = infra_today()
-    notify_users(people, doctype, name or doctype, subject, escalate=True, once=False)
+    notify_users(people, doctype, name or doctype, subject, escalate=False, once=False)
     return people
 
 

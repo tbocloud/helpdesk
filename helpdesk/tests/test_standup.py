@@ -14,6 +14,7 @@ from helpdesk.test_utils import (
     call_as_user,
     call_mobile_as,
     enable_chat_notifications,
+    enable_teams_bot,
     freeze_work_day,
     get_standup_notices,
     hold_commits,
@@ -28,6 +29,7 @@ from helpdesk.test_utils import (
     make_task,
     make_task_in_status,
     make_tasky_user,
+    make_teams_channel,
     make_ticket_communication,
     run_as_user,
     set_standup_settings,
@@ -545,6 +547,33 @@ class TestSummary(StandupCase):
             standup.post_summaries(standup.get_settings(), self.today)
         url, _text = self.posted_text()
         self.assertEqual(url, TEST_TEAMS_CHANNEL_URL)
+
+    def test_the_departments_bot_channel_comes_first(self):
+        # Phase 38: the TBO Copilot bot posts in the department's channel; the workflow URL
+        # stays the fallback until release B
+        enable_teams_bot(self)
+        channel = make_teams_channel("Delivery stand-up")
+        set_standup_settings(
+            departments=[
+                {
+                    "department": DEPARTMENT,
+                    "bot_channel": channel.name,
+                    "channel_webhook": DEPARTMENT_CHANNEL_URL,
+                }
+            ]
+        )
+        with patch.object(standup, "call_haiku", side_effect=Exception("down")):
+            standup.post_summaries(standup.get_settings(), self.today)
+        self.post.assert_not_called()
+        ((method, _url, path, body),) = self.bot_calls
+        self.assertEqual(
+            (method, path),
+            ("POST", f"/v3/conversations/{channel.channel_id}/activities"),
+        )
+        self.assertIn(
+            f"Stand-up · {DEPARTMENT}",
+            body["attachments"][0]["content"]["body"][0]["text"],
+        )
 
 
 class TestPermissions(StandupCase):

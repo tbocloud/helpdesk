@@ -31,10 +31,10 @@
 		},
 		{
 			"default": "0",
-			"description": "Post when a monitoring alert opens and when its monitor resolves it, to the escalation channel of Chat & Teams.",
+			"description": "Post when a monitoring alert opens and when its monitor resolves it. Teams: only to the TBO Copilot bot's infrastructure channel in Chat & Teams (nothing while none is picked). Slack: the escalation channel.",
 			"fieldname": "post_alerts_to_channel",
 			"fieldtype": "Check",
-			"label": "Post Monitor Alerts to the Escalation Channel"
+			"label": "Post Monitor Alerts to the Infrastructure Channel"
 		},
 		{
 			"fieldname": "routing_section",
@@ -93,7 +93,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-10-14 12:00:00.000000",
+	"modified": "2026-11-30 10:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Intake Settings",

@@ -21,7 +21,13 @@ from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Count
 from frappe.utils import add_to_date, format_datetime, get_datetime, now_datetime
 
-from helpdesk.chat_notifications import ChatError, is_enabled, post_to_channel
+from helpdesk.chat_notifications import (
+    BOT_CHANNEL_ERROR,
+    BOT_DIRECT_ERROR,
+    ChatError,
+    is_enabled,
+    post_to_channel,
+)
 from helpdesk.helpdesk.doctype.hds_support_connection.hds_support_connection import (
     OUTAGE_TITLE,
 )
@@ -29,7 +35,12 @@ from helpdesk.helpdesk.doctype.hds_support_connection.hds_support_connection imp
 DIGEST_MINUTES = 10
 MAX_TITLES = 5
 UNTITLED = "(no title)"
-CHAT_ERROR_TITLES = ("Chat notification not sent", "Chat escalation not posted")
+CHAT_ERROR_TITLES = (
+    "Chat notification not sent",
+    "Chat escalation not posted",
+    BOT_DIRECT_ERROR,
+    BOT_CHANNEL_ERROR,
+)
 # what the customer-site jobs log (ticket_puller, content_sync, the connection's outage)
 SYNC_ERROR_TITLES = (
     OUTAGE_TITLE,

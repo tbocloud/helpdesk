@@ -141,10 +141,10 @@
           />
           <SettingRow
             v-slot="{ id }"
-            :label="__('Post monitor alerts to the escalation channel')"
+            :label="__('Post monitor alerts to the infrastructure channel')"
             :description="
               __(
-                'When an alert ticket opens and when its monitor resolves it. Uses the channel in Chat & Teams.'
+                'When an alert ticket opens and when its monitor resolves it. Teams: only the TBO Copilot bot\'s infrastructure channel in Chat & Teams. Slack: the escalation channel.'
               )
             "
           >

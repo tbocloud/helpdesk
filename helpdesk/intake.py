@@ -289,8 +289,9 @@ def log(
 
 
 def announce(ticket: str, text: str):
-    """Post an alert opening or closing to the escalation channel, when Settings → Ticket
-    intake asks for it; after the commit, so a rolled-back mail posts nothing."""
+    """Post an alert opening or closing to the infrastructure channel (never the shared
+    escalation channel, Phase 38), when Settings → Ticket intake asks for it; after the
+    commit, so a rolled-back mail posts nothing."""
     from helpdesk.chat_notifications import is_enabled
 
     if not (
@@ -306,15 +307,21 @@ def announce(ticket: str, text: str):
     )
 
 
-def post_to_channel(text: str, ticket: str):
-    from helpdesk.chat_notifications import ChatError, helpdesk_url
-    from helpdesk.chat_notifications import post_to_channel as post
+def post_to_channel(text: str, ticket: str) -> str | None:
+    """By the TBO Copilot bot in the infrastructure channel (Slack: its escalation channel);
+    nothing when none is picked. How it went, None when not posted."""
+    from helpdesk.chat_notifications import (
+        ChatError,
+        helpdesk_url,
+        post_to_infra_channel,
+    )
 
     try:
-        post(text, helpdesk_url(f"/tickets/{ticket}"))
+        return post_to_infra_channel(text, helpdesk_url(f"/tickets/{ticket}"))
     except (ChatError, requests.RequestException) as e:
-        # not log_error: the error digest posts to the same channel, which just failed
+        # not log_error: on Slack the error digest posts to the same channel, which just failed
         frappe.logger("helpdesk").warning(f"Alert not posted to the channel: {e}")
+    return None
 
 
 # --- one-off cleanup: Settings → Ticket intake → Apply rules to open tickets ---
