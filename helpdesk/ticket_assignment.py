@@ -536,39 +536,52 @@ def give_back(day=None) -> list[str]:
             _set_moves(row.name, [])
             continue
         working = working_today([m["from"] for m in moves], day)
-        returned, keep, stood_in = [], [], set()
-        for move in moves:
-            if move["from"] in stood_in:
-                # a stand-in's own move ends with the person they stood in for back
-                stood_in |= set(move["to"] or [])
-            elif move["from"] not in working:
-                keep.append(move)  # still away
-            elif _give_back_one(row.name, move):
-                returned.append(move)
-                stood_in |= set(move["to"] or [])
-        while True:
-            dropped = [m for m in keep if m["from"] in stood_in]
-            if not dropped:
-                break
-            keep = [m for m in keep if m not in dropped]
-            stood_in |= {u for m in dropped for u in (m["to"] or [])}
-        _set_moves(row.name, keep)
+        by_person = {m["from"]: m for m in moves}
+        stood_in = {u for m in moves for u in (m["to"] or [])}
+        ended, returned = set(), False
+        # the people first moved off come before their stand-ins' own moves
+        for move in sorted(moves, key=lambda m: m["from"] in stood_in):
+            person = move["from"]
+            if person in ended or person not in working:
+                continue  # covered by a return already, or still away
+            chain = _chain(move, by_person)
+            ended.add(person)
+            if _give_back_one(row.name, move, chain):
+                returned = True
+                # the stand-ins' own moves end with the person they stood in for back
+                ended |= set(chain)
+        _set_moves(row.name, [m for m in moves if m["from"] not in ended])
         if returned:
             back.append(row.name)
     return back
 
 
-def _give_back_one(ticket: str, move: dict) -> bool:
-    """Give `ticket` back to the person of `move`, unless its stand-ins still on it worked on it
-    since the move (CodeRabbit on PR #380: the other side's later stand-in kept the owner
-    away). Whether it went back."""
+def _chain(move: dict, by_person: dict) -> list[str]:
+    """Everyone standing in for `move`'s person, through every link: the people given it in their
+    place, then the people given it in a stand-in's place while that stand-in was away, and so
+    on (CodeRabbit on PR #380: A moved to B, B to C; A back must end C's cover too)."""
+    chain, queue = [], list(move["to"] or [])
+    while queue:
+        user = queue.pop(0)
+        if user == move["from"] or user in chain:
+            continue
+        chain.append(user)
+        queue += (by_person.get(user) or {}).get("to") or []
+    return chain
+
+
+def _give_back_one(ticket: str, move: dict, chain: list[str]) -> bool:
+    """Give `ticket` back to the person of `move`, unless its stand-ins still on it (`chain`:
+    through every link) worked on it since the move (CodeRabbit on PR #380: the other side's
+    later stand-in kept the owner away). Those stand-ins are taken off; the other side keeps it.
+    Whether it went back."""
     person = move["from"]
     current = _open_assignees(ticket)
     if move["to"] is None:  # noted before 30 Nov 2026: it was everyone's
         since_on = None
         stand_ins = [u for u in current if u != person]
     else:
-        stand_ins = [u for u in move["to"] if u in current and u != person]
+        stand_ins = [u for u in chain if u in current and u != person]
         since_on = stand_ins
     if worked_on_since(ticket, move["at"], by=since_on):
         return False

@@ -385,6 +385,42 @@ class TestLeavePerSide(TicketAssignmentCase):
 
         self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], DEV_BUSY[0]]))
 
+    def test_a_chain_of_stand_ins_ends_when_the_first_person_is_back(self):
+        # CodeRabbit on PR #380: Meera's stand-in Arjun was away in turn and Nikhil took it; with
+        # Meera back, Nikhil stayed on the ticket with no record
+        set_customer_people(
+            CUSTOMER, developers=[DEV_BUSY[0], DEV_FREE[0], ROTA_FREE[0]]
+        )
+        ticket = self.ticket(customer=CUSTOMER)
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
+        for person in (DEV_BUSY, DEV_FREE):
+            self.away(person, days=0)
+            with patch(NOTIFY):
+                ticket_assignment.hand_over_from_leave()
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], ROTA_FREE[0]]))
+
+        back = ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertIn(ticket, back)
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
+        self.assertIsNone(frappe.db.get_value("HD Ticket", ticket, "custom_away_moves"))
+
+    def test_a_chain_stand_in_who_worked_on_it_keeps_it(self):
+        set_customer_people(
+            CUSTOMER, developers=[DEV_BUSY[0], DEV_FREE[0], ROTA_FREE[0]]
+        )
+        ticket = self.ticket(customer=CUSTOMER)
+        for person in (DEV_BUSY, DEV_FREE):
+            self.away(person, days=0)
+            with patch(NOTIFY):
+                ticket_assignment.hand_over_from_leave()
+        self.comment(ticket, ROTA_FREE[0])
+
+        ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], ROTA_FREE[0]]))
+        self.assertIsNone(frappe.db.get_value("HD Ticket", ticket, "custom_away_moves"))
+
     def comment(self, ticket: str, user: str):
         frappe.get_doc(
             {

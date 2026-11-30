@@ -87,10 +87,12 @@ Every morning at 06:30, after the leave sync (and after **Sync holidays now**),
 `ticket_assignment.daily` runs:
 
 - **Give back** (`give_back`): each person moved off a ticket gets it back once they work
-  again, **if the people given it in their place didn't work on it meanwhile** (no reply sent,
-  no comment and no chat message by them since the move; the other side's work doesn't count).
-  Only those stand-ins are taken off; the other side keeps it. Otherwise it stays with whoever
-  has it. A stand-in who was away later doesn't get it back once the person is back.
+  again, **if their stand-ins still on it didn't work on it meanwhile** (no reply sent, no
+  comment and no chat message by them since the move). Their stand-ins are followed through
+  every link: owner A moved to B, then B, away in turn, to C; when A is back, C counts and
+  is taken off, and B's own move ends too (CodeRabbit on PR #380). Work by the other side, or
+  by someone a person added since (who keeps it too), doesn't keep it from them. Only those
+  stand-ins are taken off; the other side keeps it. Otherwise it stays with the stand-ins.
 - **Move** (`hand_over_from_leave`), per side (review of 30 Nov 2026): on a customer's ticket,
   the **ticket owner or backup** TBO AI gave it to goes to whichever of the two is working, and
   the **developer** TBO AI gave it to goes to the next developer (an alert: the next in
