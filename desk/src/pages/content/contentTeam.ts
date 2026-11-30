@@ -62,6 +62,8 @@ export const SALES_EMPLOYEE_ROUTES = new Set([
   "WorkCalendar",
   "Notifications",
   "Invalid Page",
+  // shown only to who may use it (authStore.canUseCompanyKnowledge): sales read the offers
+  "CompanyKnowledge",
   ...LEAD_BANK_ROUTES,
 ]);
 
@@ -85,5 +87,7 @@ export const CONTENT_TEAM_ROUTES = new Set([
   "WorkCalendar",
   "TaskyTimesheets",
   "Notifications",
+  // shown only to who may use it (authStore.canUseCompanyKnowledge): marketing keeps campaigns
+  "CompanyKnowledge",
   ...LEAD_BANK_ROUTES,
 ]);

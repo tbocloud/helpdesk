@@ -97,6 +97,14 @@ export const useAuthStore = defineStore("auth", () => {
   const canUseCustomerChats: ComputedRef<boolean> = computed(
     () => !!user__.value.can_use_customer_chats
   );
+  // Company knowledge: the people who work Messages read it; managers and the knowledge
+  // editors' team change it (docs/messages.md, company knowledge)
+  const canUseCompanyKnowledge: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_use_company_knowledge
+  );
+  const canEditCompanyKnowledge: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_edit_company_knowledge
+  );
   // the Leads page, live from the CRM site (docs/leads.md)
   const canUseLeads: ComputedRef<boolean> = computed(
     () => !!user__.value.can_use_leads
@@ -249,6 +257,8 @@ export const useAuthStore = defineStore("auth", () => {
     canWorkTickets,
     canUseMessages,
     canUseCustomerChats,
+    canUseCompanyKnowledge,
+    canEditCompanyKnowledge,
     canUseLeads,
     canUseLeadBank,
     divisions,
