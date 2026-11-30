@@ -1,8 +1,8 @@
 # Messages section (TBO Copilot phase 32)
 
-**Status:** phase 32 built (steps 1–9), phase 33 (company knowledge) and phase 34 (purposes and the AI receptionist),
-waiting for the owner's local test; not released yet. Plan: the design repo's `phases/one-inbox-plan.md`, sections 5,
-6 and 7.
+**Status:** phases 32 to 35 built (32: steps 1–9; 33: company knowledge; 34: purposes and the AI receptionist; 35:
+voice notes, pictures, files and shared posts), waiting for the owner's local test; not released yet. Plan: the
+design repo's `phases/one-inbox-plan.md`, sections 5 to 8.
 
 TBO Support answers WhatsApp, Instagram, the Facebook Page and the website chat itself. Chatwoot (TBO Chat) stays
 underneath as the connection to Meta: staff work in TBO Support's **Messages** section and don't open Chatwoot.
@@ -734,7 +734,117 @@ line*, *Office opens* / *Office closes*, *Warn at WhatsApp replies a month* (800
 
 **Tests:** `helpdesk/tests/test_inbox_purposes.py`.
 
+## Phase 35: voice notes, pictures, files and shared posts (built)
+
+The AI, and staff, understand what customers send besides text. Plan: section 8; the owner took decisions 4
+(voice notes in English, Malayalam, Arabic and Hindi; the model chosen on the AI models page) and 8 (customers'
+files and voice notes kept 12 months, then deleted; the text kept).
+
+**Switches:** HD Chatwoot Settings → *Voice notes, pictures and files* (shown with the Messages section on):
+**Voice notes**, **Pictures and files**, **Shared posts**, each off by default. Off, nothing is read and no AI is
+called; a switch turned off before a waiting file is read reads nothing.
+
+**The models** (AI models page → Inbox):
+- **Voice notes** (`inbox_voice`): a speech-to-text model of its own, never a section's chat model. Any model
+  that speaks OpenAI's transcriptions API, straight or through the TBO AI gateway (`gpt-4o-transcribe`,
+  `gpt-4o-mini-transcribe`, `whisper-1`, a Groq or Deepgram model the gateway serves…). Without one, voice notes
+  say "choose a speech-to-text model". *Try* sends a second of silence. A model priced by the minute gets
+  *Audio, $ per minute* in the model list.
+- **Pictures and files** (`inbox_files`): follows the sections until it gets a model; its model must read
+  pictures (and PDFs, for scans).
+- The English of a voice note is written by the AI receptionist's models (`inbox_reply`), which speak the
+  customers' languages, and counted as Voice notes (`call_haiku(models_of=…)`).
+- Each call is a usage row of its job: calls, errors, speed and cost show on the AI models page as for any job.
+
+**Voice notes** (`inbox_media.read_voice`):
+- the copy job keeps the file, then a job reads it (`after_copy` → `read_message`);
+- the text shows under the player in the Messages chat, with its language (`ml`, `ar`, `hi`, `en`);
+- not in English (by the provider's word, the script, or Latin letters that don't read as English, such as
+  Manglish or Hinglish): an **English translation for staff** under it;
+- the AI answers the transcript (below).
+
+**Pictures** (`read_picture`): what it shows (1–3 sentences in English), the text in it as written, and what it
+is: *Error screenshot* (the error and the screen), *Visiting card* (name, company, phone, email), *Receipt* (who
+was paid, amount, date), *CV*, *Document*, *Photo* or *Other*. A picture over 2,000 pixels or 3.5 MB is made
+smaller first.
+
+**PDFs and documents** (`read_document`):
+- a PDF's text is read here from its first pages (*PDF pages read*, 10); a scan (almost no text) sends its first
+  3 pages to the model, which reads them;
+- Word documents and text files are read too; a picture sent as a file is read as a picture; other files are
+  skipped with a note;
+- the model gives a short description, and for a **CV** its key facts (name, role, experience, current job,
+  skills, education, location, email, phone, languages), kept on the file row as *CV Facts*.
+- **Who sees CV facts:** managers, and the members of the **CV facts for** team when one is set (HR);
+  everyone who works Messages when it is empty, as with the file itself. Others see "A CV: its key facts are shown
+  to the HR team."
+
+**Limits:** *Longest voice note* (5 minutes; read from the file's own header for Ogg, MP4/M4A and WAV), *Largest
+picture or file to read* (10 MB; never over 25 MB for a voice note), *PDF pages read* (10), and a monthly cap per
+job: *Voice notes a month* and *Pictures and files a month* (1,000 each). Past a limit the file is kept but not
+read, and the chat says why; at a cap an Error Log says so once a month. Blank or 0 means the default.
+
+**Where it is kept:** on the message's file rows (HD Chat Message File): *AI Reading* (Waiting, Read, Skipped or
+Failed), *Why Not Read*, *Language*, *Transcript*, *In English*, *What It Is*, *What The AI Read*, *CV Facts*,
+*Read At* and *File Deleted On*. A Messages ticket opened by a voice note or file alone ("[Attachment: audio]") is
+renamed after the first line of what was read.
+
+**Instagram's files:** Chatwoot passes Meta's own address for an Instagram customer's picture or voice note, so
+the copy job may now fetch from Meta's media servers too (`chat_messages.may_fetch`: https only,
+`lookaside.fbsbx.com`, `lookaside.facebook.com`, `*.fbcdn.net`, `*.cdninstagram.com`). Every other address is
+still refused.
+
+**The AI answers what it read:**
+- every customer message reaches the AI through **one function**, `inbox_media.text_for_ai(message)`: its text,
+  `[Voice note (ml): …]` and `[In English: …]`, `[Picture, Error screenshot: …]`, `[File cv.pdf, CV: …]` with
+  `[CV: …]`, and `[Shared our post: …]`. A file not read stays `[Attachment: audio]`, as before. The bridge's
+  `message_text` calls it, so the prompt, the knowledge search, the ticket's subject and transcript all use it;
+  a message with files has up to 2,400 characters in the prompt (`MAX_MEDIA_MESSAGE_CHARS`);
+- **the answer waits for the reading:** while one of the customer's voice notes or files (from the last 15
+  minutes) is still being read, the bridge doesn't answer (`inbox_media.answer_after_reading`, in
+  `ChatwootEvent.answer_first`). The reading job answers the chat's latest message once it is read
+  (`answer_if_waited`), through the same checks (window, limits, a person taking over). With two files being
+  read, the last one answers. A reading that never finishes (a worker stopped) is marked failed and the chat
+  answered within 5 minutes (`finish_stale`).
+
+**Shared posts** (`inbox_media.shared_post`, when a message is kept):
+- **what is read:** a share's address (Instagram's carries the post's ID as `asset_id=…`), and every link in the
+  text (our Instagram or Facebook link pasted in WhatsApp);
+- **matched to Company knowledge** (published, current items): by Meta ID (a Facebook post's `PAGEID_POSTID`
+  also by its post ID), by an Instagram post's or reel's code, or by the page's address;
+- **the campaign:** a post the content calendar published (HD Content Publish), also one no item links yet,
+  brings the items linked to any post of the same campaign (HD Content Post's *Campaign*);
+- at most 4 items, kept on the message (*Our Post Shared*); the chat shows "Shared our post: …";
+- **the AI answers from them:** the items of the customer's last 3 messages come first among the reply's
+  articles (`inbox_media.add_shared_items`, from `ChatConversation.find_articles`), with phase 33's rules (cite
+  them, prices only where allowed). This works with *Company knowledge in AI replies* off too.
+
+**The nightly clean-up** (`inbox_media.clean_up_files`, daily; decision 8): with **Delete customers' old files**
+on (off by default) and **Keep customers' files** (12 months), it deletes the File (and its copy on disk, when
+nothing else uses it) of every customer file and voice note older than that: pictures, voice notes, videos and
+documents of incoming messages. It keeps the message, its text, the transcript and English, what the AI read,
+the CV facts, the file's name and a note ("Deleted after 12 months…"). Staff's own files are kept. Chatwoot keeps
+its own copy: its retention is set in Chatwoot.
+
+**Not built:**
+- Video understanding, the story mention's thank-you, and a message from an ad's *Send message* button (plan
+  section 8; the last needs Chatwoot's ad details, phase 34 or 36).
+- The daily list of our Page's and Instagram account's posts through our Meta connection: posts are matched to
+  Company knowledge links and the content calendar's published posts.
+- The transcript on a Support ticket (a chat moved to Support): it shows in Messages only.
+
+**For the integrator (phase 34):** the purpose reader reads messages through `ai_receptionist.message_text`; make
+it return `inbox_media.text_for_ai(message)`, and let it wait for a reading the same way (`answer_after_reading`).
+
+**Code:** `helpdesk/inbox_media.py`; `ai_engine.transcribe` and `TRANSCRIPTION_JOBS`; `chat_messages.keep`,
+`copy_files` and `may_fetch`; the bridge's `message_text`, `find_articles` and `answer_first`;
+`api/messages.get_conversation`; `desk/src/pages/messages/ChatThread.vue`; new fields on HD Chat Message, HD Chat
+Message File, HD Chatwoot Settings and HDS Model Pricing.
+
+**Tests:** `helpdesk/tests/test_inbox_media.py` (fake AI calls only).
+
 ## Next steps
 
-1. The owner's test of phases 32–34, following [messages-test-guide.md](messages-test-guide.md).
-2. Phase 35 (voice notes, pictures, files and shared posts), from `design/phases/one-inbox-plan.md`.
+1. The owner's test of phases 32 to 35, following [messages-test-guide.md](messages-test-guide.md).
+2. Choose the models on the AI Models page: the AI receptionist and purpose reader, an embedding model for company
+   knowledge, a speech-to-text model for voice notes, and a model that reads pictures and files.
