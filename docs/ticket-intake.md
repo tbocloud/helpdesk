@@ -81,11 +81,13 @@ Alert tickets:
   ticket rules (`follow_ups.TicketRules`). SLA figures (Team insights' breaches) read
   `agreement_status`, which an alert never has. The Scoreboard counts tasks, not tickets.
 - **No triage, no acknowledgement mail, no feedback request, no customer by domain.**
-- **Teams channel** (optional, *Post monitor alerts to the escalation channel*): "Alert
-  opened: …" when the ticket opens and "Alert resolved: …" when the monitor resolves it, to
-  the escalation channel of Chat & Teams (`chat_notifications.post_to_channel`, the channel
-  the error alerts use). Queued after the commit; a failure is only written to the log,
-  since the error digest posts to the same channel.
+- **Teams channel** (optional, *Post monitor alerts to the infrastructure channel*): "Alert
+  opened: …" when the ticket opens and "Alert resolved: …" when the monitor resolves it. On
+  Teams only to the TBO Copilot bot's *Infrastructure channel* of Chat & Teams, never the
+  shared escalation channel, and nowhere while none is picked
+  (`chat_notifications.post_to_infra_channel`, Phase 38); on Slack the escalation channel.
+  Queued after the commit; a failure is only written to the log (on Slack the error digest
+  posts to the same channel).
 
 ### Defaults (seeded once, all editable)
 
