@@ -357,6 +357,44 @@ class TestLeavePerSide(TicketAssignmentCase):
         self.assertIn(ticket, back)
         self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_BUSY[0]]))
 
+    def test_the_other_sides_later_stand_in_does_not_keep_the_owner_away(self):
+        # CodeRabbit on PR #380: the developer's stand-in commented, and the owner never came back
+        ticket = self.ticket(customer=CUSTOMER)
+        self.away(OWNER, days=0)
+        with patch(NOTIFY):
+            ticket_assignment.hand_over_from_leave()
+        self.away(DEV_BUSY, days=0)
+        with patch(NOTIFY):
+            ticket_assignment.hand_over_from_leave()
+        self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], DEV_FREE[0]]))
+        self.comment(ticket, DEV_FREE[0])
+
+        ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        # the owner is back; the developer's stand-in worked on it, so it stays with them
+        self.assertEqual(get_open_assignees(ticket), sorted([OWNER[0], DEV_FREE[0]]))
+
+    def test_the_owners_own_stand_in_working_keeps_it_with_them(self):
+        ticket = self.ticket(customer=CUSTOMER)
+        self.away(OWNER, days=0)
+        with patch(NOTIFY):
+            ticket_assignment.hand_over_from_leave()
+        self.comment(ticket, BACKUP[0])
+
+        ticket_assignment.give_back(day=add_days(nowdate(), 1))
+
+        self.assertEqual(get_open_assignees(ticket), sorted([BACKUP[0], DEV_BUSY[0]]))
+
+    def comment(self, ticket: str, user: str):
+        frappe.get_doc(
+            {
+                "doctype": "HD Ticket Comment",
+                "reference_ticket": ticket,
+                "commented_by": user,
+                "content": "Checked the tax template.",
+            }
+        ).insert(ignore_permissions=True)
+
     def test_with_nobody_to_stand_in_the_other_side_keeps_it(self):
         ticket = self.ticket(customer=CUSTOMER)
         self.away(OWNER, BACKUP, days=0)
@@ -378,7 +416,7 @@ class TestLeavePerSide(TicketAssignmentCase):
         ticket_assignment.remove_assignment(
             "HD Ticket", ticket, BACKUP[0], ignore_permissions=True
         )
-        ticket_assignment._note_moves(ticket, {BACKUP[0]: []}, [DEV_BUSY[0]])
+        ticket_assignment._note_moves(ticket, {BACKUP[0]: []})
 
         ticket_assignment.give_back(day=add_days(nowdate(), 1))
 
