@@ -1,6 +1,6 @@
 import frappe
 
-from helpdesk import chat_messages, chatwoot_sso
+from helpdesk import chat_messages, chatwoot_sso, company_knowledge
 from helpdesk.adoption import can_see_adoption
 from helpdesk.api import customer_chats
 from helpdesk.api.work import can_see_overview
@@ -130,6 +130,9 @@ def get_user():
         "can_use_messages": chat_messages.can_use(current_user),
         # Support → Customer chats: customers' ERP chats, live (docs/messages.md, step 6)
         "can_use_customer_chats": customer_chats.can_use(current_user),
+        # Company knowledge: the people who work Messages read it, its editors change it (phase 33)
+        "can_use_company_knowledge": company_knowledge.can_read(current_user),
+        "can_edit_company_knowledge": company_knowledge.can_edit(current_user),
         # the Leads page, live from the CRM site (docs/leads.md)
         "can_use_leads": can_use_leads(current_user)
         and not division_without_site(current_user)

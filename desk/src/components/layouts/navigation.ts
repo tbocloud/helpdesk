@@ -24,6 +24,7 @@ import LucideHome from "~icons/lucide/home";
 import LucideHourglass from "~icons/lucide/hourglass";
 import LucideLayoutDashboard from "~icons/lucide/layout-dashboard";
 import LucideLifeBuoy from "~icons/lucide/life-buoy";
+import LucideLibrary from "~icons/lucide/library";
 import LucideListTodo from "~icons/lucide/list-todo";
 import LucideMessageCircle from "~icons/lucide/message-circle";
 import LucideMessagesSquare from "~icons/lucide/messages-square";
@@ -68,6 +69,8 @@ export interface NavItem {
   messagesOnly?: boolean;
   /** Customer chats: the people who work Support's tickets */
   customerChatsOnly?: boolean;
+  /** Company knowledge: its editors, and the people who work Messages */
+  companyKnowledgeOnly?: boolean;
   /** AI models: Agent Managers and System Managers */
   managersOnly?: boolean;
   leadsOnly?: boolean;
@@ -355,6 +358,14 @@ export const agentNavAreas: NavArea[] = [
             icon: LucideBookOpen,
             to: "AgentKnowledgeBase",
             also: ["Article", "NewArticle", "SearchAgent"],
+          },
+          // TBO's own facts for the AI's replies: offers, prices, vacancies (phase 33)
+          {
+            id: "company-knowledge",
+            label: __("Company knowledge"),
+            icon: LucideLibrary,
+            to: "CompanyKnowledge",
+            companyKnowledgeOnly: true,
           },
         ],
       },

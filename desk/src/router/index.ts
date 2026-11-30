@@ -485,6 +485,14 @@ const portalRoutes = [
     component: () => import("@/pages/customer-chats/CustomerChats.vue"),
     beforeEnter: () => useAuthStore().canUseCustomerChats || { name: "Home" },
   },
+  // TBO's own facts for the AI's replies (phase 33, docs/messages.md); the server checks again
+  {
+    path: "/company-knowledge",
+    name: "CompanyKnowledge",
+    component: () => import("@/pages/company-knowledge/CompanyKnowledge.vue"),
+    beforeEnter: () =>
+      useAuthStore().canUseCompanyKnowledge || { name: "Home" },
+  },
   // agents: all of Copilot's work on one page; each sees what their permissions allow (docs/tbo-copilot.md)
   {
     path: "/copilot",
