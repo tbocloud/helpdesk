@@ -157,8 +157,12 @@ is in the sidebar.
 - Reply from Customer chats. It appears in the customer's chat on their site at once, and on the ticket as a reply.
 
 ### 10. A site without the app update gets text, and a note instead of files
-- **Not built yet** (step 32g, the TBO Support Client app's `chat_files`). Today the reply box takes text only;
-  attach files on the ticket page.
+- **On a site with the updated TBO Support Client app:** attach a picture and a PDF in Customer chats' reply box and
+  send. The customer's Support chat shows the picture in the message and the PDF as a link; both are kept on the ticket.
+- **On a site without the update:** the reply box warns before sending; the text arrives, the files don't, and you see
+  a note that the customer's site needs the TBO Support Client app update. The files stay on the ticket.
+- The hub learns a site's abilities at pairing and at the daily check, so an updated site gets files from the next day
+  (or after re-pairing).
 
 ### 11. A full day without Chatwoot's screens, each team seeing only its own section
 - Work one day's chats only from Messages and Customer chats.
@@ -166,7 +170,7 @@ is in the sidebar.
 - **The support person** sees *Tickets* and *Customer chats*, and no *Messages*.
 - **You (manager)** see all, and the *All* view in Messages.
 
-## Part E: the new switches and settings (step 7)
+## Part E: the new switches and settings (step 9)
 
 ### Channels
 - **Load inboxes** again after ticking something: your ticks stay.

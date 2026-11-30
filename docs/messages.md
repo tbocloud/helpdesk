@@ -299,7 +299,7 @@ only theirs (`conversation._files`).
 
 **Settings:** none. It is on for each site that has the update; nothing changes for a site without it.
 
-## Step 7: the AI receptionist (built)
+## Step 8: the AI receptionist (built)
 
 The AI that answers TBO Chat (WhatsApp, Instagram, Facebook and the website chat) is the **AI receptionist**. It
 talks to the customer in the chat. Copilot is a different AI: it works on Support tickets, and the customer gets only
@@ -373,7 +373,7 @@ Facebook chat asks this when it is resolved, instead of "This has been resolved"
 
 **Tests:** `helpdesk/tests/test_ai_receptionist.py`.
 
-## Step 8: channels, response target, signature and spam (built)
+## Step 9: channels, response target, signature and spam (built)
 
 All of these are in **HD Chatwoot Settings** (`/app/hd-chatwoot-settings`), each off or empty by default.
 
@@ -478,4 +478,6 @@ blocked contact's messages would not reach TBO Support at all).
 
 ## Next steps
 
-1. Owner's local test of steps 1–7.
+1. The owner's test of phase 32, following [messages-test-guide.md](messages-test-guide.md).
+2. Phase 33 (company knowledge), 34 (purposes and the AI receptionist) and 35 (voice notes, pictures, files and shared
+   posts), from `design/phases/one-inbox-plan.md`.
