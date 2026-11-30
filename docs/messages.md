@@ -1,7 +1,8 @@
 # Messages section (TBO Copilot phase 32)
 
-**Status:** phase 32 built (steps 1–9) and phase 33 (company knowledge), waiting for the owner's local test; not
-released yet. Plan: the design repo's `phases/one-inbox-plan.md`, sections 5 and 6.
+**Status:** phase 32 built (steps 1–9), phase 33 (company knowledge) and phase 34 (purposes and the AI receptionist),
+waiting for the owner's local test; not released yet. Plan: the design repo's `phases/one-inbox-plan.md`, sections 5,
+6 and 7.
 
 TBO Support answers WhatsApp, Instagram, the Facebook Page and the website chat itself. Chatwoot (TBO Chat) stays
 underneath as the connection to Meta: staff work in TBO Support's **Messages** section and don't open Chatwoot.
@@ -547,8 +548,193 @@ Company Knowledge, HD Company Knowledge Link and HD Knowledge Passage, two field
 
 **Tests:** `helpdesk/tests/test_company_knowledge.py`.
 
+## Phase 34: purposes and the AI receptionist (built)
+
+Each chat reaches the right team and person, and the AI handles its first part. Plan: section 7. The owner took the
+recommended decisions 2 (the starting set of purposes, as settings; the people in each team chosen in settings), 3 (a
+sales chat makes an ERP lead owned by the TBO Support sales person in the chat) and 6 (office hours are the company's;
+outside them the AI still answers from knowledge and says when people are back).
+
+**Switch:** HD Chatwoot Settings → *Purposes and the AI receptionist* → **Read each chat's purpose** (off by default;
+it needs *A ticket for every conversation*). Off, nothing changes: chats go to the front desk and the AI answers as in
+step 8. Every purpose's AI also starts **Off**.
+
+### Purposes are settings (HD Inbox Purpose)
+
+One record per purpose (`/app/hd-inbox-purpose`; System and Agent Managers edit):
+- **what belongs to it**, in plain words for the AI that reads it;
+- **routing:** *Team* (its team; blank: the front desk), *Move to Support* (a known customer's support chat) or
+  *Close as spam*; its **ticket type** and **priority**;
+- **AI:** *Off*, *Suggest* or *Automatic*;
+- **company knowledge for** Sales, Jobs, Support or Accounts (phase 33's purposes) and the **kinds** it may answer from;
+  **may give prices** (off: every price is cut, even from an item that allows it);
+- **instructions** (tone, what to say), **ask for** (one detail per line: name, company, what they need), the
+  **maximum AI replies**, and **hand over**: *AI decides*, *Details collected* or *At once*;
+- the **hand-over message** and the **out-of-hours message** (`{back}` becomes "tomorrow at 9:30");
+- **creates an ERP lead**, **keeps the CV**, **only its team sees these chats**;
+- **use when the AI is unsure** (one purpose: the starting set's *Other*).
+
+**The starting set** (made at the migrate, `patches/v16_0_3/inbox_purposes_starting_set`, and at install; once, so a
+deleted purpose stays deleted): Sales enquiry (lead), Job or internship (CV kept, only its team), Support (Move to
+Support), Accounts and billing, Partnership or vendor, Marketing client, Spam (closed) and Other (when unsure). No team
+is chosen in code: the owner picks each team, and the team's members are its people.
+
+### Reading the purpose (`inbox_purpose`)
+
+The AI job **`inbox_purpose`** (AI models → Inbox → Purpose of a message; it left "coming") reads a new ticket's first
+customer messages (`inbox_purposes.read_text`) and returns the purpose and how sure it is, the language, the name and
+company if given, and a short subject (it replaces the ticket's first line). Kept on the chat (Purpose, Sureness,
+Language, Name and Company given) and the ticket (**Purpose**, **Purpose the AI Read**).
+
+- **Not sure** (below *Sure enough*, 70%, a purpose that isn't one, or no answer): the chat stays with the front desk,
+  marked **AI unsure** (a badge, and a note on the ticket). The AI works by the fallback purpose (*Other*).
+- **Read again** from the next customer messages while it is unsure or *Other*, at most 3 reads per ticket, until a
+  person replied or chose the purpose. A new ticket (a new topic) is read afresh.
+- Each message is read through `ai_receptionist.message_text` (phase 35 adds voice notes and pictures there).
+
+### Routing (`inbox_purposes.route`)
+
+- **The team:** the purpose's (else the front desk); its ticket type and priority.
+- **The person:** a **returning contact** goes to the person who last replied to them (any of their chats) within
+  *Same person for a returning contact* (30 days), if that person is working today. Otherwise the team's **least busy
+  person working today**, Active before Away (an active agent, not on leave, not Unavailable).
+- The assignment the front desk's rule made gives way. A person's own (I'll answer, Assign) stays, and so does the
+  team: the AI never moves a chat someone took.
+- **Salespeople** may take Messages chats: the Sales wall still keeps Support tickets and tasks from them
+  (`tasky/permissions.check_sales_assignment`), but a Messages ticket is worked in Messages, which the sales team uses.
+- **Who works Messages:** with purposes on, the members of every purpose's team too (`chat_messages.can_use`).
+
+### What each purpose does (`inbox_purposes.act`)
+
+| | Automatic | Suggest | Off |
+|---|---|---|---|
+| **Spam** | marked spam, ticket closed (step 9) | the AI suggests it | left to people |
+| **Support from a known customer** (a real customer, the chat's identity verified) | moves to Support (`move_to_support`: the AI's last line, the customer's people, Copilot) | the AI suggests it | left to people |
+| **A lead** (purpose *creates an ERP lead*) | made | the AI suggests it | the *Create lead* button |
+
+A suggestion shows on the chat with **Do it** and **Dismiss**. A person who changes the purpose by hand gets spam or
+the move at once (their choice confirms it).
+
+### Sales: the ERP lead (`inbox_purposes.make_lead`)
+
+- The lead's owner is **the person in the chat**: the ticket's person from the purpose's team (decision 3). Nobody of
+  the team yet: no lead, and the ticket says why.
+- It needs a phone or an email (WhatsApp gives the phone; on Instagram and Facebook the AI asks, and the lead follows
+  once an email or number is given).
+- **No duplicate:** `find_duplicate_leads` by phone and email first, as the owner; a match is linked instead of a new
+  lead. The ERP site also refuses a number another lead has; its reason goes on the ticket.
+- `create_lead` on the ERP site of the owner's division, as the owner: name and company given, phone, email,
+  **source = the channel** (WhatsApp, Instagram, Facebook, Website: the ERP site's Lead Sources must have them), owner.
+- The lead's timeline gets a note with the chat's link and its customer messages (`add_note`). The chat and the ticket
+  keep the lead (*ERP Lead*).
+- Leads must be on (Settings → CRM).
+
+### Jobs: the CV, for the team only
+
+- A purpose that **keeps the CV**: the customer's files (copied into private Files, step 1) are attached to the ticket
+  as well (`keep_files`, also after `chat_messages.copy_files`).
+- A purpose **only its team sees**: its chats (Messages, the REST API), their messages and files, and their tickets
+  (HD Ticket's list and record permissions) are seen only by that team's members (blank team: the front desk), the
+  person who has the chat and System Managers (`hidden_purposes`, `may_see_chat`, `may_see_ticket`,
+  `ticket_condition`). The customer who raised a ticket still sees their own.
+- Vacancies come from company knowledge (kind *Vacancy*, purpose *Jobs*); no ERP Job Applicant (decision 11).
+
+### The AI receptionist per purpose (`ai_receptionist.take_turn`)
+
+**By mode:**
+- **Off:** no AI message; a person has the chat.
+- **Suggest:** the AI's reply is a **draft** the person sends or edits (*AI draft* in the reply box fills it); never
+  sent by itself. A draft counts against the contact's limit and the month's cap. Out of hours, only the purpose's
+  out-of-hours line goes to the customer.
+- **Automatic:** the AI answers while it has the chat.
+
+**Its reply** (job `inbox_reply`, `ai_receptionist.decide`): the purpose's description, instructions and questions,
+the details given so far, the office's state, and its company knowledge only (`company_knowledge.for_reply(text,
+purpose=…)`, filtered by kinds). Checked as every TBO Chat reply: an answer must name an item or article it was given
+(else a person answers), prices only from items that allow them and only where the purpose may give prices, links and
+promises cut (`safe_text`). The details the customer gives are kept on the chat and go on the ticket once all are given.
+
+**It says** (`say`): its first message in a chat starts with the **disclosure**: "Hi, I'm TBO's AI assistant. Type
+*person* at any time to talk to a person." (*The AI's first line*). Each message is kept as the AI's at once.
+
+**It hands over** (`hand_over`) when:
+- the customer types *person* or asks for a person (checked in code, before the AI);
+- a complaint, a refund, a legal matter or a price negotiation (words checked in code; the AI hands over for the rest:
+  upset, unsure);
+- the knowledge has no answer;
+- it has replied the purpose's maximum times;
+- the purpose says so: *At once*, or *Details collected* once every detail is given.
+
+It says the purpose's hand-over message, the ticket gets **why** (*AI Handed Over Because*) and a **summary** (the
+bridge's `summarise`) with the details, and the chat shows "Handed over: …".
+
+**Office hours** (decision 6): *Office opens* and *Office closes* on the company calendar's working days (holidays and
+the weekly off); blank, the default SLA's hours. Out of hours the AI still answers from the knowledge and adds when
+people are back ("Our team is away now and back tomorrow at 9:30."), once in 12 hours; a hand-over says it too.
+
+**Meta's limits:**
+- **Messenger:** no answer within 20 seconds of the customer's message: a short holding line and a person; after 30
+  seconds, no automatic message at all.
+- **WhatsApp:** the window and limits of step 8 still apply; an Error Log once a month when our WhatsApp replies reach
+  *Warn at WhatsApp replies a month* (800 of Meta's 1,000 free).
+- The AI never uses the human-agent tag.
+
+### Staff tools (Messages)
+
+- **Purpose** bar: the purpose (or *AI unsure*), how sure the AI was or who set it, the AI's mode; **change the
+  purpose** (re-routes the chat: team, type, priority and person, replacing the assignments), **Read again**.
+- **AI draft** in the reply box; a Suggest-mode draft fills an empty box.
+- The AI's **suggestion** with *Do it*; **Create lead**; **Summarise** (the chat in a few lines); *Mark as spam* and
+  *Move to Support* as before.
+- Beside the chat: the name, company, language and details from the chat, and the ERP lead.
+- The list shows the purpose, *AI unsure*, *AI draft* and the suggestion.
+
+### Email to the general addresses
+
+*Email accounts routed by purpose* (one Email Account per line): a new ticket from one of them is read
+(`inbox_purposes.route_email`, after the commit) and routed the same way: its team, type, priority and person (a
+returning sender's person, else the team's). It stays a Support-section ticket, as email always was. Spam is closed
+(Automatic) or noted (Suggest); a support question stays with the customer's own people; unsure goes to the front desk
+with a note.
+
+### Measuring
+
+**The Messages report** (`/helpdesk/messages/report`, *Report* in Messages, managers; `api/messages.get_report`), per
+purpose and channel, for tickets opened in the days chosen: chats, **answered by the AI alone**, **handed over and
+why**, the **first reply** and the **first person's reply** (median minutes), **leads**, **moved to Support**,
+**purposes a person changed** (of those the AI read), and the AI's drafts: sent as drafted, edited, not used
+(HD Chat Message *AI Draft*). WhatsApp replies this month are shown too. Support's reports stay as they are; the inbox
+jobs' cost, speed and errors are on the AI models page.
+
+**Purpose accuracy before Automatic** (the bar: 90% on the inbox test set of 50 labelled past conversations, kept in
+the private design repo only): on the server,
+`bench --site <site> execute helpdesk.inbox_purposes.score_file --kwargs "{'path': '<file>'}"` with a JSON list (or
+one per line) of `{"text": "<the customer's first messages>", "purpose": "<the right purpose>"}`; it returns the
+accuracy and the misses.
+
+**Settings** (HD Chatwoot Settings → *Purposes and the AI receptionist*): *Read each chat's purpose*, *Sure enough
+(%)* (70), *Same person for a returning contact (days)* (30), *Email accounts routed by purpose*, *The AI's first
+line*, *Office opens* / *Office closes*, *Warn at WhatsApp replies a month* (800).
+
+**New fields:**
+- HD Inbox Purpose (new doctype);
+- HD Chat Conversation: *Purpose* section (purpose, sureness, AI unsure, reads, set by, language, name and company
+  given, details, AI suggests, AI draft, handed over because, AI disclosed, out of hours told, ERP lead and owner);
+- HD Chat Message: *AI Draft* (Accepted, Edited, Not used);
+- HD Ticket: *Purpose*, *Purpose the AI Read*, *AI Handed Over Because*, *ERP Lead* (custom fields).
+
+**Code:**
+- `helpdesk/inbox_purposes.py`; `helpdesk/ai_receptionist.py` (its phase 34 part);
+- `ChatwootEvent.on_message`: one call, `inbox_purposes.handle`;
+- `helpdesk/api/messages.py`: `ai_draft`, `set_purpose`, `read_again`, `accept_suggestion`, `dismiss_suggestion`,
+  `create_lead`, `summarise`, `get_report`;
+- `chat_messages.can_use` and its permission queries; HD Ticket's `has_permission` and `permission_query`;
+  `tasky/permissions.check_sales_assignment`;
+- `desk/src/pages/messages/` (ChatThread, Messages, MessagesReport).
+
+**Tests:** `helpdesk/tests/test_inbox_purposes.py`.
+
 ## Next steps
 
-1. The owner's test of phase 32, following [messages-test-guide.md](messages-test-guide.md).
-2. Phase 33 (company knowledge), 34 (purposes and the AI receptionist) and 35 (voice notes, pictures, files and shared
-   posts), from `design/phases/one-inbox-plan.md`.
+1. The owner's test of phases 32–34, following [messages-test-guide.md](messages-test-guide.md).
+2. Phase 35 (voice notes, pictures, files and shared posts), from `design/phases/one-inbox-plan.md`.

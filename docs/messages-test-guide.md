@@ -1,4 +1,4 @@
-# Phase 32 test guide: Messages and Support → Customer chats
+# Phases 32–34 test guide: Messages, Support → Customer chats, purposes and the AI receptionist
 
 For the owner. It checks each *Done when* item of phase 32 (the plan's section 5) on the **demo hub (demo-tbo,
 https://demo-tbo.tbocloud.in)**, connected to a separate Chatwoot account **"TBO Test"** with **Meta's free WhatsApp
@@ -200,6 +200,91 @@ is in the sidebar.
 ### Customer chats switch
 - Untick **Customer chats in Support**: the menu item and its count go (reload the page), and the page refuses to
   open. Chats on the customer's site still work, and their tickets still arrive. Tick it again.
+
+## Part F: phase 34, purposes and the AI receptionist
+
+What it does is in `docs/messages.md`, "Phase 34". Everything starts off: with the switch off, chats behave as in
+parts D and E.
+
+### Set up (once)
+
+1. **Teams and their people** (Helpdesk → Teams): one team per purpose that has people, for example *Sales*, *HR*,
+   *Accounts* and *Marketing*, each with its testers. The front-desk team from part C stays. No names are kept in code:
+   these teams choose every person.
+2. **The purposes** (`/app/hd-inbox-purpose`): the starting set is there, every AI *Off*. On each:
+   - **Team:** Sales enquiry → Sales; Job or internship → HR; Accounts and billing → Accounts; Marketing client →
+     Marketing; Partnership or vendor and Other → leave blank (the front desk);
+   - read **What belongs to it**, **Instructions** and **Ask for**, and change the words to TBO's own;
+   - **AI:** *Suggest* for the first week (the plan's suggest week); Spam may stay *Off* until you trust it;
+   - Sales enquiry keeps **Creates an ERP lead**; Job or internship keeps **Keeps the CV** and **Only its team sees
+     these chats**.
+3. **HD Chatwoot Settings** → *Purposes and the AI receptionist*:
+   - **Read each chat's purpose:** on;
+   - **Sure enough (%)** 70, **Same person for a returning contact (days)** 30;
+   - **Office opens / closes:** the company's hours, for example 09:30 and 18:30 (blank: the default SLA's hours);
+     holidays and the weekly off come from the company calendar;
+   - **The AI's first line:** leave blank for the default, or TBO's own words (it must say it is an AI and how to reach
+     a person);
+   - **Email accounts routed by purpose:** a test general address on demo-tbo (for example info@), optional.
+4. **Company knowledge** (phase 33): a few published items for Sales and Jobs (a service, an offer with *AI may give
+   this price*, a vacancy).
+5. **Leads** (only for the lead checks): Settings → CRM with Leads on, the demo ERP site connected, and on that ERP site
+   Lead Sources named *WhatsApp*, *Instagram*, *Facebook* and *Website*. Each tester of the Sales team needs a sales
+   account there.
+6. **AI models** → Inbox → *Purpose of a message*: it follows the sections until you choose a model.
+
+### Checks (the plan's *Done when*)
+
+**1. Each purpose reaches its team.** From the phone (WhatsApp) or the website widget, start one chat per purpose, for
+example "Hi, do you implement ERPNext for 20 users?", "Do you have a vacancy for an accountant?", "I have a question
+about invoice INV-0042", "We sell office chairs", "Win a free iPhone".
+- **You should see** in Messages: each chat with its purpose badge, its ticket on the purpose's team and given to one
+  of its people (Ticket → *Purpose*, *Purpose the AI Read*); a short subject.
+- A plain "Hi" stays with the front desk marked **AI unsure**; the next message with a need moves it.
+- Change a purpose by hand in the chat's purpose bar: the chat goes to that team and person. **Read again** reads it
+  once more.
+
+**2. Suggest mode.** In each chat the reply box holds the AI's draft (blue line "The AI's draft"); nothing went to the
+phone. Send one as it is, edit one, and write your own in a third. *AI draft* makes a fresh one at any time. The AI
+suggests its action where it has one: *Create lead* for the sales chat, *Close as spam* for the spam one; press **Do
+it**.
+
+**3. A returning contact reaches the same person.** Reply to a chat from Messages as one tester. Resolve it, then after
+the reopen window (or with another topic, from another chat of the same contact) write again: the new chat goes to
+that tester while they are working today. Put them on leave (HD Leave, or the ERP's leave sync): the next one goes to
+the team's least busy person.
+
+**4. A sales chat makes one ERP lead, with no duplicate.** On the sales chat, **Create lead** (or the suggestion's *Do
+it*): the lead appears on the ERP site, owned by the Sales tester who has the chat, source *WhatsApp*, with a note
+linking the chat. Press it again, or start a new sales chat from the same phone: the same lead is linked, no second
+one.
+
+**5. The suggest week shows staff accepting most AI drafts.** After a week: **Messages → Report** (managers). Per
+purpose and channel: chats, the AI alone, hand-overs and why, reply times, leads, moves to Support, purposes changed by
+a person, and the drafts sent as drafted, edited and not used.
+
+**6. Purpose accuracy before Automatic** (the bar: 90%). On the server, with the inbox test set from the private design
+repo: `bench --site demo-tbo.tbocloud.in execute helpdesk.inbox_purposes.score_file --kwargs "{'path': '<file>'}"`.
+It gives the accuracy and each miss. Only then switch a purpose to **Automatic**.
+
+**7. Automatic** (one purpose at a time, after check 6):
+- the first answer starts with "Hi, I'm TBO's AI assistant. Type *person* at any time to talk to a person.", once per
+  chat;
+- typing **person** (or "I want a refund", "can you give a discount?") brings a person: the AI says the hand-over
+  message, the chat shows "Handed over: …", and the ticket has a summary with the details the customer gave;
+- *Details collected* (Sales enquiry): once name, company and need are given, the AI hands over with them on the ticket;
+- a sales chat makes its lead by itself; a spam chat is closed by itself;
+- a support question from a **known** customer (part C5) moves to Support by itself, with the AI's last line;
+- out of office hours the AI still answers and adds "Our team is away now and back tomorrow at 9:30."
+
+**8. Jobs.** In the job chat, send a PDF CV: it is on the ticket too (the ticket's attachments). A tester who is not
+in HR doesn't see the chat in Messages and can't open its ticket; HR's testers and you (System Manager) can.
+
+**9. Email** (if set in step 3): send a sales email to the general address: its ticket goes to the Sales team and
+person, with *Purpose* set; it stays in Support's ticket list, as email tickets always do.
+
+**10. Off.** Set a purpose's AI to *Off*: its chats go to its team, and the AI says nothing. Untick *Read each chat's
+purpose*: everything is as in parts D and E.
 
 ## Reporting
 
