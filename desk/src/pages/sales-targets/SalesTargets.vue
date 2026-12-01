@@ -395,6 +395,7 @@
                   :currency="team.data.currency"
                   :value-types="team.data.value_types"
                   :start="startCriteria"
+                  :defaults="team.data.defaults ?? []"
                   :people="pickedPeople"
                   :measures="team.data.measures"
                   :saved-for="savedOne"
