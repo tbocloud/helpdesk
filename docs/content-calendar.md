@@ -53,7 +53,7 @@ T for today) and a date picker. The Calendar view has its own navigation.
 | --- | --- |
 | **Board** (default) | Stat tiles, a progress bar and a day-grouped list of entry cards for the period. Follows the owner's mockup in the TBO light theme. |
 | **Calendar** | frappe-ui month/week calendar. Drag a post to reschedule it; click an empty cell to add an entry. |
-| **Sheet** | A table of the period's posts. |
+| **Sheet** | A table of the period's posts. **Download PDF** prints it ([Sheet: PDF](#sheet-pdf)). |
 | **Tasks** | The period's role tasks as a work queue by stage, worked in place. See [Tasks view](#tasks-view). |
 
 The chosen view and period are remembered per browser.
@@ -198,6 +198,34 @@ same thing:
 | Green (success) | Published |
 | Neutral gray | Cancelled |
 | Blue (info) | Anything else still upcoming |
+
+## Sheet: PDF
+
+The owner's request of 2026-11-30: the Sheet as a PDF to share or print. **Download PDF** sits in
+the Sheet's toolbar beside Day / Week / Month (its icon only on a phone, the label its accessible
+name) and opens `helpdesk.api.content_board.export_sheet_pdf` in a new tab, which downloads the
+file (`content-calendar-<start>-to-<end>.pdf`; one date for a day).
+
+- **The same rows as the Sheet:** the day, week or month on screen (`start`, `end`; a month at
+  most) under the same filters (customer, branch, channel anywhere in the platforms, status, the
+  person on any role including "More people"), cancelled posts only when the status asks for
+  them, oldest first, at most 1,000 (the Sheet's cap; the PDF says so when it stops there). It
+  reads through `frappe.get_list`, so only posts the person may read are printed
+  (`helpdesk/content_sheet_report.py`, mirroring `ContentCalendar.vue`'s `monthPosts`).
+- **The same columns:** date and time, the copy on one line (else its post type, then its ID)
+  with its special day, the customer (or branch; the column goes when a customer is picked), the
+  platforms, the type, the status with **Missed** (past its posting time and not Published or
+  Cancelled) and the client's side (**Awaiting client** / **Client approved**), then everyone on
+  each role (Writer, Designer, Video editor, Digital marketer).
+- **The page:** A4 landscape, the site's default Letter Head (else the brand's logo and name),
+  "Content Calendar", the period in words ("November 2026", "23 – 29 Nov 2026", "Mon 30 Nov
+  2026") and the filters in words, four counts (posts, published, missed, awaiting client), then
+  the table with its headings on every page; a footer with who made it, when, and the page
+  number (`helpdesk/templates/content_sheet_pdf.html`, the timesheet report's layout).
+- Where wkhtmltopdf isn't installed the same page opens ready to print
+  (`helpdesk.utils.send_report_pdf`).
+- **Jinja note:** a row's copy is `text`, not `copy`: in the template `row.copy` is the
+  dictionary's own `copy` method, and the PDF printed "<built-in method copy…>".
 
 ## Tasks view
 

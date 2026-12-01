@@ -340,3 +340,23 @@ def cancel(post: str, reason: str | None = None):
     doc.check_permission("write")
     doc.cancel(reason)
     return {"status": doc.status}
+
+
+@frappe.whitelist()
+def export_sheet_pdf(
+    start: str,
+    end: str,
+    view: bool = False,
+    customer: str | None = None,
+    branch: str | None = None,
+    channel: str | None = None,
+    status: str | None = None,
+    person: str | None = None,
+):
+    """The Sheet on screen as a PDF: the posts from `start` to `end` under the same filters
+    and read permission, downloaded or (`view`) shown in the browser."""
+    from helpdesk import content_sheet_report
+
+    content_sheet_report.send(
+        start, end, frappe.utils.cint(view), customer, branch, channel, status, person
+    )
