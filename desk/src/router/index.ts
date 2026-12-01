@@ -670,6 +670,33 @@ export const router = createRouter({
 
 rememberScroll(router);
 
+// A deploy renames the page chunks, so a tab opened before it asks for files that are
+// gone. Load the page fresh instead; the session flag stops a loop if the file is
+// really missing.
+const STALE_RELOAD_KEY = "hd-stale-chunk-reload";
+router.onError((error, to) => {
+  const stale =
+    /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
+      error?.message || ""
+    );
+  if (!stale) return;
+  let reloaded = false;
+  try {
+    reloaded = sessionStorage.getItem(STALE_RELOAD_KEY) === to.fullPath;
+    sessionStorage.setItem(STALE_RELOAD_KEY, to.fullPath);
+  } catch {
+    // no storage: still reload once, below
+  }
+  if (!reloaded) window.location.assign(router.resolve(to).href);
+});
+router.afterEach(() => {
+  try {
+    sessionStorage.removeItem(STALE_RELOAD_KEY);
+  } catch {
+    // ignore
+  }
+});
+
 router.beforeEach(async (to, _, next) => {
   const authStore = useAuthStore();
   isCustomerPortal.value = to.meta.public || false;
