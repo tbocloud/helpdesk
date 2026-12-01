@@ -95,7 +95,12 @@ year back, picked with a **Month** select in the header.
   the right (amounts with the currency sign, percents with %), a remove button; a Text target
   takes a text box under its name. A problem shows on its own line under the row, in red with
   an icon, and the field gets a red border. **Add a target** takes a name, a kind (Amount, Number,
-  Percent, Text, or *Text, info only*) and Add. The
+  Percent, Text, or *Text, info only*) and Add. **Add back a target** (2026-12-01), above it
+  while there is one, holds a button for each target removed in the form (with the figure typed
+  in it) and each of the defaults not on the list (with its kind and what it counts); one puts it
+  back at the end of the list and focuses its figure. Typing such a name in *Add a target* does
+  the same instead of making a blank target, so a removed default no longer comes back as a
+  Number counting nothing. The
   list scrolls; **Assign to N people** stays at the foot of the panel. One person with targets
   opens on their saved targets. Anyone else starts from the seven defaults, and the panel says
   whose targets will be replaced.

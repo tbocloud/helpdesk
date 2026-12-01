@@ -170,6 +170,38 @@
         </ol>
       </fieldset>
 
+      <!-- a removed target, or a standard one not on the list, comes back as it was -->
+      <div
+        v-if="restorable.length"
+        class="flex flex-col gap-2 border-t border-outline-gray-2 pt-4"
+        role="group"
+        :aria-labelledby="restoreHeading"
+      >
+        <h3 :id="restoreHeading" class="text-sm font-semibold text-ink-gray-9">
+          {{ __("Add back a target") }}
+        </h3>
+        <ul class="flex flex-wrap gap-2">
+          <li v-for="item in restorable" :key="item.criterion">
+            <Button
+              :disabled="criteria.length >= MAX_CRITERIA"
+              :aria-label="__('Add back {0}', item.criterion)"
+              @click="restore(item)"
+            >
+              <template #prefix>
+                <LucidePlus class="size-4" aria-hidden="true" />
+              </template>
+              {{ item.criterion }}
+              <span class="text-ink-gray-5">·</span>
+              <span class="text-ink-gray-6">{{
+                item.info_only
+                  ? __("Info only")
+                  : VALUE_TYPE_LOOK[item.value_type].label
+              }}</span>
+            </Button>
+          </li>
+        </ul>
+      </div>
+
       <!-- the head's own targets, beyond the five -->
       <div
         class="flex flex-col gap-2 border-t border-outline-gray-2 pt-4"
@@ -274,6 +306,7 @@ import {
   type Measure,
   type Progress,
   type TargetPerson,
+  type TeamTargets,
   type ValueType,
 } from "./salesTargets";
 
@@ -283,6 +316,8 @@ const props = defineProps<{
   valueTypes: ValueType[];
   /** what the criteria start as: the one person's saved targets, else the defaults */
   start: Criterion[];
+  /** the month's standard targets, offered back when one isn't on the list */
+  defaults: TeamTargets["defaults"];
   people: TargetPerson[];
   /** the measures that fit each value type */
   measures: Record<ValueType, Measure[]>;
@@ -315,6 +350,7 @@ type Row = Criterion & { key: number };
 
 const formId = useId();
 const addHeading = useId();
+const restoreHeading = useId();
 const addProblemId = useId();
 let nextKey = 0;
 const criteria = ref<Row[]>(props.start.map((c) => ({ ...c, key: nextKey++ })));
@@ -355,9 +391,42 @@ function rowResult(row: Row) {
 }
 const problemId = (row: Row) => `${formId}-problem-${row.key}`;
 
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const onList = (name: string) =>
+  criteria.value.some((c) => sameName(c.criterion, name));
+
+/** removed here, kept with what was typed in them, so adding one back loses nothing */
+const removed = ref<Row[]>([]);
+
 function remove(key: number) {
+  const row = criteria.value.find((c) => c.key === key);
   criteria.value = criteria.value.filter((c) => c.key !== key);
   delete problems[key];
+  if (row && !removed.value.some((r) => sameName(r.criterion, row.criterion)))
+    removed.value.push(row);
+}
+
+/** What can come back: the ones removed here, then the standard ones not on the list. */
+const restorable = computed<Criterion[]>(() => {
+  const back: Criterion[] = removed.value.filter((r) => !onList(r.criterion));
+  for (const d of props.defaults) {
+    if (
+      !onList(d.criterion) &&
+      !back.some((r) => sameName(r.criterion, d.criterion))
+    )
+      back.push({ ...d, target: null });
+  }
+  return back;
+});
+
+function restore(item: Criterion) {
+  if (criteria.value.length >= MAX_CRITERIA || onList(item.criterion)) return;
+  removed.value = removed.value.filter(
+    (r) => !sameName(r.criterion, item.criterion)
+  );
+  const row: Row = { ...item, key: nextKey++ };
+  criteria.value.push(row);
+  nextTick(() => document.getElementById(inputId(row))?.focus());
 }
 
 // ---------- adding a target ----------
@@ -373,10 +442,16 @@ function add() {
     addProblem.value = __("Give the target a name.");
     return;
   }
-  if (
-    criteria.value.some((c) => c.criterion.toLowerCase() === name.toLowerCase())
-  ) {
+  if (onList(name)) {
     addProblem.value = __("{0} is already on the list.", name);
+    return;
+  }
+  // a removed or standard target typed by name comes back with its kind and what it counts
+  const known = restorable.value.find((c) => sameName(c.criterion, name));
+  if (known) {
+    restore(known);
+    newName.value = "";
+    addProblem.value = "";
     return;
   }
   const info = newType.value === "Info";
