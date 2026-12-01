@@ -348,6 +348,30 @@
                 :label="__('Clear all')"
                 @click="clearFilters"
               />
+              <!-- the list as it stands, as a spreadsheet: tab, filters and search -->
+              <Button
+                v-if="data && !waitingForDates"
+                :class="hasFilters ? '' : 'ml-auto'"
+                :label="exporting ? __('Exporting…') : __('Export')"
+                :loading="exporting"
+                :disabled="!data.total || data.total > EXPORT_MAX"
+                :tooltip="
+                  data.total > EXPORT_MAX
+                    ? __(
+                        'Narrow the list to {0} leads or fewer to export it.',
+                        EXPORT_MAX.toLocaleString()
+                      )
+                    : __(
+                        'Download these {0} leads as an Excel file',
+                        data.total.toLocaleString()
+                      )
+                "
+                @click="exportLeads"
+              >
+                <template #prefix>
+                  <LucideDownload class="size-4" aria-hidden="true" />
+                </template>
+              </Button>
             </div>
 
             <!-- bulk actions on the leads picked -->
@@ -988,6 +1012,7 @@ import {
   Dropdown,
   FormControl,
   LoadingIndicator,
+  toast,
   Tooltip,
 } from "frappe-ui";
 import { computed, reactive, ref, watch } from "vue";
@@ -997,6 +1022,7 @@ import LucideChevronLeft from "~icons/lucide/chevron-left";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideClock from "~icons/lucide/clock";
+import LucideDownload from "~icons/lucide/download";
 import LucideEllipsis from "~icons/lucide/ellipsis";
 import LucideExternalLink from "~icons/lucide/external-link";
 import LucideSquareArrowOutUpRight from "~icons/lucide/square-arrow-out-up-right";
@@ -1656,9 +1682,10 @@ const hasStageCards = computed(
   () => isList.value && view.value !== "follow_up"
 );
 
-const leads = createResource({
-  url: "helpdesk.api.leads.list_leads",
-  makeParams: () => ({
+/** What narrows the list: its tab, filters and search. The list adds its page, and the
+ * export takes these as they are, so it holds the same leads. */
+function listFilters() {
+  return {
     search: appliedSearch.value.trim() || null,
     stage: filters.stage || null,
     owner: filters.owner || null,
@@ -1692,12 +1719,79 @@ const leads = createResource({
       ? followUpRange(filters.follow_up_date)[1]
       : null,
     view: isList.value ? view.value : "all",
+  };
+}
+
+const leads = createResource({
+  url: "helpdesk.api.leads.list_leads",
+  makeParams: () => ({
+    ...listFilters(),
     stage_counts: hasStageCards.value ? 1 : null,
     start: (page.value - 1) * PAGE_LENGTH,
     page_length: PAGE_LENGTH,
   }),
   auto: isList.value && !waitingForDates.value,
 });
+
+// the export reads the whole list on the server, page by page; it takes a while on a big one
+const exporting = ref(false);
+// the server's limit (helpdesk.lead_export.MAX_ROWS): a bigger list is narrowed first
+const EXPORT_MAX = 5000;
+
+async function exportLeads() {
+  if (exporting.value) return;
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(listFilters())) {
+    if (value === null || value === "" || value === undefined) continue;
+    query.set(
+      key,
+      Array.isArray(value) ? JSON.stringify(value) : String(value)
+    );
+  }
+  exporting.value = true;
+  try {
+    const response = await fetch(
+      `/api/method/helpdesk.api.leads.export_leads?${query}`,
+      { headers: { Accept: "application/octet-stream, application/json" } }
+    );
+    if (!response.ok) throw await exportError(response);
+    const name =
+      /filename="?([^";]+)"?/.exec(
+        response.headers.get("Content-Disposition") || ""
+      )?.[1] || "leads.xlsx";
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    // a network failure is a TypeError ("Failed to fetch"): say it in plain words
+    toast.error(
+      e instanceof TypeError
+        ? __("Couldn't export the leads. Check your connection and try again.")
+        : errorText(e, __("Couldn't export the leads. Try again."))
+    );
+  } finally {
+    exporting.value = false;
+  }
+}
+
+/** The server's own message for a refused export (too many leads, the ERP site away). */
+async function exportError(response: Response) {
+  try {
+    const body = await response.json();
+    const messages = JSON.parse(body._server_messages || "[]");
+    const text = messages.length
+      ? JSON.parse(messages[0]).message
+      : body.exception;
+    return new Error(text || response.statusText);
+  } catch {
+    return new Error(response.statusText);
+  }
+}
 
 // new leads taken today and yesterday; quiet on failure (the strip just stays out). The
 // Overview brings it with its own request, so only the list asks for it here.

@@ -4,6 +4,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, getdate, nowdate
 
+from helpdesk import lead_export
 from helpdesk.api import leads as leads_api
 from helpdesk.api.auth import get_user
 from helpdesk.integrations.crm.client import CRMError
@@ -503,6 +504,48 @@ class TestLeads(FrappeTestCase):
                 self.assertEqual(
                     [m for m, _p, _q in self.crm.lead_calls], ["get_lead", "set_stage"]
                 )
+
+    def test_export_sends_the_list_as_a_workbook(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        self.as_bde()
+        leads_api.export_leads(
+            view="all", stage="Contacted", industry='["Hospitality"]', cmd="x"
+        )
+        [(_method, _post, params)] = self.crm.lead_calls
+        # read through list_leads: the tab, the filters and the first page go with it
+        self.assertEqual(params["view"], "all")
+        self.assertEqual(params["stage"], "Contacted")
+        self.assertEqual(params["industry"], '["Hospitality"]')
+        self.assertEqual((params["start"], params["page_length"]), (0, 100))
+        self.assertEqual(frappe.response.type, "binary")
+        sheet = load_workbook(BytesIO(frappe.response.filecontent)).active
+        self.assertEqual(sheet["A1"].value, "Lead")
+        self.assertEqual(
+            (sheet["A2"].value, sheet["B2"].value), ("CRM-LEAD-0001", "Asha Traders")
+        )
+
+    def test_export_reads_every_page(self):
+        names = [f"L{i}" for i in range(250)]
+        starts = []
+
+        def read_page(start, page_length):
+            starts.append(start)
+            rows = [{"name": n} for n in names[start : start + page_length]]
+            return {"rows": rows, "total": len(names)}
+
+        rows = lead_export.collect(read_page)
+        self.assertEqual([r["name"] for r in rows], names)
+        self.assertEqual(starts, [0, 100, 200])
+
+    def test_export_refuses_a_list_too_big(self):
+        self.crm.lead_answers["list_leads"] = {"rows": [], "total": 5001}
+        self.as_bde()
+        with self.assertRaises(lead_export.TooManyLeadsError):
+            leads_api.export_leads(view="all")
+        self.assertEqual(len(self.crm.lead_calls), 1)
 
     def test_other_stages_send_no_won_amount(self):
         self.as_bde()
