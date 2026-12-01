@@ -40,6 +40,7 @@ from helpdesk.divisions import (
     can_see_division,
     check_assignment_division,
     division_condition,
+    team_divisions,
 )
 from helpdesk.utils import assigned_names_query
 
@@ -601,6 +602,12 @@ def _own_tasks_subquery(user: str) -> str:
     )
 
 
+def _team_divisions_sql(user: str) -> str | None:
+    """The divisions the user oversees (`divisions.TEAM_ROLES`), escaped for SQL, or None."""
+    mine = team_divisions(user)
+    return ", ".join(frappe.db.escape(d) for d in mine) if mine else None
+
+
 # --- permission_query_conditions ---
 
 
@@ -615,8 +622,11 @@ def project_query(user: str | None = None) -> str | None:
         f"(`tabProject`.`owner` = {u} or `tabProject`.`project_lead` = {u} or `tabProject`.`name` in "
         f"(select `parent` from `tabProject User` where `parenttype` = 'Project' and `user` = {u}) "
         f"or `tabProject`.`name` in (select `project` from `tabTask` where `name` in "
-        f"({_assigned_tasks_subquery(user)})))"
+        f"({_assigned_tasks_subquery(user)}))"
     )
+    managed = _team_divisions_sql(user)
+    # a division's managers see every project of the division (docs/divisions.md)
+    condition += f" or `tabProject`.`division` in ({managed}))" if managed else ")"
     hidden = hidden_departments(user)
     if hidden:
         condition += f" and ifnull(`tabProject`.`custom_department`, '') not in ({_departments_sql(hidden)})"
@@ -637,7 +647,13 @@ def task_query(user: str | None = None) -> str | None:
     condition = (
         f"(`tabTask`.`project` in ({_all_tasks_projects_subquery(user)}) "
         f"or `tabTask`.`name` in ({_own_tasks_subquery(user)}) "
-        f"or `tabTask`.`owner` = {owner})"
+        f"or `tabTask`.`owner` = {owner}"
+    )
+    managed = _team_divisions_sql(user)
+    condition += (
+        f" or `tabTask`.`project` in (select `name` from `tabProject` where `division` in ({managed})))"
+        if managed
+        else ")"
     )
     hidden = hidden_departments(user)
     if hidden:
@@ -699,7 +715,8 @@ def project_has_permission(
     if is_project_owner(doc.name, user):
         return True
     if ptype in ("read", "print", "email", "report") and (
-        doc.get("project_lead") == user
+        (doc.get("division") and doc.get("division") in team_divisions(user))
+        or doc.get("project_lead") == user
         or is_project_member(doc.name, user)
         or has_assigned_task(doc.name, user)
     ):
@@ -734,10 +751,20 @@ def task_has_permission(doc, ptype: str | None = None, user: str | None = None) 
     if ptype == "delete":
         return False
     if ptype in ("read", "print", "email", "report") and (
-        sees_all_tasks(doc.project, user) or is_own_task(doc, user)
+        sees_all_tasks(doc.project, user)
+        or is_own_task(doc, user)
+        or _in_team_division(doc.project, user)
     ):
         return True
     return bool(is_assigned(doc, user))
+
+
+def _in_team_division(project: str | None, user: str) -> bool:
+    """The task's project is in a division the user oversees (read only)."""
+    if not project:
+        return False
+    mine = team_divisions(user)
+    return bool(mine) and frappe.db.get_value("Project", project, "division") in mine
 
 
 def timesheet_has_permission(

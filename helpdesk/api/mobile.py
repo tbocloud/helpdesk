@@ -33,6 +33,7 @@ from frappe.utils import (
 from helpdesk import competition, follow_ups, standup, task_activity
 from helpdesk import team_dashboard as td
 from helpdesk import team_insights
+from helpdesk import divisions as div
 from helpdesk.api import content_tasks, home, in_progress, project_files
 from helpdesk.api.content_board import user_full_names
 from helpdesk.api.doc import remove_assignments
@@ -254,7 +255,37 @@ def _me() -> dict:
         "departments": _departments(user),
         "teams": sorted(t.team_name for t in get_agents_team()),
         "capabilities": capabilities(user),
+        # docs/tbo-smart-api.md, Divisions: the app's ERP site, currency, time zone
+        # and switcher follow this; the server narrows every list to it as well
+        "division": div.mobile_divisions(user),
+        "view": "management" if _manages_any(user) else "employee",
+        "time_zone": frappe.utils.get_system_timezone(),
     }
+
+
+def _manages_any(user: str) -> bool:
+    """Whether the user has anything to manage in the app: a team, reviews to sign off,
+    or a manager role in their division."""
+    return (
+        is_tasky_admin(user)
+        or can_see_overview(user)
+        or bool(_review_projects(user))
+        or div.is_division_manager(user)
+    )
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def switch_division(division: str | None = None) -> dict:
+    """Work in another division (helpdesk.divisions.set_active_division decides who may:
+    Super Admins any or "All divisions", managers among the divisions they manage;
+    everyone else is refused). Answers with get_me, for the app to follow."""
+    div.set_active_division(division or None)
+    div.log_activity(
+        _("Switched to {0} (TBO Smart)").format(division or _("All divisions")),
+        division or None,
+    )
+    return _one(_me())
 
 
 def capabilities(user: str) -> dict:
@@ -460,6 +491,8 @@ def review_task(
 def rate_task(task: str, rating: str | None = None) -> dict:
     """Rate a completed task Needs rework, Good or Excellent (none clears it). For
     whoever assigned or reviews it and its department's heads, never its doers."""
+    # read first: nobody learns another division's (or person's) task from the answer
+    frappe.has_permission("Task", "read", str(task), throw=True)
     tasky.rate_task(task, rating or None)
     return _one(_task_detail(task))
 
@@ -479,6 +512,10 @@ def get_teammates(task: str | None = None) -> dict:
     """Active agents to hand over to or ask for help; for a task, its project's team
     unless the user may give it to anyone (its manager or lead)."""
     users = tasky.get_users()
+    # never people of another division (docs/divisions.md): the active one's members
+    scope = div.team_scope(frappe.session.user)
+    if scope is not None:
+        users = [u for u in users if u.name in scope]
     if task:
         doc = frappe.get_doc("Task", str(task))
         doc.check_permission("read")
@@ -1040,6 +1077,7 @@ def get_team_standup(team: str | None = None, date: str | None = None) -> dict:
     """A department's stand-ups for a day: the team view for its heads, leads and
     managers (`can_lead`), its summary for its own members; others get 403."""
     view = standup.team_standup(frappe.session.user, team or None, date)
+    _narrow_standup(view)
     for person in view["people"]:
         _standup_routes({"standup": person})
     for blocker in view["blockers"]:
@@ -1047,6 +1085,34 @@ def get_team_standup(team: str | None = None, date: str | None = None) -> dict:
             blocker["reference_doctype"], blocker["reference_name"]
         )
     return _one(view)
+
+
+def _narrow_standup(view: dict):
+    """Only people of the user's division; and for someone who leads no one there, only
+    their own stand-up (an employee never reads a colleague's)."""
+    user = frappe.session.user
+    scope = div.team_scope(user)
+    # the stand-up's own rule decides who leads the department (heads, leads, managers)
+    leads = bool(view.get("can_lead"))
+    keep = scope if leads else {user}
+    if keep is None:
+        return
+    people = [p for p in view.get("people") or [] if p.get("user") in keep]
+    blockers = [b for b in view.get("blockers") or [] if b.get("user") in keep]
+    view["people"], view["blockers"] = people, blockers
+    view["needs_help"] = [p["full_name"] for p in people if p.get("needs_help")]
+    view["on_leave"] = [p for p in view.get("on_leave") or [] if p.get("user") in keep]
+    if view.get("counts"):
+        view["counts"] = {
+            "people": len(people),
+            "submitted": sum(p.get("status") == standup.SUBMITTED for p in people),
+            "pending": sum(p.get("status") == standup.DRAFT for p in people),
+            "auto": sum(p.get("status") == standup.AUTO_POSTED for p in people),
+            "blockers": len(blockers),
+        }
+    if not leads:
+        # the department's content and summary are the team's, not the employee's
+        view["content_today"] = None
 
 
 def _standup_routes(view: dict) -> dict:
@@ -1837,4 +1903,41 @@ def get_repeat_issues(period: str = "week", department: str | None = None) -> di
     same issues tickets and tasks keep raising per customer, read-only. Every agent,
     past the DM/ERP walls like the Scoreboard; `access` says which web actions the
     user could take."""
-    return _one(repeat_issues_view(period, department or None))
+    return _one(_narrow_repeat_issues(repeat_issues_view(period, department or None)))
+
+
+def _narrow_repeat_issues(view: dict) -> dict:
+    """Leaves out the tasks of projects in divisions the user doesn't see, the people
+    outside their division, and the issues left with nothing (tickets aren't divided,
+    docs/divisions.md)."""
+    user = frappe.session.user
+    if div.is_super_admin(user) and not div.active_division(user):
+        return view
+    if not div.divisions_on():
+        return view
+    task_names = {
+        i["name"]
+        for c in view.get("customers") or []
+        for cl in c.get("clusters") or []
+        for i in cl.get("items") or []
+        if i.get("kind") == "task"
+    }
+    visible = (
+        set(frappe.get_list("Task", filters={"name": ("in", list(task_names))}, pluck="name", limit_page_length=0))
+        if task_names
+        else set()
+    )
+    scope = div.team_scope(user)
+    customers = []
+    for c in view.get("customers") or []:
+        clusters = []
+        for cl in c.get("clusters") or []:
+            cl["items"] = [i for i in cl.get("items") or [] if i.get("kind") != "task" or i["name"] in visible]
+            if scope is not None:
+                cl["people"] = [p for p in cl.get("people") or [] if p.get("user") in scope]
+            if cl["items"]:
+                clusters.append(cl)
+        if clusters:
+            customers.append({**c, "clusters": clusters})
+    view["customers"] = customers
+    return view
