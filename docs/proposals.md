@@ -164,8 +164,10 @@ phone; the cards and the ⋯ buttons are 44px targets there.
 
 The owner's request of 2026-11-27: a proposal made and sent by hand (Word, email) still counts.
 **Proposal sent** in the new-proposal page's header (a secondary button beside *Generate
-proposal*; its icon only on a phone, the label its accessible name) and **Sent outside the
-system…** on the lead's Proposal step open one dialog: **the proposal that was sent (required)**,
+proposal*; its icon only on a phone, the label its accessible name), **Sent outside the
+system…** on the lead's Proposal step and **Attach the proposal** in the Move stage dialog when
+Proposal Sent is picked ([leads.md](leads.md#proposal-sent-needs-the-proposal-2026-12-01)) open
+one dialog: **the proposal that was sent (required)**,
 picked from the lead files' types (PDF, Word, Excel, PowerPoint, CSV, text, pictures or ZIP) up
 to 10 MB and checked before anything is read (`leadFiles.ts`, shared with the Attachments card),
 and an optional **note** (up to 500 characters). **Mark as sent** stays off until a file is

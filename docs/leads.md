@@ -323,6 +323,29 @@ shows in the dialog as any refusal does. To keep the rule whole the Proposal ste
 skipped (the Documents card offers *Sent outside the system…* instead). An older TBO Smart sends
 no `won_refused`, and nothing changes.
 
+### Proposal Sent needs the proposal (2026-12-01)
+
+**Proposal Sent** counts as a send on Sales targets and the reports, so a lead moves there only
+with a proposal that reached the client: sent from the hub (the ERP site moves the lead itself),
+or recorded as **Sent outside the system** with the file that went
+([proposals.md](proposals.md#sent-outside-the-system-proposalsentoutsidedialogvue)). The rule
+holds while the lead's `won_refused` is set, which the ERP site sets exactly while no proposal
+has reached the client (*Proposal before Won* above); once one has, or from an older TBO Smart
+that sends no `won_refused`, the move is the plain one.
+
+Picking **Proposal Sent** in the Move stage dialog (from its step on the stage row, or the
+radio list) then shows a warning note in place of the note field and the move button: what the
+stage needs, and that making the proposal here is **New proposal**, whose header's **Proposal
+sent** does the same. **Attach the proposal** (when the Proposal step offers `send_outside`, or
+`skip` from an older TBO Smart: the owner, a head or a manager) closes the dialog and opens
+*Sent outside the system*, whose file is required; saving it moves the lead to Proposal Sent.
+**New proposal** opens the new-proposal page. Someone the step offers neither is told who can.
+
+The hub checks it too: `set_stage` to Proposal Sent reads the lead first (`get_lead` on the ERP
+site) and refuses while `won_refused` is set, so no page or script moves it there without the
+proposal. The ERP site itself doesn't enforce it yet, so the mobile app and the ERPNext desk can
+still move a lead to Proposal Sent by hand.
+
 ## Calls through MyOperator
 
 Telecallers' calls go through MyOperator, set up on the ERP site (TBO Smart's

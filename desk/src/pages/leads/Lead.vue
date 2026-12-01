@@ -558,6 +558,57 @@
           />
           {{ wonRefused }}
         </p>
+        <!-- Proposal Sent counts as a send on the targets and reports, so until a proposal
+             has reached the client it is recorded with the file that went (docs/leads.md,
+             Proposal Sent needs the proposal) -->
+        <div
+          v-else-if="needsProposalFile"
+          role="status"
+          class="flex flex-col gap-3 rounded-md bg-warning-soft p-3 text-p-sm text-ink-gray-8"
+        >
+          <p class="flex items-start gap-2">
+            <LucideCircleAlert
+              class="mt-0.5 size-4 shrink-0 text-warning"
+              aria-hidden="true"
+            />
+            <span>
+              {{
+                canSendOutside
+                  ? __(
+                      "Proposal Sent needs the proposal that went to the client. Sent it yourself, by email or WhatsApp? Attach the file that was sent and the lead moves to Proposal Sent."
+                    )
+                  : __(
+                      "Proposal Sent needs the proposal that went to the client. The lead's owner, a head or a manager attaches the file that was sent."
+                    )
+              }}
+              {{
+                __(
+                  "Making it here? New proposal builds it, and Proposal sent in that page's header does the same as this."
+                )
+              }}
+            </span>
+          </p>
+          <div class="flex flex-wrap gap-2 pl-6">
+            <Button
+              v-if="canSendOutside"
+              variant="solid"
+              :label="__('Attach the proposal')"
+              @click="attachSentProposal"
+            >
+              <template #prefix>
+                <LucidePaperclip class="size-4" aria-hidden="true" />
+              </template>
+            </Button>
+            <Button
+              :label="__('New proposal')"
+              :route="{ name: 'LeadNewProposal', params: { leadId } }"
+            >
+              <template #prefix>
+                <LucidePlus class="size-4" aria-hidden="true" />
+              </template>
+            </Button>
+          </div>
+        </div>
         <FormControl
           v-else-if="needsWonAmount"
           v-model="wonAmount"
@@ -570,6 +621,7 @@
           :description="wonAmountHint"
         />
         <FormControl
+          v-if="!needsProposalFile"
           v-model="stageNote"
           type="textarea"
           :rows="3"
@@ -584,6 +636,7 @@
         <div class="flex justify-end gap-2">
           <Button :label="__('Cancel')" @click="close" />
           <Button
+            v-if="!needsProposalFile"
             variant="solid"
             type="submit"
             :form="stageFormId"
@@ -600,6 +653,11 @@
         </div>
       </template>
     </Dialog>
+    <ProposalSentOutsideDialog
+      v-model:open="sendingOutside"
+      :lead-id="leadId"
+      @saved="detail.reload()"
+    />
   </div>
 </template>
 
@@ -629,6 +687,8 @@ import LucideCheck from "~icons/lucide/check";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucidePaperclip from "~icons/lucide/paperclip";
+import LucidePlus from "~icons/lucide/plus";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideFlame from "~icons/lucide/flame";
 import LucideHistory from "~icons/lucide/history";
@@ -659,6 +719,7 @@ import LeadDuplicates from "./LeadDuplicates.vue";
 import LogCallDialog from "./LogCallDialog.vue";
 import LeadProposals from "./LeadProposals.vue";
 import LeadQuotations from "./LeadQuotations.vue";
+import ProposalSentOutsideDialog from "./ProposalSentOutsideDialog.vue";
 import {
   departmentLabel,
   dropUnsavedNote,
@@ -673,6 +734,7 @@ import {
   stageTone,
   STAGE_PATH,
   CLOSED_WON,
+  PROPOSAL_SENT,
   unsavedNote,
   type LeadDetail,
   type LeadNumber,
@@ -976,6 +1038,26 @@ const wonAmountHint = computed(() => {
     : __("What the client is paying for the deal. {0}", counts);
 });
 
+/** The ERP site's won_refused is set exactly while no proposal has reached the client
+ * (docs/leads.md, Proposal before Won), which is also when Proposal Sent needs one. */
+const needsProposalFile = computed(
+  () => nextStage.value === PROPOSAL_SENT && !!lead.value?.won_refused
+);
+/** the Proposal step offers recording one sent outside to this person (the ERP site decides
+ * who; an older TBO Smart offers it as the proposal's skip) */
+const canSendOutside = computed(() => {
+  const actions =
+    data.value?.documents?.steps.find((s) => s.document_type === "Proposal")
+      ?.actions ?? [];
+  return actions.includes("send_outside") || actions.includes("skip");
+});
+const sendingOutside = ref(false);
+
+function attachSentProposal() {
+  showStage.value = false;
+  sendingOutside.value = true;
+}
+
 // the latest quotation's total is the likely price, so start from it
 watch(needsWonAmount, (needed) => {
   if (needed && !wonAmountValid.value && quotedAmount.value)
@@ -1095,7 +1177,13 @@ const setStage = createResource({
 });
 
 function submitStage() {
-  if (setStage.loading || !nextStage.value || wonRefused.value) return;
+  if (
+    setStage.loading ||
+    !nextStage.value ||
+    wonRefused.value ||
+    needsProposalFile.value
+  )
+    return;
   if (needsWonAmount.value && !wonAmountValid.value) {
     stageError.value = __("Enter the amount the lead was won for.");
     return;

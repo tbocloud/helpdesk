@@ -482,6 +482,28 @@ class TestLeads(FrappeTestCase):
         moved = leads_api.set_stage("CRM-LEAD-0001", "Closed – Won", won_amount=900)
         self.assertTrue(moved["won_amount_not_kept"])
 
+    def test_proposal_sent_needs_a_proposal_with_the_client(self):
+        # no proposal has reached the client: the move goes through Sent outside, with its file
+        self.crm.lead_answers["get_lead"] = {
+            "lead": {"won_refused": "Send the proposal first."}
+        }
+        self.as_bde()
+        with self.assertRaises(frappe.ValidationError):
+            leads_api.set_stage("CRM-LEAD-0001", "Proposal Sent")
+        self.assertEqual([m for m, _p, _q in self.crm.lead_calls], ["get_lead"])
+
+    def test_proposal_sent_moves_once_a_proposal_went(self):
+        # won_refused is null once one has, and absent from an older TBO Smart
+        for lead in ({"won_refused": None}, {}):
+            with self.subTest(lead=lead):
+                self.crm.lead_calls.clear()
+                self.crm.lead_answers["get_lead"] = {"lead": lead}
+                self.as_bde()
+                leads_api.set_stage("CRM-LEAD-0001", "Proposal Sent")
+                self.assertEqual(
+                    [m for m, _p, _q in self.crm.lead_calls], ["get_lead", "set_stage"]
+                )
+
     def test_other_stages_send_no_won_amount(self):
         self.as_bde()
         leads_api.set_stage("CRM-LEAD-0001", "Contacted", won_amount=500)
