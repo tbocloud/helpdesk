@@ -283,6 +283,27 @@ The endpoint guard (`helpdesk/auth.py`, `block_endpoints`) already lets every
    System Managers can see or change these settings.
 4. Do the same on tboindia once its endpoint exists.
 
+## Password sign-in
+
+Beside Microsoft, a person can sign in with their email and **this site's password**
+(`helpdesk/api/mobile_password.py`). Same people, same token: the answer is the same
+`{v, data: {access_token, expires_in, token_type, scope, user, full_name}}` as the
+Microsoft exchange, plus a `refresh_token`.
+
+| Method | Body | Answers |
+| --- | --- | --- |
+| `POST helpdesk.api.mobile_password.login_with_password` | `email`, `password` | 200 tokens; 401 wrong email or password (counts towards Frappe's lockout); 403 not an active agent, no allowed role, password login off, two-factor account, expired password; 429 more than 10 a minute from one IP |
+| `POST helpdesk.api.mobile_password.refresh_password_session` | `refresh_token` | 200 new tokens (the old pair is revoked); 401 unknown, used, idle for 30 days, or password login turned off; 403 the person may no longer use the app |
+
+- The password is checked by Frappe's own login (`LoginManager.authenticate`): the
+  consecutive-failure and IP lockouts and the Authentication Log apply. **System Settings
+  → Disable Username/Password Login** turns this off.
+- The app has no OTP step: an account with two-factor login is told to use Microsoft.
+- Each refresh checks the person again, so disabling the User or deactivating the agent
+  ends a password session at its next renewal (within the hour). A refresh token works
+  once; a session unused for 30 days signs in again.
+- The app never stores the password, only the tokens (in the phone's secure store).
+
 ## Offboarding
 
 The owner's rule: Microsoft is the only sign-in for TBO staff. When someone leaves, TBO
