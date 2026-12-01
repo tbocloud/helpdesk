@@ -205,6 +205,20 @@ def create_event(meeting) -> dict:
     return {"external_id": data.get("id"), "join_url": join_url}
 
 
+def update_event(meeting):
+    """Moves or changes the event (its subject, times, agenda and people); Outlook
+    sends the attendees the update."""
+    payload = event_payload(meeting)
+    # the online meeting and its link stay as they were made
+    for key in ("isOnlineMeeting", "onlineMeetingProvider", "transactionId"):
+        payload.pop(key)
+    graph(
+        "PATCH",
+        f"/users/{quote(meeting.organizer)}/events/{quote(meeting.external_id, safe='')}",
+        payload,
+    )
+
+
 def cancel_event(meeting, comment: str = ""):
     """Cancels the event; Outlook tells the attendees."""
     graph(

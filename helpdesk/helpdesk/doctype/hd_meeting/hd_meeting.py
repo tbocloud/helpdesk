@@ -7,6 +7,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import (
     add_to_date,
+    cint,
     escape_html,
     format_datetime,
     get_datetime,
@@ -21,7 +22,17 @@ from helpdesk.work_reminders import helpdesk_path, notify_users
 
 REFERENCE_DOCTYPES = ("HD Ticket", "Task")
 SCHEDULED = "Scheduled"
+IN_PROGRESS = "In Progress"
+COMPLETED = "Completed"
 CANCELLED = "Cancelled"
+# assigned people are in the meeting; requested people are in once they accept
+ASSIGNED = "Assigned"
+REQUESTED = "Requested"
+ACCEPTED = "Accepted"
+DECLINED = "Declined"
+NO_REPLY = "No reply"
+# how early the organizer may press Start
+START_EARLY = 15
 TEAMS = "Microsoft Teams"
 MIN_DURATION = 5
 MAX_DURATION = 8 * 60
@@ -44,8 +55,10 @@ class HDMeeting(Document):
     def validate(self):
         self.validate_reference()
         self.validate_times()
+        self.validate_parent()
         self.clean_attendees()
         self.set_customer()
+        self.set_client()
 
     def validate_reference(self):
         """A meeting is about a ticket or a task, or is an internal one about neither."""
@@ -57,6 +70,16 @@ class HDMeeting(Document):
     def validate_times(self):
         if get_datetime(self.ends_on) <= get_datetime(self.starts_on):
             frappe.throw(_("The meeting must end after it starts."))
+
+    def validate_parent(self):
+        """A meeting can follow up an earlier one that was not cancelled."""
+        if not self.parent_meeting:
+            return
+        if self.parent_meeting == self.name:
+            frappe.throw(_("A meeting can't follow itself."))
+        status = frappe.db.get_value("HD Meeting", self.parent_meeting, "status")
+        if not status or status == CANCELLED:
+            frappe.throw(_("Pick a meeting that took place or is still to come."))
 
     def clean_attendees(self):
         """Lowercase, valid and unique emails; staff are marked for reminders."""
@@ -71,6 +94,9 @@ class HDMeeting(Document):
             seen.add(email)
             row.email = email
             row.is_internal = int(self.is_staff(email))
+            row.role = row.role or ASSIGNED
+            if row.role == REQUESTED and not row.response:
+                row.response = NO_REPLY
             rows.append(row)
         if not rows:
             frappe.throw(_("Add at least one attendee."))
@@ -93,6 +119,75 @@ class HDMeeting(Document):
                 if customer and frappe.db.exists("HD Customer", customer)
                 else None
             )
+
+    def set_client(self):
+        """The client's name, to show and sort on: the customer's, else the lead's
+        company (or the lead's name), else whatever was typed in."""
+        if self.customer:
+            self.client = self.customer
+        elif self.lead:
+            lead = frappe.db.get_value(
+                "HD Lead Mirror", self.lead, ["company_name", "lead_name"], as_dict=True
+            )
+            if not lead:
+                frappe.throw(_("Lead {0} was not found.").format(self.lead))
+            self.client = lead.company_name or lead.lead_name
+        self.client = (self.client or "").strip() or None
+
+    # --- the meeting itself ---
+
+    def start(self):
+        """The organizer starts the meeting; the caller saves."""
+        if self.status != SCHEDULED:
+            frappe.throw(_("Only a scheduled meeting can be started."))
+        now = now_datetime()
+        if now < add_to_date(get_datetime(self.starts_on), minutes=-START_EARLY):
+            frappe.throw(
+                _("The meeting can be started from {0} minutes before {1}.").format(
+                    START_EARLY, format_datetime(self.starts_on, "HH:mm")
+                )
+            )
+        self.status = IN_PROGRESS
+        self.started_at = now
+
+    def complete(self):
+        """The organizer stops the meeting: it is done, and everyone in it is free
+        again; the caller saves."""
+        if self.status != IN_PROGRESS:
+            frappe.throw(_("Only a meeting that is in progress can be completed."))
+        self.status = COMPLETED
+        self.completed_at = now_datetime()
+
+    def respond(self, email: str, response: str):
+        """A requested person accepts or declines; the caller saves. Accepting makes
+        them busy then, so they must still be free."""
+        if self.status != SCHEDULED:
+            frappe.throw(_("This meeting is no longer waiting for replies."))
+        if response not in (ACCEPTED, DECLINED):
+            frappe.throw(_("Accept or decline the meeting."))
+        row = next(
+            (a for a in self.attendees if a.email == email and a.role == REQUESTED),
+            None,
+        )
+        if not row:
+            frappe.throw(_("You were not requested to attend this meeting."))
+        if response == ACCEPTED:
+            other = people_in_meetings(self.starts_on, self.ends_on, self.name).get(
+                email
+            )
+            if other:
+                frappe.throw(
+                    _(
+                        "You are in another meeting then, or within {0} minutes of it: {1}"
+                    ).format(MEETING_GAP, other.subject)
+                )
+        row.response = response
+
+    def attending(self) -> list:
+        """The people in the meeting: everyone assigned, and the requested who accepted."""
+        return [
+            a for a in self.attendees if a.role != REQUESTED or a.response == ACCEPTED
+        ]
 
     # --- Teams ---
 
@@ -146,7 +241,7 @@ class HDMeeting(Document):
             self.starts_on, self.ends_on = start, end
             if start != old_start:
                 # a reminder already sent was for the old time
-                self.reminder_sent = int(start <= now_datetime())
+                self.reset_reminders()
                 changes.append(_("moved to {0}").format(self.when_label()))
             else:
                 changes.append(
@@ -235,22 +330,107 @@ class HDMeeting(Document):
     def when_label(self) -> str:
         return format_datetime(self.starts_on, "d MMM, HH:mm")
 
-    def staff_users(self) -> list[str]:
-        emails = [a.email for a in self.attendees if a.is_internal]
+    def staff_users(self, attending_only: bool = False) -> list[str]:
+        """The TBO staff invited, and whoever scheduled it; `attending_only` leaves out
+        the requested people who haven't accepted."""
+        rows = self.attending() if attending_only else self.attendees
+        emails = [a.email for a in rows if a.is_internal]
         if self.scheduled_by:
             emails.append(self.scheduled_by)
         return sorted(
             set(frappe.get_all("User", filters={"email": ("in", emails)}, pluck="name"))
         )
 
+    def reset_reminders(self):
+        """A meeting moved to another time is reminded of again; a start already past
+        doesn't need the reminders before it."""
+        passed = int(get_datetime(self.starts_on) <= now_datetime())
+        self.reminder_sent = passed
+        self.organizer_reminder_sent = passed
+        self.start_reminder_sent = passed
+        self.overrun_reminder_sent = int(get_datetime(self.ends_on) <= now_datetime())
+
     def send_reminder(self):
-        """Reminds the TBO staff in the meeting; the caller saves."""
-        self.notify_staff(
-            _("Teams meeting at {0}: {1}. Join: {2}").format(
-                format_datetime(self.starts_on, "HH:mm"), self.subject, self.join_url
-            )
+        """Reminds the TBO staff in the meeting (the organizer has their own email);
+        the caller saves."""
+        message = _("Meeting at {0}: {1}").format(
+            format_datetime(self.starts_on, "HH:mm"), self.subject
+        )
+        if self.join_url:
+            message += " " + _("Join: {0}").format(self.join_url)
+        notify_users(
+            [
+                u
+                for u in self.staff_users(attending_only=True)
+                if u != self.scheduled_by
+            ],
+            self.reference_doctype or self.doctype,
+            self.reference_name or self.name,
+            message,
         )
         self.reminder_sent = 1
+
+    def remind_organizer_before(self):
+        """The caller saves."""
+        self.email_organizer(
+            _("Reminder: {0} at {1}").format(
+                self.subject, format_datetime(self.starts_on, "HH:mm")
+            ),
+            _("Your meeting starts at {0}.").format(
+                format_datetime(self.starts_on, "HH:mm")
+            ),
+        )
+        self.organizer_reminder_sent = 1
+
+    def remind_organizer_at_start(self):
+        """The caller saves."""
+        self.email_organizer(
+            _("Starting now: {0}").format(self.subject),
+            _(
+                "Your meeting is due to start now. Open it in TBO Support and press Start, "
+                "so you can write the minutes."
+            ),
+        )
+        self.start_reminder_sent = 1
+
+    def remind_organizer_overrun(self):
+        """The meeting passed its end without being stopped; the caller saves."""
+        end = format_datetime(self.ends_on, "HH:mm")
+        if self.status == IN_PROGRESS:
+            subject = _("Still running: {0}").format(self.subject)
+            intro = _(
+                "Your meeting was due to end at {0} and hasn't been stopped. "
+                "Press Stop in TBO Support once it is over."
+            ).format(end)
+        else:
+            subject = _("Not started: {0}").format(self.subject)
+            intro = _(
+                "Your meeting was due to end at {0} and was never started. "
+                "Start it to write the minutes, or cancel it."
+            ).format(end)
+        self.email_organizer(subject, intro)
+        self.overrun_reminder_sent = 1
+
+    def email_organizer(self, subject: str, intro: str):
+        """An email to whoever scheduled the meeting, with a note in their panel."""
+        if not self.scheduled_by:
+            return
+        notify_users(
+            [self.scheduled_by], self.doctype, self.name, subject, deliver=False
+        )
+        email = frappe.db.get_value("User", self.scheduled_by, "email")
+        if not email:
+            return
+        try:
+            frappe.sendmail(
+                recipients=[email],
+                subject=subject,
+                message=self.email_body(intro),
+                reference_doctype=self.doctype,
+                reference_name=self.name,
+            )
+        except frappe.OutgoingEmailError:
+            self.log_error("Meeting reminder not emailed")
 
     def notify_staff(
         self, message: str, skip_user: str | None = None, deliver: bool = True
@@ -266,10 +446,18 @@ class HDMeeting(Document):
             deliver=deliver,
         )
 
-    def email_attendees(self, subject: str, intro: str, skip_user: str | None = None):
-        """Emails everyone invited (but whoever scheduled the meeting and `skip_user`)
-        the meeting's details under `intro`. A Teams meeting is left to Outlook, which
-        sends its own invitation and cancellation."""
+    def email_attendees(
+        self,
+        subject: str,
+        intro: str,
+        skip_user: str | None = None,
+        role: str | None = None,
+        emails: list[str] | None = None,
+    ):
+        """Emails everyone invited (only those with `role`, or only `emails` (who may
+        have just been removed), if given; never whoever scheduled the meeting nor
+        `skip_user`) the meeting's details under `intro`. A Teams meeting is left to
+        Outlook, which sends its own invitations, updates and cancellation."""
         if self.external_id:
             return
         skip = {
@@ -277,7 +465,9 @@ class HDMeeting(Document):
             for user in (self.scheduled_by, skip_user)
             if user
         }
-        recipients = [a.email for a in self.attendees if a.email not in skip]
+        if emails is None:
+            emails = [a.email for a in self.attendees if not role or a.role == role]
+        recipients = [email for email in emails if email not in skip]
         if not recipients:
             return
         try:
@@ -302,6 +492,7 @@ class HDMeeting(Document):
                 ),
             ),
             (_("Type"), self.meeting_type),
+            (_("Client"), self.client),
             (_("People"), ", ".join(a.full_name or a.email for a in self.attendees)),
             (_("Agenda"), self.agenda),
             (_("Reason"), self.cancel_reason if self.status == CANCELLED else None),
@@ -315,7 +506,7 @@ class HDMeeting(Document):
         )
         join = (
             f'<p><a href="{escape_html(self.join_url)}">{escape_html(_("Join the meeting"))}</a></p>'
-            if self.join_url and self.status != CANCELLED
+            if self.join_url and self.status in (SCHEDULED, IN_PROGRESS)
             else ""
         )
         link = helpdesk_url(
@@ -339,19 +530,25 @@ class HDMeeting(Document):
 
 
 def people_in_meetings(starts_on, ends_on, exclude: str | None = None) -> dict:
-    """{email: meeting} for everyone already in a scheduled meeting that overlaps
+    """{email: meeting} for everyone already in a meeting that overlaps
     `starts_on`–`ends_on` or comes within MEETING_GAP minutes of it: its attendees
-    and whoever scheduled it. People get a break between meetings, so one ending
-    exactly MEETING_GAP minutes before the other starts is the closest that is no
-    clash. `exclude` is a meeting being changed."""
+    (the requested ones once they accept) and whoever scheduled it. People get a
+    break between meetings, so one ending exactly MEETING_GAP minutes before the
+    other starts is the closest that is no clash. A meeting in progress keeps its
+    people busy past its end until it is stopped; a completed or cancelled one
+    frees them. `exclude` is a meeting being changed."""
     Meeting = frappe.qb.DocType("HD Meeting")
     Attendee = frappe.qb.DocType("HD Meeting Attendee")
     User = frappe.qb.DocType("User")
+    after_start = add_to_date(get_datetime(starts_on), minutes=-MEETING_GAP)
+    until_end = Meeting.ends_on > after_start
+    running = Meeting.status == IN_PROGRESS
+    if after_start >= now_datetime():
+        # it may still run over, but not up to a time that hasn't come yet
+        running &= until_end
     overlapping = (
-        (Meeting.status == SCHEDULED)
-        & (Meeting.starts_on < add_to_date(get_datetime(ends_on), minutes=MEETING_GAP))
-        & (Meeting.ends_on > add_to_date(get_datetime(starts_on), minutes=-MEETING_GAP))
-    )
+        Meeting.starts_on < add_to_date(get_datetime(ends_on), minutes=MEETING_GAP)
+    ) & (((Meeting.status == SCHEDULED) & until_end) | running)
     if exclude:
         overlapping &= Meeting.name != exclude
     meeting_fields = (Meeting.name, Meeting.subject, Meeting.starts_on, Meeting.ends_on)
@@ -361,6 +558,11 @@ def people_in_meetings(starts_on, ends_on, exclude: str | None = None) -> dict:
         .on((Attendee.parent == Meeting.name) & (Attendee.parenttype == "HD Meeting"))
         .select(Attendee.email, *meeting_fields)
         .where(overlapping)
+        .where(
+            Attendee.role.isnull()
+            | (Attendee.role != REQUESTED)
+            | (Attendee.response == ACCEPTED)
+        )
     )
     schedulers = (
         frappe.qb.from_(Meeting)
@@ -378,27 +580,54 @@ def people_in_meetings(starts_on, ends_on, exclude: str | None = None) -> dict:
 
 
 def send_reminders():
-    """Every 5 minutes: remind staff of Teams meetings starting soon."""
-    if not teams_meetings.is_enabled():
-        return
-    minutes = frappe.db.get_single_value("HD Meeting Settings", "reminder_minutes")
-    if not minutes:
-        return
+    """Every minute: the people in a meeting and its organizer are reminded before it
+    starts (HD Meeting Settings), the organizer again when it is due to start, and
+    once more if it passes its end without being stopped."""
     now = now_datetime()
-    due = frappe.get_all(
-        "HD Meeting",
-        filters={
-            "status": SCHEDULED,
-            "reminder_sent": 0,
-            "join_url": ("is", "set"),
-            "starts_on": ("between", [now, add_to_date(now, minutes=minutes)]),
+    minutes = cint(
+        frappe.db.get_single_value("HD Meeting Settings", "reminder_minutes")
+    )
+    if minutes:
+        for meeting in _due(
+            {
+                "status": SCHEDULED,
+                "starts_on": ("between", [now, add_to_date(now, minutes=minutes)]),
+            },
+            ("reminder_sent", "organizer_reminder_sent"),
+        ):
+            if not meeting.reminder_sent:
+                meeting.send_reminder()
+            if not meeting.organizer_reminder_sent:
+                meeting.remind_organizer_before()
+            meeting.save(ignore_permissions=True)
+    for meeting in _due(
+        {"status": SCHEDULED, "starts_on": ("<=", now), "ends_on": (">", now)},
+        ("start_reminder_sent",),
+    ):
+        meeting.remind_organizer_at_start()
+        meeting.save(ignore_permissions=True)
+    for meeting in _due(
+        {
+            "status": ("in", [SCHEDULED, IN_PROGRESS]),
+            # a day back at most: an old meeting nobody closed is not worth an email now
+            "ends_on": ("between", [add_to_date(now, days=-1), now]),
         },
+        ("overrun_reminder_sent",),
+    ):
+        meeting.remind_organizer_overrun()
+        meeting.save(ignore_permissions=True)
+
+
+def _due(filters: dict, flags: tuple[str, ...]):
+    """The meetings matching `filters` with any of the `flags` still unset."""
+    names = frappe.get_all(
+        "HD Meeting",
+        filters=filters,
+        or_filters={flag: 0 for flag in flags},
         pluck="name",
     )
-    for name in due:
-        meeting = frappe.get_doc("HD Meeting", name)
-        meeting.send_reminder()
-        meeting.save(ignore_permissions=True)
+    for name in names:
+        yield frappe.get_doc("HD Meeting", name)
 
 
 def sync_with_outlook():

@@ -148,8 +148,9 @@ def helpdesk_path(doctype: str, name: str) -> str:
         # My Work opens the task's details (?task=), for anyone who may read it
         return f"/my-work?{urlencode({'task': name})}"
     if doctype == "HD Meeting":
-        # an internal meeting (one about a ticket or task opens that instead)
-        return "/meetings"
+        # an internal meeting, opened on the Meetings page (one about a ticket or
+        # task opens that instead)
+        return f"/meetings?{urlencode({'meeting': name})}"
     return "/my-work"
 
 

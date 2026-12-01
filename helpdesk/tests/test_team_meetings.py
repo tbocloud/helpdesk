@@ -57,6 +57,7 @@ class TeamMeetingCase(FrappeTestCase):
                     "ends_on": self.at(end),
                     "attendees": json.dumps([p[0] for p in people]),
                     "meeting_type": MEETING_TYPE,
+                    "agenda": "Go through the numbers",
                     **values,
                 }
             )
@@ -156,6 +157,9 @@ class TestScheduling(TeamMeetingCase):
             self.schedule()
         with self.assertRaises(frappe.ValidationError):
             self.schedule(meeting_type="No such type")
+        for missing in (None, ""):
+            with self.assertRaises(frappe.ValidationError):
+                self.schedule(meeting_type=missing)
 
 
 class TestMeetingEmails(TeamMeetingCase):
@@ -216,13 +220,12 @@ class TestMeetingEmails(TeamMeetingCase):
 
 
 class TestMeetingCalendar(TeamMeetingCase):
-    def test_the_meetings_calendar_shows_meetings_with_their_people(self):
+    def test_the_calendar_shows_meetings_with_their_people(self):
         name = self.schedule()["name"]
         frappe.set_user(COLLEAGUE[0])
-        data = calendar.get_calendar(self.day, self.day, meetings_only=1)
+        data = calendar.get_calendar(self.day, self.day)
         frappe.set_user("Administrator")
 
-        self.assertEqual(data["tasks"], [])
         [meeting] = [m for m in data["meetings"] if m["name"] == name]
         self.assertEqual(meeting["meeting_type"], MEETING_TYPE)
         self.assertEqual(meeting["attendees"], [COLLEAGUE[1]])

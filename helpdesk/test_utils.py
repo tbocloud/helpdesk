@@ -1869,6 +1869,22 @@ def enable_teams_meetings(**values):
     return doc
 
 
+def make_lead_copy(
+    erp_name: str, company_name: str = "", lead_name: str = "", **values
+):
+    """A lead in the hub's copy of the ERP's leads (HD Lead Mirror), as a sync leaves it;
+    `values` sets other fields, e.g. lead_owner."""
+    return frappe.get_doc(
+        {
+            "doctype": "HD Lead Mirror",
+            "erp_name": erp_name,
+            "company_name": company_name,
+            "lead_name": lead_name,
+            **values,
+        }
+    ).insert(ignore_permissions=True)
+
+
 def make_meeting(
     reference_doctype: str,
     reference_name: str,

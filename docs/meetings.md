@@ -1,0 +1,144 @@
+# Meetings
+
+The team's meetings on one page (`/meetings`, **Meetings → All meetings**): what is on today,
+what is coming, and what was held with its minutes of meeting (MOM). Meetings about a ticket
+or a task are scheduled from it (Teams, [ticket-agent-page.md](ticket-agent-page.md)); this
+page shows those too.
+
+## The page
+
+`desk/src/pages/meetings/Meetings.vue`, API `helpdesk.api.meetings.get_meeting_board`.
+
+- **Cards** (`StatTile`, pressed narrows the list; pressing it again shows all):
+  - **Today**: today's meetings, whatever their status but cancelled.
+  - **Upcoming**: scheduled from tomorrow.
+  - **Completed**: started and stopped.
+  Each counts with the filters below applied. On a phone they sit in one row, compact.
+- **Filters**: search (subject or client), client (the clients of my meetings), type, from / to
+  date, and the order: date soonest or latest first, client, or type (meetings without one go
+  last). Completed and All read latest first; Today and Upcoming soonest first. Project
+  leads and managers (`can_see_overview`) switch Mine / Team. On a phone the filters fold
+  behind **Filters (n)**.
+- **The list**, 50 at a time (**Show more**): grouped by day (today marked), or by client or
+  type when sorted that way. Each meeting is a card of its own, with a stripe on its left in
+  its status's colour (brand scheduled, info in progress, success completed, gray cancelled),
+  always beside the status in words. It shows the time, the meeting's name, type, client, organizer,
+  the people, the status (or **Reply needed** for a request I haven't answered) and its one next
+  step: **Start**, **Create / Edit MOM**, **View MOM** and download, **Reply** or **Join**. The
+  row opens the meeting.
+- **A meeting** (`components/meetings/MeetingDetailDialog.vue`, `get_meeting`): when, type,
+  client, organizer, the meeting it follows and its follow-ups (each opens), the agenda, and the
+  people with **Assigned** / **Requested** and a requested person's reply. Its actions follow its
+  status: Start, Create / Edit MOM, Stop, View MOM, Download, Accept / Decline, Cancel meeting
+  (only before it starts), **Schedule follow-up**. `?meeting=<name>` opens it, so a reminder or
+  a shared link lands on the meeting (`work_reminders.helpdesk_path`).
+
+## Scheduling (`schedule_team_meeting`)
+
+`components/meetings/TeamMeetingDialog.vue`. Purpose, meeting type (one in use), date, start
+and end, all required, and:
+
+- **Client**: a customer (HD Customer), a lead from the hub's copy of the ERP's leads
+  ([lead-mirror.md](lead-mirror.md); read from the copy, never the ERP, so it works while the
+  copy no longer syncs), or a name typed in (**Use "…" as the client**). Agent Managers and
+  System Managers see every lead; others the leads of their ERP scope once a sync has given
+  it, else the leads they own or are assigned to. `HD Meeting.client` keeps the name shown and sorted on; `customer`
+  or `lead` the link.
+- **Follows meeting**: an earlier meeting, not cancelled, of mine (anyone's for project leads and
+  managers). Picking one fills the agenda with its action items, one a line ("• action
+  (responsible, by deadline)", `parent_agenda`); a typed agenda is never replaced. Without a
+  follow-up, or when the earlier meeting has no action items, the agenda must be written. The
+  server fills it the same way when left empty.
+- **People**: active employees free then, as before; each picked person is **Assign** (in the
+  meeting) or **Request** (asked: they accept or decline). Assigned people get "… assigned you
+  to a meeting" and requested people "… requested you to attend a meeting"; each an email
+  (`email_attendees(role=…)`) and a note in the panel. Someone both assigned and requested is
+  assigned.
+
+## Editing (`update_team_meeting`)
+
+**Edit** in a meeting's details, and the pencil on its row: the organizer (or a manager)
+changes a team meeting until it starts, in the same form, filled from the meeting (it keeps
+its length; a Teams meeting keeps its link, so the Teams box is not offered). The same checks
+as scheduling apply, but the meeting doesn't make its own people busy. A meeting about a ticket
+or task is changed from it.
+
+- People added are told they were assigned or requested, as when scheduling; a person whose
+  role changed too. A requested person who stays requested keeps their answer.
+- People removed are told they were removed (a note and an email).
+- Everyone else hears "moved the meeting to …" when the time changes, or "changed the
+  meeting" when the subject, type, agenda or client does. Moving it resets the reminders.
+- A Teams meeting is changed in Outlook too (`teams_meetings.update_event`), which emails the
+  attendees itself.
+
+## Busy and free (`people_in_meetings`)
+
+A person is busy in a meeting that overlaps, or comes within 10 minutes of, the time asked for:
+its assigned people, the requested ones once they accept, and whoever scheduled it. A meeting
+**in progress** keeps its people busy past its end until it is stopped (but not for a time that
+hasn't come yet: it will have stopped by then). Completing or cancelling a meeting frees them
+at once. Accepting a request that now clashes is refused.
+
+## Running a meeting (organizer only)
+
+Only whoever scheduled it, or an Agent Manager / System Manager (`can_change_meeting`):
+
+- **Start** (`start_meeting`): from 15 minutes before its time; Scheduled → In Progress,
+  `started_at`. It can still be started after its end (someone forgot).
+- **Create MOM** while it runs, or after (`components/meetings/MinutesDialog.vue`). Saving asks
+  **Is the meeting completed?**: yes stops it.
+- **Stop** (`stop_meeting`): In Progress → Completed, `completed_at`.
+
+## Minutes of meeting
+
+`HD Meeting Minutes`, named after its meeting (one each): agenda, attendees (name,
+designation, organisation), discussion points (discussion, outcome), action items (action,
+responsible, deadline), next meeting. Written by the organizer once the meeting has started
+(`save_minutes`), read by everyone who can open the meeting (`get_minutes`).
+
+- **The draft** starts with the meeting's agenda and its people (the organizer first, then the
+  assigned and the accepted), our organisation (the brand name), and each person's designation
+  from the last minutes that listed them. Client-side people are added by hand.
+- **Responsible** suggests the attendees as "Name, Designation", as printed.
+- **The PDF** (`download_minutes`, `templates/meeting_minutes_pdf.html`, through
+  `utils.send_report_pdf`): A4 on the site's default Letter Head, or the brand logo and name on
+  a teal band; title, the meeting's name, client / meeting / type / organised by / date / time,
+  then 1. Attendees, 2. Agenda, 3. Discussion points, 4. Action items (next-to-each-other items
+  for the same person and deadline share a row, one bullet each, `action_groups`), the next
+  meeting ("Date and time to be confirmed" when blank) and the request to send corrections
+  within 2 working days. Named `MOM_<client>_<dd-Mon-yyyy>.pdf`. **View MOM** opens it in the
+  browser; where wkhtmltopdf is missing (a laptop) the same page opens ready to print.
+- **How it looks** (2026-11-30, laid out after TBO's own `MOM_Green_Bio_Products` minutes): the
+  Letter Head's header across the top (9mm from the page edges) and the content set 7.5mm in
+  from it; the title in dark navy capitals, the meeting's name in orange-red under it; the
+  facts table at 56% width with a tinted label column; every table headed in the letterhead's
+  teal (`#177892`) with white bold text, every other row tinted (`#ecf3f6`), the attendee
+  number in teal; the Letter Head's footer image on every page with **Page N** centred under
+  it. Without a Letter Head footer the page foot keeps the brand line and "Page N of M". On
+  wkhtmltopdf the margins come from `download_minutes` (9mm sides, 44mm foot for the footer
+  image); printed from the browser the footer is pinned to the foot of every page and a
+  repeating table footer keeps the text clear of it. Frappe's Letter Head gives its image a
+  fixed pixel width, which the template overrides to the full width.
+- **The Letter Head** on a site: Letter Head with *Image* as the header and footer source and
+  **Default** ticked. On crmhelpdesk (2026-11-30) it is "TBO Letterhead", from
+  `/files/tbo-letterhead-header.png` and `/files/tbo-letterhead-footer.png`; being the site's
+  default, Frappe's own print formats use it too.
+
+## Reminders (`hd_meeting.send_reminders`, every minute)
+
+- **Before**: `HD Meeting Settings.reminder_minutes` (default 15) before a scheduled meeting,
+  the assigned and accepted staff get a reminder (with the Teams link when there is one), and
+  the organizer an email of their own. Any meeting, not only Teams ones.
+- **At the start**: the organizer is emailed that it is due, to press Start.
+- **Not stopped**: once its end passes while it is still scheduled or in progress, the organizer
+  is emailed once (still running: press Stop; never started: start it or cancel it). Meetings
+  that ended more than a day ago are left alone.
+
+Each is sent once (`reminder_sent`, `organizer_reminder_sent`, `start_reminder_sent`,
+`overrun_reminder_sent`); a meeting moved in Outlook is reminded of again.
+
+## Tests
+
+`helpdesk/tests/test_meeting_board.py` (assign or request, client, follow-ups, start and stop,
+busy and free, minutes and the PDF, the organizer's reminders, the board);
+`test_team_meetings.py` and `test_teams_meetings.py` for scheduling and Teams.
