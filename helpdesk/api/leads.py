@@ -62,6 +62,7 @@ FY_START_MONTH = 4
 MESSAGE_CHANNELS = ("whatsapp", "email")
 # moving here needs what the lead was won for: its won value on Sales targets
 CLOSED_WON = "Closed – Won"
+PROPOSAL_SENT = "Proposal Sent"
 # the call batch outcomes; an ERP site before them also takes the first two below, which
 # TBO Smart still reads as Not answered
 CALL_OUTCOMES = (
@@ -1099,6 +1100,8 @@ def set_stage(
     An ERP site without the won amount drops it silently, so the reply then says
     `won_amount_not_kept` for the page to warn."""
     require_leads()
+    if stage == PROPOSAL_SENT:
+        refuse_proposal_sent_without_proposal(name)
     params = {"name": name, "stage": stage, "note": (note or "").strip() or None}
     if stage == CLOSED_WON:
         params["won_amount"] = required_won_amount(won_amount)
@@ -1107,6 +1110,21 @@ def set_stage(
     if stage == CLOSED_WON and "won_amount" not in (result.get("lead") or {}):
         result["won_amount_not_kept"] = True
     return result
+
+
+def refuse_proposal_sent_without_proposal(name: str) -> None:
+    """Proposal Sent counts as a send on the targets and reports, so until a proposal has
+    reached the client the move goes through `proposals.mark_sent_outside` with the file
+    that went. The ERP site's `won_refused` is set exactly while none has (docs/leads.md,
+    Proposal Sent needs the proposal); an older TBO Smart sends none and nothing changes."""
+    lead = (call("get_lead", name=name) or {}).get("lead") or {}
+    if lead.get("won_refused"):
+        frappe.throw(
+            _(
+                "Proposal Sent needs the proposal that went to the client. Attach the file that was sent, or make the proposal with New proposal."
+            ),
+            title=_("Proposal Sent"),
+        )
 
 
 def required_won_amount(won_amount: float | str | None) -> float:

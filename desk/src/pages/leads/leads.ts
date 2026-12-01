@@ -729,6 +729,8 @@ export function stageIcon(stage?: string): Component | undefined {
  * Lost…) is a side stage, reached from the Move to menu. */
 /** Moving here asks what the lead was won for: its won value on Sales targets. */
 export const CLOSED_WON = "Closed – Won";
+/** Moving here needs the proposal that went, until one has reached the client. */
+export const PROPOSAL_SENT = "Proposal Sent";
 
 export const STAGE_PATH: { stages: string[]; label?: string }[] = [
   { stages: ["New Lead"] },
@@ -742,7 +744,7 @@ export const STAGE_PATH: { stages: string[]; label?: string }[] = [
       "Third Meeting Completed",
     ],
   },
-  { stages: ["Proposal Sent"] },
+  { stages: [PROPOSAL_SENT] },
   { stages: ["Negotiation"] },
   { stages: [CLOSED_WON] },
 ];
