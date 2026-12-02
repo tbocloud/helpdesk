@@ -700,6 +700,8 @@ const dropTarget = ref<{ name: string; above: boolean } | null>(null);
 interface Task {
   name: string;
   subject: string;
+  /** hours over the estimate waiting for the project's manager or lead */
+  extra_hours?: number;
   category?: string;
   phase?: string;
   status: string;
@@ -770,8 +772,10 @@ const movingTask = ref<Task | null>(null);
 const recurringFrom = ref<Task | null>(null);
 const detailTask = ref<Task | null>(null);
 
-const { approve, resource: approveResource } = useApproveTask(() =>
-  kanban.reload()
+const { approve, resource: approveResource } = useApproveTask(
+  () => kanban.reload(),
+  // hours over the estimate are decided in the task, where their reason shows
+  { review: (task) => (detailTask.value = task as Task) }
 );
 
 // the assignee may edit the description; leads, managers and coordinators everything

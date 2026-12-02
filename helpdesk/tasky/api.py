@@ -2006,6 +2006,10 @@ def get_kanban_tasks(project: str | None = None):
             "content_post",
             "completed_on",
             "modified",
+            # hours over the estimate waiting: Approve opens the task to decide them
+            "extra_hours",
+            "extra_hours_reason",
+            "extra_hours_by",
         ],
         # newest work on top of each column; Completed is re-sorted below
         order_by="creation desc",

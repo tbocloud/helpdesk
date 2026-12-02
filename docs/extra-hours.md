@@ -47,7 +47,11 @@ still reviews tasks but can't approve or decline extra hours (403).
   permissions read, is that person, not the approver), added to the task's actual hours, and the
   task completes. The worker is told. A one-click Approve from a list, without
   `approve_extra_hours`, is refused ("Open it to read why, then approve or decline them"), so
-  nobody approves extra hours without seeing the explanation.
+  nobody approves extra hours without seeing the explanation. On the project **Board** the card
+  knows the hours waiting (`get_kanban_tasks` returns `extra_hours`, its reason and who asked),
+  so its Approve (the button, the card menu, or a drag to Completed) opens the task instead of
+  failing (`useApproveTask`'s `review`), where the reason shows with Approve with N h extra and
+  Decline extra hours (2026-12-02).
 - **Decline** (`decline_extra_hours(task, note)`, the note required): the held hours are never
   logged, the task completes with the hours within the estimate, and the worker is told why.
 - **Send back** works as before. The held hours stay on the task; when the same person completes
@@ -79,5 +83,6 @@ limit; over it needs an explanation and nothing is logged without one; the estim
 logged (earliest days first) and the rest held, the task in review, the reviewers told with the
 hours; one-click approve refused, a coordinator refused, the lead's approval logging the held
 hours as the worker's own timesheet right after that day's earlier hours, the worker told;
+the board card carrying the hours waiting, their reason and who asked;
 decline needs a note, is refused for a coordinator, logs nothing more and completes; sent back,
 the held hours come along with the next completion and are asked for again.

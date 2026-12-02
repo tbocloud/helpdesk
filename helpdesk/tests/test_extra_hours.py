@@ -177,6 +177,19 @@ class TestExtraHours(FrappeTestCase):
         self.assertGreaterEqual(approved.from_time, first_today.to_time)
         self.assertTrue(self.told(DEV[0]))
 
+    def test_the_board_card_knows_the_hours_waiting(self):
+        # its one-click Approve opens the task instead, where the reason shows
+        self.over()
+        board = run_as_user(
+            LEAD[0], lambda: tasky.get_kanban_tasks(project=self.project)
+        )
+        card = next(
+            t for t in board["columns"]["Pending Review"] if t["name"] == self.task
+        )
+        self.assertEqual(card["extra_hours"], 0.5)
+        self.assertEqual(card["extra_hours_reason"], WHY)
+        self.assertEqual(card["extra_hours_by_name"], DEV[1])
+
     def test_declined_extra_hours_are_never_logged(self):
         self.over()
         with self.assertRaises(frappe.ValidationError):
