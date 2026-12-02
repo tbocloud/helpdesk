@@ -13,10 +13,19 @@ const RATE_PROMPT_MS = 15_000;
  * Approved without a rating, the approver is offered one in the success toast
  * (TaskQuality's compact chips with Skip) when they may rate the task: never
  * the people who did it. `offerRating: false` is for the task dialog, which
- * already shows the rating next to Approve. */
+ * already shows the rating next to Approve.
+ *
+ * `review` opens the task instead of approving it while it asks for hours over its
+ * estimate: those are approved or declined only where their explanation shows. */
 export function useApproveTask(
   onDone: (task?: Record<string, any>) => void,
-  { offerRating = true }: { offerRating?: boolean } = {}
+  {
+    offerRating = true,
+    review,
+  }: {
+    offerRating?: boolean;
+    review?: (task: Record<string, any>) => void;
+  } = {}
 ) {
   const resource = createResource({
     url: "helpdesk.tasky.api.approve_task",
@@ -53,11 +62,15 @@ export function useApproveTask(
   /** `extraHours`: also approve the hours over the estimate the task asks for (only
    * where the explanation was shown; the server refuses them otherwise). */
   function approve(
-    task: { name: string },
+    task: { name: string; extra_hours?: number },
     rating?: string,
     extraHours = false
   ) {
     if (resource.loading) return;
+    if (review && !extraHours && Number(task.extra_hours) > 0) {
+      review(task);
+      return;
+    }
     return resource.submit({
       task: task.name,
       rating: rating || null,
