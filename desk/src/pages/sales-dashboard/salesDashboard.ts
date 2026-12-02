@@ -79,7 +79,7 @@ export interface MyDashboard {
   errors: Record<string, string>;
 }
 
-export type TeamPeriod = "today" | "week" | "month" | "last_month";
+export type TeamPeriod = "today" | "week" | "month";
 
 export interface TeamCalls {
   user: string;
@@ -108,6 +108,8 @@ export interface OwnerLeads {
 
 export interface TeamDashboard {
   period: TeamPeriod;
+  /** the past month picked (YYYY-MM); null for the running one */
+  month: string | null;
   overview: {
     from_date: string;
     to_date: string;

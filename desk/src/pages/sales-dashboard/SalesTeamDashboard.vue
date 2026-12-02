@@ -52,7 +52,22 @@
               size="md"
               :aria-label="__('Period')"
               :options="PERIODS"
-              @update:model-value="setQuery({ period: $event })"
+              @update:model-value="
+                setQuery({ period: $event, month: undefined })
+              "
+            />
+            <FormControl
+              v-if="period === 'month'"
+              type="select"
+              class="sm:w-48"
+              :aria-label="__('Month')"
+              :model-value="month || thisMonth"
+              :options="monthOptions"
+              @update:model-value="
+                setQuery({
+                  month: $event && $event !== thisMonth ? $event : undefined,
+                })
+              "
             />
             <label class="sr-only" :for="ownerId">{{
               __("Whose leads")
@@ -87,9 +102,7 @@
           </div>
           <p class="text-[12px] text-ink-gray-6">
             <strong class="font-mono font-semibold text-ink-gray-9">{{
-              period === "last_month"
-                ? dayjs(lastMonth.from).format("MMMM YYYY")
-                : dayjs().format("ddd, D MMM YYYY")
+              month ? monthName(month) : dayjs().format("ddd, D MMM YYYY")
             }}</strong>
             · {{ __("tap any number to open those leads") }}
           </p>
@@ -126,6 +139,7 @@
           <RevenueHero
             :currency="currency"
             :period-label="periodLabel"
+            :period-word="periodWord.word"
             :won-value="totals.won_value ?? 0"
             :won-count="totals.won"
             :unpriced="totals.won_unpriced ?? 0"
@@ -289,7 +303,7 @@
                 :before="data.previous.totals"
                 :period-label="periodLabel"
                 :range="rangeText(data.previous)"
-                :whole="period === 'last_month'"
+                :whole="!!month"
                 :currency="currency"
                 :link="(metric) => metricLink(metric, periodQuery)"
               />
@@ -674,9 +688,10 @@ loadLeadOptions();
 const PERIODS = [
   { label: __("Today"), value: "today" },
   { label: __("This week"), value: "week" },
-  { label: __("This month"), value: "month" },
-  { label: __("Last month"), value: "last_month" },
+  { label: __("Month"), value: "month" },
 ];
+// the months to pick from: this one and the two years before it
+const MONTHS_BACK = 24;
 
 // the period, the person, the department and the source are in the URL, so a link or a
 // reload opens the same view
@@ -685,6 +700,26 @@ const period = computed<TeamPeriod>(() =>
     ? (route.query.period as TeamPeriod)
     : "today"
 );
+// a past month picked with Month, as YYYY-MM; empty for the running month
+const thisMonth = dayjs().format("YYYY-MM");
+const month = computed(() => {
+  const value = String(route.query.month || "");
+  return period.value === "month" &&
+    /^\d{4}-\d{2}$/.test(value) &&
+    value < thisMonth
+    ? value
+    : "";
+});
+function monthName(value: string) {
+  return dayjs(`${value}-01`).format("MMMM YYYY");
+}
+const monthOptions = Array.from({ length: MONTHS_BACK + 1 }, (_, i) => {
+  const value = dayjs().subtract(i, "month").format("YYYY-MM");
+  return {
+    label: i ? monthName(value) : __("This month"),
+    value,
+  };
+});
 const owner = computed(() => String(route.query.owner || ""));
 const department = computed(() => String(route.query.department || ""));
 const source = computed(() => String(route.query.source || ""));
@@ -694,6 +729,7 @@ function setQuery(query: Record<string, string | undefined>) {
 function params() {
   return {
     period: period.value,
+    month: month.value || null,
     owner: owner.value || null,
     department: department.value || null,
     source: source.value || null,
@@ -706,7 +742,7 @@ const dash = createResource<TeamDashboard>({
   auto: true,
 });
 // a new filter drops the read on its way: only the latest answer is wanted
-watch([period, owner, department, source], () => {
+watch([period, month, owner, department, source], () => {
   dash.abort();
   dash.reload();
 });
@@ -730,39 +766,41 @@ const canAssign = computed(
     )
 );
 
-const periodWord = computed(
-  () =>
-    ({
-      today: {
-        came: __("came in today"),
-        team: __("Your team today"),
-        calls: __("Calls today"),
-        sent: __("sent today"),
-        word: __("today"),
-      },
-      week: {
-        came: __("came in this week"),
-        team: __("Your team this week"),
-        calls: __("Calls this week"),
-        sent: __("sent this week"),
-        word: __("this week"),
-      },
-      month: {
-        came: __("came in this month"),
-        team: __("Your team this month"),
-        calls: __("Calls this month"),
-        sent: __("sent this month"),
-        word: __("this month"),
-      },
-      last_month: {
-        came: __("came in last month"),
-        team: __("Your team last month"),
-        calls: __("Calls last month"),
-        sent: __("sent last month"),
-        word: __("last month"),
-      },
-    }[period.value])
-);
+const periodWord = computed(() => {
+  if (month.value) {
+    const name = monthName(month.value);
+    return {
+      came: __("came in {0}", name),
+      team: __("Your team in {0}", name),
+      calls: __("Calls in {0}", name),
+      sent: __("sent in {0}", name),
+      word: __("in {0}", name),
+    };
+  }
+  return {
+    today: {
+      came: __("came in today"),
+      team: __("Your team today"),
+      calls: __("Calls today"),
+      sent: __("sent today"),
+      word: __("today"),
+    },
+    week: {
+      came: __("came in this week"),
+      team: __("Your team this week"),
+      calls: __("Calls this week"),
+      sent: __("sent this week"),
+      word: __("this week"),
+    },
+    month: {
+      came: __("came in this month"),
+      team: __("Your team this month"),
+      calls: __("Calls this month"),
+      sent: __("sent this month"),
+      word: __("this month"),
+    },
+  }[period.value];
+});
 // the Leads list opens with the same department, source, period and person; today's state
 // needs no period
 const narrowQuery = computed(() => ({
@@ -773,19 +811,16 @@ const ownerQuery = computed(() => ({
   ...narrowQuery.value,
   owner: owner.value || undefined,
 }));
-// the Leads pages have no last-month period: they open on its dates instead
-const lastMonth = computed(() => {
-  const start = dayjs().subtract(1, "month").startOf("month");
+// the Leads pages' month is only the running one: a past month opens on its dates
+const leadsPeriod = computed(() => {
+  if (!month.value) return { period: period.value };
+  const start = dayjs(`${month.value}-01`);
   return {
+    period: "custom",
     from: start.format("YYYY-MM-DD"),
     to: start.endOf("month").format("YYYY-MM-DD"),
   };
 });
-const leadsPeriod = computed(() =>
-  period.value === "last_month"
-    ? { period: "custom", ...lastMonth.value }
-    : { period: period.value }
-);
 const periodQuery = computed(() => ({
   ...ownerQuery.value,
   ...leadsPeriod.value,
@@ -974,8 +1009,12 @@ const currency = computed(
     teamTargets.data?.currency ||
     ""
 );
-const periodLabel = computed(
-  () => PERIODS.find((p) => p.value === period.value)!.label
+const periodLabel = computed(() =>
+  month.value
+    ? monthName(month.value)
+    : period.value === "month"
+    ? __("This month")
+    : PERIODS.find((p) => p.value === period.value)!.label
 );
 const previousWon = computed(() => {
   const before = data.value?.previous;
@@ -994,7 +1033,7 @@ const moneyNote = computed(() => {
 // this page: targets set for anyone else, a test account, would inflate it)
 const wonTarget = computed(() => {
   const team = teamTargets.data;
-  if (period.value !== "month" || !team) return null;
+  if (period.value !== "month" || month.value || !team) return null;
   const shown = new Set(overview.value.people.map((p) => p.user));
   const sum = total(
     team.people
@@ -1037,7 +1076,7 @@ function openWon(user: string) {
 
 // a running month carried to its end at today's rate
 const forecast = computed(() => {
-  if (period.value !== "month") return null;
+  if (period.value !== "month" || month.value) return null;
   const pace = monthPace(monthValue());
   if (pace.state !== "running") return null;
   return forecastOf(totals.value.won_value ?? 0, wonTarget.value, pace);

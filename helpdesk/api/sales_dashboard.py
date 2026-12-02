@@ -12,7 +12,7 @@ from helpdesk.api import call_batches, leads
 from helpdesk.content_team import manages_sales, only_sales_team
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, require_leads
 
-TEAM_PERIODS = ("today", "week", "month", "last_month")
+TEAM_PERIODS = ("today", "week", "month")
 # a day that has ended no longer changes, so its calls are kept for an hour
 CLOSED_DAY_TTL = 3600
 FOLLOW_UP_ROWS = 3
@@ -53,8 +53,10 @@ def get_team_dashboard(
     fresh: int | str = 0,
     department: str | None = None,
     source: str | None = None,
+    month: str | None = None,
 ) -> dict:
-    """The team's figures for `period` (today, week, month or last_month), everyone's or one person's:
+    """The team's figures for `period` (today, week or month; with `month`, "YYYY-MM", the
+    month picked: a past one whole), everyone's or one person's:
     `overview` (the Leads Overview's totals, pipeline, funnel, AI counts and each person's
     leads), `people` (each salesperson's calls in the period), `week` (each one's calls per
     day since Monday), `handed_out` (today's call batches by slot), `previous` (the same
@@ -67,12 +69,15 @@ def get_team_dashboard(
     require_leads()
     leads.refuse_team()
     if period not in TEAM_PERIODS:
-        frappe.throw(_("Pick today, this week, this month or last month."))
+        frappe.throw(_("Pick today, this week or a month."))
+    month = past_month(month) if period == "month" else None
+    when = team_when(period, month)
     owner = owner or None
     narrow = {"department": department or None, "source": source or None}
-    overview = team_overview(period, owner, fresh, **narrow)
+    overview = team_overview(when, owner, fresh, **narrow)
     page = {
         "period": period,
+        "month": month,
         "overview": overview,
         "people": None,
         "week": None,
@@ -82,17 +87,17 @@ def get_team_dashboard(
         "money": None,
     }
     parts = [
-        ("people", lambda: team_calls(period, owner, fresh, **narrow)),
+        ("people", lambda: team_calls(when, owner, fresh, **narrow)),
         ("week", lambda: week_calls(owner, fresh, **narrow)),
         ("handed_out", lambda: handed_out_today(narrow["department"])),
-        ("previous", lambda: previous_totals(period, owner, fresh, **narrow)),
+        ("previous", lambda: previous_totals(period, month, owner, fresh, **narrow)),
     ]
     if not owner:
         parts.append(
-            ("revenue", lambda: won_by_person(period, overview, fresh, **narrow))
+            ("revenue", lambda: won_by_person(when, overview, fresh, **narrow))
         )
     if not any(narrow.values()):
-        parts.append(("money", lambda: team_money(period, owner, fresh)))
+        parts.append(("money", lambda: team_money(when, owner, fresh)))
     page["errors"] = read_parts(page, parts)
     return page
 
@@ -136,11 +141,11 @@ def own_follow_ups(user: str, fresh) -> dict:
 
 
 def team_overview(
-    period: str, owner: str | None, fresh, department=None, source=None
+    when: tuple, owner: str | None, fresh, department=None, source=None
 ) -> dict:
     """The Overview's figures for the period, with the owner picker cut to the sales team."""
     overview = leads.read_overview(
-        *team_when(period), owner, fresh, source=source, department=department
+        *when, owner, fresh, source=source, department=department
     )
     ai = overview.get("ai") or {}
     people, _empty = only_sales_team(overview.get("people") or [], keep=(owner,))
@@ -162,24 +167,40 @@ def team_overview(
     }
 
 
-def team_when(period: str, day=None) -> tuple:
-    """(period, from_date, to_date) as the Leads reads take it: last month is a custom range
-    of its 1st to its last day (the ERP site has no such period); the rest go as they are."""
-    if period != "last_month":
+def past_month(month: str | None, day=None) -> str | None:
+    """`month` ("YYYY-MM") when it is a month before this one; None for this month or none
+    picked (the running month, read as the ERP site's own month period)."""
+    if not month:
+        return None
+    try:
+        start = getdate(f"{month}-01")
+    except Exception:
+        frappe.throw(_("Pick a month as YYYY-MM."))
+    this_month = getdate(day or today()).replace(day=1)
+    if start > this_month:
+        frappe.throw(_("That month hasn't started yet."))
+    return None if start == this_month else f"{start:%Y-%m}"
+
+
+def team_when(period: str, month: str | None = None) -> tuple:
+    """(period, from_date, to_date) as the Leads reads take it: a past month is a custom
+    range of its 1st to its last day (the ERP site's month is only the running one); the
+    rest go as they are."""
+    if not month:
         return period, None, None
-    start = add_months(getdate(day or today()).replace(day=1), -1)
+    start = getdate(f"{month}-01")
     return "custom", str(start), str(get_last_day(start))
 
 
-def previous_bounds(period: str, day=None) -> tuple:
+def previous_bounds(period: str, day=None, month: str | None = None) -> tuple:
     """The same stretch of the period before, so a running period is compared like for
     like: yesterday for today, last week's Monday to the same weekday, last month's 1st to
-    the same date (its last day when that month is shorter). Last month has ended, so it is
-    compared with the whole month before it."""
-    day = getdate(day or today())
-    if period == "last_month":
-        start = add_months(day.replace(day=1), -2)
+    the same date (its last day when that month is shorter). A past month has ended, so it
+    is compared with the whole month before it."""
+    if month:
+        start = add_months(getdate(f"{month}-01"), -1)
         return start, getdate(get_last_day(start))
+    day = getdate(day or today())
     if period == "today":
         start = add_days(day, -1)
         return start, start
@@ -191,10 +212,15 @@ def previous_bounds(period: str, day=None) -> tuple:
 
 
 def previous_totals(
-    period: str, owner: str | None, fresh, department=None, source=None
+    period: str,
+    month: str | None,
+    owner: str | None,
+    fresh,
+    department=None,
+    source=None,
 ) -> dict:
     """The Overview's totals for the same days of the period before (`previous_bounds`)."""
-    start, end = previous_bounds(period)
+    start, end = previous_bounds(period, month=month)
     overview = leads.read_overview(
         "custom",
         str(start),
@@ -212,7 +238,7 @@ def previous_totals(
 
 
 def won_by_person(
-    period: str, overview: dict, fresh, department=None, source=None
+    when: tuple, overview: dict, fresh, department=None, source=None
 ) -> list[dict]:
     """Each salesperson's won value in the period, most first. The Overview counts won
     leads per person but their value only for everyone together, so each person who won
@@ -222,7 +248,7 @@ def won_by_person(
         if not cint(person.get("won")):
             continue
         own = leads.read_overview(
-            *team_when(period),
+            *when,
             person["user"],
             fresh,
             source=source,
@@ -239,10 +265,10 @@ def won_by_person(
     return sorted(rows, key=lambda r: (-r["won_value"], -r["won"]))
 
 
-def team_money(period: str, owner: str | None, fresh) -> dict | None:
+def team_money(when: tuple, owner: str | None, fresh) -> dict | None:
     """What the period's won deals have paid and what is still to collect, as the Overview's
     "Proposals & money" counts it. None while the ERP site is older than this."""
-    money = leads.read_proposal_money(*team_when(period), owner, fresh)
+    money = leads.read_proposal_money(*when, owner, fresh)
     if not money.get("available"):
         return None
     totals = money.get("totals") or {}
@@ -256,12 +282,12 @@ def team_money(period: str, owner: str | None, fresh) -> dict | None:
 
 
 def team_calls(
-    period: str, owner: str | None, fresh, department=None, source=None
+    when: tuple, owner: str | None, fresh, department=None, source=None
 ) -> list[dict] | None:
     """Each salesperson's calls in the period: handed out (`given`), `called` and
     `contacted` (someone answered). None while the ERP site is older than this."""
     analysis = leads.read_lead_analysis(
-        *team_when(period), owner, fresh, source=source, department=department
+        *when, owner, fresh, source=source, department=department
     )
     if not analysis.get("available"):
         return None
