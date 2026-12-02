@@ -551,6 +551,9 @@ client accepts it", roles, screens and fields, validations, notifications).
 ### Settings → Rates and proposals (`components/Settings/Sales/`)
 
 For everyone who sees Leads; read only for people who may not change it on the ERP site.
+Everything here is the active division's (its own ERP site), and the description names the
+division, so each division keeps its own templates and libraries
+([divisions.md](divisions.md), The active division and the workspace URL).
 
 - **Segment rate card**, **Service rates**, **Proposal letter head** (as before).
 - **Proposal templates** (`ProposalTemplateEditor.vue`): name, solution type, description, length

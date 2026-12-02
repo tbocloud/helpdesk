@@ -2,6 +2,7 @@
 // them there as the signed-in person (docs/proposals.md, TBO Smart's
 // hub-proposals-api.md).
 import type { Tone } from "@/components/tone";
+import { PROPOSAL_OPTIONS_CACHE } from "@/pages/divisions/divisions";
 import { __ } from "@/translation";
 import { createResource, toast } from "frappe-ui";
 
@@ -977,7 +978,7 @@ export function documentType(
 /** Fetched once per session: whether proposals are on, templates, catalogue, block types. */
 export const proposalOptions = createResource({
   url: "helpdesk.api.proposals.get_proposal_options",
-  cache: "hd-proposal-options",
+  cache: PROPOSAL_OPTIONS_CACHE,
 });
 
 // the cached copy shows at once, but it is fetched again once per page load: a setting

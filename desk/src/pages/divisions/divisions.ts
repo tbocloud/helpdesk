@@ -6,7 +6,7 @@ import {
 } from "./chartLook";
 import { monthLabel } from "@/pages/leads/business/businessFormat";
 import { __ } from "@/translation";
-import { call, dayjs } from "frappe-ui";
+import { call, dayjs, deleteLocal } from "frappe-ui";
 
 /** The division module (docs/divisions.md). The server enforces every permission; the
  * flags here only decide what to show. */
@@ -26,10 +26,22 @@ export interface Division {
   can_switch: boolean;
 }
 
+/** Resources whose browser cache holds one ERP site's setup (each division has its own
+ * site: its stages, proposal templates and libraries), so it can't outlive a switch. */
+export const LEAD_OPTIONS_CACHE = "hd-lead-options";
+export const PROPOSAL_OPTIONS_CACHE = "hd-proposal-options";
+
 /** Switch the active division. The page reloads, so every list, cache and the Leads
  * page's ERP site follow the new division at once. */
 export async function switchDivision(division: string | null) {
   await call(`${DIVISIONS_API}.switch_division`, { division });
+  // the reload would show the old division's copy until the new site answers, and keep
+  // it if that site can't; frappe-ui keys its cache as the JSON of [key]
+  await Promise.all(
+    [LEAD_OPTIONS_CACHE, PROPOSAL_OPTIONS_CACHE].map((key) =>
+      deleteLocal(JSON.stringify([key])).catch(() => null)
+    )
+  );
   window.location.reload();
 }
 

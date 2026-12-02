@@ -179,7 +179,17 @@ divisions" (none), and for everyone else their first division (by name).
   memberships. To move them, a Super Admin changes their membership.
 
 `switch_division` saves the pick and writes the audit log; the page reloads so every list,
-cache, the Leads page's ERP site and the overview follow.
+cache, the Leads page's ERP site and the overview follow. Before the reload the browser's saved
+copies of the lead options and the proposal options (`LEAD_OPTIONS_CACHE`,
+`PROPOSAL_OPTIONS_CACHE` in `pages/divisions/divisions.ts`) are dropped: they hold one ERP
+site's stages, proposal templates and libraries, and would otherwise show the old division's
+until the new site answered, or keep them if it couldn't.
+
+**Proposal templates are per division** (owner, 2026-12-02): they live on each division's ERP
+site, with its module and section libraries, payment terms, rates and letter head, so each
+division has its own and edits one in Settings → Rates and proposals while it is the active
+division (the screen names it). With "All divisions" or no divisions, the CRM connection's
+site's are shown.
 
 The **switcher** sits under the workspace name in the menu panel (`DivisionSwitcher.vue`),
 shown when `can_switch_division`: a menu of the divisions they may switch to ("All divisions"
