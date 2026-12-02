@@ -238,6 +238,35 @@ class TestSalesDashboard(FrappeTestCase):
             api.previous_bounds("month", "2026-03-31"),
             (getdate("2026-02-01"), getdate("2026-02-28")),
         )
+        # last month has ended: all of it against all of the month before
+        self.assertEqual(
+            api.previous_bounds("last_month", "2026-12-02"),
+            (getdate("2026-10-01"), getdate("2026-10-31")),
+        )
+        self.assertEqual(
+            api.previous_bounds("last_month", "2026-01-15"),
+            (getdate("2025-11-01"), getdate("2025-11-30")),
+        )
+
+    def test_last_month_is_read_as_its_dates(self):
+        # the ERP site has no last-month period: it gets the month's 1st to its last day
+        frappe.set_user(MANAGER)
+        page = api.get_team_dashboard(period="last_month", fresh=1)
+        self.assertEqual(page["period"], "last_month")
+        start = getdate(nowdate()).replace(day=1)
+        last_day = add_days(start, -1)
+        expected = {
+            "period": "custom",
+            "from_date": str(last_day.replace(day=1)),
+            "to_date": str(last_day),
+        }
+        reads = [
+            p
+            for m, _post, p in self.crm.lead_calls
+            if m in ("get_overview", "get_lead_analysis", "get_proposal_money")
+        ]
+        self.assertIn(expected, [{k: p.get(k) for k in expected} for p in reads])
+        self.assertFalse(any(p.get("period") == "last_month" for p in reads))
 
     def test_won_value_is_read_only_for_people_who_won(self):
         self.crm.lead_answers["get_overview"] = {

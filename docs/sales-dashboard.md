@@ -43,8 +43,13 @@ The page reads again every two minutes; Refresh sends `fresh=1`.
 
 The team's figures, under Team in the sidebar for everyone with Leads **except BDs**
 (`salesManagersOnly`; the server refuses a BD with "This is for managers…", `refuse_bd`).
-`get_team_dashboard(period, owner, department, source, fresh)`; `period` is today, week or month
-and, with `owner`, `department` and `source`, in the URL.
+`get_team_dashboard(period, owner, department, source, fresh)`; `period` is today, week, month or
+last_month and, with `owner`, `department` and `source`, in the URL.
+
+**Last month** (2026-12-02): the ERP site has no such period, so `team_when` sends it as a custom
+range of last month's 1st to its last day, to every read (overview, analysis, won by person,
+money). Its links into the Leads list and the Overview carry `period=custom&from=…&to=…` for the
+same reason. The forecast and the won value target show for this month only.
 
 **Department and Source** (selects beside the person, from `get_options`: the active lead
 departments, shown only when there are two or more, and the ERP site's lead sources) keep every
@@ -107,7 +112,7 @@ outside the sales team).
 - `previous`: the Overview's totals for the **same days of the period before**
   (`previous_bounds`), so a running period is compared like for like: yesterday for today, last
   week's Monday to the same weekday, last month's 1st to the same date (its last day when that
-  month is shorter). One more `get_overview` read, narrowed like the rest.
+  month is shorter). Last month has ended, so it is set against the whole month before it. One more `get_overview` read, narrowed like the rest.
 - `revenue`: each salesperson's won value. The Overview counts won leads per person
   (`by_owner`) but their value only for everyone together, so each person **who won something**
   is read on their own (`get_overview(owner=…)`, cached a minute); nobody else is asked. Left

@@ -87,7 +87,9 @@
           </div>
           <p class="text-[12px] text-ink-gray-6">
             <strong class="font-mono font-semibold text-ink-gray-9">{{
-              dayjs().format("ddd, D MMM YYYY")
+              period === "last_month"
+                ? dayjs(lastMonth.from).format("MMMM YYYY")
+                : dayjs().format("ddd, D MMM YYYY")
             }}</strong>
             · {{ __("tap any number to open those leads") }}
           </p>
@@ -287,6 +289,7 @@
                 :before="data.previous.totals"
                 :period-label="periodLabel"
                 :range="rangeText(data.previous)"
+                :whole="period === 'last_month'"
                 :currency="currency"
                 :link="(metric) => metricLink(metric, periodQuery)"
               />
@@ -672,12 +675,13 @@ const PERIODS = [
   { label: __("Today"), value: "today" },
   { label: __("This week"), value: "week" },
   { label: __("This month"), value: "month" },
+  { label: __("Last month"), value: "last_month" },
 ];
 
 // the period, the person, the department and the source are in the URL, so a link or a
 // reload opens the same view
 const period = computed<TeamPeriod>(() =>
-  ["today", "week", "month"].includes(String(route.query.period))
+  PERIODS.some((p) => p.value === route.query.period)
     ? (route.query.period as TeamPeriod)
     : "today"
 );
@@ -750,6 +754,13 @@ const periodWord = computed(
         sent: __("sent this month"),
         word: __("this month"),
       },
+      last_month: {
+        came: __("came in last month"),
+        team: __("Your team last month"),
+        calls: __("Calls last month"),
+        sent: __("sent last month"),
+        word: __("last month"),
+      },
     }[period.value])
 );
 // the Leads list opens with the same department, source, period and person; today's state
@@ -762,9 +773,22 @@ const ownerQuery = computed(() => ({
   ...narrowQuery.value,
   owner: owner.value || undefined,
 }));
+// the Leads pages have no last-month period: they open on its dates instead
+const lastMonth = computed(() => {
+  const start = dayjs().subtract(1, "month").startOf("month");
+  return {
+    from: start.format("YYYY-MM-DD"),
+    to: start.endOf("month").format("YYYY-MM-DD"),
+  };
+});
+const leadsPeriod = computed(() =>
+  period.value === "last_month"
+    ? { period: "custom", ...lastMonth.value }
+    : { period: period.value }
+);
 const periodQuery = computed(() => ({
   ...ownerQuery.value,
-  period: period.value,
+  ...leadsPeriod.value,
 }));
 function stageLink(stage: string) {
   return {
@@ -1002,7 +1026,7 @@ const moneyLink = computed(() => ({
   name: "Leads",
   query: {
     view: "overview",
-    period: period.value,
+    ...leadsPeriod.value,
     owner: owner.value || undefined,
     section: "money",
   },

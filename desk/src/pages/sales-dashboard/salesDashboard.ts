@@ -79,7 +79,7 @@ export interface MyDashboard {
   errors: Record<string, string>;
 }
 
-export type TeamPeriod = "today" | "week" | "month";
+export type TeamPeriod = "today" | "week" | "month" | "last_month";
 
 export interface TeamCalls {
   user: string;
