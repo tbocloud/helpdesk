@@ -56,19 +56,24 @@
                 setQuery({ period: $event, month: undefined })
               "
             />
-            <FormControl
-              v-if="period === 'month'"
-              type="select"
-              class="sm:w-48"
-              :aria-label="__('Month')"
-              :model-value="month || thisMonth"
-              :options="monthOptions"
-              @update:model-value="
-                setQuery({
-                  month: $event && $event !== thisMonth ? $event : undefined,
-                })
-              "
-            />
+            <template v-if="period === 'month'">
+              <FormControl
+                type="select"
+                class="sm:w-36"
+                :aria-label="__('Month')"
+                :model-value="shownMonth.slice(5)"
+                :options="monthChoices"
+                @update:model-value="pickMonth(shownMonth.slice(0, 4), $event)"
+              />
+              <FormControl
+                type="select"
+                class="sm:w-28"
+                :aria-label="__('Year')"
+                :model-value="shownMonth.slice(0, 4)"
+                :options="yearChoices"
+                @update:model-value="pickMonth($event, shownMonth.slice(5))"
+              />
+            </template>
             <label class="sr-only" :for="ownerId">{{
               __("Whose leads")
             }}</label>
@@ -690,8 +695,8 @@ const PERIODS = [
   { label: __("This week"), value: "week" },
   { label: __("Month"), value: "month" },
 ];
-// the months to pick from: this one and the two years before it
-const MONTHS_BACK = 24;
+// the years to pick a month from: this one and the four before it
+const YEARS_BACK = 4;
 
 // the period, the person, the department and the source are in the URL, so a link or a
 // reload opens the same view
@@ -713,13 +718,24 @@ const month = computed(() => {
 function monthName(value: string) {
   return dayjs(`${value}-01`).format("MMMM YYYY");
 }
-const monthOptions = Array.from({ length: MONTHS_BACK + 1 }, (_, i) => {
-  const value = dayjs().subtract(i, "month").format("YYYY-MM");
-  return {
-    label: i ? monthName(value) : __("This month"),
-    value,
-  };
+// the month the two selects show: the one picked, else the running one
+const shownMonth = computed(() => month.value || thisMonth);
+const yearChoices = Array.from({ length: YEARS_BACK + 1 }, (_, i) => {
+  const year = String(dayjs().year() - i);
+  return { label: year, value: year };
 });
+// January to December; this year only up to the running month
+const monthChoices = computed(() =>
+  Array.from({ length: 12 }, (_, i) => dayjs().month(i).date(1))
+    .map((day) => ({ label: day.format("MMMM"), value: day.format("MM") }))
+    .filter((m) => `${shownMonth.value.slice(0, 4)}-${m.value}` <= thisMonth)
+);
+/** The month of `year` and `mm` (01-12), never one that hasn't started: the running month
+ * is the default, so it leaves the URL. */
+function pickMonth(year: string, mm: string) {
+  const value = `${year}-${mm}` > thisMonth ? thisMonth : `${year}-${mm}`;
+  setQuery({ month: value === thisMonth ? undefined : value });
+}
 const owner = computed(() => String(route.query.owner || ""));
 const department = computed(() => String(route.query.department || ""));
 const source = computed(() => String(route.query.source || ""));

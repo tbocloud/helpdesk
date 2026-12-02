@@ -46,8 +46,10 @@ The team's figures, under Team in the sidebar for everyone with Leads **except B
 `get_team_dashboard(period, owner, department, source, month, fresh)`; `period` is today, week or
 month and, with `month`, `owner`, `department` and `source`, in the URL.
 
-**Any month** (2026-12-02): with Month picked, a select beside the period offers this month and
-the 24 before it. A past month goes as `month=YYYY-MM` (`past_month`: this month or none picked
+**Any month** (2026-12-02): with Month picked, two selects beside the period pick the month
+(January to December; this year only up to the running month) and the year (this one and the four
+before it). They open on the running month; a year whose picked month hasn't started yet falls back
+to the running month. A past month goes as `month=YYYY-MM` (`past_month`: this month or none picked
 is the running month; a month not started yet is refused). The ERP site's month period is only the
 running one, so `team_when` sends a past month as a custom range of its 1st to its last day, to
 every read (overview, analysis, won by person, money), and its links into the Leads list and the
