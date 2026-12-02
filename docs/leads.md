@@ -288,6 +288,23 @@ stays out while an older TBO Smart sends no `source` with the rows), last call, 
 button; on a phone the stage, follow-up and owner fold in under the name. Every filter and URL
 parameter works as before.
 
+### Export (2026-12-01)
+
+**Export** at the end of the list's results row downloads the list as it stands (its tab,
+every filter and the search) as an Excel workbook, `leads-<date>-<time>.xlsx`: one Leads sheet,
+one lead a row (lead, name, company, mobile, email, stage, score, owner, department, product,
+source, segment, industry, state, district, organisation size, calls, last call and its result,
+next follow-up, updated), the headings frozen and filterable. Everyone who can open Leads has
+it, on every list tab.
+
+`helpdesk.api.leads.export_leads` takes the list's own parameters and reads the rows through
+`list_leads`, 100 a request (the ERP site's page), so the export holds exactly the leads the
+list does: a BD their own, anyone else what the ERP site lets them read
+(`helpdesk/lead_export.py` builds the workbook). A list of more than 5,000 leads is refused
+before reading on, in words ("Narrow the list to 5,000 or fewer…"), so the request ends in
+time; the button is off with that tooltip too. While it runs the button reads *Exporting…*; a
+refusal or the ERP site away shows as a toast.
+
 ### Won amount (2026-11-23)
 
 Moving a lead to **Closed – Won** asks what it was won for: a required **Won amount** in the

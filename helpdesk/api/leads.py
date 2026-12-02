@@ -18,7 +18,7 @@ from frappe.utils import (
     today,
 )
 
-from helpdesk import lead_mirror_read, whatsapp_outreach
+from helpdesk import lead_export, lead_mirror_read, whatsapp_outreach
 from helpdesk.api import pending_calls
 from helpdesk.content_team import is_sales_bd_role, only_sales_team
 from helpdesk.divisions import (
@@ -296,6 +296,48 @@ def list_leads(
         lambda: call("list_leads", **params), lambda: list_from_copy(params)
     )
     return result or {"rows": [], "total": 0}
+
+
+# the list's own parameters an export takes: everything but the page and the stage counts
+EXPORT_PARAMS = (
+    "search",
+    "stage",
+    "owner",
+    "segment",
+    "view",
+    "source",
+    "temperature",
+    "metric",
+    "period",
+    "from_date",
+    "to_date",
+    "department",
+    "industry",
+    "state",
+    "district",
+    "org_size",
+    "last_call_result",
+    "last_reply_class",
+    "product",
+    "created_by_me",
+    "due",
+    "due_from",
+    "due_to",
+)
+
+
+@frappe.whitelist()
+def export_leads(**params) -> None:
+    """The list under its tab, filters and search as an Excel workbook (docs/leads.md,
+    Export), for everyone who can open Leads. Read through `list_leads`, so it holds exactly
+    the leads the list does."""
+    asked = {key: params.get(key) for key in EXPORT_PARAMS if key in params}
+    rows = lead_export.collect(
+        lambda start, page_length: list_leads(
+            **asked, start=start, page_length=page_length
+        )
+    )
+    lead_export.send_xlsx(rows)
 
 
 def read_or_copy(read, copy):
