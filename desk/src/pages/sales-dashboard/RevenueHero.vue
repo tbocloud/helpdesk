@@ -62,9 +62,7 @@
             >{{ shortAmount(wonValue, currency) }}</span
           >
           <span class="mt-1 text-[11px] text-ink-gray-6">{{
-            target
-              ? __("{0}% of target", String(targetPercent))
-              : periodLabel.toLowerCase()
+            target ? __("{0}% of target", String(targetPercent)) : periodWord
           }}</span>
         </div>
       </div>
@@ -296,6 +294,8 @@ const props = defineProps<{
   currency: string;
   /** "This month", "Today"… */
   periodLabel: string;
+  /** the period in a sentence: "this month", "in October 2026" */
+  periodWord: string;
   wonValue: number;
   wonCount: number;
   /** won leads with no amount: counted in `wonCount`, not in `wonValue` */

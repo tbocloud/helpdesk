@@ -108,6 +108,8 @@ export interface OwnerLeads {
 
 export interface TeamDashboard {
   period: TeamPeriod;
+  /** the past month picked (YYYY-MM); null for the running one */
+  month: string | null;
   overview: {
     from_date: string;
     to_date: string;

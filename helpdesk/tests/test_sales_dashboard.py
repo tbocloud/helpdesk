@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, getdate, nowdate
+from frappe.utils import add_days, add_months, get_last_day, getdate, nowdate
 
 from helpdesk.api import sales_dashboard as api
 from helpdesk.integrations.crm.leads import LeadsUnavailableError
@@ -238,6 +238,51 @@ class TestSalesDashboard(FrappeTestCase):
             api.previous_bounds("month", "2026-03-31"),
             (getdate("2026-02-01"), getdate("2026-02-28")),
         )
+        # a past month has ended: all of it against all of the month before
+        self.assertEqual(
+            api.previous_bounds("month", month="2026-11"),
+            (getdate("2026-10-01"), getdate("2026-10-31")),
+        )
+        self.assertEqual(
+            api.previous_bounds("month", month="2026-01"),
+            (getdate("2025-12-01"), getdate("2025-12-31")),
+        )
+
+    def test_a_month_is_picked_as_its_dates(self):
+        # this month is the ERP site's own month; one before it is read as its 1st to last day
+        self.assertIsNone(api.past_month("2026-12", "2026-12-02"))
+        self.assertIsNone(api.past_month(None))
+        self.assertEqual(api.past_month("2026-02", "2026-12-02"), "2026-02")
+        self.assertEqual(
+            api.team_when("month", "2026-02"), ("custom", "2026-02-01", "2026-02-28")
+        )
+        self.assertEqual(api.team_when("month"), ("month", None, None))
+        with self.assertRaises(frappe.ValidationError):
+            api.past_month("2027-01", "2026-12-02")
+        with self.assertRaises(frappe.ValidationError):
+            api.past_month("not-a-month")
+
+        frappe.set_user(MANAGER)
+        start = add_months(getdate(nowdate()).replace(day=1), -3)
+        month = f"{start:%Y-%m}"
+        page = api.get_team_dashboard(period="month", month=month, fresh=1)
+        self.assertEqual(page["month"], month)
+        expected = {
+            "period": "custom",
+            "from_date": str(start),
+            "to_date": str(get_last_day(start)),
+        }
+        reads = [
+            p
+            for m, _post, p in self.crm.lead_calls
+            if m in ("get_overview", "get_lead_analysis", "get_proposal_money")
+        ]
+        self.assertIn(expected, [{k: p.get(k) for k in expected} for p in reads])
+        self.assertFalse(any(p.get("period") == "month" for p in reads))
+        # the whole month before it, for the comparison
+        before = add_months(start, -1)
+        self.assertEqual(page["previous"]["from_date"], str(before))
+        self.assertEqual(page["previous"]["to_date"], str(get_last_day(before)))
 
     def test_won_value_is_read_only_for_people_who_won(self):
         self.crm.lead_answers["get_overview"] = {

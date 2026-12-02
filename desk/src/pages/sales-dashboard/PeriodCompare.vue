@@ -4,7 +4,11 @@
     accent="violet"
     :icon="LucideChartLine"
     :title="__('Period performance')"
-    :sub="__('{0} against the same days of {1}', periodLabel, range)"
+    :sub="
+      whole
+        ? __('{0} against {1}', periodLabel, range)
+        : __('{0} against the same days of {1}', periodLabel, range)
+    "
   >
     <table class="w-full text-sm">
       <thead>
@@ -93,6 +97,8 @@ const props = defineProps<{
   periodLabel: string;
   /** the days before, in words */
   range: string;
+  /** a period that has ended, set against the whole period before */
+  whole?: boolean;
   currency: string;
   /** the Leads list behind a figure, for the period now */
   link: (metric: string) => RouteLocationRaw;
