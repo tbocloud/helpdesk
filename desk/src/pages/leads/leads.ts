@@ -4,6 +4,7 @@ import type { Tone } from "@/components/tone";
 import { __ } from "@/translation";
 import type { LeadProspect, ProspectingOptions } from "./prospects";
 import { money } from "@/components/invoicing/invoices";
+import { LEAD_OPTIONS_CACHE } from "@/pages/divisions/divisions";
 import { UNSAVED_NOTE_PREFIX, useAuthStore } from "@/stores/auth";
 import { errorText } from "@/utils";
 import { createResource, dayjs, toast } from "frappe-ui";
@@ -513,7 +514,7 @@ export interface LeadDetail {
 /** Fetched once per session and shared by the list, the dialog and the lead. */
 export const leadOptions = createResource({
   url: "helpdesk.api.leads.get_options",
-  cache: "hd-lead-options",
+  cache: LEAD_OPTIONS_CACHE,
 });
 
 // the cached copy shows at once, but it is fetched again once per page load: a setting
