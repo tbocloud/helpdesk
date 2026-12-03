@@ -2,7 +2,8 @@
 
 **Status:** phases 32 to 35 built (32: steps 1–9; 33: company knowledge; 34: purposes and the AI receptionist; 35:
 voice notes, pictures, files and shared posts), waiting for the owner's local test; not released yet. Plan: the
-design repo's `phases/one-inbox-plan.md`, sections 5 to 8.
+design repo's `phases/one-inbox-plan.md`, sections 5 to 8. Phase 36 (Meta directly, Chatwoot off): step 36.1 built,
+36.2 designed (see "Phase 36" below).
 
 TBO Support answers WhatsApp, Instagram, the Facebook Page and the website chat itself. Chatwoot (TBO Chat) stays
 underneath as the connection to Meta: staff work in TBO Support's **Messages** section and don't open Chatwoot.
@@ -844,6 +845,82 @@ once read, `answer_now` hands the chat to `inbox_purposes.handle` (test: `TestPu
 Message File, HD Chatwoot Settings and HDS Model Pricing.
 
 **Tests:** `helpdesk/tests/test_inbox_media.py` (fake AI calls only).
+
+## Phase 36: TBO Support talks to Meta directly
+
+The plan: the design repo's `phases/phase-36.md` (approved 1 Dec 2026). Chatwoot is switched off one channel at a
+time; until a channel moves, Chatwoot carries it as today. The design of step 36.2 (one message shape in, one sender
+out) is in [meta-direct-design.md](meta-direct-design.md), for review before it is built.
+
+### 36.1 Reliability (built)
+
+No setting: nothing a person sees changes, apart from the admins' line on the Messages screen when something was
+lost.
+
+**A queue of its own** (`chat_messages.job_queue`):
+- the jobs that keep and answer customers' messages go to a **`messages`** queue when the server runs one, else to
+  **`short`**, as before:
+  - each TBO Chat delivery (`chatwoot_bridge.process_event`), which keeps the message and gives the AI's answer;
+  - the copy of a customer's files (`chat_messages.copy_files`);
+  - a person's reply on a chat ticket (`post_agent_reply`) and the message when the ticket is resolved
+    (`announce_resolution`);
+- reading voice notes and files stays on `long` (it may take minutes);
+- "runs one" means `common_site_config.json` has a `workers` entry named `messages` (Frappe's
+  `get_queues_timeout()` lists it). Frappe refuses a queue it doesn't know, and a queue without a worker never
+  runs, so nothing changes until DevOps adds both.
+
+**For DevOps: the server side.**
+1. In `sites/common_site_config.json`:
+   ```json
+   "workers": {
+     "messages": {"timeout": 300, "background_workers": 2}
+   }
+   ```
+   (the TBO Chat job sets its own 6-minute limit; the others use the queue's 300 seconds, as on `short`).
+2. A worker for it: on a bench run by supervisor, `bench setup supervisor` then `sudo supervisorctl reread` and
+   `sudo supervisorctl update` add a `<bench>-frappe-messages-worker` program (`bench worker --queue messages`), with
+   `background_workers` processes. On a dev bench, `bench setup procfile` adds it to the Procfile.
+3. Restart the bench (`bench restart`): each process reads the queue list once.
+
+**Add the config only together with the worker.** With the entry and no worker, message jobs wait in `messages`
+forever, and the 5-minute check below leaves them alone, since RQ still holds them. To undo, remove the entry and
+restart: new jobs go to `short`; jobs already waiting in `messages` need its worker to finish them. On Press, ask
+whether a bench can run an extra worker queue; if it can't, leave the entry out and add workers to `short` instead.
+
+**Each event worked once:**
+- the delivery's job is queued under the event's own RQ job id (`chatwoot_bridge.event_job_id`), with Frappe's
+  `deduplicate`: RQ never holds two waiting jobs for one event;
+- the job **claims the event** before any work (`claim_event`): one UPDATE from *Queued* to *Processing* where it
+  is still *Queued*, committed at once. Of two jobs for the same event only the one whose UPDATE changed the row
+  goes on; the other does nothing. The claim's time is the event's *modified*;
+- then, as before, *Processed*, *Ignored* or *Failed* (with an Error Log).
+
+**Nothing left behind** (`chatwoot_bridge.requeue_lost_events`, every 5 minutes, while the bridge is on):
+- **lost** means an event of the last 24 hours, older than 10 minutes, still *Queued* (its job never ran) or
+  *Processing* for longer than the job's 6-minute limit (its job died), and whose job **RQ no longer holds**. An
+  event whose job still waits in a long queue (a burst) or still runs is left alone;
+- a lost event is **queued again**; HD Chatwoot Event's **Tries** counts its jobs (1 from the webhook);
+- after **3 tries** it is **Failed**, with the note "Its job was lost 3 times…" and an Error Log ("TBO Chat event …
+  was not processed");
+- events older than 24 hours are left alone: answering a customer's message of days ago would confuse them, and
+  WhatsApp's window has closed. Events kept before 36.1 count as one try;
+- *Processed*, *Ignored* and *Failed* events are never touched;
+- a job a stopped worker was running stays "started" in RQ until RQ's own clean-up marks it failed (after its time
+  limit); the check queues it again after that.
+
+**Shown to admins:** the Messages screen shows admins (who may read HD Chatwoot Event) a red line: "N messages from
+TBO Chat were not processed in the last 7 days. Open the list.", which opens the event list filtered on *Failed*
+(`api/messages.get_failed_events`). It counts every failed event: lost ones and those whose processing raised an
+error.
+
+**Not built:** the load test (200 messages in one minute on demo-tbo with a fake AI). It needs demo-tbo and the
+`messages` worker there, after this is deployed.
+
+**Code:** `helpdesk/chat_messages.py` (`job_queue`), `helpdesk/chatwoot_bridge.py` (`queue_event`, `claim_event`,
+`requeue_lost_events`), `helpdesk/api/messages.py` (`get_failed_events`), `desk/src/pages/messages/Messages.vue`,
+HD Chatwoot Event (the *Processing* status and *Tries*; needs a migrate), `hooks.py`.
+
+**Tests:** `helpdesk/tests/test_message_jobs.py`.
 
 ## Next steps
 
