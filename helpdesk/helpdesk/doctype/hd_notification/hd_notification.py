@@ -89,8 +89,9 @@ class HDNotification(Document):
 
         if self.notification_type not in ("Mention", "Reminder", "New Ticket"):
             return
-        # a follow-up reaches chat in the person's digest, not one message per item
-        if self.flags.skip_delivery:
+        # a follow-up reaches chat in the person's digest, not one message per item;
+        # a meeting's notes come with the meeting's own email
+        if self.flags.skip_delivery or self.flags.skip_chat_or_email:
             return
         if not is_enabled():
             self.send_email()

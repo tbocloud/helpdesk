@@ -14,6 +14,7 @@ from frappe.utils import (
     now_datetime,
     validate_email_address,
 )
+from frappe.utils.scheduler import get_scheduler_tick
 
 from helpdesk import teams_meetings
 from helpdesk.automation import acting_user, credit
@@ -351,22 +352,32 @@ class HDMeeting(Document):
         self.overrun_reminder_sent = int(get_datetime(self.ends_on) <= now_datetime())
 
     def send_reminder(self):
-        """Reminds the TBO staff in the meeting (the organizer has their own email);
-        the caller saves."""
-        message = _("Meeting at {0}: {1}").format(
-            format_datetime(self.starts_on, "HH:mm"), self.subject
-        )
+        """Reminds the TBO staff in the meeting (the organizer has their own): a note in
+        TBO Support and on their phones, and an email with the meeting's details and
+        its Teams link, sent at once. The caller saves."""
+        at = format_datetime(self.starts_on, "HH:mm")
+        message = _("Meeting at {0}: {1}").format(at, self.subject)
         if self.join_url:
             message += " " + _("Join: {0}").format(self.join_url)
+        users = [
+            u for u in self.staff_users(attending_only=True) if u != self.scheduled_by
+        ]
         notify_users(
-            [
-                u
-                for u in self.staff_users(attending_only=True)
-                if u != self.scheduled_by
-            ],
+            users,
             self.reference_doctype or self.doctype,
             self.reference_name or self.name,
             message,
+            chat_or_email=False,
+        )
+        self.send_email(
+            frappe.get_all(
+                "User",
+                filters={"name": ("in", users or [""]), "enabled": 1},
+                pluck="email",
+            ),
+            _("Reminder: {0} at {1}").format(self.subject, at),
+            _("Your meeting starts at {0}.").format(at),
+            "Meeting reminder not emailed",
         )
         self.reminder_sent = 1
 
@@ -416,34 +427,32 @@ class HDMeeting(Document):
         if not self.scheduled_by:
             return
         notify_users(
-            [self.scheduled_by], self.doctype, self.name, subject, deliver=False
+            [self.scheduled_by],
+            self.doctype,
+            self.name,
+            subject,
+            chat_or_email=False,
         )
-        email = frappe.db.get_value("User", self.scheduled_by, "email")
-        if not email:
-            return
-        try:
-            frappe.sendmail(
-                recipients=[email],
-                subject=subject,
-                message=self.email_body(intro),
-                reference_doctype=self.doctype,
-                reference_name=self.name,
-            )
-        except frappe.OutgoingEmailError:
-            self.log_error("Meeting reminder not emailed")
+        self.send_email(
+            [frappe.db.get_value("User", self.scheduled_by, "email")],
+            subject,
+            intro,
+            "Meeting reminder not emailed",
+        )
 
     def notify_staff(
         self, message: str, skip_user: str | None = None, deliver: bool = True
     ):
         """A notification for the TBO staff in the meeting (but `skip_user`), opening
         its ticket or task, or the Meetings calendar for an internal meeting.
-        `deliver=False` keeps it in the panel: the meeting email tells them instead."""
+        `deliver=False` keeps it to TBO Support and their phones: the meeting email
+        tells them instead."""
         notify_users(
             [u for u in self.staff_users() if u != skip_user],
             self.reference_doctype or self.doctype,
             self.reference_name or self.name,
             message,
-            deliver=deliver,
+            chat_or_email=deliver,
         )
 
     def email_attendees(
@@ -467,7 +476,20 @@ class HDMeeting(Document):
         }
         if emails is None:
             emails = [a.email for a in self.attendees if not role or a.role == role]
-        recipients = [email for email in emails if email not in skip]
+        self.send_email(
+            [email for email in emails if email not in skip],
+            subject,
+            intro,
+            "Meeting email not sent",
+        )
+
+    def send_email(
+        self, recipients: list[str], subject: str, intro: str, error_title: str
+    ):
+        """The meeting's details under `intro`, sent as soon as the change is saved
+        (`now`), not when the email queue next runs: the scheduler on Frappe Cloud
+        runs every few minutes, which is too late for an invitation or a reminder."""
+        recipients = [email for email in recipients if email]
         if not recipients:
             return
         try:
@@ -477,10 +499,11 @@ class HDMeeting(Document):
                 message=self.email_body(intro),
                 reference_doctype=self.doctype,
                 reference_name=self.name,
+                now=True,
             )
         except frappe.OutgoingEmailError:
             # no outgoing email account yet; the in-app notification is still there
-            self.log_error("Meeting email not sent")
+            self.log_error(error_title)
 
     def email_body(self, intro: str) -> str:
         rows = [
@@ -588,10 +611,13 @@ def send_reminders():
         frappe.db.get_single_value("HD Meeting Settings", "reminder_minutes")
     )
     if minutes:
+        # the scheduler runs every few minutes (4 on Frappe Cloud), so a meeting is
+        # reminded of on the last run before it is `minutes` away: never later
+        ahead = add_to_date(now, minutes=minutes, seconds=get_scheduler_tick())
         for meeting in _due(
             {
                 "status": SCHEDULED,
-                "starts_on": ("between", [now, add_to_date(now, minutes=minutes)]),
+                "starts_on": ("between", [now, ahead]),
             },
             ("reminder_sent", "organizer_reminder_sent"),
         ):

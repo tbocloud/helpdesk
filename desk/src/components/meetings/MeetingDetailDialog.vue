@@ -216,7 +216,7 @@
             :icon-left="LucideVideo"
             :link="m.join_url"
           />
-          <template v-if="m.has_minutes">
+          <template v-if="m.has_minutes && m.can_see_minutes">
             <Button
               :label="__('View MOM')"
               :icon-left="LucideFileText"
@@ -230,7 +230,8 @@
           </template>
           <Button
             v-if="
-              m.can_manage && ['In Progress', 'Completed'].includes(m.status)
+              m.can_see_minutes &&
+              ['In Progress', 'Completed'].includes(m.status)
             "
             :variant="m.status === 'In Progress' ? 'solid' : 'subtle'"
             :label="m.has_minutes ? __('Edit MOM') : __('Create MOM')"

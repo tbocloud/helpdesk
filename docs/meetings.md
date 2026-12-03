@@ -81,7 +81,8 @@ at once. Accepting a request that now clashes is refused.
 
 ## Running a meeting (organizer only)
 
-Only whoever scheduled it, or an Agent Manager / System Manager (`can_change_meeting`):
+Only whoever scheduled it, or an Agent Manager / System Manager (`can_change_meeting`; the
+minutes are the organizer's alone, below):
 
 - **Start** (`start_meeting`): from 15 minutes before its time; Scheduled → In Progress,
   `started_at`. It can still be started after its end (someone forgot).
@@ -93,8 +94,13 @@ Only whoever scheduled it, or an Agent Manager / System Manager (`can_change_mee
 
 `HD Meeting Minutes`, named after its meeting (one each): agenda, attendees (name,
 designation, organisation), discussion points (discussion, outcome), action items (action,
-responsible, deadline), next meeting. Written by the organizer once the meeting has started
-(`save_minutes`), read by everyone who can open the meeting (`get_minutes`).
+responsible, deadline), next meeting. **The organizer's alone** (`can_see_minutes`: whoever
+scheduled the meeting, not the people in it and not managers): they write them once the meeting
+has started (`save_minutes`), view them (`get_minutes`) and download them (`download_minutes`);
+anyone else gets "Only the person who scheduled this meeting can see its minutes." The board and
+a meeting's details offer **Create / Edit MOM**, **View MOM** and **Download** to the organizer
+only (`can_see_minutes` on each row). A follow-up still takes the earlier meeting's action items
+as its agenda (`parent_agenda`).
 
 - **The draft** starts with the meeting's agenda and its people (the organizer first, then the
   assigned and the accepted), our organisation (the brand name), and each person's designation
@@ -127,12 +133,24 @@ responsible, deadline), next meeting. Written by the organizer once the meeting 
 ## Reminders (`hd_meeting.send_reminders`, every minute)
 
 - **Before**: `HD Meeting Settings.reminder_minutes` (default 15) before a scheduled meeting,
-  the assigned and accepted staff get a reminder (with the Teams link when there is one), and
-  the organizer an email of their own. Any meeting, not only Teams ones.
+  the assigned and accepted staff get a note in TBO Support and on their phones (TBO Smart,
+  when Mobile push is on) and an email with the meeting's details and its Teams link; the
+  organizer gets the same, their own. Any meeting, not only Teams ones. Not by chat: the
+  email is the meeting's own (`chat_or_email=False`).
+- **On time, never late**: the job is set for every minute, but the scheduler only runs every
+  `scheduler_tick_interval` (4 minutes on Frappe Cloud), so a meeting is reminded of on the
+  last run before it is `reminder_minutes` away (the window is `reminder_minutes` plus the
+  tick): with 15 minutes and a 4-minute tick, 15 to 19 minutes before.
 - **At the start**: the organizer is emailed that it is due, to press Start.
 - **Not stopped**: once its end passes while it is still scheduled or in progress, the organizer
   is emailed once (still running: press Stop; never started: start it or cancel it). Meetings
   that ended more than a day ago are left alone.
+
+**Emails go at once.** Every meeting email (invitation, request, change, cancellation,
+reminder) is sent as the change is saved (`HDMeeting.send_email`, `frappe.sendmail(now=True)`),
+not when the email queue next runs, which on Frappe Cloud is up to 4 minutes later. The notes
+that go with them (invited, requested, removed, cancelled, accepted / declined) are in TBO
+Support and pushed to phones too.
 
 Each is sent once (`reminder_sent`, `organizer_reminder_sent`, `start_reminder_sent`,
 `overrun_reminder_sent`); a meeting moved in Outlook is reminded of again.

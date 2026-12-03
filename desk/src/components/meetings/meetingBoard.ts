@@ -34,6 +34,8 @@ export interface MeetingRow {
   join_url: string | null;
   attendees: MeetingPerson[];
   has_minutes: boolean;
+  /** only whoever scheduled it writes, views and downloads its minutes */
+  can_see_minutes: boolean;
   my_role: MeetingRole | null;
   my_response: string | null;
   can_manage: boolean;

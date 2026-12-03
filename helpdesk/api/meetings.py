@@ -547,7 +547,7 @@ def _tell_invited(meeting, people: list[dict], asked: list[str]):
             meeting.doctype,
             meeting.name,
             message,
-            deliver=False,
+            chat_or_email=False,
             once=False,
         )
         emails = {(p.email or "").lower() for p in people if p.user in users}
@@ -566,7 +566,7 @@ def _notify_emails(meeting, emails: list[str], message: str):
         meeting.doctype,
         meeting.name,
         message,
-        deliver=False,
+        chat_or_email=False,
         once=False,
     )
 
@@ -680,6 +680,22 @@ def can_change_meeting(meeting) -> bool:
     return meeting.scheduled_by == user or bool(
         MANAGER_ROLES & set(frappe.get_roles(user))
     )
+
+
+def can_see_minutes(meeting) -> bool:
+    """The minutes of meeting are the organizer's alone: only whoever scheduled the
+    meeting writes, views and downloads them (not the people in it, nor managers)."""
+    return bool(meeting.scheduled_by) and meeting.scheduled_by == frappe.session.user
+
+
+def _with_minutes_access(name: str):
+    doc = _viewable(name)
+    if not can_see_minutes(doc):
+        frappe.throw(
+            _("Only the person who scheduled this meeting can see its minutes."),
+            frappe.PermissionError,
+        )
+    return doc
 
 
 def _default_subject(reference) -> str:
@@ -970,6 +986,7 @@ def _board_rows(rows: list[dict]) -> list[dict]:
                 "organizer_name": organizers.get(row.scheduled_by) or row.scheduled_by,
                 "attendees": attendees,
                 "has_minutes": row.name in with_minutes,
+                "can_see_minutes": can_see_minutes(row),
                 "my_role": mine and mine["role"],
                 "my_response": mine and mine["response"],
                 "can_manage": can_change_meeting(row),
@@ -1124,6 +1141,7 @@ def _meeting_detail(doc) -> dict:
         ],
         "attendees": attendees,
         "has_minutes": bool(frappe.db.exists(MINUTES, doc.name)),
+        "can_see_minutes": can_see_minutes(doc),
         "my_role": mine and mine["role"],
         "my_response": mine and mine["response"],
         "can_manage": can_change_meeting(doc),
@@ -1170,7 +1188,7 @@ def respond_to_meeting(meeting: str, response: str) -> dict:
             doc.doctype,
             doc.name,
             text.format(who, doc.when_label(), doc.subject),
-            deliver=False,
+            chat_or_email=False,
             once=False,
         )
     return _meeting_detail(doc)
@@ -1182,10 +1200,10 @@ def respond_to_meeting(meeting: str, response: str) -> dict:
 @frappe.whitelist()
 @agent_only
 def get_minutes(meeting: str) -> dict:
-    """The meeting's minutes; before the organizer writes them, a draft from the
-    meeting (its agenda and the people in it)."""
-    doc = _viewable(meeting)
-    can_edit = can_change_meeting(doc) and doc.status in (IN_PROGRESS, COMPLETED)
+    """The meeting's minutes, for its organizer only; before they are written, a draft
+    from the meeting (its agenda and the people in it)."""
+    doc = _with_minutes_access(meeting)
+    can_edit = doc.status in (IN_PROGRESS, COMPLETED)
     if frappe.db.exists(MINUTES, doc.name):
         return {
             "exists": True,
@@ -1274,7 +1292,7 @@ def _last_designations(names: list[str], organisation: str) -> dict[str, str]:
 @agent_only
 def save_minutes(meeting: str, minutes: str | dict) -> dict:
     """The organizer writes (or corrects) the minutes of a meeting that has started."""
-    doc = _changeable(meeting)
+    doc = _with_minutes_access(meeting)
     data = minutes if isinstance(minutes, dict) else json.loads(minutes or "{}")
     if frappe.db.exists(MINUTES, doc.name):
         record = frappe.get_doc(MINUTES, doc.name)
@@ -1320,8 +1338,8 @@ def _rows(rows, fields: tuple[str, ...]) -> list[dict]:
 @frappe.whitelist()
 @agent_only
 def download_minutes(meeting: str, view: int | str = 0):
-    """The minutes as an A4 PDF on the organisation's letterhead."""
-    doc = _viewable(meeting)
+    """The minutes as an A4 PDF on the organisation's letterhead, for its organizer."""
+    doc = _with_minutes_access(meeting)
     if not frappe.db.exists(MINUTES, doc.name):
         frappe.throw(_("This meeting has no minutes yet."))
     minutes = frappe.get_doc(MINUTES, doc.name)
