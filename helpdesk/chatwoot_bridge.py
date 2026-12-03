@@ -51,7 +51,7 @@ from frappe.utils import (
 from frappe.utils.background_jobs import is_job_enqueued
 from pypika.functions import Replace
 
-from helpdesk import ai_receptionist, chat_messages, whatsapp_outreach
+from helpdesk import ai_receptionist, channels, chat_messages, whatsapp_outreach
 from helpdesk.ai_engine import call_haiku
 from helpdesk.ai_suggestion import find_related_articles, is_ai_configured
 from helpdesk.api.ticket_ai import html_to_text, text_to_html, truncate
@@ -540,7 +540,11 @@ class ChatwootEvent:
             self.settings, conversation.row.inbox_id, conversation.row.channel
         ):
             # as with "AI answers new chats first" off; without the bot, nothing to hand over
-            return conversation.hand_off() if conversation.client.bot_token else False
+            return (
+                conversation.hand_off()
+                if conversation.sender.can_answer_as_ai
+                else False
+            )
         return conversation.first_reply(self.payload)
 
 
@@ -556,10 +560,19 @@ class ChatConversation:
         # what the last post_agent_reply did: "posted", "template", "emailed", "noted" (the ticket
         # says it could not be delivered) or "" (nothing went out)
         self.last_outcome = ""
+        self._sender = None
 
     @property
     def conversation_id(self) -> int:
         return cint(self.row.conversation_id)
+
+    @property
+    def sender(self):
+        """What sends on the chat's connection: Chatwoot, or the channel itself (phase 36.2,
+        helpdesk/channels)."""
+        if self._sender is None:
+            self._sender = channels.sender_for(self)
+        return self._sender
 
     @classmethod
     def for_ticket(cls, ticket: str) -> "ChatConversation | None":
@@ -696,12 +709,11 @@ class ChatConversation:
         if self.row.hd_ticket:
             return True
         ticket = self.create_ticket(subject, summary, messages)
-        self.client.post_message(
-            self.conversation_id,
+        self.sender.note(
+            self,
             _("TBO Support ticket #{0} created: {1}").format(
                 ticket, get_url(f"/helpdesk/tickets/{ticket}")
             ),
-            private=True,
         )
         return True
 
@@ -737,13 +749,12 @@ class ChatConversation:
         ]
         if len(remaining) != len(normalize_labels(labels)):
             # otherwise the next change to the chat would open a ticket nobody asked for
-            self.client.set_labels(self.conversation_id, remaining)
-        self.client.post_message(
-            self.conversation_id,
+            self.sender.set_labels(self, remaining)
+        self.sender.note(
+            self,
             _(
                 'Ticket #{0} is closed, so new messages are not added to it. Add the label "{1}" to open a new ticket.'
             ).format(ticket, TICKET_LABEL),
-            private=True,
         )
 
     def add_customer_message(self, message: dict) -> bool:
@@ -783,7 +794,7 @@ class ChatConversation:
     # --- AI first reply ---
 
     def first_reply(self, message: dict) -> bool:
-        if not self.client.bot_token:
+        if not self.sender.can_answer_as_ai:
             # without the bot, people answer in Chatwoot as usual
             return False
         self.answering = message
@@ -864,10 +875,10 @@ class ChatConversation:
         """The chat leaves the bot: open for people, and on the hand-off team when one is set."""
         if text:
             self.post_as_ai(text)
-        self.client.toggle_status(self.conversation_id, "open", as_bot=True)
+        self.sender.set_status(self, "open", as_ai=True)
         if cint(self.settings.handoff_team_id):
-            self.client.assign_team(
-                self.conversation_id, cint(self.settings.handoff_team_id), as_bot=True
+            self.sender.assign_team(
+                self, cint(self.settings.handoff_team_id), as_ai=True
             )
         self.set_values({"status": "Open"})
         return True
@@ -877,7 +888,7 @@ class ChatConversation:
         chat's window has closed, never on a chat moved to Support. None when not posted."""
         if not text or not ai_receptionist.may_write(self, self.answering):
             return None
-        return self.client.post_message(self.conversation_id, text, as_bot=True)
+        return self.sender.send_text(self, text, as_ai=True)
 
     def find_articles(self, messages: list[dict]) -> list[dict]:
         customer_text = [
@@ -1171,7 +1182,7 @@ class ChatConversation:
             return False
         if self.window_closed():
             return self.deliver_after_window(text, author, sender_type, email_text)
-        posted = self.client.post_message(self.conversation_id, text)
+        posted = self.sender.send_text(self, text)
         if posted is None:
             return False
         self.keep_posted(posted, author, sender_type)
@@ -1186,7 +1197,7 @@ class ChatConversation:
                 ai_receptionist.ask_if_fixed(self)
             else:
                 self.post_agent_reply(resolved_text(), sender_type="System")
-        self.client.toggle_status(self.conversation_id, "resolved")
+        self.sender.set_status(self, "resolved")
         self.set_values({"status": "Resolved"})
 
     # --- after the 24-hour window (WhatsApp, Instagram, Facebook; docs/messages.md) ---
@@ -1221,8 +1232,8 @@ class ChatConversation:
                 whatsapp_outreach.clean_value(text),
             ]
             content = whatsapp_outreach.render(template, values)
-            posted = self.client.post_template(
-                self.conversation_id,
+            posted = self.sender.send_template(
+                self,
                 content,
                 {
                     "name": template.template_name,
@@ -1313,11 +1324,7 @@ class ChatConversation:
 
     def fetch_messages(self) -> list[dict]:
         """The latest messages, oldest first; empty when Chatwoot can't be reached."""
-        data = self.client.get_messages(self.conversation_id)
-        messages = (data or {}).get("payload") if isinstance(data, dict) else data
-        if not isinstance(messages, list):
-            return []
-        messages = [m for m in messages if isinstance(m, dict)]
+        messages = [m for m in self.sender.history(self) if isinstance(m, dict)]
         messages.sort(key=lambda m: cint(m.get("id")))
         return messages[-MAX_TRANSCRIPT_MESSAGES:]
 
