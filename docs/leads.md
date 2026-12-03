@@ -253,7 +253,9 @@ of the row lists the ones the ERP site allows from here, and a lead in a side st
 lead: a step opens the Move stage dialog with its first allowed stage picked (the current Meeting
 step, the next meeting), and the others stay dimmed but focusable (`aria-disabled`) with the reason
 as a tooltip. The dialog itself is unchanged: an optional note, and the ERP site's message when it
-refuses a move. Picking **Closed – Won** adds a required **Won amount** (see *Won amount* below). A path stage the ERP site doesn't have is left out. On a phone the row is one
+refuses a move. The dialog never offers a main-path stage before the current one: past
+Meeting Scheduled, it lists neither Meeting Scheduled nor New Lead or Contacted (a lead in a side
+stage is offered every stage the ERP site allows); the done steps stay dimmed with the reason. Picking **Closed – Won** adds a required **Won amount** (see *Won amount* below). A path stage the ERP site doesn't have is left out. On a phone the row is one
 **Stage: Contacted** button that opens the same dialog. Left: the AI suggests and WhatsApp cards
 and the **Activity** timeline with the add-note box. Right (first on a phone): the duplicate
 notice (unchanged: Open and Merge), **Next step** (the follow-up date), **Numbers**
