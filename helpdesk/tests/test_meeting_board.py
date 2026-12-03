@@ -603,6 +603,27 @@ class TestEditMeeting(BoardCase):
             },
         )
 
+    def test_adding_a_meeting_link_emails_the_people_in_it(self):
+        name = self.schedule()["name"]
+        link = "https://meet.google.com/abc-defg-hij"
+
+        detail = self.edit(name, meeting_link=link)
+
+        self.assertEqual(detail["join_url"], link)
+        self.assertFalse(detail["is_teams"])
+        self.assertTrue(
+            any(
+                "changed the meeting" in m
+                for m in get_reminder_messages(COLLEAGUE[0], name)
+            )
+        )
+        mail = self.sendmail.call_args.kwargs
+        self.assertIn("Meeting changed", mail["subject"])
+        self.assertIn(f'href="{link}"', mail["message"])
+
+        # cleared again
+        self.assertFalse(self.edit(name, meeting_link="")["join_url"])
+
     def test_moving_it_tells_the_people_in_it_and_frees_its_old_time(self):
         name = self.schedule()["name"]
 

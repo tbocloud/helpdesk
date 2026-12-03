@@ -60,6 +60,8 @@ export interface MeetingDetail extends MeetingRow {
   reference_name: string | null;
   parent: MeetingLink | null;
   follow_ups: MeetingLink[];
+  /** the link is Teams' (Outlook keeps it); otherwise it is the one typed in */
+  is_teams: boolean;
 }
 
 /** the status as a label and its tone; colour only beside the words */

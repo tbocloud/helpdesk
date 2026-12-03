@@ -3,6 +3,7 @@ and the team's own meetings on the Meetings page, with their minutes (docs/meeti
 
 import json
 import re
+from urllib.parse import urlparse
 
 import frappe
 from frappe import _
@@ -303,11 +304,13 @@ def schedule_team_meeting(
     customer: str | None = None,
     lead: str | None = None,
     parent_meeting: str | None = None,
+    meeting_link: str | None = None,
 ) -> dict:
     """An internal meeting, about no ticket or task, with active employees who are
     free then: `attendees` are assigned to it, `requested` are asked and accept or
     decline. Each is told which. With `teams_link` Outlook also sends the
-    invitations with a Teams link.
+    invitations with a Teams link; otherwise `meeting_link` (a Google Meet or Zoom
+    link, say) is the link the emails, reminders and the meeting give to join.
 
     The client is a `customer`, a `lead`, or a `client` name typed in. A meeting that
     follows up `parent_meeting` takes that meeting's action items as its agenda when
@@ -326,6 +329,7 @@ def schedule_team_meeting(
         parent_meeting,
     )
     teams = bool(cint(teams_link))
+    link = None if teams else _meeting_link(meeting_link)
     if teams and not teams_meetings.is_enabled():
         frappe.throw(
             _(
@@ -342,6 +346,7 @@ def schedule_team_meeting(
             if teams
             else frappe.db.get_value("User", me, "email"),
             "scheduled_by": me,
+            "join_url": link,
         }
     )
     meeting.insert(ignore_permissions=True)
@@ -370,11 +375,12 @@ def update_team_meeting(
     customer: str | None = None,
     lead: str | None = None,
     parent_meeting: str | None = None,
+    meeting_link: str | None = None,
 ) -> dict:
     """The organizer changes a team meeting that hasn't started, as it was scheduled
     (schedule_team_meeting). People added are invited, people removed are told, and
     the others hear of a new time or new details; a Teams meeting is changed in
-    Outlook, which sends the attendees the update."""
+    Outlook, which sends the attendees the update, and keeps its Teams link."""
     doc = _changeable(meeting)
     if doc.status != SCHEDULED:
         frappe.throw(_("Only a meeting that hasn't started can be changed."))
@@ -394,13 +400,24 @@ def update_team_meeting(
         parent_meeting,
         exclude=doc.name,
     )
+    if not doc.external_id:
+        values["join_url"] = _meeting_link(meeting_link)
     before = {a.email: a for a in doc.attendees}
     moved = get_datetime(values["starts_on"]) != get_datetime(doc.starts_on) or (
         get_datetime(values["ends_on"]) != get_datetime(doc.ends_on)
     )
     details_changed = moved or any(
         (values[key] or None) != (doc.get(key) or None)
-        for key in ("subject", "meeting_type", "agenda", "client", "customer", "lead")
+        for key in (
+            "subject",
+            "meeting_type",
+            "agenda",
+            "client",
+            "customer",
+            "lead",
+            "join_url",
+        )
+        if key in values
     )
     for row in values["attendees"]:
         kept = before.get(row["email"])
@@ -515,6 +532,17 @@ def _team_meeting_values(
         ],
     }
     return values, people, asked
+
+
+def _meeting_link(link: str | None) -> str | None:
+    """The link typed in to join the meeting (Google Meet, Zoom...), checked."""
+    link = (link or "").strip()
+    if not link:
+        return None
+    url = urlparse(link)
+    if url.scheme not in ("http", "https") or "." not in url.netloc or " " in link:
+        frappe.throw(_("The meeting link must be a web address starting with https://"))
+    return link
 
 
 def _tell_invited(meeting, people: list[dict], asked: list[str]):
@@ -1125,6 +1153,7 @@ def _meeting_detail(doc) -> dict:
         "lead": doc.lead,
         "agenda": doc.agenda,
         "join_url": doc.join_url,
+        "is_teams": bool(doc.external_id),
         "started_at": doc.started_at and str(get_datetime(doc.started_at)),
         "completed_at": doc.completed_at and str(get_datetime(doc.completed_at)),
         "cancel_reason": doc.cancel_reason,
