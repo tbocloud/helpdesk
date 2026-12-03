@@ -290,9 +290,7 @@ def hand_to_support(conversation, ticket: str) -> bool:
     conversation.set_values(values)
     if conversation.row.status == "Pending":
         # the bot had the chat: the ticket's people have it now
-        conversation.client.toggle_status(
-            conversation.conversation_id, "open", as_bot=True
-        )
+        conversation.sender.set_status(conversation, "open", as_ai=True)
         conversation.set_values({"status": "Open"})
     return posted is not None
 
@@ -471,7 +469,7 @@ def answer_if_fixed(conversation, message: dict) -> bool:
             ),
             sender_type="System",
         )
-        conversation.client.toggle_status(conversation.conversation_id, "resolved")
+        conversation.sender.set_status(conversation, "resolved")
         conversation.set_values({"status": "Resolved"})
         return True
     said = html_to_text(str(message.get("content") or ""))[:500]
@@ -492,3 +490,4 @@ def answer_if_fixed(conversation, message: dict) -> bool:
     if row.status == "Pending":
         conversation.hand_off()
     return True
+    if not conversation.sender.can_answer_as_ai:
