@@ -30,10 +30,11 @@ from frappe.utils import (
     nowdate,
 )
 
-from helpdesk import competition, follow_ups, standup, task_activity
+from helpdesk import competition
+from helpdesk import divisions as div
+from helpdesk import follow_ups, standup, task_activity
 from helpdesk import team_dashboard as td
 from helpdesk import team_insights
-from helpdesk import divisions as div
 from helpdesk.api import content_tasks, home, in_progress, project_files
 from helpdesk.api.content_board import user_full_names
 from helpdesk.api.doc import remove_assignments
@@ -1923,7 +1924,14 @@ def _narrow_repeat_issues(view: dict) -> dict:
         if i.get("kind") == "task"
     }
     visible = (
-        set(frappe.get_list("Task", filters={"name": ("in", list(task_names))}, pluck="name", limit_page_length=0))
+        set(
+            frappe.get_list(
+                "Task",
+                filters={"name": ("in", list(task_names))},
+                pluck="name",
+                limit_page_length=0,
+            )
+        )
         if task_names
         else set()
     )
@@ -1932,9 +1940,15 @@ def _narrow_repeat_issues(view: dict) -> dict:
     for c in view.get("customers") or []:
         clusters = []
         for cl in c.get("clusters") or []:
-            cl["items"] = [i for i in cl.get("items") or [] if i.get("kind") != "task" or i["name"] in visible]
+            cl["items"] = [
+                i
+                for i in cl.get("items") or []
+                if i.get("kind") != "task" or i["name"] in visible
+            ]
             if scope is not None:
-                cl["people"] = [p for p in cl.get("people") or [] if p.get("user") in scope]
+                cl["people"] = [
+                    p for p in cl.get("people") or [] if p.get("user") in scope
+                ]
             if cl["items"]:
                 clusters.append(cl)
         if clusters:

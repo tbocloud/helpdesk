@@ -230,7 +230,9 @@
   </head>
   <body>
     {% if auto_print %}
-    <table class="frame{% if not brand.letter_head_footer %} frame-plain{% endif %}">
+    <table
+      class="frame{% if not brand.letter_head_footer %} frame-plain{% endif %}"
+    >
       <tfoot>
         <tr>
           <td><div class="footer-space"></div></td>
@@ -239,153 +241,152 @@
       <tbody>
         <tr>
           <td>
-    {% endif %}
+            {% endif %} {% if brand.letter_head %}
+            <!-- the site's default Letter Head, as Frappe prints it -->
+            <div class="letterhead-html">{{ brand.letter_head }}</div>
+            {% else %}
+            <table class="letterhead">
+              <tr>
+                <td style="width: 34%">
+                  {% if brand.logo %}<img
+                    class="logo"
+                    src="{{ brand.logo }}"
+                    alt=""
+                  />{% endif %}
+                </td>
+                <td class="band">{{ brand.name|e }}</td>
+              </tr>
+            </table>
+            {% endif %}
 
-    {% if brand.letter_head %}
-    <!-- the site's default Letter Head, as Frappe prints it -->
-    <div class="letterhead-html">{{ brand.letter_head }}</div>
-    {% else %}
-    <table class="letterhead">
-      <tr>
-        <td style="width: 34%">
-          {% if brand.logo %}<img
-            class="logo"
-            src="{{ brand.logo }}"
-            alt=""
-          />{% endif %}
-        </td>
-        <td class="band">{{ brand.name|e }}</td>
-      </tr>
-    </table>
-    {% endif %}
+            <div class="sheet">
+              <h1>{{ title|e }}</h1>
+              <p class="subtitle">{{ subject|e }}</p>
 
-    <div class="sheet">
-      <h1>{{ title|e }}</h1>
-      <p class="subtitle">{{ subject|e }}</p>
+              <table class="facts">
+                {% if client %}
+                <tr>
+                  <th>{{ _("Client") }}:</th>
+                  <td class="strong">{{ client|e }}</td>
+                </tr>
+                {% endif %}
+                <tr>
+                  <th>{{ _("Meeting") }}:</th>
+                  <td>{{ subject|e }}</td>
+                </tr>
+                {% if meeting_type %}
+                <tr>
+                  <th>{{ _("Type") }}:</th>
+                  <td>{{ meeting_type|e }}</td>
+                </tr>
+                {% endif %}
+                <tr>
+                  <th>{{ _("Organised by") }}:</th>
+                  <td>{{ organised_by|e }}</td>
+                </tr>
+                <tr>
+                  <th>{{ _("Date") }}:</th>
+                  <td>{{ date|e }}</td>
+                </tr>
+                <tr>
+                  <th>{{ _("Time") }}:</th>
+                  <td>{{ time|e }}</td>
+                </tr>
+              </table>
 
-      <table class="facts">
-        {% if client %}
-        <tr>
-          <th>{{ _("Client") }}:</th>
-          <td class="strong">{{ client|e }}</td>
-        </tr>
-        {% endif %}
-        <tr>
-          <th>{{ _("Meeting") }}:</th>
-          <td>{{ subject|e }}</td>
-        </tr>
-        {% if meeting_type %}
-        <tr>
-          <th>{{ _("Type") }}:</th>
-          <td>{{ meeting_type|e }}</td>
-        </tr>
-        {% endif %}
-        <tr>
-          <th>{{ _("Organised by") }}:</th>
-          <td>{{ organised_by|e }}</td>
-        </tr>
-        <tr>
-          <th>{{ _("Date") }}:</th>
-          <td>{{ date|e }}</td>
-        </tr>
-        <tr>
-          <th>{{ _("Time") }}:</th>
-          <td>{{ time|e }}</td>
-        </tr>
-      </table>
+              <h2>1. {{ _("Attendees") }}</h2>
+              <table class="grid">
+                <tr>
+                  <th class="no">{{ _("No.") }}</th>
+                  <th style="width: 30%">{{ _("Name") }}</th>
+                  <th>{{ _("Designation") }}</th>
+                </tr>
+                {% for person in attendees %}
+                <tr>
+                  <td class="no">{{ loop.index }}</td>
+                  <td class="name">{{ person.full_name|e }}</td>
+                  <td>
+                    {{ [person.designation, person.organisation]|select|join(",
+                    ")|e }}
+                  </td>
+                </tr>
+                {% endfor %}
+              </table>
 
-      <h2>1. {{ _("Attendees") }}</h2>
-      <table class="grid">
-        <tr>
-          <th class="no">{{ _("No.") }}</th>
-          <th style="width: 30%">{{ _("Name") }}</th>
-          <th>{{ _("Designation") }}</th>
-        </tr>
-        {% for person in attendees %}
-        <tr>
-          <td class="no">{{ loop.index }}</td>
-          <td class="name">{{ person.full_name|e }}</td>
-          <td>
-            {{ [person.designation, person.organisation]|select|join(", ")|e }}
-          </td>
-        </tr>
-        {% endfor %}
-      </table>
+              <h2>2. {{ _("Agenda") }}</h2>
+              <p class="text">{{ agenda|e }}</p>
 
-      <h2>2. {{ _("Agenda") }}</h2>
-      <p class="text">{{ agenda|e }}</p>
+              <h2>3. {{ _("Discussion Points") }}</h2>
+              {% if discussion_points %}
+              <table class="grid">
+                <tr>
+                  <th style="width: 64%">{{ _("Discussion") }}</th>
+                  <th>{{ _("Outcome") }}</th>
+                </tr>
+                {% for point in discussion_points %}
+                <tr>
+                  <td><p class="text">{{ point.discussion|e }}</p></td>
+                  <td><p class="text">{{ (point.outcome or "")|e }}</p></td>
+                </tr>
+                {% endfor %}
+              </table>
+              {% else %}
+              <p class="muted">{{ _("None recorded.") }}</p>
+              {% endif %}
 
-      <h2>3. {{ _("Discussion Points") }}</h2>
-      {% if discussion_points %}
-      <table class="grid">
-        <tr>
-          <th style="width: 64%">{{ _("Discussion") }}</th>
-          <th>{{ _("Outcome") }}</th>
-        </tr>
-        {% for point in discussion_points %}
-        <tr>
-          <td><p class="text">{{ point.discussion|e }}</p></td>
-          <td><p class="text">{{ (point.outcome or "")|e }}</p></td>
-        </tr>
-        {% endfor %}
-      </table>
-      {% else %}
-      <p class="muted">{{ _("None recorded.") }}</p>
-      {% endif %}
+              <h2>4. {{ _("Action Items") }}</h2>
+              {% if action_groups %}
+              <table class="grid">
+                <tr>
+                  <th style="width: 52%">{{ _("Action") }}</th>
+                  <th>{{ _("Responsible") }}</th>
+                  <th style="width: 22%">{{ _("Deadline") }}</th>
+                </tr>
+                {% for group in action_groups %}
+                <tr>
+                  <td>
+                    <ul>
+                      {% for action in group.actions %}
+                      <li>{{ action|e }}</li>
+                      {% endfor %}
+                    </ul>
+                  </td>
+                  <td>{{ group.responsible|e }}</td>
+                  <td>{{ group.deadline|e }}</td>
+                </tr>
+                {% endfor %}
+              </table>
+              {% else %}
+              <p class="muted">{{ _("None recorded.") }}</p>
+              {% endif %}
 
-      <h2>4. {{ _("Action Items") }}</h2>
-      {% if action_groups %}
-      <table class="grid">
-        <tr>
-          <th style="width: 52%">{{ _("Action") }}</th>
-          <th>{{ _("Responsible") }}</th>
-          <th style="width: 22%">{{ _("Deadline") }}</th>
-        </tr>
-        {% for group in action_groups %}
-        <tr>
-          <td>
-            <ul>
-              {% for action in group.actions %}
-              <li>{{ action|e }}</li>
-              {% endfor %}
-            </ul>
-          </td>
-          <td>{{ group.responsible|e }}</td>
-          <td>{{ group.deadline|e }}</td>
-        </tr>
-        {% endfor %}
-      </table>
-      {% else %}
-      <p class="muted">{{ _("None recorded.") }}</p>
-      {% endif %}
+              <p class="next">
+                <b>{{ _("Next meeting") }}:</b>
+                <span class="muted"
+                  >{{ (next_meeting or _("Date and time to be confirmed"))|e
+                  }}</span
+                >
+              </p>
+              <p class="closing">
+                {{ _("Kindly review these minutes and share any corrections or
+                additions within 2 working days.") }}
+              </p>
+            </div>
 
-      <p class="next">
-        <b>{{ _("Next meeting") }}:</b>
-        <span class="muted"
-          >{{ (next_meeting or _("Date and time to be confirmed"))|e }}</span
-        >
-      </p>
-      <p class="closing">
-        {{ _("Kindly review these minutes and share any corrections or additions
-        within 2 working days.") }}
-      </p>
-    </div>
-
-    {% if auto_print %}
+            {% if auto_print %}
           </td>
         </tr>
       </tbody>
     </table>
     {% endif %}
 
-    <div id="footer-html" {% if auto_print %}class="pinned"{% endif %}>
+    <div id="footer-html" {% if auto_print %}class="pinned" {% endif %}>
       {% if brand.letter_head_footer %}
       <!-- the Letter Head's footer, and the page number under it, as on TBO's minutes -->
       <div class="letterhead-footer">{{ brand.letter_head_footer }}</div>
       {% if not auto_print %}
       <div class="page-no">{{ _("Page") }} <span class="page"></span></div>
-      {% endif %}
-      {% else %}
+      {% endif %} {% else %}
       <table class="footer-rule">
         <tr>
           <td>
