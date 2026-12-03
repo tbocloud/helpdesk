@@ -97,9 +97,27 @@ def adapter_for(source: str | None):
     return frappe.get_attr(path)()
 
 
+def outreach_account(settings) -> str | None:
+    """The WhatsApp account outreach sends from (36.3): the enabled HD Messaging Account whose
+    Channels row is the outreach's WhatsApp inbox (HD Chatwoot Settings → WhatsApp inbox ID);
+    None while that inbox is Chatwoot's."""
+    inbox = cint(settings.get("whatsapp_inbox_id"))
+    if not inbox:
+        return None
+    return frappe.db.get_value(
+        MESSAGING_ACCOUNT,
+        {"connection": WHATSAPP, "inbox_id": inbox, "enabled": 1},
+    )
+
+
 def outreach_sender(settings):
-    """The sender WhatsApp outreach uses (helpdesk/whatsapp_outreach.py): Chatwoot's WhatsApp
-    inbox until WhatsApp moves (36.3)."""
+    """The sender WhatsApp outreach uses (helpdesk/whatsapp_outreach.py): the WhatsApp account
+    whose Channels row is the outreach inbox, else Chatwoot's WhatsApp inbox."""
+    account = outreach_account(settings)
+    if account:
+        from helpdesk.channels.whatsapp import WhatsAppSender
+
+        return WhatsAppSender(account)
     from helpdesk.channels.chatwoot import ChatwootSender
     from helpdesk.chatwoot_bridge import ChatwootClient
 

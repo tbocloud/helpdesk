@@ -20,7 +20,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, get_url
 
 from helpdesk.integrations.crm.client import CRMClient, CRMError
 
@@ -61,8 +61,16 @@ def get_settings():
 
 
 def inbox_ready(settings=None) -> bool:
-    """TBO Chat is connected and a WhatsApp inbox is chosen."""
+    """TBO Chat is connected and a WhatsApp inbox is chosen; or (phase 36.3) the inbox is a
+    WhatsApp account TBO Support connects to directly, switched on with its token."""
+    from helpdesk import channels
+
     settings = settings or get_settings()
+    account = channels.outreach_account(settings)
+    if account:
+        from helpdesk.channels.whatsapp import WhatsAppSender
+
+        return bool(settings.enabled and WhatsAppSender(account).can_answer_as_ai)
     return bool(
         settings.enabled
         and settings.base_url
@@ -91,6 +99,14 @@ def erp(method: str, post: bool = False, **params):
 
 
 def conversation_url(settings, conversation_id) -> str | None:
+    from helpdesk import channels
+
+    if conversation_id and channels.outreach_account(settings):
+        # a direct WhatsApp chat lives in Messages only
+        name = frappe.db.get_value(
+            "HD Chat Conversation", {"conversation_id": cint(conversation_id)}
+        )
+        return get_url(f"/helpdesk/messages?c={name}") if name else None
     if not (conversation_id and settings.base_url and cint(settings.account_id)):
         return None
     return f"{settings.base_url}/app/accounts/{cint(settings.account_id)}/conversations/{conversation_id}"
@@ -191,10 +207,12 @@ def sync_templates(settings=None) -> dict:
         raise SendFailure(
             _("Add the WhatsApp inbox ID and the TBO Chat connection first.")
         )
-    templates = sender(settings).templates(settings)
+    outreach = sender(settings)
+    templates = outreach.templates(settings)
     if templates is None:
         raise SendFailure(
-            _("TBO Chat did not answer. Check the Chatwoot URL, account and token.")
+            outreach.last_error
+            or _("TBO Chat did not answer. Check the Chatwoot URL, account and token.")
         )
     approved = {}
     for row in templates:
@@ -307,8 +325,10 @@ def deliver(
         used = template.template_name
     if not sent or not sent.get("id"):
         raise SendFailure(
-            _("TBO Chat did not accept the message. Try again in a minute.")
+            outreach.last_error
+            or _("TBO Chat did not accept the message. Try again in a minute.")
         )
+    keep_direct(settings, chat, sent, chosen, text, used)
     return {
         "text": text if chosen["mode"] == "text" else chosen["preview"],
         "template": used,
@@ -317,6 +337,44 @@ def deliver(
         "conversation_id": str(chat.conversation_id),
         "message_id": str(sent["id"]),
     }
+
+
+def keep_direct(settings, chat, sent: dict, chosen: dict, text, template) -> None:
+    """On a direct WhatsApp chat nothing comes back from the channel (Chatwoot's copy comes by
+    webhook): the message is kept now, so Messages shows it and its delivery ticks find it."""
+    from helpdesk import channels, chat_messages
+    from helpdesk.chatwoot_bridge import ChatConversation
+
+    row = getattr(chat, "row", None)
+    if not row or not channels.is_direct(row) or not chat_messages.enabled(settings):
+        return
+    user = frappe.session.user
+    chat_messages.keep(
+        ChatConversation(frappe.get_doc("HD Chat Conversation", row.name), settings),
+        {
+            "content": text if chosen["mode"] == "text" else chosen["preview"],
+            "message_type": "outgoing",
+            **sent,
+        },
+        author=user if user not in ("Administrator", "Guest") else None,
+        sender_type="Staff",
+        kind="Template" if template else None,
+    )
+
+
+def refresh_templates() -> None:
+    """Daily: the approved templates read again from Meta while outreach sends from a WhatsApp
+    account TBO Support connects to directly (phase 36.3; Chatwoot's are read on Refresh)."""
+    from helpdesk import channels
+
+    settings = get_settings()
+    if not channels.outreach_account(settings) or not inbox_ready(settings):
+        return
+    try:
+        sync_templates(settings)
+    except SendFailure:
+        # the sender logged why (an Error Log); Refresh in Settings → TBO Chat says it in words
+        return
 
 
 def send_pending() -> int:

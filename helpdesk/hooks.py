@@ -208,6 +208,9 @@ scheduler_events = {
         "helpdesk.crm_dashboard.sync.full_sync_all",
         # nightly: each client's Facebook and Instagram reach (docs/meta-insights.md)
         "helpdesk.integrations.meta.insights.sync_all",
+        # the approved WhatsApp templates from Meta, while outreach sends from a WhatsApp account
+        # connected directly (docs/messages.md, phase 36.3)
+        "helpdesk.whatsapp_outreach.refresh_templates",
     ],
     "hourly": [
         "helpdesk.triage.fail_stuck_triages",
