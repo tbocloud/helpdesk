@@ -213,13 +213,13 @@ def as_dict(value) -> dict:
 # --- in ------------------------------------------------------------------------------------------
 
 
-def subscription_answer(args) -> str | None:
-    """Meta's check of the webhook (a GET with hub.mode, hub.verify_token and hub.challenge): the
-    challenge to answer when the token is an enabled account's verify token (compared in constant
-    time), else None."""
-    mode = str(args.get("hub.mode") or "")
-    token = str(args.get("hub.verify_token") or "")
-    challenge = str(args.get("hub.challenge") or "")
+def subscription_answer(query) -> str | None:
+    """Meta's check of the webhook (a GET whose `query` has hub.mode, hub.verify_token and
+    hub.challenge): the challenge to answer when the token is an enabled account's verify token
+    (compared in constant time), else None."""
+    mode = str(query.get("hub.mode") or "")
+    token = str(query.get("hub.verify_token") or "")
+    challenge = str(query.get("hub.challenge") or "")
     if mode != "subscribe" or not token or not CHALLENGE.fullmatch(challenge):
         return None
     tokens = [secret(a.name, "verify_token") for a in enabled_accounts()]
