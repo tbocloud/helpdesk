@@ -26,6 +26,21 @@
         :class="{ 'hidden md:flex': selected }"
         :aria-label="__('Conversations')"
       >
+        <!-- phase 36.1: TBO Chat deliveries that were not processed, for admins -->
+        <a
+          v-if="failedEvents"
+          href="/app/hd-chatwoot-event?status=Failed"
+          target="_blank"
+          class="mx-3 mt-3 rounded-lg bg-surface-red-1 px-3 py-2 text-p-sm text-ink-red-4 hover:underline"
+        >
+          {{
+            __(
+              "{0} messages from TBO Chat were not processed in the last {1} days. Open the list.",
+              String(failedEvents),
+              String(failedDays)
+            )
+          }}
+        </a>
         <div class="flex flex-wrap gap-1 px-3 pt-3">
           <Button
             v-for="v in views"
@@ -246,6 +261,24 @@ function refreshList() {
   load(0);
 }
 
+// phase 36.1: deliveries from TBO Chat that were not processed (admins may read the event log)
+const failedEvents = ref(0);
+const failedDays = ref(7);
+
+async function loadFailedEvents() {
+  if (!auth.isAdmin) return;
+  try {
+    const data = (await call(`${API}.get_failed_events`)) as {
+      failed: number;
+      days: number;
+    };
+    failedEvents.value = data.failed;
+    failedDays.value = data.days;
+  } catch {
+    // the list works without it
+  }
+}
+
 function loadMore() {
   if (nextCursor.value != null) load(nextCursor.value);
 }
@@ -338,6 +371,7 @@ function onLive(event: { conversation: string; direction: string }) {
 let timer: number | undefined;
 onMounted(() => {
   refreshList();
+  loadFailedEvents();
   // the server checks this person may read conversations before letting them in
   $socket?.emit("doctype_subscribe", "HD Chat Conversation");
   $socket?.on("helpdesk:chat-message", onLive);
