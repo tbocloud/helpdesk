@@ -28,6 +28,24 @@ them. Files for the whole project (briefs, prompts, PDFs) belong in
   - Adding or removing a file reloads the task's **Activity** (a "Attached <name>" or
     "Removed <name>" note) and tells the opener the task changed, so a board reloads its
     count.
+- **New task** (`NewTaskDialog.vue`): an **Images and videos** picker under the checkboxes
+  (`components/PendingAttachments.vue`). The task doesn't exist yet, so the files wait in the
+  dialog: Add (or drop) checks each one against `attachment_rules` (types and limits) and
+  lists it with its size and a remove button; a refused file shows its reason with a dismiss
+  button. After `add_task` succeeds the files upload one at a time to the new task, the
+  button reading "Attaching 2 of 3…". A file the server refuses doesn't undo the task: the
+  dialog still closes, and a warning toast names what wasn't attached, to add from the
+  task's details. If the rules can't load, Add stays disabled and the hint says files can
+  be added from the task once it's created.
+- **Complete task / Send for review** (`CompleteTaskDialog.vue`): the same
+  `TaskAttachments` section as the task details, under Notes, so a screenshot of the finished
+  work goes with the completion. Files upload straight to the task (they stay if the
+  dialog is cancelled). The dialog emits `attachments-changed`, so the board reloads its
+  count and the task details behind it reload their grid (`TaskAttachments` exposes
+  `reload`) and activity.
+- **Shared checks** (`desk/src/pages/tasky/taskAttachments.ts`): `attachmentProblem`,
+  `attachmentHint`, `acceptList` and `uploadTaskFile`, used by both components so the
+  messages and upload endpoint are the same everywhere.
 - **Lightbox** (`desk/src/components/MediaLightbox.vue`): a frappe-ui `Dialog` (size `4xl`)
   over the task details, titled with the file name. It traps focus and Esc closes it (only
   the lightbox; the task details stay open). Left and right arrows, and the Previous / Next
@@ -71,12 +89,14 @@ them. Files for the whole project (briefs, prompts, PDFs) belong in
 | Action | Who | Where |
 | --- | --- | --- |
 | See the files, open, download | Anyone who can read the task | `list_task_attachments`; Frappe's File permission |
-| Add | Whoever may change the task: its assignees, the project's lead, managers and coordinators, admins (Task write permission, `task_has_permission`) | `can_upload` |
+| Add | Whoever may change the task: its assignees, the project's lead, managers and coordinators, admins (Task write permission, `task_has_permission`); and the person who created it | `can_upload` |
 | Remove | The person who added it, the project's lead and managers, admins | `delete_task_attachment` |
 
 People who only see the task (a Project Manager on the team who isn't on it, a teammate who
 sees all tasks) can look but not add: a screenshot is part of the work on the task, so it
-comes from the people doing or running it. They can still comment.
+comes from the people doing or running it. They can still comment. The task's creator may
+add files even when it is given to someone else, so the files picked in New task can be
+uploaded to it.
 
 ### How opening a private file is authorised
 
@@ -106,6 +126,7 @@ always open their own file (Frappe's owner rule). There is no File `has_permissi
 | Method | Notes |
 | --- | --- |
 | `list_task_attachments(task)` | `{attachments: [{name, file_name, file_url, file_size, kind, uploaded_by, uploaded_by_name, creation, can_delete}], can_upload, limits: {image, video}, extensions: {image, video}}`, newest first. Only images and videos; any other file attached to the task elsewhere is left out. |
+| `attachment_rules()` | `{limits, extensions}`, the same as in `list_task_attachments`, for New task, where there is no task yet. |
 | `upload_task_attachment(task)` | POST, multipart field `file` (frappe-ui `FileUploadHandler` with `upload_endpoint`; its own `folder`, `is_private` fields are ignored). Returns `{name, file_url, kind}`. |
 | `delete_task_attachment(task, file)` | POST. Refuses a file attached to another task. |
 | `attachment_counts(tasks)` | Not whitelisted. `{task: count}` of images and videos, used by `get_kanban_tasks` for `attachment_count` on each card. |
@@ -119,5 +140,6 @@ Adding and removing write an Info comment on the task ("Attached <name>", "Remov
 `helpdesk/test_utils.py`): an assignee attaches an image and a video privately and the list
 shape, every allowed format, refused types and renamed files, the per-kind limit and the site
 cap, an outsider can't list, upload or open (`is_downloadable`) while assignees and the
-manager can, someone who only sees the task can't upload, removal rules, a file from another
+manager can, someone who only sees the task can't upload, the creator of a task given to
+someone else can (and `attachment_rules` matches the list's), removal rules, a file from another
 task, the multipart endpoint through `frappe.call`, and the board count.

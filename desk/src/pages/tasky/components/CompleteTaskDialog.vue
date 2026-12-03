@@ -107,6 +107,13 @@
         @blur="notesTouched = true"
       />
 
+      <!-- uploads straight to the task, as in its details: a screenshot of the finished work -->
+      <TaskAttachments
+        v-if="task"
+        :task="task.name"
+        @changed="emit('attachments-changed')"
+      />
+
       <!-- over the estimate: the extra hours wait for the project manager (docs/extra-hours.md) -->
       <div
         v-if="overBy > 0"
@@ -202,6 +209,7 @@ import LucidePlus from "~icons/lucide/plus";
 import LucideTimer from "~icons/lucide/timer";
 import LucideX from "~icons/lucide/x";
 import { PENDING_REVIEW } from "../taskMeta";
+import TaskAttachments from "./TaskAttachments.vue";
 
 /** A day's cap: MAX_HOURS_PER_COMPLETION in helpdesk/tasky/api.py. */
 const MAX_HOURS = 24;
@@ -242,6 +250,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   "update:task": [value: null];
   completed: [result: CompleteResult];
+  /** An image or video was added or removed, even if the task isn't completed after all. */
+  "attachments-changed": [];
 }>();
 
 interface DayRow {

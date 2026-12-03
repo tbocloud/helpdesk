@@ -178,6 +178,19 @@ class TestTaskAttachments(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             make_task_attachment(self.task, user=WATCHER[0])
 
+    def test_the_creator_attaches_to_a_task_given_to_someone_else(self):
+        # what New task does: the files go up once the task exists
+        task = make_assigned_task(
+            self.project, "Invoice PDF cuts off the footer", DEV_A[0], WATCHER[0]
+        )
+        listed = run_as_user(WATCHER[0], lambda: api.list_task_attachments(task))
+        self.assertTrue(listed["can_upload"])
+        make_task_attachment(task, user=WATCHER[0])
+        self.assertEqual(
+            run_as_user(WATCHER[0], api.attachment_rules),
+            {"limits": listed["limits"], "extensions": listed["extensions"]},
+        )
+
     def test_uploader_and_manager_delete_but_other_assignees_cannot(self):
         mine = make_task_attachment(
             self.task, "a.png", make_image_bytes("PNG", "red"), user=DEV_A[0]

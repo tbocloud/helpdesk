@@ -173,7 +173,11 @@
             >{{ __("See the schedule") }}</router-link
           >
         </p>
-        <TaskAttachments :task="detail.name" @changed="attachmentsChanged" />
+        <TaskAttachments
+          ref="attachments"
+          :task="detail.name"
+          @changed="attachmentsChanged"
+        />
         <TaskPullRequests :pull-requests="detail.pull_requests" />
         <MeetingsCard
           reference-doctype="Task"
@@ -190,7 +194,14 @@
     </template>
   </Dialog>
 
-  <CompleteTaskDialog v-model:task="completingTask" @completed="changed" />
+  <CompleteTaskDialog
+    v-model:task="completingTask"
+    @completed="changed"
+    @attachments-changed="
+      attachments?.reload();
+      attachmentsChanged();
+    "
+  />
   <HoldTaskDialog v-model:task="holdingTask" @held="changed" />
   <RequestHelpDialog v-model:task="helpingTask" @requested="changed" />
   <HandOverTaskDialog v-model:task="handingOverTask" @handed-over="changed" />
@@ -688,6 +699,8 @@ function changed() {
 }
 
 // a new line in the activity, and a new count on the board card
+const attachments = ref<InstanceType<typeof TaskAttachments> | null>(null);
+
 function attachmentsChanged() {
   activity.value?.reload();
   changed();

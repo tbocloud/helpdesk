@@ -72,6 +72,14 @@ def list_task_attachments(task: str) -> dict:
             for f in files
         ],
         "can_upload": can_upload(doc),
+        **attachment_rules(),
+    }
+
+
+@frappe.whitelist()
+def attachment_rules() -> dict:
+    """The types and size limits, for picking files before the task exists (New task)."""
+    return {
         "limits": upload_limits(),
         "extensions": {"image": IMAGE_EXTENSIONS, "video": VIDEO_EXTENSIONS},
     }
@@ -134,8 +142,13 @@ def delete_task_attachment(task: str, file: str) -> None:
 
 def can_upload(doc) -> bool:
     """Whoever may change the task: its assignees, the project's lead, managers and
-    coordinators, and admins (Task write permission, see task_has_permission)."""
-    return bool(frappe.has_permission("Task", "write", doc=doc))
+    coordinators, and admins (Task write permission, see task_has_permission); and the
+    person who created it, so files picked in New task land on a task given to someone
+    else. Callers have already checked read access (_get_task)."""
+    return bool(
+        frappe.has_permission("Task", "write", doc=doc)
+        or doc.owner == frappe.session.user
+    )
 
 
 def upload_limits() -> dict:
