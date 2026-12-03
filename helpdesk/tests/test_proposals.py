@@ -59,7 +59,11 @@ class TestProposals(FrappeTestCase):
             "PROP-2026-00001", {"items": [{"item_code": "Setup", "qty": 1}]}
         )
         proposals_api.send_proposal(
-            "PROP-2026-00001", recipients="  ", message=" Hi ", attach_pdf="1"
+            "PROP-2026-00001",
+            recipients="  ",
+            message=" Hi ",
+            attach_pdf="1",
+            cc=" accounts@client.example ",
         )
 
         self.assertTrue(all(path.startswith(PROPOSALS) for path in self.crm.lead_paths))
@@ -81,6 +85,7 @@ class TestProposals(FrappeTestCase):
                 "recipients": None,
                 "message": "Hi",
                 "attach_pdf": 1,
+                "cc": "accounts@client.example",
                 "acting_user": BDE,
             },
         )

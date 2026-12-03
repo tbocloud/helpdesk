@@ -80,7 +80,7 @@ sending `acting_user`; each maps 1:1 to `tbo_smart.api.hub_proposals.<same name>
 | `regenerate_section(name, index, force)`, `regenerate_proposal(name, force)`, `chat_edit(name, message)` | `chat_edit` refuses a blank message and caps it at 1,000 characters |
 | `get_pricing_form(name)`, `save_pricing(name, values)`, `request_approval(name, reason)` | A reason is required here too |
 | `delete_proposal(name)` | A draft only (the ERP site refuses one that went out); its draft quotation goes with it |
-| `share_proposal(name)`, `send_proposal(name, recipients, message, attach_pdf)`, `create_revision(name)` | |
+| `share_proposal(name)`, `send_proposal(name, recipients, message, attach_pdf, cc)`, `create_revision(name)` | |
 | `save_questions(name, questions)`, `share_questionnaire(name)`, `send_questionnaire(name, recipients, message)`, `apply_answers(name)` | A BRD's client questionnaire (the questions as a list; blank recipients and message trimmed) |
 | `create_project_from_plan(plan)` | The hub project from an approved plan, once (see below) |
 | `create_project_from_proposal(proposal)` | The hub project from an accepted strategy proposal (Content / Digital Marketing leads), once; see [leads.md](leads.md#content-and-digital-marketing-leads) |
@@ -414,7 +414,9 @@ shows inline and stays on the page.
   Send is off with unsaved edits and while the ERP site gives reasons (a draft's share blockers,
   a marked one's send blockers), the first as its tooltip.
 - **Send dialog:** **To** typed by hand (the lead's email, or whom it was last sent to, filled
-  in; several addresses separated by commas), a message and *Attach the PDF too*. On a draft it
+  in; several addresses separated by commas), an optional **Cc** (comma-separated, copied on the
+  email; added 2026-12-03, needs TBO Smart's `cc` on `send_proposal`, which an older ERP site
+  ignores), a message and *Attach the PDF too*. On a draft it
   says that sending marks it ready first, and Send marks it ready (`finalise_proposal`) and then
   sends; if marking fails nothing is sent and the reason shows in the dialog. If the send itself
   fails, a draft this Send marked ready is reopened, so it is a draft again; should that reopen

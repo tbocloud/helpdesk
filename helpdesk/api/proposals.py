@@ -764,7 +764,10 @@ def send_proposal(
     recipients: str | None = None,
     message: str | None = None,
     attach_pdf: int | str = 0,
+    cc: str | None = None,
 ) -> dict:
+    """`cc`: comma-separated addresses copied on the email. A TBO Smart before it ignores
+    the argument (Frappe drops what a method doesn't take)."""
     require_leads()
     sent = proposal(
         "send_proposal",
@@ -773,6 +776,7 @@ def send_proposal(
         recipients=(recipients or "").strip() or None,
         message=(message or "").strip() or None,
         attach_pdf=1 if cint(attach_pdf) else 0,
+        cc=(cc or "").strip() or None,
     )
     clear_cached_reads()
     return sent
