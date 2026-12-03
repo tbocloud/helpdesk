@@ -407,7 +407,8 @@ function templateSubtitle(t: ProposalTemplate) {
     "{0} default modules",
     String(t.default_modules?.length ?? 0)
   );
-  return [t.page_guide, modules].filter(Boolean).join(" · ");
+  const price = t.with_price === 0 ? __("Without price") : null;
+  return [t.page_guide, modules, price].filter(Boolean).join(" · ");
 }
 
 function onTemplateSaved(data: ProposalOptions) {

@@ -256,6 +256,9 @@ export interface ProposalTemplate {
   solution_type?: string | null;
   description?: string | null;
   enabled: number;
+  /** 0: its proposals go without a price and a priced quotation follows
+   * (TBO Smart's client-documents.md §1.2); a site before that sends none, which is priced */
+  with_price?: number;
   page_guide?: string | null;
   /** the scoping questions this template asks (QUESTIONS keys) */
   questions: string[];
@@ -785,6 +788,9 @@ export interface Proposal {
   source_document?: string | null;
   /** priced here (a proposal or a quotation); else it shows the accepted price */
   can_price: boolean;
+  /** false: a proposal that goes without its price; a priced quotation follows once the
+   * client accepts. Absent on a site before that: priced */
+  with_price?: boolean;
   /** the client signs with a designation (the agreement) */
   signature: boolean;
   /** its dates follow from the start date (the agreement, the plan) */
