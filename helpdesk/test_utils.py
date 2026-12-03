@@ -3499,6 +3499,282 @@ def send_fake_channel(account: str, customer: dict, messages=(), statuses=()) ->
     return chatwoot_bridge.receive(FakeChannelAdapter(), json.dumps(body).encode(), {})
 
 
+# --- WhatsApp straight from Meta (phase 36.3, docs/messages.md) ---
+# Deliveries shaped like Meta's documented examples (WhatsApp Cloud API, "Webhooks: messages"),
+# with made-up numbers and ids; a fake Graph API and a fake media download.
+
+WA_TEST_SECRET = "test-whatsapp-app-secret"
+WA_TEST_VERIFY = "test-whatsapp-verify-token"
+WA_TEST_TOKEN = "test-whatsapp-permanent-token"
+WA_GRAPH_REQUEST = "helpdesk.integrations.meta.graph.requests.request"
+WA_GRAPH_SLEEP = "helpdesk.integrations.meta.graph.time.sleep"
+WA_DOWNLOAD = "helpdesk.chat_messages.requests.get"
+WA_MEDIA_URL = (
+    "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1&ext=2&hash=x"
+)
+
+
+def connect_whatsapp(name: str, ai_replies: int = 1, **values):
+    """A WhatsApp HD Messaging Account, switched on with test secrets, its Channels row in
+    Messages (and with the AI answering unless `ai_replies=0`)."""
+    account = frappe.get_doc(
+        {
+            "doctype": "HD Messaging Account",
+            "account_name": name,
+            "connection": "WhatsApp",
+            "channel_account": values.pop(
+                "channel_account", str(int(frappe.generate_hash(length=10), 16))
+            ),
+            "waba_id": "102290129340398",
+            "display_number": "+1 555 000 1111",
+            "access_token": WA_TEST_TOKEN,
+            "app_secret": WA_TEST_SECRET,
+            "verify_token": WA_TEST_VERIFY,
+            "enabled": 1,
+            **values,
+        }
+    ).insert(ignore_permissions=True)
+    settings = frappe.get_single("HD Chatwoot Settings")
+    for row in settings.inboxes:
+        if row.messaging_account == account.name:
+            row.in_messages, row.ai_replies = 1, ai_replies
+    settings.save(ignore_permissions=True)
+    return account
+
+
+def wa_message(
+    wa_id: str, kind: str = "text", wamid: str | None = None, **fields
+) -> dict:
+    """One of Meta's `messages[]`: from `wa_id`, of type `kind`; `fields` add its body
+    (text={"body": ...}, image={...}, context=..., referral=...) or a `timestamp`."""
+    message = {
+        "from": wa_id,
+        "id": wamid or f"wamid.TEST{frappe.generate_hash(length=24).upper()}",
+        "timestamp": str(
+            int(fields.pop("timestamp", None) or datetime.now().timestamp())
+        ),
+        "type": kind,
+    }
+    message.update(fields)
+    return message
+
+
+def wa_status(wamid: str, status: str, wa_id: str = "16505551234", **fields) -> dict:
+    """One of Meta's `statuses[]`."""
+    return {
+        "id": wamid,
+        "status": status,
+        "timestamp": str(int(datetime.now().timestamp())),
+        "recipient_id": wa_id,
+        **fields,
+    }
+
+
+def wa_delivery(
+    phone_number_id: str,
+    messages=(),
+    statuses=(),
+    name: str = "Anita Rao",
+    wa_id: str | None = None,
+    field: str = "messages",
+) -> dict:
+    """A webhook delivery of the WhatsApp Business Account: the number's messages (with the
+    sender's profile name) and statuses."""
+    value = {
+        "messaging_product": "whatsapp",
+        "metadata": {
+            "display_phone_number": "15550001111",
+            "phone_number_id": phone_number_id,
+        },
+    }
+    messages, statuses = list(messages), list(statuses)
+    if messages:
+        sender = wa_id or messages[0]["from"]
+        value["contacts"] = [{"profile": {"name": name}, "wa_id": sender}]
+        value["messages"] = messages
+    if statuses:
+        value["statuses"] = statuses
+    return {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {"id": "102290129340398", "changes": [{"value": value, "field": field}]}
+        ],
+    }
+
+
+def wa_signature(body: bytes, secret: str = WA_TEST_SECRET) -> str:
+    """The X-Hub-Signature-256 header Meta sends: HMAC-SHA256 of the raw body with the app
+    secret."""
+    import hashlib
+    import hmac
+
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def call_whatsapp_webhook(
+    payload: dict | None = None,
+    signature: str | None = "sign",
+    secret: str = WA_TEST_SECRET,
+    body: bytes | None = None,
+    method: str = "POST",
+    args: dict | None = None,
+):
+    """Calls helpdesk.api.meta_messages.whatsapp with a fake request as Meta makes it.
+    `signature="sign"` signs the body with `secret`; None leaves the header out."""
+    from werkzeug.test import EnvironBuilder
+    from werkzeug.wrappers import Request
+
+    from helpdesk.api.meta_messages import whatsapp
+
+    body = body if body is not None else json.dumps(payload or {}).encode()
+    headers = {}
+    if signature == "sign":
+        headers["X-Hub-Signature-256"] = wa_signature(body, secret)
+    elif signature:
+        headers["X-Hub-Signature-256"] = signature
+    builder = EnvironBuilder(
+        path="/api/method/helpdesk.api.meta_messages.whatsapp",
+        method=method,
+        base_url="http://localhost",
+        headers=headers,
+        data=body if method == "POST" else None,
+        content_type="application/json" if method == "POST" else None,
+        query_string=args,
+    )
+    previous = getattr(frappe.local, "request", None)
+    frappe.local.request = Request(builder.get_environ())
+    try:
+        return whatsapp()
+    finally:
+        frappe.local.request = previous
+
+
+class FakeWhatsAppGraph:
+    """Stands in for `requests.request` in the Graph client (WhatsApp's calls, `GraphClient.call`).
+
+    `routes` maps "METHOD path-suffix" (for example "POST /messages" or "GET 1234") to a dict, a
+    list of answers (one per call, the last repeats), an exception to raise, or a dict with
+    `_status` and `error` for Meta's refusal. Every call is kept in `calls`: method, path,
+    params, json, data, the files' names and whether the token went in the header. Without a
+    route: a message gets a new wamid, an upload a new media id, a media id its address."""
+
+    def __init__(self, routes: dict | None = None):
+        self.routes = routes or {}
+        self.calls: list[dict] = []
+        self.count = 0
+
+    def __call__(
+        self,
+        method,
+        url,
+        params=None,
+        json=None,
+        data=None,
+        files=None,
+        headers=None,
+        timeout=None,
+    ):
+        path = url.split("graph.facebook.com/", 1)[-1].split("/", 1)[-1]
+        self.calls.append(
+            {
+                "method": method,
+                "path": path,
+                "params": {
+                    k: v for k, v in (params or {}).items() if k != "appsecret_proof"
+                },
+                "json": json,
+                "data": data,
+                "files": {k: v[0] for k, v in (files or {}).items()},
+                "bearer": (headers or {}).get("Authorization")
+                == f"Bearer {WA_TEST_TOKEN}",
+            }
+        )
+        self.count += 1
+        route = next(
+            (
+                v
+                for k, v in self.routes.items()
+                if k.split(" ", 1)[0] == method and path.endswith(k.split(" ", 1)[1])
+            ),
+            None,
+        )
+        if isinstance(route, list):
+            route = route.pop(0) if len(route) > 1 else route[0]
+        if isinstance(route, Exception):
+            raise route
+        if route is None:
+            route = self.default(method, path)
+        return FakeGraphResponse(
+            {k: v for k, v in route.items() if k != "_status"},
+            route.get("_status", 200),
+        )
+
+    def default(self, method: str, path: str) -> dict:
+        if method == "POST" and path.endswith("/messages"):
+            return {
+                "messaging_product": "whatsapp",
+                "contacts": [{"input": "16505551234", "wa_id": "16505551234"}],
+                "messages": [{"id": f"wamid.OUT{self.count}"}],
+            }
+        if method == "POST" and path.endswith("/media"):
+            return {"id": f"media-{self.count}"}
+        return {
+            "url": WA_MEDIA_URL,
+            "mime_type": "image/jpeg",
+            "sha256": "abc",
+            "file_size": "11",
+            "id": path,
+            "messaging_product": "whatsapp",
+        }
+
+    def sent(self) -> list[dict]:
+        """The messages sent (their JSON bodies), in order."""
+        return [
+            c["json"]
+            for c in self.calls
+            if c["method"] == "POST" and c["path"].endswith("/messages")
+        ]
+
+
+def meta_refusal(code: int, message: str = "", status: int = 400) -> dict:
+    """Meta's answer when it refuses a call."""
+    return {
+        "_status": status,
+        "error": {
+            "message": message or f"(#{code}) refused",
+            "type": "OAuthException",
+            "code": code,
+            "fbtrace_id": "TEST",
+        },
+    }
+
+
+class FakeMediaDownload:
+    """Stands in for requests.get(stream=True) in chat_messages.download: records each address
+    and its headers. `final_url` is where a redirect ended."""
+
+    def __init__(self, data: bytes = b"\xff\xd8 a jpeg", final_url: str | None = None):
+        self.data = data
+        self.final_url = final_url
+        # other content for some addresses
+        self.by_url: dict[str, bytes] = {}
+        self.calls = []
+
+    def __call__(self, url, stream=True, timeout=None, headers=None):
+        from unittest.mock import MagicMock
+
+        self.calls.append({"url": url, "headers": headers or {}})
+        data = self.by_url.get(url, self.data)
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        response.url = self.final_url or url
+        response.headers = {"Content-Length": str(len(data))}
+        response.iter_content.return_value = [data]
+        response.raise_for_status.return_value = None
+        return response
+
+
 def make_phone_contact(first_name: str, phone: str):
     """Creates a Contact whose only detail is the mobile number `phone`, stored as typed."""
     contact = frappe.get_doc({"doctype": "Contact", "first_name": first_name})
