@@ -21,6 +21,11 @@ per message or change, which also absorbs Chatwoot's retries and the same event
 arriving from both the account and the bot webhook) and processed in the
 background by `process_event`. Calls to Chatwoot never raise: a failure is
 logged and the rest of the processing carries on.
+
+Each event is worked once (phase 36.1): its job is queued under the event's own
+RQ job id, and `process_event` claims the event (Queued → Processing) before any
+work. Every 5 minutes `requeue_lost_events` queues again an event whose job was
+lost (a restart, the time limit), up to 3 tries, then marks it Failed.
 """
 
 import hashlib
@@ -43,6 +48,7 @@ from frappe.utils import (
     strip_html,
     validate_email_address,
 )
+from frappe.utils.background_jobs import is_job_enqueued
 from pypika.functions import Replace
 
 from helpdesk import ai_receptionist, chat_messages, whatsapp_outreach
@@ -69,6 +75,16 @@ REQUEST_TIMEOUT = 15
 FILE_TIMEOUT = 120
 # room for a thinking model's second, larger attempt (see call_haiku)
 AI_JOB_TIMEOUT = 360
+# an event's life: Queued (its job waits), Processing (claimed by the job), then one of the last three
+QUEUED, PROCESSING = "Queued", "Processing"
+PROCESSED, IGNORED, FAILED = "Processed", "Ignored", "Failed"
+# phase 36.1: an event still waiting after this long, with no job in RQ, lost its job
+LOST_AFTER_MINUTES = 10
+# the webhook's job and two more from the 5-minute check; then Failed
+MAX_TRIES = 3
+# older events are left alone: answering a customer's message of days ago would confuse them
+LOST_LOOK_BACK_HOURS = 24
+LOST_BATCH = 200
 TICKET_LABEL = "ticket"
 CLOSED = "Closed"
 DEFAULT_MAX_AI_REPLIES = 6
@@ -167,7 +183,8 @@ def receive_webhook(source: str, raw: bytes, headers, token: str | None = None) 
                 "event": event,
                 "source": source,
                 "conversation_id": conversation_id_of(event, payload),
-                "status": "Queued",
+                "status": QUEUED,
+                "tries": 1,
                 "payload": json.dumps(payload),
             }
         ).insert(ignore_permissions=True)
@@ -176,16 +193,32 @@ def receive_webhook(source: str, raw: bytes, headers, token: str | None = None) 
         frappe.clear_last_message()
         return {"ok": True, "duplicate": True}
 
+    queue_event(row.name)
+    return {"ok": True, "queued": row.name}
+
+
+def queue_event(name: str, now: bool | None = None):
+    """`process_event` in the background, on the messages queue, after the commit. The job's id is
+    the event's own, so RQ never holds two waiting jobs for one event (`deduplicate`), and the
+    5-minute check can ask whether RQ still has it (`requeue_lost_events`)."""
+    now = frappe.flags.in_test if now is None else now
     frappe.enqueue(
         "helpdesk.chatwoot_bridge.process_event",
         queue=chat_messages.job_queue(),
         timeout=AI_JOB_TIMEOUT,
         # not "event": frappe.enqueue has its own parameter by that name
-        event_name=row.name,
+        event_name=name,
+        job_id=event_job_id(name),
+        # a job run at once has nothing in RQ to compare with
+        deduplicate=not now,
         enqueue_after_commit=True,
-        now=frappe.flags.in_test,
+        now=now,
     )
-    return {"ok": True, "queued": row.name}
+
+
+def event_job_id(name: str) -> str:
+    """The RQ job id of an event's job (Frappe adds the site's name to it)."""
+    return f"chatwoot-event-{name}"
 
 
 def parse_payload(raw: bytes) -> dict:
@@ -279,10 +312,12 @@ def sender_type_of(message: dict) -> str:
 
 
 def process_event(event_name: str):
-    """Background job: apply one logged delivery; a failure is recorded, never retried blindly."""
-    doc = frappe.get_doc(EVENT, event_name)
-    if doc.status != "Queued":
+    """Background job: apply one logged delivery; a failure is recorded, never retried blindly.
+    The event is claimed first, so a second job for it (queued again by the 5-minute check while
+    the first one still ran somewhere) does nothing."""
+    if not claim_event(event_name):
         return
+    doc = frappe.get_doc(EVENT, event_name)
     previous_user = frappe.session.user
     # the job inherits Guest from the webhook; tickets and contacts need a real user
     frappe.set_user("Administrator")  # see above - nosemgrep
@@ -292,6 +327,99 @@ def process_event(event_name: str):
         # back to whoever enqueued it (Guest, or the test user)
         frappe.set_user(previous_user)  # see above - nosemgrep
     doc.db_set({"status": status, "error": error})
+
+
+def claim_event(name: str) -> bool:
+    """Queued → Processing in one UPDATE: of two jobs for the same event, only the one whose UPDATE
+    changed the row goes on (the other's waits for the row lock, then finds it Processing). The
+    claim is committed at once, so a retry's rollback (apply_event) never undoes it; a job that
+    dies after this leaves the event Processing, which the 5-minute check finds. Its time is the
+    event's `modified`."""
+    event = frappe.qb.DocType(EVENT)
+    (
+        frappe.qb.update(event)
+        .set(event.status, PROCESSING)
+        .set(event.modified, now_datetime())
+        .where(event.name == name)
+        .where(event.status == QUEUED)
+    ).run()
+    if not changed_one_row():
+        return False
+    frappe.db.commit()  # nosemgrep - the claim must stand whatever the work after it does
+    return True
+
+
+def changed_one_row() -> bool:
+    """Whether the UPDATE just run changed exactly one row (DB-API's rowcount, MariaDB and
+    Postgres alike, on Frappe v15 and v16)."""
+    return frappe.db._cursor.rowcount == 1
+
+
+def requeue_lost_events() -> int:
+    """Every 5 minutes: an event whose job was lost (a deploy or Redis restart, the job's time
+    limit) is queued again; after MAX_TRIES jobs it is Failed, with an Error Log, and the Messages
+    screen shows it to admins. Lost means: older than 10 minutes, still Queued or Processing for
+    longer than the job's time limit, and RQ no longer holds its job (one waiting in a long queue,
+    as in a burst, is left alone). Events of the last day only, and nothing while the bridge is
+    off. Returns how many were queued."""
+    if not is_enabled():
+        return 0
+    now = now_datetime()
+    event = frappe.qb.DocType(EVENT)
+    rows = (
+        frappe.qb.from_(event)
+        .select(event.name, event.status, event.tries, event.modified)
+        .where(event.creation < add_to_date(now, minutes=-LOST_AFTER_MINUTES))
+        .where(event.creation > add_to_date(now, hours=-LOST_LOOK_BACK_HOURS))
+        .where(
+            (event.status == QUEUED)
+            | (
+                (event.status == PROCESSING)
+                & (event.modified < add_to_date(now, seconds=-AI_JOB_TIMEOUT))
+            )
+        )
+        .orderby(event.creation)
+        .limit(LOST_BATCH)
+        .run(as_dict=True)
+    )
+    queued = 0
+    for row in rows:
+        if is_job_enqueued(event_job_id(row.name)):
+            continue
+        tries = max(cint(row.tries), 1)
+        if tries >= MAX_TRIES:
+            give_up(row, tries)
+        elif take_back(row, {"status": QUEUED, "tries": tries + 1}):
+            queue_event(row.name)
+            queued += 1
+    return queued
+
+
+def take_back(row, values: dict) -> bool:
+    """The lost event's new values, only while it is as the check read it (a job that claimed or
+    finished it meanwhile wins)."""
+    event = frappe.qb.DocType(EVENT)
+    query = frappe.qb.update(event).set(event.modified, now_datetime())
+    for field, value in values.items():
+        query = query.set(getattr(event, field), value)
+    query.where(event.name == row.name).where(event.status == row.status).where(
+        event.modified == row.modified
+    ).run()
+    return changed_one_row()
+
+
+def give_up(row, tries: int):
+    """The event is Failed, for a person to look at: its message was neither kept nor answered."""
+    error = _(
+        "Its job was lost {0} times (a restart or the time limit), so it was not processed."
+    ).format(tries)
+    if take_back(row, {"status": FAILED, "error": error}):
+        frappe.log_error(
+            title=_("TBO Chat event {0} was not processed").format(row.name),
+            message=error,
+            reference_doctype=EVENT,
+            reference_name=row.name,
+        )
 
 
 def apply_event(doc) -> tuple[str, str | None]:
@@ -304,7 +432,7 @@ def apply_event(doc) -> tuple[str, str | None]:
                 doc.event,
                 frappe.parse_json(doc.payload or "{}"),
             ).handle()
-            return ("Processed" if handled else "Ignored"), None
+            return (PROCESSED if handled else IGNORED), None
         except SIBLING_RACE_ERRORS:
             if attempt == 2:
                 return fail_event(doc)
@@ -323,7 +451,7 @@ def fail_event(doc) -> tuple[str, str]:
         reference_doctype=EVENT,
         reference_name=doc.name,
     )
-    return "Failed", frappe.get_traceback()
+    return FAILED, frappe.get_traceback()
 
 
 def start_fresh_transaction():

@@ -103,6 +103,9 @@ scheduler_events = {
             # the TBO AI gateway while every AI call goes through it (Phase 37): the managers are
             # told when it stops answering and when it answers again
             "helpdesk.ai_gateway.watch",
+            # a TBO Chat delivery whose job was lost (a restart, the time limit) is queued again,
+            # up to 3 tries, then Failed (docs/messages.md, phase 36.1)
+            "helpdesk.chatwoot_bridge.requeue_lost_events",
         ],
         # every 10 minutes: new hub errors to the team's chat channel
         "*/10 * * * *": [
