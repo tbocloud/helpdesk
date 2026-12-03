@@ -175,6 +175,20 @@
               "
               :to="{ name: 'Leads', query: { view: 'mine' } }"
             />
+            <!-- Won leads: the person's own leads won this month (moved to a won stage in the
+                 month, whenever they came in); the card opens that same list -->
+            <StatTile
+              v-if="wonLeads.data"
+              :label="__('Won leads')"
+              :value="wonLeads.data.total"
+              :icon="LucideTrophy"
+              icon-tone="success"
+              :sub="__('Your leads won this month')"
+              :to="{
+                name: 'Leads',
+                query: { view: 'mine', metric: 'won', period: 'month' },
+              }"
+            />
           </div>
           <p
             v-if="calls && !calls.enabled"
@@ -610,6 +624,7 @@ import LucidePhone from "~icons/lucide/phone";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideSparkles from "~icons/lucide/sparkles";
 import LucideTrendingUp from "~icons/lucide/trending-up";
+import LucideTrophy from "~icons/lucide/trophy";
 import CardLink from "./CardLink.vue";
 import DonutChart, { type DonutPart } from "./DonutChart.vue";
 import MyTargetsCard from "./MyTargetsCard.vue";
@@ -647,6 +662,7 @@ const dash = createResource<MyDashboard>({
 });
 function refresh() {
   dash.submit({ fresh: 1 });
+  wonLeads.reload();
 }
 // the calls move all day: read them again every two minutes (the rest is cached a minute)
 useLiveRead(dash);
@@ -746,6 +762,19 @@ const rateSeries = computed(() =>
 );
 
 const pipeline = computed(() => openStages(month.value?.pipeline ?? []));
+// the person's own leads won this month: read like the Leads list ("Won" of the month, the
+// ERP site's "won" metric), so the card and the list it opens always agree
+const wonLeads = createResource<{ total: number }>({
+  url: "helpdesk.api.leads.list_leads",
+  makeParams: () => ({
+    view: "mine",
+    metric: "won",
+    period: "month",
+    page_length: 1,
+  }),
+  auto: true,
+  onError() {},
+});
 const pipelineTotal = computed(() =>
   total(pipeline.value.map((row) => row.count))
 );

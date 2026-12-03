@@ -219,7 +219,7 @@ def list_leads(
     due: str | None = None,
     due_from: str | None = None,
     due_to: str | None = None,
-    stage_counts: int | str = 0,
+    stage_counts: int | str | None = 0,
 ) -> dict:
     """A page of leads. With `stage_counts` the ERP site also counts the list per stage, its
     stage filter left out ({stage_counts: {stage: leads}}; missing from an older TBO Smart). `view` called lists the leads called at least once, last called first
