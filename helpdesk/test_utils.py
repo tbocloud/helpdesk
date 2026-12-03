@@ -9,6 +9,7 @@ from frappe.core.doctype.communication.test_communication import create_email_ac
 from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
 
 from helpdesk.api.settings.field_dependency import create_update_field_dependency
+from helpdesk.channels.direct import DirectSender
 from helpdesk.integrations.erpnext.utils import create_customer_field
 from helpdesk.utils import get_customers, is_frappe_version
 
@@ -3261,6 +3262,139 @@ def get_chat_conversation(conversation_id: int):
         "HD Chat Conversation", {"conversation_id": conversation_id}
     )
     return frappe.get_doc("HD Chat Conversation", name) if name else None
+
+
+# --- a directly connected channel, for tests (phase 36.2, docs/meta-direct-design.md) ---
+# It stands in for WhatsApp, the first channel to move (36.3): registered under its source and
+# connection with patch.dict(channels.ADAPTERS / channels.SENDERS) by `connect_fake_channel`.
+
+FAKE_CHANNEL_SOURCE = "whatsapp"
+FAKE_CHANNEL_CONNECTION = "WhatsApp"
+
+
+class FakeChannelSender(DirectSender):
+    """A direct channel's sender: records what would go to the channel (`outbox`, shared by every
+    instance; `connect_fake_channel` empties it) and answers with the channel's own id."""
+
+    outbox: list = []
+
+    def deliver(self, chat, text, files=None, template=None):
+        channel_id = f"fake.{frappe.generate_hash(length=16)}"
+        FakeChannelSender.outbox.append(
+            {
+                "conversation": chat.row.name,
+                "text": text,
+                "files": [name for name, *_rest in files or []],
+                "template": (template or {}).get("name"),
+                "channel_message_id": channel_id,
+            }
+        )
+        return {"channel_message_id": channel_id}
+
+
+class FakeChannelAdapter:
+    """A direct channel's webhook: {"account": HD Messaging Account, "customer": {id, name,
+    phone}, "messages": [{id, text, timestamp}], "statuses": [{id, status, error}]}, one event
+    each."""
+
+    source = FAKE_CHANNEL_SOURCE
+
+    def verify(self, raw, headers, token=None):
+        pass
+
+    def deliveries(self, raw: bytes) -> list[dict]:
+        body = json.loads(raw)
+        found = [
+            frappe._dict(
+                event="message_created",
+                key=f"fake:{message['id']}",
+                payload={
+                    "account": body["account"],
+                    "customer": body["customer"],
+                    "message": message,
+                },
+            )
+            for message in body.get("messages") or []
+        ]
+        found += [
+            frappe._dict(
+                event="message_updated",
+                key=f"fake-status:{status['id']}:{status['status']}",
+                payload={"status": status},
+            )
+            for status in body.get("statuses") or []
+        ]
+        return found
+
+    def to_shape(self, event: str, payload: dict) -> list:
+        from helpdesk.channels import direct
+
+        if event == "message_updated":
+            status = payload["status"]
+            return direct.receipt(status["id"], status["status"], status.get("error"))
+        account = frappe.get_doc("HD Messaging Account", payload["account"])
+        message = payload["message"]
+        return direct.customer_message(
+            account,
+            payload["customer"],
+            {
+                "channel_message_id": message["id"],
+                "content": message.get("text") or "",
+                "created_at": message.get("timestamp"),
+            },
+        )
+
+
+def connect_fake_channel(test_case, name: str, **values):
+    """An HD Messaging Account for the fake channel, in Messages with the AI answering, and the
+    fake adapter and sender registered for the test."""
+    from helpdesk import channels
+
+    for registry, key, path in (
+        (
+            channels.ADAPTERS,
+            FAKE_CHANNEL_SOURCE,
+            "helpdesk.test_utils.FakeChannelAdapter",
+        ),
+        (
+            channels.SENDERS,
+            FAKE_CHANNEL_CONNECTION,
+            "helpdesk.test_utils.FakeChannelSender",
+        ),
+    ):
+        patcher = patch.dict(registry, {key: path})
+        patcher.start()
+        test_case.addCleanup(patcher.stop)
+    FakeChannelSender.outbox = []
+    account = frappe.get_doc(
+        {
+            "doctype": "HD Messaging Account",
+            "account_name": name,
+            "connection": FAKE_CHANNEL_CONNECTION,
+            "channel_account": values.pop("channel_account", f"{name}-number"),
+            "enabled": 1,
+            **values,
+        }
+    ).insert(ignore_permissions=True)
+    settings = frappe.get_single("HD Chatwoot Settings")
+    for row in settings.inboxes:
+        if row.messaging_account == account.name:
+            row.in_messages, row.ai_replies = 1, 1
+    settings.save(ignore_permissions=True)
+    return account
+
+
+def send_fake_channel(account: str, customer: dict, messages=(), statuses=()) -> dict:
+    """One delivery of the fake channel's webhook, through the bridge as any connection's."""
+    from helpdesk import chatwoot_bridge
+
+    body = {
+        "account": account,
+        "customer": customer,
+        "messages": list(messages),
+        "statuses": list(statuses),
+    }
+    return chatwoot_bridge.receive(FakeChannelAdapter(), json.dumps(body).encode(), {})
 
 
 def make_phone_contact(first_name: str, phone: str):

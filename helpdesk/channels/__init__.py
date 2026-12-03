@@ -63,6 +63,11 @@ def connection_of(row) -> str:
     return (row.get("connection") if row else None) or CHATWOOT
 
 
+def is_direct(row) -> bool:
+    """Whether TBO Support itself carries the conversation (no Chatwoot)."""
+    return connection_of(row) != CHATWOOT
+
+
 def sender_for(chat):
     """The sender of the chat's connection; `chat` is the bridge's ChatConversation."""
     connection = connection_of(chat.row)
@@ -70,10 +75,13 @@ def sender_for(chat):
         from helpdesk.channels.chatwoot import ChatwootSender
 
         return ChatwootSender(chat.client)
+    account = chat.row.get("messaging_account")
     path = SENDERS.get(connection)
     if not path:
-        frappe.throw(unconnected_text(connection))
-    return frappe.get_attr(path)(chat.row.get("messaging_account"))
+        from helpdesk.channels.direct import UnconnectedSender
+
+        return UnconnectedSender(connection, account)
+    return frappe.get_attr(path)(account)
 
 
 def adapter_for(source: str | None):
