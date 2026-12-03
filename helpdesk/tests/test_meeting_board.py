@@ -678,3 +678,133 @@ class TestEditMeeting(BoardCase):
             self.edit(name, subject="Sales review (moved)")
 
         self.assertEqual(update.call_args.args[0].subject, "Sales review (moved)")
+
+
+class TestActionItemTasks(BoardCase):
+    """Action items naming TBO staff become their tasks (helpdesk/meeting_tasks.py)."""
+
+    # the same minutes as TestMinutes, without running its tests again
+    minutes = TestMinutes.minutes
+
+    def save(self, name: str, *actions: tuple[str, str, str]) -> dict:
+        return self.as_user(
+            ORGANISER[0],
+            meetings.save_minutes,
+            name,
+            json.dumps(
+                self.minutes(
+                    action_items=[
+                        {"action": a, "responsible": r, "deadline": d}
+                        for a, r, d in actions
+                    ]
+                )
+            ),
+        )
+
+    def mails_to(self, email: str) -> list[dict]:
+        return [
+            c.kwargs
+            for c in self.sendmail.call_args_list
+            if c.kwargs["recipients"] == [email]
+        ]
+
+    def assignees(self, task: str) -> list[str]:
+        return frappe.get_all(
+            "ToDo",
+            filters={
+                "reference_type": "Task",
+                "reference_name": task,
+                "status": "Open",
+            },
+            pluck="allocated_to",
+        )
+
+    def test_an_action_for_someone_in_it_becomes_their_task(self):
+        name = self.started()
+        self.sendmail.reset_mock()
+
+        saved = self.save(
+            name,
+            ("Send the price list", f"{COLLEAGUE[1]}, Sales Executive", "2026-12-10"),
+            ("Review the proposal", "Client", "2026-12-12"),
+        )
+
+        self.assertEqual(len(saved["tasks"]), 1)
+        task = frappe.get_doc("Task", saved["tasks"][0]["task"])
+        self.assertEqual(task.subject, "Send the price list")
+        self.assertEqual(str(task.exp_end_date), "2026-12-10")
+        self.assertFalse(task.project)
+        self.assertIn("Sales review", task.description)
+        self.assertEqual(self.assignees(task.name), [COLLEAGUE[0]])
+        # the item remembers who it named and the task it became
+        item = frappe.get_doc("HD Meeting Minutes", name).action_items[0]
+        self.assertEqual((item.responsible_user, item.task), (COLLEAGUE[0], task.name))
+        # an email at once with their actions, and a note in TBO Support
+        mails = self.mails_to(COLLEAGUE[0])
+        self.assertEqual(len(mails), 1)
+        self.assertTrue(mails[0]["subject"].startswith("Action items for you"))
+        self.assertTrue(mails[0]["now"])
+        self.assertIn("Send the price list", mails[0]["message"])
+        self.assertNotIn("Review the proposal", mails[0]["message"])
+        self.assertTrue(
+            frappe.db.exists(
+                "HD Notification",
+                {
+                    "user_to": COLLEAGUE[0],
+                    "notification_type": "Assignment",
+                    "reference_doctype": "Task",
+                    "reference_name": task.name,
+                },
+            )
+        )
+
+    def test_saving_again_keeps_the_task_and_moves_its_deadline(self):
+        name = self.started()
+        action = ("Send the price list", COLLEAGUE[1], "2026-12-10")
+        task = self.save(name, action)["tasks"][0]["task"]
+        self.sendmail.reset_mock()
+
+        again = self.save(name, (action[0], action[1], "2026-12-15"))
+
+        self.assertEqual(again["tasks"], [])
+        item = frappe.get_doc("HD Meeting Minutes", name).action_items[0]
+        self.assertEqual(item.task, task)
+        self.assertEqual(
+            str(frappe.db.get_value("Task", task, "exp_end_date")), "2026-12-15"
+        )
+        self.assertEqual(self.assignees(task), [COLLEAGUE[0]])
+        self.assertEqual(self.mails_to(COLLEAGUE[0]), [])
+
+    def test_a_name_that_matches_nobody_gets_no_task(self):
+        name = self.started()
+
+        saved = self.save(
+            name, ("Call the bank", "Someone Else, Accounts", "2026-12-10")
+        )
+
+        self.assertEqual(saved["tasks"], [])
+        self.assertFalse(
+            frappe.get_doc("HD Meeting Minutes", name).action_items[0].task
+        )
+
+    def test_the_organiser_gets_their_own_task_without_an_email(self):
+        name = self.started()
+        self.sendmail.reset_mock()
+
+        saved = self.save(name, ("Share the deck", ORGANISER[1], "2026-12-10"))
+
+        self.assertEqual(self.assignees(saved["tasks"][0]["task"]), [ORGANISER[0]])
+        self.assertEqual(self.mails_to(ORGANISER[0]), [])
+
+    def test_a_sales_employee_is_emailed_but_given_no_task(self):
+        from helpdesk.content_team import SALES_EMPLOYEE_ROLE
+
+        # not in the meeting: any active employee can be named
+        frappe.get_doc("User", OTHER[0]).add_roles(SALES_EMPLOYEE_ROLE)
+        name = self.started()
+        self.sendmail.reset_mock()
+
+        saved = self.save(name, ("Send the quote", OTHER[1], "2026-12-10"))
+
+        self.assertEqual(saved["tasks"], [])
+        self.assertEqual(len(self.mails_to(OTHER[0])), 1)

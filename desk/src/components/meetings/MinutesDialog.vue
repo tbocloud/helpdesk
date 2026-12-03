@@ -153,13 +153,19 @@
             :placeholder="__('What needs doing')"
             :rows="2"
           />
-          <TextInput
-            v-model="item.responsible"
-            :label="i === 0 ? __('Responsible') : undefined"
-            :aria-label="__('Responsible')"
-            :placeholder="__('Who does it')"
-            :list="`${formId}-people`"
-          />
+          <div class="flex flex-col gap-1">
+            <TextInput
+              v-model="item.responsible"
+              :label="i === 0 ? __('Responsible') : undefined"
+              :aria-label="__('Responsible')"
+              :placeholder="__('Who does it')"
+              :list="`${formId}-people`"
+            />
+            <!-- a TBO person named here is given a task when the minutes are saved -->
+            <p v-if="item.task" class="text-p-xs text-ink-gray-5">
+              {{ __("Task {0}", item.task) }}
+            </p>
+          </div>
           <TextInput
             v-model="item.deadline"
             type="date"
@@ -297,6 +303,8 @@ interface Action {
   action: string;
   responsible: string;
   deadline: string;
+  /** the task in TBO Support this action item became (meeting_tasks) */
+  task?: string | null;
 }
 
 const form = reactive({
@@ -333,6 +341,7 @@ const load = createResource({
       action: a.action || "",
       responsible: a.responsible || "",
       deadline: a.deadline || "",
+      task: a.task || null,
     }));
     if (!form.discussion_points.length) addPoint();
     if (!form.action_items.length) addAction();
@@ -384,8 +393,13 @@ function problem(): string {
 
 const save = createResource({
   url: "helpdesk.api.meetings.save_minutes",
-  onSuccess() {
-    toast.success(__("Minutes saved."));
+  onSuccess(data: { tasks?: { task: string }[] }) {
+    const given = data?.tasks?.length || 0;
+    toast.success(
+      given
+        ? __("Minutes saved. {0} action items given as tasks.", String(given))
+        : __("Minutes saved.")
+    );
     if (props.inProgress) askComplete.value = true;
     else finish(false);
   },
