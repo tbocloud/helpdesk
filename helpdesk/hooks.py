@@ -100,6 +100,9 @@ scheduler_events = {
             "helpdesk.ai_gateway.watch",
             # a voice note or file whose reading never finished: the AI answers the chat anyway
             "helpdesk.inbox_media.finish_stale",
+            # a TBO Chat delivery whose job was lost (a restart, the time limit) is queued again,
+            # up to 3 tries, then Failed (docs/messages.md, phase 36.1)
+            "helpdesk.chatwoot_bridge.requeue_lost_events",
         ],
         # every 10 minutes: new hub errors to the team's chat channel
         "*/10 * * * *": [
