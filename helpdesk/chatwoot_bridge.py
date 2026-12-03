@@ -63,6 +63,7 @@ from helpdesk import (
 from helpdesk.ai_engine import call_haiku
 from helpdesk.ai_suggestion import find_related_articles, is_ai_configured
 from helpdesk.api.ticket_ai import html_to_text, text_to_html, truncate
+from helpdesk.channels.chatwoot import ChatwootAdapter
 from helpdesk.consts import CHAT_PLACEHOLDER_DOMAIN
 from helpdesk.utils import get_customers
 
@@ -172,17 +173,25 @@ def resolved_text() -> str:
 
 
 def receive_webhook(source: str, raw: bytes, headers, token: str | None = None) -> dict:
-    """Verify, deduplicate and log one delivery, then process it in the background."""
-    settings = frappe.get_single(SETTINGS)
-    settings.verify_webhook(source, raw, headers, token)
+    """Chatwoot's account or bot webhook (`source`): verify, deduplicate and log the delivery, then
+    process it in the background (channels.chatwoot.ChatwootAdapter)."""
+    return receive(ChatwootAdapter(source), raw, headers, token)
 
-    payload = parse_payload(raw)
-    event = str(payload.get("event") or "")
-    note = ignore_reason(settings, event, payload)
-    if note:
-        return {"ok": True, "ignored": note}
 
-    key = event_key(event, payload, raw)
+def receive(adapter, raw: bytes, headers, token: str | None = None) -> dict:
+    """A delivery of any connection (its adapter, helpdesk/channels): verified, then each event in
+    it deduplicated, logged and processed in the background. Chatwoot sends one event a delivery;
+    Meta may send several, which answer {"ok": True, "deliveries": [...]}."""
+    adapter.verify(raw, headers, token)
+    results = [store_delivery(adapter.source, d) for d in adapter.deliveries(raw)]
+    return results[0] if len(results) == 1 else {"ok": True, "deliveries": results}
+
+
+def store_delivery(source: str, delivery: dict) -> dict:
+    """One event logged as Queued and queued, once: its key makes any copy a duplicate."""
+    if delivery.get("ignored"):
+        return {"ok": True, "ignored": delivery["ignored"]}
+    key = delivery["key"]
     if frappe.db.exists(EVENT, key):
         return {"ok": True, "duplicate": True}
     try:
@@ -190,12 +199,12 @@ def receive_webhook(source: str, raw: bytes, headers, token: str | None = None) 
             {
                 "doctype": EVENT,
                 "event_key": key,
-                "event": event,
+                "event": delivery["event"],
                 "source": source,
-                "conversation_id": conversation_id_of(event, payload),
+                "conversation_id": cint(delivery.get("conversation_id")),
                 "status": QUEUED,
                 "tries": 1,
-                "payload": json.dumps(payload),
+                "payload": json.dumps(delivery["payload"]),
             }
         ).insert(ignore_permissions=True)
     except frappe.DuplicateEntryError:
@@ -437,11 +446,7 @@ def apply_event(doc) -> tuple[str, str | None]:
     for attempt in (1, 2):
         frappe.db.savepoint("chatwoot_event")
         try:
-            handled = ChatwootEvent(
-                frappe.get_single(SETTINGS),
-                doc.event,
-                frappe.parse_json(doc.payload or "{}"),
-            ).handle()
+            handled = handle_event(doc)
             return (PROCESSED if handled else IGNORED), None
         except SIBLING_RACE_ERRORS:
             if attempt == 2:
@@ -452,6 +457,17 @@ def apply_event(doc) -> tuple[str, str | None]:
             frappe.clear_last_message()
         except Exception:
             return fail_event(doc)
+
+
+def handle_event(doc) -> bool:
+    """The logged delivery in the shape (its connection's adapter; Chatwoot's already is), each
+    event of it handled by ChatwootEvent. Returns whether anything we track changed."""
+    settings = frappe.get_single(SETTINGS)
+    payload = frappe.parse_json(doc.payload or "{}")
+    handled = False
+    for event, shaped in channels.adapter_for(doc.source).to_shape(doc.event, payload):
+        handled = ChatwootEvent(settings, event, shaped).handle() or handled
+    return handled
 
 
 def fail_event(doc) -> tuple[str, str]:
