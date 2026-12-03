@@ -3,6 +3,7 @@
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 from helpdesk.api.copilot_worker import ensure_role as ensure_worker_role
+from helpdesk.channels import ensure_numbers as ensure_chat_numbers
 from helpdesk.content_team import ensure_role as ensure_content_team_role
 from helpdesk.copilot.teams import ensure_bot_user as ensure_teams_bot_user
 from helpdesk.monitor import ensure_user as ensure_monitor_user
@@ -18,3 +19,5 @@ def after_migrate():
     ensure_worker_role()
     ensure_teams_bot_user()
     ensure_monitor_user()
+    # phase 36.2: the numbers of direct chats and messages (helpdesk/channels)
+    ensure_chat_numbers()

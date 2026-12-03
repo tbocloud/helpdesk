@@ -9,6 +9,7 @@
 		"conversation",
 		"hd_ticket",
 		"chatwoot_message_id",
+		"channel_message_id",
 		"column_break_message",
 		"direction",
 		"sender_type",
@@ -50,10 +51,19 @@
 			"search_index": 1
 		},
 		{
-			"description": "The same message delivered twice (both webhooks, or a retry) stays one row.",
+			"description": "Our number for the message: Chatwoot's id, or from 1,000,000,000 on a direct channel. The same message delivered twice (both webhooks, or a retry) stays one row.",
 			"fieldname": "chatwoot_message_id",
 			"fieldtype": "Int",
 			"label": "Chatwoot Message ID",
+			"read_only": 1,
+			"unique": 1
+		},
+		{
+			"description": "The channel's own id of the message (a WhatsApp wamid, a Facebook or Instagram mid), on a direct channel. Duplicates and delivery ticks find the message by it.",
+			"fieldname": "channel_message_id",
+			"fieldtype": "Data",
+			"label": "Channel Message ID",
+			"length": 255,
 			"read_only": 1,
 			"unique": 1
 		},
@@ -185,7 +195,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-30 18:00:00.000000",
+	"modified": "2026-12-03 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Message",

@@ -13,6 +13,12 @@
 		"hd_ticket",
 		"hd_customer",
 		"contact",
+		"connection_section",
+		"connection",
+		"messaging_account",
+		"column_break_connection",
+		"channel_customer_id",
+		"channel_key",
 		"contact_section",
 		"contact_name",
 		"contact_email",
@@ -123,6 +129,50 @@
 			"fieldtype": "Link",
 			"label": "Contact",
 			"options": "Contact"
+		},
+		{
+			"collapsible": 1,
+			"fieldname": "connection_section",
+			"fieldtype": "Section Break",
+			"label": "Connection"
+		},
+		{
+			"description": "What carries the chat. Empty: Chatwoot (TBO Chat), as for every chat before phase 36.",
+			"fieldname": "connection",
+			"fieldtype": "Select",
+			"in_standard_filter": 1,
+			"label": "Connection",
+			"options": "\nChatwoot\nWhatsApp\nMessenger\nInstagram\nWebsite",
+			"read_only": 1
+		},
+		{
+			"description": "Our WhatsApp number, Facebook Page, Instagram account or website the chat came to, when the channel is connected directly.",
+			"fieldname": "messaging_account",
+			"fieldtype": "Link",
+			"label": "Messaging Account",
+			"options": "HD Messaging Account",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_connection",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "The customer's id on the channel: their WhatsApp number, their Facebook or Instagram id, or the website visitor's id. Chatwoot fills it when it sends it, so a channel that moves keeps the customer's chat.",
+			"fieldname": "channel_customer_id",
+			"fieldtype": "Data",
+			"label": "Customer's ID on the Channel",
+			"read_only": 1,
+			"search_index": 1
+		},
+		{
+			"description": "One chat per customer and account on a direct channel: connection, account and customer id.",
+			"fieldname": "channel_key",
+			"fieldtype": "Data",
+			"label": "Channel Key",
+			"length": 255,
+			"read_only": 1,
+			"unique": 1
 		},
 		{
 			"fieldname": "contact_section",
@@ -459,7 +509,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-30 18:00:00.000000",
+	"modified": "2026-12-03 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Conversation",

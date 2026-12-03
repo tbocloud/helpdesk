@@ -656,6 +656,7 @@ class ChatConversation:
                 "contact_email",
                 "contact_phone",
                 "chatwoot_contact_id",
+                "channel_customer_id",
                 "identity_verified",
                 "contact",
                 "hd_customer",
@@ -676,6 +677,11 @@ class ChatConversation:
             self.row.inbox_id = cint(details["inbox_id"])
         if sender.get("id"):
             self.row.chatwoot_contact_id = cint(sender["id"])
+        # the customer's id on the channel (a WhatsApp number, a Facebook or Instagram id): when
+        # the channel moves from Chatwoot (phase 36), the customer's chat goes on in this row
+        source_id = str((details.get("contact_inbox") or {}).get("source_id") or "")
+        if source_id.strip():
+            self.row.channel_customer_id = source_id.strip()[:140]
         if (sender.get("name") or "").strip():
             self.row.contact_name = sender["name"].strip()[:140]
         email = validate_email_address((sender.get("email") or "").strip())
