@@ -8,6 +8,7 @@
 bodies. Like the client, it never raises: a failure is logged and answered with None.
 """
 
+import frappe
 from frappe.utils import cint
 
 from helpdesk.channels import CHATWOOT, ChatRef
@@ -88,3 +89,42 @@ class ChatwootSender:
             self.client, settings, contact, conversation_id
         )
         return ChatRef(conversation, contact)
+
+
+class ChatwootAdapter:
+    """Chatwoot's two webhooks (the account's and the agent bot's, `source`): each delivery is one
+    event, already in the shape. The checks are the bridge's (`chatwoot_bridge`): the signature
+    (HD Chatwoot Settings.verify_webhook), what needs no work (`ignore_reason`) and the key that
+    makes the other webhook's copy a duplicate (`event_key`)."""
+
+    def __init__(self, source: str):
+        self.source = source
+        self.settings = None
+
+    def verify(self, raw: bytes, headers, token: str | None = None):
+        from helpdesk.chatwoot_bridge import SETTINGS
+
+        self.settings = frappe.get_single(SETTINGS)
+        self.settings.verify_webhook(self.source, raw, headers, token)
+
+    def deliveries(self, raw: bytes) -> list[dict]:
+        """The delivery as one event to log, or why it needs no work (`ignored`)."""
+        from helpdesk import chatwoot_bridge as bridge
+
+        payload = bridge.parse_payload(raw)
+        event = str(payload.get("event") or "")
+        note = bridge.ignore_reason(self.settings, event, payload)
+        if note:
+            return [frappe._dict(ignored=note)]
+        return [
+            frappe._dict(
+                event=event,
+                key=bridge.event_key(event, payload, raw),
+                conversation_id=bridge.conversation_id_of(event, payload),
+                payload=payload,
+            )
+        ]
+
+    def to_shape(self, event: str, payload: dict) -> list[tuple[str, dict]]:
+        """Chatwoot's payload is the shape."""
+        return [(event, payload)]

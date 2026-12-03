@@ -1,10 +1,18 @@
 """Phase 36.2: one message shape in, one sender out (docs/meta-direct-design.md)."""
 
-from helpdesk import channels
+import json
+
+import frappe
+
+from helpdesk import channels, chatwoot_bridge
 from helpdesk.channels import ChatRef
-from helpdesk.channels.chatwoot import ChatwootSender
+from helpdesk.channels.chatwoot import ChatwootAdapter, ChatwootSender
 from helpdesk.chatwoot_bridge import ChatConversation, ChatwootClient
-from helpdesk.test_utils import enable_chatwoot_bridge, make_chat_conversation
+from helpdesk.test_utils import (
+    enable_chatwoot_bridge,
+    make_chat_conversation,
+    make_chatwoot_payload,
+)
 from helpdesk.tests.test_chatwoot_bridge import ChatwootCase
 
 FILES = [("receipt.png", b"\x89PNG fake", "image/png")]
@@ -133,3 +141,39 @@ class TestSenderFor(ChatwootCase):
         sender = channels.sender_for(chat)
         self.assertIsInstance(sender, ChatwootSender)
         self.assertIs(sender.client, chat.client)
+
+
+class TestChatwootAdapter(ChatwootCase):
+    def test_chatwoots_webhooks_are_read_by_its_adapter(self):
+        for source in ("account", "bot", None):
+            adapter = channels.adapter_for(source)
+            self.assertIsInstance(adapter, ChatwootAdapter)
+        payload = make_chatwoot_payload("message_created", conversation_id=self.cid)
+        self.assertEqual(
+            channels.adapter_for("account").to_shape("message_created", payload),
+            [("message_created", payload)],
+        )
+
+    def test_a_delivery_nobody_reads_fails_with_an_error_log(self):
+        name = f"unknown:{self.cid}"
+        frappe.get_doc(
+            {
+                "doctype": "HD Chatwoot Event",
+                "event_key": name,
+                "event": "message_created",
+                "source": "bot",
+                "status": "Queued",
+                "payload": json.dumps({}),
+            }
+        ).insert(ignore_permissions=True)
+        frappe.db.set_value("HD Chatwoot Event", name, "source", "carrier-pigeon")
+        # Error Log is a MyISAM table: a rollback never removes its rows
+        self.addCleanup(
+            frappe.db.delete,
+            "Error Log",
+            {"reference_doctype": "HD Chatwoot Event", "reference_name": name},
+        )
+        chatwoot_bridge.process_event(name)
+        self.assertEqual(
+            frappe.db.get_value("HD Chatwoot Event", name, "status"), "Failed"
+        )

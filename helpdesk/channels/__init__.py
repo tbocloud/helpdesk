@@ -23,6 +23,9 @@ DIRECT = (WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE)
 
 # the sender class of each direct connection (a dotted path); 36.3 to 36.5 add theirs
 SENDERS: dict[str, str] = {}
+# HD Chatwoot Event's source: Chatwoot's two webhooks, then each direct connection's adapter
+CHATWOOT_SOURCES = ("account", "bot")
+ADAPTERS: dict[str, str] = {}
 
 
 def connection_of(row) -> str:
@@ -41,6 +44,18 @@ def sender_for(chat):
     if not path:
         frappe.throw(unconnected_text(connection))
     return frappe.get_attr(path)(chat.row.get("messaging_account"))
+
+
+def adapter_for(source: str | None):
+    """What turns a logged delivery of this source into the shape (`to_shape`)."""
+    if not source or source in CHATWOOT_SOURCES:
+        from helpdesk.channels.chatwoot import ChatwootAdapter
+
+        return ChatwootAdapter(source or "account")
+    path = ADAPTERS.get(source)
+    if not path:
+        frappe.throw(_("No connection reads deliveries from {0}.").format(source))
+    return frappe.get_attr(path)()
 
 
 def outreach_sender(settings):
