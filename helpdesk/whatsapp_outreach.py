@@ -78,10 +78,11 @@ def auto_send(settings=None) -> bool:
     return inbox_ready(settings) and bool(settings.whatsapp_auto_send)
 
 
-def client(settings=None):
-    from helpdesk.chatwoot_bridge import ChatwootClient
+def sender(settings=None):
+    """What sends outreach: Chatwoot's WhatsApp inbox until WhatsApp moves (phase 36.3)."""
+    from helpdesk import channels
 
-    return ChatwootClient(settings or get_settings())
+    return channels.outreach_sender(settings or get_settings())
 
 
 def erp(method: str, post: bool = False, **params):
@@ -190,13 +191,13 @@ def sync_templates(settings=None) -> dict:
         raise SendFailure(
             _("Add the WhatsApp inbox ID and the TBO Chat connection first.")
         )
-    inbox = client(settings).get_inbox(cint(settings.whatsapp_inbox_id))
-    if inbox is None:
+    templates = sender(settings).templates(settings)
+    if templates is None:
         raise SendFailure(
             _("TBO Chat did not answer. Check the Chatwoot URL, account and token.")
         )
     approved = {}
-    for row in inbox.get("message_templates") or []:
+    for row in templates:
         if str(row.get("status") or APPROVED).upper() == APPROVED and row.get("name"):
             approved[(row["name"], row.get("language") or "en")] = body_of(row)
     existing = {
@@ -239,7 +240,8 @@ def body_of(template: dict) -> str:
 
 def contact_for(api, settings, to: str, name: str, known) -> int:
     """The Chatwoot contact for this number: the one the ERP remembers, else one found by
-    phone, else a new one."""
+    phone, else a new one. `api` is the ChatwootClient (channels.chatwoot.ChatwootSender's
+    start_chat)."""
     if known:
         return cint(known)
     found = api.search_contacts(to)
@@ -280,16 +282,15 @@ def deliver(
     chosen = plan({**facts, "body": text}, settings, template_name)
     if chosen["mode"] == "manual":
         raise NotReady(chosen["note"] or _("WhatsApp is not connected yet."))
-    api = client(settings)
-    contact = contact_for(api, settings, to, name, contact_id)
-    conversation = conversation_for(api, settings, contact, conversation_id)
+    outreach = sender(settings)
+    chat = outreach.start_chat(settings, to, name, contact_id, conversation_id)
     if chosen["mode"] == "text":
-        sent = api.post_message(conversation, text)
+        sent = outreach.send_text(chat, text)
         used = None
     else:
         template = find_template(chosen["template"], settings)
-        sent = api.post_template(
-            conversation,
+        sent = outreach.send_template(
+            chat,
             chosen["preview"],
             {
                 "name": template.template_name,
@@ -311,8 +312,9 @@ def deliver(
     return {
         "text": text if chosen["mode"] == "text" else chosen["preview"],
         "template": used,
-        "contact_id": str(contact),
-        "conversation_id": str(conversation),
+        # on a direct WhatsApp chat (36.3) there is no contact: empty, and a known one is ignored
+        "contact_id": str(chat.contact_id) if chat.contact_id else "",
+        "conversation_id": str(chat.conversation_id),
         "message_id": str(sent["id"]),
     }
 
