@@ -207,7 +207,7 @@
 import MediaLightbox, { type MediaItem } from "@/components/MediaLightbox.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { Button, FileUploadHandler, createResource, toast } from "frappe-ui";
+import { Button, createResource, toast } from "frappe-ui";
 import { computed, ref, useId, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideImagePlus from "~icons/lucide/image-plus";
@@ -215,17 +215,22 @@ import LucideLoaderCircle from "~icons/lucide/loader-circle";
 import LucidePlay from "~icons/lucide/play";
 import LucideRotateCw from "~icons/lucide/rotate-cw";
 import LucideX from "~icons/lucide/x";
+import {
+  type AttachmentRules,
+  acceptList,
+  attachmentProblem,
+  attachmentHint,
+  uploadTaskFile,
+} from "../taskAttachments";
 
 interface TaskAttachment extends MediaItem {
   uploaded_by: string;
   creation: string;
 }
 
-interface AttachmentList {
+interface AttachmentList extends AttachmentRules {
   attachments: TaskAttachment[];
   can_upload: boolean;
-  limits: Record<MediaItem["kind"], number>;
-  extensions: Record<MediaItem["kind"], string[]>;
 }
 
 interface QueuedUpload {
@@ -256,18 +261,7 @@ const list = createResource({
 });
 const data = computed(() => list.data as AttachmentList | undefined);
 const attachments = computed(() => data.value?.attachments ?? []);
-const extensions = computed(() => data.value?.extensions);
-const accept = computed(() =>
-  [...(extensions.value?.image ?? []), ...(extensions.value?.video ?? [])]
-    .map((e) => `.${e}`)
-    .join(",")
-);
-
-function typeList(kind: MediaItem["kind"]) {
-  return (extensions.value?.[kind] ?? [])
-    .map((e) => e.toUpperCase())
-    .join(", ");
-}
+const accept = computed(() => acceptList(data.value));
 
 watch(
   () => props.task,
@@ -279,66 +273,16 @@ watch(
   { immediate: true }
 );
 
-function megabytes(bytes: number) {
-  return String(Math.floor(bytes / 1024 / 1024));
-}
-
-const limitsHint = computed(() => {
-  const limits = data.value?.limits;
-  if (!limits) return "";
-  return __(
-    "Images ({0}) up to {1} MB, videos ({2}) up to {3} MB. You can also drop files here.",
-    typeList("image"),
-    megabytes(limits.image),
-    typeList("video"),
-    megabytes(limits.video)
-  );
-});
-
-function extension(name: string) {
-  return name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-}
-
-/** Why the server would refuse the file, said before it is sent; null when it looks fine. */
-function problem(file: File): string | null {
-  const ext = extension(file.name);
-  const d = data.value;
-  const kind = (["image", "video"] as const).find((k) =>
-    d?.extensions[k].includes(ext)
-  );
-  if (!d || !kind)
-    return __(
-      "{0} isn't an image or a video. Attach {1} or {2} files.",
-      file.name,
-      typeList("image"),
-      typeList("video")
-    );
-  const limit = d.limits[kind];
-  if (file.size > limit)
-    return kind === "image"
-      ? __(
-          "{0} is over {1} MB. Crop it or save it as JPG and try again.",
-          file.name,
-          megabytes(limit)
-        )
-      : __(
-          "{0} is over {1} MB. Trim the recording and try again.",
-          file.name,
-          megabytes(limit)
-        );
-  return null;
-}
+const limitsHint = computed(() => attachmentHint(data.value));
 
 // one at a time, so a refused file is reported by name and the rest still upload
 async function upload(files: File[]) {
   if (!data.value?.can_upload || !files.length) return;
   // the files belong to the task they were dropped on, even if another one opens meanwhile
-  const endpoint = `/api/method/helpdesk.api.task_attachments.upload_task_attachment?${new URLSearchParams(
-    { task: props.task }
-  )}`;
+  const task = props.task;
   const items = files.map((file) => {
     const item: QueuedUpload = { id: nextId++, name: file.name, progress: 0 };
-    const reason = problem(file);
+    const reason = attachmentProblem(file, data.value);
     if (reason) item.error = reason;
     return { file, item };
   });
@@ -349,15 +293,8 @@ async function upload(files: File[]) {
     // the reactive copy, so progress shows
     const row = queue.value.find((q) => q.id === item.id);
     if (!row) continue;
-    const handler = new FileUploadHandler();
-    handler.on("progress", (p: { uploaded: number; total: number }) => {
-      row.progress = Math.round((p.uploaded / p.total) * 100);
-    });
     try {
-      await handler.upload(file, {
-        upload_endpoint: endpoint,
-        private: true,
-      });
+      await uploadTaskFile(task, file, (percent) => (row.progress = percent));
       dismiss(row.id);
       added++;
     } catch (e: any) {
@@ -402,6 +339,9 @@ function onDrop(e: DragEvent) {
   dragging.value = false;
   if (data.value?.can_upload) upload([...(e.dataTransfer?.files ?? [])]);
 }
+
+/** For an opener whose other dialog added files to the same task. */
+defineExpose({ reload: () => list.reload() });
 
 const remove = createResource({
   url: "helpdesk.api.task_attachments.delete_task_attachment",

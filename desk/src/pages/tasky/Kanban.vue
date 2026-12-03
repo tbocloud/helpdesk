@@ -567,6 +567,7 @@
       :tracked-hours="completingTrackedHours"
       :for-review="completingForReview"
       @completed="onCompleted"
+      @attachments-changed="kanban.reload()"
     />
   </div>
 </template>
