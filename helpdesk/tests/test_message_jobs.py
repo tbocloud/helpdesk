@@ -13,11 +13,19 @@ from helpdesk.test_utils import (
     CHATWOOT_TEST_URL,
     enable_chatwoot_bridge,
     get_chat_conversation,
+    make_agent,
     make_chat_conversation,
     make_chatwoot_payload,
+    make_team,
     make_ticket,
 )
-from helpdesk.tests.test_chat_messages import DOWNLOAD, FakeDownload, MessagesCase, kept
+from helpdesk.tests.test_chat_messages import (
+    DOWNLOAD,
+    FakeDownload,
+    MessagesCase,
+    TicketsCase,
+    kept,
+)
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, ChatwootCase
 
 EVENT = "HD Chatwoot Event"
@@ -335,3 +343,24 @@ class TestNothingLeftBehind(ChatwootCase):
             chatwoot_bridge.requeue_lost_events()
         self.assertEqual((event(name).status, event(name).tries), ("Processed", 2))
         self.assertTrue(get_chat_conversation(self.cid))
+
+
+class TestFailedEventsShown(TicketsCase):
+    def failed(self):
+        from helpdesk.api import messages
+
+        return messages.get_failed_events()["failed"]
+
+    def test_admins_see_this_weeks_failed_deliveries(self):
+        before = self.failed()
+        make_event(self.cid, status="Failed", minutes_ago=60)
+        make_event(self.cid, status="Failed", minutes_ago=8 * 24 * 60)
+        make_event(self.cid, status="Processed", minutes_ago=60)
+        self.assertEqual(self.failed(), before + 1)
+
+    def test_others_who_use_messages_see_nothing(self):
+        make_event(self.cid, status="Failed", minutes_ago=60)
+        member = make_agent(f"front-{self.cid}@example.com")
+        make_team(self.team, members=[member])
+        frappe.set_user(member)
+        self.assertEqual(self.failed(), 0)

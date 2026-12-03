@@ -28,6 +28,8 @@ MAX_TEXT = 4096
 MAX_FILES = 10
 PAGE = 30
 MESSAGES_SHOWN = 200
+# deliveries that failed this many days back show on the screen, for admins (phase 36.1)
+FAILED_SHOWN_DAYS = 7
 STATES = {"Pending": "AI talking", "Open": "With a person", "Resolved": "Closed"}
 
 
@@ -860,6 +862,24 @@ def get_report(from_date: str | None = None, to_date: str | None = None) -> dict
     to_date = to_date or nowdate()
     from_date = from_date or add_days(to_date, -6)
     return inbox_purposes.report(from_date, to_date)
+
+
+@frappe.whitelist()
+@agent_only
+def get_failed_events() -> dict:
+    """For those who may read HD Chatwoot Event (admins): how many TBO Chat deliveries were not
+    processed in the last days, among them those whose job was lost three times (phase 36.1), so
+    a person looks at them. Zero for everyone else."""
+    from frappe.utils import add_days
+
+    from helpdesk.chatwoot_bridge import EVENT, FAILED
+
+    _require_use()
+    if not frappe.has_permission(EVENT, "read"):
+        return {"failed": 0, "days": FAILED_SHOWN_DAYS}
+    since = add_days(now_datetime(), -FAILED_SHOWN_DAYS)
+    failed = frappe.db.count(EVENT, {"status": FAILED, "creation": [">", since]})
+    return {"failed": failed, "days": FAILED_SHOWN_DAYS}
 
 
 def _require_purposes(chat):
