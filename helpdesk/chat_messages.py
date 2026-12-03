@@ -396,7 +396,7 @@ def close_as_spam(chat, user: str):
             )
         return
     if chat.row.status != "Resolved":
-        chat.client.toggle_status(chat.conversation_id, "resolved")
+        chat.sender.set_status(chat, "resolved")
         chat.set_values({"status": "Resolved"})
 
 

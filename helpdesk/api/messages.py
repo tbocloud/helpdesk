@@ -461,17 +461,19 @@ def send_message(
         )
     if not private:
         _take_over(chat)
-    if uploads:
-        posted = chat.client.post_files(
-            chat.conversation_id,
-            text,
-            [(f.file_name, content, mime) for f, content, mime in uploads],
-            private=private,
-        )
+    sent = [(f.file_name, content, mime) for f, content, mime in uploads] or None
+    if private:
+        # an internal note: it never reaches the customer (on a direct channel it stays here)
+        posted = chat.sender.note(chat, text, files=sent)
+    elif sent:
+        posted = chat.sender.send_files(chat, text, sent)
     else:
-        posted = chat.client.post_message(chat.conversation_id, text, private=private)
+        posted = chat.sender.send_text(chat, text)
     if posted is None:
-        frappe.throw(_("TBO Chat didn't take the message. Try again in a moment."))
+        frappe.throw(
+            chat.sender.last_error
+            or _("TBO Chat didn't take the message. Try again in a moment.")
+        )
     # Suggest mode's measure: the reply beside the AI's draft (sent as drafted, edited, not used)
     draft_use = None if private else ai_receptionist.draft_use(chat, typed)
     # what Chatwoot answers is the message; what we sent fills in anything it leaves out
@@ -619,8 +621,8 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
         frappe.throw(_("Fill in every blank of the template."))
     content = whatsapp_outreach.render(chosen, values)
     _take_over(chat)
-    posted = chat.client.post_template(
-        chat.conversation_id,
+    posted = chat.sender.send_template(
+        chat,
         content,
         {
             "name": chosen.template_name,
@@ -632,7 +634,10 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
         },
     )
     if not posted:
-        frappe.throw(_("TBO Chat didn't take the template. Try again in a moment."))
+        frappe.throw(
+            chat.sender.last_error
+            or _("TBO Chat didn't take the template. Try again in a moment.")
+        )
     kept = chat_messages.keep(
         chat,
         {"content": content, "message_type": "outgoing", **posted},
@@ -656,7 +661,7 @@ def take_over(name: str) -> dict:
 def _take_over(chat):
     if chat.row.status == "Pending":
         # as the bridge's user, not the bot: a person has the chat now
-        chat.client.toggle_status(chat.conversation_id, "open")
+        chat.sender.set_status(chat, "open")
         chat.set_values({"status": "Open"})
     ticket = chat.row.hd_ticket
     if ticket and not _assignees(ticket):
