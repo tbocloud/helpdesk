@@ -11,7 +11,15 @@
 		"enabled",
 		"column_break_account",
 		"channel_account",
-		"inbox_id"
+		"inbox_id",
+		"whatsapp_section",
+		"waba_id",
+		"display_number",
+		"webhook_url",
+		"column_break_whatsapp",
+		"access_token",
+		"app_secret",
+		"verify_token"
 	],
 	"fields": [
 		{
@@ -44,7 +52,7 @@
 			"fieldtype": "Column Break"
 		},
 		{
-			"description": "Our id on the channel: the WhatsApp phone number id, the Facebook Page id, the Instagram account id, or the website's key.",
+			"description": "Our id on the channel: the WhatsApp Phone Number ID (Meta: WhatsApp → API Setup), the Facebook Page id, the Instagram account id, or the website's key.",
 			"fieldname": "channel_account",
 			"fieldtype": "Data",
 			"label": "Our Account on the Channel",
@@ -57,11 +65,66 @@
 			"label": "Channels Row",
 			"no_copy": 1,
 			"read_only": 1
+		},
+		{
+			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"description": "From Meta's WhatsApp Manager and the app's settings. The token, the app secret and the verify token are kept encrypted and never shown again.",
+			"fieldname": "whatsapp_section",
+			"fieldtype": "Section Break",
+			"label": "WhatsApp"
+		},
+		{
+			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"description": "Meta: WhatsApp → API Setup. Its approved templates are read from it.",
+			"fieldname": "waba_id",
+			"fieldtype": "Data",
+			"label": "WhatsApp Business Account ID"
+		},
+		{
+			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"description": "The number customers write to, as they see it, for example +91 98765 43210.",
+			"fieldname": "display_number",
+			"fieldtype": "Data",
+			"label": "Display Number"
+		},
+		{
+			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"description": "Meta's callback URL for this site: give it with the verify token in Meta (docs/messages.md, 36.3).",
+			"fieldname": "webhook_url",
+			"fieldtype": "Data",
+			"label": "Webhook URL",
+			"no_copy": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_whatsapp",
+			"fieldtype": "Column Break"
+		},
+		{
+			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"description": "A system user's token that never expires, with whatsapp_business_messaging and whatsapp_business_management.",
+			"fieldname": "access_token",
+			"fieldtype": "Password",
+			"label": "Permanent Token"
+		},
+		{
+			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"description": "The Meta app's secret (App settings → Basic): every delivery from Meta is checked with it.",
+			"fieldname": "app_secret",
+			"fieldtype": "Password",
+			"label": "App Secret"
+		},
+		{
+			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"description": "Any long random text you choose; give Meta the same when you set the webhook.",
+			"fieldname": "verify_token",
+			"fieldtype": "Password",
+			"label": "Webhook Verify Token"
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-03 12:00:00.000000",
+	"modified": "2026-12-03 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Messaging Account",
