@@ -546,6 +546,9 @@ def file_rows(message: dict) -> list[dict]:
         )
         url = str(attachment.get("data_url") or attachment.get("external_url") or "")
         row = {"file_type": file_type, "source_url": url[:1000], "note": ""}
+        if attachment.get("file_name"):
+            # the customer's own name for a file a direct channel holds by id (a WhatsApp document)
+            row["file_name"] = safe_name(str(attachment["file_name"]))
         if file_type == "Story":
             # Meta does not allow keeping a story's media: only that the customer mentioned us
             row["source_url"] = ""
@@ -563,6 +566,33 @@ def file_rows(message: dict) -> list[dict]:
             row["note"] = str(attachment.get("fallback_title") or "")[:500]
         rows.append(row)
     return rows
+
+
+def ad_text(referral) -> str:
+    """One line for the ad (or post) a customer's message came from: a click-to-WhatsApp ad's
+    headline, text, address and id (phase 36.3, `content_attributes.referral`)."""
+    if not isinstance(referral, dict):
+        return ""
+    what = _("our post") if referral.get("source_type") == "post" else _("our ad")
+    said = " — ".join(
+        " ".join(str(referral.get(field)).split())
+        for field in ("headline", "body")
+        if referral.get(field)
+    )
+    where = ", ".join(
+        part
+        for part in (
+            str(referral.get("source_url") or ""),
+            _("id {0}").format(referral["source_id"])
+            if referral.get("source_id")
+            else "",
+        )
+        if part
+    )
+    if not (said or where):
+        return ""
+    line = _("From {0}: {1}").format(what, said or _("no headline"))
+    return (f"{line} ({where})" if where else line)[:1000]
 
 
 def preview(text: str, files: list[dict]) -> str:
@@ -626,6 +656,11 @@ def keep(
             "kind": kind or kind_of(message),
             "content": str(message.get("content") or "").strip(),
             "reply_to": reply_to(message) or None,
+            # the ad the customer came from (a direct channel's referral, phase 36.3)
+            "from_ad": ad_text(
+                (message.get("content_attributes") or {}).get("referral")
+            )
+            or None,
             "sent_at": stamp or now_datetime(),
             "status": status,
             "error": error,
@@ -807,9 +842,27 @@ def copy_files(message: str):
         doc.save(ignore_permissions=True)
 
 
+# a file a direct channel holds by its id (phase 36.3) and what fetches it: (content, name)
+MEDIA_FETCHERS = {"whatsapp-media:": "helpdesk.channels.whatsapp.fetch_media"}
+
+
+def fetcher_for(url: str):
+    prefix = next((p for p in MEDIA_FETCHERS if (url or "").startswith(p)), None)
+    return frappe.get_attr(MEDIA_FETCHERS[prefix]) if prefix else None
+
+
 def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]:
     """(note, (file url, name, size) or None)."""
     url = row.source_url
+    fetcher = fetcher_for(url)
+    if fetcher:
+        try:
+            data, name = fetcher(doc, row, limit)
+        except FileTooBig:
+            return _("Not copied: bigger than {0} MB.").format(limit // MB), None
+        except MediaNotFetched as e:
+            return _("Not copied yet: {0}").format(str(e)[:200]), None
+        return save_copy(doc, safe_name(name), data)
     if not host or urlparse(url).hostname != host:
         # only files TBO Chat itself serves; never an address a message could point anywhere
         return _("Not copied: the file isn't served by TBO Chat."), None
@@ -831,7 +884,13 @@ def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]
         )
     except requests.RequestException as e:
         return _("Not copied yet: {0}").format(str(e)[:200]), None
-    name = file_name(url, row.file_type, doc.chatwoot_message_id)
+    return save_copy(doc, file_name(url, row.file_type, doc.chatwoot_message_id), data)
+
+
+def save_copy(doc, name: str, data: bytes) -> tuple[str, tuple | None]:
+    """The file kept privately on the message: (note, (file url, name, size) or None). A file
+    Frappe won't keep (a broken picture or PDF fails its checks) is noted, never fails the job."""
+    frappe.db.savepoint("chat_file_copy")
     try:
         saved = frappe.get_doc(
             {
@@ -844,8 +903,16 @@ def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]
             }
         ).insert(ignore_permissions=True)
     except frappe.ValidationError as e:
+        frappe.db.rollback(save_point="chat_file_copy")
         frappe.clear_last_message()
         return _("Not copied: {0}").format(str(e)[:200]), None
+    except Exception as e:  # noqa: BLE001 - the file's own checks (pictures, PDFs) may raise anything
+        frappe.db.rollback(save_point="chat_file_copy")
+        frappe.clear_last_message()
+        return (
+            _("Not copied: the file is damaged ({0}).").format(type(e).__name__),
+            None,
+        )
     return "", (saved.file_url, name, len(data))
 
 
@@ -857,6 +924,10 @@ class RedirectRefused(Exception):
     pass
 
 
+class MediaNotFetched(Exception):
+    """A direct channel couldn't give the file; the text says why, in words."""
+
+
 def file_hosts(host: str) -> set[str]:
     """Where a file may come from: TBO Chat itself, and the hosts its storage sends files from
     when that is elsewhere (site config `chat_file_hosts`, for example an S3 bucket's host)."""
@@ -866,18 +937,36 @@ def file_hosts(host: str) -> set[str]:
     return {host, *(str(h).strip().lower() for h in extra if str(h).strip())}
 
 
-def download(url: str, limit: int, hosts: set[str]) -> bytes:
-    """The file's bytes, following at most MAX_REDIRECTS redirects, each to one of `hosts` only."""
+def download(
+    url: str,
+    limit: int,
+    hosts: set[str] | None = None,
+    headers: dict | None = None,
+    allowed=None,
+) -> bytes:
+    """The file's bytes, following at most MAX_REDIRECTS redirects, each only to an address
+    `allowed` takes (by default one of `hosts`). `headers` carry a direct channel's token
+    (phase 36.3): they go only to addresses `allowed` takes."""
+    if allowed is None:
+
+        def allowed(address: str) -> bool:
+            parsed = urlparse(address)
+            return parsed.scheme in ("http", "https") and parsed.hostname in (
+                hosts or set()
+            )
+
+    options = {"headers": headers} if headers else {}
     for _hop in range(MAX_REDIRECTS + 1):
         with requests.get(
-            url, stream=True, timeout=DOWNLOAD_TIMEOUT, allow_redirects=False
+            url,
+            stream=True,
+            timeout=DOWNLOAD_TIMEOUT,
+            allow_redirects=False,
+            **options,
         ) as response:
             if response.is_redirect:
                 url = urljoin(url, response.headers.get("Location") or "")
-                if (
-                    urlparse(url).scheme not in ("http", "https")
-                    or urlparse(url).hostname not in hosts
-                ):
+                if not allowed(url):
                     raise RedirectRefused
                 continue
             response.raise_for_status()
@@ -894,9 +983,14 @@ def download(url: str, limit: int, hosts: set[str]) -> bytes:
 
 
 def file_name(url: str, file_type: str, message_id) -> str:
-    name = unquote(urlparse(url).path.rsplit("/", 1)[-1]).strip()
-    name = "".join(ch for ch in name if ch.isalnum() or ch in "._- ")[:120].strip(" .")
+    name = safe_name(unquote(urlparse(url).path.rsplit("/", 1)[-1]))
     return name or f"{file_type.lower()}-{message_id}"
+
+
+def safe_name(name: str) -> str:
+    """A file name with only letters, digits and . _ - and spaces."""
+    name = "".join(ch for ch in str(name or "").strip() if ch.isalnum() or ch in "._- ")
+    return name[:120].strip(" .")
 
 
 # --- Move to Support ------------------------------------------------------------------------------

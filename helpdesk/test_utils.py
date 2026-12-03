@@ -3466,7 +3466,14 @@ def connect_fake_channel(test_case, name: str, **values):
             "doctype": "HD Messaging Account",
             "account_name": name,
             "connection": FAKE_CHANNEL_CONNECTION,
-            "channel_account": values.pop("channel_account", f"{name}-number"),
+            # a WhatsApp account is switched on only with Meta's ids and its secrets (36.3)
+            "channel_account": values.pop(
+                "channel_account", str(int(frappe.generate_hash(length=10), 16))
+            ),
+            "waba_id": "100200300",
+            "access_token": "fake-whatsapp-token",
+            "app_secret": "fake-app-secret",
+            "verify_token": "fake-verify-token",
             "enabled": 1,
             **values,
         }

@@ -3,10 +3,12 @@
 
 """A channel TBO Support connects to directly (phase 36, docs/meta-direct-design.md): one row per
 WhatsApp number, Facebook Page, Instagram account or website. 36.3 to 36.5 add each connection's
-settings (its secrets in Password fields).
+settings (its secrets in Password fields, which never go back to the browser).
 
 Each account has its row in HD Chatwoot Settings → Channels (`inbox_id`), so the switches In
 Messages and AI replies work for it as for a TBO Chat inbox."""
+
+import re
 
 import frappe
 from frappe import _
@@ -15,11 +17,15 @@ from frappe.model.document import Document
 from helpdesk import channels
 
 SETTINGS = "HD Chatwoot Settings"
+# what a WhatsApp account needs before it is switched on (docs/messages.md, 36.3)
+WHATSAPP_NEEDS = ("waba_id", "access_token", "app_secret", "verify_token")
 
 
 class HDMessagingAccount(Document):
     def validate(self):
         self.channel_account = (self.channel_account or "").strip()
+        if self.connection == channels.WHATSAPP:
+            self.check_whatsapp()
         other = frappe.db.get_value(
             "HD Messaging Account",
             {
@@ -34,6 +40,28 @@ class HDMessagingAccount(Document):
                     self.channel_account, other
                 )
             )
+
+    def check_whatsapp(self):
+        """Meta's ids are digits; an account is switched on only with everything it needs."""
+        from helpdesk.channels import whatsapp
+
+        self.waba_id = (self.waba_id or "").strip()
+        self.webhook_url = whatsapp.webhook_url()
+        if not self.enabled:
+            return
+        for field in ("channel_account", "waba_id"):
+            if self.get(field) and not re.fullmatch(r"\d+", self.get(field)):
+                frappe.throw(
+                    _("{0} is digits only.").format(_(self.meta.get_label(field)))
+                )
+        for field in WHATSAPP_NEEDS:
+            # a saved password reads as asterisks, a removed one as ""
+            if not self.get(field):
+                frappe.throw(
+                    _("{0}: add it before switching the account on.").format(
+                        _(self.meta.get_label(field))
+                    )
+                )
 
     def before_insert(self):
         self.inbox_id = channels.next_number()
