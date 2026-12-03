@@ -2,8 +2,8 @@
 
 **Status:** phases 32 to 35 built (32: steps 1–9; 33: company knowledge; 34: purposes and the AI receptionist; 35:
 voice notes, pictures, files and shared posts), waiting for the owner's local test; not released yet. Plan: the
-design repo's `phases/one-inbox-plan.md`, sections 5 to 8. Phase 36 (Meta directly, Chatwoot off): step 36.1 built,
-36.2 designed (see "Phase 36" below).
+design repo's `phases/one-inbox-plan.md`, sections 5 to 8. Phase 36 (Meta directly, Chatwoot off): steps 36.1 and
+36.2 built (see "Phase 36" below).
 
 TBO Support answers WhatsApp, Instagram, the Facebook Page and the website chat itself. Chatwoot (TBO Chat) stays
 underneath as the connection to Meta: staff work in TBO Support's **Messages** section and don't open Chatwoot.
@@ -850,7 +850,7 @@ Message File, HD Chatwoot Settings and HDS Model Pricing.
 
 The plan: the design repo's `phases/phase-36.md` (approved 1 Dec 2026). Chatwoot is switched off one channel at a
 time; until a channel moves, Chatwoot carries it as today. The design of step 36.2 (one message shape in, one sender
-out) is in [meta-direct-design.md](meta-direct-design.md), for review before it is built.
+out), the reviewer's decisions and what changed while building are in [meta-direct-design.md](meta-direct-design.md).
 
 ### 36.1 Reliability (built)
 
@@ -921,6 +921,58 @@ error.
 HD Chatwoot Event (the *Processing* status and *Tries*; needs a migrate), `hooks.py`.
 
 **Tests:** `helpdesk/tests/test_message_jobs.py`.
+
+### 36.2 One message shape in, one sender out (built)
+
+**No change in behaviour:** Chatwoot carries every chat as before, call for call. What changed is underneath, so
+that WhatsApp, Messenger, Instagram and the website chat can each be connected directly (36.3 to 36.5).
+
+**One shape in** (`helpdesk/channels/shape.py`): every message reaches Messages as Chatwoot's webhook sends it, the
+shape the whole section already reads. Each connection has an **adapter** that turns its webhook into that shape:
+- Chatwoot's (`channels.chatwoot.ChatwootAdapter`): the signature check, what needs no work and the event key, as
+  before; its payload already is the shape;
+- the direct channels' adapters come in 36.3 to 36.5, with what they share already built
+  (`channels/direct.py`: `customer_message`, `receipt`, `open_conversation`);
+- every connection's deliveries go into the same log (HD Chatwoot Event) and the same queue, claim and 5-minute check
+  (36.1). A delivery holding several messages (Meta's) logs each (`chatwoot_bridge.receive`).
+
+**One sender out** (`channels.sender_for(chat)`): staff replies, internal notes, files, templates, the AI's replies,
+the hand-over, Copilot's progress lines, the resolve message, status changes and WhatsApp outreach all go through
+the chat's sender:
+- **Chatwoot's** (`ChatwootSender`) makes exactly the calls TBO Support made before;
+- **a direct channel's** (`DirectSender`, written per channel from 36.3) numbers each message it sends and keeps the
+  channel's own id on it, so delivery ticks find it. **An internal note is never sent to a direct channel**: it stays
+  in TBO Support. Status, teams and labels are our own row's: nothing to tell the channel;
+- a direct connection whose sender isn't there yet sends nothing, and the Messages screen says why.
+
+**A chat's connection** (HD Chat Conversation):
+- **Connection**: empty means Chatwoot, so every existing chat stays Chatwoot's with no data patch;
+- **Messaging Account** and **Customer's ID on the Channel**: one conversation per customer and account, reopened
+  as Chatwoot reopens one;
+- Chatwoot's webhooks now fill the customer's id on the channel when they carry it (`contact_inbox.source_id`). When
+  a channel moves, the customer's first direct message takes over their Chatwoot chat by that id (on WhatsApp also
+  by the stored number), so their history and ticket go on in the same chat;
+- direct conversations and messages are numbered from 1,000,000,000 (a database sequence, `hd_chat_number_seq`, made
+  on install and migrate), above Chatwoot's numbers, in the same columns;
+- HD Chat Message keeps the channel's own message id (**Channel Message ID**).
+
+**HD Messaging Account** (new, System Manager): one row per WhatsApp number, Facebook Page, Instagram account or
+website TBO Support connects to directly, off by default. Each adds its own row to HD Chatwoot Settings → Channels,
+switched off (In Messages, AI replies); *Load inboxes* keeps these rows, and they never change the rule for TBO
+Chat's inboxes. Each channel's settings and secrets (Password fields) come with it in 36.3 to 36.5.
+
+**For DevOps:** a migrate (new doctype, new fields, the sequence). Nothing to set up.
+
+**Code:** `helpdesk/channels/` (`__init__.py`, `shape.py`, `chatwoot.py`, `direct.py`); the bridge's
+`ChatConversation.sender`, `receive`, `store_delivery` and `handle_event`; `ai_receptionist`, `api/messages`,
+`chat_messages` and `whatsapp_outreach` through the sender; HD Messaging Account; new fields on HD Chat
+Conversation, HD Chat Message, HD Chatwoot Inbox and HD Chatwoot Event.
+
+**Tests:** `helpdesk/tests/test_channels.py`: each Chatwoot sender call against the client call it replaces; a
+test-only direct channel (`connect_fake_channel`, `send_fake_channel` in `test_utils`) giving the same kept message,
+ticket and AI answer as Chatwoot; notes never reaching a direct sender; one conversation per customer; duplicates,
+batches, the takeover, delivery ticks, and a connection without its sender. The modules of phases 32 to 36.1 run
+unchanged.
 
 ## Next steps
 
