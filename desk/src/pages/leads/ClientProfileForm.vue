@@ -39,15 +39,28 @@
       @update:model-value="set('about', $event)"
     />
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <FormControl
-        data-profile-field="industry"
-        :model-value="modelValue.industry"
-        :label="__('Industry')"
-        required
-        maxlength="1000"
-        :disabled="disabled"
-        @update:model-value="set('industry', $event)"
-      />
+      <div class="flex flex-col gap-2">
+        <FormControl
+          :data-profile-field="industryChoice === OTHER ? null : 'industry'"
+          type="select"
+          :model-value="industryChoice"
+          :label="__('Industry')"
+          :options="industryOptions"
+          required
+          :disabled="disabled"
+          @update:model-value="pickIndustry"
+        />
+        <FormControl
+          v-if="industryChoice === OTHER"
+          data-profile-field="industry"
+          :model-value="modelValue.industry"
+          :placeholder="__('Type the industry')"
+          :aria-label="__('Other industry')"
+          maxlength="1000"
+          :disabled="disabled"
+          @update:model-value="set('industry', $event)"
+        />
+      </div>
       <FormControl
         :model-value="modelValue.size"
         :label="__('Size / users')"
@@ -103,8 +116,14 @@
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, FormControl } from "frappe-ui";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import LucideGlobe from "~icons/lucide/globe";
+import {
+  choices,
+  leadOptions,
+  loadLeadOptions,
+  type LeadOptions,
+} from "./leads";
 import type { ClientProfile } from "./proposals";
 
 const props = defineProps<{
@@ -123,6 +142,29 @@ const readOn = ref(false);
 
 function set<K extends keyof ClientProfile>(key: K, value: string) {
   emit("update:modelValue", { ...props.modelValue, [key]: value });
+}
+
+// Industry: the ERP site's industries (as on the lead form), or Others with the name typed
+const OTHER = "__other__";
+loadLeadOptions();
+const industries = computed(
+  () => (leadOptions.data as LeadOptions | undefined)?.industries ?? []
+);
+const industryOptions = computed(() => [
+  ...choices(industries.value, __("Choose an industry")),
+  { label: __("Others"), value: OTHER },
+]);
+// Others stays picked while its name is still empty
+const otherPicked = ref(false);
+const industryChoice = computed(() => {
+  const value = props.modelValue.industry;
+  if (value && industries.value.includes(value)) return value;
+  return value || otherPicked.value ? OTHER : "";
+});
+
+function pickIndustry(value: string) {
+  otherPicked.value = value === OTHER;
+  set("industry", value === OTHER ? "" : value);
 }
 
 const read = createResource({

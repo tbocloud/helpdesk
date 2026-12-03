@@ -411,9 +411,9 @@ function focusMissing() {
   const marked = document.querySelector<HTMLElement>(
     `[data-profile-field="${first.field}"]`
   );
-  const box = marked?.matches("input, textarea")
+  const box = marked?.matches("input, textarea, select")
     ? marked
-    : marked?.querySelector<HTMLElement>("input, textarea");
+    : marked?.querySelector<HTMLElement>("input, textarea, select");
   box?.scrollIntoView({ behavior: "smooth", block: "center" });
   box?.focus({ preventScroll: true });
 }

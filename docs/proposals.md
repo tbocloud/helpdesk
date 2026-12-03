@@ -335,6 +335,11 @@ points. In order:
 11. Before offering Generate, the chat asks for whatever required profile field is still empty
     (industry, pain points).
 
+**Industry field.** In the client profile form (`ClientProfileForm.vue`) Industry is a dropdown of
+the ERP site's industries (`get_options`' `industries`, the list the lead form uses) plus
+**Others**, which shows a box to type the industry. A value not on the list (typed, read from
+the website, or set by the chat) shows as Others with its text, so nothing is lost.
+
 **Off-script answers.** An answer that doesn't fit its question (an intent at the website step,
 words where a number was asked) and **any answer in Malayalam script** go, with the AI on, to
 `read_chat_answer`: one small structured call on the ERP site returns the English, the language,
