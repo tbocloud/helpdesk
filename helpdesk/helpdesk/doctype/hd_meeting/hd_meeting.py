@@ -655,7 +655,7 @@ def _due(filters: dict, flags: tuple[str, ...]):
     names = frappe.get_all(
         "HD Meeting",
         filters=filters,
-        or_filters={flag: 0 for flag in flags},
+        or_filters=dict.fromkeys(flags, 0),
         pluck="name",
     )
     for name in names:

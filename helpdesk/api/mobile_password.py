@@ -24,7 +24,12 @@ from frappe.twofactor import should_run_2fa
 from frappe.utils import add_days, now_datetime
 
 from helpdesk.api.mobile import API_VERSION, RATE_WINDOW_SECONDS
-from helpdesk.api.mobile_auth import check_app_user, issue_tokens, missing_scopes, refuse
+from helpdesk.api.mobile_auth import (
+    check_app_user,
+    issue_tokens,
+    missing_scopes,
+    refuse,
+)
 
 # per IP address (an office shares one), per minute; Frappe's own lockout counts per user
 PASSWORD_RATE_LIMIT = 10
@@ -53,7 +58,11 @@ def refresh_password_session(refresh_token: str) -> dict:
     ended = _("Your session ended. Sign in again.")
     row = frappe.db.get_value(
         "OAuth Bearer Token",
-        {"refresh_token": refresh_token or "", "status": "Active", "client": client.name},
+        {
+            "refresh_token": refresh_token or "",
+            "status": "Active",
+            "client": client.name,
+        },
         ["name", "user", "creation"],
         as_dict=True,
     )
@@ -66,7 +75,11 @@ def refresh_password_session(refresh_token: str) -> dict:
     if password_login_off():
         refuse("password_login_off", ended)
     if not frappe.db.get_value("User", row.user, "enabled"):
-        refuse("disabled_user", _("Your TBO account isn't set up for TBO Support."), frappe.PermissionError)
+        refuse(
+            "disabled_user",
+            _("Your TBO account isn't set up for TBO Support."),
+            frappe.PermissionError,
+        )
     check_app_user(row.user, client)
     return {"v": API_VERSION, "data": issue_tokens(row.user, client, refresh=True)}
 
@@ -109,7 +122,11 @@ def check_password(email: str, password: str) -> str:
     manager.authenticate(user=email, pwd=password or "")
     user = manager.user
     if user in BLOCKED_USERS:
-        refuse("blocked_user", _("This account can't sign in to TBO Smart."), frappe.PermissionError)
+        refuse(
+            "blocked_user",
+            _("This account can't sign in to TBO Smart."),
+            frappe.PermissionError,
+        )
     if should_run_2fa(user):
         refuse(
             "two_factor",
@@ -119,7 +136,9 @@ def check_password(email: str, password: str) -> str:
     if manager.force_user_to_reset_password():
         refuse(
             "password_expired",
-            _("Your password has expired. Set a new one on the TBO website, then sign in."),
+            _(
+                "Your password has expired. Set a new one on the TBO website, then sign in."
+            ),
             frappe.PermissionError,
         )
     return user
