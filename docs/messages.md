@@ -974,6 +974,186 @@ ticket and AI answer as Chatwoot; notes never reaching a direct sender; one conv
 batches, the takeover, delivery ticks, and a connection without its sender. The modules of phases 32 to 36.1 run
 unchanged.
 
+### 36.3 WhatsApp straight from Meta (built)
+
+Customers' WhatsApp messages come from Meta's WhatsApp Cloud API straight into TBO Support, and replies go straight
+back; Chatwoot keeps carrying every other channel, and the WhatsApp number until its webhook is moved (below).
+Everything after the message comes in is phases 32 to 35's: kept, a Messages ticket, the purpose, the AI
+receptionist, voice notes and pictures.
+
+**Settings: HD Messaging Account** (desk `/app/hd-messaging-account`, System Manager only), one per WhatsApp number:
+- **Our Account on the Channel**: the number's **Phone Number ID** (not the phone number);
+- **WhatsApp Business Account ID**, **Display Number** (for people), and, in Password fields, the **Permanent Token**,
+  the **App Secret** and a **Webhook Verify Token** you make up;
+- **Webhook URL**: shown, read-only: `https://<site>/api/method/helpdesk.api.meta_messages.whatsapp`;
+- **Off until switched on**. Switching it on checks the ids are digits and the WhatsApp Business Account ID, the token,
+  the app secret and the verify token are there. The secrets are kept encrypted: the form shows asterisks, and no
+  call returns them;
+- its row in HD Chatwoot Settings → **Channels** starts with *In Messages* and *AI replies* off: tick them. Like a
+  TBO Chat inbox, the account works only with HD Chatwoot Settings' *Enabled* and *Messages section* on.
+
+**The webhook** (`helpdesk/api/meta_messages.py`, read by `helpdesk/channels/whatsapp.py`):
+- **GET** (Meta's check of the address): `hub.mode=subscribe` and a `hub.verify_token` equal to an enabled account's
+  verify token (compared in constant time) answer `hub.challenge` as plain text; anything else is 403;
+- **POST** (a delivery): the `X-Hub-Signature-256` header must be the HMAC-SHA256 of the exact body with the app
+  secret of an enabled account (constant time) **before anything in it is read**; else refused (401). Only the
+  numbers of the accounts whose secret signed it are read; another number is ignored. A body over 3 MB is refused
+  (413);
+- each message and each delivery tick becomes one HD Chatwoot Event (source *whatsapp*, keys `wa:<wamid>` and
+  `wa-status:<wamid>:<status>`): Meta's retries are duplicates, and 36.1's queue, claim and 5-minute check cover
+  them. Meta gets its 200 at once; it retries a delivery for up to 7 days while it doesn't.
+
+**What comes in** (`whatsapp.read_message`, then `channels.direct.customer_message`):
+
+| Meta sends | Kept as |
+|---|---|
+| text | the text |
+| image, sticker / audio, voice note / video / document | a file row Image / Audio / Video / File, `source_url = whatsapp-media:<id>`; the caption is the text; a document keeps its file name |
+| location | a Location row (its map link) and "name, address" as the text |
+| contacts | a Contact row per card: "name, phone, email" |
+| reaction | the emoji, replying to the message it reacts to; a reaction taken back is not kept |
+| button (a template's quick reply) / interactive (button or list reply) | the button's title; its payload in `content_attributes.button_payload` |
+| `context` | *Reply To*: the message it answers, when we kept it |
+| `referral` (a click-to-WhatsApp ad or post) | **From an Ad** on the message ("From our ad: headline — text (link, id)"), a note on the Messages ticket, and a line the purpose reader and the AI read (`inbox_media.text_for_ai`) |
+| unsupported, or a kind not listed | a line saying WhatsApp didn't pass it on |
+| system (the customer changed number) | not kept |
+
+- **The customer's name** is their WhatsApp profile name (`contacts[].profile.name`), their number `+<wa_id>`.
+- **One chat per number and account**, as Chatwoot does (36.2): the first direct message of a customer **takes over
+  their old Chatwoot chat** on WhatsApp, found by their WhatsApp number (`channel_customer_id`), else by the phone
+  Chatwoot stored; a resolved chat reopens (with the AI where the account's AI replies are on).
+- **Meta's time decides which message is newer** (decision 2): a message keeps Meta's `timestamp` as its *Sent At*,
+  and on a direct chat "a newer message has come" (the AI's first reply, the receptionist) compares *Sent At* first,
+  the number only breaking a tie. A retried older message then never gets an answer meant for the newer one.
+
+**Delivery ticks:** `statuses[]` sent, delivered, read and failed move our message's *Status* forward only; a failed
+one keeps Meta's reason in words (*Why It Failed*), for example "More than 24 hours have passed since the customer
+last wrote: WhatsApp takes only an approved template now."
+
+**Files** (`whatsapp.fetch_media`, from `chat_messages.copy_files`):
+- the copy job asks Meta for the file's address (`GET /<media id>`, good for 5 minutes), checks it, and downloads
+  it with the token, within *Largest file* (HD Chatwoot Settings; Meta's own size is checked before any download);
+- **the token goes only to Meta's media servers, over https**: `lookaside.fbsbx.com`, `lookaside.facebook.com` and
+  `*.fbcdn.net`. Any other address, or a redirect that ends elsewhere, is not read: "Not copied yet: its address
+  isn't Meta's";
+- the file is named from Meta's type (`image-<n>.jpg`, `audio-<n>.ogg`) or the document's own name;
+- a file Frappe won't keep (a damaged picture or PDF fails Frappe's checks) is now noted on the row ("Not copied:
+  the file is damaged") instead of failing the copy job; this holds for Chatwoot's files too;
+- everything after the File (reading voice notes, pictures, CVs) is unchanged.
+
+**Sending** (`whatsapp.WhatsAppSender`, through the chat's sender as every connection's):
+- **text** to the customer's number; over WhatsApp's 4,096 characters it goes in parts;
+- **templates**: name, language and the blanks in order (`{{1}}`, `{{2}}`…; a named blank by its name): the reply
+  box's templates, the ticket update template after the 24 hours, and outreach;
+- **files**: uploaded to `/<phone number id>/media`, then sent by their media id: JPEG and PNG pictures (5 MB),
+  audio (AAC, AMR, MP3, MP4, Ogg; 16 MB), MP4 and 3GPP video (16 MB), anything else as a document (100 MB). Every
+  file is checked before anything is sent. The text is the caption of the first picture, video or document, else it
+  goes first on its own;
+- **notes never reach Meta** (DirectSender.note);
+- the token goes in the Authorization header, never in an address;
+- **Meta's refusals in words** (`whatsapp.error_words`) on the Messages screen, a failed tick and an Error Log
+  ("WhatsApp didn't take a message"):
+
+| Code | In words |
+|---|---|
+| 131047 | More than 24 hours have passed since the customer last wrote: only an approved template now |
+| 131026 | This number can't receive WhatsApp messages |
+| 130429, 131056 | Too many messages (for the number, or to this customer): tried again and still refused |
+| 131048, 131049, 131050 | Limited for spam reports; held back by Meta's marketing limit; the customer stopped marketing messages |
+| 131030 | The test number may only write to the numbers added to it in Meta |
+| 132000, 132001, 132005, 132007, 132012, 132015, 132016 | The template's blanks, language, length, content rules, format, paused or switched off |
+| 190, 10, 200 | The token expired or lacks `whatsapp_business_messaging` / `whatsapp_business_management` |
+| others | "Meta said: …" |
+
+- **Tried again after a wait** (2 s, then 5 s; `graph.retrying`): Meta's busy codes (130429, 131056, 131000, 131016,
+  133004, and the Graph API's own temporary ones) and its server errors. A message whose send got no answer at all
+  is **never sent again**: Meta may have sent it ("it may or may not have gone out").
+
+**Templates and outreach:**
+- WhatsApp outreach sends from the account when HD Chatwoot Settings → **WhatsApp inbox ID** is the account's
+  **Channels Row** number (Settings → TBO Chat → WhatsApp outreach); otherwise it goes through Chatwoot as before;
+- the lead's chat is found or made in TBO Support (`start_chat`: nothing is asked of Meta, an old Chatwoot chat is
+  taken over by the number; the ids the ERP remembers are Chatwoot's and are not needed), the message is kept in
+  Messages at once, and its ticks reach the ERP as before;
+- the approved templates are read from Meta (`/<WhatsApp Business Account ID>/message_templates`, every page) on
+  *Read from TBO Chat* in that settings page and **every day** (`whatsapp_outreach.refresh_templates`), into the same
+  template table the reply box and outreach use.
+
+**Not built:** the Messages chat thread doesn't show the ad line yet (the ticket and the AI have it); Meta's other
+webhook fields (template status, account updates) are not read; several WhatsApp accounts share one template table.
+
+**For DevOps:** a migrate (new fields on HD Messaging Account and HD Chat Message). The webhook is public by design:
+Meta can't sign in, so every call must prove itself (verify token or signature).
+
+**Code:** `helpdesk/channels/whatsapp.py`, `helpdesk/api/meta_messages.py`, `integrations/meta/graph.py` (`call`,
+`retrying`), `chat_messages` (`copy_one`'s media fetchers, `download`, `save_copy`, `ad_text`), the bridge's
+`newer_message_came` and `note_ad`, `channels.direct.newer_message`, `whatsapp_outreach` (`inbox_ready`,
+`keep_direct`, `refresh_templates`).
+
+**Tests:** `helpdesk/tests/test_whatsapp_direct.py` (deliveries shaped like Meta's documented examples, anonymised;
+a fake Graph API and media download): the GET check, signatures, every kind and tick, duplicates, the takeover,
+Meta's time, files (hosts, redirects, sizes), each send with the words and the retries, templates' pages, outreach,
+the settings, and one message all the way through (kept, ticket, purpose, the receptionist's answer sent on
+WhatsApp).
+
+#### The owner's steps in Meta for demo-tbo
+
+Never paste a token or secret into chat, a ticket or a document: only into the HD Messaging Account form.
+
+1. **Deploy and migrate** demo-tbo with this code. In HD Chatwoot Settings, *Enabled* and *Messages section* are on.
+2. **The test number.** developers.facebook.com → My Apps → the Meta app that carries TBO's WhatsApp (the one
+   Chatwoot uses) → **WhatsApp → API Setup**. Meta's free test number is there. Write down its **Phone number ID**
+   and the **WhatsApp Business Account ID** under it. Under *To*, add the phones that may get test messages (up to
+   5; each confirms with a code).
+3. **A permanent token.** business.facebook.com → Business settings → Users → **System users** → the existing one or
+   *Add* (Admin) → **Assign assets**: the app (full control) and the WhatsApp account (full control; for the test
+   number, its test WhatsApp Business Account) → **Generate new token**: the app, expiry **Never**, permissions
+   **`whatsapp_business_messaging`** and **`whatsapp_business_management`** → copy it (Meta shows it once). If the
+   test account can't be assigned, API Setup's temporary token (24 hours) is enough for a first try.
+4. **The app secret.** developers.facebook.com → the app → App settings → Basic → **App secret** → Show → copy.
+5. **The account in TBO Support.** demo-tbo → `/app/hd-messaging-account/new`: Name (e.g. *WhatsApp test*),
+   Connection **WhatsApp**, *Our Account on the Channel* = the **Phone number ID**, the WhatsApp Business Account ID,
+   the display number, the token, the app secret, and a **verify token** you make up (long and random) → tick
+   **Enabled** → Save. Note its **Webhook URL** and **Channels Row**.
+6. **Channels.** HD Chatwoot Settings → Channels → the account's row: tick **In Messages**, and **AI replies** if the
+   AI should answer.
+7. **Point the test number at demo-tbo, and only it.** The app's own callback URL is Chatwoot's and carries the live
+   number: don't change it. Instead, override the callback for the test WhatsApp Business Account (a terminal, or
+   Graph API Explorer with the token):
+   ```
+   curl -X POST "https://graph.facebook.com/v25.0/<TEST_WABA_ID>/subscribed_apps" \
+     -H "Authorization: Bearer <PERMANENT_TOKEN>" -H "Content-Type: application/json" \
+     -d '{"override_callback_uri": "<Webhook URL>", "verify_token": "<the verify token>"}'
+   ```
+   Meta checks the address at once (the GET above); the answer is `{"success": true}`. `GET
+   https://graph.facebook.com/v25.0/<TEST_WABA_ID>/subscribed_apps` then lists the app with `override_callback_uri`.
+   Check the exact call against Meta's page "Webhooks: override callback URL" first. (Only when the test number is
+   in an app of its own: set that app's webhook instead, WhatsApp → Configuration → Webhook → Edit: Callback URL and
+   Verify token → *Verify and save*.)
+8. **The `messages` field.** The app → WhatsApp → Configuration → Webhook fields → **messages → Subscribe** (on
+   already for Chatwoot's app: check it).
+9. **Try it** from one of the added phones: a text, a picture, a voice note, a location, a reply to our message, a
+   reaction. Each shows in Messages (WhatsApp) with its ticket; the AI answers on the phone where it is on; a reply
+   from Messages arrives with its ticks; after 24 hours of silence only a template goes.
+10. **Outreach and templates (optional).** Settings → TBO Chat → WhatsApp outreach: *WhatsApp inbox ID* = the
+   account's Channels Row → *Read from TBO Chat* reads the approved templates from Meta (the test account has
+   `hello_world`).
+
+#### Moving the live number from Chatwoot (later, at night, after a backup)
+
+1. A second HD Messaging Account for the live number: its Phone number ID and WhatsApp Business Account ID, the same
+   app's secret, the system user's permanent token (assigned the live WhatsApp account), a new verify token;
+   Enabled; its Channels row ticked. On the live hub this is the owner's step (guidance only).
+2. Move **only that WhatsApp Business Account's** webhook, as in step 7, with the live hub's Webhook URL:
+   `POST /v25.0/<LIVE_WABA_ID>/subscribed_apps` with `override_callback_uri` and `verify_token`. Meta then sends the
+   number's messages to TBO Support; the app's own callback stays Chatwoot's, so nothing else moves.
+3. Check a message from a phone arrives, in the customer's old chat (the takeover).
+4. Outreach: *WhatsApp inbox ID* = the new account's Channels Row, then *Read from TBO Chat*.
+5. **The way back:** the same POST with Chatwoot's address and verify token (`https://chat.teambackoffice.com/webhooks/whatsapp/+<number>`;
+   the verify token is in Chatwoot's WhatsApp inbox settings), or remove the override as Meta's page says (the app
+   subscribed again without `override_callback_uri`); then switch the account off and set *WhatsApp inbox ID* back to
+   Chatwoot's inbox. What came in meanwhile stays in TBO Support.
+
 ## Next steps
 
 1. The owner's test of phases 32 to 35, following [messages-test-guide.md](messages-test-guide.md).

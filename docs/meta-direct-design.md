@@ -2,7 +2,8 @@
 
 **Status:** reviewed 3 Dec 2026, the open questions answered (section 7), and **built** (section 8 lists what changed
 from this design while building). Plan: the design repo's `phases/phase-36.md`, step 36.2 (approved 1 Dec 2026).
-Step 36.1 (reliability) is built too. What is built, in short: `docs/messages.md`, "Phase 36".
+Steps 36.1 (reliability) and 36.3 (WhatsApp, section 9) are built too. What is built, in short: `docs/messages.md`,
+"Phase 36".
 
 **The goal of 36.2:** prepare the code so that WhatsApp, Messenger, Instagram and the website chat can each be
 connected straight to TBO Support (36.3 to 36.5), while Chatwoot keeps working exactly as today. **36.2 changes no
@@ -321,3 +322,24 @@ changed the design:
 - **A direct chat's ticket** says "Raised from a chat in Messages" instead of linking to a TBO Chat page.
 - **Errors in words:** a sender has `last_error`; the Messages screen shows it when a send fails (Chatwoot's is empty,
   so the screen says what it said before).
+
+## 9. 36.3 (WhatsApp) built: what changed from this design
+
+WhatsApp is built on this design as it stands (`docs/messages.md`, "36.3"). Where the building chose or changed:
+
+- **The webhook's address** is `helpdesk.api.meta_messages.whatsapp` (the plan named `helpdesk.api.meta.webhook`;
+  that module is the marketing app's).
+- **The Phone Number ID is the account's `channel_account`**, as section 2 said; the WhatsApp fields are on HD
+  Messaging Account, and switching an account on checks them.
+- **Outreach chooses its sender by the setting it has:** HD Chatwoot Settings → *WhatsApp inbox ID* equal to an
+  enabled WhatsApp account's Channels row sends from that account; no new setting. Since nothing comes back from
+  Meta, outreach keeps its own message on a direct chat (Chatwoot's copy came by webhook), so the ticks find it.
+- **An ad's details** (`referral`) are kept on HD Chat Message (*From an Ad*), noted on the Messages ticket as a
+  comment (no new ticket field) and read by the AI through `inbox_media.text_for_ai`.
+- **Sending:** a text over 4,096 characters goes in parts; with files, the text is the caption of the first file
+  that takes one. A send that got no answer from Meta is never repeated (only Meta's refusals with a busy code are).
+- **Files:** `copy_one` asks a fetcher per kind of `source_url` (`whatsapp-media:`); the token is sent only to Meta's
+  media hosts, and a redirect elsewhere is not read. A file Frappe won't keep (its own checks of a picture or PDF
+  raise) is now noted instead of failing the copy job, for Chatwoot's files too.
+- **Not logged:** WhatsApp's system notices (number changed) and a reaction taken back.
+
