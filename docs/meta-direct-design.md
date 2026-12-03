@@ -1,7 +1,8 @@
-# Phase 36.2: one message shape in, one sender out (design for review)
+# Phase 36.2: one message shape in, one sender out
 
-**Status:** design only, 3 Dec 2026. Nothing here is built yet. Plan: the design repo's `phases/phase-36.md`, step
-36.2 (approved 1 Dec 2026). Step 36.1 (reliability) is built: see `docs/messages.md`, "Phase 36".
+**Status:** reviewed 3 Dec 2026, the open questions answered (section 7), and **built** (section 8 lists what changed
+from this design while building). Plan: the design repo's `phases/phase-36.md`, step 36.2 (approved 1 Dec 2026).
+Step 36.1 (reliability) is built too. What is built, in short: `docs/messages.md`, "Phase 36".
 
 **The goal of 36.2:** prepare the code so that WhatsApp, Messenger, Instagram and the website chat can each be
 connected straight to TBO Support (36.3 to 36.5), while Chatwoot keeps working exactly as today. **36.2 changes no
@@ -71,18 +72,23 @@ message, ordering by `sent_at, chatwoot_message_id`.
 HD Chat Conversation gains:
 - **Connection** (`connection`, Select: Chatwoot, WhatsApp, Messenger, Instagram, Website): what carries the chat.
   Empty means Chatwoot, so old rows need no data patch;
-- **Our account on the channel** (`channel_account`, Data): the WhatsApp phone number id, the Page id, the Instagram
-  account id, or the website's key;
+- **Messaging Account** (`messaging_account`, a link to the new **HD Messaging Account**, decision 6): our WhatsApp
+  number, Page, Instagram account or website, which holds our id on the channel (`channel_account`: the phone
+  number id, the Page id, the Instagram account id, or the website's key);
 - **The customer's id on the channel** (`channel_customer_id`, Data): the WhatsApp number (`wa_id`), the Page-scoped
   id, the Instagram-scoped id, or the visitor id;
 - **`channel_key`** (Data, unique): `connection:account:customer`, empty on Chatwoot rows. MariaDB lets many rows
   leave a unique column empty, so old rows are untouched.
 
-A direct conversation still gets a `conversation_id`: a number from a counter that starts at **1,000,000,000**
-(Frappe's `tabSeries`, which hands out numbers under a row lock, on v15 and v16). Chatwoot's numbers are in the
-hundreds and stop growing when it is switched off, so the two never meet. The same for messages: a direct message's
-`id` (kept in `chatwoot_message_id`) comes from a second counter from 1,000,000,000. Frappe's Int column holds up to
-2,147,483,647, so that leaves over a billion of each.
+A direct conversation still gets a `conversation_id`: a number from **1,000,000,000** on. Chatwoot's numbers are in
+the hundreds and stop growing when it is switched off, so the two never meet. The same for messages: a direct
+message's `id` (kept in `chatwoot_message_id`). The numbers come from one database sequence (`hd_chat_number_seq`,
+section 8). Frappe's Int column holds up to 2,147,483,647, so that leaves over a billion.
+
+**From 36.3 on**, for direct connections, the checks "a newer message has come" (`first_reply` and the others that
+compare message numbers) compare `sent_at` (Meta's timestamp) first, with the number only as a tie-break: Meta may
+deliver a retried older message after a newer one, which then has the higher number. 36.2 doesn't change this for
+Chatwoot.
 
 **One conversation per customer and account**, as Chatwoot does here ("messages after a conversation is resolved
 reopen it", study 08 §2.3): a new message on a Resolved direct conversation reopens it. The ticket for each topic is
@@ -91,16 +97,17 @@ already separate (phase 32 step 2).
 **When a channel moves from Chatwoot**, the customer's old row should go on, not a second one start. So, in 36.2, the
 Chatwoot side fills `channel_customer_id` from Chatwoot's `contact_inbox.source_id` when a webhook carries it (for
 WhatsApp it is the number; for Messenger and Instagram the scoped id). In 36.3, the first direct message from a
-customer finds that row by channel and customer id and takes it over (sets *Connection* and `channel_key`). Its ids
-grow from 1,000,000,000 on, so ordering within the chat stays right.
+customer finds that row by channel and customer id, or on WhatsApp by the stored number, and takes it over (sets
+*Connection*, *Messaging Account* and `channel_key`). Its ids grow from 1,000,000,000 on, so ordering within the
+chat stays right. (Built in 36.2, `channels.direct.open_conversation`.)
 
 **HD Chat Message** gains `channel_message_id` (Data, unique, empty on Chatwoot rows). Duplicates from Meta (it
 retries for 7 days) and the delivery ticks find the message by it.
 
 **The Channels table** (HD Chatwoot Settings → Channels: which inboxes feed Messages and where the AI answers) is
 keyed by `inbox_id`. Each direct account (the number, the Page, the Instagram account, the website) gets a row in the
-same table, with an id from the same counter and *Our account on the channel*. `inbox_id` on its conversations is that
-row's id, so `in_messages_inbox` and `ai_replies_in` keep working.
+same table, linked to its HD Messaging Account, with a number from the same sequence. `inbox_id` on its conversations
+is that row's number, so `in_messages_inbox` and `ai_replies_in` keep working.
 
 **HD Chatwoot Event** stays the delivery log for every connection (renaming it costs a migration for nothing). Its
 `source` (account, bot) gains whatsapp, messenger, instagram and website; event keys get a prefix per connection
@@ -147,13 +154,13 @@ class Sender:
     def send_text(self, chat, text, as_ai=False) -> dict | None: ...
     def send_files(self, chat, text, files) -> dict | None: ...
     def send_template(self, chat, content, template) -> dict | None: ...
-    def note(self, chat, text) -> dict | None: ...           # internal: never reaches the customer
+    def note(self, chat, text, files=None) -> dict | None: ... # internal: never reaches the customer
     def set_status(self, chat, status, as_ai=False): ...      # open, resolved
-    def assign_team(self, chat, team_id): ...
+    def assign_team(self, chat, team_id, as_ai=False): ...
     def set_labels(self, chat, labels): ...
     def history(self, chat) -> list[dict]: ...                # the latest messages, in the shape
-    def templates(self) -> list[dict]: ...
-    def start_chat(self, phone, name) -> "chat": ...          # outreach
+    def templates(self, settings) -> list[dict] | None: ...
+    def start_chat(self, settings, to, name, contact_id=None, conversation_id=None) -> ChatRef: ...  # outreach
     can_answer_as_ai: bool                                    # today's `client.bot_token`
     last_error: str                                           # in words, for the screen
 ```
@@ -163,8 +170,8 @@ class Sender:
   `keep_posted`, `chat_messages.keep` and every `if posted is None` stay as they are.
 - **`ChatwootSender`** wraps `ChatwootClient` one to one: the same URLs, tokens (bridge user or bot) and bodies. The
   existing tests check those calls exactly (`FakeChatwootAPI`), so any difference shows.
-- **Notes never leave TBO Support on a direct channel:** `note()` keeps an HD Chat Message of kind Note and sends
-  nothing. On Chatwoot it posts a private message, as today. This is the one place where a mistake would reach a
+- **Notes never leave TBO Support on a direct channel:** `note()` sends nothing and returns the note in the shape,
+  which the caller keeps as an HD Chat Message of kind Note. On Chatwoot it posts a private message, as today. This is the one place where a mistake would reach a
   customer, so it gets its own tests.
 - **The direct senders** (36.3 to 36.5) use the Graph client we already have
   (`helpdesk/integrations/meta/graph.py`: versions, `MetaError`, the transient codes) with the channel's token, and
@@ -231,9 +238,9 @@ Chatwoot calls (URL, token, body) and the rows kept, so a change in behaviour fa
 5. **The Chatwoot adapter, in.** `receive_webhook` splits into the Chatwoot adapter (signature, event key, ignore
    rules, conversation number: `channels/chatwoot.py`) and the common part (store the event, queue it: 36.1). The
    endpoints in `api/chatwoot.py` stay as they are.
-6. **Schema** (one migrate): HD Chat Conversation `connection`, `channel_account`, `channel_customer_id`,
+6. **Schema** (one migrate): HD Chat Conversation `connection`, `messaging_account`, `channel_customer_id`,
    `channel_key`; HD Chat Message `channel_message_id`; HD Chatwoot Event `source` options; the Channels table's
-   *Our account on the channel*; the two counters (`channels.next_id`). The Chatwoot sync fills
+   link to HD Messaging Account (new); the number sequence (`channels.next_number`). The Chatwoot sync fills
    `channel_customer_id` from `contact_inbox.source_id`. Tests: an old row (empty *Connection*) works as Chatwoot.
 7. **The proof for 36.3:** a test-only adapter (`FakeChannel` in `test_utils`) that feeds the pipeline in the shape,
    with a fake sender. The same customer message through it and through Chatwoot gives the same kept rows, the same
@@ -249,13 +256,11 @@ Chatwoot calls (URL, token, body) and the rows kept, so a change in behaviour fa
 
 - **Message numbers as order.** Code takes a higher `id` as a newer message (`first_reply` skips a message when a
   newer one has come). Chatwoot numbers messages as they reach it; direct ids are given as the webhook reaches us.
-  Meta can deliver a retried older message after a newer one, which then gets a higher number. Mitigation: the
-  direct adapter compares Meta's `timestamp` too before answering; to settle in 36.3 with recorded payloads.
+  Meta can deliver a retried older message after a newer one, which then gets a higher number. Decided: from 36.3,
+  direct connections compare `sent_at` first (section 2).
 - **A note reaching a customer.** On Chatwoot a note is a private message. On a direct channel there is no private
   message: `note()` must never call Meta. Own tests (step 7).
-- **The ERP stores Chatwoot's ids.** Outreach returns `contact_id` and `conversation_id` to the ERP, which sends them
-  back next time (`known`). On WhatsApp direct, `contact_id` means nothing and `conversation_id` is ours. To check what
-  the ERP does with them before 36.3 (the ERP side is in another repo).
+- **The ERP stores Chatwoot's ids.** Settled (decision 7): no change in the ERP.
 - **Reopening.** Chatwoot's reopen rules (pending or open, with the bot or not) are reproduced in code, not observed.
   Recorded Chatwoot payloads of a reopen, on the website and on WhatsApp, decide the rule.
 - **Two rows for one customer** if Chatwoot's webhooks don't carry `contact_inbox.source_id`, or for rows made before
@@ -269,18 +274,50 @@ Chatwoot calls (URL, token, body) and the rows kept, so a change in behaviour fa
 - **Load.** Meta's batches become one event each, so a burst of 200 is 200 events; 36.1's queue and check apply. The
   load test on demo-tbo (36.1, not yet run) also covers this.
 
-## 7. Open questions for the reviewer
+## 7. Decisions (the reviewer, 3 Dec 2026)
 
-1. **The shape:** keep Chatwoot's shape as the one shape (recommended), or a new neutral one now?
-2. **Numbers:** direct conversations and messages numbered from 1,000,000,000 in the existing columns (recommended),
-   or new string keys and every use of `conversation_id` / `chatwoot_message_id` changed now (about 100 lines, more
-   risk)?
-3. **One conversation per customer and account,** reopened like Chatwoot today (recommended), or a new conversation
-   after each Resolved?
-4. **Taking over the old row** when a channel moves (by `channel_customer_id`, recommended), or a fresh row with the
-   old one left as history?
-5. **Field names:** *Connection* for what carries the chat (the plan says "Channel", but `channel` already holds
-   Chatwoot's channel type and stays as it is).
-6. **Settings home** for the direct channels (36.3): new fields in HD Chatwoot Settings, or a new doctype per account
-   (one row per number, Page or Instagram account; easier when there are several numbers)?
-7. **Outreach's ids in the ERP:** who checks the ERP side (another repo) before 36.3?
+1. **The shape:** Chatwoot's shape is the one shape.
+2. **Numbers:** direct conversations and messages are numbered from 1,000,000,000 in the existing Int columns. From
+   36.3 on, the "a newer message has come" checks compare `sent_at` first for direct connections, the number only as
+   a tie-break (section 2); Chatwoot's stay as they are.
+3. **One conversation per customer and account,** reopened as Chatwoot does today.
+4. **Take over the old row** by `channel_customer_id`, with the stored phone number as the WhatsApp fallback.
+5. **Field name:** `connection`.
+6. **Settings home:** a new doctype, **HD Messaging Account**, one row per account (WhatsApp number, Facebook Page,
+   Instagram account, website), its secrets in Password fields. It keeps HD Chatwoot Settings removable in 36.6 and
+   allows several numbers. 36.2 builds only the doctype and its link from the Channels table; the WhatsApp fields come
+   in 36.3.
+7. **Outreach's ids in the ERP.** The ERP is tbo_smart (`tbo_smart/outreach/whatsapp.py`, not this repo; no change
+   there). It stores `tbo_chat_contact_id` and `tbo_chat_conversation_id` on the Lead as strings and only sends them
+   back as `known`. With the takeover of old rows, its stored conversation ids keep working. On direct WhatsApp a
+   contact id has no meaning: the hub accepts a known Chatwoot contact id and ignores it there, and may return
+   `contact_id` empty (`whatsapp_outreach.deliver` does when the sender's chat has no contact).
+
+## 8. Built: what changed from this design
+
+The 8 steps of section 5 are built, in that order (commits `5d7104df` to the docs commit). Where the building
+changed the design:
+
+- **Numbers come from a database sequence**, not two `tabSeries` counters. `tabSeries` hands out a number under a
+  row lock held until the commit, and a direct message's number is taken inside the AI's job (minutes): every other
+  job would wait. A MariaDB/Postgres sequence (`hd_chat_number_seq`, from 1,000,000,000 to 2,147,483,647) holds no
+  lock. **One** sequence numbers conversations, messages and Channels rows, so a number is never used twice. It is
+  made on install and on every migrate (`channels.ensure_numbers`). Numbers taken by tests or failed jobs are skipped,
+  which is harmless.
+- **The conversation links its HD Messaging Account** (`messaging_account`) instead of holding our account id
+  (`channel_account` is on the account).
+- **Senders don't keep messages; the code that sends does, as today.** The one place that relied on Chatwoot's webhook
+  copy to keep a message, the AI's replies (`post_as_ai`), keeps it itself on a direct connection. A Chatwoot label
+  note (`on_labels`, `release_closed_ticket`) has no meaning on a direct channel: it is neither sent nor kept there.
+- **The Channels table:** a direct account's row never changes the rule for TBO Chat's inboxes (with none loaded,
+  every inbox but email is in); *Load inboxes* keeps direct rows; a new account's row starts switched off.
+- **Where things live:** the part every connection shares when a webhook arrives (`receive`, `store_delivery`) is in
+  `chatwoot_bridge`, next to the event log, its queue and `process_event`; the module may be renamed in 36.6.
+  Outreach's Chatwoot-only `contact_for` and `conversation_for` stay in `whatsapp_outreach`; the Chatwoot sender's
+  `start_chat` calls them.
+- **The inbound helpers for direct channels are built now** (`channels/direct.py`: `customer_message`, `receipt`,
+  `open_conversation` with the takeover and the reopen), since the proof of step 7 needs them. Reopen rule: pending
+  where the account's AI replies are on, else open.
+- **A direct chat's ticket** says "Raised from a chat in Messages" instead of linking to a TBO Chat page.
+- **Errors in words:** a sender has `last_error`; the Messages screen shows it when a send fails (Chatwoot's is empty,
+  so the screen says what it said before).
