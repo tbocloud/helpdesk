@@ -12,6 +12,7 @@ People are HDS Teams User rows, matched to agents by their Microsoft email. The 
 
 import json
 import re
+from urllib.parse import quote as url_quote
 
 import frappe
 import jwt
@@ -26,6 +27,7 @@ ISSUER = "https://api.botframework.com"
 TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 SCOPE = "https://api.botframework.com/.default"
 TEAMS_USER = "HDS Teams User"
+CHANNEL = "HDS Teams Channel"
 KEYS_KEY = "copilot-teams:keys"
 KEYS_REFRESHED_KEY = "copilot-teams:keys-refreshed"
 KEYS_REFRESH_SECONDS = 300
@@ -441,7 +443,148 @@ def reply_in(activity: dict, reply: dict) -> str | None:
     return result.get("id")
 
 
+# --- channels (Phase 38) ----------------------------------------------------------------------------
+# The bot is added to a team; it keeps the team's channels (HDS Teams Channel) and posts there
+# what the Workflows webhooks posted before. It never answers in a channel.
+
+
+def can_post(channel: str | None) -> bool:
+    """The bot is set up and still in this channel (an HDS Teams Channel's name)."""
+    return bool(
+        channel
+        and enabled()
+        and frappe.db.exists(CHANNEL, {"name": channel, "active": 1})
+    )
+
+
+def post_to_channel(channel: str | None, reply: dict) -> str | None:
+    """A new post in the channel, the same card as a direct message; the Teams message id. None
+    when the bot is off or no longer in the channel."""
+    if not can_post(channel):
+        return None
+    row = frappe.db.get_value(
+        CHANNEL, channel, ["channel_id", "service_url"], as_dict=True
+    )
+    result = call(
+        "POST",
+        row.service_url,
+        f"/v3/conversations/{url_quote(row.channel_id, safe=':@')}/activities",
+        activity_for(reply),
+    )
+    return result.get("id")
+
+
+def in_team(activity: dict) -> dict:
+    """The team a conversationUpdate is about ({} for a personal install)."""
+    return (activity.get("channelData") or {}).get("team") or {}
+
+
+def team_update(activity: dict):
+    """The bot added to a team or removed from it, or the team's channels changed."""
+    data = activity.get("channelData") or {}
+    team = in_team(activity)
+    bot = (activity.get("recipient") or {}).get("id")
+    event = data.get("eventType")
+    channel = data.get("channel") or {}
+    if event == "teamDeleted" or any(
+        m.get("id") == bot for m in activity.get("membersRemoved") or []
+    ):
+        set_active({"team_id": team.get("id")}, False)
+    elif any(m.get("id") == bot for m in activity.get("membersAdded") or []):
+        read_channels(activity)
+    elif event in ("channelCreated", "channelRenamed", "channelRestored"):
+        keep_channel(activity, channel.get("id"), channel.get("name"))
+    elif event == "channelDeleted" and channel.get("id"):
+        set_active({"channel_id": channel["id"]}, False)
+    elif event == "teamRenamed" and team.get("name"):
+        for name in frappe.get_all(
+            CHANNEL, filters={"team_id": team.get("id")}, pluck="name"
+        ):
+            doc = frappe.get_doc(CHANNEL, name)
+            doc.team_name = team["name"][:140]
+            doc.save(ignore_permissions=True)
+
+
+def read_channels(activity: dict):
+    """Every channel of the team the bot was just added to; channels no longer there go inactive.
+    When Bot Framework won't list them, the General channel (its id is the team's) is kept."""
+    team = in_team(activity)
+    if not team.get("id"):
+        return
+    try:
+        listed = call(
+            "GET",
+            activity["serviceUrl"],
+            f"/v3/teams/{url_quote(team['id'], safe=':@')}/conversations",
+        ).get("conversations")
+    except TeamsError:
+        frappe.log_error(title="Copilot Teams bot could not read a team's channels")
+        listed = None
+    if listed is None:
+        listed = [{"id": team["id"], "name": None}]
+    seen = set()
+    for channel in listed:
+        if channel.get("id"):
+            keep_channel(activity, channel["id"], channel.get("name"))
+            seen.add(channel["id"])
+    for row in frappe.get_all(
+        CHANNEL,
+        filters={"team_id": team["id"], "active": 1},
+        fields=["name", "channel_id"],
+    ):
+        if row.channel_id not in seen:
+            frappe.db.set_value(CHANNEL, row.name, "active", 0)
+
+
+def keep_channel(activity: dict, channel_id: str | None, channel_name: str | None):
+    """One channel of the team, active, with its name and where to post to it."""
+    if not channel_id:
+        return
+    team = in_team(activity)
+    name = frappe.db.get_value(CHANNEL, {"channel_id": channel_id})
+    doc = (
+        frappe.get_doc(CHANNEL, name)
+        if name
+        else frappe.new_doc(CHANNEL).update({"channel_id": channel_id})
+    )
+    team_name = team.get("name") or doc.team_name
+    if not team_name and team.get("id"):
+        # channel events don't name the team: another of its channels does
+        team_name = frappe.db.get_value(
+            CHANNEL, {"team_id": team["id"], "team_name": ["is", "set"]}, "team_name"
+        )
+    doc.update(
+        {
+            "team_id": team.get("id") or doc.team_id,
+            "team_name": (team_name or "")[:140] or None,
+            # the General channel has no name of its own
+            "channel_name": (channel_name or doc.channel_name or "")[:140] or None,
+            "service_url": activity.get("serviceUrl") or doc.service_url,
+            "tenant_id": ((activity.get("channelData") or {}).get("tenant") or {}).get(
+                "id"
+            )
+            or doc.tenant_id,
+            "active": 1,
+            "last_seen": frappe.utils.now_datetime(),
+        }
+    )
+    doc.save(ignore_permissions=True)
+
+
+def set_active(filters: dict, active: bool):
+    if not any(filters.values()):
+        return
+    for name in frappe.get_all(CHANNEL, filters=filters, pluck="name"):
+        frappe.db.set_value(CHANNEL, name, "active", 1 if active else 0)
+
+
 # --- who is who ------------------------------------------------------------------------------------
+
+
+def is_personal(activity: dict) -> bool:
+    """The activity comes from a person's own chat with the bot (not a channel or a group chat)."""
+    conversation = activity.get("conversation") or {}
+    return conversation.get("conversationType") in (None, "personal")
 
 
 def remember(activity: dict) -> str | None:
@@ -449,7 +592,7 @@ def remember(activity: dict) -> str | None:
     sender = activity.get("from") or {}
     aad = sender.get("aadObjectId")
     conversation = activity.get("conversation") or {}
-    personal = conversation.get("conversationType") in (None, "personal")
+    personal = is_personal(activity)
     if not aad:
         return None
     name = frappe.db.get_value(TEAMS_USER, {"aad_object_id": aad})
@@ -665,10 +808,27 @@ def handle_activity(activity: dict) -> dict | None:
         raise frappe.PermissionError("another tenant")
     kind = activity.get("type")
     if kind == "conversationUpdate":
+        if in_team(activity):
+            # the bot added to a team or removed, or the team's channels changed (Phase 38)
+            team_update(activity)
+            return None
         # the app was installed for the person: keep their chat so reminders can reach them
         bot = (activity.get("recipient") or {}).get("id")
         if any(m.get("id") == bot for m in activity.get("membersAdded") or []):
             remember(activity)
+        return None
+    if kind == "message" and not is_personal(activity):
+        # a channel or a group chat: one line, and Copilot never answers there, so nothing
+        # private shows to everyone in it
+        try:
+            reply_in(
+                activity,
+                assistant.text_card(
+                    _("Message me in a personal chat: I don't answer in channels.")
+                ),
+            )
+        except TeamsError:
+            frappe.log_error(title="Copilot Teams bot could not answer in a channel")
         return None
     if kind == "message":
         # the job carries a key, not the message: a failed job is kept for days in the job
@@ -684,6 +844,13 @@ def handle_activity(activity: dict) -> dict | None:
         )
         return None
     if kind == "invoke" and activity.get("name") == "adaptiveCard/action":
+        if not is_personal(activity):
+            # a card's button pressed in a channel or a group chat: nothing is done there
+            return invoke_answer(
+                assistant.text_card(
+                    _("Open this in your personal chat with TBO Copilot.")
+                )
+            )
         user = remember(activity)
         if not user:
             return invoke_answer(unknown_card(activity))
@@ -938,7 +1105,9 @@ def manifest() -> dict:
         "bots": [
             {
                 "botId": app_id(),
-                "scopes": ["personal"],
+                # team: it posts notifications in the channels it is added to (Phase 38);
+                # it answers only in a personal chat
+                "scopes": ["personal", "team"],
                 "supportsFiles": True,
                 "isNotificationOnly": False,
                 "commandLists": [

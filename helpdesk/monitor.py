@@ -430,13 +430,15 @@ def watch_heartbeats(now=None):
     """Every 5 minutes: a monitor that has gone quiet is reported to the infrastructure people
     (HDS Copilot Settings; else the Agent Managers), once an
     hour while it lasts, and once more when it is back. A monitor never heard from is not missed."""
+    from helpdesk.chat_notifications import INFRA_CHANNEL
     from helpdesk.copilot import people
     from helpdesk.copilot.pilot import _once, _tell_managers
 
     def tell(subject, doctype):
-        # Copilot People: Infrastructure, else Infrastructure Senior, else a Leader
+        # Copilot People: Infrastructure, else Infrastructure Senior, else a Leader; its
+        # channel copy only in the infrastructure channel (Phase 38)
         if not people.tell_infra(subject, doctype):
-            _tell_managers(subject, doctype)
+            _tell_managers(subject, doctype, channel=INFRA_CHANNEL)
 
     now = now or now_datetime()
     quiet_minutes = settings()["quiet_minutes"]

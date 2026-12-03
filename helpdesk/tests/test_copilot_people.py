@@ -823,6 +823,8 @@ class TestCopilotPeople(FrappeTestCase):
             told = people.tell_infra("The monitor went quiet")
         self.assertEqual(told, [INFRA[0], INFRA_SENIOR[0]])
         self.assertEqual(notify.call_args.args[0], [INFRA[0], INFRA_SENIOR[0]])
+        # only to them, never the shared escalation channel (Phase 38)
+        self.assertFalse(notify.call_args.kwargs["escalate"])
         # an approval nobody was given goes to both as well
         approval = frappe._dict(assigned_to=None, ticket=None, name="x", risk="normal")
         with patch.object(actions, "send_card") as card, patch(

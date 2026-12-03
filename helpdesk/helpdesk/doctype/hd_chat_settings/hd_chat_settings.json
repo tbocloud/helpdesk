@@ -13,6 +13,8 @@
 		"teams_section",
 		"teams_direct_webhook",
 		"teams_channel_webhook",
+		"teams_bot_channel",
+		"teams_infra_channel",
 		"error_alerts_section",
 		"post_error_alerts",
 		"ignored_error_titles",
@@ -82,6 +84,20 @@
 			"description": "Optional. Teams Workflow template \"Post to a channel when a webhook request is received\"."
 		},
 		{
+			"fieldname": "teams_bot_channel",
+			"fieldtype": "Link",
+			"label": "Escalation channel (TBO Copilot bot)",
+			"options": "HDS Teams Channel",
+			"description": "The TBO Copilot bot posts escalations, the error digest and stand-up summaries of departments without a channel here. Empty: the Escalation Channel Workflow URL."
+		},
+		{
+			"fieldname": "teams_infra_channel",
+			"fieldtype": "Link",
+			"label": "Infrastructure channel (TBO Copilot bot)",
+			"options": "HDS Teams Channel",
+			"description": "A standard channel in a team whose members are only the infrastructure people (a bot can't be added to a private channel). Alert notices (opened, resolved), repair lines, a quiet monitor and infrastructure actions that keep waiting go only here, never to the escalation channel. Empty: they are not posted."
+		},
+		{
 			"fieldname": "error_alerts_section",
 			"fieldtype": "Section Break",
 			"label": "Error Alerts"
@@ -112,7 +128,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-10-01 22:00:00.000000",
+	"modified": "2026-11-30 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Settings",

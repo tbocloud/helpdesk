@@ -84,8 +84,8 @@ class TestMaskedRead(ChatSettingsCase):
         )
 
     def test_the_last_delivery_problem_is_its_title_and_time_only(self):
-        make_error_log("Chat escalation not posted")
-        make_error_log("Some other error")
+        make_error_log("Chat escalation not posted", test_case=self)
+        make_error_log("Some other error", test_case=self)
 
         problem = call_as_user(MANAGER[0], API + "get_settings")["last_problem"]
 

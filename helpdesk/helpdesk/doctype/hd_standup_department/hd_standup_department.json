@@ -6,6 +6,7 @@
 	"engine": "InnoDB",
 	"field_order": [
 		"department",
+		"bot_channel",
 		"channel_webhook"
 	],
 	"fields": [
@@ -18,6 +19,14 @@
 			"reqd": 1
 		},
 		{
+			"description": "The Teams channel the TBO Copilot bot posts the department's summary in. Empty: the workflow URL below, else the escalation channel in Chat & Teams",
+			"fieldname": "bot_channel",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"label": "Teams channel (TBO Copilot bot)",
+			"options": "HDS Teams Channel"
+		},
+		{
 			"description": "The department's Teams channel workflow URL. Empty: the escalation channel in Chat & Teams",
 			"fieldname": "channel_webhook",
 			"fieldtype": "Password",
@@ -28,7 +37,7 @@
 	],
 	"istable": 1,
 	"links": [],
-	"modified": "2026-10-14 09:00:00.000000",
+	"modified": "2026-11-30 10:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Standup Department",

@@ -47,8 +47,14 @@ def _once(key: str, seconds: int) -> bool:
     )
 
 
-def _tell_managers(subject: str, doctype: str = "HDS Copilot Settings", name=None):
-    """The Leaders (Copilot People; with no Leader set, the Agent Managers)."""
+def _tell_managers(
+    subject: str,
+    doctype: str = "HDS Copilot Settings",
+    name=None,
+    channel: str = "escalation",
+):
+    """The Leaders (Copilot People; with no Leader set, the Agent Managers), and the escalation
+    channel; `channel="infra"`: the infrastructure channel instead (infrastructure news)."""
     from helpdesk.copilot.approvals import leaders
     from helpdesk.work_reminders import notify_users
 
@@ -59,6 +65,7 @@ def _tell_managers(subject: str, doctype: str = "HDS Copilot Settings", name=Non
         subject,
         escalate=True,
         once=False,
+        channel=channel,
     )
 
 
