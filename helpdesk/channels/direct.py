@@ -19,6 +19,7 @@ import re
 
 import frappe
 from frappe.query_builder import Order
+from frappe.utils import cint, get_datetime
 
 from helpdesk import channels
 from helpdesk.channels import shape
@@ -269,6 +270,34 @@ def number_for(channel_message_id: str | None) -> int:
         if known:
             return known
     return channels.next_number()
+
+
+def newer_message(conversation: str, message: dict) -> bool:
+    """Whether the customer wrote after `message` in this direct chat (decision 2): Meta may
+    deliver a retried older message after a newer one, which then has the higher number, so the
+    time it was sent decides; the number only breaks a tie."""
+    from helpdesk import chat_messages
+
+    number = cint(message.get("id"))
+    kept = (
+        frappe.db.get_value(MESSAGE, {"chatwoot_message_id": number}, "sent_at")
+        if number
+        else None
+    )
+    when = get_datetime(kept) if kept else chat_messages.sent_at(message)
+    row = frappe.qb.DocType(MESSAGE)
+    return bool(
+        frappe.qb.from_(row)
+        .select(row.name)
+        .where(row.conversation == conversation)
+        .where(row.direction == "In")
+        .where(
+            (row.sent_at > when)
+            | ((row.sent_at == when) & (row.chatwoot_message_id > number))
+        )
+        .limit(1)
+        .run()
+    )
 
 
 def conversation_row(name: str):

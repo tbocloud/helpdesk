@@ -844,12 +844,8 @@ class ChatConversation:
         if cint(self.row.ai_reply_count) >= max_replies:
             return self.hand_off(handoff_text())
 
-        message_id = cint(message.get("id"))
         messages = self.fetch_messages() or [message]
-        if any(
-            message_type_of(m) == "incoming" and cint(m.get("id")) > message_id
-            for m in messages
-        ):
+        if self.newer_message_came(message, messages):
             # a newer message is on its way; its job answers with the fuller chat
             return False
         if not ai_receptionist.within_limits(self.settings, self.row):
@@ -874,6 +870,20 @@ class ChatConversation:
             )
             return self.hand_off(failure_text())
         return self.act_on(decision, messages)
+
+    def newer_message_came(self, message: dict, messages: list[dict]) -> bool:
+        """Whether the customer wrote after `message`. Chatwoot numbers messages as they reach
+        it; on a direct channel the time Meta gives decides, the number only breaking a tie
+        (phase 36.3: a retried older message gets the higher number)."""
+        if channels.is_direct(self.row):
+            from helpdesk.channels import direct
+
+            return direct.newer_message(self.row.name, message)
+        message_id = cint(message.get("id"))
+        return any(
+            message_type_of(m) == "incoming" and cint(m.get("id")) > message_id
+            for m in messages
+        )
 
     def act_on(self, decision: dict, messages: list[dict]) -> bool:
         self.lock()
@@ -1366,7 +1376,9 @@ class ChatConversation:
     def fetch_messages(self) -> list[dict]:
         """The latest messages, oldest first; empty when Chatwoot can't be reached."""
         messages = [m for m in self.sender.history(self) if isinstance(m, dict)]
-        messages.sort(key=lambda m: cint(m.get("id")))
+        if not channels.is_direct(self.row):
+            # a direct chat's kept messages come in the order they were sent already
+            messages.sort(key=lambda m: cint(m.get("id")))
         return messages[-MAX_TRANSCRIPT_MESSAGES:]
 
 

@@ -921,6 +921,14 @@ def summary_note(conversation, reason: str):
 
 
 def newer_message(conversation, message: dict) -> bool:
+    """Whether the customer wrote after `message`: by Chatwoot's numbers, or on a direct channel
+    by the time Meta gives (phase 36.3)."""
+    from helpdesk import channels
+
+    if channels.is_direct(conversation.row):
+        from helpdesk.channels import direct
+
+        return direct.newer_message(conversation.row.name, message)
     return bool(
         frappe.db.exists(
             chat_messages.MESSAGE,
