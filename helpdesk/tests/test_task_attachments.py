@@ -11,6 +11,7 @@ from frappe.tests.utils import FrappeTestCase
 from helpdesk.api import task_attachments as api
 from helpdesk.tasky.api import get_kanban_tasks
 from helpdesk.test_utils import (
+    blank_pdf,
     call_as_user,
     hold_commits,
     make_assigned_task,
@@ -34,6 +35,10 @@ MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64
 MOV = b"\x00\x00\x00\x14ftypqt  " + b"\x01" * 64
 WEBM = b"\x1a\x45\xdf\xa3" + b"\x00" * 64
 EXE = b"MZ\x90\x00" + b"\x00" * 64
+# docx, xlsx and pptx are zip packages; doc, xls and ppt are OLE compound files
+OOXML = b"PK\x03\x04" + b"\x00" * 64
+OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+CSV = b"Ledger,Amount\nSales,1200\n"
 
 
 class TestTaskAttachments(FrappeTestCase):
@@ -93,11 +98,16 @@ class TestTaskAttachments(FrappeTestCase):
             {
                 "image": min(api.MAX_IMAGE_BYTES, api.get_max_file_size()),
                 "video": min(api.MAX_VIDEO_BYTES, api.get_max_file_size()),
+                "document": min(api.MAX_DOCUMENT_BYTES, api.get_max_file_size()),
             },
         )
         self.assertEqual(
             listed["extensions"],
-            {"image": api.IMAGE_EXTENSIONS, "video": api.VIDEO_EXTENSIONS},
+            {
+                "image": api.IMAGE_EXTENSIONS,
+                "video": api.VIDEO_EXTENSIONS,
+                "document": api.DOCUMENT_EXTENSIONS,
+            },
         )
 
         notes = frappe.get_all(
@@ -124,9 +134,32 @@ class TestTaskAttachments(FrappeTestCase):
             make_task_attachment(self.task, file_name, content, user=DEV_A[0])
         self.assertEqual(len(self.list_as(DEV_A)["attachments"]), 7)
 
+    def test_documents_are_taken(self):
+        for file_name, content in (
+            ("signed-uat.pdf", blank_pdf()),
+            ("report.docx", OOXML),
+            ("ledgers.xlsx", OOXML + b"\x01"),
+            ("deck.pptx", OOXML + b"\x02"),
+            ("old-report.doc", OLE),
+            ("old-ledgers.xls", OLE + b"\x01"),
+            ("old-deck.ppt", OLE + b"\x02"),
+            ("ledgers.csv", CSV),
+            ("steps.txt", b"1. Open checkout\n2. Click Pay\n"),
+        ):
+            make_task_attachment(self.task, file_name, content, user=DEV_A[0])
+        listed = self.list_as(DEV_A)["attachments"]
+        self.assertEqual(len(listed), 9)
+        self.assertEqual({a["kind"] for a in listed}, {"document"})
+        self.assertEqual(api.attachment_counts([self.task]), {self.task: 9})
+
     def test_other_types_and_renamed_files_are_refused(self):
         for file_name, content in (
-            ("brief.pdf", b"%PDF-1.4\n" + b"\x00" * 64),
+            ("archive.zip", OOXML),
+            ("setup.exe", EXE),
+            ("setup.pdf", EXE),
+            ("setup.txt", EXE),
+            ("photo.pdf", make_image_bytes("PNG")),
+            ("report.docx", OLE),
             ("setup.png", EXE),
             ("photo.png", make_image_bytes("JPEG")),
             ("clip.webm", MP4),
@@ -250,14 +283,14 @@ class TestTaskAttachments(FrappeTestCase):
             frappe.db.get_value("File", saved["name"], "attached_to_name"), self.task
         )
 
-    def test_board_cards_count_images_and_videos(self):
+    def test_board_cards_count_attachments(self):
         make_task_attachment(self.task, user=DEV_A[0])
         make_task_attachment(self.task, "clip.mp4", MP4, user=DEV_A[0])
-        # a file attached some other way that isn't media isn't counted
+        # a file of another type, attached some other way, isn't counted
         frappe.get_doc(
             {
                 "doctype": "File",
-                "file_name": "notes.txt",
+                "file_name": "notes.md",
                 "attached_to_doctype": "Task",
                 "attached_to_name": self.task,
                 "is_private": 1,

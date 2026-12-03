@@ -1,9 +1,9 @@
-"""Task attachments: screenshots and screen recordings that show an issue.
+"""Task attachments: screenshots, screen recordings and documents (PDF, Office, text).
 
 Each attachment is a private Frappe File attached to the Task, so opening
 /private/files/... (or the S3 download route) is decided by Frappe's File
 permission, which defers to read access on the Task (helpdesk.tasky.permissions).
-Only images and videos are taken, checked by extension and by their first bytes,
+Only the listed types are taken, checked by extension and by their first bytes,
 so a renamed file is refused. See docs/task-attachments.md.
 """
 
@@ -22,6 +22,9 @@ MAX_IMAGE_BYTES = 10 * MB
 MAX_VIDEO_BYTES = 50 * MB
 IMAGE_EXTENSIONS = ("png", "jpg", "jpeg", "webp", "gif")
 VIDEO_EXTENSIONS = ("mp4", "webm", "mov")
+# a report, a sheet or a signed PDF that goes with the work
+MAX_DOCUMENT_BYTES = 25 * MB
+DOCUMENT_EXTENSIONS = ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt")
 # the formats each extension may hold; mp4 and mov are the same container (ISO BMFF)
 FORMATS = {
     "png": "png",
@@ -32,14 +35,25 @@ FORMATS = {
     "mp4": "isobmff",
     "mov": "isobmff",
     "webm": "webm",
+    "pdf": "pdf",
+    # Office files since 2007 are zip packages; the older ones are OLE compound files
+    "docx": "zip",
+    "xlsx": "zip",
+    "pptx": "zip",
+    "doc": "ole",
+    "xls": "ole",
+    "ppt": "ole",
+    "csv": "text",
+    "txt": "text",
 }
 # top-level atoms an old QuickTime file may start with instead of "ftyp"
 QUICKTIME_ATOMS = (b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot")
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
 @frappe.whitelist()
 def list_task_attachments(task: str) -> dict:
-    """The task's images and videos, newest first, with what the user may do and
+    """The task's attachments, newest first, with what the user may do and
     the size limits the upload button checks before sending a file."""
     doc = _get_task(task)
     user = frappe.session.user
@@ -81,17 +95,17 @@ def attachment_rules() -> dict:
     """The types and size limits, for picking files before the task exists (New task)."""
     return {
         "limits": upload_limits(),
-        "extensions": {"image": IMAGE_EXTENSIONS, "video": VIDEO_EXTENSIONS},
+        "extensions": attachment_extensions(),
     }
 
 
 @frappe.whitelist(methods=["POST"])
 def upload_task_attachment(task: str) -> dict:
-    """Attach the uploaded image or video (multipart field "file") to the task."""
+    """Attach the uploaded file (multipart field "file") to the task."""
     request = getattr(frappe.local, "request", None)
     upload = request.files.get("file") if request else None
     if not upload:
-        frappe.throw(_("Choose an image or a video to upload."))
+        frappe.throw(_("Choose a file to upload."))
     return add_task_attachment(task, upload.filename, upload.stream.read())
 
 
@@ -158,27 +172,38 @@ def upload_limits() -> dict:
     return {
         "image": min(MAX_IMAGE_BYTES, site),
         "video": min(MAX_VIDEO_BYTES, site),
+        "document": min(MAX_DOCUMENT_BYTES, site),
+    }
+
+
+def attachment_extensions() -> dict:
+    return {
+        "image": IMAGE_EXTENSIONS,
+        "video": VIDEO_EXTENSIONS,
+        "document": DOCUMENT_EXTENSIONS,
     }
 
 
 def media_kind(file_name: str | None) -> str | None:
-    """ "image" or "video" by the file's extension; None for anything else."""
+    """ "image", "video" or "document" by the file's extension; None otherwise."""
     ext = _extension(file_name)
-    if ext in IMAGE_EXTENSIONS:
-        return "image"
-    if ext in VIDEO_EXTENSIONS:
-        return "video"
-    return None
+    return next(
+        (kind for kind, exts in attachment_extensions().items() if ext in exts), None
+    )
 
 
 def check_media(file_name: str, content: bytes) -> str:
-    """Refuse anything but an image or video whose bytes match its extension, or one
+    """Refuse anything but an allowed type whose bytes match its extension, or one
     over the size limit; returns its kind."""
     kind = media_kind(file_name)
     if not kind:
         frappe.throw(
-            _("Only images ({0}) and videos ({1}) can be attached.").format(
-                _type_list(IMAGE_EXTENSIONS), _type_list(VIDEO_EXTENSIONS)
+            _(
+                "Only images ({0}), videos ({1}) and documents ({2}) can be attached."
+            ).format(
+                _type_list(IMAGE_EXTENSIONS),
+                _type_list(VIDEO_EXTENSIONS),
+                _type_list(DOCUMENT_EXTENSIONS),
             )
         )
     if sniff_format(content) != FORMATS[_extension(file_name)]:
@@ -193,7 +218,9 @@ def check_media(file_name: str, content: bytes) -> str:
             _("{0} is larger than {1} MB, the limit for {2}.").format(
                 file_name,
                 round(limit / MB),
-                _("an image") if kind == "image" else _("a video"),
+                {"image": _("an image"), "video": _("a video")}.get(
+                    kind, _("a document")
+                ),
             )
         )
     return kind
@@ -214,11 +241,20 @@ def sniff_format(content: bytes) -> str | None:
         return "webm"
     if head[4:8] == b"ftyp" or head[4:8] in QUICKTIME_ATOMS:
         return "isobmff"
+    if head.startswith(b"%PDF-"):
+        return "pdf"
+    if head.startswith(b"PK\x03\x04"):
+        return "zip"
+    if head.startswith(OLE_MAGIC):
+        return "ole"
+    # CSV and plain text have no magic number: no NUL byte near the start is the tell
+    if content and b"\x00" not in content[:8192]:
+        return "text"
     return None
 
 
 def attachment_counts(tasks: list[str]) -> dict:
-    """{task: number of images and videos}, for showing on the task."""
+    """{task: number of images, videos and documents}, for showing on the task."""
     if not tasks:
         return {}
     rows = frappe.qb.get_query(
