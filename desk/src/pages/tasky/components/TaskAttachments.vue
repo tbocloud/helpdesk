@@ -13,7 +13,7 @@
         :id="headingId"
         class="flex items-center gap-2 text-xs text-ink-gray-5"
       >
-        {{ __("Images and videos") }}
+        {{ __("Attachments") }}
         <span
           v-if="attachments.length"
           class="font-mono tabular-nums text-ink-gray-6"
@@ -29,7 +29,7 @@
           @click="picker?.click()"
         >
           <template #prefix>
-            <LucideImagePlus class="size-4" aria-hidden="true" />
+            <LucidePaperclip class="size-4" aria-hidden="true" />
           </template>
         </Button>
         <input
@@ -62,7 +62,7 @@
       class="flex flex-col items-start gap-2"
     >
       <p class="text-p-sm text-ink-gray-6">
-        {{ errorText(list.error, __("Couldn't load the images and videos.")) }}
+        {{ errorText(list.error, __("Couldn't load the attachments.")) }}
       </p>
       <Button :label="__('Retry')" @click="list.reload()">
         <template #prefix>
@@ -134,16 +134,17 @@
         v-if="!attachments.length && !queue.length"
         class="text-p-sm text-ink-gray-5"
       >
-        {{ __("No images or videos yet.") }}
+        {{ __("No attachments yet.") }}
         <template v-if="list.data.can_upload">
-          {{ __("Add a screenshot or a screen recording to show the issue.") }}
+          {{
+            __(
+              "Add a screenshot, a screen recording or a document to show the issue or the work."
+            )
+          }}
         </template>
       </p>
-      <ul
-        v-else-if="attachments.length"
-        class="grid grid-cols-3 gap-2 sm:grid-cols-4"
-      >
-        <li v-for="(item, i) in attachments" :key="item.name" class="min-w-0">
+      <ul v-if="media.length" class="grid grid-cols-3 gap-2 sm:grid-cols-4">
+        <li v-for="(item, i) in media" :key="item.name" class="min-w-0">
           <button
             type="button"
             class="group relative block aspect-square w-full overflow-hidden rounded-lg border border-outline-gray-2 bg-surface-gray-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4"
@@ -185,6 +186,65 @@
           </button>
         </li>
       </ul>
+      <!-- documents open or download as they are; the lightbox is for what plays in it -->
+      <ul
+        v-if="documents.length"
+        :aria-label="__('Documents')"
+        class="flex flex-col gap-1.5"
+      >
+        <li
+          v-for="doc in documents"
+          :key="doc.name"
+          class="flex min-w-0 items-center gap-2 rounded-md border border-outline-gray-2 px-3 py-2 text-p-sm"
+        >
+          <component
+            :is="fileIcon(doc.file_name)"
+            class="size-4 shrink-0 text-ink-gray-6"
+            aria-hidden="true"
+          />
+          <a
+            :href="doc.file_url"
+            target="_blank"
+            rel="noopener"
+            class="min-w-0 flex-1 truncate text-ink-gray-8 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4"
+            >{{ doc.file_name }}</a
+          >
+          <span
+            class="shrink-0 font-mono text-xs tabular-nums text-ink-gray-6"
+            >{{ formatBytes(doc.file_size) }}</span
+          >
+          <a
+            :href="downloadHref(doc.file_url)"
+            :download="doc.file_name"
+            class="touch-target flex size-6 shrink-0 items-center justify-center rounded text-ink-gray-6 hover:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4"
+            :aria-label="__('Download {0}', doc.file_name)"
+            :title="__('Download')"
+          >
+            <LucideDownload class="size-4" aria-hidden="true" />
+          </a>
+          <template v-if="doc.can_delete">
+            <Button
+              v-if="confirmingDoc === doc.name"
+              size="sm"
+              theme="red"
+              variant="solid"
+              :label="__('Remove file')"
+              :loading="remove.loading"
+              @click="remove.submit({ task, file: doc.name })"
+            />
+            <button
+              v-else
+              type="button"
+              class="touch-target flex size-6 shrink-0 items-center justify-center rounded text-ink-gray-6 hover:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4"
+              :aria-label="__('Remove {0}', doc.file_name)"
+              :title="__('Remove')"
+              @click="confirmingDoc = doc.name"
+            >
+              <LucideTrash2 class="size-4" aria-hidden="true" />
+            </button>
+          </template>
+        </li>
+      </ul>
       <p
         v-if="list.data.can_upload"
         :id="hintId"
@@ -196,7 +256,7 @@
 
     <MediaLightbox
       v-model:index="viewing"
-      :items="attachments"
+      :items="media"
       :removing="remove.loading"
       @remove="(item) => remove.submit({ task, file: item.name })"
     />
@@ -210,11 +270,14 @@ import { errorText } from "@/utils";
 import { Button, createResource, toast } from "frappe-ui";
 import { computed, ref, useId, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
-import LucideImagePlus from "~icons/lucide/image-plus";
+import LucideDownload from "~icons/lucide/download";
 import LucideLoaderCircle from "~icons/lucide/loader-circle";
+import LucidePaperclip from "~icons/lucide/paperclip";
 import LucidePlay from "~icons/lucide/play";
 import LucideRotateCw from "~icons/lucide/rotate-cw";
+import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideX from "~icons/lucide/x";
+import { downloadHref, fileIcon, formatBytes } from "../projectFiles";
 import {
   type AttachmentRules,
   acceptList,
@@ -223,7 +286,8 @@ import {
   uploadTaskFile,
 } from "../taskAttachments";
 
-interface TaskAttachment extends MediaItem {
+interface TaskAttachment extends Omit<MediaItem, "kind"> {
+  kind: MediaItem["kind"] | "document";
   uploaded_by: string;
   creation: string;
 }
@@ -241,7 +305,7 @@ interface QueuedUpload {
 }
 
 const props = defineProps<{ task: string }>();
-/** An image or video was added or removed: the activity has a new line. */
+/** A file was added or removed: the activity has a new line. */
 const emit = defineEmits<{ changed: [] }>();
 
 const headingId = useId();
@@ -261,12 +325,21 @@ const list = createResource({
 });
 const data = computed(() => list.data as AttachmentList | undefined);
 const attachments = computed(() => data.value?.attachments ?? []);
+const media = computed(
+  () => attachments.value.filter((a) => a.kind !== "document") as MediaItem[]
+);
+const documents = computed(() =>
+  attachments.value.filter((a) => a.kind === "document")
+);
+/** The document whose Remove was clicked once: the second click removes it. */
+const confirmingDoc = ref<string | null>(null);
 const accept = computed(() => acceptList(data.value));
 
 watch(
   () => props.task,
   (task) => {
     viewing.value = null;
+    confirmingDoc.value = null;
     queue.value = [];
     if (task) list.reload();
   },
@@ -352,8 +425,9 @@ const remove = createResource({
       ...d,
       attachments: d.attachments.filter((a) => a.name !== gone),
     }));
+    confirmingDoc.value = null;
     // stay on the one that took its place, or close when nothing is left
-    const left = attachments.value.length;
+    const left = media.value.length;
     if (viewing.value !== null)
       viewing.value = left ? Math.min(viewing.value, left - 1) : null;
     emit("changed");

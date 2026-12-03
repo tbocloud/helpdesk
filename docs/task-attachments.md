@@ -1,14 +1,16 @@
-# Task attachments: images and videos
+# Task attachments: images, videos and documents
 
-People attach screenshots and screen recordings to a task, so they can show an issue instead
-of only describing it. Only images and videos are taken. Everyone who can see the task sees
-them. Files for the whole project (briefs, prompts, PDFs) belong in
+People attach screenshots, screen recordings and documents (a PDF, a Word, Excel or
+PowerPoint file, a CSV or a text file) to a task, so they can show an issue or the finished
+work instead of only describing it. Documents were added on 2026-12-03 at the owner's request
+("unable to add files when creating and completing a task"). Everyone who can see the task
+sees them. Files for the whole project (briefs, prompts, PDFs) belong in
 [project files](project-files.md) instead.
 
 ## Where it is in the app
 
 - **Task details** (`TaskDetailDialog.vue`, see [workspace-pages.md](workspace-pages.md)): an
-  **Images and videos** section under the description (`components/TaskAttachments.vue`).
+  **Attachments** section under the description (`components/TaskAttachments.vue`).
   - **Heading**: the count, and an **Add** button for people who may upload. Add opens the
     file picker (several files at once), limited to the allowed types. Files can also be
     dropped on the section, which shows a brand ring while files are dragged over it.
@@ -16,19 +18,23 @@ them. Files for the whole project (briefs, prompts, PDFs) belong in
     and their file name as alt text. Videos show their first frame (`<video
     preload="metadata">` at `#t=0.1`) under a play icon. Each tile is a button: "Open
     <name>" or "Play <name>".
+  - **Documents**: a list under the grid, one row each: the file-type icon (`fileIcon`), the
+    name (opens in a new tab), the size, a Download link (`downloadHref`) and, for people
+    who may delete, Remove, which turns into a red "Remove file" to confirm. Documents
+    don't go to the lightbox.
   - **Uploads**: one at a time, each with its name and a progress bar
     (`FileUploadHandler`'s progress events). A refused file stays in the list with the reason
     and a dismiss button; the others still upload. A toast says how many were added.
   - **Hint** under the grid (for uploaders): the allowed types and both limits in MB, and
     that files can be dropped. The types and limits come from the server
     (`list_task_attachments`), so the browser and server checks can't drift apart.
-  - **States**: a skeleton grid while loading; "Couldn't load the images and videos." with
-    Retry; "No images or videos yet." (plus "Add a screenshot or a screen recording to show
-    the issue." for uploaders).
+  - **States**: a skeleton grid while loading; "Couldn't load the attachments." with Retry;
+    "No attachments yet." (plus "Add a screenshot, a screen recording or a document to show
+    the issue or the work." for uploaders).
   - Adding or removing a file reloads the task's **Activity** (a "Attached <name>" or
     "Removed <name>" note) and tells the opener the task changed, so a board reloads its
     count.
-- **New task** (`NewTaskDialog.vue`): an **Images and videos** picker under the checkboxes
+- **New task** (`NewTaskDialog.vue`): an **Attachments** picker under the checkboxes
   (`components/PendingAttachments.vue`). The task doesn't exist yet, so the files wait in the
   dialog: Add (or drop) checks each one against `attachment_rules` (types and limits) and
   lists it with its size and a remove button; a refused file shows its reason with a dismiss
@@ -56,7 +62,8 @@ them. Files for the whole project (briefs, prompts, PDFs) belong in
   (left, away from Download) for people who may delete asks "Remove it for everyone?" with
   Keep / Remove file; after removing, the lightbox shows the next file or closes when none
   is left. The component takes generic `MediaItem`s, so other screens can reuse it.
-- **Board cards** (`Kanban.vue`): an image icon and the count, when the task has any.
+- **Board cards** (`Kanban.vue`): a paperclip and the count (images, videos and documents),
+  when the task has any.
 
 ## What can be attached
 
@@ -64,6 +71,7 @@ them. Files for the whole project (briefs, prompts, PDFs) belong in
 | --- | --- | --- |
 | Image | png, jpg, jpeg, webp, gif | `MAX_IMAGE_BYTES` = 10 MB |
 | Video | mp4, webm, mov | `MAX_VIDEO_BYTES` = 50 MB |
+| Document | pdf, doc, docx, xls, xlsx, ppt, pptx, csv, txt | `MAX_DOCUMENT_BYTES` = 25 MB |
 
 - **Type check (server)**: `check_media` takes the extension (any case) and then reads the
   file's first bytes (`sniff_format`): PNG `89 50 4E 47 0D 0A 1A 0A`, JPEG `FF D8 FF`, GIF
@@ -72,7 +80,11 @@ them. Files for the whole project (briefs, prompts, PDFs) belong in
   `skip` or `pnot`). The bytes must match the extension: a program renamed to `.png`, a JPEG
   saved as `.png` or an MP4 renamed to `.webm` is refused with "<name> isn't a real PNG
   file. Export it again and attach that." MP4 and MOV share a container, so either name
-  passes for either. SVG is not taken: it can carry scripts.
+  passes for either. Documents: PDF `%PDF-`; docx, xlsx and pptx a zip package (`PK 03 04`);
+  doc, xls and ppt an OLE compound file (`D0 CF 11 E0 A1 B1 1A E1`); csv and txt have no
+  magic number, so they pass when the first 8 KB hold no NUL byte (a program renamed to
+  `.txt` doesn't). Frappe itself opens an uploaded PDF, so a broken one is refused too. SVG,
+  HTML and zip are not taken: the first two can carry scripts, and a zip can hold anything.
 - **Size**: the limit for the file's kind, capped by the site's own limit
   (`upload_limits()` = `min(MAX_*_BYTES, get_max_file_size())`). The browser checks the same
   numbers (returned by `list_task_attachments`) before sending a file and says what to do
@@ -114,7 +126,7 @@ always open their own file (Frappe's owner rule). There is no File `has_permissi
   duplicate content reuse) apply as for any attachment.
 - **S3 (HD File Storage Settings)**: the File `after_insert` hook moves new attachments to the
   bucket when their document type is listed. **Owner setting:** add **Task** to the settings'
-  document types to keep task images and videos in the bucket. Their `file_url` becomes the
+  document types to keep task attachments in the bucket. Their `file_url` becomes the
   download route, which the grid and lightbox use as is (`<video>` follows the redirect to
   the signed URL).
 - Deleting a task deletes its files (Frappe removes a document's attachments).
@@ -125,11 +137,11 @@ always open their own file (Frappe's owner rule). There is no File `has_permissi
 
 | Method | Notes |
 | --- | --- |
-| `list_task_attachments(task)` | `{attachments: [{name, file_name, file_url, file_size, kind, uploaded_by, uploaded_by_name, creation, can_delete}], can_upload, limits: {image, video}, extensions: {image, video}}`, newest first. Only images and videos; any other file attached to the task elsewhere is left out. |
+| `list_task_attachments(task)` | `{attachments: [{name, file_name, file_url, file_size, kind, uploaded_by, uploaded_by_name, creation, can_delete}], can_upload, limits: {image, video, document}, extensions: {image, video, document}}`, newest first. Only the allowed types; any other file attached to the task elsewhere is left out. |
 | `attachment_rules()` | `{limits, extensions}`, the same as in `list_task_attachments`, for New task, where there is no task yet. |
 | `upload_task_attachment(task)` | POST, multipart field `file` (frappe-ui `FileUploadHandler` with `upload_endpoint`; its own `folder`, `is_private` fields are ignored). Returns `{name, file_url, kind}`. |
 | `delete_task_attachment(task, file)` | POST. Refuses a file attached to another task. |
-| `attachment_counts(tasks)` | Not whitelisted. `{task: count}` of images and videos, used by `get_kanban_tasks` for `attachment_count` on each card. |
+| `attachment_counts(tasks)` | Not whitelisted. `{task: count}` of images, videos and documents, used by `get_kanban_tasks` for `attachment_count` on each card. |
 
 Adding and removing write an Info comment on the task ("Attached <name>", "Removed
 <name>"), which the activity shows as a note.
@@ -138,7 +150,7 @@ Adding and removing write an Info comment on the task ("Attached <name>", "Remov
 
 `helpdesk/tests/test_task_attachments.py` (helper `make_task_attachment` in
 `helpdesk/test_utils.py`): an assignee attaches an image and a video privately and the list
-shape, every allowed format, refused types and renamed files, the per-kind limit and the site
+shape, every allowed format, every document type (`blank_pdf` for the PDF), refused types and renamed files, the per-kind limit and the site
 cap, an outsider can't list, upload or open (`is_downloadable`) while assignees and the
 manager can, someone who only sees the task can't upload, the creator of a task given to
 someone else can (and `attachment_rules` matches the list's), removal rules, a file from another

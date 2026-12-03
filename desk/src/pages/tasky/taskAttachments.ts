@@ -1,10 +1,11 @@
-// Checks and upload for a task's images and videos (docs/task-attachments.md). The rules
-// come from the server, so the browser and server checks can't drift apart.
+// Checks and upload for a task's images, videos and documents (docs/task-attachments.md).
+// The rules come from the server, so the browser and server checks can't drift apart.
 import { __ } from "@/translation";
 import { FileUploadHandler } from "frappe-ui";
 
-/** MediaItem["kind"] in MediaLightbox.vue */
-type Kind = "image" | "video";
+/** MediaItem["kind"] in MediaLightbox.vue, plus documents, which open as a download */
+type Kind = "image" | "video" | "document";
+const KINDS: Kind[] = ["image", "video", "document"];
 
 export interface AttachmentRules {
   limits: Record<Kind, number>;
@@ -12,10 +13,7 @@ export interface AttachmentRules {
 }
 
 export function acceptList(rules?: AttachmentRules) {
-  return [
-    ...(rules?.extensions.image ?? []),
-    ...(rules?.extensions.video ?? []),
-  ]
+  return KINDS.flatMap((k) => rules?.extensions[k] ?? [])
     .map((e) => `.${e}`)
     .join(",");
 }
@@ -31,16 +29,27 @@ function megabytes(bytes: number) {
 export function attachmentHint(rules?: AttachmentRules) {
   if (!rules) return "";
   return __(
-    "Images ({0}) up to {1} MB, videos ({2}) up to {3} MB. You can also drop files here.",
+    "Images ({0}) up to {1} MB, videos ({2}) up to {3} MB, documents ({4}) up to {5} MB. You can also drop files here.",
     typeList(rules, "image"),
     megabytes(rules.limits.image),
     typeList(rules, "video"),
-    megabytes(rules.limits.video)
+    megabytes(rules.limits.video),
+    typeList(rules, "document"),
+    megabytes(rules.limits.document)
   );
 }
 
 function extension(name: string) {
   return name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+}
+
+/** The kind the file's extension makes it, by the server's rules; null when not allowed. */
+export function attachmentKind(
+  fileName: string,
+  rules?: AttachmentRules
+): Kind | null {
+  const ext = extension(fileName);
+  return KINDS.find((k) => rules?.extensions[k]?.includes(ext)) ?? null;
 }
 
 /** Why the server would refuse the file, said before it is sent; null when it looks fine. */
@@ -49,15 +58,14 @@ export function attachmentProblem(
   rules?: AttachmentRules
 ): string | null {
   const ext = extension(file.name);
-  const kind = (["image", "video"] as const).find((k) =>
-    rules?.extensions[k].includes(ext)
-  );
+  const kind = attachmentKind(file.name, rules);
   if (!rules || !kind)
     return __(
-      "{0} isn't an image or a video. Attach {1} or {2} files.",
+      "{0} can't be attached. Attach {1}, {2} or {3} files.",
       file.name,
       typeList(rules, "image"),
-      typeList(rules, "video")
+      typeList(rules, "video"),
+      typeList(rules, "document")
     );
   const limit = rules.limits[kind];
   if (file.size > limit)
@@ -67,8 +75,14 @@ export function attachmentProblem(
           file.name,
           megabytes(limit)
         )
-      : __(
+      : kind === "video"
+      ? __(
           "{0} is over {1} MB. Trim the recording and try again.",
+          file.name,
+          megabytes(limit)
+        )
+      : __(
+          "{0} is over {1} MB. Save a smaller copy (e.g. a compressed PDF) and try again.",
           file.name,
           megabytes(limit)
         );

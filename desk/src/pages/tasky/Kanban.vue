@@ -441,10 +441,10 @@
                   <span
                     v-if="task.attachment_count"
                     class="flex shrink-0 items-center gap-1 text-xs tabular-nums text-ink-gray-5"
-                    :title="__('Images and videos')"
+                    :title="__('Attachments')"
                   >
-                    <LucideImage class="size-3.5" aria-hidden="true" />
-                    <span class="sr-only">{{ __("Images and videos") }}:</span>
+                    <LucidePaperclip class="size-3.5" aria-hidden="true" />
+                    <span class="sr-only">{{ __("Attachments") }}:</span>
                     {{ task.attachment_count }}
                   </span>
                   <div class="ml-auto flex shrink-0 items-center gap-1.5">
@@ -591,7 +591,7 @@ import LucideCirclePause from "~icons/lucide/circle-pause";
 import LucideFolderInput from "~icons/lucide/folder-input";
 import LucideGripHorizontal from "~icons/lucide/grip-horizontal";
 import LucideGripVertical from "~icons/lucide/grip-vertical";
-import LucideImage from "~icons/lucide/image";
+import LucidePaperclip from "~icons/lucide/paperclip";
 import LucideInfo from "~icons/lucide/info";
 import LucideMoreHorizontal from "~icons/lucide/more-horizontal";
 import LucidePause from "~icons/lucide/pause";

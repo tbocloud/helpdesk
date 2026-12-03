@@ -13,7 +13,7 @@
         :id="headingId"
         class="flex items-center gap-2 text-xs text-ink-gray-5"
       >
-        {{ __("Images and videos") }}
+        {{ __("Attachments") }}
         <span
           v-if="modelValue.length"
           class="font-mono tabular-nums text-ink-gray-6"
@@ -29,7 +29,7 @@
         @click="picker?.click()"
       >
         <template #prefix>
-          <LucideImagePlus class="size-4" aria-hidden="true" />
+          <LucidePaperclip class="size-4" aria-hidden="true" />
         </template>
       </Button>
       <input
@@ -53,7 +53,13 @@
         class="flex min-w-0 items-center gap-2 rounded-md border border-outline-gray-2 px-3 py-2 text-p-sm"
       >
         <component
-          :is="file.type.startsWith('video/') ? LucideVideo : LucideImage"
+          :is="
+            file.type.startsWith('video/')
+              ? LucideVideo
+              : file.type.startsWith('image/')
+              ? LucideImage
+              : fileIcon(file.name)
+          "
           class="size-4 shrink-0 text-ink-gray-6"
           aria-hidden="true"
         />
@@ -112,10 +118,10 @@
 import { __ } from "@/translation";
 import { Button } from "frappe-ui";
 import { ref, useId } from "vue";
-import { formatBytes } from "../projectFiles";
+import { fileIcon, formatBytes } from "../projectFiles";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideImage from "~icons/lucide/image";
-import LucideImagePlus from "~icons/lucide/image-plus";
+import LucidePaperclip from "~icons/lucide/paperclip";
 import LucideVideo from "~icons/lucide/video";
 import LucideX from "~icons/lucide/x";
 import {
