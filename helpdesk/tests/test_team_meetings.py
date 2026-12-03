@@ -173,6 +173,8 @@ class TestMeetingEmails(TeamMeetingCase):
         self.assertIn("Q3 numbers", mail["message"])
         self.assertIn(COLLEAGUE[1], mail["message"])
         self.assertEqual(mail["reference_name"], name)
+        # sent as the meeting is saved, not when the email queue next runs
+        self.assertTrue(mail["now"])
 
     def test_the_organiser_alone_gets_no_email(self):
         self.schedule(people=(ORGANISER,))

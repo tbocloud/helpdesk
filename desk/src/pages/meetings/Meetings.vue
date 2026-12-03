@@ -341,7 +341,9 @@
                         @click="start(m)"
                       />
                       <Button
-                        v-else-if="m.status === 'In Progress' && m.can_manage"
+                        v-else-if="
+                          m.status === 'In Progress' && m.can_see_minutes
+                        "
                         size="sm"
                         variant="solid"
                         :label="
@@ -350,7 +352,7 @@
                         :icon-left="LucideNotebookPen"
                         @click="writeMinutes(m)"
                       />
-                      <template v-else-if="m.has_minutes">
+                      <template v-else-if="m.has_minutes && m.can_see_minutes">
                         <Button
                           size="sm"
                           :label="__('View MOM')"

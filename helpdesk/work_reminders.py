@@ -35,12 +35,15 @@ def notify_users(
     user_from: str | None = None,
     once: bool = True,
     deliver: bool = True,
+    chat_or_email: bool = True,
 ):
     """Reminder in the helpdesk notification panel, plus an email or chat message
     (see HDNotification); `escalate` also posts it to the team's chat channel.
     `link` replaces the usual page, e.g. a pull request on GitHub. Another
     `notification_type` (e.g. Task Completed) stays in the panel only, as does
     one with `deliver=False` (the caller emails it its own way).
+    `chat_or_email=False` is in the panel and on the person's phones (TBO Smart),
+    with no chat message or email: the caller sends its own email.
 
     Sent once per person, document and subject, so a daily run doesn't repeat itself;
     `once=False` sends it again, for events that can happen more than once.
@@ -78,6 +81,7 @@ def notify_users(
             notification_type=notification_type,
             user_from=user_from,
             deliver=deliver,
+            chat_or_email=chat_or_email,
         )
 
 
@@ -109,6 +113,7 @@ def new_notification(
     dedupe_key: str | None = None,
     deliver: bool = True,
     ignore_links: bool = False,
+    chat_or_email: bool = True,
 ):
     """One HD Notification. `deliver=False` keeps it in the panel only: no chat
     message or email (follow-ups reach chat in the digest instead). `ignore_links`
@@ -131,6 +136,7 @@ def new_notification(
         }
     )
     doc.flags.skip_delivery = not deliver
+    doc.flags.skip_chat_or_email = not chat_or_email
     doc.flags.ignore_links = ignore_links
     doc.insert(ignore_permissions=True)
     return doc

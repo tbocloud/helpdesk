@@ -321,7 +321,7 @@ class TestMinutes(BoardCase):
                 ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
             )
 
-    def test_the_organiser_writes_them_and_the_people_in_it_read_them(self):
+    def test_only_the_organiser_writes_and_reads_them(self):
         name = self.started()
 
         with self.assertRaises(frappe.PermissionError):
@@ -332,14 +332,38 @@ class TestMinutes(BoardCase):
             ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
         )
 
-        read = self.as_user(COLLEAGUE[0], meetings.get_minutes, name)
+        read = self.as_user(ORGANISER[0], meetings.get_minutes, name)
         self.assertTrue(read["exists"])
-        self.assertFalse(read["can_edit"])
+        self.assertTrue(read["can_edit"])
         self.assertEqual(len(read["minutes"]["attendees"]), 2)
         self.assertEqual(len(read["minutes"]["discussion_points"]), 1)
         self.assertEqual(read["minutes"]["action_items"][2]["deadline"], "2026-12-04")
+        # nor the people in it, nor anyone else
+        for user in (COLLEAGUE[0], OTHER[0]):
+            with self.assertRaises(frappe.PermissionError):
+                self.as_user(user, meetings.get_minutes, name)
+
+    def test_a_manager_cannot_read_or_download_them_either(self):
+        name = self.started()
+        self.as_user(
+            ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
+        )
+        frappe.get_doc("User", OTHER[0]).add_roles("Agent Manager")
+
+        # a manager still opens the meeting, without its minutes
+        detail = self.as_user(OTHER[0], meetings.get_meeting, name)
+        self.assertTrue(detail["has_minutes"])
+        self.assertFalse(detail["can_see_minutes"])
+        self.assertTrue(
+            self.as_user(ORGANISER[0], meetings.get_meeting, name)["can_see_minutes"]
+        )
+        for fn in (meetings.get_minutes, meetings.download_minutes):
+            with self.assertRaises(frappe.PermissionError):
+                self.as_user(OTHER[0], fn, name)
         with self.assertRaises(frappe.PermissionError):
-            self.as_user(OTHER[0], meetings.get_minutes, name)
+            self.as_user(
+                OTHER[0], meetings.save_minutes, name, json.dumps(self.minutes())
+            )
 
     def test_the_minutes_print_on_the_letterhead(self):
         name = self.started(client="Green Bio Products")
@@ -347,8 +371,10 @@ class TestMinutes(BoardCase):
             ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
         )
 
-        with patch("shutil.which", return_value=None):
+        with self.assertRaises(frappe.PermissionError):
             self.as_user(COLLEAGUE[0], meetings.download_minutes, name)
+        with patch("shutil.which", return_value=None):
+            self.as_user(ORGANISER[0], meetings.download_minutes, name)
 
         html = frappe.response.filecontent
         self.assertTrue(frappe.response.filename.startswith("MOM_Green_Bio_Products_"))
@@ -415,6 +441,59 @@ class TestOrganiserReminders(BoardCase):
         subjects = self.mails_to(ORGANISER[0])
         self.assertEqual(len(subjects), 3)
         self.assertTrue(subjects[-1].startswith("Still running:"))
+
+    def test_the_people_in_it_are_emailed_at_once_and_notified(self):
+        name = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=14), add_to_date(now, minutes=44))
+        self.sendmail.reset_mock()
+
+        send_reminders()
+
+        reminders = [
+            c.kwargs
+            for c in self.sendmail.call_args_list
+            if c.kwargs["recipients"] == [COLLEAGUE[0]]
+        ]
+        self.assertEqual(len(reminders), 1)
+        self.assertTrue(reminders[0]["subject"].startswith("Reminder: Sales review"))
+        # sent with the change, not when the email queue next runs
+        self.assertTrue(reminders[0]["now"])
+        self.assertTrue(all(c.kwargs.get("now") for c in self.sendmail.call_args_list))
+        # the note in TBO Support (and on their phones) sends no second email
+        self.assertFalse(
+            [
+                c
+                for c in self.sendmail.call_args_list
+                if c.kwargs["recipients"] == COLLEAGUE[0]
+            ]
+        )
+        self.assertTrue(
+            any(
+                m.startswith("Meeting at")
+                for m in get_reminder_messages(COLLEAGUE[0], name)
+            )
+        )
+        # a request nobody answered gets no reminder
+        self.assertEqual(self.mails_to(OTHER[0]), [])
+
+    def test_reminded_on_the_last_run_before_the_reminder_time(self):
+        name = self.schedule()["name"]
+        now = now_datetime()
+        self.sendmail.reset_mock()
+        # Frappe Cloud runs the scheduler every 4 minutes
+        with patch(
+            "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.get_scheduler_tick",
+            return_value=240,
+        ):
+            # 20 minutes away: the next run, 16 minutes before, is in time
+            self.move(name, add_to_date(now, minutes=20), add_to_date(now, minutes=50))
+            send_reminders()
+            self.assertEqual(self.mails_to(COLLEAGUE[0]), [])
+            # 18 minutes away: the next run would be 14 minutes before, too late
+            self.move(name, add_to_date(now, minutes=18), add_to_date(now, minutes=48))
+            send_reminders()
+        self.assertEqual(len(self.mails_to(COLLEAGUE[0])), 1)
 
     def test_a_stopped_meeting_is_not_chased(self):
         name = self.started()
