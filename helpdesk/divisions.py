@@ -197,7 +197,15 @@ def mobile_divisions(user: str | None = None) -> dict:
     rows = frappe.get_all(
         DIVISION,
         filters={"status": "Active"},
-        fields=["name", "division_name", "country", "currency", "time_zone", "language", "crm_source"],
+        fields=[
+            "name",
+            "division_name",
+            "country",
+            "currency",
+            "time_zone",
+            "language",
+            "crm_source",
+        ],
         order_by="division_name asc",
     )
     out = []
@@ -232,7 +240,12 @@ def erp_url(source: str | None) -> str | None:
     source reuses it; None when there is none."""
     if not source:
         return None
-    row = frappe.db.get_value("HD CRM Source", source, ["site_url", "use_crm_connection", "enabled"], as_dict=True)
+    row = frappe.db.get_value(
+        "HD CRM Source",
+        source,
+        ["site_url", "use_crm_connection", "enabled"],
+        as_dict=True,
+    )
     if not row or not row.enabled:
         return None
     url = row.site_url

@@ -1,0 +1,3 @@
+# Jinja templates rendered by Frappe, not plain HTML: prettier splits their {{ }} expressions and
+# the strings inside them across lines (it broke join(", ") in the meeting minutes PDF)
+helpdesk/templates/meeting_minutes_pdf.html

@@ -34,9 +34,13 @@ class TestMobilePasswordSignIn(FrappeTestCase):
         frappe.local.request_ip = "127.0.0.1"
         self.addCleanup(setattr, frappe.local, "request_ip", previous_ip)
         self.client = make_oauth_client()
-        frappe.db.set_single_value("HD Settings", "mobile_oauth_client", self.client.name)
+        frappe.db.set_single_value(
+            "HD Settings", "mobile_oauth_client", self.client.name
+        )
         frappe.db.set_single_value("System Settings", "disable_user_pass_login", 0)
-        frappe.db.set_single_value("System Settings", "allow_consecutive_login_attempts", 0)
+        frappe.db.set_single_value(
+            "System Settings", "allow_consecutive_login_attempts", 0
+        )
         make_tasky_user(*AGENT)
         update_password(AGENT[0], PASSWORD)
         frappe.cache.delete_keys("login_failed_count")
@@ -54,7 +58,10 @@ class TestMobilePasswordSignIn(FrappeTestCase):
         self.assertEqual(data["expires_in"], 3600)
         self.assertTrue(data["refresh_token"])
         self.assertTrue(bearer_token_works(data["access_token"]))
-        self.assertEqual(frappe.db.get_value("OAuth Bearer Token", data["access_token"], "client"), self.client.name)
+        self.assertEqual(
+            frappe.db.get_value("OAuth Bearer Token", data["access_token"], "client"),
+            self.client.name,
+        )
 
     def test_a_wrong_password_or_unknown_email_is_refused(self):
         with self.assertRaises(frappe.AuthenticationError):
@@ -96,7 +103,10 @@ class TestMobilePasswordSignIn(FrappeTestCase):
     def test_refresh_refuses_an_idle_session(self):
         data = self.login()
         frappe.db.set_value(
-            "OAuth Bearer Token", data["access_token"], "creation", add_days(now_datetime(), -31)
+            "OAuth Bearer Token",
+            data["access_token"],
+            "creation",
+            add_days(now_datetime(), -31),
         )
         with self.assertRaises(frappe.AuthenticationError):
             self.refresh(data["refresh_token"])
