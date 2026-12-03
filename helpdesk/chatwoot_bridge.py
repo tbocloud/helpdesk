@@ -178,7 +178,7 @@ def receive_webhook(source: str, raw: bytes, headers, token: str | None = None) 
 
     frappe.enqueue(
         "helpdesk.chatwoot_bridge.process_event",
-        queue="short",
+        queue=chat_messages.job_queue(),
         timeout=AI_JOB_TIMEOUT,
         # not "event": frappe.enqueue has its own parameter by that name
         event_name=row.name,
@@ -1516,7 +1516,7 @@ def on_communication_insert(doc, method=None):
             return
         frappe.enqueue(
             "helpdesk.chatwoot_bridge.post_agent_reply",
-            queue="short",
+            queue=chat_messages.job_queue(),
             communication=doc.name,
             enqueue_after_commit=True,
             now=frappe.flags.in_test,
@@ -1546,7 +1546,7 @@ def on_ticket_update(doc, method=None):
         if conversation:
             frappe.enqueue(
                 "helpdesk.chatwoot_bridge.announce_resolution",
-                queue="short",
+                queue=chat_messages.job_queue(),
                 conversation=conversation,
                 enqueue_after_commit=True,
                 now=frappe.flags.in_test,

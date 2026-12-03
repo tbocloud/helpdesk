@@ -30,6 +30,7 @@ from frappe.utils import (
     get_datetime,
     now_datetime,
 )
+from frappe.utils.background_jobs import get_queues_timeout
 
 MESSAGE = "HD Chat Message"
 CONVERSATION = "HD Chat Conversation"
@@ -69,6 +70,9 @@ CHUNK = 64 * 1024
 MB = 1024 * 1024
 TICKET = "HD Ticket"
 MESSAGES, SUPPORT = "Messages", "Support"
+# phase 36.1: the jobs that keep and answer customers' messages, on their own workers when the
+# server runs them (docs/messages.md, "Phase 36")
+MESSAGES_QUEUE = "messages"
 # HD Ticket's "Came In By" for each Chatwoot channel
 CAME_IN_BY = {
     "Channel::Whatsapp": "WhatsApp",
@@ -82,6 +86,13 @@ CAME_IN_BY = {
 }
 # support@ reaches TBO Support through its own email account: its TBO Chat inbox stays out
 EMAIL_CHANNEL = "Channel::Email"
+
+
+def job_queue() -> str:
+    """The queue of the jobs that keep and answer customers' messages: `messages` when the server
+    runs workers for it (a `workers` entry in common_site_config.json), else `short`. Frappe
+    refuses a queue it doesn't know, and a queue without a worker never runs."""
+    return MESSAGES_QUEUE if MESSAGES_QUEUE in get_queues_timeout() else "short"
 
 
 def enabled(settings=None) -> bool:
@@ -596,7 +607,7 @@ def keep(
     if any(row["file_type"] in COPY_TYPES and row["source_url"] for row in files):
         frappe.enqueue(
             "helpdesk.chat_messages.copy_files",
-            queue="short",
+            queue=job_queue(),
             message=doc.name,
             enqueue_after_commit=True,
             now=frappe.flags.in_test,
