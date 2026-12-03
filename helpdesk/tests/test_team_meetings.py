@@ -176,6 +176,32 @@ class TestMeetingEmails(TeamMeetingCase):
         # sent as the meeting is saved, not when the email queue next runs
         self.assertTrue(mail["now"])
 
+    def test_a_meeting_link_typed_in_is_sent_in_the_invitation(self):
+        link = "https://meet.google.com/abc-defg-hij"
+        name = self.schedule(meeting_link=f"  {link} ")["name"]
+
+        meeting = frappe.get_doc("HD Meeting", name)
+        self.assertEqual(meeting.join_url, link)
+        self.assertFalse(meeting.provider)
+        self.assertIn(f'href="{link}"', self.sendmail.call_args.kwargs["message"])
+
+    def test_a_meeting_link_must_be_a_web_address(self):
+        for bad in ("meet.google.com/abc", "javascript:alert(1)", "ftp://x.example"):
+            with self.assertRaises(frappe.ValidationError):
+                self.schedule(meeting_link=bad)
+
+    def test_the_reminder_gives_the_meeting_link(self):
+        link = "https://zoom.us/j/123456789"
+        name = self.schedule(meeting_link=link)["name"]
+        self.sendmail.reset_mock()
+
+        frappe.get_doc("HD Meeting", name).send_reminder()
+
+        self.assertIn(link, self.sendmail.call_args.kwargs["message"])
+        self.assertTrue(
+            any(link in m for m in get_reminder_messages(COLLEAGUE[0], name))
+        )
+
     def test_the_organiser_alone_gets_no_email(self):
         self.schedule(people=(ORGANISER,))
 

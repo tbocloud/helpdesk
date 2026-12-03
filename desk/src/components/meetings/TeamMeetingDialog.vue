@@ -271,6 +271,24 @@
         {{ __("Add a Teams link and send Outlook invitations") }}
       </label>
 
+      <!-- a Google Meet or Zoom link; a Teams meeting has Teams' own -->
+      <div v-if="showMeetingLink" class="flex flex-col gap-1">
+        <TextInput
+          v-model="form.meetingLink"
+          type="url"
+          inputmode="url"
+          :label="__('Meeting link')"
+          :placeholder="__('https://meet.google.com/… (optional)')"
+          maxlength="1000"
+        />
+        <p v-if="linkError" class="text-p-xs text-danger" role="alert">
+          {{ linkError }}
+        </p>
+        <p v-else class="text-p-xs text-ink-gray-5">
+          {{ __("Sent in the invitation and reminder emails.") }}
+        </p>
+      </div>
+
       <div
         v-if="errorMessage"
         role="alert"
@@ -371,6 +389,8 @@ const form = reactive({
   end: "",
   agenda: "",
   teamsLink: false,
+  /** the link to join, when it isn't a Teams meeting */
+  meetingLink: "",
   people: [] as string[],
   /** the people asked rather than assigned */
   requested: [] as string[],
@@ -678,8 +698,21 @@ const errorMessage = computed(() =>
     : errorText(schedule.error, __("Couldn't schedule the meeting."))
 );
 
+const showMeetingLink = computed(() =>
+  editing.value ? !props.meeting?.is_teams : !form.teamsLink
+);
+
+const linkError = computed(() => {
+  const link = form.meetingLink.trim();
+  if (!showMeetingLink.value || !link) return "";
+  return /^https?:\/\/[^\s/]+\.[^\s]+$/i.test(link)
+    ? ""
+    : __("Paste the full link, starting with https://");
+});
+
 const canSubmit = computed(
   () =>
+    !linkError.value &&
     !!form.subject.trim() &&
     !!form.meetingType &&
     !!form.agenda.trim() &&
@@ -704,6 +737,7 @@ function reset() {
   form.end = addMinutes(form.start, DEFAULT_MINUTES);
   form.agenda = filledAgenda.value = agendaNote.value = "";
   form.teamsLink = false;
+  form.meetingLink = "";
   form.people = [];
   form.requested = [];
   form.client = props.parent?.client
@@ -734,6 +768,7 @@ function fillFrom(m: MeetingDetail) {
   form.end = end.format("HH:mm");
   length.value = end.diff(start, "minute");
   form.agenda = m.agenda || "";
+  form.meetingLink = m.is_teams ? "" : m.join_url || "";
   form.client = m.client
     ? {
         label: m.client,
@@ -772,6 +807,7 @@ function submit() {
     requested: JSON.stringify(requested),
     agenda: form.agenda.trim(),
     parent_meeting: form.parent?.value || null,
+    meeting_link: showMeetingLink.value ? form.meetingLink.trim() : "",
     ...clientParams(),
   };
   if (props.meeting) update.submit({ meeting: props.meeting.name, ...values });

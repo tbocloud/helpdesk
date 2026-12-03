@@ -54,6 +54,11 @@ and end, all required, and:
   to a meeting" and requested people "… requested you to attend a meeting"; each an email
   (`email_attendees(role=…)`) and a note in the panel. Someone both assigned and requested is
   assigned.
+- **Meeting link** (optional): a Google Meet, Zoom or other link to join, kept in
+  `HD Meeting.join_url` (`meeting_link`, must start with http:// or https://). The invitation,
+  request, change and reminder emails carry it as "Join the meeting", the reminder note says
+  "Join: …", and the meeting's details show **Join**. Hidden when **Add a Teams link** is
+  ticked: a Teams meeting's link is the one Outlook makes.
 
 ## Editing (`update_team_meeting`)
 
@@ -67,7 +72,8 @@ or task is changed from it.
   role changed too. A requested person who stays requested keeps their answer.
 - People removed are told they were removed (a note and an email).
 - Everyone else hears "moved the meeting to …" when the time changes, or "changed the
-  meeting" when the subject, type, agenda or client does. Moving it resets the reminders.
+  meeting" when the subject, type, agenda, client or meeting link does. A Teams meeting keeps
+  its Teams link (`is_teams` in the details), so its form has no Meeting link field. Moving it resets the reminders.
 - A Teams meeting is changed in Outlook too (`teams_meetings.update_event`), which emails the
   attendees itself.
 
@@ -159,7 +165,7 @@ names TBO staff becomes a **task in TBO Support** for that person:
 
 - **Before**: `HD Meeting Settings.reminder_minutes` (default 15) before a scheduled meeting,
   the assigned and accepted staff get a note in TBO Support and on their phones (TBO Smart,
-  when Mobile push is on) and an email with the meeting's details and its Teams link; the
+  when Mobile push is on) and an email with the meeting's details and its link (Teams or typed in); the
   organizer gets the same, their own. Any meeting, not only Teams ones. Not by chat: the
   email is the meeting's own (`chat_or_email=False`).
 - **On time, never late**: the job is set for every minute, but the scheduler only runs every
