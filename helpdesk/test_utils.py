@@ -7121,3 +7121,36 @@ def weekly_report_lead(name: str, company: str, **fields) -> dict:
         "industry": "",
         **fields,
     }
+
+
+def checklist_lead(name: str, lead_type: str | None = None, **fields) -> dict:
+    """What `leads.get_lead` answers for a lead the person may open, for the discovery
+    checklist tests (docs/lead-checklists.md): patch it to return this."""
+    return {
+        "lead": {
+            "name": name,
+            "lead_name": fields.pop("lead_name", f"{name} Contact"),
+            "tbo_lead_type": lead_type,
+            **fields,
+        },
+        "timeline": [],
+    }
+
+
+def make_lead_meeting(lead: str, starts_on, status: str = "Scheduled") -> str:
+    """A bare HD Meeting with `lead`, inserted without its scheduling checks: enough for the
+    checklist's meeting count (docs/lead-checklists.md)."""
+    doc = frappe.get_doc(
+        {
+            "doctype": "HD Meeting",
+            "subject": f"Meeting with {lead}",
+            "starts_on": starts_on,
+            "ends_on": add_to_date(starts_on, minutes=30),
+            "organizer": "organizer@meetings.example",
+            "lead": lead,
+            "status": status,
+        }
+    )
+    doc.set_new_name()
+    doc.db_insert()
+    return doc.name

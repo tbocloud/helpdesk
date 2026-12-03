@@ -24,6 +24,7 @@ const LEADS_ROUTES = new Set([
   "LeadProposalSetup",
   "AssignLeads",
   "MemberCalls",
+  "LeadChecklists",
 ]);
 
 // type the meta fields
@@ -190,6 +191,12 @@ const portalRoutes = [
     name: "MemberCalls",
     component: () => import("@/pages/leads/MemberCalls.vue"),
     props: true,
+  },
+  // the discovery checklists filled in at first meetings (docs/lead-checklists.md)
+  {
+    path: "/leads/checklists",
+    name: "LeadChecklists",
+    component: () => import("@/pages/leads/LeadChecklists.vue"),
   },
   {
     path: "/leads/:leadId",

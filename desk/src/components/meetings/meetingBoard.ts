@@ -53,6 +53,10 @@ export interface MeetingDetail extends MeetingRow {
   agenda: string | null;
   customer: string | null;
   lead: string | null;
+  /** which meeting with its lead this is, 1 for the first (docs/lead-checklists.md) */
+  lead_meeting_no: number | null;
+  /** the lead's discovery checklists are saved with every box ticked */
+  lead_checklist_complete: boolean;
   started_at: string | null;
   completed_at: string | null;
   cancel_reason: string | null;

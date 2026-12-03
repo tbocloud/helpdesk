@@ -1151,6 +1151,9 @@ def _meeting_detail(doc) -> dict:
         "client": doc.client,
         "customer": doc.customer,
         "lead": doc.lead,
+        # starting a meeting with a lead opens its discovery checklist while something is
+        # left, as that meeting's round (docs/lead-checklists.md)
+        **_lead_checklist_state(doc),
         "agenda": doc.agenda,
         "join_url": doc.join_url,
         "is_teams": bool(doc.external_id),
@@ -1428,6 +1431,35 @@ def download_minutes(meeting: str, view: int | str = 0):
             "margin-bottom": "44mm" if brand["letter_head_footer"] else "22mm",
         },
     )
+
+
+def _lead_checklist_state(doc) -> dict:
+    """Which meeting with its lead this is (1 for the first, cancelled ones not counted) and
+    whether the lead's checklists are complete."""
+    if not doc.lead:
+        return {"lead_meeting_no": None, "lead_checklist_complete": False}
+    from helpdesk.api.lead_checklists import is_complete
+
+    meeting = frappe.qb.DocType("HD Meeting")
+    number = (
+        frappe.qb.from_(meeting)
+        .select(Count("*"))
+        .where(
+            (meeting.lead == doc.lead)
+            & (meeting.status != CANCELLED)
+            & (meeting.starts_on <= doc.starts_on)
+        )
+        .run()[0][0]
+    )
+    rows = frappe.get_all(
+        "HD Lead Checklist",
+        filters={"lead": doc.lead},
+        fields=["checklist", "lead_type", "ticked", "total"],
+    )
+    return {
+        "lead_meeting_no": max(number, 1),
+        "lead_checklist_complete": is_complete(rows),
+    }
 
 
 def action_groups(items) -> list[dict]:

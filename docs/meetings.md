@@ -96,6 +96,13 @@ minutes are the organizer's alone, below):
   **Is the meeting completed?**: yes stops it.
 - **Stop** (`stop_meeting`): In Progress → Completed, `completed_at`.
 
+## A lead's discovery checklist
+
+A meeting with a lead (`HD Meeting.lead`) offers its organizer **Checklist** in its details,
+and **Start** opens it while the lead's checklists aren't complete, at this meeting's number
+with the lead (`lead_meeting_no`, `lead_checklist_complete` in `get_meeting`), so each
+meeting's part is filled in as it goes ([lead-checklists.md](lead-checklists.md)).
+
 ## Minutes of meeting
 
 `HD Meeting Minutes`, named after its meeting (one each): agenda, attendees (name,

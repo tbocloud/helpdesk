@@ -328,6 +328,8 @@ export interface LeadForm {
   lead_owner: string;
   next_follow_up: string;
   tbo_department: string;
+  /** the department's unless picked: which discovery checklists the first meeting opens */
+  tbo_lead_type: string;
   product: string;
 }
 
@@ -346,8 +348,17 @@ export const LEAD_FORM_FIELDS: (keyof LeadForm)[] = [
   "lead_owner",
   "next_follow_up",
   "tbo_department",
+  "tbo_lead_type",
   "product",
 ];
+
+// the types an older TBO Smart knows, when its options don't list them
+const FALLBACK_LEAD_TYPES = ["ERP / Software", "Content / Digital Marketing"];
+
+/** The lead types the ERP site takes (ERP + Digital Marketing from TBO Smart's 2026-12-03 release). */
+export function leadTypes(options: LeadOptions | null | undefined): string[] {
+  return options?.lead_types?.length ? options.lead_types : FALLBACK_LEAD_TYPES;
+}
 
 /** One entry of a lead's timeline, newest first (TBO Smart's hub-leads-api.md). */
 export interface LeadTimelineEntry {

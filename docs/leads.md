@@ -105,7 +105,7 @@ user exists there with a sales role, applies what they may see, and records writ
   `hub_leads.created_by`, 2026-11-17; on an older TBO Smart it shows only in the Lead Bank). An older TBO Smart ignores both and has no `called`. Each row also brings
   `created_by` and `call_count`. The hub sends `page_length` 20 (at most 100) and `start` from 0.
 - `data` (create and update) uses these keys: `lead_name, company_name, email_id, mobile_no,
-  source, segment, territory, industry, state, district, org_size, lead_owner, next_follow_up` (date, `YYYY-MM-DD`), and `tbo_department` (a department's name).
+  source, segment, territory, industry, state, district, org_size, lead_owner, next_follow_up` (date, `YYYY-MM-DD`), `tbo_department` (a department's name) and `tbo_lead_type` (one of `get_options`' `lead_types`; [lead-checklists.md](lead-checklists.md#lead-types)).
   An update sends only the fields that changed; an empty string clears a field.
 - `allowed_stages` may be stage names or stage objects; the hub offers only those (minus the
   current stage).
@@ -127,10 +127,13 @@ user exists there with a sales role, applies what they may see, and records writ
 ## Lead departments
 
 Departments (GrowthX, ...) are created in the hub, kept on the ERP site and put on leads:
-each has a **lead type** (`ERP / Software` or `Content / Digital Marketing`), **heads** and
+each has a **lead type** (`ERP / Software`, `Content / Digital Marketing` or, from TBO Smart's
+2026-12-03 release, `ERP + Digital Marketing`), **heads** and
 **members** (users, by the email both sites share) and an active switch. A head sees every
 lead in the department, a member the leads they own; **the ERP site enforces that**, the hub
-only filters and shows. The department's type is the lead's type (`tbo_lead_type`).
+only filters and shows. The department's type is the lead's type (`tbo_lead_type`) unless
+the lead form's **Lead type** sets another; the type picks the first meeting's discovery
+checklists ([lead-checklists.md](lead-checklists.md)).
 
 - **Settings → CRM → Lead departments** (`LeadDepartments.vue`, only for System Managers and
   Agent Managers, once Leads is on): list with type, heads, member count and an active

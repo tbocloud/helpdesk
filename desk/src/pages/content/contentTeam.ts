@@ -51,6 +51,7 @@ export const SALES_EMPLOYEE_ROUTES = new Set([
   "LeadNewProposal",
   "LeadProposalSetup",
   "AssignLeads",
+  "LeadChecklists",
   // a Sales Manager of a division (docs/divisions.md)
   "DivisionOverview",
   "DivisionLeads",

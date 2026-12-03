@@ -216,6 +216,13 @@
             :icon-left="LucideVideo"
             :link="m.join_url"
           />
+          <!-- a meeting with a lead: its discovery checklists (docs/lead-checklists.md) -->
+          <Button
+            v-if="canFillChecklist(m)"
+            :label="__('Checklist')"
+            :icon-left="LucideClipboardList"
+            @click="emit('checklist', m)"
+          />
           <template v-if="m.has_minutes && m.can_see_minutes">
             <Button
               :label="__('View MOM')"
@@ -266,7 +273,9 @@ import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, Dialog, createResource, dayjs, toast } from "frappe-ui";
 import { computed, ref, useId, watch } from "vue";
+import { useAuthStore } from "@/stores/auth";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucideClipboardList from "~icons/lucide/clipboard-list";
 import LucideCornerDownRight from "~icons/lucide/corner-down-right";
 import LucideDownload from "~icons/lucide/download";
 import LucideFileText from "~icons/lucide/file-text";
@@ -307,7 +316,15 @@ const emit = defineEmits<{
   cancel: [meeting: MeetingDetail];
   edit: [meeting: MeetingDetail];
   "follow-up": [meeting: MeetingDetail];
+  checklist: [meeting: MeetingDetail];
 }>();
+
+const auth = useAuthStore();
+
+/** The organizer of a meeting with a lead, who may open leads. */
+function canFillChecklist(meeting: MeetingDetail) {
+  return !!meeting.lead && meeting.can_see_minutes && auth.canUseLeads;
+}
 
 const uid = useId();
 
@@ -329,9 +346,18 @@ const busy = ref<string | null>(null);
 async function run(key: string, method: string, params: object, done: string) {
   busy.value = key;
   try {
-    detail.setData(await meetingAction(method, params));
+    const result = await meetingAction(method, params);
+    detail.setData(result);
     toast.success(done);
     emit("changed");
+    // a meeting with the lead has started: its checklist is filled in as it goes, while
+    // something on it is left
+    if (
+      key === "start" &&
+      canFillChecklist(result) &&
+      !result.lead_checklist_complete
+    )
+      emit("checklist", result);
   } catch (err) {
     toast.error(errorText(err, __("Something went wrong. Try again.")));
   } finally {

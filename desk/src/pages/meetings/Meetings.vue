@@ -412,6 +412,16 @@
       @cancel="(m) => (cancelling = m)"
       @edit="openEdit"
       @follow-up="scheduleNew"
+      @checklist="(m) => (checklistFor = m)"
+    />
+    <LeadChecklistDialog
+      v-if="checklistFor?.lead"
+      :open="!!checklistFor"
+      :lead="checklistFor.lead"
+      :meeting="checklistFor.name"
+      :meeting-number="checklistFor.lead_meeting_no"
+      @update:open="(isOpen) => !isOpen && (checklistFor = null)"
+      @saved="detailDialog?.reload()"
     />
     <MinutesDialog
       v-if="minutesFor"
@@ -443,6 +453,7 @@ import { useScreenSize } from "@/composables/screen";
 import CancelMeetingDialog from "@/components/meetings/CancelMeetingDialog.vue";
 import MeetingDetailDialog from "@/components/meetings/MeetingDetailDialog.vue";
 import MinutesDialog from "@/components/meetings/MinutesDialog.vue";
+import LeadChecklistDialog from "@/pages/leads/LeadChecklistDialog.vue";
 import TeamMeetingDialog from "@/components/meetings/TeamMeetingDialog.vue";
 import {
   BADGE_CLASSES,
@@ -767,6 +778,8 @@ function onMinutesSaved() {
 }
 
 const cancelling = ref<MeetingRow | null>(null);
+// the meeting whose lead's checklist is open (docs/lead-checklists.md)
+const checklistFor = ref<MeetingDetail | null>(null);
 
 function onCancelled() {
   reload();
