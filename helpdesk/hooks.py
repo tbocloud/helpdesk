@@ -202,6 +202,9 @@ scheduler_events = {
         # customers' files and voice notes past the months kept are deleted; the text stays
         # (off by default; docs/messages.md, phase 35)
         "helpdesk.inbox_media.clean_up_files",
+        # the approved WhatsApp templates from Meta, while outreach sends from a WhatsApp account
+        # connected directly (docs/messages.md, phase 36.3)
+        "helpdesk.whatsapp_outreach.refresh_templates",
     ],
     "hourly": [
         "helpdesk.triage.fail_stuck_triages",
