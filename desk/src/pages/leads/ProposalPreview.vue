@@ -600,6 +600,23 @@
         </div>
 
         <template v-if="b.section.section_type === PRICING_SECTION">
+          <!-- a proposal without price: what the client's page says in its place -->
+          <div
+            v-if="withoutPrice"
+            class="mb-3 mt-1 border-l-4 px-4 py-3"
+            :style="{ borderLeftColor: DOC_TONES[1], background: '#e8f3f0' }"
+          >
+            <p class="text-sm font-semibold text-ink-gray-9">
+              {{ __("Commercials shared separately") }}
+            </p>
+            <p class="mt-1 text-p-sm text-ink-gray-7">
+              {{
+                __(
+                  "The price and the payment amounts come in our quotation, which we'll send you once you accept this proposal."
+                )
+              }}
+            </p>
+          </div>
           <!-- how the total splits -->
           <div
             v-if="breakdown.length"
@@ -825,6 +842,8 @@ const props = defineProps<{
   validTill?: string | null;
   sections: ProposalSection[];
   quotation: ProposalQuotation | null;
+  /** a proposal without price: "Commercials shared separately" in the Investment */
+  withoutPrice?: boolean;
   pricingMode: "Itemised" | "Consolidated";
   modules: ProposalModule[];
   letterHead?: LetterHeadPreview | null;

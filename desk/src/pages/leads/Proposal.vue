@@ -460,10 +460,28 @@
               >
                 {{ __("Price") }}
               </h2>
-              <fieldset
-                :disabled="!editable || !proposal.can_price"
-                class="min-w-0"
-              >
+              <!-- a site before proposals without price sends no with_price -->
+              <template v-if="proposal.with_price !== undefined">
+                <TabButtons
+                  v-if="editable"
+                  :model-value="form.with_price ? 'with' : 'without'"
+                  :aria-label="__('Show the price')"
+                  :options="priceOptions"
+                  class="w-fit"
+                  @update:model-value="form.with_price = $event === 'with'"
+                />
+                <p v-else class="text-p-sm text-ink-gray-7">
+                  {{ form.with_price ? __("With price") : __("Without price") }}
+                </p>
+                <p v-if="!form.with_price" class="text-p-sm text-ink-gray-6">
+                  {{
+                    __(
+                      "The client reads “Commercials shared separately”. Once they accept, a quotation priced from these prices is made for them to accept."
+                    )
+                  }}
+                </p>
+              </template>
+              <fieldset :disabled="!editable" class="min-w-0">
                 <ProposalPriceEstimate
                   v-model:scoping="form.scoping"
                   v-model:prices="modulePrices"
@@ -553,7 +571,8 @@
                 :headings="kind?.default_headings"
                 :valid-till="form.valid_till"
                 :sections="form.sections"
-                :quotation="proposal.quotation"
+                :quotation="form.with_price ? proposal.quotation : null"
+                :without-price="isProposal && !form.with_price"
                 :pricing-mode="proposal.pricing_mode || 'Itemised'"
                 :modules="form.modules"
                 :letter-head="letterHeadPreview"
@@ -674,6 +693,7 @@ import {
   Dialog,
   Dropdown,
   FormControl,
+  TabButtons,
   toast,
 } from "frappe-ui";
 import { computed, reactive, ref, useId, watch } from "vue";
@@ -744,8 +764,14 @@ const form = reactive({
   scoping: emptyScoping() as Scoping,
   modules: [] as ProposalModule[],
   sections: [] as ProposalSection[],
+  /** false: the proposal goes without its price (TBO Smart's client-documents.md §1.2) */
+  with_price: true,
 });
 const saved = ref("");
+const priceOptions = [
+  { label: __("With price"), value: "with" },
+  { label: __("Without price"), value: "without" },
+];
 
 /** The catalogue with each module's price as the proposal has it (an Item's rate, say). */
 const priceCatalogue = computed(
@@ -792,6 +818,7 @@ function setProposal(p: Proposal) {
   form.scoping = { ...emptyScoping(), ...(p.scoping || {}) };
   form.modules = (p.modules || []).map((m) => ({ ...m }));
   form.sections = p.sections.map((s) => ({ ...s }));
+  form.with_price = p.with_price !== false;
   saved.value = snapshot();
 }
 
@@ -1109,6 +1136,9 @@ function save() {
             client_profile: form.client_profile,
             scoping: form.scoping,
             modules: form.modules,
+            ...(proposal.value?.with_price !== undefined
+              ? { with_price: form.with_price ? 1 : 0 }
+              : {}),
           }
         : {}),
     },

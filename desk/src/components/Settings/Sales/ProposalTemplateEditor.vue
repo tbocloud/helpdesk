@@ -54,6 +54,28 @@
           />
         </SettingsSection>
         <SettingsSection
+          :title="__('Price')"
+          :description="
+            __(
+              'Whether its proposals show the price. Someone can still switch it on one proposal.'
+            )
+          "
+        >
+          <TabButtons
+            :model-value="form.with_price ? 'with' : 'without'"
+            :aria-label="__('Price')"
+            :options="priceOptions"
+            @update:model-value="form.with_price = $event === 'with'"
+          />
+          <p v-if="!form.with_price" class="text-p-sm text-ink-gray-6">
+            {{
+              __(
+                "The client reads “Commercials shared separately”. Once they accept, a priced quotation is made from the proposal for them to accept."
+              )
+            }}
+          </p>
+        </SettingsSection>
+        <SettingsSection
           :title="__('Scoping questions')"
           :description="
             __('What the scoping form asks for this kind of proposal.')
@@ -186,7 +208,7 @@ import {
 } from "@/pages/leads/proposals";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { call, FormControl, Switch, toast } from "frappe-ui";
+import { call, FormControl, Switch, TabButtons, toast } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
 import SettingsSection from "../SettingsSection.vue";
 
@@ -206,6 +228,10 @@ const pageGuides = [
   "ERP + mobile (15–25 pages)",
   "Enterprise (20–35 pages)",
 ].map((g) => ({ label: __(g), value: g }));
+const priceOptions = [
+  { label: __("With price"), value: "with" },
+  { label: __("Without price"), value: "without" },
+];
 const emit = defineEmits<{ back: []; saved: [options: ProposalOptions] }>();
 
 const t = props.template;
@@ -214,6 +240,7 @@ const form = reactive({
   solution_type: t?.solution_type || "",
   description: t?.description || "",
   enabled: t ? !!t.enabled : true,
+  with_price: (t?.with_price ?? 1) !== 0,
   packages: [...(t?.packages ?? [])],
   page_guide: t?.page_guide || "ERP (10–15 pages)",
   questions: [...(t?.questions?.length ? t.questions : QUESTIONS)] as string[],
@@ -248,7 +275,12 @@ async function save() {
   saving.value = true;
   try {
     const options = await call("helpdesk.api.proposals.save_template", {
-      data: { name: t?.name || null, ...form, enabled: form.enabled ? 1 : 0 },
+      data: {
+        name: t?.name || null,
+        ...form,
+        enabled: form.enabled ? 1 : 0,
+        with_price: form.with_price ? 1 : 0,
+      },
     });
     saved.value = snapshot();
     toast.success(__("Template saved"));

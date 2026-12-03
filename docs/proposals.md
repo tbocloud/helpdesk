@@ -36,6 +36,19 @@ is no Quotation step: the agreement is made from the accepted proposal. Switched
 site, the chain is as before: Proposal → **Quotation** → Project Agreement → …. The hub follows
 whatever chain the ERP site sends; nothing here decides it.
 
+**A proposal without price** (the owner's request of 2026-12-02; TBO Smart's
+`docs/client-documents.md` §1.2): a template is **With price** or **Without price**
+(Settings → Rates and proposals, the template's Price section; the list marks one "Without
+price"), and a new proposal takes it from its template. On a draft the builder's **Price** card
+switches it (`TabButtons`, saved as `with_price` with the rest; a sent one shows which it is).
+Without price, the ERP site doesn't price the proposal (`can_price` false, so no Price the
+proposal button and no price blocker), the client reads **"Commercials shared separately"** in
+the Investment section (the preview shows the same callout and no amounts), and once they accept,
+a priced **Quotation** is made from it, priced from the Price card's prices, for them to accept:
+the chain shows that step even while the proposal is the quotation. The Price card stays editable
+for that reason. An ERP site before this sends no `with_price`: the switch isn't shown and every
+proposal is priced.
+
 **The ERPNext Quotation is internal** (accounts, the Sales Order, approvals): the client only ever
 sees the proposal, its number (`PROP-…`) and version. Staff see the Quotation's number as a small
 reference with a desk link (the builder's pricing block, the lead's Quotations, each with
@@ -322,6 +335,11 @@ points. In order:
 11. Before offering Generate, the chat asks for whatever required profile field is still empty
     (industry, pain points).
 
+**Industry field.** In the client profile form (`ClientProfileForm.vue`) Industry is a dropdown of
+the ERP site's industries (`get_options`' `industries`, the list the lead form uses) plus
+**Others**, which shows a box to type the industry. A value not on the list (typed, read from
+the website, or set by the chat) shows as Others with its text, so nothing is lost.
+
 **Off-script answers.** An answer that doesn't fit its question (an intent at the website step,
 words where a number was asked) and **any answer in Malayalam script** go, with the AI on, to
 `read_chat_answer`: one small structured call on the ERP site returns the English, the language,
@@ -556,7 +574,8 @@ division, so each division keeps its own templates and libraries
 ([divisions.md](divisions.md), The active division and the workspace URL).
 
 - **Segment rate card**, **Service rates**, **Proposal letter head** (as before).
-- **Proposal templates** (`ProposalTemplateEditor.vue`): name, solution type, description, length
+- **Proposal templates** (`ProposalTemplateEditor.vue`): name, solution type, description, **Price**
+  (With price / Without price, above), length
   guide, the **scoping questions** it asks, its **default modules**, the default packages and the
   sections (on or off, with each one's guidance).
 - **Payment terms templates** (`PaymentTermsSettings.vue`): the ERP site's Payment Terms library
