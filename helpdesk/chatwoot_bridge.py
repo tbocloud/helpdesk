@@ -1108,7 +1108,23 @@ class ChatConversation:
             str(name),
             update_modified=False,
         )
+        self.note_ad(str(name), message)
         return str(name)
+
+    def note_ad(self, ticket: str, message: dict):
+        """The ad the customer came from, on the ticket (phase 36.3: WhatsApp's referral)."""
+        ad = chat_messages.ad_text(
+            (message.get("content_attributes") or {}).get("referral")
+        )
+        if ad:
+            frappe.get_doc(
+                {
+                    "doctype": "HD Ticket Comment",
+                    "reference_ticket": ticket,
+                    "content": f"<p>{escape_html(ad)}</p>",
+                    "commented_by": "Administrator",
+                }
+            ).insert(ignore_permissions=True)
 
     def may_reopen(self, ticket) -> bool:
         """A Resolved ticket within the reopen window; a Closed one never reopens."""
