@@ -591,6 +591,17 @@
           "
           required
         />
+        <FormControl
+          v-model="sendForm.cc"
+          type="email"
+          :label="__('Cc')"
+          :placeholder="__('accounts@client.example')"
+          :description="
+            __(
+              'Optional. People who get a copy, such as the client\'s accounts team or your manager. Separate addresses with commas.'
+            )
+          "
+        />
         <p
           v-if="editable"
           class="rounded-lg bg-surface-gray-2 px-3 py-2 text-p-sm text-ink-gray-7"
@@ -1242,11 +1253,17 @@ const iconSlot = computed(() => (isMobileView.value ? "icon" : "prefix"));
 const showPricing = ref(false);
 const showSend = ref(false);
 const sendError = ref("");
-const sendForm = reactive({ recipients: "", message: "", attach_pdf: false });
+const sendForm = reactive({
+  recipients: "",
+  cc: "",
+  message: "",
+  attach_pdf: false,
+});
 
 function openSend() {
   sendForm.recipients =
     proposal.value?.tracking.sent_to || proposal.value?.lead_email || "";
+  sendForm.cc = "";
   sendForm.message = "";
   sendForm.attach_pdf = false;
   sendError.value = "";
@@ -1315,6 +1332,7 @@ async function send() {
   sendResource.submit({
     name: props.proposalId,
     recipients: sendForm.recipients,
+    cc: sendForm.cc,
     message: sendForm.message,
     attach_pdf: sendForm.attach_pdf ? 1 : 0,
   });
