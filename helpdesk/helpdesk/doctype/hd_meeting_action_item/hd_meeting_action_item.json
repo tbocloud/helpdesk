@@ -8,7 +8,9 @@
 	"field_order": [
 		"action",
 		"responsible",
-		"deadline"
+		"deadline",
+		"responsible_user",
+		"task"
 	],
 	"fields": [
 		{
@@ -32,11 +34,27 @@
 			"label": "Deadline",
 			"reqd": 1,
 			"in_list_view": 1
+		},
+		{
+			"fieldname": "responsible_user",
+			"fieldtype": "Link",
+			"options": "User",
+			"label": "Responsible user",
+			"read_only": 1,
+			"description": "The TBO staff member the responsible name matched, who was given a task."
+		},
+		{
+			"fieldname": "task",
+			"fieldtype": "Link",
+			"options": "Task",
+			"label": "Task",
+			"read_only": 1,
+			"description": "The task in TBO Support made for this action item."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-28 18:00:00.000000",
+	"modified": "2026-12-03 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meeting Action Item",

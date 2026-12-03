@@ -130,6 +130,31 @@ as its agenda (`parent_agenda`).
   `/files/tbo-letterhead-header.png` and `/files/tbo-letterhead-footer.png`; being the site's
   default, Frappe's own print formats use it too.
 
+## Action items become tasks (`helpdesk/meeting_tasks.py`)
+
+When the organizer saves the minutes (`save_minutes`), each action item whose **Responsible**
+names TBO staff becomes a **task in TBO Support** for that person:
+
+- **Who**: the name before the comma ("Arun P S, Sales Head" -> "Arun P S"), matched without
+  regard to case against the meeting's staff (organizer, invited people) first, then every
+  active employee (HD Agent with an enabled account). A name two people share, a client-side
+  person ("Client") or a name that matches nobody gets no task.
+- **The task**: the action as its subject (140 characters at most), due on the action's
+  deadline, its description saying which meeting it came from with a link; in the project of
+  the task the meeting is about, else in no project. Assigned to the person (a ToDo, so it is
+  in their My Work and board); the organizer owns it and sees it too.
+- **They are told at once**: one email (`now`) listing their actions from the meeting with a
+  link to each task, and a note per task in TBO Support and on their phones (Assignment, no
+  chat). Frappe's own "assigned a new task" email is not sent (the ToDo is inserted directly),
+  so it is one email, not two. The organizer naming themself gets the task, no email.
+- **Saving again** keeps each item's task (same action, same person): no second task or
+  email; a changed deadline moves the task's due date while it is open. An item whose person
+  changes gets a new task for the new person; the old task stays with whoever had it.
+- **Not given a task**: a Sales Employee (nobody gives them tasks) and a task in a department
+  their team keeps out of; they are still emailed their actions.
+- Each action item keeps `responsible_user` and `task` (HD Meeting Action Item); the minutes
+  form shows "Task TASK-…" under an item that has one, and saving says how many were given.
+
 ## Reminders (`hd_meeting.send_reminders`, every minute)
 
 - **Before**: `HD Meeting Settings.reminder_minutes` (default 15) before a scheduled meeting,

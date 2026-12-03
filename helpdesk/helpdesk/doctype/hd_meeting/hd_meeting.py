@@ -484,11 +484,17 @@ class HDMeeting(Document):
         )
 
     def send_email(
-        self, recipients: list[str], subject: str, intro: str, error_title: str
+        self,
+        recipients: list[str],
+        subject: str,
+        intro: str,
+        error_title: str,
+        extra_html: str = "",
     ):
-        """The meeting's details under `intro`, sent as soon as the change is saved
-        (`now`), not when the email queue next runs: the scheduler on Frappe Cloud
-        runs every few minutes, which is too late for an invitation or a reminder."""
+        """The meeting's details under `intro` (and `extra_html`, already escaped),
+        sent as soon as the change is saved (`now`), not when the email queue next
+        runs: the scheduler on Frappe Cloud runs every few minutes, which is too late
+        for an invitation or a reminder."""
         recipients = [email for email in recipients if email]
         if not recipients:
             return
@@ -496,7 +502,7 @@ class HDMeeting(Document):
             frappe.sendmail(
                 recipients=recipients,
                 subject=subject,
-                message=self.email_body(intro),
+                message=self.email_body(intro, extra_html),
                 reference_doctype=self.doctype,
                 reference_name=self.name,
                 now=True,
@@ -505,7 +511,7 @@ class HDMeeting(Document):
             # no outgoing email account yet; the in-app notification is still there
             self.log_error(error_title)
 
-    def email_body(self, intro: str) -> str:
+    def email_body(self, intro: str, extra_html: str = "") -> str:
         rows = [
             (
                 _("When"),
@@ -539,7 +545,7 @@ class HDMeeting(Document):
             )
         )
         return (
-            f"<p>{escape_html(intro)}</p>"
+            f"<p>{escape_html(intro)}</p>{extra_html}"
             f"<table>{details}</table>{join}"
             f'<p><a href="{link}">{escape_html(_("Open in TBO Support"))}</a></p>'
         )

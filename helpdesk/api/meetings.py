@@ -1236,6 +1236,7 @@ def _minutes_dict(minutes) -> dict:
                 "action": r.action,
                 "responsible": r.responsible,
                 "deadline": str(r.deadline) if r.deadline else None,
+                "task": r.task,
             }
             for r in minutes.action_items
         ],
@@ -1291,7 +1292,10 @@ def _last_designations(names: list[str], organisation: str) -> dict[str, str]:
 @frappe.whitelist(methods=["POST"])
 @agent_only
 def save_minutes(meeting: str, minutes: str | dict) -> dict:
-    """The organizer writes (or corrects) the minutes of a meeting that has started."""
+    """The organizer writes (or corrects) the minutes of a meeting that has started.
+    Each action item naming TBO staff becomes a task for them (meeting_tasks)."""
+    from helpdesk import meeting_tasks
+
     doc = _with_minutes_access(meeting)
     data = minutes if isinstance(minutes, dict) else json.loads(minutes or "{}")
     if frappe.db.exists(MINUTES, doc.name):
@@ -1299,6 +1303,14 @@ def save_minutes(meeting: str, minutes: str | dict) -> dict:
     else:
         record = frappe.new_doc(MINUTES)
         record.meeting = doc.name
+    earlier = [
+        {
+            "action": r.action or "",
+            "responsible_user": r.responsible_user,
+            "task": r.task,
+        }
+        for r in record.get("action_items") or []
+    ]
     record.agenda = _text(data.get("agenda"))
     record.next_meeting = _text(data.get("next_meeting"))
     record.set(
@@ -1317,8 +1329,18 @@ def save_minutes(meeting: str, minutes: str | dict) -> dict:
         [r for r in data.get("action_items") or [] if _text(r.get("action"))],
     ):
         row.deadline = getdate(given.get("deadline")) if given.get("deadline") else None
+    meeting_tasks.link_tasks(doc, record, earlier)
     record.save(ignore_permissions=True)
-    return {"name": record.name}
+    given = meeting_tasks.give_tasks(doc, record)
+    return {
+        "name": record.name,
+        "tasks": [
+            {"task": item.task, "user": user, "action": item.action}
+            for user, items in given.items()
+            for item in items
+            if item.task
+        ],
+    }
 
 
 def _text(value) -> str:
