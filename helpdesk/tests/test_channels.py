@@ -1,6 +1,8 @@
 """Phase 36.2: one message shape in, one sender out (docs/meta-direct-design.md)."""
 
 import json
+import time
+from unittest.mock import patch
 
 import frappe
 
@@ -9,12 +11,17 @@ from helpdesk.channels import ChatRef
 from helpdesk.channels.chatwoot import ChatwootAdapter, ChatwootSender
 from helpdesk.chatwoot_bridge import ChatConversation, ChatwootClient
 from helpdesk.test_utils import (
+    FakeChannelSender,
+    ai_chat_answer,
+    connect_fake_channel,
     enable_chatwoot_bridge,
     make_chat_conversation,
     make_chatwoot_payload,
     send_chatwoot_webhook,
+    send_fake_channel,
 )
-from helpdesk.tests.test_chatwoot_bridge import ChatwootCase
+from helpdesk.tests.test_chat_messages import TicketsCase
+from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, CALL_AI, ChatwootCase
 
 FILES = [("receipt.png", b"\x89PNG fake", "image/png")]
 TEMPLATE = {
@@ -111,6 +118,13 @@ class TestChatwootSender(ChatwootCase):
         )
 
     def test_nothing_from_chatwoot_reads_as_none_or_empty(self):
+        # each failure is logged; Error Log is a MyISAM table, so a rollback never removes them
+        since = frappe.utils.now_datetime()
+        self.addCleanup(
+            frappe.db.delete,
+            "Error Log",
+            {"method": "TBO Chat request failed", "creation": (">=", since)},
+        )
         self.api.fail = True
         self.assertIsNone(self.sender.send_text(self.chat, "Hello"))
         self.assertEqual(self.sender.history(self.chat), [])
@@ -339,3 +353,296 @@ class TestChannelMessageId(SchemaCase):
             frappe.db.get_value("HD Chat Message", kept, "channel_message_id"),
             "wamid.TEST" + str(number),
         )
+
+
+class DirectCase(TicketsCase):
+    """Step 7: a message through a directly connected channel (the test-only fake channel)."""
+
+    def setUp(self):
+        super().setUp()
+        self.account = connect_fake_channel(self, f"Fake WA {self.cid}")
+        self.number = f"91{self.cid}"
+        self.customer = {
+            "id": self.number,
+            "name": "Anita Rao",
+            "phone": f"+{self.number}",
+        }
+
+    def write(self, text, answer=None, mid=None, customer=None):
+        """The customer writes on the fake channel while the AI gives `answer`."""
+        with patch(AI_CONFIGURED, return_value=True), patch(
+            CALL_AI, return_value=answer or ai_chat_answer("We do! What do you need?")
+        ):
+            return send_fake_channel(
+                self.account.name,
+                customer or self.customer,
+                messages=[
+                    {
+                        "id": mid or f"fake.in.{frappe.generate_hash(length=10)}",
+                        "text": text,
+                        "timestamp": time.time(),
+                    }
+                ],
+            )
+
+    def direct_row(self):
+        name = frappe.db.get_value(
+            "HD Chat Conversation",
+            {"channel_key": f"WhatsApp:{self.account.channel_account}:{self.number}"},
+        )
+        return frappe.get_doc("HD Chat Conversation", name) if name else None
+
+    def kept(self, conversation, **filters):
+        return frappe.get_all(
+            "HD Chat Message",
+            filters={"conversation": conversation, **filters},
+            fields=[
+                "direction",
+                "sender_type",
+                "kind",
+                "content",
+                "chatwoot_message_id",
+                "channel_message_id",
+                "status",
+            ],
+            order_by="creation asc",
+        )
+
+    def sent(self):
+        return [s["text"] for s in FakeChannelSender.outbox]
+
+
+class TestSameResultsAsChatwoot(DirectCase):
+    def ticket_of(self, row):
+        return frappe.db.get_value(
+            "HD Ticket",
+            row.hd_ticket,
+            [
+                "subject",
+                "custom_section",
+                "custom_came_in_by",
+                "agent_group",
+                "customer",
+                "status",
+            ],
+            as_dict=True,
+        )
+
+    def test_the_same_message_gives_the_same_row_ticket_and_answer(self):
+        # another customer on Chatwoot: the same one would be taken over (one chat per customer)
+        self.customer_says("Hi, do you do ERPNext?", phone="+447700900123")
+        through_chatwoot = self.row()
+        self.write("Hi, do you do ERPNext?")
+        direct = self.direct_row()
+
+        self.assertNotEqual(direct.name, through_chatwoot.name)
+        self.assertEqual(direct.connection, "WhatsApp")
+        self.assertGreaterEqual(direct.conversation_id, channels.FIRST_NUMBER)
+        for field in ("status", "channel", "contact_name", "hd_customer"):
+            self.assertEqual(direct.get(field), through_chatwoot.get(field), field)
+        # each customer's number makes or finds their contact, on both
+        self.assertTrue(direct.contact and through_chatwoot.contact)
+
+        def customer_rows(row):
+            return [
+                (m.direction, m.sender_type, m.kind, m.content)
+                for m in self.kept(row.name, direction="In")
+            ]
+
+        self.assertEqual(customer_rows(direct), customer_rows(through_chatwoot))
+        self.assertEqual(self.ticket_of(direct), self.ticket_of(through_chatwoot))
+        self.assertTrue(
+            frappe.db.get_value("HD Ticket", direct.hd_ticket, "contact")
+            and frappe.db.get_value("HD Ticket", through_chatwoot.hd_ticket, "contact")
+        )
+        # the AI's answer: posted to Chatwoot as the bot, sent on the channel directly
+        self.assertEqual(self.sent(), self.api.posted())
+        self.assertEqual(self.sent(), ["We do! What do you need?"])
+
+    def test_the_ais_reply_on_a_direct_channel_is_kept_with_the_channels_id(self):
+        self.write("Hi, do you do ERPNext?")
+        reply = self.kept(self.direct_row().name, direction="Out")
+        self.assertEqual(len(reply), 1)
+        self.assertEqual(
+            (reply[0].sender_type, reply[0].content, reply[0].status),
+            ("AI", "We do! What do you need?", "Sent"),
+        )
+        self.assertEqual(
+            reply[0].channel_message_id,
+            FakeChannelSender.outbox[0]["channel_message_id"],
+        )
+        self.assertGreaterEqual(reply[0].chatwoot_message_id, channels.FIRST_NUMBER)
+        # no call went to Chatwoot
+        self.assertEqual(self.api.calls, [])
+
+
+class TestNotesNeverLeave(DirectCase):
+    def setUp(self):
+        super().setUp()
+        self.write("Hi, do you do ERPNext?")
+        self.chat = self.direct_row().name
+        FakeChannelSender.outbox = []
+
+    def test_a_note_from_the_messages_screen_stays_in_tbo_support(self):
+        from helpdesk.api import messages
+
+        kept = messages.send_message(self.chat, "Internal: call him back", private=1)
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(
+            frappe.db.get_value(
+                "HD Chat Message", kept["message"], ["kind", "content", "direction"]
+            ),
+            ("Note", "Internal: call him back", "Out"),
+        )
+        self.assertEqual(self.api.calls, [])
+
+    def test_a_note_with_files_stays_too(self):
+        from helpdesk.channels.direct import DirectSender
+
+        chat = ChatConversation(
+            frappe.get_doc("HD Chat Conversation", self.chat),
+            frappe.get_single("HD Chatwoot Settings"),
+        )
+        with patch.object(DirectSender, "deliver") as deliver, patch.object(
+            FakeChannelSender, "deliver"
+        ) as fake_deliver:
+            note = chat.sender.note(chat, "Internal", files=FILES)
+        deliver.assert_not_called()
+        fake_deliver.assert_not_called()
+        self.assertTrue(note["private"])
+        self.assertGreaterEqual(note["id"], channels.FIRST_NUMBER)
+
+    def test_a_reply_does_go_out(self):
+        from helpdesk.api import messages
+
+        kept = messages.send_message(self.chat, "Hello from TBO")
+        self.assertEqual(len(FakeChannelSender.outbox), 1)
+        self.assertIn("Hello from TBO", FakeChannelSender.outbox[0]["text"])
+        self.assertEqual(
+            frappe.db.get_value(
+                "HD Chat Message", kept["message"], "channel_message_id"
+            ),
+            FakeChannelSender.outbox[0]["channel_message_id"],
+        )
+
+
+class TestOneConversationPerCustomer(DirectCase):
+    def test_a_second_message_goes_on_in_the_same_conversation(self):
+        self.write("Hi")
+        self.write("Are you there?")
+        rows = frappe.get_all(
+            "HD Chat Conversation",
+            filters={"messaging_account": self.account.name},
+            pluck="name",
+        )
+        self.assertEqual(len(rows), 1)
+        numbers = [m.chatwoot_message_id for m in self.kept(rows[0], direction="In")]
+        self.assertEqual(len(numbers), 2)
+        self.assertGreater(numbers[1], numbers[0])
+        self.assertGreaterEqual(numbers[0], channels.FIRST_NUMBER)
+
+    def test_the_same_message_twice_is_kept_once(self):
+        self.assertTrue(self.write("Hi", mid="fake.same").get("queued"))
+        self.assertTrue(self.write("Hi", mid="fake.same").get("duplicate"))
+        self.assertEqual(len(self.kept(self.direct_row().name, direction="In")), 1)
+
+    def test_a_resolved_conversation_reopens_with_the_ai(self):
+        self.write("Hi")
+        row = self.direct_row()
+        frappe.db.set_value("HD Chat Conversation", row.name, "status", "Resolved")
+        self.write("One more question")
+        self.assertEqual(self.direct_row().status, "Pending")
+
+    def test_a_batch_logs_each_message(self):
+        with patch(AI_CONFIGURED, return_value=False):
+            answer = send_fake_channel(
+                self.account.name,
+                self.customer,
+                messages=[
+                    {"id": "fake.batch.1", "text": "One", "timestamp": time.time()},
+                    {"id": "fake.batch.2", "text": "Two", "timestamp": time.time()},
+                ],
+            )
+        self.assertEqual(
+            [d.get("queued") for d in answer["deliveries"]],
+            ["fake:fake.batch.1", "fake:fake.batch.2"],
+        )
+
+
+class TestTakingOverChatwootsConversation(DirectCase):
+    def test_by_the_customers_id_on_the_channel(self):
+        old = make_chat_conversation(
+            self.cid,
+            channel="Channel::Whatsapp",
+            channel_customer_id=self.number,
+            inbox_id=6,
+        )
+        self.write("Hi again")
+        row = frappe.get_doc("HD Chat Conversation", old.name)
+        self.assertEqual(
+            (row.connection, row.messaging_account, row.inbox_id, row.conversation_id),
+            ("WhatsApp", self.account.name, self.account.inbox_id, self.cid),
+        )
+        self.assertEqual(self.direct_row().name, old.name)
+
+    def test_on_whatsapp_by_the_stored_number(self):
+        old = make_chat_conversation(
+            self.cid,
+            channel="Channel::Whatsapp",
+            contact_phone=f"+{self.number[:2]} {self.number[2:]}",
+        )
+        self.write("Hi again")
+        self.assertEqual(self.direct_row().name, old.name)
+
+    def test_another_channels_chat_is_not_taken(self):
+        make_chat_conversation(
+            self.cid, channel="Channel::Instagram", channel_customer_id=self.number
+        )
+        self.write("Hi")
+        self.assertNotEqual(self.direct_row().conversation_id, self.cid)
+
+
+class TestDeliveryTicks(DirectCase):
+    def test_a_tick_moves_our_message_forward(self):
+        self.write("Hi")
+        ours = FakeChannelSender.outbox[0]["channel_message_id"]
+        send_fake_channel(
+            self.account.name,
+            self.customer,
+            statuses=[{"id": ours, "status": "delivered"}],
+        )
+        self.assertEqual(
+            frappe.db.get_value(
+                "HD Chat Message", {"channel_message_id": ours}, "status"
+            ),
+            "Delivered",
+        )
+
+    def test_a_tick_for_a_message_we_dont_know_changes_nothing(self):
+        answer = send_fake_channel(
+            self.account.name,
+            self.customer,
+            statuses=[{"id": "fake.unknown", "status": "read"}],
+        )
+        self.assertEqual(
+            frappe.db.get_value("HD Chatwoot Event", answer["queued"], "status"),
+            "Ignored",
+        )
+
+
+class TestAConnectionWithoutItsSender(DirectCase):
+    def test_nothing_goes_out_and_the_screen_says_why(self):
+        from helpdesk.api import messages
+
+        # Error Log is a MyISAM table: a rollback never removes its rows
+        self.addCleanup(
+            frappe.db.delete,
+            "Error Log",
+            {"method": channels.unconnected_text("WhatsApp")},
+        )
+        self.write("Hi")
+        chat = self.direct_row().name
+        with patch.dict(channels.SENDERS, clear=True):
+            with self.assertRaises(frappe.ValidationError) as refused:
+                messages.send_message(chat, "Hello")
+        self.assertIn("can't send on WhatsApp", str(refused.exception))

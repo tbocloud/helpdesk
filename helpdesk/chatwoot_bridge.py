@@ -910,7 +910,12 @@ class ChatConversation:
         chat's window has closed, never on a chat moved to Support. None when not posted."""
         if not text or not ai_receptionist.may_write(self, self.answering):
             return None
-        return self.sender.send_text(self, text, as_ai=True)
+        posted = self.sender.send_text(self, text, as_ai=True)
+        if channels.is_direct(self.row):
+            # Chatwoot's copy of the AI's message comes back by webhook and is kept then; a
+            # direct channel sends no copy, so it is kept now
+            self.keep_posted(posted, None, "AI")
+        return posted
 
     def find_articles(self, messages: list[dict]) -> list[dict]:
         customer_text = [
@@ -1150,11 +1155,15 @@ class ChatConversation:
             parts.append(f"<p><strong>{escape_html(_('Chat transcript'))}</strong></p>")
             parts.append(text_to_html(transcript))
         channel = CHANNEL_LABELS.get(self.row.channel or "", self.row.channel or "")
-        origin = _("Raised from TBO Chat conversation #{0}").format(
-            self.conversation_id
-        )
-        link = f"{self.settings.base_url}/app/accounts/{cint(self.settings.account_id)}/conversations/{self.conversation_id}"
-        note = f'<a href="{escape_html(link)}">{escape_html(origin)}</a>'
+        if channels.is_direct(self.row):
+            # no TBO Chat page to link to: the chat is in Messages
+            note = escape_html(_("Raised from a chat in Messages"))
+        else:
+            origin = _("Raised from TBO Chat conversation #{0}").format(
+                self.conversation_id
+            )
+            link = f"{self.settings.base_url}/app/accounts/{cint(self.settings.account_id)}/conversations/{self.conversation_id}"
+            note = f'<a href="{escape_html(link)}">{escape_html(origin)}</a>'
         if channel:
             note += f" ({escape_html(channel)})"
         if not self.row.identity_verified:
