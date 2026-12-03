@@ -153,7 +153,8 @@ System Managers only). No new storage: it is the same Single the desk form edits
     and the same channel for both.
   - **Who the bot can't reach** (`chat_settings.unreachable_people`): active agents (HD
     Agent, enabled user) without an HDS Teams User row holding their personal chat, with a
-    one-line hint: the Teams admin installs the app for everyone with an app setup policy.
+    one-line hint: the Teams admin installs the app for the staff in Teams admin center → Teams
+    apps → Manage apps → TBO Copilot → Users and groups → Install for.
     A warning shows while the bot is off (HDS Copilot Settings → Teams bot).
 - **Microsoft Teams Workflows** (Teams only): Direct Message Workflow URL and Escalation
   Channel Workflow URL, the fallback. **Slack** (Slack only): Bot Token and Escalation

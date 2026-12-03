@@ -95,7 +95,7 @@
             <p class="text-p-sm text-ink-gray-6">
               {{
                 __(
-                  "Active agents without a personal chat with the bot. The Teams admin installs the app for everyone with an app setup policy (Teams admin center → Teams apps → Setup policies → Installed apps → TBO Copilot)."
+                  "Active agents without a personal chat with the bot. The Teams admin installs the app for the staff (Teams admin center → Teams apps → Manage apps → TBO Copilot → Users and groups → Install for)."
                 )
               }}
             </p>

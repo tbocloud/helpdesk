@@ -381,7 +381,7 @@ Every action runs **as the person** (their permissions), only after **Yes** or a
 2. In Teams, add **TBO Copilot** to each team whose channels get notifications (the team → ⋯ → Manage team → Apps, or Apps → TBO Copilot → Add to a team). Its channels appear in HDS Teams Channel.
 3. Settings → Chat & Teams → TBO Copilot bot: pick the *Escalation channel* and the *Infrastructure channel* (a standard channel in a team whose members are only the infrastructure people: a bot can't be added to a private channel, and Bot Framework doesn't list them); Settings → Stand-up: each department's *Teams channel (TBO Copilot bot)*.
 4. Press **Send a test of each kind**: each kind says whether the bot, Workflows or email carried it, or why it wasn't sent.
-5. Check **Who the bot can't reach** on the same page is empty: the Teams admin installs the app for everyone with an app setup policy (Setup policies → Installed apps → TBO Copilot).
+5. Check **Who the bot can't reach** on the same page is empty: the Teams admin installs the app for the staff (Teams admin center → Teams apps → Manage apps → TBO Copilot → Users and groups → Install for).
 
 **The worker sees the pictures** (W9): `copilot_worker.ticket_file(run, lease_token, file_url)` gives the worker a picture or video of the run's ticket (png, jpg, gif, webp, mp4, webm, mov, mkv; up to 50 MB) while the lease holds (event `file_read`); the worker turns videos into frames. `fix.guidance` carries the reasons earlier fixes of the run were rejected.
 
@@ -390,7 +390,7 @@ Every action runs **as the person** (their permissions), only after **Yes** or a
 2. The bot's Configuration → **Messaging endpoint**: `https://<the hub>/api/method/helpdesk.api.copilot_teams.messages`.
 3. Channels → **Microsoft Teams** → enable.
 4. The bot's app registration (Microsoft Entra) → Certificates & secrets → a new client secret. In TBO Support → HDS Copilot Settings → Teams bot: the App ID, the secret, the tenant ID (if HD Settings has none); enable.
-5. As a System Manager, download the Teams app: `/api/method/helpdesk.api.copilot_teams.app_package`. Teams admin center → Teams apps → Manage apps → **Upload new app**; then Setup policies → Installed apps → add **TBO Copilot** for the support staff (so reminders can reach everyone). Add it to the teams whose channels get notifications and pick the channels (see **In channels** above).
+5. As a System Manager, download the Teams app: `/api/method/helpdesk.api.copilot_teams.app_package`. Teams admin center → Teams apps → Manage apps → **Upload new app**; then open **TBO Copilot** → **Users and groups** and set both **Make available to** and **Install for** to a Microsoft Entra group of the staff (enabled member accounts only, no guests), so reminders can reach everyone and accounts from other organisations don't get the app. Microsoft moved app installs and availability out of setup and permission policies into each app's Users and groups; setup policies now only pin apps. Add it to the teams whose channels get notifications and pick the channels (see **In channels** above).
 6. In Teams, write `help` to TBO Copilot.
 
 **When the bot does not answer.** Anyone who installs or messages the bot appears in **HDS Teams User**, even someone it does not know, and even when its answer cannot be sent (the person and their message are saved first). If nobody appears, Teams' messages are not reaching the hub, or the hub refuses them. A refused call that carries a Bot Framework token is written to the **Error Log** once an hour per reason and sender (so a test's refusal never hides a person's; at most 20 an hour, since the sender is not proven yet), as "Copilot Teams bot refused a call: …", with who sent it (Teams ID, Microsoft object ID, name), the bot Teams sent it to next to ours, the tenant it came from next to ours, and what the token says (issuer, audience, service URL), never the token:
@@ -857,7 +857,7 @@ What changed so a few people can use TBO Copilot for a week (TASK-2026-00024; th
 **The Teams app for everyone.**
 - **Version:** the package's version comes from **Teams app version**; raise it before uploading an update.
 - **Listing:** it links the privacy and terms pages; the description and the command list mention "report a problem".
-- **Admin steps:** in **Setting up the bot**, step 5. Upload the package, then Setup policies → Global (Org-wide default) → Installed apps → add **TBO Copilot**, and Permission policies → allow it. Installation reaches everyone within a day, and the bot can then message people first.
+- **Admin steps:** in **Setting up the bot**, step 5. Upload the package, then Manage apps → **TBO Copilot** → **Users and groups**: **Make available to** and **Install for** the staff's Entra group (enabled member accounts, no guests). Installation reaches everyone in the group within a day, and the bot can then message people first.
 
 ## People (Phases 22 and 23: `copilot/people.py`)
 
