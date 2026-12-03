@@ -1064,16 +1064,21 @@ watch(needsWonAmount, (needed) => {
     wonAmount.value = quotedAmount.value;
 });
 
-/** Only the stages the ERP site allows from here. */
-const stageChoices = computed<LeadStage[]>(() =>
-  (data.value?.allowed_stages ?? [])
+/** Only the stages the ERP site allows from here, and none of the main path's stages before
+ * the current one: a lead past Meeting Scheduled isn't offered it (or New Lead) again. A lead
+ * in a side stage keeps them all. */
+const stageChoices = computed<LeadStage[]>(() => {
+  const order = STAGE_PATH.flatMap((step) => step.stages);
+  const at = order.indexOf(lead.value?.tbo_stage || "");
+  const behind = new Set(at === -1 ? [] : order.slice(0, at));
+  return (data.value?.allowed_stages ?? [])
     .map((s) =>
       typeof s === "string"
         ? options.value?.stages.find((o) => o.name === s) || { name: s }
         : s
     )
-    .filter((s) => s.name !== lead.value?.tbo_stage)
-);
+    .filter((s) => s.name !== lead.value?.tbo_stage && !behind.has(s.name));
+});
 
 /** The main path (STAGE_PATH) as steps, done ones before the current, and the side stage
  * the lead is in, if it's off the path. A step moves the lead to its first stage the ERP
