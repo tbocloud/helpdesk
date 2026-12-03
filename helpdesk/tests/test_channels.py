@@ -12,6 +12,7 @@ from helpdesk.test_utils import (
     enable_chatwoot_bridge,
     make_chat_conversation,
     make_chatwoot_payload,
+    send_chatwoot_webhook,
 )
 from helpdesk.tests.test_chatwoot_bridge import ChatwootCase
 
@@ -176,4 +177,165 @@ class TestChatwootAdapter(ChatwootCase):
         chatwoot_bridge.process_event(name)
         self.assertEqual(
             frappe.db.get_value("HD Chatwoot Event", name, "status"), "Failed"
+        )
+
+
+def make_messaging_account(name: str, connection: str = "WhatsApp", **values):
+    """An HD Messaging Account (phase 36.2): off, with its Channels row."""
+    return frappe.get_doc(
+        {
+            "doctype": "HD Messaging Account",
+            "account_name": name,
+            "connection": connection,
+            "channel_account": values.pop("channel_account", f"{name}-id"),
+            **values,
+        }
+    ).insert(ignore_permissions=True)
+
+
+class SchemaCase(ChatwootCase):
+    def setUp(self):
+        # registered first, so it runs after the rollback: the cached settings must not keep
+        # this test's Channels rows
+        self.addCleanup(
+            frappe.clear_document_cache, "HD Chatwoot Settings", "HD Chatwoot Settings"
+        )
+        super().setUp()
+
+
+class TestNumbers(SchemaCase):
+    def test_direct_numbers_start_above_chatwoots_and_grow(self):
+        first, second = channels.next_number(), channels.next_number()
+        self.assertGreaterEqual(first, channels.FIRST_NUMBER)
+        self.assertGreater(second, first)
+
+
+class TestChatwootRowsStayChatwoots(SchemaCase):
+    def test_a_chatwoot_chat_has_no_connection_and_keeps_the_customers_id(self):
+        payload = make_chatwoot_payload(
+            "message_created", conversation_id=self.cid, message_id=self.mid
+        )
+        payload["conversation"]["contact_inbox"] = {"source_id": "919876543210"}
+        send_chatwoot_webhook("account", payload)
+        row = frappe.get_doc(
+            "HD Chat Conversation", {"conversation_id": self.cid}
+        ).as_dict()
+        self.assertFalse(row.connection)
+        self.assertEqual(row.channel_customer_id, "919876543210")
+        self.assertFalse(row.channel_key)
+        self.assertEqual(channels.connection_of(row), channels.CHATWOOT)
+
+
+class TestMessagingAccount(SchemaCase):
+    def channels_row(self, account, settings=None):
+        settings = settings or frappe.get_single("HD Chatwoot Settings")
+        return next(r for r in settings.inboxes if r.messaging_account == account.name)
+
+    def test_an_account_gets_its_channels_row_switched_off(self):
+        account = make_messaging_account(f"WA {self.cid}")
+        self.assertGreaterEqual(account.inbox_id, channels.FIRST_NUMBER)
+        row = self.channels_row(account)
+        self.assertEqual(
+            (row.inbox_id, row.inbox_name, row.channel_type),
+            (account.inbox_id, account.account_name, "Channel::Whatsapp"),
+        )
+        self.assertEqual((row.in_messages, row.ai_replies), (0, 0))
+
+    def test_an_account_is_connected_once(self):
+        make_messaging_account(f"WA {self.cid}", channel_account="555")
+        with self.assertRaises(frappe.ValidationError):
+            make_messaging_account(f"WA2 {self.cid}", channel_account="555")
+
+    def test_a_direct_row_never_changes_the_rule_for_tbo_chats_inboxes(self):
+        from helpdesk import chat_messages
+
+        enable_chatwoot_bridge(messages_section=1, inboxes=[])
+        account = make_messaging_account(f"WA {self.cid}")
+        settings = frappe.get_single("HD Chatwoot Settings")
+        # no TBO Chat inbox loaded yet: every one but email is in, as before
+        self.assertTrue(
+            chat_messages.in_messages_inbox(settings, 3, "Channel::WebWidget")
+        )
+        self.assertFalse(chat_messages.in_messages_inbox(settings, 4, "Channel::Email"))
+        # the account's own row says it: off until an admin ticks it
+        self.assertFalse(
+            chat_messages.in_messages_inbox(
+                settings, account.inbox_id, "Channel::Whatsapp"
+            )
+        )
+        self.channels_row(account, settings).in_messages = 1
+        settings.save(ignore_permissions=True)
+        self.assertTrue(
+            chat_messages.in_messages_inbox(
+                settings, account.inbox_id, "Channel::Whatsapp"
+            )
+        )
+
+    def test_the_list_condition_follows_the_same_rule(self):
+        from helpdesk import chat_messages
+
+        enable_chatwoot_bridge(messages_section=1, inboxes=[])
+        account = make_messaging_account(f"WA {self.cid}")
+        web = make_chat_conversation(self.cid, inbox_id=3)
+        direct = make_chat_conversation(
+            self.cid + 1, inbox_id=account.inbox_id, channel="Channel::Whatsapp"
+        )
+        settings = frappe.get_single("HD Chatwoot Settings")
+
+        def listed():
+            chat = frappe.qb.DocType("HD Chat Conversation")
+            return set(
+                frappe.qb.from_(chat)
+                .select(chat.name)
+                .where(chat.name.isin([web.name, direct.name]))
+                .where(chat_messages.inbox_condition(chat, settings))
+                .run(pluck=True)
+            )
+
+        self.assertEqual(listed(), {web.name})
+        self.channels_row(account, settings).in_messages = 1
+        settings.save(ignore_permissions=True)
+        self.assertEqual(listed(), {web.name, direct.name})
+
+    def test_load_inboxes_keeps_the_direct_rows(self):
+        from helpdesk import chat_messages
+
+        account = make_messaging_account(f"WA {self.cid}")
+        self.api.answers["GET /inboxes"] = {
+            "payload": [
+                {"id": 3, "name": "Website", "channel_type": "Channel::WebWidget"}
+            ]
+        }
+        chat_messages.load_inboxes()
+        settings = frappe.get_single("HD Chatwoot Settings")
+        self.assertEqual(
+            sorted(row_key(r) for r in settings.inboxes),
+            sorted([(3, ""), (account.inbox_id, account.name)]),
+        )
+
+
+def row_key(row) -> tuple:
+    return (int(row.inbox_id), row.messaging_account or "")
+
+
+class TestChannelMessageId(SchemaCase):
+    def test_a_message_keeps_the_channels_own_id(self):
+        from helpdesk import chat_messages
+
+        settings = enable_chatwoot_bridge(messages_section=1, inboxes=[])
+        chat = ChatConversation(make_chat_conversation(self.cid), settings)
+        number = channels.next_number()
+        kept = chat_messages.keep(
+            chat,
+            {
+                "id": number,
+                "channel_message_id": "wamid.TEST" + str(number),
+                "content": "Hello",
+                "message_type": "incoming",
+                "sender": {"type": "contact"},
+            },
+        )
+        self.assertEqual(
+            frappe.db.get_value("HD Chat Message", kept, "channel_message_id"),
+            "wamid.TEST" + str(number),
         )

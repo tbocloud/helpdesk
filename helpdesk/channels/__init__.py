@@ -11,6 +11,7 @@ channel moves, Chatwoot carries it as before.
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 CHATWOOT = "Chatwoot"
 WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE = (
@@ -20,12 +21,41 @@ WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE = (
     "Website",
 )
 DIRECT = (WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE)
+# a chat's `channel` keeps Chatwoot's names whatever carries it, so the 24-hour window, Came In By,
+# the channel badges and the template rules read it as before
+CHANNEL_TYPES = {
+    WHATSAPP: "Channel::Whatsapp",
+    MESSENGER: "Channel::FacebookPage",
+    INSTAGRAM: "Channel::Instagram",
+    WEBSITE: "Channel::WebWidget",
+}
+# direct conversations, messages and Channels rows are numbered from here, in the Int columns that
+# hold Chatwoot's numbers (hundreds, and no more once it is off); one database sequence for all
+NUMBERS, NUMBERS_SLUG = "HD Chat", "_number_seq"
+FIRST_NUMBER, LAST_NUMBER = 1_000_000_000, 2_147_483_647
 
 # the sender class of each direct connection (a dotted path); 36.3 to 36.5 add theirs
 SENDERS: dict[str, str] = {}
 # HD Chatwoot Event's source: Chatwoot's two webhooks, then each direct connection's adapter
 CHATWOOT_SOURCES = ("account", "bot")
 ADAPTERS: dict[str, str] = {}
+
+
+def next_number() -> int:
+    """A number for a direct conversation, message or Channels row. A database sequence: no row
+    lock is held until the commit, so a long AI job never makes another one wait."""
+    return cint(frappe.db.get_next_sequence_val(NUMBERS, slug=NUMBERS_SLUG))
+
+
+def ensure_numbers():
+    """after_install and after_migrate: the sequence, made once (MariaDB and Postgres)."""
+    frappe.db.create_sequence(
+        NUMBERS,
+        slug=NUMBERS_SLUG,
+        check_not_exists=True,
+        start_value=FIRST_NUMBER,
+        max_value=LAST_NUMBER,
+    )
 
 
 def connection_of(row) -> str:

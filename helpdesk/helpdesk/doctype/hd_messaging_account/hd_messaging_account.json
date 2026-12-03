@@ -1,0 +1,84 @@
+{
+	"actions": [],
+	"autoname": "field:account_name",
+	"creation": "2026-12-03 12:00:00.000000",
+	"description": "A WhatsApp number, Facebook Page, Instagram account or website that TBO Support connects to directly, without TBO Chat (phase 36). One row per account; its secrets are Password fields.",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"account_name",
+		"connection",
+		"enabled",
+		"column_break_account",
+		"channel_account",
+		"inbox_id"
+	],
+	"fields": [
+		{
+			"fieldname": "account_name",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Name",
+			"reqd": 1,
+			"unique": 1
+		},
+		{
+			"fieldname": "connection",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Connection",
+			"options": "WhatsApp\nMessenger\nInstagram\nWebsite",
+			"reqd": 1
+		},
+		{
+			"default": "0",
+			"description": "Off: nothing is received or sent on this account.",
+			"fieldname": "enabled",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Enabled"
+		},
+		{
+			"fieldname": "column_break_account",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "Our id on the channel: the WhatsApp phone number id, the Facebook Page id, the Instagram account id, or the website's key.",
+			"fieldname": "channel_account",
+			"fieldtype": "Data",
+			"label": "Our Account on the Channel",
+			"reqd": 1
+		},
+		{
+			"description": "Its row in HD Chatwoot Settings → Channels, where In Messages and AI replies are set.",
+			"fieldname": "inbox_id",
+			"fieldtype": "Int",
+			"label": "Channels Row",
+			"no_copy": 1,
+			"read_only": 1
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-03 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Messaging Account",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"write": 1
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "account_name"
+}

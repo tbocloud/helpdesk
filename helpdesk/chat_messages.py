@@ -150,20 +150,26 @@ def tickets_for_all(settings=None) -> bool:
 # --- channels: which inboxes feed Messages (docs/messages.md, step 7) ------------------------------
 
 
-def inbox_rows(settings) -> dict:
-    """The Channels table by inbox id."""
+def inbox_rows(settings, direct: bool | None = None) -> dict:
+    """The Channels table by inbox id: all of it, or only TBO Chat's inboxes (`direct=False`) or
+    only the accounts TBO Support connects to directly (`direct=True`, phase 36)."""
     return {
         cint(row.get("inbox_id")): row
         for row in settings.get("inboxes") or []
         if cint(row.get("inbox_id"))
+        and (direct is None or bool(row.get("messaging_account")) == direct)
     }
 
 
 def inbox_switch(settings, inbox_id, channel: str | None, field: str) -> bool:
-    """An inbox's "In Messages" or "AI replies". With the table empty, every inbox but email
-    (support@ is TBO Support's own email account). Once the table has rows it is the list: an
-    inbox missing from it is off until Load inboxes adds it."""
-    rows = inbox_rows(settings)
+    """An inbox's "In Messages" or "AI replies". A direct account's row says it. For TBO Chat's
+    inboxes: with none in the table, every inbox but email (support@ is TBO Support's own email
+    account); once TBO Chat's inboxes are loaded, the table is the list: an inbox missing from it
+    is off until Load inboxes adds it. A direct account's row never changes that rule."""
+    direct = inbox_rows(settings, direct=True).get(cint(inbox_id))
+    if direct:
+        return bool(cint(direct.get(field)))
+    rows = inbox_rows(settings, direct=False)
     if not rows:
         return (channel or "") != EMAIL_CHANNEL
     row = rows.get(cint(inbox_id))
@@ -201,12 +207,20 @@ def row_in_messages(settings, row) -> bool:
 
 def inbox_condition(chat, settings):
     """The same rule as a query condition on HD Chat Conversation (`chat`)."""
-    rows = inbox_rows(settings)
+    rows = inbox_rows(settings, direct=False)
     if not rows:
         # NULL spelled out: a row without a channel is no email inbox
-        return chat.channel.isnull() | (chat.channel != EMAIL_CHANNEL)
-    chosen = [inbox for inbox, row in rows.items() if cint(row.get("in_messages"))]
-    return chat.inbox_id.isin(chosen or [0])
+        condition = chat.channel.isnull() | (chat.channel != EMAIL_CHANNEL)
+    else:
+        chosen = [inbox for inbox, row in rows.items() if cint(row.get("in_messages"))]
+        condition = chat.inbox_id.isin(chosen or [0])
+    direct = inbox_rows(settings, direct=True)
+    if not direct:
+        return condition
+    chosen = [inbox for inbox, row in direct.items() if cint(row.get("in_messages"))]
+    return (condition & chat.inbox_id.notin(list(direct))) | chat.inbox_id.isin(
+        chosen or [0]
+    )
 
 
 def load_inboxes(settings=None) -> dict:
@@ -224,7 +238,7 @@ def load_inboxes(settings=None) -> dict:
         frappe.throw(
             _("TBO Chat did not answer. Check the Chatwoot URL, account and token.")
         )
-    known = inbox_rows(settings)
+    known = inbox_rows(settings, direct=False)
     rows, added = [], 0
     for inbox in sorted(
         (i for i in found if isinstance(i, dict) and cint(i.get("id"))),
@@ -245,7 +259,23 @@ def load_inboxes(settings=None) -> dict:
         )
         added += not row
     removed = len(set(known) - {row["inbox_id"] for row in rows})
-    settings.set("inboxes", rows)
+    # the accounts TBO Support connects to directly are not TBO Chat's: they stay as they are
+    direct = [
+        {
+            field: row.get(field)
+            for field in (
+                "inbox_id",
+                "inbox_name",
+                "channel_type",
+                "in_messages",
+                "ai_replies",
+                "messaging_account",
+            )
+        }
+        for row in settings.inboxes
+        if row.messaging_account
+    ]
+    settings.set("inboxes", rows + direct)
     settings.save(ignore_permissions=True)
     return {
         "found": len(rows),
@@ -588,6 +618,8 @@ def keep(
             "conversation": conversation.row.name,
             "hd_ticket": conversation.row.hd_ticket or None,
             "chatwoot_message_id": mid,
+            # a direct channel's own id (phase 36): its duplicates and delivery ticks find it
+            "channel_message_id": str(message.get("channel_message_id") or "")[:255],
             "direction": direction_of(message),
             "sender_type": sender_type or sender_of(message),
             "author": author or staff_member(message),

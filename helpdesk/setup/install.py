@@ -93,8 +93,17 @@ def after_install():
     ensure_customization_ticket_type()
     ensure_intake_defaults()
     ensure_copilot_roles_and_users()
+    # phase 36.2: the numbers of direct chats and messages (helpdesk/channels); a sequence is DDL,
+    # which commits, so it comes last with the index
+    ensure_chat_numbers()
     # Always keep this at last, because sql_ddl makes the db commit
     add_fts_index()
+
+
+def ensure_chat_numbers():
+    from helpdesk.channels import ensure_numbers
+
+    ensure_numbers()
 
 
 def ensure_copilot_roles_and_users():
