@@ -146,7 +146,7 @@
                 >
                   <button
                     type="button"
-                    class="inline-flex h-10 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                    class="inline-flex h-8 w-full items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
                     :class="step.class"
                     :aria-disabled="!step.target || undefined"
                     :aria-current="step.current ? 'step' : undefined"
@@ -155,7 +155,7 @@
                   >
                     <LucideCheck
                       v-if="step.done"
-                      class="size-4 shrink-0"
+                      class="size-3.5 shrink-0"
                       aria-hidden="true"
                     />
                     {{ step.label }}
@@ -1076,36 +1076,29 @@ const stageChoices = computed<LeadStage[]>(() =>
 );
 
 /** The main path (STAGE_PATH) as steps, done ones before the current, and the side stage
- * the lead is in, if it's off the path. A step moves the lead to its first stage the ERP
- * site allows from here; the current step only to a later one (the next meeting). */
+ * the lead is in, if it's off the path. A step the ERP site allows from here opens the Move
+ * stage dialog with it picked. */
 const stagePath = computed(() => {
   const known = new Set((options.value?.stages ?? []).map((st) => st.name));
   const allowed = new Set(stageChoices.value.map((st) => st.name));
   const now = lead.value?.tbo_stage || "";
-  const path = STAGE_PATH.map((step) => ({
-    ...step,
-    stages: step.stages.filter((name) => known.has(name)),
-  })).filter((step) => step.stages.length);
-  const at = path.findIndex((step) => step.stages.includes(now));
+  const path = STAGE_PATH.filter((step) => known.has(step.stage));
+  const at = path.findIndex((step) => step.stage === now);
   const steps = path.map((step, i) => {
     const current = i === at;
-    const from = current ? step.stages.indexOf(now) + 1 : 0;
-    const target = step.stages.slice(from).find((name) => allowed.has(name));
-    const label =
-      current && step.label
-        ? stageLabel(options.value, now)
-        : step.label || stageLabel(options.value, step.stages[0]);
+    const full = stageLabel(options.value, step.stage);
+    const target = allowed.has(step.stage) ? step.stage : undefined;
     return {
-      key: step.stages[0],
-      label,
+      key: step.stage,
+      label: step.label || full,
       current,
       done: i < at,
       target,
       title: target
-        ? __("Move to {0}", stageLabel(options.value, target))
+        ? __("Move to {0}", full)
         : current
-        ? ""
-        : __("This lead can't move to {0} from here.", label),
+        ? full
+        : __("This lead can't move to {0} from here.", full),
       class: [
         current
           ? "bg-brand text-brand-on"
@@ -1113,9 +1106,7 @@ const stagePath = computed(() => {
           ? "bg-brand-soft text-brand-ink"
           : "bg-surface-gray-2 text-ink-gray-8",
         target
-          ? current
-            ? "hover:bg-brand-hover"
-            : "hover:bg-surface-gray-3"
+          ? "hover:bg-surface-gray-3"
           : current
           ? "cursor-default"
           : "cursor-default opacity-60",
@@ -1127,7 +1118,7 @@ const stagePath = computed(() => {
 
 /** Move to: the side stages the ERP site allows from here. */
 const sideMenu = computed(() => {
-  const onPath = new Set(STAGE_PATH.flatMap((step) => step.stages));
+  const onPath = new Set(STAGE_PATH.map((step) => step.stage));
   return stageChoices.value
     .filter((st) => !onPath.has(st.name))
     .map((st) => ({

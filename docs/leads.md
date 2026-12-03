@@ -242,16 +242,16 @@ Presentation only. **The lead page** (`Lead.vue`): a header with back, `id · de
 product`, the name, a temperature pill (when the lead carries one), **WhatsApp** (`wa.me`),
 **Log call**, **Edit** and the primary **Call**; under it the stage row. Every stage in one row
 (sixteen on TBO Smart) left the names too narrow to read, so the row shows only the main path as
-steps (`STAGE_PATH` in `leads.ts`): New Lead → Contacted → Meeting → Proposal Sent → Negotiation →
-Closed – Won. **Meeting** is one step for Meeting Scheduled and the First, Second and Third Meeting
-Completed; while the lead is in one of them the step shows that stage's name. Done steps are
+steps (`STAGE_PATH` in `leads.ts`): New Lead → Contacted → Meeting set → 1st meeting → 2nd meeting
+→ 3rd meeting → Proposal Sent → Negotiation → Closed – Won. Each meeting stage (Meeting Scheduled,
+First, Second and Third Meeting Completed) is its own step with a short label (the full stage name
+is the tooltip), and the steps are compact (32px, `text-xs`) so all nine fit beside Move to. Done steps are
 `brand-soft` with a check, the current one `brand` (`aria-current="step"`), later ones gray. Every
 other stage (Not Responding, Positive / Interested, Follow-up Required, On Hold, Closed – Lost, Not
 Interested, Wrong Number, Small Business, and any stage the ERP site adds) is a side stage: **Move to…** at the end
 of the row lists the ones the ERP site allows from here, and a lead in a side stage shows it as a
 "Now" pill (the list's stage tone and icon). Only what the ERP site allows from here moves the
-lead: a step opens the Move stage dialog with its first allowed stage picked (the current Meeting
-step, the next meeting), and the others stay dimmed but focusable (`aria-disabled`) with the reason
+lead: a step opens the Move stage dialog with its stage picked, and the others stay dimmed but focusable (`aria-disabled`) with the reason
 as a tooltip. The dialog itself is unchanged: an optional note, and the ERP site's message when it
 refuses a move. Picking **Closed – Won** adds a required **Won amount** (see *Won amount* below). A path stage the ERP site doesn't have is left out. On a phone the row is one
 **Stage: Contacted** button that opens the same dialog. Left: the AI suggests and WhatsApp cards

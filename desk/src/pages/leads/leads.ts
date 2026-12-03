@@ -725,29 +725,36 @@ export function stageIcon(stage?: string): Component | undefined {
 }
 
 /** The way a lead usually goes, as the lead page's steps: every stage in one row left no
- * room to read them. Scheduling and the three meetings are one step. A stage the ERP site
- * doesn't have is left out, and every stage off the path (Not Responding, On Hold, Closed –
- * Lost…) is a side stage, reached from the Move to menu. */
+ * room to read them. Each meeting is its own step, with a short label so the row fits. A
+ * stage the ERP site doesn't have is left out, and every stage off the path (Not Responding,
+ * On Hold, Closed – Lost…) is a side stage, reached from the Move to menu. */
 /** Moving here asks what the lead was won for: its won value on Sales targets. */
 export const CLOSED_WON = "Closed – Won";
 /** Moving here needs the proposal that went, until one has reached the client. */
 export const PROPOSAL_SENT = "Proposal Sent";
 
-export const STAGE_PATH: { stages: string[]; label?: string }[] = [
-  { stages: ["New Lead"] },
-  { stages: ["Contacted"] },
+export const STAGE_PATH: { stage: string; label?: string; pill: string }[] = [
+  { stage: "New Lead", pill: "new" },
+  { stage: "Contacted", pill: "contacted" },
+  { stage: "Meeting Scheduled", label: __("Meeting set"), pill: "meeting" },
   {
-    label: __("Meeting"),
-    stages: [
-      "Meeting Scheduled",
-      "First Meeting Completed",
-      "Second Meeting Completed",
-      "Third Meeting Completed",
-    ],
+    stage: "First Meeting Completed",
+    label: __("1st meeting"),
+    pill: "meeting",
   },
-  { stages: [PROPOSAL_SENT] },
-  { stages: ["Negotiation"] },
-  { stages: [CLOSED_WON] },
+  {
+    stage: "Second Meeting Completed",
+    label: __("2nd meeting"),
+    pill: "meeting",
+  },
+  {
+    stage: "Third Meeting Completed",
+    label: __("3rd meeting"),
+    pill: "meeting",
+  },
+  { stage: PROPOSAL_SENT, pill: "proposal" },
+  { stage: "Negotiation", pill: "proposal" },
+  { stage: CLOSED_WON, pill: "won" },
 ];
 
 // full class strings, so Tailwind finds them
@@ -777,13 +784,8 @@ export function stagePillClass(
   if (type === "lost") return STAGE_PILL.lost;
   if (stage && stage in CALL_STAGES)
     return STAGE_PILL[stageTone(options, stage)];
-  const step = STAGE_PATH.findIndex((p) => p.stages.includes(stage || ""));
-  if (step === 0) return STAGE_PILL.new;
-  if (step === 1) return STAGE_PILL.contacted;
-  if (step === 2) return STAGE_PILL.meeting;
-  if (step === 3 || step === 4) return STAGE_PILL.proposal;
-  if (step === 5) return STAGE_PILL.won;
-  return STAGE_PILL.neutral;
+  const step = STAGE_PATH.find((p) => p.stage === stage);
+  return STAGE_PILL[step?.pill ?? "neutral"];
 }
 
 /** A lead score's band, as the redesign draws it: hot from 70, warm from 40, else cold. */
