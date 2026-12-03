@@ -90,7 +90,8 @@ engineer, in a chat. You decide what they want; you never act yourself. Answer w
  "hours": for snooze, how many hours if they say, else 0,
  "site": for press_status, press_backup or press_action, the hosted site or bench they name, like "galom", "galom.tbo365.cloud" or "bench-0020", or "",
  "press_action": for press_action, one of "restart_bench" | "update_site" | "migrate_site" | "change_plan" | "deploy" | "restore" | "new_site", or "",
- "plan": for change_plan, the plan they name, or ""}
+ "plan": for change_plan, the plan they name, or "",
+ "apps": for deploy, the app or apps they want deployed, comma-separated as they name them, like "helpdesk" or "helpdesk, helpdesk_client"; "all" when they say all apps; else ""}
 
 question: they ask about a ticket, a task, a fix or Copilot's work ("what did Copilot change?", "why this way?").
 approve: they want to approve a fix that waits for approval. reject: they refuse a fix (say why).
@@ -1133,6 +1134,12 @@ def press_reply(
             ]
         if action == "restart_bench":
             target = press_tools.site_status(target).get("bench") or target
+        if action == "deploy":
+            apps = press_tools.names_of(intent.get("apps"))
+            if not apps and not press_tools.find_group(target):
+                # a site: only it moves, so ask which app goes to it (the owner, 3 Dec 2026)
+                return [deploy_which_app(target)]
+            extra["apps"] = apps
         with as_user(user):
             asked = press_tools.run(action, target, user, channel, extra=extra)
     except (PressError, frappe.ValidationError, frappe.PermissionError) as e:
@@ -1150,7 +1157,7 @@ def press_reply(
                 *(
                     [
                         _(
-                            "{0} is a site: Press deploys its bench group {1}, and every site on that group is updated."
+                            "Only {0} is updated; the other sites on the bench group {1} stay as they are."
                         ).format(asked["for_site"], asked["target"])
                     ]
                     if asked.get("for_site")
@@ -1168,6 +1175,32 @@ def press_reply(
             facts=[(_("Approval"), asked["approval"])],
         )
     ]
+
+
+def deploy_which_app(site: str) -> dict:
+    """A deploy asked for a site with no app named: which app goes to it, from the apps of its
+    bench group that have new code."""
+    from helpdesk.copilot import press_tools
+
+    group, _site = press_tools.group_for_deploy(site)
+    apps = press_tools.apps_with_updates(group)
+    if not apps:
+        return text_card(
+            _("The bench group {0} of {1} has nothing new to deploy.").format(
+                group, site
+            )
+        )
+    return card(
+        _("Which app should go to {0}?").format(site),
+        [
+            _("Apps with new code on its bench group {0}: {1}.").format(
+                group, ", ".join(apps)
+            ),
+            _(
+                'Say, for example, "deploy {0} on {1}", or "deploy all on {1}". Only {1} is updated; the other sites on {2} stay as they are.'
+            ).format(apps[0], site, group),
+        ],
+    )
 
 
 def deploy_target(named: str):

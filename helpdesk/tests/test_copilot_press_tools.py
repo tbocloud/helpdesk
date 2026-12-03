@@ -44,6 +44,33 @@ SITES = [
 ]
 # the release groups Copilot's Press role shows (a test may add more)
 GROUPS = ["bench-group-1"]
+# bench-group-1 as press.api.bench.deploy_information shows it: frappe has nothing new, helpdesk
+# and galom each have a newer commit; its three sites
+DEPLOY_INFO = {
+    "apps": [
+        {
+            "app": "frappe",
+            "current_hash": "f1",
+            "next_release": "R-F1",
+            "releases": [{"name": "R-F1", "hash": "f1"}],
+        },
+        {
+            "app": "galom",
+            "current_hash": "g1",
+            "next_release": "R-G2",
+            "releases": [{"name": "R-G2", "hash": "g2"}],
+        },
+        {
+            "app": "helpdesk",
+            "current_hash": "h1",
+            "next_release": "R-H2",
+            "releases": [{"name": "R-H2", "hash": "h2"}],
+        },
+    ],
+    "sites": [
+        {"name": s["name"], "server": s["server"], "bench": s["bench"]} for s in SITES
+    ],
+}
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -115,6 +142,10 @@ class FakePress:
             return "Site Backup 48213"
         if method == "press.api.bench.restart":
             return None
+        if method == "press.api.bench.deploy_information":
+            return DEPLOY_INFO
+        if method == "press.api.bench.deploy_and_update":
+            return "DC-0001"
         if method in press_tools.NEVER:
             raise AssertionError(f"{method} must never be called")
         return {}
@@ -415,22 +446,127 @@ class TestActions(PressCase):
             self.senior,
         )
 
-    def test_a_deploy_named_by_a_site_deploys_its_bench_group(self):
-        # the owner, 30 Nov 2026: a site's name was taken for a bench group, and Press said 403
+    def test_a_deploy_named_by_a_site_builds_its_group_and_moves_only_that_site(self):
+        # the owner, 30 Nov 2026: a site's name was taken for a bench group, and Press said 403;
+        # 3 Dec 2026: only that site is updated, the group's other sites stay
         asked = press_tools.run("deploy", "galom.tbo365.cloud", self.one, "Web")
         approval = frappe.get_doc(actions.ACTION, asked["approval"])
         payload = frappe.parse_json(approval.payload)
         self.assertEqual(
-            approval.title, "Deploy the bench group bench-group-1 and update its sites"
+            approval.title,
+            "Deploy every update of the bench group bench-group-1 to the site galom.tbo365.cloud only",
         )
-        self.assertEqual(payload["args"], {"name": "bench-group-1"})
-        self.assertIn("Asked for the site galom.tbo365.cloud", approval.details)
+        self.assertEqual(
+            payload["args"], {"name": "bench-group-1", "sites": ["galom.tbo365.cloud"]}
+        )
+        self.assertIn(
+            "Only galom.tbo365.cloud is updated; the other sites on the bench group bench-group-1 stay as they are.",
+            approval.details,
+        )
         self.assertEqual(
             (asked["target"], asked["for_site"]),
             ("bench-group-1", "galom.tbo365.cloud"),
         )
         # what the approver reads is still exactly what runs
         self.assertTrue(press_tools.as_copilot_asks(approval, payload))
+
+    def test_one_app_to_one_site_deploys_only_that_app_and_moves_only_that_site(self):
+        asked = press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.one,
+            "Web",
+            extra={"apps": ["helpdesk"]},
+        )
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        payload = frappe.parse_json(approval.payload)
+        self.assertEqual(
+            approval.title,
+            "Deploy helpdesk to the site galom.tbo365.cloud (bench group bench-group-1)",
+        )
+        self.assertEqual(
+            payload["args"],
+            {
+                "name": "bench-group-1",
+                "apps": ["helpdesk"],
+                "sites": ["galom.tbo365.cloud"],
+            },
+        )
+        self.assertTrue(press_tools.as_copilot_asks(approval, payload))
+        actions.decide(approval.name, self.senior, True)
+        (sent,) = self.calls("press.api.bench.deploy_and_update")
+        self.assertEqual(
+            sent["apps"], [{"app": "helpdesk", "release": "R-H2", "hash": "h2"}]
+        )
+        self.assertEqual([s["name"] for s in sent["sites"]], ["galom.tbo365.cloud"])
+
+    def test_all_means_every_update_but_still_only_the_named_site(self):
+        asked = press_tools.run(
+            "deploy", "galom.tbo365.cloud", self.one, "Web", extra={"apps": "all"}
+        )
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        self.assertEqual(
+            frappe.parse_json(approval.payload)["args"],
+            {"name": "bench-group-1", "sites": ["galom.tbo365.cloud"]},
+        )
+        actions.decide(approval.name, self.senior, True)
+        (sent,) = self.calls("press.api.bench.deploy_and_update")
+        self.assertEqual([a["app"] for a in sent["apps"]], ["galom", "helpdesk"])
+        self.assertEqual([s["name"] for s in sent["sites"]], ["galom.tbo365.cloud"])
+
+    def test_one_app_on_a_bench_group_updates_all_its_sites(self):
+        asked = press_tools.run(
+            "deploy", "bench-group-1", self.one, "Web", extra={"apps": "helpdesk"}
+        )
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        self.assertEqual(
+            approval.title,
+            "Deploy helpdesk on the bench group bench-group-1 and update its sites",
+        )
+        actions.decide(approval.name, self.senior, True)
+        (sent,) = self.calls("press.api.bench.deploy_and_update")
+        self.assertEqual([a["app"] for a in sent["apps"]], ["helpdesk"])
+        self.assertEqual(len(sent["sites"]), len(SITES))
+
+    def test_a_whole_group_deploy_is_as_before(self):
+        asked = press_tools.run("deploy", "bench-group-1", self.one, "Web")
+        actions.decide(asked["approval"], self.senior, True)
+        (sent,) = self.calls("press.api.bench.deploy_and_update")
+        self.assertEqual([a["app"] for a in sent["apps"]], ["galom", "helpdesk"])
+        self.assertEqual(len(sent["sites"]), len(SITES))
+
+    def test_an_app_without_new_code_is_refused_before_anyone_is_asked(self):
+        before = frappe.db.count(actions.ACTION)
+        with self.assertRaises(frappe.ValidationError) as caught:
+            press_tools.run(
+                "deploy",
+                "galom.tbo365.cloud",
+                self.one,
+                "Web",
+                extra={"apps": ["frappe"]},
+            )
+        self.assertIn("Apps with new code: galom, helpdesk", str(caught.exception))
+        self.assertEqual(frappe.db.count(actions.ACTION), before)
+
+    def test_an_approved_app_that_lost_its_update_runs_nothing(self):
+        asked = press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.one,
+            "Web",
+            extra={"apps": ["helpdesk"]},
+        )
+        # someone deployed helpdesk meanwhile: it has nothing new any more
+        moved = {
+            **DEPLOY_INFO,
+            "apps": [DEPLOY_INFO["apps"][0], DEPLOY_INFO["apps"][1]],
+        }
+        with patch(f"{__name__}.DEPLOY_INFO", moved):
+            actions.decide(asked["approval"], self.senior, True)
+        self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, asked["approval"], "status"), "Failed"
+        )
 
     def test_a_deploy_of_an_unknown_name_is_refused_before_anyone_is_asked(self):
         before = frappe.db.count(actions.ACTION)
@@ -569,15 +705,53 @@ class TestChat(PressCase):
         )
         self.assertIn("job 48213 success", replies[0]["lines"][0])
 
-    def test_a_deploy_in_chat_for_a_site_asks_for_its_bench_group(self):
+    def test_a_deploy_in_chat_for_a_site_asks_which_app(self):
         replies = self.say(
             "deploy galom",
             {"intent": "press_action", "site": "galom", "press_action": "deploy"},
         )
-        self.assertIn("Deploy the bench group bench-group-1", replies[0]["title"])
+        self.assertEqual(
+            replies[0]["title"], "Which app should go to galom.tbo365.cloud?"
+        )
         self.assertIn(
-            "galom.tbo365.cloud is a site: Press deploys its bench group bench-group-1",
+            "Apps with new code on its bench group bench-group-1: galom, helpdesk.",
             " ".join(replies[0]["lines"]),
+        )
+        self.assertEqual(
+            frappe.db.count(actions.ACTION, {"kind": "Press", "status": "Pending"}), 0
+        )
+
+    def test_a_deploy_in_chat_of_one_app_to_one_site(self):
+        replies = self.say(
+            "deploy helpdesk on galom",
+            {
+                "intent": "press_action",
+                "site": "galom",
+                "press_action": "deploy",
+                "apps": "helpdesk",
+            },
+        )
+        self.assertIn(
+            "Deploy helpdesk to the site galom.tbo365.cloud (bench group bench-group-1)",
+            replies[0]["title"],
+        )
+        self.assertIn(
+            "Only galom.tbo365.cloud is updated; the other sites on the bench group bench-group-1 stay as they are.",
+            " ".join(replies[0]["lines"]),
+        )
+
+    def test_a_deploy_in_chat_of_a_bench_group_is_the_whole_group(self):
+        replies = self.say(
+            "deploy bench-group-1",
+            {
+                "intent": "press_action",
+                "site": "bench-group-1",
+                "press_action": "deploy",
+            },
+        )
+        self.assertIn(
+            "Deploy the bench group bench-group-1 and update its sites",
+            replies[0]["title"],
         )
 
     def test_a_deploy_in_chat_for_an_unknown_name_asks_nobody(self):

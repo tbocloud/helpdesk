@@ -396,25 +396,73 @@ def arguments(action: str, target: str, extra: dict | None = None) -> dict:
         args[key] = extra[key]
     if action == "new_site":
         args = {"site": extra["site"]}
+    if action == "deploy":
+        # only these apps, and only these sites, when a person named them (the owner, 3 Dec
+        # 2026: "update a particular app in a particular site, not all the bench")
+        for key in ("apps", "sites"):
+            names = names_of((extra or {}).get(key))
+            if names:
+                args[key] = names
     return args
+
+
+def names_of(value) -> list[str]:
+    """App or site names as one sorted list without repeats: from a list, or text with commas."""
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, (list, tuple)):
+        return []
+    return sorted({str(v).strip() for v in value if str(v or "").strip()})
+
+
+def apps_with_updates(group: str) -> list[str]:
+    """The apps of the bench group that have a newer commit to deploy, as Press shows them."""
+    names = []
+    for row in press.deploy_information(group).get("apps") or []:
+        current, following = press.app_commits(row)
+        if row.get("app") and following and following != current:
+            names.append(row["app"])
+    return sorted(names)
+
+
+def deploy_title(group: str, extra: dict | None) -> str:
+    apps, sites = names_of((extra or {}).get("apps")), names_of(
+        (extra or {}).get("sites")
+    )
+    if sites and apps:
+        return _("Deploy {0} to the site {1} (bench group {2})").format(
+            ", ".join(apps), ", ".join(sites), group
+        )
+    if sites:
+        return _(
+            "Deploy every update of the bench group {0} to the site {1} only"
+        ).format(group, ", ".join(sites))
+    if apps:
+        return _("Deploy {0} on the bench group {1} and update its sites").format(
+            ", ".join(apps), group
+        )
+    return ACTIONS["deploy"]["title"].format(target=group)
 
 
 def describe(action: str, target: str, extra: dict | None = None) -> tuple[str, str]:
     """The card's title and details: what exactly would run."""
     rule = spec(action)
-    title = rule["title"].format(
-        target=target, **{k: str(v)[:60] for k, v in (extra or {}).items()}
-    )
+    if action == "deploy":
+        title = deploy_title(target, extra)
+    else:
+        title = rule["title"].format(
+            target=target, **{k: str(v)[:60] for k, v in (extra or {}).items()}
+        )
     args = arguments(action, target, extra)
     details = f"{rule['method']} " + " ".join(
         f"{k}={json.dumps(v, default=str)[:200]}" for k, v in args.items()
     )
-    if action == "deploy" and (extra or {}).get("for_site"):
-        # the approver reads which site was asked for, and that the whole group moves
+    if action == "deploy" and args.get("sites"):
+        # the approver reads which site moves, and that the group's other sites stay
         details = (
             _(
-                "Asked for the site {0}, which is on this bench group; every site on the group is updated."
-            ).format(extra["for_site"])
+                "Only {0} is updated; the other sites on the bench group {1} stay as they are."
+            ).format(", ".join(args["sites"]), target)
             + "\n"
             + details
         )
@@ -441,10 +489,28 @@ def run(
     rule = spec(action)
     for_site = None
     if action == "deploy":
-        # a person may name the site; Press deploys its bench group (the owner, 30 Nov 2026)
+        # a person may name the site; Press builds its bench group's new release (the owner,
+        # 30 Nov 2026) and moves only that site to it (the owner, 3 Dec 2026)
         target, for_site = group_for_deploy(target)
+        extra = dict(extra or {})
         if for_site:
-            extra = {**(extra or {}), "for_site": for_site}
+            extra["for_site"] = for_site
+            extra["sites"] = [for_site]
+        apps = names_of(extra.get("apps"))
+        if [a.lower() for a in apps] == ["all"]:
+            apps = []
+        if apps:
+            with_updates = apps_with_updates(target)
+            unknown = [a for a in apps if a not in with_updates]
+            if unknown:
+                frappe.throw(
+                    _(
+                        "{0}: no new code to deploy on the bench group {1}. Apps with new code: {2}."
+                    ).format(
+                        ", ".join(unknown), target, ", ".join(with_updates) or _("none")
+                    )
+                )
+        extra["apps"] = apps
     title, details = describe(action, target, extra)
     args = arguments(action, target, extra)
     if rule["level"] == LOGGED:
@@ -490,6 +556,7 @@ def run(
         "status": approval.status,
         "target": target,
         "for_site": for_site,
+        "apps": args.get("apps") or [],
     }
 
 
@@ -511,6 +578,8 @@ def as_copilot_asks(approval, payload: dict) -> bool:
     ):
         return False
     extra = {key: args.get(key) for key in rule.get("extra") or ()}
+    if action == "deploy":
+        extra = {"apps": args.get("apps"), "sites": args.get("sites")}
     try:
         expected = arguments(action, target, extra)
     except frappe.ValidationError:
@@ -540,7 +609,9 @@ def execute_approved(name: str):
     rule = ACTIONS[action]
     try:
         if action == "deploy":
-            result = deploy_group(args["name"])
+            result = deploy_group(
+                args["name"], apps=args.get("apps"), sites=args.get("sites")
+            )
         else:
             result = press.call(rule["method"], **args)
         followed = (
@@ -554,6 +625,11 @@ def execute_approved(name: str):
         ok = not (followed and followed.get("status") == "Failure")
     except PressError as e:
         text, ok = _("Press refused: {0}").format(str(e)[:300]), False
+    except frappe.ValidationError as e:
+        # what changed between the card and Approve (an app deployed meanwhile, a site moved):
+        # nothing ran, and the person who asked is told why
+        frappe.clear_last_message()
+        text, ok = _("Nothing ran: {0}").format(str(e)[:300]), False
     actions.mark_executed(name, ok, text)
     try:
         assistant.send(
@@ -574,23 +650,46 @@ def execute_approved(name: str):
         )
 
 
-def deploy_group(group: str):
+def deploy_group(group: str, apps: list | None = None, sites: list | None = None):
     """A deploy of the bench group, as Phase 2's train does it: the newest commit of every app
-    with an update, and every site of the group moves to the new bench with backups."""
+    with an update, and every site of the group moves to the new bench with backups.
+    `apps` / `sites` named: only those apps take their newest commit (the others keep theirs),
+    and only those sites move; the group's other sites stay on their bench (the owner, 3 Dec
+    2026). A named app with no new code, or a named site no longer on the group, refuses it."""
     info = press.deploy_information(group)
-    apps, sites = [], []
+    only_apps, only_sites = names_of(apps), names_of(sites)
+    chosen, moving = [], []
     for row in info.get("apps") or []:
         current, following = press.app_commits(row)
+        if only_apps and row.get("app") not in only_apps:
+            continue
         if following and following != current:
-            apps.append(
+            chosen.append(
                 {
                     "app": row.get("app"),
                     "release": row.get("next_release"),
                     "hash": following,
                 }
             )
-    for site in info.get("sites") or []:
-        sites.append(
+    missing = sorted(set(only_apps) - {a["app"] for a in chosen})
+    if missing:
+        frappe.throw(
+            _("{0}: no new code to deploy on the bench group {1} any more.").format(
+                ", ".join(missing), group
+            )
+        )
+    on_group = {site.get("name"): site for site in info.get("sites") or []}
+    gone = sorted(set(only_sites) - set(on_group))
+    if gone:
+        frappe.throw(
+            _("{0}: not on the bench group {1} any more.").format(
+                ", ".join(gone), group
+            )
+        )
+    for site in on_group.values():
+        if only_sites and site.get("name") not in only_sites:
+            continue
+        moving.append(
             {
                 "name": site.get("name"),
                 "server": site.get("server"),
@@ -599,9 +698,9 @@ def deploy_group(group: str):
                 "skip_backups": False,
             }
         )
-    if not apps:
+    if not chosen:
         frappe.throw(_("The bench group {0} has nothing new to deploy.").format(group))
-    return press.deploy_and_update(group, apps, sites)
+    return press.deploy_and_update(group, chosen, moving)
 
 
 def job_type_filter(job):
