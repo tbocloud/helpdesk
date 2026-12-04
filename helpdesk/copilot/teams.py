@@ -18,6 +18,7 @@ import frappe
 import jwt
 import requests
 from frappe import _
+from frappe.utils import add_to_date, get_datetime, now_datetime
 
 # how long a Teams message waits in the cache for its answer job
 ACTIVITY_TTL_SECONDS = 15 * 60
@@ -36,10 +37,26 @@ TIMEOUT = 15
 MAX_FILE_BYTES = 50 * 1024 * 1024
 FILE_INFO = "application/vnd.microsoft.teams.file.download.info"
 CARD = "application/vnd.microsoft.card.adaptive"
+# Bot Framework's answers when Teams won't let the bot message a person: they can't be reached
+# that way (Workflows, email or the panel carry it), which is not an error to log each time
+REFUSED = (
+    "BotDisabledByAdmin",
+    "BotNotInConversationRoster",
+    "ConversationBlockedByUser",
+)
+# how long the bot leaves a person it was refused before it tries again
+REFUSED_RETRY_HOURS = 24
 
 
 class TeamsError(Exception):
-    pass
+    def __init__(self, message: str = "", code: str | None = None):
+        super().__init__(message)
+        # Bot Framework's error code, when it gave one (BotDisabledByAdmin, ...)
+        self.code = code
+
+
+class Unreachable(TeamsError):
+    """Teams refused a message to this person (`REFUSED`): they are reached another way."""
 
 
 def settings():
@@ -360,9 +377,30 @@ def call(method: str, service_url: str, path: str, body: dict | None = None) -> 
         )
         raise TeamsError(
             f"Bot Framework {method} {service_url.rstrip('/')}{path}:"
-            f" {response.status_code} {response.text[:300]}{hint}"
+            f" {response.status_code} {response.text[:300]}{hint}",
+            code=error_code(response),
         )
     return response.json() if response.content else {}
+
+
+def error_code(response) -> str | None:
+    """Bot Framework's `{"error": {"code": ...}}`, when the answer has one."""
+    try:
+        data = response.json()
+    except ValueError:
+        return None
+    error = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(error, dict):
+        return None
+    return str(error.get("code") or "") or None
+
+
+def refused_words(code: str) -> str:
+    if code == "BotDisabledByAdmin":
+        return _("The Teams admin has blocked the app for this person.")
+    if code == "BotNotInConversationRoster":
+        return _("The app isn't installed for this person any more.")
+    return _("This person has blocked the bot.")
 
 
 def activity_for(reply: dict) -> dict:
@@ -378,6 +416,8 @@ def activity_for(reply: dict) -> dict:
 
 
 def person(user: str):
+    """The person's HDS Teams User when the bot can message them: their personal chat is known
+    and Teams hasn't refused a message to them within REFUSED_RETRY_HOURS."""
     name = frappe.db.get_value(
         TEAMS_USER,
         {
@@ -388,7 +428,17 @@ def person(user: str):
         },
         "name",
     )
-    return frappe.get_doc(TEAMS_USER, name) if name else None
+    if not name:
+        return None
+    who = frappe.get_doc(TEAMS_USER, name)
+    return None if recently_refused(who) else who
+
+
+def recently_refused(who) -> bool:
+    refused = who.get("refused_since")
+    return bool(refused) and get_datetime(refused) > add_to_date(
+        now_datetime(), hours=-REFUSED_RETRY_HOURS
+    )
 
 
 def reachable(user: str) -> bool:
@@ -397,16 +447,32 @@ def reachable(user: str) -> bool:
 
 
 def send_card(user: str, reply: dict) -> str | None:
-    """A card into the person's personal chat; returns the Teams message id."""
+    """A card into the person's personal chat; returns the Teams message id. When Teams refuses
+    the person (`REFUSED`), they are left for a day and `Unreachable` says why: the caller sends
+    the other way, with no Error Log."""
     who = person(user)
     if not who:
         return None
-    result = call(
-        "POST",
-        who.service_url,
-        f"/v3/conversations/{who.conversation_id}/activities",
-        activity_for(reply),
-    )
+    try:
+        result = call(
+            "POST",
+            who.service_url,
+            f"/v3/conversations/{who.conversation_id}/activities",
+            activity_for(reply),
+        )
+    except TeamsError as e:
+        if e.code not in REFUSED:
+            raise
+        why = refused_words(e.code)
+        who.db_set(
+            {"refused_since": now_datetime(), "refused_reason": why},
+            update_modified=False,
+        )
+        raise Unreachable(why, code=e.code) from None
+    if who.get("refused_since"):
+        who.db_set(
+            {"refused_since": None, "refused_reason": None}, update_modified=False
+        )
     return result.get("id")
 
 
@@ -614,6 +680,9 @@ def remember(activity: dict) -> str | None:
             }
         ).insert(ignore_permissions=True)
     updates = {"last_seen": frappe.utils.now_datetime()}
+    if personal and doc.get("refused_since"):
+        # they wrote to the bot in their personal chat: Teams lets it reach them again
+        updates.update({"refused_since": None, "refused_reason": None})
     if (
         personal
         and conversation.get("id")

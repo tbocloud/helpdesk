@@ -216,6 +216,10 @@ def send_by_copilot_bot(email: str, text: str, url: str | None) -> bool:
     )
     try:
         teams.send_card(user, reply)
+    except teams.Unreachable:
+        # Teams refused this person (the admin blocked the app for them, ...): no error, the
+        # Workflow carries it
+        return False
     except Exception:
         frappe.log_error(title=BOT_DIRECT_ERROR)
         return False
