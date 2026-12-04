@@ -1062,6 +1062,7 @@ def _wait(approval, group: str, reason: str):
         update_modified=False,
     )
     actions.refresh_cards(approval.name)
+    actions.locked(approval, "also_asked_by")
     for person in actions.askers(approval):
         try:
             assistant.send(

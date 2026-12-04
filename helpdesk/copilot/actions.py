@@ -59,6 +59,19 @@ def is_expired(approval, now=None) -> bool:
 # --- asking -------------------------------------------------------------------------------
 
 
+def locked(approval, *fields):
+    """`approval` with `fields` as the database holds them now, read under the row's lock. On
+    MariaDB (REPEATABLE READ, Frappe's default there) a plain read later in a transaction can see
+    the transaction's older snapshot; a locking read sees the newest committed row (CodeRabbit,
+    PR #410). Returns `approval`."""
+    row = frappe.db.get_value(
+        ACTION, approval.name, list(fields), as_dict=True, for_update=True
+    )
+    for field in fields:
+        approval.set(field, (row or {}).get(field))
+    return approval
+
+
 def also_asked(approval) -> list[str]:
     """The people who asked for the same thing while this request was open (one per line)."""
     return [u for u in (approval.get("also_asked_by") or "").splitlines() if u.strip()]
@@ -97,6 +110,7 @@ def tell_also_asked(approval, text: str):
     outcome reaches them through press_tools._report)."""
     from helpdesk.copilot import assistant
 
+    locked(approval, "also_asked_by")
     for person in also_asked(approval):
         try:
             assistant.send(
@@ -355,8 +369,9 @@ def _follow_up(approval):
 
 def decide(name: str, user: str, approve: bool, note: str = "", via: str = "Web"):
     """The first decision wins; an expired request is refused and marked so."""
-    frappe.db.get_value(ACTION, name, "status", for_update=True)
-    approval = frappe.get_doc(ACTION, name)
+    approval = locked(
+        frappe.get_doc(ACTION, name), "status", "expires_at", "also_asked_by"
+    )
     if approval.status != PENDING:
         who = (
             frappe.utils.get_fullname(approval.decided_by)
@@ -446,9 +461,9 @@ def approved_for(kind: str, payload: dict, user: str):
 
 
 def mark_executed(name: str, ok: bool, log: str = ""):
-    """After the caller ran the approved action: the outcome, kept on the record."""
-    frappe.db.get_value(ACTION, name, "status", for_update=True)
-    approval = frappe.get_doc(ACTION, name)
+    """After the caller ran the approved action: the outcome, kept on the record, and the record
+    as it is now (everyone who asked, a join a moment ago included)."""
+    approval = locked(frappe.get_doc(ACTION, name), "status", "also_asked_by")
     if approval.status != APPROVED:
         frappe.throw(
             _("Only an approved action can be marked as run; this one is {0}.").format(
