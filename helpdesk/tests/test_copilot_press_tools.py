@@ -11,6 +11,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import frappe
+import requests
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import get_fullname
 
@@ -1136,6 +1137,56 @@ class TestOneDeployAtATime(PressCase):
         self.assertEqual(
             frappe.db.get_value(actions.ACTION, first["approval"], "status"), "Pending"
         )
+
+    def test_a_deploy_call_that_times_out_keeps_the_bench_locked(self):
+        # CodeRabbit, PR #410: the request left, Press didn't answer in time, and may be building
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        second = self.ask(self.two, "demoerp.tbo365.cloud", ["galom"])
+
+        def timed_out(*args, **kwargs):
+            try:
+                raise requests.ReadTimeout("Read timed out. (read timeout=30)")
+            except requests.ReadTimeout as cause:
+                raise PressError(
+                    0, "Press could not be reached: Read timed out."
+                ) from cause
+
+        with patch("helpdesk.copilot.press.deploy_and_update", side_effect=timed_out):
+            actions.decide(first["approval"], self.senior, True)
+        status, log = frappe.db.get_value(
+            actions.ACTION, first["approval"], ["status", "execution_log"]
+        )
+        self.assertEqual(status, "Failed")
+        self.assertIn(
+            "Press did not answer in time, so the deploy may have started anyway", log
+        )
+        # the bench stays locked: another approval waits instead of starting a second deploy
+        actions.decide(second["approval"], self.senior, True)
+        status, log = frappe.db.get_value(
+            actions.ACTION, second["approval"], ["status", "execution_log"]
+        )
+        self.assertEqual(status, "Approved")
+        self.assertIn("another approved deploy of bench-group-1 is starting", log)
+        self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+
+    def test_only_an_answer_or_an_unopened_connection_is_certain(self):
+        def failed(cause):
+            try:
+                raise cause
+            except Exception as e:
+                try:
+                    raise PressError(0, str(e)) from e
+                except PressError as error:
+                    return error
+
+        self.assertTrue(press_tools.submission_unsure(failed(requests.ReadTimeout())))
+        self.assertTrue(
+            press_tools.submission_unsure(failed(requests.ConnectionError()))
+        )
+        self.assertFalse(
+            press_tools.submission_unsure(failed(requests.ConnectTimeout()))
+        )
+        self.assertFalse(press_tools.submission_unsure(PressError(500, "Server error")))
 
     def test_two_people_joining_at_once_both_stay_on_it(self):
         first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
