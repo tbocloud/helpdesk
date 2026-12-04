@@ -52,6 +52,8 @@ scheduler_events = {
             "helpdesk.whatsapp_outreach.send_pending",
             # the local copy of the ERP's leads, while it is on (docs/lead-mirror.md)
             "helpdesk.lead_mirror.sync_lead_changes",
+            # approved Press deploys waiting while their bench group deploys (one at a time)
+            "helpdesk.copilot.press_tools.start_waiting_deploys",
         ],
         # every 15 minutes: follow-ups and escalation for tasks and tickets, and the
         # digests at their times (docs/follow-ups.md)

@@ -6,10 +6,13 @@ that wait for an approval card and run after Approve, and the never list. The Ph
 itself is tested in test_copilot_press."""
 
 import os
+import re
+from datetime import timedelta
 from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import get_fullname
 
 from helpdesk.api import copilot_press as api
 from helpdesk.copilot import actions, assistant, press_tools
@@ -79,6 +82,8 @@ class FakePress:
 
     def __init__(self):
         self.calls = []
+        # Press deploying the bench group: set once a deploy starts, as Press shows it
+        self.deploying = False
         self.jobs = [
             {
                 "name": "48213",
@@ -143,8 +148,9 @@ class FakePress:
         if method == "press.api.bench.restart":
             return None
         if method == "press.api.bench.deploy_information":
-            return DEPLOY_INFO
+            return {**DEPLOY_INFO, "deploy_in_progress": self.deploying}
         if method == "press.api.bench.deploy_and_update":
+            self.deploying = True
             return "DC-0001"
         if method in press_tools.NEVER:
             raise AssertionError(f"{method} must never be called")
@@ -254,6 +260,11 @@ class PressCase(FrappeTestCase):
             self.addCleanup(patcher.stop)
         self.addCleanup(frappe.set_user, "Administrator")
         frappe.cache.delete_keys("copilot-chat:")
+        # a deploy's lock from another test (it is kept a little after a start)
+        frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        self.addCleanup(
+            frappe.cache().delete, press_tools._deploy_lock_key("bench-group-1")
+        )
 
     def enqueue(self, method, **kwargs):
         self.enqueued.append(method)
@@ -548,7 +559,7 @@ class TestActions(PressCase):
         self.assertIn("Apps with new code: galom, helpdesk", str(caught.exception))
         self.assertEqual(frappe.db.count(actions.ACTION), before)
 
-    def test_an_approved_app_that_lost_its_update_runs_nothing(self):
+    def test_an_approved_app_that_lost_its_update_is_already_deployed(self):
         asked = press_tools.run(
             "deploy",
             "galom.tbo365.cloud",
@@ -564,8 +575,14 @@ class TestActions(PressCase):
         with patch(f"{__name__}.DEPLOY_INFO", moved):
             actions.decide(asked["approval"], self.senior, True)
         self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        # the owner, 4 Dec 2026: nothing new any more is done, not a failure
+        status, log = frappe.db.get_value(
+            actions.ACTION, asked["approval"], ["status", "execution_log"]
+        )
+        self.assertEqual(status, "Executed")
         self.assertEqual(
-            frappe.db.get_value(actions.ACTION, asked["approval"], "status"), "Failed"
+            log,
+            "Already deployed: nothing new for helpdesk on bench-group-1 any more.",
         )
 
     def test_a_deploy_of_an_unknown_name_is_refused_before_anyone_is_asked(self):
@@ -793,3 +810,245 @@ class TestChat(PressCase):
             "status of tbo365", {"intent": "press_status", "site": "tbo365"}
         )
         self.assertIn("Which site do you mean", replies[0]["title"])
+
+
+class TestOneDeployAtATime(PressCase):
+    """The owner, 4 Dec 2026: two people asked for the same deploy, two cards went out, and Press
+    ran two deploys of one bench group at once. The same app on the same site is one card; a
+    bench group deploys once at a time, and an approved deploy waits for the one running."""
+
+    def setUp(self):
+        super().setUp()
+        self.infra_told = []
+        patcher = patch(
+            "helpdesk.copilot.people.tell_infra",
+            side_effect=lambda subject, *a, **k: self.infra_told.append(subject),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def ask(self, user, target, apps=None):
+        extra = {"apps": apps} if apps is not None else None
+        return press_tools.run("deploy", target, user, "Teams", extra=extra)
+
+    def told(self, user):
+        return [" ".join(lines) for who, lines in self.sent_lines() if who == user]
+
+    def sent_lines(self):
+        return [s for s in self.sent if isinstance(s, tuple)]
+
+    def test_the_same_app_to_the_same_site_from_two_people_is_one_card(self):
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        cards = list(self.sent)
+        second = self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
+        self.assertTrue(second["joined"])
+        self.assertEqual(second["approval"], first["approval"])
+        self.assertEqual(self.sent, cards)  # no second card to an approver
+        approval = frappe.get_doc(actions.ACTION, first["approval"])
+        self.assertEqual(actions.also_asked(approval), [self.two])
+        # asking again changes nothing, and the person who asked is never added
+        self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
+        self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        approval.reload()
+        self.assertEqual(actions.also_asked(approval), [self.two])
+
+    def test_a_whole_bench_request_covers_one_of_its_sites(self):
+        first = self.ask(self.one, "bench-group-1", ["helpdesk"])
+        second = self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
+        self.assertEqual(second["approval"], first["approval"])
+        # every app with new code covers one app too
+        every = self.ask(self.senior, "bench-group-1")
+        also = self.ask(self.two, "demoerp.tbo365.cloud", ["galom"])
+        self.assertEqual(also["approval"], every["approval"])
+
+    def test_another_app_or_another_site_gets_its_own_card(self):
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        other_app = self.ask(self.two, "galom.tbo365.cloud", ["galom"])
+        other_site = self.ask(self.two, "demoerp.tbo365.cloud", ["helpdesk"])
+        names = {first["approval"], other_app["approval"], other_site["approval"]}
+        self.assertEqual(len(names), 3)
+        self.assertFalse(other_app.get("joined") or other_site.get("joined"))
+        # one site's request doesn't cover the whole bench
+        whole = self.ask(self.two, "bench-group-1", ["helpdesk"])
+        self.assertNotIn(whole["approval"], names)
+
+    def test_a_partly_same_request_says_so_on_its_card(self):
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        both = self.ask(self.two, "galom.tbo365.cloud", ["helpdesk", "galom"])
+        self.assertNotEqual(both["approval"], first["approval"])
+        line = f"helpdesk is also in {get_fullname(self.one)}'s open request {first['approval']}."
+        self.assertEqual(both["overlap"], [line])
+        self.assertIn(
+            line, frappe.db.get_value(actions.ACTION, both["approval"], "details")
+        )
+
+    def test_everyone_who_asked_hears_how_it_went(self):
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
+        actions.decide(first["approval"], self.senior, True)
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
+        for person in (self.one, self.two):
+            (said,) = self.told(person)
+            self.assertIn("Press accepted it (DC-0001)", said)
+
+    def test_an_approved_deploy_waits_while_press_deploys_the_group(self):
+        self.press.deploying = True  # someone deploys bench-group-1 in Press itself
+        asked = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        actions.decide(asked["approval"], self.senior, True)
+        self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        self.assertEqual(approval.status, "Approved")
+        self.assertTrue(approval.waiting_since)
+        self.assertIn(
+            "Press is already deploying bench-group-1", approval.execution_log
+        )
+        (said,) = self.told(self.one)
+        self.assertIn("It starts as soon as that finishes", said)
+        self.assertEqual(
+            self.infra_told,
+            [
+                'A deploy of bench-group-1 waits for the one running now: "Deploy helpdesk to the site galom.tbo365.cloud (bench group bench-group-1)", asked by '
+                f"{get_fullname(self.one)}."
+            ],
+        )
+        # the hourly expiry leaves it alone, and so does a minute with Press still busy
+        actions.remind_and_escalate(now=frappe.utils.add_to_date(None, hours=2))
+        press_tools.start_waiting_deploys()
+        approval.reload()
+        self.assertEqual(approval.status, "Approved")
+        self.assertEqual(len(self.told(self.one)), 1)  # told once
+        self.assertEqual(len(self.infra_told), 1)
+        # Press is free: the next minute starts it
+        self.press.deploying = False
+        press_tools.start_waiting_deploys()
+        approval.reload()
+        self.assertEqual(approval.status, "Executed")
+        (sent,) = self.calls("press.api.bench.deploy_and_update")
+        self.assertEqual([a["app"] for a in sent["apps"]], ["helpdesk"])
+        self.assertIn(
+            "Waited 0 min for the earlier deploy of bench-group-1.",
+            approval.execution_log,
+        )
+
+    def test_two_approvals_of_one_bench_start_one_deploy(self):
+        helpdesk = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        galom = self.ask(self.two, "demoerp.tbo365.cloud", ["galom"])
+        actions.decide(helpdesk["approval"], self.senior, True)
+        actions.decide(galom["approval"], self.senior, True)
+        # the first started, so Press is deploying bench-group-1: the second waits
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, galom["approval"], "status"), "Approved"
+        )
+        # an approval taking the bench's lock at the same moment waits too
+        third = self.ask(self.one, "demoerp.tbo365.cloud", ["helpdesk"])
+        self.press.deploying = False
+        frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        self.assertTrue(press_tools._take_deploy_lock("bench-group-1", "someone-else"))
+        # never taken twice, not even by the same request
+        self.assertFalse(press_tools._take_deploy_lock("bench-group-1", "someone-else"))
+        actions.decide(third["approval"], self.senior, True)
+        self.assertIn(
+            "another approved deploy of bench-group-1 is starting",
+            frappe.db.get_value(actions.ACTION, third["approval"], "execution_log"),
+        )
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
+
+    def test_an_app_the_earlier_deploy_brought_is_skipped(self):
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        both = self.ask(self.two, "galom.tbo365.cloud", ["helpdesk", "galom"])
+        only = self.ask(self.two, "galom-test.tbo365.cloud", ["helpdesk"])
+        actions.decide(first["approval"], self.senior, True)
+        actions.decide(both["approval"], self.senior, True)
+        actions.decide(only["approval"], self.senior, True)
+        # the first deploy finished and brought helpdesk: it has nothing new any more, and the
+        # lock kept for a moment after its start has lapsed
+        self.press.deploying = False
+        frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        brought = {
+            **DEPLOY_INFO,
+            "apps": [DEPLOY_INFO["apps"][0], DEPLOY_INFO["apps"][1]],
+        }
+        with patch(f"{__name__}.DEPLOY_INFO", brought):
+            press_tools.start_waiting_deploys()
+        sent = self.calls("press.api.bench.deploy_and_update")
+        self.assertEqual(len(sent), 2)
+        self.assertEqual([a["app"] for a in sent[1]["apps"]], ["galom"])
+        self.assertIn(
+            "helpdesk had no new code any more (already deployed), so only galom went.",
+            frappe.db.get_value(actions.ACTION, both["approval"], "execution_log"),
+        )
+        # one at a time: the third waits for the second's deploy too
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, only["approval"], "status"), "Approved"
+        )
+        self.press.deploying = False
+        frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        with patch(f"{__name__}.DEPLOY_INFO", brought):
+            press_tools.start_waiting_deploys()
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 2)
+        # it named only helpdesk: done, and it names the deploy that brought helpdesk (the first,
+        # not the second, which took only galom)
+        status, log = frappe.db.get_value(
+            actions.ACTION, only["approval"], ["status", "execution_log"]
+        )
+        self.assertEqual(status, "Executed")
+        self.assertRegex(
+            log,
+            rf"^Already deployed with the deploy {re.escape(get_fullname(self.one))} asked for at "
+            r"\d\d:\d\d: nothing new for helpdesk on bench-group-1 any more\.$",
+        )
+
+    def test_a_deploy_that_waits_too_long_is_not_run(self):
+        self.press.deploying = True
+        asked = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
+        actions.decide(asked["approval"], self.senior, True)
+        press_tools.start_waiting_deploys(
+            now=frappe.utils.now_datetime()
+            + timedelta(minutes=press_tools.DEPLOY_WAIT_MINUTES)
+        )
+        status, log = frappe.db.get_value(
+            actions.ACTION, asked["approval"], ["status", "execution_log"]
+        )
+        self.assertEqual(status, "Failed")
+        self.assertEqual(
+            log,
+            "Not run: bench-group-1 stayed busy with another deploy for 2 hours. Ask again when it is free.",
+        )
+        self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        for person in (self.one, self.two):
+            self.assertIn("Not run:", self.told(person)[-1])
+        self.assertIn("was not run after waiting 2 hours", self.infra_told[-1])
+
+    def test_a_second_person_in_chat_hears_it_is_asked_already(self):
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        text = "deploy helpdesk on galom"
+        self.intents[text] = {
+            "intent": "press_action",
+            "press_action": "deploy",
+            "site": "galom.tbo365.cloud",
+            "apps": ["helpdesk"],
+        }
+        (reply,) = assistant.receive(self.two, "Web", text)
+        self.assertEqual(
+            reply["title"],
+            "Already asked: Deploy helpdesk to the site galom.tbo365.cloud (bench group bench-group-1)",
+        )
+        self.assertRegex(
+            reply["lines"][0],
+            rf"^{re.escape(get_fullname(self.one))} already asked for the same at \d\d:\d\d\.$",
+        )
+        self.assertEqual(
+            reply["lines"][1],
+            f"It is waiting for {get_fullname(self.senior)} to approve.",
+        )
+        self.assertEqual(reply["facts"][0][1], first["approval"])
+
+    def test_the_desktop_app_sees_a_joined_request(self):
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        frappe.set_user(self.two)
+        got = api.request_action("deploy", "galom.tbo365.cloud", {"apps": ["helpdesk"]})
+        self.assertTrue(got["joined"])
+        self.assertEqual(got["name"], first["approval"])
+        self.assertEqual(got["also_asked_by"], [self.two])

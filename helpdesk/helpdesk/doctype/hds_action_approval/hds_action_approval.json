@@ -18,6 +18,7 @@
 		"details",
 		"payload",
 		"payload_hash",
+		"also_asked_by",
 		"section_decision",
 		"assigned_to",
 		"assigned_at",
@@ -30,6 +31,7 @@
 		"decided_via",
 		"note",
 		"section_execution",
+		"waiting_since",
 		"executed_at",
 		"execution_log"
 	],
@@ -131,6 +133,13 @@
 			"search_index": 1
 		},
 		{
+			"description": "People who asked for the same deploy (the same app on the same site) while this one was open: no second card, and they hear how it went. One per line.",
+			"fieldname": "also_asked_by",
+			"fieldtype": "Small Text",
+			"label": "Also asked by",
+			"read_only": 1
+		},
+		{
 			"fieldname": "section_decision",
 			"fieldtype": "Section Break",
 			"label": "Decision"
@@ -203,6 +212,13 @@
 			"label": "Execution"
 		},
 		{
+			"description": "Approved, but Press was already deploying this bench group: it starts when that deploy finishes (helpdesk.copilot.press_tools.start_waiting_deploys), or is not run after two hours.",
+			"fieldname": "waiting_since",
+			"fieldtype": "Datetime",
+			"label": "Waiting since",
+			"read_only": 1
+		},
+		{
 			"fieldname": "executed_at",
 			"fieldtype": "Datetime",
 			"label": "Executed at",
@@ -216,7 +232,7 @@
 		}
 	],
 	"links": [],
-	"modified": "2026-11-29 12:00:00.000000",
+	"modified": "2026-12-04 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Action Approval",

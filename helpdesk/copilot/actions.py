@@ -59,6 +59,26 @@ def is_expired(approval, now=None) -> bool:
 # --- asking -------------------------------------------------------------------------------
 
 
+def also_asked(approval) -> list[str]:
+    """The people who asked for the same thing while this request was open (one per line)."""
+    return [u for u in (approval.get("also_asked_by") or "").splitlines() if u.strip()]
+
+
+def add_asker(approval, user: str) -> bool:
+    """`user` asked for exactly what `approval` already covers: no second card; they are added and
+    hear how it went. False when they asked it themselves or are on it already."""
+    people = also_asked(approval)
+    if user == approval.requested_by or user in people:
+        return False
+    approval.db_set("also_asked_by", "\n".join([*people, user]), update_modified=False)
+    return True
+
+
+def askers(approval) -> list[str]:
+    """Everyone told how the action went: the person who asked, then the others who asked too."""
+    return list(dict.fromkeys([approval.requested_by, *also_asked(approval)]))
+
+
 def open_request(kind: str, digest: str, user: str):
     """The person's own live request for the same payload: Pending, or Approved and not yet run."""
     name = frappe.db.get_value(
@@ -400,6 +420,10 @@ def remind_and_escalate(now=None):
         ACTION, filters={"status": ["in", (PENDING, APPROVED)]}, pluck="name"
     ):
         approval = frappe.get_doc(ACTION, name)
+        if approval.get("waiting_since"):
+            # an approved deploy waiting for Press: press_tools.start_waiting_deploys starts it,
+            # or ends it after its own limit with the reason (never "not decided in time")
+            continue
         if is_expired(approval, now):
             expire(approval)
         elif approval.status == PENDING:
@@ -504,8 +528,11 @@ def decided_card(approval) -> dict:
         if approval.decided_at
         else ""
     )
+    waiting = approval.status == APPROVED and approval.get("waiting_since")
     status = {
-        APPROVED: _("Approved"),
+        APPROVED: _("Approved, waiting for the running deploy")
+        if waiting
+        else _("Approved"),
         REJECTED: _("Rejected"),
         EXPIRED: _("Expired"),
         EXECUTED: _("Approved and run"),
@@ -654,6 +681,8 @@ def as_dict(approval) -> dict:
         "expires_at": str(approval.expires_at or "") or None,
         "executed_at": str(approval.executed_at or "") or None,
         "execution_log": approval.execution_log,
+        "waiting_since": str(approval.get("waiting_since") or "") or None,
+        "also_asked_by": also_asked(approval),
         "payload_hash": approval.payload_hash,
         "ticket": approval.ticket,
     }

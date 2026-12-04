@@ -1150,6 +1150,8 @@ def press_reply(
         if asked.get("approver")
         else _("the Agent Managers")
     )
+    if asked.get("joined"):
+        return [already_asked_card(user, asked, who)]
     return [
         card(
             _("Asked {0} to approve: {1}").format(who, asked["title"]),
@@ -1168,6 +1170,7 @@ def press_reply(
                     if asked.get("why")
                     else []
                 ),
+                *(asked.get("overlap") or []),
                 _(
                     "It runs as soon as they press Approve, and I will tell you how it went. The request expires in an hour."
                 ),
@@ -1175,6 +1178,32 @@ def press_reply(
             facts=[(_("Approval"), asked["approval"])],
         )
     ]
+
+
+def already_asked_card(user: str, asked: dict, approver: str) -> dict:
+    """The same app on the same site was asked for already (the owner, 4 Dec 2026): no second
+    card; the person hears how that request stands and gets its outcome too."""
+    when = frappe.utils.format_datetime(asked["requested_at"], "HH:mm")
+    first = (
+        _("You already asked for this at {0}.").format(when)
+        if asked["requested_by"] == user
+        else _("{0} already asked for the same at {1}.").format(
+            frappe.utils.get_fullname(asked["requested_by"]), when
+        )
+    )
+    if asked["status"] == "Pending":
+        state = _("It is waiting for {0} to approve.").format(approver)
+    elif asked.get("waiting"):
+        state = _(
+            "It is approved and waits for Press to finish the deploy running on {0}."
+        ).format(asked["target"])
+    else:
+        state = _("It is approved and starting.")
+    return card(
+        _("Already asked: {0}").format(asked["title"]),
+        [first, state, _("No second card was sent; I will tell you how it goes.")],
+        facts=[(_("Approval"), asked["approval"])],
+    )
 
 
 def deploy_which_app(site: str) -> dict:
