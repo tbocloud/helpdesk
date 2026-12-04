@@ -912,7 +912,7 @@ def _deploy_approved(approval, payload: dict):
             group,
             _("another approved deploy of {0} is starting").format(group),
         )
-    started = False
+    started = unsure = False
     try:
         info = press.deploy_information(group)
         if info.get("deploy_in_progress") or info.get("has_running_release_pipeline"):
@@ -940,7 +940,14 @@ def _deploy_approved(approval, payload: dict):
             # the look at Press above may be old by now: only the lock's holder may deploy
             if not _hold_deploy_lock(group, approval.name, DEPLOY_LOCK_SECONDS):
                 return _lost_lock(approval, group)
-            result = press.deploy_and_update(group, plan["chosen"], plan["moving"])
+            try:
+                result = press.deploy_and_update(group, plan["chosen"], plan["moving"])
+            except PressError as e:
+                # a timeout or a dropped connection after the request left: Press may be building
+                # it anyway, so the group stays locked (CodeRabbit, PR #410)
+                if submission_unsure(e):
+                    started = unsure = True
+                raise
             started = True
             text = outcome_text("deploy", payload.get("target") or group, None, result)
             if plan["skipped"]:
@@ -963,7 +970,13 @@ def _deploy_approved(approval, payload: dict):
             return _wait(
                 approval, group, _("Press is already deploying {0}").format(group)
             )
-        text, ok = _("Press refused: {0}").format(str(e)[:300]), False
+        if unsure:
+            text = _(
+                "Press did not answer in time, so the deploy may have started anyway ({0}). Copilot keeps {1} locked for {2} minutes; look at the bench group in Press before asking again."
+            ).format(str(e)[:200], group, DEPLOY_LOCK_SECONDS // 60)
+        else:
+            text = _("Press refused: {0}").format(str(e)[:300])
+        ok = False
     except frappe.ValidationError as e:
         # what changed between the card and Approve (a site moved, a site behind on more than was
         # asked): nothing ran
@@ -971,8 +984,13 @@ def _deploy_approved(approval, payload: dict):
         text, ok = _("Nothing ran: {0}").format(str(e)[:300]), False
     finally:
         if started:
-            # kept a little, until Press shows the deploy as running (only if still ours)
-            _hold_deploy_lock(group, approval.name, DEPLOY_SETTLE_SECONDS)
+            # kept a little, until Press shows the deploy as running (only if still ours); kept
+            # longer when Press did not answer, so nothing else starts while it may be building
+            _hold_deploy_lock(
+                group,
+                approval.name,
+                DEPLOY_LOCK_SECONDS if unsure else DEPLOY_SETTLE_SECONDS,
+            )
         else:
             _release_deploy_lock(group, approval.name)
     if approval.get("waiting_since"):
@@ -989,6 +1007,15 @@ def _deploy_approved(approval, payload: dict):
             ]
         )
     _report(approval, ok, text)
+
+
+def submission_unsure(error: PressError) -> bool:
+    """Whether a failed call may still have reached Press: a timeout or a dropped connection after
+    the request left. A connection that never opened, or an answer from Press, is certain."""
+    cause = error.__cause__
+    return isinstance(cause, requests.RequestException) and not isinstance(
+        cause, requests.ConnectTimeout
+    )
 
 
 def _lost_lock(approval, group: str):

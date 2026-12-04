@@ -834,7 +834,10 @@ is the guard**:
     by another never reaches Press, and only the holder renews or frees it. Press is the last
     guard: its Bench Update refuses a deploy of a group that is deploying ("A deploy for this
     bench is already in progress"), and a request Press refuses that way waits instead of
-    failing. Copilot asks Press
+    failing. When the deploy call times out or the connection drops after the request left,
+    Press may be building it anyway: the group stays locked for the lock's full ten minutes,
+    nothing retries by itself, and the request fails with "Press did not answer in time, so the
+    deploy may have started anyway … look at the bench group in Press before asking again". Copilot asks Press
     (`deploy_information`: `deploy_in_progress`, `has_running_release_pipeline`). Busy: the
     request stays Approved with `waiting_since`, its card says "Approved, waiting for the running
     deploy", the people who asked hear it once, and the Infrastructure people get one line (from
