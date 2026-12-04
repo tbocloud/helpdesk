@@ -41,10 +41,12 @@ FILE_WORDS = {
 }
 CONFIG_WORDS = ("config", "site config", "site_config", "site_config.json")
 GRANT_HOURS = 24  # an approved download stays open to the person who asked this long
-FOLLOW_TRIES = (
-    90  # a job is followed in the background for up to 90 x FOLLOW_EVERY seconds
-)
+# a job is followed in the background for up to FOLLOW_TRIES x FOLLOW_EVERY seconds, under its
+# own RQ time limit: every wait plus every Press call at its longest, and a minute (the long
+# queue's 1500 s would end a 30-minute follow before it reports; CodeRabbit, PR #412)
+FOLLOW_TRIES = 90
 FOLLOW_EVERY = 20
+FOLLOW_TIMEOUT = FOLLOW_TRIES * (FOLLOW_EVERY + press.TIMEOUT) + 60
 DONE = ("Success", "Failure", "Delivery Failure", "Cancelled")
 # "job m39c6j6bbn" in a message: Press's Agent Job names have a digit, so "job status" is no name
 JOB_RE = re.compile(r"\bjob\s*#?\s*((?=[a-z0-9]*\d)[a-z0-9]{5,})\b", re.I)
@@ -102,8 +104,9 @@ def newest_offsite(site: str) -> dict | None:
     return None
 
 
-def granted(user: str, site: str) -> bool:
-    """Whether an approver let `user` download this site's backup in the last GRANT_HOURS."""
+def granted(user: str, site: str, file: str) -> bool:
+    """Whether an approver let `user` download this file of the site's backup in the last
+    GRANT_HOURS: an approval for the database gives the database only (CodeRabbit, PR #412)."""
     for row in frappe.get_all(
         actions.ACTION,
         filters={
@@ -115,9 +118,11 @@ def granted(user: str, site: str) -> bool:
         fields=["payload"],
     ):
         payload = frappe.parse_json(row.payload or "{}") or {}
+        args = payload.get("args") or {}
         if (
             payload.get("action") == ACTION
-            and (payload.get("args") or {}).get("name") == site
+            and args.get("name") == site
+            and file in (args.get("files") or [])
         ):
             return True
     return False
@@ -349,7 +354,7 @@ def link(site: str, backup: str, file: str, user: str) -> str:
             else _("{0} is not a backup file Copilot gives.").format(file),
             frappe.PermissionError,
         )
-    if not (may_download(user) or granted(user, site)):
+    if not (may_download(user) or granted(user, site, file)):
         frappe.throw(
             _(
                 "Only the Infrastructure people and the Leaders download backups; ask Copilot for it, and an approver decides."
@@ -401,6 +406,7 @@ def follow_later(user: str, job: dict | None, site: str, job_type: str) -> bool:
     frappe.enqueue(
         "helpdesk.copilot.press_downloads.tell_when_done",
         queue="long",
+        timeout=FOLLOW_TIMEOUT,
         user=user,
         job=job["name"],
         site=site,
@@ -488,6 +494,8 @@ def job_reply(user: str, intent: dict, text: str) -> dict:
         return text_card(
             _("Press has no job {0} that Copilot can see.").format(name), "warning"
         )
+    # the job asked about by name is the one "is it done?" means next (CodeRabbit, PR #412)
+    remember_job(user, doc, doc.get("site") or doc.get("bench") or "")
     status = doc.get("status") or _("unknown")
     return make_card(
         _("{0} job {1}: {2}").format(doc.get("job_type") or _("Press"), name, status),
