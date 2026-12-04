@@ -48,6 +48,8 @@ scheduler_events = {
         # every minute: new customer tickets arrive quickly (sites also ping on raise)
         "* * * * *": [
             "helpdesk.tasks.pull_client_tickets",
+            # a website chat's staff reply the visitor hasn't seen for 2 minutes goes by email (36.5)
+            "helpdesk.channels.website.email_missed_replies",
             # approved WhatsApp outreach waiting for TBO Chat (docs/whatsapp-outreach.md)
             "helpdesk.whatsapp_outreach.send_pending",
             # the local copy of the ERP's leads, while it is on (docs/lead-mirror.md)
@@ -192,6 +194,8 @@ scheduler_events = {
     ],
     "daily": [
         "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.close_tickets_after_n_days",
+        # website chat visitors' uploads once copied, and visitors forgotten long ago (36.5)
+        "helpdesk.channels.website.clean_up",
         "helpdesk.tasks.health_check_connections",
         "helpdesk.tasks.retry_pending_triages",
         # Copilot chats (Teams and the panel) are kept 90 days

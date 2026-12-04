@@ -843,7 +843,11 @@ def copy_files(message: str):
 
 
 # a file a direct channel holds by its id (phase 36.3) and what fetches it: (content, name)
-MEDIA_FETCHERS = {"whatsapp-media:": "helpdesk.channels.whatsapp.fetch_media"}
+MEDIA_FETCHERS = {
+    "whatsapp-media:": "helpdesk.channels.whatsapp.fetch_media",
+    # a website visitor's upload, held on their HD Website Visitor (phase 36.5)
+    "website-file:": "helpdesk.channels.website.fetch_upload",
+}
 
 
 def fetcher_for(url: str):
