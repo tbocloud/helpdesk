@@ -2561,6 +2561,11 @@ def send(user: str, reply: dict, channel: str | None = None, **links) -> str | N
             activity = teams.send_card(user, reply)
             if activity:
                 message.db_set("teams_activity", activity, update_modified=False)
+        except teams.Unreachable:
+            # Teams refused this person: the card waits in their TBO Support panel instead,
+            # and the caller's other ways (chat message, email) reach them; no error
+            message.db_set("chat", chat_for(user, "Web").name, update_modified=False)
+            channel = "Web"
         except Exception:
             frappe.log_error(title=f"Copilot could not send a Teams card to {user}")
             channel = None

@@ -13,7 +13,9 @@
 		"teams_id",
 		"service_url",
 		"conversation_id",
-		"last_seen"
+		"last_seen",
+		"refused_since",
+		"refused_reason"
 	],
 	"fields": [
 		{
@@ -69,10 +71,23 @@
 			"fieldtype": "Datetime",
 			"label": "Last seen",
 			"read_only": 1
+		},
+		{
+			"fieldname": "refused_since",
+			"fieldtype": "Datetime",
+			"label": "Teams refused since",
+			"read_only": 1,
+			"description": "Teams refused the bot's last message to this person: the Teams admin blocked the app for them, or they removed or blocked it. Their messages go the other way (Workflows, email or the TBO Support panel) and the bot tries again a day later, or as soon as they write to it."
+		},
+		{
+			"fieldname": "refused_reason",
+			"fieldtype": "Data",
+			"label": "Why Teams refused",
+			"read_only": 1
 		}
 	],
 	"links": [],
-	"modified": "2026-10-18 10:27:17.587949",
+	"modified": "2026-12-04 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Teams User",

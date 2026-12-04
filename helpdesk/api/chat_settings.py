@@ -96,7 +96,10 @@ def channel_options(selected=()) -> list[dict]:
 
 def unreachable_people() -> list[dict]:
     """Active agents the TBO Copilot bot can't message yet: no HDS Teams User row with their
-    personal chat (teams.reachable). The Teams admin installs the app for them."""
+    personal chat (teams.reachable), or Teams refused the bot's last message to them within a
+    day (`why`). The Teams admin installs the app for them."""
+    from helpdesk.copilot import teams
+
     Agent = frappe.qb.DocType("HD Agent")
     User = frappe.qb.DocType("User")
     agents = (
@@ -112,20 +115,29 @@ def unreachable_people() -> list[dict]:
         .orderby(Agent.agent_name)
         .run(as_dict=True)
     )
-    reached = set(
-        frappe.get_all(
-            "HDS Teams User",
-            filters={
-                "disabled": 0,
-                "user": ["is", "set"],
-                "conversation_id": ["is", "set"],
-                "service_url": ["is", "set"],
-            },
-            pluck="user",
-        )
+    chats = frappe.get_all(
+        "HDS Teams User",
+        filters={
+            "disabled": 0,
+            "user": ["is", "set"],
+            "conversation_id": ["is", "set"],
+            "service_url": ["is", "set"],
+        },
+        fields=["user", "refused_since", "refused_reason"],
     )
+    # Teams refused the bot's last message to them (teams.send_card): unreachable, with why
+    refused = {
+        row.user: row.refused_reason or _("Teams refused the bot's last message.")
+        for row in chats
+        if teams.recently_refused(row)
+    }
+    reached = {row.user for row in chats} - set(refused)
     return [
-        {"user": row.user, "name": row.agent_name or row.full_name or row.user}
+        {
+            "user": row.user,
+            "name": row.agent_name or row.full_name or row.user,
+            "why": refused.get(row.user),
+        }
         for row in agents
         if row.user not in reached
     ]
