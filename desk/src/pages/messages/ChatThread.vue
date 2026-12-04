@@ -26,7 +26,13 @@
             <Badge
               v-if="chat.window"
               :label="windowText"
-              :theme="chat.window.open ? 'green' : 'red'"
+              :theme="
+                chat.window.open
+                  ? 'green'
+                  : chat.window.people
+                  ? 'orange'
+                  : 'red'
+              "
               size="sm"
             />
           </div>
@@ -197,6 +203,11 @@
                   "The 24-hour window closed {0}. WhatsApp takes only an approved template now. You can still add an internal note.",
                   closedWhen
                 )
+              : chat?.window?.direct
+              ? __(
+                  "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here: reply by email. You can still add an internal note.",
+                  closedWhen
+                )
               : __(
                   "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here; a person may still answer in TBO Chat within 7 days. You can still add an internal note.",
                   closedWhen
@@ -210,6 +221,18 @@
             :label="__('Send a template')"
             @click="openTemplates"
           />
+        </div>
+        <div
+          v-if="chat?.window?.people && !asNote"
+          class="mb-2 rounded-lg bg-surface-amber-1 px-3 py-2 text-p-sm text-ink-gray-8"
+        >
+          {{
+            __(
+              "The 24-hour window closed {0}. Only a person may reply now, until {1} (Meta's Human Agent tag); the AI doesn't.",
+              closedWhen,
+              peopleUntil
+            )
+          }}
         </div>
         <textarea
           v-model="draft"
@@ -448,6 +471,7 @@ import {
   watch,
 } from "vue";
 import { useRouter } from "vue-router";
+import { peopleLeft, type ReplyWindow } from "./replyWindow";
 
 const API = "helpdesk.api.messages";
 // live updates do the work; this only covers a lost socket
@@ -479,7 +503,7 @@ type Conversation = {
   channel: string;
   state: string;
   ticket: string;
-  window: { open: boolean; closes_at: string | null } | null;
+  window: ReplyWindow | null;
 };
 type Data = {
   conversation: Conversation;
@@ -529,7 +553,8 @@ const scroller = ref<HTMLElement | null>(null);
 const chat = computed(() => data.value?.conversation || null);
 const messages = computed(() => data.value?.messages || []);
 const windowClosed = computed(
-  () => !!chat.value?.window && !chat.value.window.open
+  () =>
+    !!chat.value?.window && !chat.value.window.open && !chat.value.window.people
 );
 const isWhatsApp = computed(() => chat.value?.channel === "WhatsApp");
 const chosenTemplate = computed(() =>
@@ -545,9 +570,15 @@ const closedWhen = computed(() =>
     ? dayjs(chat.value.window.closes_at).fromNow()
     : ""
 );
+const peopleUntil = computed(() =>
+  chat.value?.window?.people_until
+    ? dayjs(chat.value.window.people_until).format("D MMM, HH:mm")
+    : ""
+);
 const windowText = computed(() => {
   const w = chat.value?.window;
   if (!w) return "";
+  if (w.people) return peopleLeft(w.people_until || null);
   if (!w.open) return __("Window closed");
   const hours = Math.max(dayjs(w.closes_at).diff(dayjs(), "hour"), 0);
   return hours < 1 ? __("Closes soon") : __("Closes in {0} h", String(hours));

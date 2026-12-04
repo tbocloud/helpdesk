@@ -20,6 +20,7 @@
 		"access_token",
 		"app_secret",
 		"verify_token",
+		"human_agent_tag",
 		"section_website",
 		"website_addresses",
 		"website_greeting",
@@ -57,7 +58,7 @@
 			"fieldtype": "Column Break"
 		},
 		{
-			"description": "Our id on the channel: the WhatsApp Phone Number ID (Meta: WhatsApp → API Setup), the Facebook Page id, the Instagram account id, or the website's key.",
+			"description": "WhatsApp: the number's Phone Number ID. Messenger: the Facebook Page's ID. Instagram: the Instagram professional account's ID (the account linked to the Page). Website: made on the first save.",
 			"fieldname": "channel_account",
 			"fieldtype": "Data",
 			"label": "Our Account on the Channel",
@@ -72,11 +73,11 @@
 			"read_only": 1
 		},
 		{
-			"depends_on": "eval:doc.connection=='WhatsApp'",
-			"description": "From Meta's WhatsApp Manager and the app's settings. The token, the app secret and the verify token are kept encrypted and never shown again.",
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
+			"description": "From Meta (WhatsApp Manager, Meta Business Settings) and the app's settings. The token, the app secret and the verify token are kept encrypted and never shown again.",
 			"fieldname": "whatsapp_section",
 			"fieldtype": "Section Break",
-			"label": "WhatsApp"
+			"label": "Meta"
 		},
 		{
 			"depends_on": "eval:doc.connection=='WhatsApp'",
@@ -93,8 +94,8 @@
 			"label": "Display Number"
 		},
 		{
-			"depends_on": "eval:doc.connection=='WhatsApp'",
-			"description": "Meta's callback URL for this site: give it with the verify token in Meta (docs/messages.md, 36.3).",
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
+			"description": "Meta's callback URL for this site and channel: give it with the verify token in Meta (docs/messages.md, 36.3 and 36.4).",
 			"fieldname": "webhook_url",
 			"fieldtype": "Data",
 			"label": "Webhook URL",
@@ -106,25 +107,32 @@
 			"fieldtype": "Column Break"
 		},
 		{
-			"depends_on": "eval:doc.connection=='WhatsApp'",
-			"description": "A system user's token that never expires, with whatsapp_business_messaging and whatsapp_business_management.",
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
+			"description": "WhatsApp: the system user's permanent token. Messenger and Instagram: the Page's token, made by a system user in Meta Business Settings so that it never expires.",
 			"fieldname": "access_token",
 			"fieldtype": "Password",
 			"label": "Permanent Token"
 		},
 		{
-			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
 			"description": "The Meta app's secret (App settings → Basic): every delivery from Meta is checked with it.",
 			"fieldname": "app_secret",
 			"fieldtype": "Password",
 			"label": "App Secret"
 		},
 		{
-			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
 			"description": "Any long random text you choose; give Meta the same when you set the webhook.",
 			"fieldname": "verify_token",
 			"fieldtype": "Password",
 			"label": "Webhook Verify Token"
+		},
+		{
+			"fieldname": "human_agent_tag",
+			"fieldtype": "Check",
+			"label": "Human Agent tag approved",
+			"depends_on": "eval:in_list(['Messenger', 'Instagram'], doc.connection)",
+			"description": "Tick once Meta has approved the app's Human Agent feature (App Review): a person may then still reply for 7 days after the customer's last message, with Meta's HUMAN_AGENT tag. The AI and automatic messages never use it."
 		},
 		{
 			"fieldname": "section_website",
@@ -162,7 +170,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-04 12:00:00.000000",
+	"modified": "2026-12-04 13:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Messaging Account",

@@ -196,6 +196,8 @@ scheduler_events = {
         "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.close_tickets_after_n_days",
         # website chat visitors' uploads once copied, and visitors forgotten long ago (36.5)
         "helpdesk.channels.website.clean_up",
+        # the copies of files sent on Instagram, a day after (36.4)
+        "helpdesk.channels.messenger_platform.clean_up",
         "helpdesk.tasks.health_check_connections",
         "helpdesk.tasks.retry_pending_triages",
         # Copilot chats (Teams and the panel) are kept 90 days

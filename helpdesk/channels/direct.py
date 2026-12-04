@@ -156,6 +156,37 @@ def customer_message(account, customer: dict, message: dict) -> list[tuple[str, 
     return events
 
 
+def outside_reply(account, customer_id: str, message: dict) -> list[tuple[str, dict]]:
+    """A reply someone typed outside TBO Support (Meta Business Suite, the Instagram app), which
+    the channel echoes to us (36.4, decision 3): kept as staff's reply, without a name, and a person
+    has the chat now, so the AI stops answering it (as when staff take a chat over in Messages).
+    Nothing for a customer TBO Support has no chat with: the chat starts with their message."""
+    name = frappe.db.get_value(
+        CONVERSATION, {"channel_key": channel_key(account, customer_id)}
+    )
+    if not name:
+        return []
+    row = conversation_row(name)
+    events = []
+    status = STATUS_NAMES.get(row.status, "open")
+    if row.status == "Pending":
+        status = "open"
+        events.append(("conversation_status_changed", details(row, None, status)))
+    payload = {
+        "content_attributes": {},
+        "attachments": [],
+        **message,
+        "id": number_for(message.get("channel_message_id")),
+        "message_type": "outgoing",
+        "private": False,
+        "status": "sent",
+        "sender": {"type": "user", "name": ""},
+        "conversation": details(row, None, status),
+    }
+    events.append(("message_created", payload))
+    return events
+
+
 def receipt(
     channel_message_id: str, status: str, error: str | None = None
 ) -> list[tuple[str, dict]]:

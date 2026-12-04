@@ -39,6 +39,11 @@ SETTINGS = "HD Chatwoot Settings"
 # channels whose free-form replies are allowed only within 24 hours of the customer's last message
 WINDOW_CHANNELS = ("Channel::Whatsapp", "Channel::FacebookPage", "Channel::Instagram")
 WINDOW_HOURS = 24
+# after the 24 hours, a person (never the AI) may still reply on Messenger and Instagram straight
+# from Meta, with Meta's HUMAN_AGENT tag, for 7 days from the customer's last message, once Meta
+# approved the tag for the app (HD Messaging Account → Human Agent tag approved; phase 36.4)
+PEOPLE_DAYS = 7
+PEOPLE_CONNECTIONS = ("Messenger", "Instagram")
 SENDERS = {"contact": "Customer", "user": "Staff", "agent_bot": "AI"}
 # Chatwoot's delivery statuses, in the order they happen; Failed can follow any of them
 STATUSES = {
@@ -492,6 +497,34 @@ def staff_member(message: dict) -> str | None:
     return frappe.db.get_value("User", {"name": email, "enabled": 1}) or None
 
 
+def tagged_accounts() -> set[str]:
+    """The enabled Messenger and Instagram accounts Meta approved the Human Agent tag for."""
+    return set(
+        frappe.get_all(
+            "HD Messaging Account",
+            filters={
+                "enabled": 1,
+                "human_agent_tag": 1,
+                "connection": ["in", PEOPLE_CONNECTIONS],
+            },
+            pluck="name",
+        )
+    )
+
+
+def people_until(row, tagged: set[str] | None = None):
+    """Until when a person may still reply after the 24-hour window (PEOPLE_DAYS), or None when
+    the chat has no such time. `row` is the chat's HD Chat Conversation; `tagged` the accounts of
+    `tagged_accounts`, when the caller already has them."""
+    closes = row.get("window_closes_at")
+    account = row.get("messaging_account")
+    if not closes or not account or row.get("connection") not in PEOPLE_CONNECTIONS:
+        return None
+    if account not in (tagged_accounts() if tagged is None else tagged):
+        return None
+    return add_to_date(get_datetime(closes), days=PEOPLE_DAYS - 1)
+
+
 def sent_at(message: dict):
     """When the message was sent, to show and order it: now when Chatwoot didn't say. Never the
     reply window's start (`parse_sent_at`)."""
@@ -842,6 +875,21 @@ def copy_files(message: str):
         doc.save(ignore_permissions=True)
 
 
+# Messenger's and Instagram's files come from Meta's own servers (phase 36.4): only these hosts,
+# over https
+META_MEDIA_HOSTS = ("lookaside.fbsbx.com", "lookaside.facebook.com", "cdn.fbsbx.com")
+META_MEDIA_DOMAINS = (".fbcdn.net", ".cdninstagram.com")
+
+
+def is_meta_media(url: str) -> bool:
+    """Whether `url` is Meta's media server, over https."""
+    parsed = urlparse(url)
+    name = (parsed.hostname or "").lower()
+    return parsed.scheme == "https" and (
+        name in META_MEDIA_HOSTS or name.endswith(META_MEDIA_DOMAINS)
+    )
+
+
 # a file a direct channel holds by its id (phase 36.3) and what fetches it: (content, name)
 MEDIA_FETCHERS = {
     "whatsapp-media:": "helpdesk.channels.whatsapp.fetch_media",
@@ -867,12 +915,24 @@ def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]
         except MediaNotFetched as e:
             return _("Not copied yet: {0}").format(str(e)[:200]), None
         return save_copy(doc, safe_name(name), data)
-    if not host or urlparse(url).hostname != host:
-        # only files TBO Chat itself serves; never an address a message could point anywhere
+    from_meta = is_meta_media(url)
+    if not from_meta and (not host or urlparse(url).hostname != host):
+        # only files TBO Chat (or Meta, for Messenger and Instagram) serves; never an address a
+        # message could point anywhere
         return _("Not copied: the file isn't served by TBO Chat."), None
     try:
-        data = download(url, limit, file_hosts(host))
+        if from_meta:
+            data = download(url, limit, allowed=is_meta_media)
+        else:
+            data = download(url, limit, file_hosts(host))
     except RedirectRefused:
+        if from_meta:
+            return (
+                _(
+                    "Not copied: Meta sent it to an address it isn't allowed to come from."
+                ),
+                None,
+            )
         return (
             _(
                 "Not copied: TBO Chat sent it to an address it isn't allowed to come from."

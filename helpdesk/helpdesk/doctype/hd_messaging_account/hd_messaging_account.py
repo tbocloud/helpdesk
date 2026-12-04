@@ -20,6 +20,8 @@ from helpdesk import channels
 SETTINGS = "HD Chatwoot Settings"
 # what a WhatsApp account needs before it is switched on (docs/messages.md, 36.3)
 WHATSAPP_NEEDS = ("waba_id", "access_token", "app_secret", "verify_token")
+# and a Facebook Page's or Instagram account's (36.4)
+PAGE_NEEDS = ("access_token", "app_secret", "verify_token")
 
 
 class HDMessagingAccount(Document):
@@ -27,6 +29,8 @@ class HDMessagingAccount(Document):
         self.channel_account = (self.channel_account or "").strip()
         if self.connection == channels.WHATSAPP:
             self.check_whatsapp()
+        if self.connection in (channels.MESSENGER, channels.INSTAGRAM):
+            self.check_page()
         if self.connection == channels.WEBSITE:
             self.check_website()
         other = frappe.db.get_value(
@@ -59,6 +63,28 @@ class HDMessagingAccount(Document):
                 )
         for field in WHATSAPP_NEEDS:
             # a saved password reads as asterisks, a removed one as ""
+            if not self.get(field):
+                frappe.throw(
+                    _("{0}: add it before switching the account on.").format(
+                        _(self.meta.get_label(field))
+                    )
+                )
+
+    def check_page(self):
+        """A Facebook Page or Instagram account (phase 36.4): its id is digits, and it is
+        switched on only with the Page token, the app secret and the verify token."""
+        from helpdesk.channels import messenger_platform
+
+        self.webhook_url = messenger_platform.webhook_url(self.connection)
+        if not self.enabled:
+            return
+        if not re.fullmatch(r"\d+", self.channel_account or ""):
+            frappe.throw(
+                _("{0} is digits only.").format(
+                    _(self.meta.get_label("channel_account"))
+                )
+            )
+        for field in PAGE_NEEDS:
             if not self.get(field):
                 frappe.throw(
                     _("{0}: add it before switching the account on.").format(
