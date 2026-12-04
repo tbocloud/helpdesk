@@ -929,13 +929,20 @@ def _deploy_approved(approval, payload: dict):
                 )
             if not _hold_deploy_lock(group, approval.name, DEPLOY_LOCK_SECONDS):
                 return _lost_lock(approval, group)
+            # Press only schedules a site's move (a Site Update): its job is followed, and the
+            # request is done only when that job is (CodeRabbit, PR #410)
+            jobs = []
             for site in behind:
                 press.call("press.api.site.update", name=site)
-            started = True
+                started = True
+                jobs.append((site, follow(ACTIONS["update_site"], site)))
+            moves = "; ".join(
+                outcome_text("update_site", site, job) for site, job in jobs
+            )
             text = _(
-                "{0} had no new code for the bench group {1} any more (already deployed); {2} "
-                "moved to the group's newest build, which has it."
-            ).format(str(e) or _("Every app"), group, ", ".join(behind))
+                "{0} had no new code for the bench group {1} any more (already deployed); {2} moves to the group's newest build, which has it: {3}."
+            ).format(str(e) or _("Every app"), group, ", ".join(behind), moves)
+            ok = not any(job and job.get("status") == "Failure" for _site, job in jobs)
         else:
             # the look at Press above may be old by now: only the lock's holder may deploy
             if not _hold_deploy_lock(group, approval.name, DEPLOY_LOCK_SECONDS):
@@ -955,8 +962,14 @@ def _deploy_approved(approval, payload: dict):
                         ),
                     ]
                 )
-        ok = True
+            ok = True
     except PressError as e:
+        if not started and "already in progress" in str(e).lower():
+            # Press refuses a second deploy of a group that is deploying (its Bench Update checks
+            # deploy_in_progress): a request that reached Press late waits instead of failing
+            return _wait(
+                approval, group, _("Press is already deploying {0}").format(group)
+            )
         text, ok = _("Press refused: {0}").format(str(e)[:300]), False
     except frappe.ValidationError as e:
         # what changed between the card and Approve (a site moved, a site behind on more than was
