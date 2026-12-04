@@ -58,6 +58,35 @@
           />
         </div>
 
+        <!-- a small card per type: its meetings in the card above that is on, with the
+             other filters; pressing one narrows the list to that type -->
+        <div
+          v-if="typeCounts.length"
+          class="flex flex-col gap-2"
+          role="group"
+          :aria-label="__('Meetings by type')"
+        >
+          <h2 class="text-p-sm text-ink-gray-6">
+            {{ __("By type · {0}", viewLabel) }}
+          </h2>
+          <div
+            class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6"
+          >
+            <StatTile
+              v-for="t in typeCounts"
+              :key="t.type"
+              compact
+              :label="t.type"
+              :value="t.count"
+              :icon="LucideShapes"
+              :loading="!board.data"
+              :pressed="filters.type === t.type"
+              :aria-controls="listId"
+              @click="toggleType(t.type)"
+            />
+          </div>
+        </div>
+
         <section
           :id="listId"
           class="flex flex-col rounded-xl border border-outline-gray-2 bg-surface-base"
@@ -493,6 +522,7 @@ import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideDownload from "~icons/lucide/download";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideNotebookPen from "~icons/lucide/notebook-pen";
+import LucideShapes from "~icons/lucide/shapes";
 import LucidePencil from "~icons/lucide/pencil";
 import LucidePlay from "~icons/lucide/play";
 import LucidePlus from "~icons/lucide/plus";
@@ -640,6 +670,20 @@ async function loadMore() {
 }
 
 const counts = computed<Record<string, number>>(() => board.data?.counts ?? {});
+const typeCounts = computed<{ type: string; count: number }[]>(
+  () => board.data?.type_counts ?? []
+);
+const viewLabel = computed(
+  () =>
+    cards.find((c) => c.view === view.value)?.label ??
+    (view.value === "cancelled" ? __("Cancelled") : __("All meetings"))
+);
+
+/** pressing the type that is on shows every type again */
+function toggleType(type: string) {
+  filters.type = filters.type === type ? "" : type;
+}
+
 const rows = computed<MeetingRow[]>(() => [
   ...(board.data?.meetings ?? []),
   ...extra.value,

@@ -8,6 +8,65 @@ export interface FollowUpSummary {
   breached: number;
   waiting_on_you: number;
   total: number;
+  /** helpdesk.meeting_attention: what the person's meetings ask of them now */
+  meetings?: MeetingAttention;
+}
+
+export interface MeetingAttention {
+  requests: number;
+  today: number;
+  to_close: number;
+  minutes_due: number;
+  total: number;
+}
+
+export interface MeetingPart {
+  key: Exclude<keyof MeetingAttention, "total">;
+  label: string;
+  danger: boolean;
+}
+
+/** "1 meeting request · 2 meetings today · 1 meeting to close · 1 minutes to write",
+ * only the non-zero parts. */
+export function meetingParts(
+  m: MeetingAttention | null | undefined
+): MeetingPart[] {
+  if (!m) return [];
+  const parts: MeetingPart[] = [
+    {
+      key: "to_close",
+      label:
+        m.to_close === 1
+          ? __("1 meeting to close")
+          : __("{0} meetings to close", String(m.to_close)),
+      danger: true,
+    },
+    {
+      key: "requests",
+      label:
+        m.requests === 1
+          ? __("1 meeting request to answer")
+          : __("{0} meeting requests to answer", String(m.requests)),
+      danger: false,
+    },
+    {
+      key: "today",
+      label:
+        m.today === 1
+          ? __("1 meeting today")
+          : __("{0} meetings today", String(m.today)),
+      danger: false,
+    },
+    {
+      key: "minutes_due",
+      label:
+        m.minutes_due === 1
+          ? __("1 meeting's minutes to write")
+          : __("{0} meetings' minutes to write", String(m.minutes_due)),
+      danger: false,
+    },
+  ];
+  return parts.filter((p) => m[p.key] > 0);
 }
 
 export function escalationLabel(level: number): string {

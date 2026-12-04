@@ -49,6 +49,7 @@ from helpdesk.customer_health import (
 from helpdesk.follow_ups import summary_for
 from helpdesk.helpdesk.doctype.hd_project_folder.hd_project_folder import FolderTree
 from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import LOW_RATING_STARS
+from helpdesk.meeting_attention import meeting_attention
 from helpdesk.tasky.permissions import (
     get_coordinated_projects,
     get_led_projects,
@@ -110,7 +111,10 @@ def get_home() -> dict:
     return {
         "mine": {"counts": mine["counts"], "items": mine["items"][:LIST_LIMIT]},
         "day": day,
-        "follow_ups": summary_for(frappe.session.user),
+        "follow_ups": {
+            **summary_for(frappe.session.user),
+            "meetings": meeting_attention(frappe.session.user),
+        },
         "standup": standup.home_card(frappe.session.user),
         "calendar": _calendar(company),
         "company": _company(portfolio) if company else None,

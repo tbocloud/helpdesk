@@ -47,7 +47,6 @@
           v-model="form.date"
           type="date"
           :label="__('Date')"
-          :min="today"
           required
         />
         <TextInput
@@ -83,14 +82,26 @@
             :placeholder="__('Customer or lead (optional)')"
             @update:query="(q: string) => (clientQuery = q)"
           >
+            <!-- a client neither a customer nor a lead: added by name, and offered
+                 under Other clients from then on -->
             <template #footer="{ close }">
-              <Button
-                v-if="clientQuery.trim()"
-                variant="ghost"
-                class="mb-1 w-full justify-start"
-                :label="__('Use “{0}” as the client', clientQuery.trim())"
-                @click="useTypedClient(close)"
-              />
+              <div>
+                <Button
+                  v-if="canAddClient"
+                  variant="ghost"
+                  class="mb-1 w-full justify-start"
+                  :icon-left="LucidePlus"
+                  :label="__('Add “{0}” as a new client', clientQuery.trim())"
+                  @click="useTypedClient(close)"
+                />
+                <p
+                  v-else-if="!clientQuery.trim()"
+                  class="flex items-center gap-1.5 px-2 py-1.5 text-p-sm text-ink-gray-6"
+                >
+                  <LucidePlus class="size-4 shrink-0" aria-hidden="true" />
+                  {{ __("Add new client: type its name above") }}
+                </p>
+              </div>
             </template>
           </Autocomplete>
         </div>
@@ -335,6 +346,7 @@ import {
 } from "frappe-ui";
 import { computed, nextTick, reactive, ref, useId, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucidePlus from "~icons/lucide/plus";
 import type { MeetingDetail } from "./meetingBoard";
 import { meetingsEnabled } from "./meetingsBus";
 
@@ -417,7 +429,7 @@ watchDebounced(clientQuery, () => open.value && clients.fetch(), {
 });
 
 const clientOptions = computed(() => {
-  const found = clients.data ?? { customers: [], leads: [] };
+  const found = clients.data ?? { customers: [], leads: [], others: [] };
   return [
     {
       group: __("Customers"),
@@ -435,7 +447,23 @@ const clientOptions = computed(() => {
         })
       ),
     },
+    {
+      group: __("Other clients"),
+      items: (found.others ?? []).map((name: string) => ({
+        label: name,
+        value: `text:${name}`,
+      })),
+    },
   ].filter((group) => group.items.length);
+});
+
+/** a name typed that no customer, lead or other client has already */
+const canAddClient = computed(() => {
+  const name = clientQuery.value.trim().toLowerCase();
+  if (!name) return false;
+  return !clientOptions.value.some((group) =>
+    group.items.some((item) => item.label.toLowerCase() === name)
+  );
 });
 
 function useTypedClient(close: () => void) {
@@ -587,8 +615,6 @@ const timeError = computed(() => {
   if (!form.date || !form.start || !form.end) return "";
   if (form.end <= form.start)
     return __("The meeting must end after it starts.");
-  if (dayjs(startsOn.value).isBefore(dayjs().subtract(5, "minute")))
-    return __("Pick a time in the future.");
   return "";
 });
 const timeIsValid = computed(

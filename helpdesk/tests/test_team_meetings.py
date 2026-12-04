@@ -87,6 +87,19 @@ class TestScheduling(TeamMeetingCase):
         self.assertEqual(meeting.organizer, ORGANISER[0])
         self.assertEqual([a.email for a in meeting.attendees], [COLLEAGUE[0]])
 
+    def test_a_meeting_can_be_at_any_time_a_past_one_too(self):
+        for day, start, end in (
+            (add_days(nowdate(), -3), "09:00", "09:30"),
+            (nowdate(), "00:00", "00:30"),
+            (add_days(nowdate(), 1), "22:30", "23:30"),
+        ):
+            self.day = day
+            name = self.schedule(start=start, end=end)["name"]
+            self.assertEqual(
+                str(frappe.db.get_value("HD Meeting", name, "starts_on")),
+                f"{day} {start}:00",
+            )
+
     def test_the_people_invited_are_notified_but_not_the_organiser(self):
         name = self.schedule()["name"]
 
@@ -272,3 +285,35 @@ class TestMeetingType(FrappeTestCase):
         )
         with self.assertRaises(frappe.ValidationError):
             doc.insert(ignore_permissions=True)
+
+
+class TestDeletingMeetingType(TeamMeetingCase):
+    def make_type(self, name: str):
+        return frappe.get_doc(
+            {"doctype": "HD Meeting Type", "meeting_type": name, "default_duration": 30}
+        ).insert(ignore_permissions=True)
+
+    def test_a_type_no_meeting_uses_can_be_deleted(self):
+        self.make_type("Unused type")
+
+        frappe.delete_doc("HD Meeting Type", "Unused type")
+
+        self.assertFalse(frappe.db.exists("HD Meeting Type", "Unused type"))
+
+    def test_a_type_in_use_is_kept_and_says_turn_it_off(self):
+        self.schedule()
+
+        with self.assertRaises(frappe.LinkExistsError) as raised:
+            frappe.delete_doc("HD Meeting Type", MEETING_TYPE)
+
+        self.assertIn("Turn it off", str(raised.exception))
+        self.assertTrue(frappe.db.exists("HD Meeting Type", MEETING_TYPE))
+
+    def test_an_agent_cannot_delete_a_type(self):
+        self.make_type("Agents keep out")
+        frappe.set_user(COLLEAGUE[0])
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                frappe.delete_doc("HD Meeting Type", "Agents keep out")
+        finally:
+            frappe.set_user("Administrator")

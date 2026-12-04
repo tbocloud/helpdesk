@@ -91,7 +91,6 @@
             v-model="form.date"
             type="date"
             :label="__('Date')"
-            :min="today"
             required
           />
           <TextInput
