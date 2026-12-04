@@ -872,8 +872,9 @@ is the guard**:
     `actions.may_act`) get the card at once. Anyone else asks, and an approver decides (an Action
     Approval, kind Press, normal risk). After Approve, the person who asked gets the card and may
     use its buttons for 24 hours (`GRANT_HOURS`).
-  - **Which files:** the database unless asked; "files" adds the public and private files when the
-    backup has them. The site config is never given: it holds the database password and the
+  - **Which files:** the database unless asked; "files" means the public and private files (the
+    database too only when it is asked for as well, "the db and files"), when the backup has them.
+    An approval covers only the files it was approved for. The site config is never given: it holds the database password and the
     encryption key. The button refuses an onsite backup, another site's backup, and a file the
     backup lacks.
 - **Jobs followed to their end:** a backup still running when Copilot answers (after the first

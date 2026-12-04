@@ -192,7 +192,11 @@ class TestTheDownloadButton(DownloadCase):
         before = frappe.db.count(
             "HDS Copilot Call Log", {"tool": "press_download_link"}
         )
+        frappe.local.flags.commit = False
+        self.addCleanup(setattr, frappe.local.flags, "commit", False)
         response = self.press_button(self.one)
+        # the button is a GET: Frappe keeps its Call Log row only when told to commit
+        self.assertTrue(frappe.local.flags.commit)
         self.assertEqual(response["type"], "redirect")
         self.assertEqual(
             response["location"],
@@ -215,6 +219,10 @@ class TestTheDownloadButton(DownloadCase):
         approver = frappe.db.get_value(actions.ACTION, got["approval"], "assigned_to")
         actions.decide(got["approval"], approver, True)
         self.assertEqual(self.press_button(self.helper)["type"], "redirect")
+        # approved for the database only: the private files stay closed
+        with self.assertRaises(frappe.PermissionError):
+            self.press_button(self.helper, file="private")
+        frappe.set_user("Administrator")
         # the approval lets them for a day, then no longer
         frappe.db.set_value(
             actions.ACTION,
@@ -302,6 +310,7 @@ class TestInChat(DownloadCase):
             kwargs | {"enqueue_after_commit": True},
             {
                 "queue": "long",
+                "timeout": press_downloads.FOLLOW_TIMEOUT,
                 "user": self.one,
                 "job": "48299",
                 "site": SITE,
@@ -342,6 +351,14 @@ class TestInChat(DownloadCase):
         )
         self.assertEqual(reply["title"], "Backup Site job 48213: Success")
         self.assertIn(["Duration", "0:00:41"], reply["facts"])
+        # the follow outlives the whole watch (the long queue's own 1500 s would end it first)
+        self.assertGreater(
+            press_downloads.FOLLOW_TIMEOUT,
+            press_downloads.FOLLOW_TRIES * press_downloads.FOLLOW_EVERY,
+        )
+        # the job asked about by name is the one "is it done?" means next
+        (again,) = self.ask(self.one, "is it done?", {"intent": "press_job", "job": ""})
+        self.assertEqual(again["title"], "Backup Site job 48213: Success")
 
     def test_status_without_a_job_name_is_the_last_job_copilot_told_about(self):
         press_downloads.remember_job(

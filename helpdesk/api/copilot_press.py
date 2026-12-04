@@ -183,7 +183,9 @@ def download_backup(site: str, backup: str, file: str = "database"):
         frappe.throw(
             _("You are not permitted to access this resource."), frappe.PermissionError
         )
+    location = press_downloads.link(site, backup, file, frappe.session.user)
+    # a link button can only GET, and Frappe rolls a GET's writes back unless told: the Call Log
+    # row of who got the link must stay (CodeRabbit, PR #412)
+    frappe.local.flags.commit = True
     frappe.local.response["type"] = "redirect"
-    frappe.local.response["location"] = press_downloads.link(
-        site, backup, file, frappe.session.user
-    )
+    frappe.local.response["location"] = location
