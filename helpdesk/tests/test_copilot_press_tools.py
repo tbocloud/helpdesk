@@ -86,6 +86,8 @@ class FakePress:
         self.deploying = False
         # sites still on an older bench of their group, with the apps a move would change
         self.behind = {}
+        # the bench a site moved to with press.api.site.update
+        self.site_bench = {}
         self.jobs = [
             {
                 "name": "48213",
@@ -152,6 +154,10 @@ class FakePress:
         if method == "press.api.bench.deploy_information":
             return {**DEPLOY_INFO, "deploy_in_progress": self.deploying}
         if method == "press.api.bench.deploy_and_update":
+            if self.deploying:
+                # Press's Bench Update refuses a second deploy of a deploying group
+                # (validate_pending_updates)
+                raise PressError(417, "A deploy for this bench is already in progress")
             self.deploying = True
             return "DC-0001"
         if method == "press.api.site.check_for_updates":
@@ -164,7 +170,24 @@ class FakePress:
                 "apps": [{"app": app, "title": app} for app in apps],
             }
         if method == "press.api.site.update":
-            return None
+            # Press schedules a Site Update; its Agent Job moves the site to the newest bench
+            site = args["name"]
+            self.behind.pop(site, None)
+            self.site_bench[site] = "bench-0021"
+            self.jobs.insert(
+                0,
+                {
+                    "name": f"4830{len(self.site_bench)}",
+                    "job_type": "Update Site Migrate",
+                    "status": "Success",
+                    "creation": "2026-12-04 07:40:00",
+                    "duration": "0:01:05",
+                    "site": site,
+                    "bench": "bench-0021",
+                    "group": "bench-group-1",
+                },
+            )
+            return "SU-0002"
         if method in press_tools.NEVER:
             raise AssertionError(f"{method} must never be called")
         return {}
@@ -1012,8 +1035,13 @@ class TestOneDeployAtATime(PressCase):
         self.assertEqual(status, "Executed")
         self.assertIn(
             "helpdesk had no new code for the bench group bench-group-1 any more (already "
-            "deployed); galom-test.tbo365.cloud moved to the group's newest build, which has it.",
+            "deployed); galom-test.tbo365.cloud moves to the group's newest build, which has it: "
+            "update site on galom-test.tbo365.cloud: job 48301 success (0:01:05).",
             log,
+        )
+        # the site's update ran: it is on the newest bench now
+        self.assertEqual(
+            self.press.site_bench, {"galom-test.tbo365.cloud": "bench-0021"}
         )
 
     def test_already_deployed_names_the_deploy_that_brought_it(self):
@@ -1076,6 +1104,31 @@ class TestOneDeployAtATime(PressCase):
         held = frappe.cache().get(key)
         self.assertEqual(
             held.decode() if isinstance(held, bytes) else held, "another-approval"
+        )
+
+    def test_a_deploy_press_refuses_as_already_deploying_waits(self):
+        # CodeRabbit, PR #410: the lock lapses after the renewal check and another approval starts
+        # a deploy; this one reaches Press late, Press refuses it, and it waits instead of failing
+        asked = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        real_hold = press_tools._hold_deploy_lock
+
+        def then_another_starts(group, owner, seconds):
+            held = real_hold(group, owner, seconds)
+            if seconds == press_tools.DEPLOY_LOCK_SECONDS:
+                self.press.deploying = True
+            return held
+
+        with patch(
+            "helpdesk.copilot.press_tools._hold_deploy_lock",
+            side_effect=then_another_starts,
+        ):
+            actions.decide(asked["approval"], self.senior, True)
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        self.assertEqual(approval.status, "Approved")
+        self.assertTrue(approval.waiting_since)
+        self.assertIn(
+            "Press is already deploying bench-group-1", approval.execution_log
         )
 
     def test_two_people_joining_at_once_both_stay_on_it(self):

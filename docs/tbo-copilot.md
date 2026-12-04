@@ -829,7 +829,10 @@ is the guard**:
     Copilot takes the group's lock (Redis SET NX, `copilot:press-deploy:<group>`, kept two
     minutes after a start until Press shows the deploy). Right before Press is asked to deploy,
     the lock is checked and renewed in one Redis step: a request whose lock lapsed and was taken
-    by another never reaches Press, and only the holder renews or frees it. Copilot asks Press
+    by another never reaches Press, and only the holder renews or frees it. Press is the last
+    guard: its Bench Update refuses a deploy of a group that is deploying ("A deploy for this
+    bench is already in progress"), and a request Press refuses that way waits instead of
+    failing. Copilot asks Press
     (`deploy_information`: `deploy_in_progress`, `has_running_release_pipeline`). Busy: the
     request stays Approved with `waiting_since`, its card says "Approved, waiting for the running
     deploy", the people who asked hear it once, and the Infrastructure people get one line (from
@@ -841,7 +844,8 @@ is the guard**:
     went"). With nothing new at the group, each named site (every site when none is named) is
     checked with Press's `check_for_updates`: a site still on an older bench (an earlier deploy
     moved only other sites) moves to the group's newest build with `press.api.site.update`, when
-    that changes only the apps asked for; a move that would bring other apps refuses the request
+    that changes only the apps asked for (Press schedules a Site Update; its job is followed and
+    reported, and a failed job fails the request); a move that would bring other apps refuses the request
     ("Nothing ran: … also galom"). With no site behind, nothing is deployed and the request is
     done, not failed: "Already deployed with the deploy *Name* asked for at 11:20", naming a
     deploy only when exactly one Copilot deploy of the last hours could have brought it.
