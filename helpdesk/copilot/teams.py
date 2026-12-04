@@ -1081,8 +1081,10 @@ def manifest() -> dict:
     site = frappe.utils.get_url()
     conf = settings()
     return {
-        "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
-        "manifestVersion": "1.17",
+        # 1.25: the first version with supportsChannelFeatures, which Teams now asks of an app with
+        # the team scope (the Teams admin centre refused 1.0.7 without it, 4 Dec 2026)
+        "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
+        "manifestVersion": "1.25",
         # Teams refuses a package with a version it already has: raised in the settings for an update
         "version": package_version(conf.get("teams_app_version")),
         "id": app_id(),
@@ -1130,6 +1132,8 @@ def manifest() -> dict:
         ],
         "permissions": ["identity", "messageTeamMembers"],
         "validDomains": [urlparse(site).hostname],
+        # required by Teams for team-scoped apps: it works in standard, private and shared channels
+        "supportsChannelFeatures": "tier1",
     }
 
 

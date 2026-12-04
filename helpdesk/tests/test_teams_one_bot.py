@@ -304,6 +304,17 @@ class TestTheBotStaysQuietInChannels(BotCase):
             ["personal"],
         )
 
+    def test_a_team_scoped_app_declares_its_channel_support(self):
+        # the Teams admin centre refuses a team-scoped app without supportsChannelFeatures, which
+        # exists from manifest 1.25 on (1.0.7 was refused, 4 Dec 2026)
+        manifest = teams.manifest()
+        self.assertEqual(manifest["manifestVersion"], "1.25")
+        self.assertEqual(
+            manifest["$schema"],
+            "https://developer.microsoft.com/en-us/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
+        )
+        self.assertEqual(manifest["supportsChannelFeatures"], "tier1")
+
 
 class SendersCase(BotCase):
     def setUp(self):
