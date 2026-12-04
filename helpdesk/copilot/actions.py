@@ -64,15 +64,24 @@ def also_asked(approval) -> list[str]:
     return [u for u in (approval.get("also_asked_by") or "").splitlines() if u.strip()]
 
 
-def add_asker(approval, user: str) -> bool:
+def add_asker(approval, user: str) -> bool | None:
     """`user` asked for exactly what `approval` already covers: no second card; they are added and
-    hear how it went. False when they asked it themselves or are on it already. The list is read
-    and written under the row's lock, so two people joining at once both stay on it."""
-    current = (
-        frappe.db.get_value(ACTION, approval.name, "also_asked_by", for_update=True)
-        or ""
+    hear how it went. False when they asked it themselves or are on it already; None when the
+    request ended (decided, run or expired) before the lock was taken, so they would hear nothing:
+    the caller treats the ask as a new one. The status and the list are read and written under
+    the row's lock, so two people joining at once both stay on it."""
+    row = frappe.db.get_value(
+        ACTION,
+        approval.name,
+        ["status", "expires_at", "also_asked_by", "waiting_since"],
+        as_dict=True,
+        for_update=True,
     )
-    people = [u for u in current.splitlines() if u.strip()]
+    if not row or row.status not in (PENDING, APPROVED) or is_expired(row):
+        return None
+    # what the person is told comes from the row as it is now
+    approval.status, approval.waiting_since = row.status, row.waiting_since
+    people = [u for u in (row.also_asked_by or "").splitlines() if u.strip()]
     if user == approval.requested_by or user in people:
         return False
     people.append(user)
@@ -309,11 +318,15 @@ def request(
 def may_decide(approval, user: str) -> str | None:
     """Why `user` may not decide `approval`, or None when they may: everyone `_may_steps` names
     (a normal action: Infrastructure, Infrastructure Senior and the Leaders; a risky one:
-    Infrastructure Senior and the Leaders), never the requester."""
+    Infrastructure Senior and the Leaders), never the requester nor anyone who joined the
+    request."""
     from helpdesk.copilot import people
 
     if user == approval.requested_by:
         return _("You asked for this action, so someone else must approve it.")
+    if user in also_asked(approval):
+        # joining someone's request is asking for it too (CodeRabbit, PR #410)
+        return _("You asked for this action too, so someone else must approve it.")
     allowed = {
         u
         for group in people.chain_groups(

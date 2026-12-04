@@ -523,7 +523,9 @@ def run(
         open_requests = open_deploys(target)
         for existing, theirs in open_requests:
             if covers(theirs, args):
-                return joined(existing, user, channel, args, target, for_site, ticket)
+                found = joined(existing, user, channel, args, target, for_site, ticket)
+                if found:
+                    return found
         if extra["apps"]:
             with_updates = apps_with_updates(target)
             unknown = [a for a in extra["apps"] if a not in with_updates]
@@ -823,12 +825,13 @@ def open_deploys(group: str) -> list[tuple]:
     return found
 
 
-def joined(existing, user, channel, args, target, for_site, ticket) -> dict:
+def joined(existing, user, channel, args, target, for_site, ticket) -> dict | None:
     """`user` asked for what `existing` already brings: they are added to it and hear how it went,
-    and no second card goes out."""
+    and no second card goes out. None when `existing` ended meanwhile: the ask is a new one."""
     from helpdesk.copilot.assistant import log_action
 
-    actions.add_asker(existing, user)
+    if actions.add_asker(existing, user) is None:
+        return None
     log_action(
         user,
         channel,
