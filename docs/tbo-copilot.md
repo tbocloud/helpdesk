@@ -843,12 +843,11 @@ is the guard**:
     more is left out ("helpdesk had no new code any more (already deployed), so only galom
     went"). With nothing new at the group, each named site (every site when none is named) is
     checked with Press's `check_for_updates`: a site still on an older bench (an earlier deploy
-    moved only other sites) moves to the group's newest build with `press.api.site.update`, when
-    that changes only the apps asked for (Press schedules a Site Update; its job is followed and
-    reported, and a failed job fails the request); a move that would bring other apps refuses the request
-    ("Nothing ran: … also galom"). With no site behind, nothing is deployed and the request is
-    done, not failed: "Already deployed with the deploy *Name* asked for at 11:20", naming a
-    deploy only when exactly one Copilot deploy of the last hours could have brought it.
+    moved only other sites) is never called deployed; the request fails with "… still run an
+    older build of it. Ask Copilot to update …", and moving the site is its own approved action
+    (`update_site`, whose job Copilot follows). With no site behind, nothing is deployed and the
+    request is done, not failed: "Already deployed with the deploy *Name* asked for at 11:20",
+    naming a deploy only when exactly one Copilot deploy of the last hours could have brought it.
   - **Two hours at most** (`DEPLOY_WAIT_MINUTES`): then "Not run: … stayed busy with another
     deploy for 2 hours. Ask again when it is free", to the people who asked and the
     Infrastructure people.

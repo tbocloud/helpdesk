@@ -923,26 +923,16 @@ def _deploy_approved(approval, payload: dict):
         except NothingNew as e:
             frappe.clear_last_message()
             behind = sites_left_behind(group, args, info)
-            if not behind:
-                return _report(
-                    approval, True, already_deployed(approval, group, str(e))
+            if behind:
+                # the group has the new code, but these sites still run an older bench: never
+                # "already deployed". Moving a site is its own approved action (update_site),
+                # whose job Copilot follows (CodeRabbit, PR #410)
+                frappe.throw(
+                    _(
+                        "{0} has no new code for the bench group {1} any more, but {2} still run an older build of it. Ask Copilot to update {2}: that moves them to the group's newest build."
+                    ).format(str(e) or _("Every app"), group, ", ".join(behind))
                 )
-            if not _hold_deploy_lock(group, approval.name, DEPLOY_LOCK_SECONDS):
-                return _lost_lock(approval, group)
-            # Press only schedules a site's move (a Site Update): its job is followed, and the
-            # request is done only when that job is (CodeRabbit, PR #410)
-            jobs = []
-            for site in behind:
-                press.call("press.api.site.update", name=site)
-                started = True
-                jobs.append((site, follow(ACTIONS["update_site"], site)))
-            moves = "; ".join(
-                outcome_text("update_site", site, job) for site, job in jobs
-            )
-            text = _(
-                "{0} had no new code for the bench group {1} any more (already deployed); {2} moves to the group's newest build, which has it: {3}."
-            ).format(str(e) or _("Every app"), group, ", ".join(behind), moves)
-            ok = not any(job and job.get("status") == "Failure" for _site, job in jobs)
+            return _report(approval, True, already_deployed(approval, group, str(e)))
         else:
             # the look at Press above may be old by now: only the lock's holder may deploy
             if not _hold_deploy_lock(group, approval.name, DEPLOY_LOCK_SECONDS):
@@ -1009,34 +999,16 @@ def _lost_lock(approval, group: str):
 def sites_left_behind(group: str, request: dict, info: dict) -> list[str]:
     """The sites a request names (every site of the group when it names none) that Press still
     shows behind the group's newest build: an earlier deploy built it for other sites, so the
-    group has nothing new while these sites still run an older bench (CodeRabbit, PR #410). A
-    site whose move would change apps the request did not name refuses the request, so a deploy
-    never brings more than was approved."""
-    apps, sites = _wanted(request)
+    group has nothing new while these sites still run an older bench (CodeRabbit, PR #410)."""
+    _apps, sites = _wanted(request)
     named = sorted(sites) or [s.get("name") for s in info.get("sites") or []]
-    behind, more = [], []
-    for site in named:
-        check = press.call("press.api.site.check_for_updates", name=site) or {}
-        if not check.get("update_available"):
-            continue
-        changes = {
-            row.get("app") or row.get("name")
-            for row in check.get("apps") or []
-            if isinstance(row, dict)
-        } - {None}
-        extra = sorted(changes - apps) if apps else []
-        if extra:
-            more.append(_("{0} (also {1})").format(site, ", ".join(extra)))
-        else:
-            behind.append(site)
-    if more:
-        frappe.throw(
-            _(
-                "{0} still run an older build of {1}, and moving them would also bring apps this "
-                "request did not name. Ask for those apps too, or update the sites on their own."
-            ).format("; ".join(more), group)
+    return [
+        site
+        for site in named
+        if (press.call("press.api.site.check_for_updates", name=site) or {}).get(
+            "update_available"
         )
-    return behind
+    ]
 
 
 def _wait(approval, group: str, reason: str):
