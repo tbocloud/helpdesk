@@ -674,7 +674,9 @@ runs is what the approver saw.
   `api.copilot_actions.decide_action` (a reason is needed to reject).
 - The caller runs the action after Approve: `actions.approved_for(kind, payload, user)` finds the
   live approval of exactly that payload for that person; `actions.mark_executed(name, ok, log)` keeps
-  the outcome (Executed / Failed). Every record expires **60 minutes** after it was asked, run or not.
+  the outcome (Executed / Failed). Every record expires **60 minutes** after it was asked, run or not,
+  except an approved Press deploy waiting for its bench group: it has its own two-hour limit (see
+  Press tools, "One deploy at a time per bench group").
 - `actions.remind_and_escalate` (every 15 minutes): a reminder at 15 minutes, the managers at 45,
   expiry at 60.
 - Endpoints for the desktop app and the panel (agents only): `request_action_approval`,
@@ -825,8 +827,8 @@ is the guard**:
   - **Another app or another site is its own card.** When it partly meets an open request (the
     same app to a site both name), its card says so: "helpdesk is also in *Name*'s open request
     TBO-ACT-…".
-  - **An approved deploy starts only while nothing else deploys its bench group.** At Approve,
-    Copilot takes the group's lock (Redis SET NX, `copilot:press-deploy:<group>`, kept two
+  - **An approved deploy starts only while nothing else deploys its bench group.** Approve
+    queues the deploy's background job; when that job runs, Copilot takes the group's lock (Redis SET NX, `copilot:press-deploy:<group>`, kept two
     minutes after a start until Press shows the deploy). Right before Press is asked to deploy,
     the lock is checked and renewed in one Redis step: a request whose lock lapsed and was taken
     by another never reaches Press, and only the holder renews or frees it. Press is the last

@@ -1109,6 +1109,34 @@ class TestOneDeployAtATime(PressCase):
             "Press is already deploying bench-group-1", approval.execution_log
         )
 
+    def test_a_late_join_after_the_request_ended_gets_its_own_card(self):
+        # CodeRabbit, PR #410: the request was open when looked up, and decided before the join
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        stale = frappe.get_doc(actions.ACTION, first["approval"])
+        theirs = frappe.parse_json(stale.payload)["args"]
+        actions.decide(first["approval"], self.senior, False, note="Not now.")
+        with patch(
+            "helpdesk.copilot.press_tools.open_deploys",
+            return_value=[(stale, theirs)],
+        ):
+            second = self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
+        self.assertNotEqual(second["approval"], first["approval"])
+        self.assertFalse(second.get("joined"))
+        self.assertEqual(
+            actions.also_asked(frappe.get_doc(actions.ACTION, first["approval"])), []
+        )
+
+    def test_someone_who_joined_may_not_approve_it(self):
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        # the senior asks for the same: joining someone's request is asking for it too
+        self.ask(self.senior, "galom.tbo365.cloud", ["helpdesk"])
+        with self.assertRaises(frappe.PermissionError) as caught:
+            actions.decide(first["approval"], self.senior, True)
+        self.assertIn("You asked for this action too", str(caught.exception))
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, first["approval"], "status"), "Pending"
+        )
+
     def test_two_people_joining_at_once_both_stay_on_it(self):
         first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
         stale = frappe.get_doc(actions.ACTION, first["approval"])
