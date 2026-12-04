@@ -66,12 +66,40 @@ def also_asked(approval) -> list[str]:
 
 def add_asker(approval, user: str) -> bool:
     """`user` asked for exactly what `approval` already covers: no second card; they are added and
-    hear how it went. False when they asked it themselves or are on it already."""
-    people = also_asked(approval)
+    hear how it went. False when they asked it themselves or are on it already. The list is read
+    and written under the row's lock, so two people joining at once both stay on it."""
+    current = (
+        frappe.db.get_value(ACTION, approval.name, "also_asked_by", for_update=True)
+        or ""
+    )
+    people = [u for u in current.splitlines() if u.strip()]
     if user == approval.requested_by or user in people:
         return False
-    approval.db_set("also_asked_by", "\n".join([*people, user]), update_modified=False)
+    people.append(user)
+    frappe.db.set_value(
+        ACTION, approval.name, "also_asked_by", "\n".join(people), update_modified=False
+    )
+    approval.also_asked_by = "\n".join(people)
     return True
+
+
+def tell_also_asked(approval, text: str):
+    """The people who joined a request hear how it ended when it is rejected or expires (a deploy's
+    outcome reaches them through press_tools._report)."""
+    from helpdesk.copilot import assistant
+
+    for person in also_asked(approval):
+        try:
+            assistant.send(
+                person,
+                assistant.text_card(
+                    _("{0}: {1}").format(approval.title, text), "warning"
+                ),
+                action_approval=approval.name,
+                ticket=approval.ticket,
+            )
+        except Exception:
+            frappe.log_error(title=f"Copilot could not tell the end of {approval.name}")
 
 
 def askers(approval) -> list[str]:
@@ -347,6 +375,18 @@ def decide(name: str, user: str, approve: bool, note: str = "", via: str = "Web"
     )
     refresh_cards(name)
     _follow_up(approval)
+    if not approve:
+        tell_also_asked(
+            approval,
+            " ".join(
+                part
+                for part in (
+                    _("Rejected by {0}.").format(frappe.utils.get_fullname(user)),
+                    (note or "").strip(),
+                )
+                if part
+            ),
+        )
     if approve and approval.kind in EXECUTORS:
         frappe.enqueue(
             EXECUTORS[approval.kind],
@@ -364,6 +404,12 @@ def expire(approval):
     )
     refresh_cards(approval.name)
     _follow_up(approval)
+    tell_also_asked(
+        approval,
+        _("Not decided within {0} minutes, so it expired; ask again.").format(
+            EXPIRES_MINUTES
+        ),
+    )
 
 
 # --- executing ---------------------------------------------------------------------------

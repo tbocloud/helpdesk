@@ -817,15 +817,19 @@ is the guard**:
   - **The same app on the same site is one card.** While a deploy request is open (pending, or
     approved and not run yet), anyone asking for apps it already takes to sites it already moves
     gets no second card: `press_tools.covers` (a whole-group request covers each of its sites,
-    "every app with new code" covers each app). They are added to the request
-    (`also_asked_by`), hear "*Name* already asked for the same at 10:52; it is waiting for *X* to
-    approve", and get its outcome. The desktop API answers with that request and `joined: true`.
+    "every app with new code" covers each app). This is checked before "no new code" (an app
+    being deployed may show none). They are added to the request (`also_asked_by`, written under
+    the row's lock), hear "*Name* already asked for the same at 10:52; it is waiting for *X* to
+    approve", and get its outcome, a rejection or an expiry included. The desktop API answers
+    with that request and `joined: true`.
   - **Another app or another site is its own card.** When it partly meets an open request (the
     same app to a site both name), its card says so: "helpdesk is also in *Name*'s open request
     TBO-ACT-…".
   - **An approved deploy starts only while nothing else deploys its bench group.** At Approve,
     Copilot takes the group's lock (Redis SET NX, `copilot:press-deploy:<group>`, kept two
-    minutes after a start until Press shows the deploy) and asks Press
+    minutes after a start until Press shows the deploy). Right before Press is asked to deploy,
+    the lock is checked and renewed in one Redis step: a request whose lock lapsed and was taken
+    by another never reaches Press, and only the holder renews or frees it. Copilot asks Press
     (`deploy_information`: `deploy_in_progress`, `has_running_release_pipeline`). Busy: the
     request stays Approved with `waiting_since`, its card says "Approved, waiting for the running
     deploy", the people who asked hear it once, and the Infrastructure people get one line (from
@@ -834,8 +838,13 @@ is the guard**:
     waiting request alone.
   - **What the earlier deploy brought is skipped.** At the start, an app with no new code any
     more is left out ("helpdesk had no new code any more (already deployed), so only galom
-    went"); with nothing left, nothing is deployed and the request is done, not failed: "Already
-    deployed with the deploy *Name* asked for at 11:20".
+    went"). With nothing new at the group, each named site (every site when none is named) is
+    checked with Press's `check_for_updates`: a site still on an older bench (an earlier deploy
+    moved only other sites) moves to the group's newest build with `press.api.site.update`, when
+    that changes only the apps asked for; a move that would bring other apps refuses the request
+    ("Nothing ran: … also galom"). With no site behind, nothing is deployed and the request is
+    done, not failed: "Already deployed with the deploy *Name* asked for at 11:20", naming a
+    deploy only when exactly one Copilot deploy of the last hours could have brought it.
   - **Two hours at most** (`DEPLOY_WAIT_MINUTES`): then "Not run: … stayed busy with another
     deploy for 2 hours. Ask again when it is free", to the people who asked and the
     Infrastructure people.
