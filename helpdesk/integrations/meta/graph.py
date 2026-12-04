@@ -41,12 +41,15 @@ class MetaError(Exception):
         transient: bool = False,
         token_expired: bool = False,
         code: int | None = None,
+        subcode: int | None = None,
     ):
         super().__init__(user_message)
         self.user_message = user_message
         self.transient = transient
         self.token_expired = token_expired
         self.code = code
+        # Meta's error_subcode, which tells Messenger's refusals apart (phase 36.4)
+        self.subcode = subcode
 
 
 def graph_version() -> str:
@@ -156,12 +159,14 @@ class GraphClient:
     @staticmethod
     def error_from(status: int, error: dict) -> MetaError:
         code = error.get("code")
+        subcode = error.get("error_subcode")
         message = error.get("error_user_msg") or error.get("message") or ""
         if code in TOKEN_CODES:
             return MetaError(
                 _("The connection to Meta has expired. Connect Meta again."),
                 token_expired=True,
                 code=code,
+                subcode=subcode,
             )
         transient = (
             code in TRANSIENT_CODES or code in WHATSAPP_TRANSIENT_CODES or status >= 500
@@ -172,6 +177,7 @@ class GraphClient:
             ),
             transient=transient,
             code=code,
+            subcode=subcode,
         )
 
 

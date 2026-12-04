@@ -1162,6 +1162,108 @@ Never paste a token or secret into chat, a ticket or a document: only into the H
    switch the account off and set *WhatsApp inbox ID* back to Chatwoot's inbox. What came in meanwhile stays in TBO
    Support.
 
+### 36.4 Facebook Messenger and Instagram straight from Meta (built)
+
+Customers' Facebook Messenger and Instagram messages come from Meta straight into TBO Support, and replies go
+straight back. Both come through Meta's Messenger Platform with the Facebook Page's token: the Instagram account is
+the Instagram professional account linked to the Page (Facebook Login; Meta no longer lets new apps use Instagram
+Login). Chatwoot keeps carrying both until their webhooks are moved (below). As with WhatsApp, everything after the
+message comes in is phases 32 to 35's. The owner's decisions (4 Dec 2026): Instagram through the Facebook app; after
+the 24 hours a person may reply for 7 days, once Meta approves the Human Agent tag; a reply typed in Meta Business
+Suite or the Instagram app is kept, and the AI stops.
+
+**Settings: HD Messaging Account** (desk `/app/hd-messaging-account`, System Manager only), one per Facebook Page
+(*Connection* Messenger) and one per Instagram account (*Connection* Instagram):
+- **Our Account on the Channel**: the **Page ID**, or the **Instagram account ID** (the professional account linked to
+  the Page);
+- in Password fields: the **Page token** (a system user's token for the Page, which doesn't expire; the Instagram
+  account uses its Page's), the **App Secret** and a **Webhook Verify Token** you make up;
+- **Human Agent tag approved**: tick it only once Meta has approved the app's *Human Agent* permission (App Review,
+  which needs Business Verification). Until then nothing goes out after the 24 hours;
+- **Webhook URL** (read-only): `https://<site>/api/method/helpdesk.api.meta_messages.messenger` for Messenger,
+  `…meta_messages.instagram` for Instagram. In the Meta app, the *Page* webhook (Messenger) and the *Instagram*
+  webhook take these addresses, with their message fields (messages, postbacks, reactions, deliveries and reads,
+  referrals, and Messenger's message echoes); the Page is subscribed to the app;
+- **Off until switched on**. Switching it on checks the id is digits and the token, the app secret and the verify
+  token are there. The secrets are kept encrypted, as WhatsApp's;
+- its row in HD Chatwoot Settings → **Channels** starts with *In Messages* and *AI replies* off: tick them.
+
+**The webhook** (`helpdesk/api/meta_messages.py`, read by `helpdesk/channels/messenger_platform.py`), as WhatsApp's:
+- **GET**: a `hub.verify_token` equal to the verify token of an enabled account **of that channel** answers the
+  challenge; anything else is 403;
+- **POST**: the `X-Hub-Signature-256` signature must be that of an enabled account of that channel, before anything
+  is read (a WhatsApp app's secret never opens Messenger). Only the Pages or Instagram accounts whose secret signed it
+  are read. Over 3 MB is refused (413);
+- each item of `entry[].messaging` becomes one HD Chatwoot Event (source *messenger* or *instagram*; keys
+  `ms:<mid>` / `ig:<mid>`, ticks `ms-status:<mid>:<status>`, a Messenger read `ms-read:<customer>:<time>`), queued
+  like WhatsApp's.
+
+**What comes in** (`messenger_platform.read_message`, then `channels.direct.customer_message`):
+
+| Meta sends | Kept as |
+|---|---|
+| text | the text |
+| image / audio / video / file | a file row Image / Audio / Video / File by its address on Meta's servers, copied by the copy job (no token; only `*.fbcdn.net`, `*.cdninstagram.com`, `lookaside.fbsbx.com`, `lookaside.facebook.com` and `cdn.fbsbx.com`, over https) |
+| a shared post or reel, a link | a Share row with its title and address |
+| a story that mentions us | a Story row: its media isn't kept (Meta's rule) |
+| a reply to our story | the text, after "(A reply to our story)" |
+| `reply_to` | *Reply To*: the message it answers, when we kept it |
+| reaction | the emoji, replying to the message it reacts to; a reaction taken back is not kept |
+| a button tap (postback) / a quick reply | the button's title / the text; the payload in `content_attributes.button_payload` |
+| an ad's `referral` (click-to-Messenger or click-to-Instagram), on the message or just before it | **From an Ad** ("From our ad: <ad title> (id <ad id>)"), as WhatsApp's; an m.me link is not an ad |
+| a message the customer took back, other events | not kept |
+
+- **The customer's name** comes from Meta's profile, asked once per chat and never holding the message up: Messenger's
+  first and last name (the app needs *Business Asset User Profile Access*), Instagram's name, else `@username`. When
+  Meta gives none: "Facebook user" or "Instagram user".
+- **One chat per customer and account**: the first direct message takes over the customer's old Chatwoot chat on that
+  channel, found by their id on the channel. On Messenger the id is the one Chatwoot kept; on Instagram through the
+  Facebook app it may differ, so an old Instagram chat may start afresh (its history comes over in 36.6).
+- **A reply typed outside TBO Support** (Meta Business Suite, the Instagram app) comes back as an echo: it is kept as a
+  staff reply without a name, and the chat goes to *Open*, so the AI stops answering it (decision 3). The echo of our
+  own message is skipped.
+- **Delivery ticks**: Messenger says which messages were delivered; a read covers every message of ours up to a time
+  (Messenger) or up to a message (Instagram). Ticks move forward only.
+
+**Sending** (`MessengerSender`, `InstagramSender`):
+- **text**: Messenger 2,000 characters, Instagram 1,000 bytes a message; a longer text goes in parts, cut at a line
+  break or a space;
+- **files**: Messenger takes each file uploaded with its message (25 MB). Instagram fetches the file from a link:
+  PNG and JPEG pictures (8 MB), audio, MP4/MOV/AVI/WebM/Ogg video and PDFs (25 MB); any other kind isn't sent
+  ("Instagram takes only pictures, voice notes, videos and PDFs"). The file is a private copy attached to the
+  account, served by `helpdesk.api.meta_messages.file` through a signed link that works for 15 minutes, and removed a
+  day later (daily clean-up);
+- **no templates**; **notes never reach Meta**;
+- **the 24 hours**: within them a reply goes as a reply (`RESPONSE`). After them, **only a person's reply** (the
+  Messages reply box, or a reply on the ticket) goes, with Meta's `HUMAN_AGENT` tag, until 7 days after the
+  customer's last message, and only when *Human Agent tag approved* is ticked. Never the AI, never an automatic
+  message (the resolved notice, "Is it fixed?"): those go by email or stay a note on the ticket, as before;
+- **Meta's refusals in words** (`messenger_platform.error_words`) on the Messages screen and in an Error Log
+  ("Facebook didn't take a message" / "Instagram didn't take a message"):
+
+| Code | In words |
+|---|---|
+| 10 / 2018278, 2534022 | More than 24 hours have passed since the customer last wrote (a person may reply for 7 days only once Meta approves the Human Agent tag) |
+| 200 / 2018028 | The app may message only people with a role on it until it is live and approved |
+| 551, 1545041, 2018108 | This person isn't receiving messages from us right now |
+| 2018109 | The file is too big |
+| 2018008 | Meta couldn't fetch the file from TBO Support |
+| 613, 2018338 | Too many messages, or too many with the Human Agent tag: tried again, still refused |
+| 190 | Meta refused the Page token: add a new one |
+| 10, 200 (others) | The Page token needs pages_messaging (and Instagram messaging for Instagram) |
+
+**The Messages screen:** in the 7 days the window badge is orange, "People only: N d left", and the reply box says
+"Only a person may reply now, until <time> (Meta's Human Agent tag); the AI doesn't." After them, or without the tag,
+the reply box closes with "reply by email".
+
+**Moving a Page from Chatwoot:** add the account (off), tick its Channels row, then point the Meta app's webhook at
+the address above and switch the account on. Meta has one webhook address per app for Pages and one for Instagram:
+moving it moves every Page of that app. Test first with the test app in development mode, a test Page and its linked
+Instagram account, and testers who have a role on the app (until App Review, Meta lets the app message only them).
+
+**Not in 36.4:** comments on posts and private replies, Instagram Login, typing dots, the persistent menu and ice
+breakers.
+
 ### 36.5 Website chat straight to TBO Support (built)
 
 Our own chat bubble for a website: one script line on the site, and the visitor's chat comes straight into TBO

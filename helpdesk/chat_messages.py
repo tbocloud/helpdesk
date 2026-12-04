@@ -39,6 +39,11 @@ SETTINGS = "HD Chatwoot Settings"
 # channels whose free-form replies are allowed only within 24 hours of the customer's last message
 WINDOW_CHANNELS = ("Channel::Whatsapp", "Channel::FacebookPage", "Channel::Instagram")
 WINDOW_HOURS = 24
+# after the 24 hours, a person (never the AI) may still reply on Messenger and Instagram straight
+# from Meta, with Meta's HUMAN_AGENT tag, for 7 days from the customer's last message, once Meta
+# approved the tag for the app (HD Messaging Account → Human Agent tag approved; phase 36.4)
+PEOPLE_DAYS = 7
+PEOPLE_CONNECTIONS = ("Messenger", "Instagram")
 SENDERS = {"contact": "Customer", "user": "Staff", "agent_bot": "AI"}
 # Chatwoot's delivery statuses, in the order they happen; Failed can follow any of them
 STATUSES = {
@@ -520,6 +525,34 @@ def staff_member(message: dict) -> str | None:
     return frappe.db.get_value("User", {"name": email, "enabled": 1}) or None
 
 
+def tagged_accounts() -> set[str]:
+    """The enabled Messenger and Instagram accounts Meta approved the Human Agent tag for."""
+    return set(
+        frappe.get_all(
+            "HD Messaging Account",
+            filters={
+                "enabled": 1,
+                "human_agent_tag": 1,
+                "connection": ["in", PEOPLE_CONNECTIONS],
+            },
+            pluck="name",
+        )
+    )
+
+
+def people_until(row, tagged: set[str] | None = None):
+    """Until when a person may still reply after the 24-hour window (PEOPLE_DAYS), or None when
+    the chat has no such time. `row` is the chat's HD Chat Conversation; `tagged` the accounts of
+    `tagged_accounts`, when the caller already has them."""
+    closes = row.get("window_closes_at")
+    account = row.get("messaging_account")
+    if not closes or not account or row.get("connection") not in PEOPLE_CONNECTIONS:
+        return None
+    if account not in (tagged_accounts() if tagged is None else tagged):
+        return None
+    return add_to_date(get_datetime(closes), days=PEOPLE_DAYS - 1)
+
+
 def sent_at(message: dict):
     """Chatwoot sends created_at as epoch seconds or as an ISO time in UTC."""
     stamp = message.get("created_at")
@@ -818,7 +851,8 @@ def copy_files(message: str):
 
 # Instagram's media come from Meta's own servers, not TBO Chat's (Chatwoot passes Meta's address
 # for them): only these hosts, over https
-META_MEDIA_HOSTS = ("lookaside.fbsbx.com", "lookaside.facebook.com")
+# Messenger serves a customer's files from cdn.fbsbx.com too (phase 36.4)
+META_MEDIA_HOSTS = ("lookaside.fbsbx.com", "lookaside.facebook.com", "cdn.fbsbx.com")
 META_MEDIA_DOMAINS = (".fbcdn.net", ".cdninstagram.com")
 
 

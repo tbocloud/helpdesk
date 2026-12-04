@@ -42,6 +42,7 @@ from frappe.utils import (
     add_to_date,
     cint,
     escape_html,
+    format_datetime,
     get_datetime,
     get_url,
     now_datetime,
@@ -596,6 +597,9 @@ class ChatConversation:
         # the customer's message the AI is answering: its window decides what the AI may post
         self.answering = None
         self._sender = None
+        # a person's reply is being sent: after the 24 hours, Messenger and Instagram straight
+        # from Meta take it with the Human Agent tag (messenger_platform), never anything else
+        self.person_replying = False
 
     @property
     def conversation_id(self) -> int:
@@ -1257,9 +1261,14 @@ class ChatConversation:
         text = html_to_chat_text(content)
         if not text:
             return False
-        if self.window_closed():
+        person = sender_type == "Staff"
+        if self.window_closed() and not (person and self.people_may_reply()):
             return self.deliver_after_window(text, author, sender_type, email_text)
-        posted = self.sender.send_text(self, text)
+        self.person_replying = person
+        try:
+            posted = self.sender.send_text(self, text)
+        finally:
+            self.person_replying = False
         if posted is None:
             return False
         self.keep_posted(posted, author, sender_type)
@@ -1287,6 +1296,12 @@ class ChatConversation:
             and bool(closes)
             and get_datetime(closes) <= now_datetime()
         )
+
+    def people_may_reply(self) -> bool:
+        """After the 24 hours, a person may still reply on Messenger and Instagram straight from
+        Meta for 7 days, with the Human Agent tag (phase 36.4; chat_messages.people_until)."""
+        until = chat_messages.people_until(self.row)
+        return bool(until) and get_datetime(until) > now_datetime()
 
     def deliver_after_window(
         self,
@@ -1352,15 +1367,21 @@ class ChatConversation:
         if not self.row.hd_ticket:
             return
         channel = CHANNEL_LABELS.get(self.row.channel or "", self.row.channel or "")
-        why = (
-            _(
+        if self.row.channel == "Channel::Whatsapp":
+            why = _(
                 "the 24-hour window closed and no ticket update template is set (Settings → TBO Chat)"
             )
-            if self.row.channel == "Channel::Whatsapp"
-            else _(
+        elif not channels.is_direct(self.row):
+            why = _(
                 "the 24-hour window closed; reply by email, or from TBO Chat within 7 days"
             )
-        )
+        elif self.people_may_reply():
+            # an automatic message: only a person's reply may use the Human Agent tag
+            why = _(
+                "the 24-hour window closed; a person may still reply here or in Messages until {0}"
+            ).format(format_datetime(chat_messages.people_until(self.row)))
+        else:
+            why = _("the 24-hour window closed; reply by email")
         # Instagram and Facebook allow nothing automatic after the window (docs/messages.md)
         heading = (
             ""

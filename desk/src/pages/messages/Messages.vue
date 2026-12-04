@@ -122,7 +122,9 @@
                 <Badge
                   v-if="r.window"
                   :label="windowLabel(r.window)"
-                  :theme="r.window.open ? 'green' : 'red'"
+                  :theme="
+                    r.window.open ? 'green' : r.window.people ? 'orange' : 'red'
+                  "
                   size="sm"
                 />
                 <!-- waiting for a person's reply longer than the response target -->
@@ -221,6 +223,7 @@ import {
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ChatThread from "./ChatThread.vue";
+import { peopleLeft, type ReplyWindow } from "./replyWindow";
 
 const API = "helpdesk.api.messages";
 // live updates do the work; this only covers a lost socket
@@ -235,7 +238,7 @@ type Row = {
   last_message_at: string | null;
   unread: boolean;
   state: string;
-  window: { open: boolean; closes_at: string | null } | null;
+  window: ReplyWindow | null;
   waiting_minutes: number;
   overdue: boolean;
   spam: boolean;
@@ -332,7 +335,8 @@ function close() {
   selected.value = "";
 }
 
-function windowLabel(window: { open: boolean; closes_at: string | null }) {
+function windowLabel(window: ReplyWindow) {
+  if (window.people) return peopleLeft(window.people_until || null);
   if (!window.open) return __("Window closed");
   const hours = Math.max(dayjs(window.closes_at).diff(dayjs(), "hour"), 0);
   return hours < 1 ? __("Closes soon") : __("Closes in {0} h", String(hours));

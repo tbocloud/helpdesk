@@ -372,3 +372,34 @@ design repo's `phases/phase-36.md`). Where the building chose or changed:
   staff reply kept before the visitor's last fetch counts as seen.
 - **The missed-reply email** (the owner's decision): a cron job every minute emails staff replies unseen for 2 minutes,
   once per reply, with a one-time link (7 days) that reopens the chat in the browser that uses it.
+
+## 11. 36.4 (Messenger and Instagram) built: what changed from this design
+
+Messenger and Instagram are built on this design (`docs/messages.md`, "36.4"; the owner's decisions of 4 Dec 2026 in
+the design repo's `phases/phase-36.md`). Where the building chose or changed:
+
+- **One module for both**, `helpdesk/channels/messenger_platform.py`: Instagram comes through the Facebook app with
+  the Page's token (decision 1), so both read the same Messenger Platform webhook and send to `me/messages`. The
+  adapters and senders differ only in names, text limits and files.
+- **Two webhook addresses**, `helpdesk.api.meta_messages.messenger` and `.instagram`: Meta has one callback per app
+  per object (`page`, `instagram`), and each address checks only its own channel's accounts.
+- **Echoes:** Meta echoes every message the Page sends. Ours is skipped: each mid we send is marked in Redis for an
+  hour before Meta can echo it (and found by its kept copy after that). Any other echo is a reply typed in Meta's own
+  apps: `direct.outside_reply` keeps it as staff's and moves a Pending chat to Open, as a person taking the chat over
+  does (decision 3). An echo to someone TBO Support has no chat with starts nothing.
+- **Read ticks:** Messenger reads come as a time (a watermark) and Instagram's as a message; both mark our messages up
+  to it Read (at most the 50 latest not read yet).
+- **An ad clicked in a chat already open** comes as a referral of its own, just before the customer's message: it is
+  kept for an hour and goes on their next message.
+- **After the 24 hours** (decision 2): `chat_messages.people_until` is the one rule (7 days from the customer's last
+  message, for a direct Messenger or Instagram chat whose account has *Human Agent tag approved*). The sender uses the
+  tag only when the caller says a person is replying (`ChatConversation.person_replying`): the Messages reply box and
+  a staff reply on the ticket set it; the AI and automatic messages never do. The Messages API's window gives
+  `people`, `people_until` and `direct`, for the badge and the reply box.
+- **Instagram's files** go by a link, since Instagram fetches files only from an address: a private File attached to
+  the HD Messaging Account, a link signed for 15 minutes (`integrations.meta.signing`, purpose `meta-file`), removed
+  by the daily clean-up a day later. Messenger's are uploaded with the message.
+- **Customers' files** are fetched without a token from Meta's servers; `cdn.fbsbx.com` (Messenger's files) joined
+  the hosts the copy job may read.
+- **Names** come from Meta's profile API, once per chat; a refusal never holds the message up.
+- **MetaError keeps Meta's `error_subcode`**, which tells Messenger's refusals apart.

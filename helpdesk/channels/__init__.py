@@ -34,15 +34,19 @@ CHANNEL_TYPES = {
 NUMBERS, NUMBERS_SLUG = "HD Chat", "_number_seq"
 FIRST_NUMBER, LAST_NUMBER = 1_000_000_000, 2_147_483_647
 
-# the sender class of each direct connection (a dotted path); 36.4 and 36.5 add theirs
+# the sender class of each direct connection (a dotted path)
 SENDERS: dict[str, str] = {
     WHATSAPP: "helpdesk.channels.whatsapp.WhatsAppSender",
+    MESSENGER: "helpdesk.channels.messenger_platform.MessengerSender",
+    INSTAGRAM: "helpdesk.channels.messenger_platform.InstagramSender",
     WEBSITE: "helpdesk.channels.website.WebsiteSender",
 }
 # HD Chatwoot Event's source: Chatwoot's two webhooks, then each direct connection's adapter
 CHATWOOT_SOURCES = ("account", "bot")
 ADAPTERS: dict[str, str] = {
     "whatsapp": "helpdesk.channels.whatsapp.WhatsAppAdapter",
+    "messenger": "helpdesk.channels.messenger_platform.MessengerAdapter",
+    "instagram": "helpdesk.channels.messenger_platform.InstagramAdapter",
     "website": "helpdesk.channels.website.WebsiteAdapter",
 }
 MESSAGING_ACCOUNT = "HD Messaging Account"

@@ -15,7 +15,13 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime, get_fullname, now_datetime
 
-from helpdesk import ai_receptionist, chat_messages, inbox_media, inbox_purposes
+from helpdesk import (
+    ai_receptionist,
+    channels,
+    chat_messages,
+    inbox_media,
+    inbox_purposes,
+)
 from helpdesk.utils import (
     add_assignment,
     agent_only,
@@ -103,6 +109,8 @@ def get_conversations(
             chat.last_message,
             chat.last_message_at,
             chat.window_closes_at,
+            chat.connection,
+            chat.messaging_account,
             chat.waiting_since,
             chat.spam,
             chat.purpose,
@@ -164,13 +172,14 @@ def get_conversations(
         .run(as_dict=True)
     )
     more = len(rows) > size
+    tagged = chat_messages.tagged_accounts()
     return {
-        "data": [_row(r) for r in rows[:size]],
+        "data": [_row(r, tagged) for r in rows[:size]],
         "next_cursor": start + size if more else None,
     }
 
 
-def _row(r) -> dict:
+def _row(r, tagged: set[str] | None = None) -> dict:
     from helpdesk.chatwoot_bridge import CHANNEL_LABELS
 
     assignees = []
@@ -193,7 +202,12 @@ def _row(r) -> dict:
         "unread": bool(r.unread),
         "last_message": r.last_message or "",
         "last_message_at": r.last_message_at,
-        "window": _window(r.channel, r.window_closes_at),
+        "window": _window(
+            r.channel,
+            r.window_closes_at,
+            chat_messages.people_until(r, tagged),
+            direct=channels.is_direct(r),
+        ),
         # waiting for a person's reply: minutes, and whether over the response target
         "waiting_minutes": waited,
         "overdue": overdue,
@@ -212,12 +226,25 @@ def _purpose_label(name: str | None) -> str:
     return frappe.db.get_value(inbox_purposes.PURPOSE, name, "purpose_name") or name
 
 
-def _window(channel: str | None, closes_at) -> dict | None:
-    """The 24-hour reply window of WhatsApp, Instagram and Facebook; None for other channels."""
+def _window(
+    channel: str | None, closes_at, people_until=None, direct: bool = False
+) -> dict | None:
+    """The 24-hour reply window of WhatsApp, Instagram and Facebook; None for other channels.
+    `people`: closed, but a person may still reply until `people_until` (Messenger and Instagram
+    straight from Meta, with the Human Agent tag; chat_messages.people_until). `direct`: TBO
+    Support carries the chat (no Chatwoot)."""
     if (channel or "") not in chat_messages.WINDOW_CHANNELS:
         return None
-    open_ = bool(closes_at) and get_datetime(closes_at) > now_datetime()
-    return {"open": open_, "closes_at": closes_at}
+    now = now_datetime()
+    open_ = bool(closes_at) and get_datetime(closes_at) > now
+    people = not open_ and bool(people_until) and get_datetime(people_until) > now
+    return {
+        "open": open_,
+        "closes_at": closes_at,
+        "people": people,
+        "people_until": people_until if people else None,
+        "direct": bool(direct),
+    }
 
 
 # --- one conversation -------------------------------------------------------------------------------
@@ -452,15 +479,19 @@ def send_message(
         text = _signed(text)
     if len(text) > MAX_TEXT:
         frappe.throw(_("A message is at most {0} characters.").format(MAX_TEXT))
-    window = _window(chat.row.channel, chat.row.window_closes_at)
-    if not private and window and not window["open"]:
-        frappe.throw(
-            _(
-                "The 24-hour window closed, so this channel takes only an approved template now."
-            )
-        )
+    window = _window(
+        chat.row.channel,
+        chat.row.window_closes_at,
+        chat_messages.people_until(chat.row),
+        direct=channels.is_direct(chat.row),
+    )
+    if not private and window and not window["open"] and not window["people"]:
+        frappe.throw(_window_closed_text(chat.row, window))
     if not private:
         _take_over(chat)
+        # a person's reply: after the 24 hours, Messenger and Instagram take it with the Human
+        # Agent tag (helpdesk/channels/messenger_platform.py); the AI's and automatic ones never
+        chat.person_replying = True
     sent = [(f.file_name, content, mime) for f, content, mime in uploads] or None
     if private:
         # an internal note: it never reaches the customer (on a direct channel it stays here)
@@ -506,6 +537,20 @@ def send_message(
             {"attached_to_doctype": chat_messages.MESSAGE, "attached_to_name": kept},
         )
     return {"message": kept}
+
+
+def _window_closed_text(row, window: dict) -> str:
+    if row.channel == "Channel::Whatsapp" or not window["direct"]:
+        return _(
+            "The 24-hour window closed, so this channel takes only an approved template now."
+        )
+    if chat_messages.people_until(row):
+        return _(
+            "More than 7 days have passed since the customer last wrote, so this channel takes no more replies. Reply by email."
+        )
+    return _(
+        "More than 24 hours have passed since the customer last wrote, so this channel takes no more replies. Reply by email."
+    )
 
 
 def _signed(text: str) -> str:
