@@ -511,9 +511,22 @@ def run(
         apps = names_of(extra.get("apps"))
         if [a.lower() for a in apps] == ["all"]:
             apps = []
-        if apps:
+        extra["apps"] = apps
+    title, details = describe(action, target, extra)
+    args = arguments(action, target, extra)
+    overlap = []
+    if action == "deploy":
+        # the same app on the same site, asked by anyone while a card is open: no second card
+        # (the owner, 4 Dec 2026); a request that only partly meets an open one gets its own card,
+        # which says so. An open request is found first: its app may have no new code by now
+        # because it is being deployed, and the person joins it rather than being refused.
+        open_requests = open_deploys(target)
+        for existing, theirs in open_requests:
+            if covers(theirs, args):
+                return joined(existing, user, channel, args, target, for_site, ticket)
+        if extra["apps"]:
             with_updates = apps_with_updates(target)
-            unknown = [a for a in apps if a not in with_updates]
+            unknown = [a for a in extra["apps"] if a not in with_updates]
             if unknown:
                 frappe.throw(
                     _(
@@ -522,17 +535,7 @@ def run(
                         ", ".join(unknown), target, ", ".join(with_updates) or _("none")
                     )
                 )
-        extra["apps"] = apps
-    title, details = describe(action, target, extra)
-    args = arguments(action, target, extra)
-    overlap = []
-    if action == "deploy":
-        # the same app on the same site, asked by anyone while a card is open: no second card
-        # (the owner, 4 Dec 2026); a request that only partly meets an open one gets its own card,
-        # which says so
-        for existing, theirs in open_deploys(target):
-            if covers(theirs, args):
-                return joined(existing, user, channel, args, target, for_site, ticket)
+        for existing, theirs in open_requests:
             shared = shared_apps(theirs, args)
             if shared:
                 overlap.append(
@@ -696,13 +699,28 @@ def deploy_group(
     sites: list | None = None,
     info: dict | None = None,
 ) -> dict:
-    """A deploy of the bench group, as Phase 2's train does it: the newest commit of every app
-    with an update, and every site of the group moves to the new bench with backups.
+    """plan_deploy, then the deploy itself: Press's answer, the apps sent and the apps skipped."""
+    plan = plan_deploy(group, apps=apps, sites=sites, info=info)
+    return {
+        "result": press.deploy_and_update(group, plan["chosen"], plan["moving"]),
+        "apps": [a["app"] for a in plan["chosen"]],
+        "skipped": plan["skipped"],
+    }
+
+
+def plan_deploy(
+    group: str,
+    apps: list | None = None,
+    sites: list | None = None,
+    info: dict | None = None,
+) -> dict:
+    """What a deploy of the bench group sends, as Phase 2's train does it: the newest commit of
+    every app with an update, and every site of the group moves to the new bench with backups.
     `apps` / `sites` named: only those apps take their newest commit (the others keep theirs),
     and only those sites move; the group's other sites stay on their bench (the owner, 3 Dec
     2026). A named app with no new code any more (a deploy brought it meanwhile) is skipped, and
     NothingNew says when none is left (the owner, 4 Dec 2026); a named site no longer on the
-    group refuses it. Returns Press's answer, the apps sent and the apps skipped."""
+    group refuses it. Press is not asked to deploy here."""
     info = info or press.deploy_information(group)
     only_apps, only_sites = names_of(apps), names_of(sites)
     chosen, moving = [], []
@@ -741,11 +759,7 @@ def deploy_group(
         )
     if not chosen:
         raise NothingNew(", ".join(missing))
-    return {
-        "result": press.deploy_and_update(group, chosen, moving),
-        "apps": [a["app"] for a in chosen],
-        "skipped": missing,
-    }
+    return {"chosen": chosen, "moving": moving, "skipped": missing}
 
 
 # --- one deploy at a time per bench group (the owner, 4 Dec 2026) ----------------------------
@@ -845,10 +859,16 @@ def _deploy_lock_key(group: str) -> str:
     return frappe.cache().make_key(f"copilot:press-deploy:{group}")
 
 
-def _lock_holder(group: str) -> str | None:
-    key = _deploy_lock_key(group)
-    held = frappe.cache().get(key)  # the site's own key (make_key) - nosemgrep
-    return held.decode() if isinstance(held, bytes) else held
+# the holder check and the change in one Redis step (CodeRabbit, PR #410): a lock that lapsed and
+# was taken by another approval is never renewed nor freed by the one that lost it
+_RENEW_IF_HELD = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "return redis.call('expire', KEYS[1], ARGV[2]) end return 0"
+)
+_FREE_IF_HELD = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "return redis.call('del', KEYS[1]) end return 0"
+)
 
 
 def _take_deploy_lock(group: str, owner: str) -> bool:
@@ -862,21 +882,25 @@ def _take_deploy_lock(group: str, owner: str) -> bool:
     )
 
 
-def _settle_deploy_lock(group: str, owner: str):
-    """After a start: held a little longer, until Press shows the new deploy as running."""
-    frappe.cache().set(  # the site's own key - nosemgrep
-        _deploy_lock_key(group), owner, ex=DEPLOY_SETTLE_SECONDS
+def _hold_deploy_lock(group: str, owner: str, seconds: int) -> bool:
+    """Whether `owner` still holds the group's lock, renewed for `seconds` when it does."""
+    return bool(
+        frappe.cache().eval(  # one atomic step; the key is the site's own - nosemgrep
+            _RENEW_IF_HELD, 1, _deploy_lock_key(group), owner, seconds
+        )
     )
 
 
 def _release_deploy_lock(group: str, owner: str):
-    if _lock_holder(group) == owner:
-        frappe.cache().delete(_deploy_lock_key(group))
+    frappe.cache().eval(  # one atomic step; the key is the site's own - nosemgrep
+        _FREE_IF_HELD, 1, _deploy_lock_key(group), owner
+    )
 
 
 def _deploy_approved(approval, payload: dict):
     """An approved deploy starts only while nothing else deploys its bench group; otherwise it
-    waits, and start_waiting_deploys tries again when Press is free."""
+    waits, and start_waiting_deploys tries again when Press is free. It reaches Press only while
+    it still holds the group's lock."""
     args = payload.get("args") or {}
     group = args["name"]
     if not _take_deploy_lock(group, approval.name):
@@ -893,35 +917,56 @@ def _deploy_approved(approval, payload: dict):
                 approval, group, _("Press is already deploying {0}").format(group)
             )
         try:
-            sent = deploy_group(
+            plan = plan_deploy(
                 group, apps=args.get("apps"), sites=args.get("sites"), info=info
             )
         except NothingNew as e:
             frappe.clear_last_message()
-            return _report(approval, True, already_deployed(approval, group, str(e)))
-        started = True
-        text = outcome_text(
-            "deploy", payload.get("target") or group, None, sent["result"]
-        )
-        if sent["skipped"]:
-            text = " ".join(
-                [
-                    text,
-                    _(
-                        "{0} had no new code any more (already deployed), so only {1} went."
-                    ).format(", ".join(sent["skipped"]), ", ".join(sent["apps"])),
-                ]
-            )
+            behind = sites_left_behind(group, args, info)
+            if not behind:
+                return _report(
+                    approval, True, already_deployed(approval, group, str(e))
+                )
+            if not _hold_deploy_lock(group, approval.name, DEPLOY_LOCK_SECONDS):
+                return _lost_lock(approval, group)
+            for site in behind:
+                press.call("press.api.site.update", name=site)
+            started = True
+            text = _(
+                "{0} had no new code for the bench group {1} any more (already deployed); {2} "
+                "moved to the group's newest build, which has it."
+            ).format(str(e) or _("Every app"), group, ", ".join(behind))
+        else:
+            # the look at Press above may be old by now: only the lock's holder may deploy
+            if not _hold_deploy_lock(group, approval.name, DEPLOY_LOCK_SECONDS):
+                return _lost_lock(approval, group)
+            result = press.deploy_and_update(group, plan["chosen"], plan["moving"])
+            started = True
+            text = outcome_text("deploy", payload.get("target") or group, None, result)
+            if plan["skipped"]:
+                text = " ".join(
+                    [
+                        text,
+                        _(
+                            "{0} had no new code any more (already deployed), so only {1} went."
+                        ).format(
+                            ", ".join(plan["skipped"]),
+                            ", ".join(a["app"] for a in plan["chosen"]),
+                        ),
+                    ]
+                )
         ok = True
     except PressError as e:
         text, ok = _("Press refused: {0}").format(str(e)[:300]), False
     except frappe.ValidationError as e:
-        # what changed between the card and Approve (a site moved): nothing ran
+        # what changed between the card and Approve (a site moved, a site behind on more than was
+        # asked): nothing ran
         frappe.clear_last_message()
         text, ok = _("Nothing ran: {0}").format(str(e)[:300]), False
     finally:
         if started:
-            _settle_deploy_lock(group, approval.name)
+            # kept a little, until Press shows the deploy as running (only if still ours)
+            _hold_deploy_lock(group, approval.name, DEPLOY_SETTLE_SECONDS)
         else:
             _release_deploy_lock(group, approval.name)
     if approval.get("waiting_since"):
@@ -938,6 +983,47 @@ def _deploy_approved(approval, payload: dict):
             ]
         )
     _report(approval, ok, text)
+
+
+def _lost_lock(approval, group: str):
+    """The group's lock lapsed while this request looked at Press, and another approval took it:
+    nothing is sent to Press on an old look; the request waits and tries again."""
+    return _wait(
+        approval, group, _("another approved deploy of {0} took over").format(group)
+    )
+
+
+def sites_left_behind(group: str, request: dict, info: dict) -> list[str]:
+    """The sites a request names (every site of the group when it names none) that Press still
+    shows behind the group's newest build: an earlier deploy built it for other sites, so the
+    group has nothing new while these sites still run an older bench (CodeRabbit, PR #410). A
+    site whose move would change apps the request did not name refuses the request, so a deploy
+    never brings more than was approved."""
+    apps, sites = _wanted(request)
+    named = sorted(sites) or [s.get("name") for s in info.get("sites") or []]
+    behind, more = [], []
+    for site in named:
+        check = press.call("press.api.site.check_for_updates", name=site) or {}
+        if not check.get("update_available"):
+            continue
+        changes = {
+            row.get("app") or row.get("name")
+            for row in check.get("apps") or []
+            if isinstance(row, dict)
+        } - {None}
+        extra = sorted(changes - apps) if apps else []
+        if extra:
+            more.append(_("{0} (also {1})").format(site, ", ".join(extra)))
+        else:
+            behind.append(site)
+    if more:
+        frappe.throw(
+            _(
+                "{0} still run an older build of {1}, and moving them would also bring apps this "
+                "request did not name. Ask for those apps too, or update the sites on their own."
+            ).format("; ".join(more), group)
+        )
+    return behind
 
 
 def _wait(approval, group: str, reason: str):
@@ -985,40 +1071,44 @@ def _wait(approval, group: str, reason: str):
 
 
 def already_deployed(approval, group: str, apps: str) -> str:
-    """Why an approved deploy started nothing, as done: the first Copilot deploy since the request
-    that took these apps (or every app) to the bench group, when there was one."""
+    """Why an approved deploy started nothing, as done. It names the Copilot deploy that brought the
+    apps only when exactly one could have: a deploy of the group in the last hours that took these
+    apps (or every app) and that Press accepted. It may have been accepted before this request was
+    made, while Press was still building it. Otherwise it names nobody, rather than the wrong
+    person."""
     what = apps or _("this bench group")
     wanted = set(names_of(apps))
-    earlier = None
+    found = []
     for row in frappe.get_all(
         actions.ACTION,
         filters={
             "kind": KIND,
             "status": actions.EXECUTED,
             "name": ["!=", approval.name],
-            "executed_at": [">=", approval.creation],
+            "executed_at": [
+                ">=",
+                add_to_date(now_datetime(), minutes=-3 * DEPLOY_WAIT_MINUTES),
+            ],
             # a deploy Press took, not another request that found nothing new
             "execution_log": ["like", "%Press accepted%"],
         },
         fields=["payload", "requested_by", "executed_at"],
-        order_by="executed_at asc",
     ):
         payload = frappe.parse_json(row.payload or "{}") or {}
-        args = payload.get("args") or {}
-        took = set(names_of(args.get("apps")))
+        request = payload.get("args") or {}
+        took = set(names_of(request.get("apps")))
         if (
             payload.get("action") == "deploy"
-            and args.get("name") == group
+            and request.get("name") == group
             and (not took or not wanted or wanted & took)
         ):
-            earlier = row
-            break
-    if earlier:
+            found.append(row)
+    if len(found) == 1:
         return _(
             "Already deployed with the deploy {0} asked for at {1}: nothing new for {2} on {3} any more."
         ).format(
-            get_fullname(earlier.requested_by),
-            format_datetime(earlier.executed_at, "HH:mm"),
+            get_fullname(found[0].requested_by),
+            format_datetime(found[0].executed_at, "HH:mm"),
             what,
             group,
         )
