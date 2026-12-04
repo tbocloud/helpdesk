@@ -1162,6 +1162,72 @@ Never paste a token or secret into chat, a ticket or a document: only into the H
    switch the account off and set *WhatsApp inbox ID* back to Chatwoot's inbox. What came in meanwhile stays in TBO
    Support.
 
+### 36.5 Website chat straight to TBO Support (built)
+
+Our own chat bubble for a website: one script line on the site, and the visitor's chat comes straight into TBO
+Support; replies go straight back. No Chatwoot, no outside service. As with WhatsApp, everything after the message
+comes in is phases 32 to 35's: kept, a Messages ticket, the purpose, the AI receptionist. The owner's decisions
+(4 Dec 2026): a staff reply the visitor hasn't seen is emailed after 2 minutes; a browser remembers its chat for 30
+days; no recognition of signed-in customers for now.
+
+**Settings: HD Messaging Account** (desk `/app/hd-messaging-account`, System Manager only), one per website:
+- **Connection** *Website*. **Our Account on the Channel** is made on the first save: a random public key that names
+  the account in the bubble's calls (not a secret: it is in the website's page);
+- **Website Addresses**: the site's addresses, one per line (`https://www.example.com`). They are kept as origins
+  (https, no path); only a local address may be `http`, for testing. The bubble works only on these addresses (and on
+  TBO Support itself, for the test page). Switching the account on needs at least one;
+- **Greeting** (optional): the first line the bubble shows; empty shows "Hi! Ask us anything. We usually answer
+  within a few minutes.";
+- **Script for the Website** (read-only): the one line to paste on the website, before `</body>`:
+  `<script src="https://<site>/assets/helpdesk/js/tbo-chat.js" data-key="<key>" async></script>`;
+- its row in HD Chatwoot Settings → **Channels** starts with *In Messages* and *AI replies* off: tick them, as for
+  WhatsApp. HD Chatwoot Settings' *Enabled* and *Messages section* must be on.
+
+**Trying it before the website has the line:** a System Manager opens
+`https://<site>/api/method/helpdesk.api.website_chat.test_page?key=<key>`, a page of TBO Support with the bubble on it,
+working as it will on the website.
+
+**What the visitor sees** (`helpdesk/public/js/tbo-chat.js`: plain JavaScript in its own shadow DOM, so the site's
+styles don't touch it and it doesn't touch the site's):
+- a round button, bottom right ("Chat with us"). Opened the first time: the greeting and a short form, name and
+  email; then the chat;
+- their messages, ours (with the first name of whoever answered) and the AI's ("TBO AI"). Notes are never shown;
+- a paperclip ("Send a picture or PDF", 10 MB at most), with the typed text as its caption;
+- new messages every 4 seconds while it is open; while closed, every 30 seconds, with a red dot when something new
+  came;
+- the chat is remembered in the browser for 30 days after the visitor was last seen; after that, or in another
+  browser, they start a new chat (the old one stays in TBO Support).
+
+**What staff see:** the chat in Messages like any other, under the website account's name, and its ticket. A reply is
+typed as for WhatsApp; it isn't sent anywhere: it is kept, and the bubble fetches it. Our files reach the visitor as
+links that expire after an hour (the bubble gets fresh links with every fetch).
+
+**A reply the visitor hasn't seen** (checked every minute): a staff reply (not the AI's, not a note) that the visitor
+hasn't fetched 2 minutes after it was kept is emailed to the address they gave, once, from the site's outgoing email
+account, with **Continue the chat**: a link to the page the chat started on, which opens the same chat in that
+browser. The link works once, for 7 days; using it gives that browser a new secret, so an older copy of the link
+opens nothing. Replies older than 24 hours aren't emailed any more.
+
+**Safety:**
+- every call names the account's key, and the browser's *Origin* must be one of its addresses; the answer allows
+  that address only. The calls are simple cross-site requests (no preflight), with the visitor's id and secret in the
+  body, never in the address;
+- the visitor's secret is random (32 bytes); TBO Support keeps only its hash (HD Website Visitor), compared in
+  constant time;
+- limits per IP address and per visitor (`LIMITS` in `helpdesk/channels/website.py`: new chats 10 an hour per
+  address; messages 15 a minute and 300 a day per visitor; files 20 a day), a hidden trap field that only robots fill
+  in (answered as if kept; nothing is kept), 4,000 characters a message;
+- files are known by their first bytes, never their name: PNG, JPEG, GIF, WebP and PDF only. A visitor's file is kept
+  private, attached to them, and copied onto their message by the same job as WhatsApp's; a file link serves a picture
+  or a PDF only, never a page that could run a script;
+- the bubble shows every message as text, never as HTML.
+
+**Clean-up** (daily): a visitor's uploads once their message has its own copy (after a day), and visitors forgotten
+30 days ago. Their chats and tickets stay.
+
+**Not in 36.5:** recognising a signed-in customer (a signed token from their ERP), typing dots, and a visitor's
+history across browsers.
+
 ## Next steps
 
 1. The owner's test of phases 32 to 35, following [messages-test-guide.md](messages-test-guide.md).

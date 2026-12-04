@@ -1,0 +1,164 @@
+{
+	"actions": [],
+	"autoname": "field:visitor_id",
+	"creation": "2026-12-04 12:00:00.000000",
+	"description": "A visitor of a website chat (phase 36.5, docs/messages.md): their chat, and the secret that lets only their browser read it.",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"visitor_id",
+		"messaging_account",
+		"conversation",
+		"column_break_1",
+		"visitor_name",
+		"email",
+		"page_url",
+		"section_seen",
+		"last_seen",
+		"expires_at",
+		"column_break_2",
+		"ip_address",
+		"emailed_up_to",
+		"section_secrets",
+		"token_hash",
+		"resume_hash",
+		"resume_expires"
+	],
+	"fields": [
+		{
+			"fieldname": "visitor_id",
+			"fieldtype": "Data",
+			"label": "Visitor ID",
+			"reqd": 1,
+			"unique": 1,
+			"read_only": 1,
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "messaging_account",
+			"fieldtype": "Link",
+			"label": "Messaging Account",
+			"options": "HD Messaging Account",
+			"read_only": 1,
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "conversation",
+			"fieldtype": "Link",
+			"label": "Conversation",
+			"options": "HD Chat Conversation",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_1",
+			"fieldtype": "Column Break",
+			"label": ""
+		},
+		{
+			"fieldname": "visitor_name",
+			"fieldtype": "Data",
+			"label": "Name",
+			"read_only": 1,
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "email",
+			"fieldtype": "Data",
+			"label": "Email",
+			"options": "Email",
+			"read_only": 1
+		},
+		{
+			"fieldname": "page_url",
+			"fieldtype": "Small Text",
+			"label": "Started On",
+			"read_only": 1,
+			"description": "The website page the chat started on: the emailed link goes back to it."
+		},
+		{
+			"fieldname": "section_seen",
+			"fieldtype": "Section Break",
+			"label": "Seen"
+		},
+		{
+			"fieldname": "last_seen",
+			"fieldtype": "Datetime",
+			"label": "Last Seen",
+			"read_only": 1,
+			"description": "The bubble's last fetch of new messages."
+		},
+		{
+			"fieldname": "expires_at",
+			"fieldtype": "Datetime",
+			"label": "Forgotten At",
+			"read_only": 1,
+			"description": "30 days after the visitor was last seen: then their browser starts a new chat (the old chat and ticket stay)."
+		},
+		{
+			"fieldname": "column_break_2",
+			"fieldtype": "Column Break",
+			"label": ""
+		},
+		{
+			"fieldname": "ip_address",
+			"fieldtype": "Data",
+			"label": "IP Address",
+			"read_only": 1
+		},
+		{
+			"fieldname": "emailed_up_to",
+			"fieldtype": "Int",
+			"label": "Emailed Up To",
+			"read_only": 1,
+			"description": "The last staff reply emailed because the visitor hadn't seen it."
+		},
+		{
+			"fieldname": "section_secrets",
+			"fieldtype": "Section Break",
+			"label": "Secrets",
+			"collapsible": 1
+		},
+		{
+			"fieldname": "token_hash",
+			"fieldtype": "Data",
+			"label": "Token Hash",
+			"read_only": 1,
+			"description": "SHA-256 of the visitor's secret token; the token itself is never kept."
+		},
+		{
+			"fieldname": "resume_hash",
+			"fieldtype": "Data",
+			"label": "Resume Code Hash",
+			"read_only": 1
+		},
+		{
+			"fieldname": "resume_expires",
+			"fieldtype": "Datetime",
+			"label": "Resume Code Expires",
+			"read_only": 1
+		}
+	],
+	"in_create": 1,
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-04 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Website Visitor",
+	"naming_rule": "By fieldname",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"read": 1,
+			"delete": 1,
+			"report": 1,
+			"export": 1,
+			"role": "System Manager"
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "visitor_name",
+	"track_changes": 0
+}

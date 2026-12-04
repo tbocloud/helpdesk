@@ -19,7 +19,12 @@
 		"column_break_whatsapp",
 		"access_token",
 		"app_secret",
-		"verify_token"
+		"verify_token",
+		"section_website",
+		"website_addresses",
+		"website_greeting",
+		"column_break_website",
+		"website_script"
 	],
 	"fields": [
 		{
@@ -120,11 +125,44 @@
 			"fieldname": "verify_token",
 			"fieldtype": "Password",
 			"label": "Webhook Verify Token"
+		},
+		{
+			"fieldname": "section_website",
+			"fieldtype": "Section Break",
+			"label": "Website",
+			"depends_on": "eval:doc.connection=='Website'"
+		},
+		{
+			"fieldname": "website_addresses",
+			"fieldtype": "Small Text",
+			"label": "Website Addresses",
+			"depends_on": "eval:doc.connection=='Website'",
+			"description": "One address per line, like https://teambackoffice.com. The chat bubble works only on these (and on this site, for testing)."
+		},
+		{
+			"fieldname": "website_greeting",
+			"fieldtype": "Small Text",
+			"label": "Greeting",
+			"depends_on": "eval:doc.connection=='Website'",
+			"description": "The bubble's first line. Empty: \"Hi! Ask us anything. We usually answer within a few minutes.\""
+		},
+		{
+			"fieldname": "column_break_website",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "website_script",
+			"fieldtype": "Code",
+			"label": "Script for the Website",
+			"read_only": 1,
+			"options": "HTML",
+			"depends_on": "eval:doc.connection=='Website'",
+			"description": "Paste this line on every page of the website, before </body>. The key in it is public: it only names this account."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-03 18:00:00.000000",
+	"modified": "2026-12-04 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Messaging Account",

@@ -343,3 +343,32 @@ WhatsApp is built on this design as it stands (`docs/messages.md`, "36.3"). Wher
   raise) is now noted instead of failing the copy job, for Chatwoot's files too.
 - **Not logged:** WhatsApp's system notices (number changed) and a reaction taken back.
 
+## 10. 36.5 (website chat) built: what changed from this design
+
+The website chat is built on this design (`docs/messages.md`, "36.5"; the owner's decisions of 4 Dec 2026 in the
+design repo's `phases/phase-36.md`). Where the building chose or changed:
+
+- **No iframe, no socket.** The bubble is one script (`/assets/helpdesk/js/tbo-chat.js`) that draws itself in a
+  shadow DOM on the website's own page and calls `helpdesk.api.website_chat` as simple cross-site requests (a POST of
+  text, or of a form with the file), so the browser sends no preflight. It fetches new messages every 4 seconds while
+  open and every 30 while closed; nothing is pushed to it.
+- **The account's key is public**, and is the website account's `channel_account` (section 2): it names the account
+  in each call, and the browser's *Origin* must be one of the account's *Website Addresses*. The answer's
+  Access-Control-Allow-Origin names that address only.
+- **A visitor is a new doctype, HD Website Visitor**: their random id (the chat's `channel_customer_id`), name, email,
+  the page the chat started on, the hash of their secret token, when they were last seen and when they are forgotten
+  (30 days later), and what has already been emailed. The chat itself is an HD Chat Conversation like any other
+  (`direct.channel_key`).
+- **In:** each visitor message is one HD Chatwoot Event (`web:<id>`, source `website`), queued like WhatsApp's;
+  `WebsiteAdapter.to_shape` makes it the shape through `direct.customer_message`.
+- **Out:** `WebsiteSender` sends nothing anywhere; it gives the kept reply an id (`web-out:<id>`) and refuses
+  templates (a website has no template). The bubble reads the kept replies; notes never.
+- **Files:** section 4 said a website upload needs no fetching. Built, the upload is a private File attached to the
+  visitor, and its message points at it (`website-file:<file>`); the copy job copies it onto the message through a
+  fetcher, like WhatsApp's, which checks the file belongs to the same visitor and chat. So one path keeps every
+  message's files, and the daily clean-up drops the visitor's copy a day later. Our files reach the visitor as signed
+  links that expire after an hour (`integrations.meta.signing`, purpose `website-file`).
+- **Delivery ticks:** not built (the bubble doesn't report what it showed). "Seen" is only used for the email: a
+  staff reply kept before the visitor's last fetch counts as seen.
+- **The missed-reply email** (the owner's decision): a cron job every minute emails staff replies unseen for 2 minutes,
+  once per reply, with a one-time link (7 days) that reopens the chat in the browser that uses it.

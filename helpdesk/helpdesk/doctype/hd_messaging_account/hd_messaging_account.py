@@ -9,6 +9,7 @@ Each account has its row in HD Chatwoot Settings → Channels (`inbox_id`), so t
 Messages and AI replies work for it as for a TBO Chat inbox."""
 
 import re
+import secrets
 
 import frappe
 from frappe import _
@@ -26,6 +27,8 @@ class HDMessagingAccount(Document):
         self.channel_account = (self.channel_account or "").strip()
         if self.connection == channels.WHATSAPP:
             self.check_whatsapp()
+        if self.connection == channels.WEBSITE:
+            self.check_website()
         other = frappe.db.get_value(
             "HD Messaging Account",
             {
@@ -62,6 +65,22 @@ class HDMessagingAccount(Document):
                         _(self.meta.get_label(field))
                     )
                 )
+
+    def check_website(self):
+        """A website's account: its public key (the account id, made once), its addresses (the
+        bubble works only there) and the script line to paste on the site (phase 36.5)."""
+        from helpdesk.channels import website
+
+        if not self.channel_account:
+            self.channel_account = secrets.token_urlsafe(18)
+        self.website_addresses = "\n".join(
+            website.normalized_addresses(self.website_addresses)
+        )
+        if self.enabled and not self.website_addresses:
+            frappe.throw(
+                _("Add the website's address before switching the account on.")
+            )
+        self.website_script = website.script_line(self.channel_account)
 
     def before_insert(self):
         self.inbox_id = channels.next_number()
