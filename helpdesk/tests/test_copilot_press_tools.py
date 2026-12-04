@@ -86,8 +86,6 @@ class FakePress:
         self.deploying = False
         # sites still on an older bench of their group, with the apps a move would change
         self.behind = {}
-        # the bench a site moved to with press.api.site.update
-        self.site_bench = {}
         self.jobs = [
             {
                 "name": "48213",
@@ -170,24 +168,7 @@ class FakePress:
                 "apps": [{"app": app, "title": app} for app in apps],
             }
         if method == "press.api.site.update":
-            # Press schedules a Site Update; its Agent Job moves the site to the newest bench
-            site = args["name"]
-            self.behind.pop(site, None)
-            self.site_bench[site] = "bench-0021"
-            self.jobs.insert(
-                0,
-                {
-                    "name": f"4830{len(self.site_bench)}",
-                    "job_type": "Update Site Migrate",
-                    "status": "Success",
-                    "creation": "2026-12-04 07:40:00",
-                    "duration": "0:01:05",
-                    "site": site,
-                    "bench": "bench-0021",
-                    "group": "bench-group-1",
-                },
-            )
-            return "SU-0002"
+            raise AssertionError("a deploy request never moves a site by itself")
         if method in press_tools.NEVER:
             raise AssertionError(f"{method} must never be called")
         return {}
@@ -1021,27 +1002,20 @@ class TestOneDeployAtATime(PressCase):
         self.press.deploying = False
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
         # the first deploy moved only galom: galom-test still runs the older bench (CodeRabbit,
-        # PR #410), so it is moved to the newest build rather than called deployed
+        # PR #410), so the request is never called deployed; moving it is its own action
         self.press.behind = {"galom-test.tbo365.cloud": ["helpdesk"]}
         with patch(f"{__name__}.DEPLOY_INFO", brought):
             press_tools.start_waiting_deploys()
         self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 2)
-        self.assertEqual(
-            self.calls("press.api.site.update"), [{"name": "galom-test.tbo365.cloud"}]
-        )
         status, log = frappe.db.get_value(
             actions.ACTION, only["approval"], ["status", "execution_log"]
         )
-        self.assertEqual(status, "Executed")
+        self.assertEqual(status, "Failed")
         self.assertIn(
-            "helpdesk had no new code for the bench group bench-group-1 any more (already "
-            "deployed); galom-test.tbo365.cloud moves to the group's newest build, which has it: "
-            "update site on galom-test.tbo365.cloud: job 48301 success (0:01:05).",
+            "helpdesk has no new code for the bench group bench-group-1 any more, but "
+            "galom-test.tbo365.cloud still run an older build of it. Ask Copilot to update "
+            "galom-test.tbo365.cloud",
             log,
-        )
-        # the site's update ran: it is on the newest bench now
-        self.assertEqual(
-            self.press.site_bench, {"galom-test.tbo365.cloud": "bench-0021"}
         )
 
     def test_already_deployed_names_the_deploy_that_brought_it(self):
@@ -1067,19 +1041,23 @@ class TestOneDeployAtATime(PressCase):
         )
         self.assertEqual(self.calls("press.api.site.update"), [])
 
-    def test_a_site_behind_on_more_than_was_asked_is_not_moved(self):
-        asked = self.ask(self.one, "galom-test.tbo365.cloud", ["helpdesk"])
-        self.press.behind = {"galom-test.tbo365.cloud": ["helpdesk", "galom"]}
-        brought = {**DEPLOY_INFO, "apps": DEPLOY_INFO["apps"][:1]}
+    def test_a_whole_bench_request_with_a_site_left_behind_is_not_called_deployed(self):
+        asked = self.ask(self.one, "bench-group-1", ["helpdesk"])
+        self.press.behind = {"demoerp.tbo365.cloud": ["helpdesk"]}
+        brought = {**DEPLOY_INFO, "apps": DEPLOY_INFO["apps"][:2]}
         with patch(f"{__name__}.DEPLOY_INFO", brought):
             actions.decide(asked["approval"], self.senior, True)
         status, log = frappe.db.get_value(
             actions.ACTION, asked["approval"], ["status", "execution_log"]
         )
         self.assertEqual(status, "Failed")
-        self.assertIn("galom-test.tbo365.cloud (also galom)", log)
-        self.assertEqual(self.calls("press.api.site.update"), [])
+        self.assertIn("but demoerp.tbo365.cloud still run an older build of it", log)
         self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        # every site of the group was checked, as the request named none
+        self.assertEqual(
+            sorted(a["name"] for a in self.calls("press.api.site.check_for_updates")),
+            sorted(s["name"] for s in SITES),
+        )
 
     def test_a_deploy_whose_lock_was_taken_over_never_reaches_press(self):
         asked = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
