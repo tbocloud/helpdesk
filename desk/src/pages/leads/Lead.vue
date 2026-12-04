@@ -77,6 +77,16 @@
                   <LucidePhoneForwarded class="size-4" aria-hidden="true" />
                 </template>
               </Button>
+              <!-- the discovery checklists for its type (docs/lead-checklists.md) -->
+              <Button
+                size="md"
+                :label="__('Checklist')"
+                @click="openChecklist(null)"
+              >
+                <template #prefix>
+                  <LucideClipboardList class="size-4" aria-hidden="true" />
+                </template>
+              </Button>
               <Button
                 v-if="!data?.from_copy"
                 size="md"
@@ -504,6 +514,12 @@
       :numbers="(lead?.numbers ?? []).filter(isUsable)"
       @logged="detail.reload()"
     />
+    <LeadChecklistDialog
+      v-if="lead"
+      v-model:open="showChecklist"
+      :lead="leadId"
+      :meeting-number="checklistMeeting"
+    />
     <LeadFormDialog
       v-if="lead"
       v-model:open="showEdit"
@@ -671,6 +687,7 @@ import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import {
   Button,
+  call,
   createResource,
   dayjs,
   Dialog,
@@ -686,6 +703,7 @@ import LucideCalendar from "~icons/lucide/calendar";
 import LucideCheck from "~icons/lucide/check";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
+import LucideClipboardList from "~icons/lucide/clipboard-list";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucidePaperclip from "~icons/lucide/paperclip";
 import LucidePlus from "~icons/lucide/plus";
@@ -709,7 +727,9 @@ import LeadCopyNotice from "./LeadCopyNotice.vue";
 import LucideScrollText from "~icons/lucide/scroll-text";
 import LeadSheetCard from "@/pages/weekly-lead-report/LeadSheetCard.vue";
 import { useAuthStore } from "@/stores/auth";
+import LeadChecklistDialog from "./LeadChecklistDialog.vue";
 import LeadFormDialog from "./LeadFormDialog.vue";
+import { MEETING_STAGES } from "./leadChecklists";
 import LeadPhotos from "./LeadPhotos.vue";
 import LeadPlace from "./LeadPlace.vue";
 import LeadWhatsApp from "./LeadWhatsApp.vue";
@@ -818,6 +838,27 @@ function edited() {
   sheetCard.value?.reload();
 }
 const showLogCall = ref(false);
+const showChecklist = ref(false);
+// which meeting the checklist opens at; null: the latest it was filled in at
+const checklistMeeting = ref<number | null>(null);
+
+function openChecklist(meetingNo: number | null) {
+  checklistMeeting.value = meetingNo;
+  showChecklist.value = true;
+}
+
+/** A meeting with the lead is over: its checklist opens for that meeting, the first one
+ * always, a later one only while something on the checklist is left. */
+async function checklistAfterMeeting(meetingNo: number) {
+  if (meetingNo > 1) {
+    const status = (await call(
+      "helpdesk.api.lead_checklists.get_lead_checklist_status",
+      { lead: props.leadId }
+    ).catch(() => null)) as { complete: boolean } | null;
+    if (!status || status.complete) return;
+  }
+  openChecklist(meetingNo);
+}
 const stageFormId = `lead-stage-${useId()}`;
 
 loadLeadOptions();
@@ -1163,6 +1204,9 @@ const setStage = createResource({
       );
     showStage.value = false;
     detail.reload();
+    // a meeting is over: record what the client said
+    const meetingNo = MEETING_STAGES[nextStage.value];
+    if (meetingNo) checklistAfterMeeting(meetingNo);
   },
   onError(e: unknown) {
     stageError.value = errorText(

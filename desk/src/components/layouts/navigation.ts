@@ -399,6 +399,14 @@ export const agentNavAreas: NavArea[] = [
             also: ["LeadBankTeam"],
             leadBankOnly: true,
           },
+          // the discovery checklists filled in at first meetings (docs/lead-checklists.md)
+          {
+            id: "lead-checklists",
+            label: __("Checklists"),
+            icon: LucideClipboardList,
+            to: "LeadChecklists",
+            leadsOnly: true,
+          },
           {
             id: "lead-commission",
             label: __("Commission"),

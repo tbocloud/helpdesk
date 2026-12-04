@@ -1,0 +1,117 @@
+{
+	"actions": [],
+	"creation": "2026-12-03 12:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"lead",
+		"lead_name",
+		"lead_type",
+		"column_break_lead",
+		"checklist",
+		"ticked",
+		"total",
+		"answers_section",
+		"answers",
+		"meetings"
+	],
+	"fields": [
+		{
+			"fieldname": "lead",
+			"fieldtype": "Data",
+			"label": "Lead",
+			"reqd": 1,
+			"search_index": 1,
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"description": "The lead's name on the ERP site (docs/lead-checklists.md)."
+		},
+		{
+			"fieldname": "lead_name",
+			"fieldtype": "Data",
+			"label": "Lead Name",
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "lead_type",
+			"fieldtype": "Data",
+			"label": "Lead Type",
+			"description": "The lead's type when the checklist was last saved."
+		},
+		{
+			"fieldname": "column_break_lead",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "checklist",
+			"fieldtype": "Select",
+			"label": "Checklist",
+			"options": "ERPNext\nDigital Marketing",
+			"reqd": 1,
+			"in_list_view": 1,
+			"in_standard_filter": 1
+		},
+		{
+			"fieldname": "ticked",
+			"fieldtype": "Int",
+			"label": "Ticked",
+			"read_only": 1
+		},
+		{
+			"fieldname": "total",
+			"fieldtype": "Int",
+			"label": "Total",
+			"read_only": 1
+		},
+		{
+			"fieldname": "answers_section",
+			"fieldtype": "Section Break",
+			"label": "Answers"
+		},
+		{
+			"fieldname": "answers",
+			"fieldtype": "JSON",
+			"label": "Answers",
+			"description": "Keyed by the checklist's item ids (helpdesk/lead_checklists.py); a ticked item keeps the meeting it was ticked in (round)."
+		},
+		{
+			"fieldname": "meetings",
+			"fieldtype": "JSON",
+			"label": "Meetings",
+			"description": "The meetings it was filled in over: [{no, meeting, notes, saved_on, saved_by}]."
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-03 16:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Lead Checklist",
+	"owner": "Administrator",
+	"title_field": "lead_name",
+	"track_changes": 1,
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"read": 1,
+			"report": 1,
+			"export": 1,
+			"print": 1,
+			"role": "Agent Manager"
+		}
+	]
+}

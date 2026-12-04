@@ -83,6 +83,16 @@
           type="select"
           :label="__('Department')"
           :options="departmentChoices"
+          @update:model-value="typeOfDepartment"
+        />
+        <!-- the department's type unless changed; it picks the first meeting's checklists.
+             Only where the ERP site has types (an older TBO Smart refuses the field) -->
+        <FormControl
+          v-if="options?.lead_types?.length"
+          v-model="form.tbo_lead_type"
+          type="select"
+          :label="__('Lead type')"
+          :options="leadTypeChoices"
         />
         <!-- only where the department has products, and only managers and its head set one -->
         <FormControl
@@ -231,6 +241,7 @@ import {
   loadLeadOptions,
   leadDepartments,
   leadOptions,
+  leadTypes,
   ownDepartment,
   usableDepartments,
   canSetProduct,
@@ -485,10 +496,34 @@ watch(
   }
 );
 
+const leadTypeChoices = computed(() =>
+  choices(
+    [
+      ...leadTypes(options.value),
+      // a type the ERP site no longer lists stays on the lead until changed
+      ...(form.tbo_lead_type &&
+      !leadTypes(options.value).includes(form.tbo_lead_type)
+        ? [form.tbo_lead_type]
+        : []),
+    ],
+    __("Not set")
+  )
+);
+
+/** Picking a department gives the lead its type, which the person may still change. */
+function typeOfDepartment(name: string) {
+  const type = options.value?.departments?.find(
+    (d) => d.name === name
+  )?.lead_type;
+  if (type) form.tbo_lead_type = type;
+}
+
 // a new lead starts in the person's only department, once the options are there
 function startInOwnDepartment() {
-  if (props.open && !props.lead && !form.tbo_department)
+  if (props.open && !props.lead && !form.tbo_department) {
     form.tbo_department = ownDepartment(options.value);
+    typeOfDepartment(form.tbo_department);
+  }
 }
 watch(options, startInOwnDepartment);
 
