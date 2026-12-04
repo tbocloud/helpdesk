@@ -234,7 +234,8 @@ class TestLeadChecklists(FrappeTestCase):
             {"website_url": "https://asha.example", "company_name": {"done": True}},
             notes="Owner keen on stock",
         )
-        api.download_lead_checklist(ERPNEXT, lead=LEAD)
+        with patch("shutil.which", return_value=None):  # the printable page, not a PDF
+            api.download_lead_checklist(ERPNEXT, lead=LEAD)
         html = frappe.response.filecontent
         for text in (
             "https://asha.example",
@@ -256,7 +257,8 @@ class TestLeadChecklists(FrappeTestCase):
             meeting_no=2,
             notes="Second visit",
         )
-        api.download_lead_checklist(ERPNEXT, lead=LEAD, meeting_no=2)
+        with patch("shutil.which", return_value=None):
+            api.download_lead_checklist(ERPNEXT, lead=LEAD, meeting_no=2)
         html = frappe.response.filecontent
         self.assertIn("2nd meeting summary", html)
         self.assertIn("Second visit", html)
@@ -268,7 +270,8 @@ class TestLeadChecklists(FrappeTestCase):
             api.download_lead_checklist(ERPNEXT, lead=LEAD, meeting_no=5)
 
     def test_the_blank_form_has_no_lead(self):
-        api.download_lead_checklist(DIGITAL)
+        with patch("shutil.which", return_value=None):
+            api.download_lead_checklist(DIGITAL)
         html = frappe.response.filecontent
         self.assertIn("Client requirement form", html)
         self.assertNotIn("Asha Traders", html)
