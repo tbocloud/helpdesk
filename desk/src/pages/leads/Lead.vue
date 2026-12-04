@@ -1109,7 +1109,7 @@ watch(needsWonAmount, (needed) => {
  * the current one: a lead past Meeting Scheduled isn't offered it (or New Lead) again. A lead
  * in a side stage keeps them all. */
 const stageChoices = computed<LeadStage[]>(() => {
-  const order = STAGE_PATH.flatMap((step) => step.stages);
+  const order = STAGE_PATH.map((step) => step.stage);
   const at = order.indexOf(lead.value?.tbo_stage || "");
   const behind = new Set(at === -1 ? [] : order.slice(0, at));
   return (data.value?.allowed_stages ?? [])
@@ -1142,7 +1142,7 @@ const stagePath = computed(() => {
       target,
       title: target
         ? __("Move to {0}", full)
-        : current
+        : current || i < at
         ? full
         : __("This lead can't move to {0} from here.", full),
       class: [
@@ -1153,7 +1153,7 @@ const stagePath = computed(() => {
           : "bg-surface-gray-2 text-ink-gray-8",
         target
           ? "hover:bg-surface-gray-3"
-          : current
+          : current || i < at
           ? "cursor-default"
           : "cursor-default opacity-60",
       ],
