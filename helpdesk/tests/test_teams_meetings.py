@@ -166,11 +166,14 @@ class TestScheduling(MeetingCase):
     def test_bad_input_is_rejected(self):
         self.graph()
         with self.assertRaises(frappe.ValidationError):
-            self.schedule(starts_on=str(add_to_date(now_datetime(), hours=-2)))
-        with self.assertRaises(frappe.ValidationError):
             self.schedule(attendees=json.dumps([{"email": "not-an-email"}]))
         with self.assertRaises(frappe.ValidationError):
             self.schedule(duration=600)
+
+    def test_a_past_time_is_allowed(self):
+        self.graph()
+        # a meeting already held, recorded afterwards
+        self.schedule(starts_on=str(add_to_date(now_datetime(), hours=-2)))
 
     def test_nothing_happens_when_meetings_are_off(self):
         enable_teams_meetings(enabled=0)

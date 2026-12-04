@@ -112,9 +112,8 @@ const showSearch = computed(
   () => !props.mobile && !isCustomerPortal.value && !authStore.isSalesEmployee
 );
 
-const showFollowUps = computed(
-  () => !isCustomerPortal.value && !authStore.isSalesEmployee
-);
+// a Sales Employee's card holds only their meetings (get_nav_counts)
+const showFollowUps = computed(() => !isCustomerPortal.value);
 
 // On a desktop another area opens its first page, so a click always changes the
 // screen (only swapping the panel's links went unnoticed with the panel folded to

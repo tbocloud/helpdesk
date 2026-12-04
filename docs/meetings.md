@@ -14,6 +14,10 @@ page shows those too.
   - **Upcoming**: scheduled from tomorrow.
   - **Completed**: started and stopped.
   Each counts with the filters below applied. On a phone they sit in one row, compact.
+- **By type**: a small card for each meeting type (every type in use, and a turned-off one
+  that still has meetings), counting its meetings in the card that is on (Today, Upcoming,
+  Completed, or all) with the other filters (`type_counts`). Pressing one sets the Type
+  filter; pressing it again clears it. Picking a type doesn't change the other type cards.
 - **Filters**: search (subject or client), client (the clients of my meetings), type, from / to
   date, and the order: date soonest or latest first, client, or type (meetings without one go
   last). Completed and All read latest first; Today and Upcoming soonest first. Project
@@ -33,14 +37,28 @@ page shows those too.
   (only before it starts), **Schedule follow-up**. `?meeting=<name>` opens it, so a reminder or
   a shared link lands on the meeting (`work_reminders.helpdesk_path`).
 
+## Meeting types (`pages/meetings/MeetingTypes.vue`)
+
+Agent Managers and System Managers add, edit and **delete** types (HD Meeting Type). A type
+no meeting uses is deleted after a confirm; one that meetings use is kept (`on_trash` refuses
+it, as each meeting keeps its type), and the confirm offers **Turn it off** instead, so it
+can't be picked for new meetings. Agents only read them.
+
 ## Scheduling (`schedule_team_meeting`)
 
 `components/meetings/TeamMeetingDialog.vue`. Purpose, meeting type (one in use), date, start
-and end, all required, and:
+and end, all required. **Any time** is allowed, a past one too (a meeting already held,
+recorded so its minutes can be written); the end must only come after the start, and the
+length be a real meeting's. A past meeting gets no "starts soon" reminder. Then:
 
 - **Client**: a customer (HD Customer), a lead from the hub's copy of the ERP's leads
   ([lead-mirror.md](lead-mirror.md); read from the copy, never the ERP, so it works while the
-  copy no longer syncs), or a name typed in (**Use "…" as the client**). Agent Managers and
+  copy no longer syncs), or another client: **+ Add new client** (always at the foot of
+  the list; type the name, then **Add "…" as a new client**). A client added that way is
+  only a name on the meeting (`HD Meeting.client`, no customer record, nothing to the ERP)
+  and is offered to everyone from then on under **Other clients** (`search_clients` →
+  `others`: the names on meetings with no customer or lead, the spelling first used, a
+  name a customer has left to the customer). Agent Managers and
   System Managers see every lead; others the leads of their ERP scope once a sync has given
   it, else the leads they own or are assigned to. `HD Meeting.client` keeps the name shown and sorted on; `customer`
   or `lead` the link.
@@ -167,6 +185,22 @@ names TBO staff becomes a **task in TBO Support** for that person:
   their team keeps out of; they are still emailed their actions.
 - Each action item keeps `responsible_user` and `task` (HD Meeting Action Item); the minutes
   form shows "Task TASK-…" under an item that has one, and saving says how many were given.
+
+## Needs your attention (`helpdesk/meeting_attention.py`)
+
+The sidebar's **Needs your attention** card (and Home's strip, `FollowUpStrip.vue`) counts,
+next to the follow-ups, what the person's meetings ask of them now
+(`get_nav_counts` / `get_home` → `follow_ups.meetings`):
+
+- **Meeting requests to answer**: requested, not yet accepted or declined, not over.
+- **Meetings today**: theirs (organised, assigned, or accepted) still to come or under way
+  today: the reminder.
+- **Meetings to close** (organizer, in red): ended in the last 7 days but never stopped.
+- **Minutes to write** (organizer): completed in the last 7 days with no minutes.
+
+The meetings line opens the Meetings page; **Review now** goes to My Work when follow-ups
+wait, else to Meetings. The count adds both. A Sales Employee, who has no follow-ups to
+see, gets the card with their meetings only. It refreshes on every page change.
 
 ## Reminders (`hd_meeting.send_reminders`, every minute)
 

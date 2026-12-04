@@ -48,6 +48,8 @@ from helpdesk.work_reminders import _assignees, notify_users
 PAST_MEETINGS = 5
 MAX_SUGGESTIONS = 10
 MINUTES = "HD Meeting Minutes"
+# the meetings read for the client names added by hand (Other clients)
+OTHER_CLIENT_ROWS = 2000
 MANAGER_ROLES = {"Agent Manager", "System Manager"}
 # the Meetings page: its cards, and the list under them a page at a time
 BOARD_VIEWS = ("all", "today", "upcoming", "completed", "cancelled")
@@ -146,9 +148,8 @@ def schedule_meeting(
     agenda: str | None = None,
 ) -> dict:
     """Creates the Teams meeting in Outlook (invitations go out) and records it."""
+    # any time, a past one too (a meeting already held, to record with its minutes)
     start = get_datetime(starts_on)
-    if start < add_to_date(now_datetime(), minutes=-5):
-        frappe.throw(_("Pick a time in the future."))
     return _create_meeting(
         reference_doctype, reference_name, subject, start, duration, attendees, agenda
     )
@@ -488,9 +489,8 @@ def _team_meeting_values(
 ) -> tuple[dict, list[dict], list[str]]:
     """A team meeting's fields, checked: (values, the people invited, the users only
     requested). `exclude` is the meeting being changed, which keeps no one busy."""
+    # any time, a past one too (a meeting already held, to record with its minutes)
     start, end = _meeting_times(starts_on, ends_on)
-    if start < add_to_date(now_datetime(), minutes=-5):
-        frappe.throw(_("Pick a time in the future."))
     subject = (subject or "").strip()
     if not subject:
         frappe.throw(_("Write what the meeting is for."))
@@ -901,7 +901,9 @@ def get_meeting_board(
 ) -> dict:
     """The Meetings page: a count for each card, and a page of the meetings in `view`
     (today: today's, but the cancelled; upcoming: scheduled from tomorrow; completed;
-    cancelled; all), filtered and in `sort` order."""
+    cancelled; all), filtered and in `sort` order. `type_counts`: the meetings of each
+    type in `view` with the other filters, for the small type cards (every type in
+    use, and a turned-off one that still has meetings)."""
     from helpdesk.api.work import can_see_overview
 
     if view not in BOARD_VIEWS:
@@ -914,8 +916,6 @@ def get_meeting_board(
     criteria = [c for c in (mine,) if c is not None]
     if client:
         criteria.append(Meeting.client == client)
-    if meeting_type:
-        criteria.append(Meeting.meeting_type == meeting_type)
     term = (search or "").strip()
     if term:
         criteria.append(
@@ -937,8 +937,13 @@ def get_meeting_board(
         "cancelled": Meeting.status == CANCELLED,
     }
 
-    def where(query, extra=None):
-        for criterion in [*criteria, extra]:
+    # the type cards count across types, so every filter but the type
+    by_type = list(criteria)
+    if meeting_type:
+        criteria.append(Meeting.meeting_type == meeting_type)
+
+    def where(query, extra=None, base=None):
+        for criterion in [*(criteria if base is None else base), extra]:
             if criterion is not None:
                 query = query.where(criterion)
         return query
@@ -975,6 +980,24 @@ def get_meeting_board(
     )
     offset = max(cint(start), 0)
     rows = query.limit(BOARD_PAGE + 1).offset(offset).run(as_dict=True)
+    per_type = dict(
+        where(
+            frappe.qb.from_(Meeting)
+            .select(Meeting.meeting_type, Count(Meeting.name))
+            .where(Meeting.meeting_type.isnotnull())
+            .groupby(Meeting.meeting_type),
+            views[view],
+            base=by_type,
+        ).run()
+    )
+    types = frappe.get_all(
+        "HD Meeting Type", fields=["name", "disabled"], order_by="name asc"
+    )
+    type_counts = [
+        {"type": t.name, "count": per_type.get(t.name, 0)}
+        for t in types
+        if not t.disabled or per_type.get(t.name)
+    ]
     clients = frappe.qb.from_(Meeting).select(Meeting.client).distinct()
     if mine is not None:
         clients = clients.where(mine)
@@ -982,6 +1005,7 @@ def get_meeting_board(
         "meetings": _board_rows(rows[:BOARD_PAGE]),
         "has_more": len(rows) > BOARD_PAGE,
         "counts": counts,
+        "type_counts": type_counts,
         "clients": clients.where(Meeting.client.isnotnull())
         .orderby(Meeting.client)
         .limit(MAX_CLIENTS)
@@ -1563,8 +1587,9 @@ def search_meetings(txt: str | None = None) -> list[dict]:
 @frappe.whitelist()
 @agent_only
 def search_clients(txt: str | None = None) -> dict:
-    """Customers, and the leads I can see in the hub's copy of the ERP's leads (no call
-    to the ERP), for a meeting's client; a client neither has is typed in."""
+    """Customers, the leads I can see in the hub's copy of the ERP's leads (no call
+    to the ERP), and the other clients added before (`others`), for a meeting's client;
+    a new one is added by name (Add new client)."""
     term = (txt or "").strip()
     customers = frappe.get_list(
         "HD Customer",
@@ -1593,7 +1618,45 @@ def search_clients(txt: str | None = None) -> dict:
         }
         for row in query.orderby(label).limit(MAX_PICKS).run(as_dict=True)
     ]
-    return {"customers": customers, "leads": leads}
+    return {"customers": customers, "leads": leads, "others": _other_clients(term)}
+
+
+def _other_clients(term: str) -> list[str]:
+    """The client names added in Schedule a meeting (neither a customer nor a lead),
+    from every meeting, so one added once is picked again; a name a customer now has
+    is left to the customer."""
+    Meeting = frappe.qb.DocType("HD Meeting")
+    query = (
+        frappe.qb.from_(Meeting)
+        .select(Meeting.client)
+        .where(Meeting.client.isnotnull() & (Meeting.client != ""))
+        .where(Meeting.customer.isnull() & Meeting.lead.isnull())
+        # the spelling first used wins
+        .orderby(Meeting.creation)
+        .limit(OTHER_CLIENT_ROWS)
+    )
+    if term:
+        query = query.where(Meeting.client.like(f"%{term}%"))
+    names: dict[str, str] = {}
+    for name in query.run(pluck=True):
+        name = (name or "").strip()
+        if name:
+            names.setdefault(name.casefold(), name)
+    customers = (
+        {
+            c.casefold()
+            for c in frappe.get_all(
+                "HD Customer",
+                filters={"name": ("in", list(names.values()))},
+                pluck="name",
+            )
+        }
+        if names
+        else set()
+    )
+    return sorted(
+        (n for key, n in names.items() if key not in customers), key=str.casefold
+    )[:MAX_PICKS]
 
 
 def _can_see_lead(lead: str) -> bool:

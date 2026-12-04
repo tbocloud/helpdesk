@@ -158,6 +158,24 @@ class TestClientAndAgenda(BoardCase):
             ],
         )
 
+    def test_a_client_added_by_name_is_offered_again(self):
+        create_customer("Board Customer Ltd")
+        self.schedule(client="Walk-in Traders")
+        self.schedule(start="12:00", end="12:30", client="walk-in traders")
+        # a typed name a customer has is the customer's
+        self.schedule(start="14:00", end="14:30", client="Board Customer Ltd")
+
+        # anyone scheduling sees it, not only who added it
+        found = self.as_user(OTHER[0], meetings.search_clients, "")
+        self.assertEqual(found["others"], ["Walk-in Traders"])
+        self.assertEqual(
+            self.as_user(OTHER[0], meetings.search_clients, "walk")["others"],
+            ["Walk-in Traders"],
+        )
+        self.assertEqual(
+            self.as_user(OTHER[0], meetings.search_clients, "zeta")["others"], []
+        )
+
     def test_a_lead_outside_my_copy_is_refused(self):
         make_lead_copy("CRM-LEAD-BOARD-2", "Hidden Traders")
 
@@ -525,6 +543,31 @@ class TestBoard(BoardCase):
     def names(self, **params) -> list[str]:
         return [m["name"] for m in self.board(**params)["meetings"]]
 
+    def test_a_card_for_each_type_counts_the_meetings_shown(self):
+        frappe.get_doc(
+            {"doctype": "HD Meeting Type", "meeting_type": "Unused", "disabled": 0}
+        ).insert(ignore_permissions=True)
+        frappe.get_doc(
+            {"doctype": "HD Meeting Type", "meeting_type": "Retired", "disabled": 1}
+        ).insert(ignore_permissions=True)
+
+        def counts(**params):
+            return {
+                row["type"]: row["count"] for row in self.board(**params)["type_counts"]
+            }
+
+        # upcoming: Pricing has the type, Internal sync has none; types without
+        # meetings show 0, a turned-off one with none is left out
+        upcoming = counts(view="upcoming")
+        self.assertEqual(upcoming[MEETING_TYPE], 1)
+        self.assertEqual(upcoming["Unused"], 0)
+        self.assertNotIn("Retired", upcoming)
+        self.assertEqual(counts(view="all")[MEETING_TYPE], 2)
+        # picking a type doesn't hide the other cards' counts
+        self.assertEqual(counts(view="all", meeting_type="Unused")[MEETING_TYPE], 2)
+        # the other filters do count
+        self.assertEqual(counts(view="all", client="Zeta Foods")[MEETING_TYPE], 1)
+
     def test_the_cards_count_today_upcoming_and_completed(self):
         # one from yesterday, never closed, is not today's
         yesterday = self.schedule(start="17:00", end="17:30", subject="Missed")["name"]
@@ -829,3 +872,74 @@ class TestActionItemTasks(BoardCase):
 
         self.assertEqual(saved["tasks"], [])
         self.assertEqual(len(self.mails_to(OTHER[0])), 1)
+
+
+class TestNeedsAttention(BoardCase):
+    """Meetings in the sidebar's "Needs your attention" card (meeting_attention)."""
+
+    def attention(self, user: str) -> dict:
+        from helpdesk.meeting_attention import meeting_attention
+
+        return meeting_attention(user)
+
+    def later_today(self, **values) -> str:
+        name = self.schedule(**values)["name"]
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=30), add_to_date(now, minutes=60))
+        return name
+
+    def test_a_request_waits_for_an_answer(self):
+        name = self.later_today(requested=json.dumps([OTHER[0]]))
+
+        self.assertEqual(self.attention(OTHER[0])["requests"], 1)
+        # not attending until they accept
+        self.assertEqual(self.attention(OTHER[0])["today"], 0)
+        self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Accepted")
+        after = self.attention(OTHER[0])
+        self.assertEqual((after["requests"], after["today"]), (0, 1))
+
+    def test_today_counts_the_meetings_still_to_come(self):
+        self.later_today()
+        done = self.schedule(start="16:00", end="16:30")["name"]
+        now = now_datetime()
+        self.move(done, add_to_date(now, minutes=-50), add_to_date(now, minutes=-20))
+        self.as_user(ORGANISER[0], meetings.start_meeting, done)
+        self.as_user(ORGANISER[0], meetings.stop_meeting, done)
+
+        self.assertEqual(self.attention(COLLEAGUE[0])["today"], 1)
+        self.assertEqual(self.attention(ORGANISER[0])["today"], 1)
+        self.assertEqual(self.attention(OTHER[0])["total"], 0)
+
+    def test_the_organiser_closes_a_meeting_and_writes_its_minutes(self):
+        name = self.started()
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-40), add_to_date(now, minutes=-5))
+
+        self.assertEqual(self.attention(ORGANISER[0])["to_close"], 1)
+        # only the organiser closes it
+        self.assertEqual(self.attention(COLLEAGUE[0])["to_close"], 0)
+
+        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        after = self.attention(ORGANISER[0])
+        self.assertEqual((after["to_close"], after["minutes_due"]), (0, 1))
+
+        self.as_user(
+            ORGANISER[0],
+            meetings.save_minutes,
+            name,
+            json.dumps(TestMinutes.minutes(self)),
+        )
+        self.assertEqual(self.attention(ORGANISER[0])["minutes_due"], 0)
+
+    def test_the_sidebar_counts_meetings_next_to_follow_ups(self):
+        from helpdesk.api.sidebar import get_nav_counts
+        from helpdesk.content_team import SALES_EMPLOYEE_ROLE
+
+        self.later_today()
+        frappe.get_doc("User", COLLEAGUE[0]).add_roles(SALES_EMPLOYEE_ROLE)
+
+        counts = self.as_user(COLLEAGUE[0], get_nav_counts)["follow_ups"]
+
+        self.assertEqual(counts["meetings"]["today"], 1)
+        # a Sales Employee's card holds only their meetings
+        self.assertEqual(counts["total"], 0)

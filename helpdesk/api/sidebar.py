@@ -1,15 +1,26 @@
 import frappe
 from frappe.query_builder.functions import Count
 
+from helpdesk.content_team import is_sales_employee
 from helpdesk.follow_ups import summary_for
+from helpdesk.meeting_attention import meeting_attention
 from helpdesk.utils import agent_only, assigned_names_query
+
+NO_FOLLOW_UPS = {
+    "overdue": 0,
+    "escalated": 0,
+    "breached": 0,
+    "waiting_on_you": 0,
+    "total": 0,
+}
 
 
 @frappe.whitelist()
 @agent_only
 def get_nav_counts() -> dict:
     """Counts of work waiting on the current agent, for the sidebar, and the
-    follow-ups that need them (the sidebar's strip, docs/follow-ups.md)."""
+    follow-ups that need them (the sidebar's strip, docs/follow-ups.md), with their
+    meetings' requests, reminders and loose ends (docs/meetings.md)."""
     user = frappe.session.user
     ticket = frappe.qb.DocType("HD Ticket")
     counts = {
@@ -24,7 +35,12 @@ def get_nav_counts() -> dict:
     counts["my_work"] = counts["my_tasks"] + _count_assigned(
         "HD Ticket", user, ticket.status_category.isin(["Open", "Paused"])
     )
-    counts["follow_ups"] = summary_for(user)
+    # the card also counts what the person's meetings ask of them; a Sales Employee
+    # sees only that (follow-ups are about the tasks they don't take)
+    counts["follow_ups"] = {
+        **(NO_FOLLOW_UPS if is_sales_employee(user) else summary_for(user)),
+        "meetings": meeting_attention(user),
+    }
     return counts
 
 

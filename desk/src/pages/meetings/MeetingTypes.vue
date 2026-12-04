@@ -81,6 +81,14 @@
             :aria-label="__('Edit {0}', type.name)"
             @click="edit(type)"
           />
+          <Button
+            v-if="canEdit"
+            variant="ghost"
+            theme="red"
+            :label="__('Delete')"
+            :aria-label="__('Delete {0}', type.name)"
+            @click="askDelete(type)"
+          />
         </li>
       </ul>
     </div>
@@ -139,6 +147,45 @@
             :label="__('Save')"
             :loading="saving"
             :disabled="!form.name.trim() || !form.duration"
+          />
+        </div>
+      </template>
+    </Dialog>
+
+    <Dialog
+      v-model:open="showDelete"
+      :title="__('Delete meeting type')"
+      size="sm"
+    >
+      <div class="flex flex-col gap-3">
+        <p class="text-p-base text-ink-gray-8">
+          {{
+            __(
+              "Delete {0}? A type that meetings already use can't be deleted; turn it off instead.",
+              deleting?.name ?? ""
+            )
+          }}
+        </p>
+        <p v-if="deleteError" role="alert" class="text-p-sm text-danger">
+          {{ deleteError }}
+        </p>
+      </div>
+      <template #actions="{ close }">
+        <div class="flex justify-end gap-2">
+          <Button :label="__('Cancel')" @click="close" />
+          <Button
+            v-if="deleteError && deleting && !deleting.disabled"
+            :label="__('Turn it off')"
+            :loading="saving"
+            @click="turnOff"
+          />
+          <Button
+            variant="solid"
+            theme="red"
+            :label="__('Delete')"
+            :loading="removing"
+            :disabled="!!deleteError"
+            @click="remove"
           />
         </div>
       </template>
@@ -203,6 +250,49 @@ function edit(type: MeetingType | null) {
   form.disabled = !!type?.disabled;
   error.value = "";
   showForm.value = true;
+}
+
+const showDelete = ref(false);
+const deleting = ref<MeetingType | null>(null);
+const removing = ref(false);
+const deleteError = ref("");
+
+function askDelete(type: MeetingType) {
+  deleting.value = type;
+  deleteError.value = "";
+  showDelete.value = true;
+}
+
+async function remove() {
+  if (!deleting.value) return;
+  removing.value = true;
+  deleteError.value = "";
+  try {
+    await types.delete.submit(deleting.value.name);
+    toast.success(__("Meeting type {0} deleted.", deleting.value.name));
+    showDelete.value = false;
+    types.reload();
+  } catch (e) {
+    deleteError.value = errorText(e, __("Couldn't delete the meeting type."));
+  } finally {
+    removing.value = false;
+  }
+}
+
+/** a type in use can't go, but it can stop being offered */
+async function turnOff() {
+  if (!deleting.value) return;
+  saving.value = true;
+  try {
+    await types.setValue.submit({ name: deleting.value.name, disabled: 1 });
+    toast.success(__("{0} is turned off.", deleting.value.name));
+    showDelete.value = false;
+    types.reload();
+  } catch (e) {
+    deleteError.value = errorText(e, __("Couldn't turn the meeting type off."));
+  } finally {
+    saving.value = false;
+  }
 }
 
 async function save() {
