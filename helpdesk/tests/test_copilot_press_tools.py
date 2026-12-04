@@ -1188,6 +1188,27 @@ class TestOneDeployAtATime(PressCase):
         )
         self.assertFalse(press_tools.submission_unsure(PressError(500, "Server error")))
 
+    def test_the_outcome_reaches_a_joiner_the_loaded_copy_does_not_show(self):
+        # CodeRabbit, PR #410: on MariaDB's REPEATABLE READ, a plain read in the reporting job can
+        # show an older snapshot of the request, from before someone joined
+        first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
+        real_get_doc = frappe.get_doc
+
+        def older_snapshot(*args, **kwargs):
+            doc = real_get_doc(*args, **kwargs)
+            if (
+                getattr(doc, "doctype", None) == actions.ACTION
+                and doc.name == first["approval"]
+            ):
+                doc.also_asked_by = ""
+            return doc
+
+        with patch("frappe.get_doc", side_effect=older_snapshot):
+            actions.decide(first["approval"], self.senior, True)
+        (said,) = self.told(self.two)
+        self.assertIn("Press accepted it (DC-0001)", said)
+
     def test_two_people_joining_at_once_both_stay_on_it(self):
         first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
         stale = frappe.get_doc(actions.ACTION, first["approval"])
