@@ -6,12 +6,13 @@ that wait for an approval card (helpdesk.copilot.press_tools). Every caller is a
 agent; what Press is asked is logged, and the key never leaves the hub."""
 
 import json
+from urllib.parse import urlencode
 
 import frappe
 from frappe import _
 
-from helpdesk.copilot import actions, press_tools
-from helpdesk.utils import agent_only
+from helpdesk.copilot import actions, press_downloads, press_tools
+from helpdesk.utils import agent_only, is_agent
 
 VIA = "Desktop"
 
@@ -162,3 +163,27 @@ def actions_table() -> dict:
         },
         "never": list(press_tools.NEVER),
     }
+
+
+@frappe.whitelist(  # a Guest is only sent to the login page and back; everyone else is checked in press_downloads.link - nosemgrep
+    allow_guest=True, methods=["GET"]
+)
+def download_backup(site: str, backup: str, file: str = "database"):
+    """The Download button of a backup card (press_downloads.card): Press's link is made now, for
+    someone allowed, and the browser is sent to it; no link is kept in a chat. Someone not signed
+    in signs in first and comes back here."""
+    if frappe.session.user == "Guest":
+        back = "/api/method/helpdesk.api.copilot_press.download_backup?" + urlencode(
+            {"site": site, "backup": backup, "file": file}
+        )
+        frappe.local.response["type"] = "redirect"
+        frappe.local.response["location"] = "/login?" + urlencode({"redirect-to": back})
+        return
+    if not is_agent():
+        frappe.throw(
+            _("You are not permitted to access this resource."), frappe.PermissionError
+        )
+    frappe.local.response["type"] = "redirect"
+    frappe.local.response["location"] = press_downloads.link(
+        site, backup, file, frappe.session.user
+    )

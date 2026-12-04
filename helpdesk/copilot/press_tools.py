@@ -633,6 +633,11 @@ def execute_approved(name: str):
         return
     payload = frappe.parse_json(approval.payload or "{}") or {}
     action, args = payload.get("action"), payload.get("args") or {}
+    from helpdesk.copilot import press_downloads
+
+    if action == press_downloads.ACTION:
+        # a backup download: no Press action runs; the person who asked gets its card
+        return press_downloads.execute_approved(approval, payload)
     if not as_copilot_asks(approval, payload):
         actions.mark_executed(
             name,
