@@ -95,7 +95,7 @@
             <p class="text-p-sm text-ink-gray-6">
               {{
                 __(
-                  "Active agents without a personal chat with the bot. The Teams admin installs the app for the staff (Teams admin center → Teams apps → Manage apps → TBO Copilot → Users and groups → Install for)."
+                  "Active agents without a personal chat with the bot, or whom Teams refused in the last day (the reason is shown; the bot tries again a day later). The Teams admin installs the app for the staff (Teams admin center → Teams apps → Manage apps → TBO Copilot → Users and groups → Install for)."
                 )
               }}
             </p>
@@ -117,6 +117,9 @@
               <li v-for="person in unreachable" :key="person.user">
                 {{ person.name }}
                 <span class="text-ink-gray-5">{{ person.user }}</span>
+                <span v-if="person.why" class="text-ink-gray-6">
+                  · {{ person.why }}
+                </span>
               </li>
             </ul>
           </div>
@@ -489,7 +492,10 @@ interface SettingsData {
   secrets: Record<Secret, SecretStatus>;
   last_problem: { title: string; at: string } | null;
   teams_channels: ChannelOption[];
-  bot: { enabled: boolean; unreachable: { user: string; name: string }[] };
+  bot: {
+    enabled: boolean;
+    unreachable: { user: string; name: string; why?: string | null }[];
+  };
 }
 
 const form = ref<Record<string, any> | null>(null);
