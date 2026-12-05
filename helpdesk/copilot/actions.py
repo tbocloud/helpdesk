@@ -321,26 +321,30 @@ def request(
 # --- deciding ----------------------------------------------------------------------------
 
 
+def may_act(user: str, risk: str = "normal") -> bool:
+    """Whether `user` is one of the people `_steps` names for actions of this risk (normal:
+    Infrastructure, Infrastructure Senior and the Leaders; senior: Infrastructure Senior and the
+    Leaders), from Copilot People, never a name in code."""
+    from helpdesk.copilot import people
+
+    return user in {
+        u
+        for group in people.chain_groups(_role(risk), steps=_steps(risk))
+        for u in group["users"]
+    }
+
+
 def may_decide(approval, user: str) -> str | None:
     """Why `user` may not decide `approval`, or None when they may: everyone `_steps` names
     (a normal action: Infrastructure, Infrastructure Senior and the Leaders; a risky one:
     Infrastructure Senior and the Leaders), never the requester nor anyone who joined the
     request."""
-    from helpdesk.copilot import people
-
     if user == approval.requested_by:
         return _("You asked for this action, so someone else must approve it.")
     if user in also_asked(approval):
         # joining someone's request is asking for it too (CodeRabbit, PR #410)
         return _("You asked for this action too, so someone else must approve it.")
-    allowed = {
-        u
-        for group in people.chain_groups(
-            _role(approval.risk), steps=_steps(approval.risk)
-        )
-        for u in group["users"]
-    }
-    if user in allowed:
+    if may_act(user, approval.risk):
         return None
     if approval.risk == "senior":
         return _(

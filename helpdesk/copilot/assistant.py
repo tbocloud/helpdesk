@@ -40,6 +40,8 @@ INTENTS = (
     "press_status",
     "press_backup",
     "press_action",
+    "press_download",
+    "press_job",
     "repair_pause",
     "repair_resume",
     "report_problem",
@@ -80,7 +82,7 @@ TICKET_RE = re.compile(r"(?:ticket\s*#?|#)\s*(\d{1,7})\b", re.I)
 
 INTENT_PROMPT = """You read one message that a TBO support engineer sent to TBO Copilot, the team's AI support
 engineer, in a chat. You decide what they want; you never act yourself. Answer with JSON only:
-{"intent": "question" | "approve" | "reject" | "change_request" | "new_work" | "waiting" | "snooze" | "build" | "fix" | "press_status" | "press_backup" | "press_action" | "repair_pause" | "repair_resume" | "report_problem" | "help" | "unclear",
+{"intent": "question" | "approve" | "reject" | "change_request" | "new_work" | "waiting" | "snooze" | "build" | "fix" | "press_status" | "press_backup" | "press_action" | "press_download" | "press_job" | "repair_pause" | "repair_resume" | "report_problem" | "help" | "unclear",
  "ticket": a ticket number they name, like "0312", or "",
  "task": a task they name, like "TASK-2026-00123", or "",
  "reason": for reject, change_request or repair_pause, their reason or the change they want, in their own words, or "",
@@ -88,7 +90,9 @@ engineer, in a chat. You decide what they want; you never act yourself. Answer w
  "summary": for new_work, a short title of the problem (at most 12 words), or "",
  "question": for question, their question, or "",
  "hours": for snooze, how many hours if they say, else 0,
- "site": for press_status, press_backup or press_action, the hosted site or bench they name, like "galom", "galom.tbo365.cloud" or "bench-0020", or "",
+ "site": for press_status, press_backup, press_action or press_download, the hosted site or bench they name, like "galom", "galom.tbo365.cloud" or "bench-0020", or "",
+ "files": for press_download, what they want: "database" unless they ask for files ("public", "private", or "files" for both), comma-separated, or "",
+ "job": for press_job, the Press job they name, like "m39c6j6bbn", or "",
  "press_action": for press_action, one of "restart_bench" | "update_site" | "migrate_site" | "change_plan" | "deploy" | "restore" | "new_site", or "",
  "plan": for change_plan, the plan they name, or "",
  "apps": for deploy, the app or apps they want deployed, comma-separated as they name them, like "helpdesk" or "helpdesk, helpdesk_client"; "all" when they say all apps; else ""}
@@ -102,6 +106,8 @@ build: they want Copilot to build a customization whose estimate the customer ap
 fix: they want Copilot to write the fix for a bug it diagnosed ("let Copilot fix 0009", "fix it", "go ahead and fix").
 press_status: they ask how a hosted site is doing on Press ("what's the status of galom.tbo365.cloud?", "is demoerp up?", "when was alpha last backed up?").
 press_backup: they want a backup of a hosted site taken now ("take a backup of demoerp").
+press_download: they want a copy of a hosted site's database or files to download ("I want the latest db of demo-tbo", "download the backup of galom").
+press_job: they ask how a Press job is going, often one Copilot told them about ("what is the status of job m39c6j6bbn?", "is the backup done?").
 press_action: they want Press to act on a hosted site or its bench: restart the bench, update or migrate the site, change its plan, deploy the bench group, restore a backup, create a site ("restart the bench of galom").
 repair_pause: they want Copilot's automatic repairs of the servers stopped for now ("pause auto-repair", "stop auto repair: migration tonight").
 repair_resume: they want the automatic repairs running again ("resume auto-repair", "auto repair back on").
@@ -671,7 +677,13 @@ def handle(
         return propose_new_work(user, channel, chat, intent, text, files)
     if kind in ("repair_pause", "repair_resume"):
         return [repair_switch(user, channel, kind, intent)]
-    if kind in ("press_status", "press_backup", "press_action"):
+    if kind in (
+        "press_status",
+        "press_backup",
+        "press_action",
+        "press_download",
+        "press_job",
+    ):
         return press_reply(user, channel, kind, intent, text)
     if kind in (
         "approve",
@@ -1083,12 +1095,21 @@ def repair_switch(user: str, channel: str, kind: str, intent: dict) -> dict:
 def press_reply(
     user: str, channel: str, kind: str, intent: dict, text: str
 ) -> list[dict]:
-    """A hosted site's status, a backup now, or a Press action that waits for an approval card."""
-    from helpdesk.copilot import press_tools
+    """A hosted site's status, a backup now, its newest offsite backup to download, a Press job's
+    status, or a Press action that waits for an approval card."""
+    from helpdesk.copilot import press_downloads, press_tools
     from helpdesk.copilot.press import PressError
 
     if not frappe.db.get_single_value("HDS Copilot Settings", "press_url"):
         return [text_card(_("Press is not set up in HDS Copilot Settings."), "warning")]
+    if kind == "press_job" or (
+        kind == "press_status" and press_downloads.JOB_RE.search(text or "")
+    ):
+        # "what is the status?" of a job: that job, not its site (the owner, 4 Dec 2026)
+        try:
+            return [press_downloads.job_reply(user, intent, text)]
+        except PressError as e:
+            return [text_card(str(e), "warning")]
     named = (intent.get("site") or "").strip()
     action = (intent.get("press_action") or "").strip()
     try:
@@ -1110,7 +1131,37 @@ def press_reply(
             return [press_status_card(press_tools.site_status(target))]
         if kind == "press_backup":
             done = press_tools.run("backup", target, user, channel)
-            return [text_card(done["text"], "good")]
+            press_downloads.remember_job(user, done.get("job"), target)
+            text = done["text"]
+            if press_downloads.follow_later(user, done.get("job"), target, _("Backup")):
+                # still running after the first minutes: told when it ends (the owner, 4 Dec 2026)
+                text = " ".join([text, _("I will tell you when it ends.")])
+            return [text_card(text, "good")]
+        if kind == "press_download":
+            asked = press_downloads.request(target, intent.get("files"), user, channel)
+            if asked.get("card"):
+                return [asked["card"]]
+            who = (
+                frappe.utils.get_fullname(asked["approver"])
+                if asked.get("approver")
+                else _("the Agent Managers")
+            )
+            return [
+                card(
+                    _("Asked {0} to approve: {1}").format(who, asked["title"]),
+                    [
+                        *(
+                            [_("{0} is asked as {1}.").format(who, asked["why"])]
+                            if asked.get("why")
+                            else []
+                        ),
+                        _(
+                            "A database holds all of a site's data, so the Infrastructure people or a Leader decide. When it is approved, you get a Download button here."
+                        ),
+                    ],
+                    facts=[(_("Approval"), asked["approval"])],
+                )
+            ]
         if action not in PRESS_ACTIONS:
             return [
                 text_card(
