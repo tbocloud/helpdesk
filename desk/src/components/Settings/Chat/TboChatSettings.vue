@@ -120,6 +120,7 @@
           >
         </SettingsSection>
         <WhatsAppSettings />
+        <ChatwootHistory />
       </div>
     </template>
   </SettingsLayoutBase>
@@ -132,6 +133,7 @@ import { createResource, FormControl, Switch, toast } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
 import SettingRow from "../SettingRow.vue";
 import WhatsAppSettings from "./WhatsAppSettings.vue";
+import ChatwootHistory from "./ChatwootHistory.vue";
 import SettingsSection from "../SettingsSection.vue";
 import SecretField, {
   type SecretEdit,

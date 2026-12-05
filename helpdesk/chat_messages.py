@@ -693,31 +693,7 @@ def keep(
         return existing.name
 
     files = files if files is not None else file_rows(message)
-    doc = frappe.get_doc(
-        {
-            "doctype": MESSAGE,
-            "conversation": conversation.row.name,
-            "hd_ticket": conversation.row.hd_ticket or None,
-            "chatwoot_message_id": mid,
-            # a direct channel's own id (phase 36): its duplicates and delivery ticks find it
-            "channel_message_id": str(message.get("channel_message_id") or "")[:255],
-            "direction": direction_of(message),
-            "sender_type": sender_type or sender_of(message),
-            "author": author or staff_member(message),
-            "kind": kind or kind_of(message),
-            "content": str(message.get("content") or "").strip(),
-            "reply_to": reply_to(message) or None,
-            # the ad the customer came from (a direct channel's referral, phase 36.3)
-            "from_ad": ad_text(
-                (message.get("content_attributes") or {}).get("referral")
-            )
-            or None,
-            "sent_at": sent_at(message),
-            "status": status,
-            "error": error,
-            "files": files,
-        }
-    )
+    doc = new_message(conversation.row, message, author, sender_type, kind, files)
     # phase 35: the voice notes and files to read are marked, and our shared post recognised
     from helpdesk import inbox_media
 
@@ -736,6 +712,44 @@ def keep(
         )
     notify(conversation.row.name, doc.direction)
     return doc.name
+
+
+def new_message(
+    row,
+    message: dict,
+    author: str | None = None,
+    sender_type: str | None = None,
+    kind: str | None = None,
+    files: list[dict] | None = None,
+):
+    """The HD Chat Message for `message` in the conversation `row`, not inserted yet: `keep` and
+    the copy of Chatwoot's history (phase 36.6, `chatwoot_history`) make their rows alike."""
+    status, error = delivery(message)
+    return frappe.get_doc(
+        {
+            "doctype": MESSAGE,
+            "conversation": row.name,
+            "hd_ticket": row.hd_ticket or None,
+            "chatwoot_message_id": cint(message.get("id")),
+            # a direct channel's own id (phase 36): its duplicates and delivery ticks find it
+            "channel_message_id": str(message.get("channel_message_id") or "")[:255],
+            "direction": direction_of(message),
+            "sender_type": sender_type or sender_of(message),
+            "author": author or staff_member(message),
+            "kind": kind or kind_of(message),
+            "content": str(message.get("content") or "").strip(),
+            "reply_to": reply_to(message) or None,
+            # the ad the customer came from (a direct channel's referral, phase 36.3)
+            "from_ad": ad_text(
+                (message.get("content_attributes") or {}).get("referral")
+            )
+            or None,
+            "sent_at": sent_at(message),
+            "status": status,
+            "error": error,
+            "files": files if files is not None else file_rows(message),
+        }
+    )
 
 
 def update_known(
@@ -828,6 +842,20 @@ def copy_files(message: str):
     from helpdesk import inbox_media
 
     doc = frappe.get_doc(MESSAGE, message)
+    if copy_rows(doc):
+        doc.save(ignore_permissions=True)
+        # a job chat's CV goes on its ticket too (phase 34)
+        from helpdesk.inbox_purposes import files_copied
+
+        files_copied(doc)
+    # voice notes, pictures and files read for staff and the AI (phase 35)
+    inbox_media.after_copy(doc)
+
+
+def copy_rows(doc) -> bool:
+    """A private copy of each of the message's files not copied yet, within the size limit;
+    whether any row changed (the caller saves). The copy of Chatwoot's history uses it alone
+    (phase 36.6): no CV on a ticket, nothing read by the AI."""
     settings = frappe.get_cached_doc(SETTINGS)
     limit = max(cint(settings.get("max_file_mb")) or 25, 1) * MB
     host = urlparse(settings.get("base_url") or "").hostname
@@ -839,14 +867,7 @@ def copy_files(message: str):
         if saved:
             row.file, row.file_name, row.size = saved
         changed = True
-    if changed:
-        doc.save(ignore_permissions=True)
-        # a job chat's CV goes on its ticket too (phase 34)
-        from helpdesk.inbox_purposes import files_copied
-
-        files_copied(doc)
-    # voice notes, pictures and files read for staff and the AI (phase 35)
-    inbox_media.after_copy(doc)
+    return changed
 
 
 # Instagram's media come from Meta's own servers, not TBO Chat's (Chatwoot passes Meta's address

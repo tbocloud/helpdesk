@@ -1330,6 +1330,44 @@ opens nothing. Replies older than 24 hours aren't emailed any more.
 **Not in 36.5:** recognising a signed-in customer (a signed token from their ERP), typing dots, and a visitor's
 history across browsers.
 
+### 36.6a Chatwoot's history copied into Messages (built)
+
+Before Chatwoot is switched off, its old chats come into Messages: **Settings → TBO Chat → Chatwoot's history →
+Copy Chatwoot's history** (System Managers). The owner's decisions of 5 Dec 2026 are in the design repo's
+`phases/phase-36.md` ("36.6").
+
+- **It reads only.** A background job (`helpdesk.chatwoot_history.run`, the long queue) reads the Chatwoot account
+  that HD Chatwoot Settings points to, with the bridge user's token. It reads the conversations page by page, oldest
+  first, then each one's messages 20 at a time back to the first, and a new chat's contact (for the customer's id
+  on the channel). It never writes to Chatwoot.
+- **What comes in:** every conversation of an inbox that is in Messages (WhatsApp, website, Facebook, Instagram),
+  with every message, note and activity line, and their files. **The email inbox never does** (decision 1): it is a
+  second copy of support@'s mail, which TBO Support reads itself.
+- **Where it goes:**
+  - HD Chat Conversation by Chatwoot's conversation number, and HD Chat Message by its message number;
+  - each copied message is ticked **Copied from Chatwoot**;
+  - a chat the bridge already has is the same row, and so is a chat that has moved to a direct channel;
+  - a new one is made as the bridge makes it: matched to a Contact by email or phone, with the customer's id on the
+    channel, so a direct channel's next message goes on in it (Messenger, WhatsApp). Instagram's ids differ
+    (decision 3).
+- **Quiet:** no ticket, no AI reply, nothing read by the AI, no notification.
+  - A new chat comes in **Resolved** (decision 2), never unread, and waiting for nobody.
+  - A chat the bridge already has keeps its status, unread mark and response time. Only its last message moves,
+    when a copied one is newer.
+- **The report** on the page shows the counts (chats, new chats, messages, files, kept already), the chats Chatwoot
+  still had open with a link to each, and what couldn't be copied. While the copy runs, the page follows it.
+- **Safe to run again:** a message already kept is skipped. Each conversation is saved on its own, so a failure
+  undoes only that one; it is listed and comes in at the next run. Run it once when Messages goes live on the hub,
+  and again just before Chatwoot is switched off.
+- **Files** are copied into private files by the same code as the copy job (`chat_messages.copy_rows`), within *Max
+  file size*. A file bigger than that, or one Chatwoot no longer serves, keeps its note. Instagram stories keep "Its
+  media isn't kept (Meta's rule)"; shared reels and posts keep their link.
+- **On the Messages screen** a line, "Earlier messages copied from Chatwoot", stands above the copied messages.
+
+**The fields:** HD Chat Message `copied_from_chatwoot`; HD Chatwoot Settings `history_status` (Copying, Done,
+Failed), `history_started_at`, `history_finished_at` and `history_report` (JSON). The page says "cut off" when a
+copy's worker stopped. Needs `bench migrate`.
+
 ## Next steps
 
 1. The owner's test of phases 32 to 35, following [messages-test-guide.md](messages-test-guide.md).

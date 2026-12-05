@@ -168,179 +168,183 @@
         <div v-if="!data && loading" class="text-p-sm text-ink-gray-5">
           {{ __("Loading…") }}
         </div>
-        <div
-          v-for="m in messages"
-          :key="m.name"
-          class="mb-2 flex"
-          :class="placeOf(m)"
-        >
-          <!-- Chatwoot's own lines and the system's -->
+        <template v-for="(m, i) in messages" :key="m.name">
+          <!-- Chatwoot's history copied in (phase 36.6): one line above the copied messages -->
           <div
-            v-if="m.kind === 'Activity' || m.from === 'System'"
-            class="max-w-[80%] text-center text-xs text-ink-gray-5"
+            v-if="startsCopied(i)"
+            class="mb-2 text-center text-xs text-ink-gray-5"
           >
-            {{ m.text }} · {{ timeOf(m.sent_at) }}
+            {{ __("Earlier messages copied from Chatwoot") }}
           </div>
-          <div
-            v-else
-            class="max-w-[80%] rounded-xl px-3 py-2"
-            :class="bubbleOf(m)"
-          >
-            <div class="mb-0.5 text-xs text-ink-gray-5">
-              {{ whoOf(m) }} · {{ timeOf(m.sent_at) }}
+          <div class="mb-2 flex" :class="placeOf(m)">
+            <!-- Chatwoot's own lines and the system's -->
+            <div
+              v-if="m.kind === 'Activity' || m.from === 'System'"
+              class="max-w-[80%] text-center text-xs text-ink-gray-5"
+            >
+              {{ m.text }} · {{ timeOf(m.sent_at) }}
             </div>
             <div
-              v-if="m.text"
-              class="whitespace-pre-wrap break-words text-p-base text-ink-gray-9"
+              v-else
+              class="max-w-[80%] rounded-xl px-3 py-2"
+              :class="bubbleOf(m)"
             >
-              {{ m.text }}
-            </div>
-            <div v-for="(f, i) in m.files" :key="i" class="mt-1">
-              <a
-                v-if="f.type === 'Image' && f.url"
-                :href="f.url"
-                target="_blank"
-                rel="noopener"
+              <div class="mb-0.5 text-xs text-ink-gray-5">
+                {{ whoOf(m) }} · {{ timeOf(m.sent_at) }}
+              </div>
+              <div
+                v-if="m.text"
+                class="whitespace-pre-wrap break-words text-p-base text-ink-gray-9"
               >
-                <img
+                {{ m.text }}
+              </div>
+              <div v-for="(f, i) in m.files" :key="i" class="mt-1">
+                <a
+                  v-if="f.type === 'Image' && f.url"
+                  :href="f.url"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  <img
+                    :src="f.url"
+                    :alt="f.name || __('Picture')"
+                    class="max-h-60 rounded-lg"
+                  />
+                </a>
+                <audio
+                  v-else-if="f.type === 'Audio' && f.url"
                   :src="f.url"
-                  :alt="f.name || __('Picture')"
-                  class="max-h-60 rounded-lg"
+                  controls
+                  class="max-w-full"
                 />
-              </a>
-              <audio
-                v-else-if="f.type === 'Audio' && f.url"
-                :src="f.url"
-                controls
-                class="max-w-full"
-              />
-              <video
-                v-else-if="f.type === 'Video' && f.url"
-                :src="f.url"
-                controls
-                class="max-h-60 max-w-full rounded-lg"
-              />
-              <a
-                v-else-if="f.url"
-                :href="f.url"
-                target="_blank"
-                rel="noopener"
-                class="text-p-sm text-ink-blue-3 underline"
-                >{{ f.name || __("File") }}</a
-              >
-              <a
-                v-else-if="f.link"
-                :href="f.link"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-p-sm text-ink-blue-3 underline"
-                >{{ f.note || __("Location") }}</a
-              >
-              <div v-else class="text-p-sm italic text-ink-gray-6">
-                {{ f.note || __("{0} (not kept)", f.type) }}
-              </div>
-              <!-- what the AI read of it (phase 35) -->
-              <div v-if="f.ai" class="mt-1 text-p-sm">
-                <div
-                  v-if="f.ai.status === 'Waiting'"
-                  class="italic text-ink-gray-5"
+                <video
+                  v-else-if="f.type === 'Video' && f.url"
+                  :src="f.url"
+                  controls
+                  class="max-h-60 max-w-full rounded-lg"
+                />
+                <a
+                  v-else-if="f.url"
+                  :href="f.url"
+                  target="_blank"
+                  rel="noopener"
+                  class="text-p-sm text-ink-blue-3 underline"
+                  >{{ f.name || __("File") }}</a
                 >
-                  {{
-                    f.type === "Audio"
-                      ? __("Turning into text…")
-                      : __("Reading…")
-                  }}
+                <a
+                  v-else-if="f.link"
+                  :href="f.link"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="text-p-sm text-ink-blue-3 underline"
+                  >{{ f.note || __("Location") }}</a
+                >
+                <div v-else class="text-p-sm italic text-ink-gray-6">
+                  {{ f.note || __("{0} (not kept)", f.type) }}
                 </div>
-                <template v-else-if="f.ai.status === 'Read'">
+                <!-- what the AI read of it (phase 35) -->
+                <div v-if="f.ai" class="mt-1 text-p-sm">
                   <div
-                    v-if="f.type === 'Audio'"
-                    class="whitespace-pre-wrap break-words text-ink-gray-8"
+                    v-if="f.ai.status === 'Waiting'"
+                    class="italic text-ink-gray-5"
                   >
-                    <span
-                      v-if="f.ai.language"
-                      class="mr-1 rounded bg-surface-gray-3 px-1 text-xs uppercase text-ink-gray-6"
-                      >{{ f.ai.language }}</span
-                    >{{ f.ai.transcript || __("No words heard.") }}
+                    {{
+                      f.type === "Audio"
+                        ? __("Turning into text…")
+                        : __("Reading…")
+                    }}
                   </div>
-                  <div
-                    v-if="f.ai.english"
-                    class="mt-1 whitespace-pre-wrap break-words text-ink-gray-6"
-                  >
-                    <span class="font-medium">{{ __("In English") }}:</span>
-                    {{ f.ai.english }}
-                  </div>
-                  <details v-if="f.ai.reading" class="mt-1">
-                    <summary class="cursor-pointer text-xs text-ink-gray-6">
-                      {{
-                        f.ai.kind
-                          ? __("What the AI read: {0}", __(f.ai.kind))
-                          : __("What the AI read")
-                      }}
-                    </summary>
+                  <template v-else-if="f.ai.status === 'Read'">
                     <div
-                      class="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-ink-gray-7"
+                      v-if="f.type === 'Audio'"
+                      class="whitespace-pre-wrap break-words text-ink-gray-8"
                     >
-                      {{ f.ai.reading }}
-                    </div>
-                  </details>
-                  <div
-                    v-if="Object.keys(f.ai.cv || {}).length"
-                    class="mt-1 rounded-lg bg-surface-gray-2 px-2 py-1"
-                  >
-                    <div class="text-xs font-medium text-ink-gray-7">
-                      {{ __("CV, for HR") }}
+                      <span
+                        v-if="f.ai.language"
+                        class="mr-1 rounded bg-surface-gray-3 px-1 text-xs uppercase text-ink-gray-6"
+                        >{{ f.ai.language }}</span
+                      >{{ f.ai.transcript || __("No words heard.") }}
                     </div>
                     <div
-                      v-for="(value, key) in f.ai.cv"
-                      :key="key"
-                      class="text-xs text-ink-gray-7"
+                      v-if="f.ai.english"
+                      class="mt-1 whitespace-pre-wrap break-words text-ink-gray-6"
                     >
-                      <span class="text-ink-gray-5">{{ cvLabel(key) }}:</span>
-                      {{ value }}
+                      <span class="font-medium">{{ __("In English") }}:</span>
+                      {{ f.ai.english }}
                     </div>
-                  </div>
+                    <details v-if="f.ai.reading" class="mt-1">
+                      <summary class="cursor-pointer text-xs text-ink-gray-6">
+                        {{
+                          f.ai.kind
+                            ? __("What the AI read: {0}", __(f.ai.kind))
+                            : __("What the AI read")
+                        }}
+                      </summary>
+                      <div
+                        class="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-ink-gray-7"
+                      >
+                        {{ f.ai.reading }}
+                      </div>
+                    </details>
+                    <div
+                      v-if="Object.keys(f.ai.cv || {}).length"
+                      class="mt-1 rounded-lg bg-surface-gray-2 px-2 py-1"
+                    >
+                      <div class="text-xs font-medium text-ink-gray-7">
+                        {{ __("CV, for HR") }}
+                      </div>
+                      <div
+                        v-for="(value, key) in f.ai.cv"
+                        :key="key"
+                        class="text-xs text-ink-gray-7"
+                      >
+                        <span class="text-ink-gray-5">{{ cvLabel(key) }}:</span>
+                        {{ value }}
+                      </div>
+                    </div>
+                    <div
+                      v-else-if="f.ai.cv_hidden"
+                      class="mt-1 text-xs italic text-ink-gray-5"
+                    >
+                      {{ __("A CV: its key facts are shown to the HR team.") }}
+                    </div>
+                  </template>
                   <div
-                    v-else-if="f.ai.cv_hidden"
-                    class="mt-1 text-xs italic text-ink-gray-5"
+                    v-else-if="f.ai.note"
+                    class="text-xs italic text-ink-gray-5"
                   >
-                    {{ __("A CV: its key facts are shown to the HR team.") }}
+                    {{ f.ai.note }}
                   </div>
-                </template>
-                <div
-                  v-else-if="f.ai.note"
-                  class="text-xs italic text-ink-gray-5"
-                >
-                  {{ f.ai.note }}
                 </div>
               </div>
-            </div>
-            <div
-              v-if="m.shared && m.shared.length"
-              class="mt-1 text-xs text-ink-gray-6"
-            >
-              {{
-                __(
-                  "Shared our post: {0}",
-                  m.shared.map((item) => item.title).join(", ")
-                )
-              }}
-            </div>
-            <div
-              v-if="m.direction === 'Out' && m.kind !== 'Note' && m.status"
-              class="mt-0.5 text-right text-xs"
-              :class="
-                m.status === 'Failed'
-                  ? 'text-ink-red-4'
-                  : m.status === 'Read'
-                  ? 'font-medium text-ink-gray-7'
-                  : 'text-ink-gray-6'
-              "
-              :title="m.error"
-            >
-              {{ statusText(m) }}
+              <div
+                v-if="m.shared && m.shared.length"
+                class="mt-1 text-xs text-ink-gray-6"
+              >
+                {{
+                  __(
+                    "Shared our post: {0}",
+                    m.shared.map((item) => item.title).join(", ")
+                  )
+                }}
+              </div>
+              <div
+                v-if="m.direction === 'Out' && m.kind !== 'Note' && m.status"
+                class="mt-0.5 text-right text-xs"
+                :class="
+                  m.status === 'Failed'
+                    ? 'text-ink-red-4'
+                    : m.status === 'Read'
+                    ? 'font-medium text-ink-gray-7'
+                    : 'text-ink-gray-6'
+                "
+                :title="m.error"
+              >
+                {{ statusText(m) }}
+              </div>
             </div>
           </div>
-        </div>
+        </template>
       </div>
 
       <!-- reply box -->
@@ -734,6 +738,8 @@ type Message = {
   error: string;
   files: FileItem[];
   shared: { name: string; title: string }[];
+  // copied from Chatwoot's history, not received live (phase 36.6)
+  copied?: boolean;
 };
 type Conversation = {
   name: string;
@@ -1171,6 +1177,12 @@ function openTicket(name?: string | Event) {
   const ticket = typeof name === "string" ? name : chat.value?.ticket;
   if (ticket)
     router.push({ name: "TicketAgent", params: { ticketId: ticket } });
+}
+
+// the first of a run of messages copied from Chatwoot's history
+function startsCopied(i: number) {
+  const list = messages.value;
+  return !!list[i]?.copied && (i === 0 || !list[i - 1]?.copied);
 }
 
 function placeOf(m: Message) {

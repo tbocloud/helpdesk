@@ -403,3 +403,21 @@ the design repo's `phases/phase-36.md`). Where the building chose or changed:
   the hosts the copy job may read.
 - **Names** come from Meta's profile API, once per chat; a refusal never holds the message up.
 - **MetaError keeps Meta's `error_subcode`**, which tells Messenger's refusals apart.
+
+## 12. 36.6a (Chatwoot's history) built: what changed from this design
+
+The copy is built on the design repo's 36.6 design (`docs/messages.md`, "36.6a"; the owner's decisions of 5 Dec
+2026). Where the building chose:
+
+- **`helpdesk/chatwoot_history.py`**, a background job started from Settings → TBO Chat. It reads Chatwoot through
+  `ChatwootClient` with three new reads: `list_conversations(page)` (oldest first), `get_messages(id, before)` and
+  `get_contact(id)` (the customer's id on each inbox).
+- **Rows are made as live ones are:** `chat_messages.new_message` builds a message row for both `keep` and the copy,
+  and `chat_messages.copy_rows` copies files for both. Around them, the copy leaves out what a live message sets off:
+  the AI's reading, a CV onto a ticket, the notification, and the unread mark and response time.
+- **A new chat** goes through the bridge's own `apply_details` and `match_contact`, then is set Resolved before it is
+  saved (decision 2).
+- **Each conversation is saved on its own** (a savepoint, then a commit), so a failure undoes one conversation, and
+  the report keeps counting.
+- **What 36.6b removes:** the copy itself goes with the Chatwoot client, once Chatwoot is off. The *Copied from
+  Chatwoot* tick stays on the messages.

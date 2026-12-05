@@ -273,6 +273,7 @@ def get_conversation(name: str) -> dict:
             "reply_to",
             "chatwoot_message_id",
             "shared_items",
+            "copied_from_chatwoot",
         ],
         order_by="sent_at desc, chatwoot_message_id desc",
         limit=MESSAGES_SHOWN,
@@ -387,6 +388,8 @@ def _message(m, files: list[dict]) -> dict:
         "files": files,
         # our post the customer shared, as Company knowledge items (phase 35)
         "shared": inbox_media.shared_view(m.get("shared_items")),
+        # copied from Chatwoot's history, not received live (phase 36.6)
+        "copied": bool(m.get("copied_from_chatwoot")),
     }
 
 
