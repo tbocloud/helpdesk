@@ -12,6 +12,7 @@ Press itself cannot limit what a key does, so this table is the guard
 """
 
 import json
+import re
 import time
 from datetime import timedelta
 
@@ -45,6 +46,11 @@ DEPLOY_SETTLE_SECONDS = 120
 # a deploy Press took is followed to its end (the owner, 5 Dec 2026), for this long at most
 DEPLOY_FOLLOW_HOURS = 2
 FOLLOWING, FINISHED, FAILED, NOT_KNOWN = "Following", "Finished", "Failed", "Not known"
+# the sites' custom domains (the owner, 5 Dec 2026: a site may have two or more): an address book
+# in the cache, rebuilt daily and, after a domain no site had, at most this often
+DOMAINS_KEY = "copilot:press-domains"
+DOMAINS_KEEP_SECONDS = 2 * 24 * 3600
+DOMAINS_RETRY_MINUTES = 10
 # a Deploy Candidate Build Press has not finished
 BUILDING = {"Draft", "Scheduled", "Pending", "Preparing", "Running"}
 
@@ -152,26 +158,143 @@ def list_sites(status: str | None = "Active", query: str = "") -> list[dict]:
     return press.get_list(
         "Site",
         filters,
-        ["name", "status", "group", "server", "plan", "bench", "creation"],
+        ["name", "status", "group", "server", "plan", "bench", "creation", "host_name"],
         limit=MAX_SITES,
         order_by="name asc",
     )
 
 
 def find_site(text: str) -> list[dict]:
-    """The sites a person may mean by `text`: the exact name, else the names that start with it,
-    else the names that contain it. Empty when there is none."""
-    text = (text or "").strip().lower().rstrip(".")
-    if not text:
+    """The sites a person may mean by `text`: the exact name, else the site one of whose domains it
+    is (`site_named`), else the names (or main domains) that start with it, else those that
+    contain it. Empty when there is none; a domain no site has yet rebuilds the address book soon
+    (it may have been added in Press since)."""
+    address = site_address(text)
+    if not address:
         return []
     sites = list_sites(status=None)
-    exact = [s for s in sites if s["name"].lower() == text]
+    exact = [s for s in sites if s["name"].lower() == address]
     if exact:
         return exact
-    starts = [s for s in sites if s["name"].lower().startswith(text + ".")] or [
-        s for s in sites if s["name"].lower().startswith(text)
-    ]
-    return starts or [s for s in sites if text in s["name"].lower()]
+    owner = _domain_owner(address, sites)
+    if owner:
+        return [s for s in sites if s["name"] == owner]
+
+    def known_as(site):
+        return [site["name"].lower(), (site.get("host_name") or "").lower()]
+
+    starts = [
+        s for s in sites if any(n.startswith(address + ".") for n in known_as(s))
+    ] or [s for s in sites if any(n.startswith(address) for n in known_as(s))]
+    found = starts or [s for s in sites if any(address in n for n in known_as(s))]
+    if not found and "." in address:
+        refresh_domains_soon()
+    return found
+
+
+def site_named(text: str) -> str | None:
+    """The Press site `text` names exactly: its Press name, or any of its custom domains (the
+    owner, 5 Dec 2026: a site may have two or more). None when it names no site."""
+    address = site_address(text)
+    if not address:
+        return None
+    sites = list_sites(status=None)
+    exact = next((s["name"] for s in sites if s["name"].lower() == address), None)
+    return exact or _domain_owner(address, sites)
+
+
+def site_address(text: str) -> str:
+    """What a person typed, as an address: no https://, path, port or trailing dot, lower case."""
+    text = re.sub(r"^[a-z][a-z0-9+.-]*://", "", (text or "").strip().lower())
+    return text.split("/", 1)[0].split(":", 1)[0].rstrip(".")
+
+
+def _domain_owner(address: str, sites: list[dict]) -> str | None:
+    """The site whose domain `address` is: its main domain (Press's `host_name`, in the list
+    already read), any other of its domains (the address book), or a site card's Site URL."""
+    owner = next(
+        (s["name"] for s in sites if (s.get("host_name") or "").lower() == address),
+        None,
+    ) or (domain_book().get("domains") or {}).get(address)
+    if owner:
+        return owner
+    for card in frappe.get_all(
+        "HDS Site Registry",
+        filters={"press_site": ["is", "set"], "site_url": ["is", "set"]},
+        fields=["site_url", "press_site"],
+    ):
+        if site_address(card.site_url) == address:
+            return card.press_site
+    return None
+
+
+def domain_book() -> dict:
+    """The address book: {"domains": {domain: site}, "main": {site: main domain}, "built_at"},
+    or {} before it is built."""
+    return frappe.cache().get_value(DOMAINS_KEY) or {}
+
+
+def refresh_site_domains() -> dict:
+    """Daily, and soon after a domain no site had: every custom domain of the sites Copilot sees,
+    from Press, into the address book. A site's main domain comes with the site list
+    (`host_name`); Press lists a site's other domains (Site Domain) only one site at a time, hence
+    one call per site. A Press that refuses those leaves the main domains; a Press that can't be
+    read keeps the book as it was."""
+    if not press.configured():
+        return {}
+    try:
+        sites = list_sites(status=None)
+    except PressError:
+        return domain_book()
+    domains, main = {}, {}
+    for site in sites:
+        host = (site.get("host_name") or "").lower()
+        if host and host != site["name"].lower():
+            domains[host], main[site["name"]] = site["name"], host
+    for site in sites:
+        try:
+            rows = press.get_list(
+                "Site Domain", {"site": site["name"]}, ["domain", "site"], limit=50
+            )
+        except PressError:
+            break  # this Press does not list a site's domains: the main ones stay
+        for row in rows or []:
+            domain = (row.get("domain") or "").lower()
+            if domain and domain != site["name"].lower():
+                domains.setdefault(domain, site["name"])
+    book = {"domains": domains, "main": main, "built_at": str(now_datetime())}
+    frappe.cache().set_value(DOMAINS_KEY, book, expires_in_sec=DOMAINS_KEEP_SECONDS)
+    return book
+
+
+def refresh_domains_soon():
+    """The address book rebuilt in the background, at most once in DOMAINS_RETRY_MINUTES."""
+    built = domain_book().get("built_at")
+    if built and now_datetime() - get_datetime(built) < timedelta(
+        minutes=DOMAINS_RETRY_MINUTES
+    ):
+        return
+    frappe.enqueue(
+        "helpdesk.copilot.press_tools.refresh_site_domains",
+        queue="long",
+        job_id="copilot-press-domains",
+        deduplicate=True,
+    )
+
+
+def site_label(name: str) -> str:
+    """A site as people know it: its main domain, with Press's name in brackets ("erp.galom.com
+    (galom.tbo365.cloud)"); Press's name alone when it has none (a bench group too)."""
+    host = (domain_book().get("main") or {}).get(name)
+    return _("{0} ({1})").format(host, name) if host else name
+
+
+def site_choice(site: dict) -> str:
+    """One site of a "which do you mean?" list, by its main domain too when it has one."""
+    host = site.get("host_name")
+    if host and host.lower() != site["name"].lower():
+        return _("{0} ({1})").format(host, site["name"])
+    return site["name"]
 
 
 def ping(site: str) -> dict:
@@ -278,12 +401,14 @@ def group_for_deploy(name: str) -> tuple[str, str | None]:
     group = find_group(name)
     if group:
         return group, None
+    # a site's custom domain names it too (the owner, 5 Dec 2026)
+    name = site_named(name) or name
     rows = press.get_list("Site", {"name": name}, ["group"], limit=1)
     group = rows[0].get("group") if rows else None
     if not group:
         frappe.throw(
             _(
-                "{0} is neither a bench group nor a site Copilot can see in Press. Name the bench group or the site as Press shows it."
+                "{0} is neither a bench group nor a site Copilot can see in Press. Name the bench group, or the site as Press shows it or by one of its domains."
             ).format(name)
         )
     return str(group), name
@@ -449,12 +574,12 @@ def deploy_title(group: str, extra: dict | None) -> str:
     )
     if sites and apps:
         return _("Deploy {0} to the site {1} (bench group {2})").format(
-            ", ".join(apps), ", ".join(sites), group
+            ", ".join(apps), ", ".join(site_label(s) for s in sites), group
         )
     if sites:
         return _(
             "Deploy every update of the bench group {0} to the site {1} only"
-        ).format(group, ", ".join(sites))
+        ).format(group, ", ".join(site_label(s) for s in sites))
     if apps:
         return _("Deploy {0} on the bench group {1} and update its sites").format(
             ", ".join(apps), group
@@ -469,7 +594,8 @@ def describe(action: str, target: str, extra: dict | None = None) -> tuple[str, 
         title = deploy_title(target, extra)
     else:
         title = rule["title"].format(
-            target=target, **{k: str(v)[:60] for k, v in (extra or {}).items()}
+            target=site_label(target),
+            **{k: str(v)[:60] for k, v in (extra or {}).items()},
         )
     args = arguments(action, target, extra)
     details = f"{rule['method']} " + " ".join(
@@ -1302,11 +1428,13 @@ def deploy_ended(group: str, sites: list[str], started) -> tuple | None:
         return FAILED, _(
             "Press could not update {0} ({1}). Press puts a site back on its old code when its update fails."
         ).format(
-            ", ".join(failed),
+            ", ".join(site_label(s) for s in failed),
             ", ".join(sorted({latest[s]["status"] for s in failed})),
         )
     if all((latest.get(s) or {}).get("status") in SITE_DONE for s in sites):
-        return FINISHED, _("Finished: Press updated {0}.").format(", ".join(sites))
+        return FINISHED, _("Finished: Press updated {0}.").format(
+            ", ".join(site_label(s) for s in sites)
+        )
     return None
 
 
@@ -1404,6 +1532,7 @@ def follow(rule: dict, target: str) -> dict | None:
 
 
 def outcome_text(action: str, target: str, followed: dict | None, result=None) -> str:
+    target = site_label(target)
     if followed:
         status = followed.get("status") or "Pending"
         duration = followed.get("duration")

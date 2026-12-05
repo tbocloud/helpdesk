@@ -163,11 +163,9 @@ def press_facts(name: str) -> dict:
     facts: dict = {"available": True}
     site = None
     if name:
-        found = _safely(press_tools.find_site, name)
-        if isinstance(found, list):
-            site = next(
-                (s["name"] for s in found if s["name"].lower() == name.lower()), None
-            )
+        # its Press name, or any of its custom domains (the owner, 5 Dec 2026)
+        found = _safely(press_tools.site_named, name)
+        site = found if isinstance(found, str) else None
     if site:
         facts["site"] = _safely(press_tools.site_status, site)
         facts["jobs"] = _safely(press_tools.jobs, site=site, limit=10)

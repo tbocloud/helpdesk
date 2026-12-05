@@ -91,6 +91,11 @@ class FakePress:
         # updates (None: the one old update every site has)
         self.builds = []
         self.updates = None
+        # custom domains: a site's main one (Site.host_name) and all of them (Site Domain), and
+        # whether this Press refuses to list Site Domain
+        self.hosts = {}
+        self.domains = {}
+        self.domains_refused = False
         self.jobs = [
             {
                 "name": "48213",
@@ -187,7 +192,13 @@ class FakePress:
             if isinstance(filters.get("name"), list):
                 needle = filters["name"][1].strip("%")
                 rows = [s for s in SITES if needle in s["name"]]
-            return [dict(r) for r in rows]
+            return [{**r, "host_name": self.hosts.get(r["name"])} for r in rows]
+        if doctype == "Site Domain":
+            if self.domains_refused:
+                raise PressError(403, "Not permitted")
+            # Press lists a site's domains only with the site (SiteDomain.get_list_query)
+            site = filters.get("site")
+            return [{"domain": d, "site": site} for d in self.domains.get(site, [])]
         if doctype == "Site Backup":
             return [
                 {
@@ -289,6 +300,9 @@ class PressCase(FrappeTestCase):
             self.addCleanup(patcher.stop)
         self.addCleanup(frappe.set_user, "Administrator")
         frappe.cache.delete_keys("copilot-chat:")
+        # the sites' address book of another test
+        frappe.cache().delete_value(press_tools.DOMAINS_KEY)
+        self.addCleanup(frappe.cache().delete_value, press_tools.DOMAINS_KEY)
         # a deploy's lock from another test (it is kept a little after a start)
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
         self.addCleanup(
@@ -1488,3 +1502,119 @@ class TestADeployFollowedToItsEnd(PressCase):
         self.press.deploying = True  # it waits for the deploy running in Press
         approval = self.start()
         self.assertFalse(approval.deploy_end)
+
+
+class TestASiteByAnyOfItsDomains(PressCase):
+    """The owner, 5 Dec 2026: a site's address is not its Press name, and a site may have two or
+    more custom domains. Any of them finds it, and messages show the one people know."""
+
+    def setUp(self):
+        super().setUp()
+        self.press.hosts = {"galom.tbo365.cloud": "erp.galom.com"}
+        self.press.domains = {
+            "galom.tbo365.cloud": ["erp.galom.com", "galom.example.org"],
+            "demoerp.tbo365.cloud": ["demo.example.org"],
+        }
+
+    def test_the_main_domain_finds_the_site_at_once(self):
+        found = press_tools.find_site("erp.galom.com")
+        self.assertEqual([s["name"] for s in found], ["galom.tbo365.cloud"])
+        self.assertEqual(press_tools.site_named("ERP.galom.com."), "galom.tbo365.cloud")
+
+    def test_every_other_domain_finds_it_once_the_address_book_is_built(self):
+        self.assertEqual(press_tools.find_site("galom.example.org"), [])
+        self.assertIn(
+            "helpdesk.copilot.press_tools.refresh_site_domains", self.enqueued
+        )
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(
+            book["domains"],
+            {
+                "erp.galom.com": "galom.tbo365.cloud",
+                "galom.example.org": "galom.tbo365.cloud",
+                "demo.example.org": "demoerp.tbo365.cloud",
+            },
+        )
+        for typed in ("galom.example.org", "https://galom.example.org/app/home"):
+            self.assertEqual(
+                [s["name"] for s in press_tools.find_site(typed)],
+                ["galom.tbo365.cloud"],
+            )
+        self.assertEqual(
+            press_tools.site_named("demo.example.org"), "demoerp.tbo365.cloud"
+        )
+
+    def test_an_unknown_domain_rebuilds_the_book_at_most_every_few_minutes(self):
+        press_tools.refresh_site_domains()
+        self.enqueued.clear()
+        self.assertEqual(press_tools.find_site("new.example.org"), [])
+        self.assertEqual(self.enqueued, [], "built a minute ago")
+
+    def test_a_press_that_refuses_site_domains_keeps_the_main_ones(self):
+        self.press.domains_refused = True
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["domains"], {"erp.galom.com": "galom.tbo365.cloud"})
+
+    def test_a_site_cards_url_finds_its_press_site(self):
+        card = frappe.get_doc(
+            {
+                "doctype": "HDS Site Registry",
+                "site_url": "https://portal.galom.example/",
+                "press_site": "galom-test.tbo365.cloud",
+            }
+        )
+        card.insert(ignore_permissions=True, ignore_mandatory=True)
+        self.assertEqual(
+            press_tools.site_named("portal.galom.example"), "galom-test.tbo365.cloud"
+        )
+
+    def test_a_deploy_asked_by_a_domain_runs_on_the_press_site_and_says_both(self):
+        press_tools.refresh_site_domains()
+        asked = press_tools.run(
+            "deploy",
+            "galom.example.org",
+            self.one,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+        )
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        args = frappe.parse_json(approval.payload)["args"]
+        self.assertEqual(
+            (args["name"], args["sites"]), ("bench-group-1", ["galom.tbo365.cloud"])
+        )
+        self.assertIn("erp.galom.com (galom.tbo365.cloud)", approval.title)
+        actions.decide(approval.name, self.senior, True)
+        self.press.updates = [
+            {
+                "name": "SU-1",
+                "site": "galom.tbo365.cloud",
+                "status": "Success",
+                "creation": "2026-12-05 12:00:00",
+            }
+        ]
+        press_tools.follow_started_deploys()
+        (ended,) = [
+            " ".join(lines)
+            for who, lines in [x for x in self.sent if isinstance(x, tuple)]
+            if who == self.one and "Finished" in " ".join(lines)
+        ]
+        self.assertIn("Press updated erp.galom.com (galom.tbo365.cloud).", ended)
+
+    def test_which_site_lists_the_domains_people_know(self):
+        self.assertEqual(
+            press_tools.site_choice(
+                {"name": "galom.tbo365.cloud", "host_name": "erp.galom.com"}
+            ),
+            "erp.galom.com (galom.tbo365.cloud)",
+        )
+        self.assertEqual(
+            press_tools.site_choice(
+                {"name": "demoerp.tbo365.cloud", "host_name": None}
+            ),
+            "demoerp.tbo365.cloud",
+        )
+
+    def test_without_press_the_daily_rebuild_does_nothing(self):
+        with patch("helpdesk.copilot.press.configured", return_value=False):
+            self.assertEqual(press_tools.refresh_site_domains(), {})
+        self.assertEqual(self.calls("press.api.client.get_list"), [])

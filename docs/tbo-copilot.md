@@ -794,9 +794,25 @@ is the guard**:
 | never | `press_tools.NEVER`: archive, reinstall, deactivate, login as admin, site config, SQL, uninstall app, bench archive, server archive and reboot, `press.api.client` writes | not callable; a test fails if any of these names appears anywhere else in the code |
 
 - **Chat** (`assistant.py`): intents `press_status`, `press_backup`, `press_action`; a site is found
-  by its exact name, then the name it starts with, then the name that contains it; two matches ask
-  which. "Restart the bench of galom" restarts galom's bench (`bench-NNNN`) after approval. A
-  restore or a new site needs files or a form, so the chat sends the person to the desktop app.
+  by its exact name, then any of its domains (below), then the name it starts with, then the name
+  that contains it; two matches ask which. "Restart the bench of galom" restarts galom's bench
+  (`bench-NNNN`) after approval. A restore or a new site needs files or a form, so the chat sends
+  the person to the desktop app.
+- **A site by any of its domains** (the owner, 5 Dec 2026: people know a site by its custom
+  domain, not its Press name, and a site may have two or more). `press_tools.find_site` and
+  `site_named` (chat, MCP, a deploy named by a site, the facts an alert's diagnosis reads) take
+  a Press name or any domain, typed with or without `https://` or a path:
+  - the site's **main domain** comes with the site list (Press's `host_name`), so it finds the
+    site at once;
+  - **every other domain** is in the address book (`refresh_site_domains`, daily, in the cache for
+    2 days). Press lists a site's domains (Site Domain) only one site at a time, so the book is
+    built in the background, one call per site. A domain no site has yet rebuilds it, at most
+    once in 10 minutes (it may have been added in Press since). A Press that refuses Site Domain
+    leaves the main domains; one that can't be read keeps the book as it was;
+  - a **site card's Site URL** (HDS Site Registry with a Press Site) finds its Press site too.
+  - Cards, titles, "which site do you mean?" and the deploy-finished message show the domain
+    people know with Press's name: "erp.galom.com (galom.tbo365.cloud)". Press is always called
+    with its own name. The desktop app picks sites from Press's list, so it sends Press names.
 - **A deploy named by a site** (the owner, 30 Nov 2026: "deploy india.teambackoffice.com" went to
   Press as a bench group, and Press answered 403): `press_tools.group_for_deploy` takes a bench
   group Copilot sees as it is, else finds the named site's bench group. A name that is neither a

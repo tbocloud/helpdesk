@@ -182,6 +182,8 @@ scheduler_events = {
         ],
     },
     "daily": [
+        # the sites' custom domains on Press, so Copilot finds a site by any of them
+        "helpdesk.copilot.press_tools.refresh_site_domains",
         "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.close_tickets_after_n_days",
         "helpdesk.tasks.health_check_connections",
         "helpdesk.tasks.retry_pending_triages",
