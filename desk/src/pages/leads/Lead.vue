@@ -66,17 +66,6 @@
                   <LucideMessageCircle class="size-4" aria-hidden="true" />
                 </template>
               </Button>
-              <!-- for a call made outside MyOperator; only once the ERP site can log it -->
-              <Button
-                v-if="options?.can_log_call && !data?.from_copy"
-                size="md"
-                :label="__('Log call')"
-                @click="showLogCall = true"
-              >
-                <template #prefix>
-                  <LucidePhoneForwarded class="size-4" aria-hidden="true" />
-                </template>
-              </Button>
               <!-- the discovery checklists for its type (docs/lead-checklists.md) -->
               <Button
                 size="md"
@@ -508,12 +497,6 @@
       </div>
     </div>
 
-    <LogCallDialog
-      v-model:open="showLogCall"
-      :lead-id="leadId"
-      :numbers="(lead?.numbers ?? []).filter(isUsable)"
-      @logged="detail.reload()"
-    />
     <LeadChecklistDialog
       v-if="lead"
       v-model:open="showChecklist"
@@ -714,7 +697,6 @@ import LucideMessageCircle from "~icons/lucide/message-circle";
 import LucideMessageCircleReply from "~icons/lucide/message-circle-reply";
 import LucideMessageSquare from "~icons/lucide/message-square";
 import LucidePhone from "~icons/lucide/phone";
-import LucidePhoneForwarded from "~icons/lucide/phone-forwarded";
 import LucidePhoneIncoming from "~icons/lucide/phone-incoming";
 import LucidePhoneMissed from "~icons/lucide/phone-missed";
 import LucidePhoneOutgoing from "~icons/lucide/phone-outgoing";
@@ -736,7 +718,6 @@ import LeadWhatsApp from "./LeadWhatsApp.vue";
 import LeadWhyCall from "./LeadWhyCall.vue";
 import LeadDocuments from "./LeadDocuments.vue";
 import LeadDuplicates from "./LeadDuplicates.vue";
-import LogCallDialog from "./LogCallDialog.vue";
 import LeadProposals from "./LeadProposals.vue";
 import LeadQuotations from "./LeadQuotations.vue";
 import ProposalSentOutsideDialog from "./ProposalSentOutsideDialog.vue";
@@ -837,7 +818,6 @@ function edited() {
   detail.reload();
   sheetCard.value?.reload();
 }
-const showLogCall = ref(false);
 const showChecklist = ref(false);
 // which meeting the checklist opens at; null: the latest it was filled in at
 const checklistMeeting = ref<number | null>(null);

@@ -243,7 +243,7 @@ on an older one; every hub proxy asks through `call_if_deployed`.
 
 Presentation only. **The lead page** (`Lead.vue`): a header with back, `id · department ·
 product`, the name, a temperature pill (when the lead carries one), **WhatsApp** (`wa.me`),
-**Log call**, **Edit** and the primary **Call**; under it the stage row. Every stage in one row
+**Checklist**, **Edit** and the primary **Call**; under it the stage row. Every stage in one row
 (sixteen on TBO Smart) left the names too narrow to read, so the row shows only the main path as
 steps (`STAGE_PATH` in `leads.ts`): New Lead → Contacted → Meeting set → 1st meeting → 2nd meeting
 → 3rd meeting → Proposal Sent → Negotiation → Closed – Won. Each meeting stage (Meeting Scheduled,
@@ -1623,9 +1623,10 @@ positive lead, a new quotation and a new lead are) is in TBO Smart's `docs/hub-l
   ERP site refuses is skipped, one failure doesn't stop the rest, and the whole run is
   silent while the ERP site is older.
 - **Log call** (`LogCallDialog.vue`, `helpdesk.api.leads.log_call(lead, outcome, note,
-  callback_at)`, POST): a *Log call* button on the lead page beside Call, for calls made outside
-  MyOperator. The six outcomes are the ones Today's calls has (Connected, Not answered, Busy,
-  Call back with a time, Not interested, Wrong number), each with its icon, and a line says
+  callback_at)`, POST): for calls made outside MyOperator. **Hidden on the lead page since
+  2026-12-04** (the button and dialog are no longer mounted in `Lead.vue`; `LogCallDialog.vue` and
+  the API are kept so it can be put back). The six outcomes are the ones Today's calls has
+  (Connected, Not answered, Busy, Call back with a time, Not interested, Wrong number), each with its icon, and a line says
   what it does to the stage. The ERP site records an outgoing call as the signed-in person
   (which counts in the report), sets the lead's last call result and moves its stage (below).
   Shown only with `can_log_call`; the person's cached reads are cleared after it, and the
