@@ -1581,8 +1581,27 @@ class ChatwootClient:
             },
         )
 
-    def get_messages(self, conversation_id: int):
-        return self.request("GET", f"/conversations/{conversation_id}/messages")
+    def get_messages(self, conversation_id: int, before: int | None = None):
+        """The latest 20 messages, oldest first; with `before`, the 20 before that message."""
+        path = f"/conversations/{conversation_id}/messages"
+        if before:
+            path += f"?before={cint(before)}"
+        return self.request("GET", path)
+
+    # --- the copy of Chatwoot's history (phase 36.6, helpdesk.chatwoot_history): reads only ---
+
+    def list_conversations(self, page: int):
+        """One page (25) of every conversation of the account, oldest first:
+        {"data": {"payload": [...]}}."""
+        return self.request(
+            "GET",
+            "/conversations?status=all&assignee_type=all&sort_by=created_at_asc"
+            f"&page={cint(page)}",
+        )
+
+    def get_contact(self, contact_id: int):
+        """The contact with its inboxes and their source ids (the customer's id on each)."""
+        return self.request("GET", f"/contacts/{cint(contact_id)}")
 
     def post_message(
         self,

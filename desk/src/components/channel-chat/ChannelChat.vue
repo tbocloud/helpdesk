@@ -47,6 +47,10 @@
         }}</span>
         <span aria-hidden="true" class="chl-rule" />
       </div>
+      <!-- Chatwoot's history copied in (phase 36.6): one line above the copied messages -->
+      <div v-if="row.copiedLine" class="chl-line">
+        {{ __("Earlier messages copied from Chatwoot") }}
+      </div>
 
       <!-- Chatwoot's own lines and the system's -->
       <div v-if="row.kind === 'system'" class="my-1.5 flex justify-center">
@@ -261,6 +265,7 @@ type Row = {
   last: boolean;
   day: string;
   ticketLine: string;
+  copiedLine: boolean;
 };
 
 const rows = computed<Row[]>(() => {
@@ -283,6 +288,7 @@ const rows = computed<Row[]>(() => {
         m.ticket && m.ticket !== (previous?.ticket || "") && !m.comment
           ? m.ticket
           : "",
+      copiedLine: !!m.copied && (i === 0 || !before?.copied),
     };
   });
   // runs: the same sender, side by side, no day or ticket line between

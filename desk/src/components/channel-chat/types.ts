@@ -20,6 +20,8 @@ export type ChatMessage = {
   status: string;
   error: string;
   files: FileItem[];
+  // copied from Chatwoot's history, not received live (phase 36.6)
+  copied?: boolean;
   // the ticket it came in on (phase 39)
   ticket?: string;
   // a ticket comment shown as a note (phase 39, the ticket page)

@@ -24,7 +24,8 @@
 		"sent_at",
 		"status",
 		"column_break_delivery",
-		"error"
+		"error",
+		"copied_from_chatwoot"
 	],
 	"fields": [
 		{
@@ -163,12 +164,20 @@
 			"fieldtype": "Small Text",
 			"label": "Why It Failed",
 			"read_only": 1
+		},
+		{
+			"default": "0",
+			"description": "Copied from Chatwoot's history when TBO Chat was switched off (phase 36.6), not received live.",
+			"fieldname": "copied_from_chatwoot",
+			"fieldtype": "Check",
+			"label": "Copied from Chatwoot",
+			"read_only": 1
 		}
 	],
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-03 18:00:00.000000",
+	"modified": "2026-12-05 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Message",
