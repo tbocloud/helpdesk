@@ -119,7 +119,7 @@
               </span>
               <span class="shrink-0 text-sm text-ink-gray-7 sm:w-32">
                 <span class="font-mono tabular-nums">{{
-                  __("{0} of {1} ticked", row.ticked, row.total)
+                  __("{0} of {1} answered", row.ticked, row.total)
                 }}</span>
                 <span class="block text-p-xs text-ink-gray-6">
                   {{

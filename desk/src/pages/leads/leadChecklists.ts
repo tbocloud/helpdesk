@@ -7,28 +7,45 @@ export interface ChecklistItem {
   id: string;
   label: string;
   multiline?: boolean;
+  /** a Yes / No question: what to ask for on a Yes (a link, say), if anything */
+  detail?: string;
 }
 
 export interface ChecklistColumn {
   id: string;
   label: string;
+  /** shown below the others (notes, say) */
+  wide?: boolean;
 }
 
 export type ChecklistPart =
-  | { kind: "fields" | "checks"; items: ChecklistItem[] }
+  | { kind: "fields" | "yesno"; items: ChecklistItem[] }
+  | {
+      kind: "picks";
+      /** each box ticked has notes */
+      notes: boolean;
+      items: ChecklistItem[];
+    }
+  | {
+      kind: "checks";
+      /** where the rows the salesperson adds are kept: `AddedRow[]` */
+      id: string;
+      items: ChecklistItem[];
+    }
   | {
       kind: "table";
       id: string;
       columns: ChecklistColumn[];
       /** fixed rows: each one's label is the first column */
       rows: string[];
-      /** an open table starts with this many empty rows and takes more */
+      /** the empty rows of an open table on the printed blank form */
       blank_rows: number;
-      /** each row has a box to tick */
+      /** each row is tracked as covered, and in which meeting */
       ticks: boolean;
     };
 
 export type TablePart = Extract<ChecklistPart, { kind: "table" }>;
+export type ChecksPart = Extract<ChecklistPart, { kind: "checks" }>;
 
 export interface ChecklistSection {
   id: string;
@@ -38,10 +55,28 @@ export interface ChecklistSection {
   parts: ChecklistPart[];
 }
 
+/** `done` (covered) once its notes are written: the server sets it, and `round`, on save */
 export interface Check {
   done: boolean;
   notes: string;
-  /** the meeting it was ticked in (1 for the first); the server sets it on save */
+  /** the meeting it was covered in (1 for the first) */
+  round?: number;
+}
+
+/** A box to tick (`picks`): `round` is the meeting it was ticked in */
+export interface Pick {
+  done: boolean;
+  /** with the part's `notes`, while ticked */
+  notes?: string;
+  round?: number;
+}
+
+/** A Yes / No question's answer: `done` once answered (the server sets it, and `round`) */
+export interface YesNo {
+  done: boolean;
+  answer: "Yes" | "No" | "";
+  /** asked for on a Yes */
+  detail: string;
   round?: number;
 }
 
@@ -60,8 +95,11 @@ export interface ChecklistMeeting {
   saved_by_name: string;
 }
 
-/** keyed by item id: a field's text, a check, or a table's rows */
-export type ChecklistAnswers = Record<string, string | Check | TableRow[]>;
+/** keyed by item id: a field's text, a check, or the rows of a table or added to checks */
+export type ChecklistAnswers = Record<
+  string,
+  string | Check | Pick | YesNo | TableRow[]
+>;
 
 export interface LeadChecklist {
   name: string;
@@ -146,8 +184,32 @@ export function formAnswers(
         answers[part.id] = tableRows(part, saved[part.id] as TableRow[]);
         continue;
       }
+      if (part.kind === "checks")
+        answers[part.id] = savedRows(saved[part.id]).map((row) =>
+          addedRow(row)
+        );
       for (const item of part.items) {
         const value = saved[item.id];
+        if (part.kind === "picks") {
+          answers[item.id] = {
+            done: !!(value as Pick)?.done,
+            ...(part.notes ? { notes: (value as Pick)?.notes ?? "" } : {}),
+            ...((value as Pick)?.round ? { round: (value as Pick).round } : {}),
+          };
+          continue;
+        }
+        if (part.kind === "yesno") {
+          const said = (value as YesNo)?.answer;
+          answers[item.id] = {
+            done: !!(value as YesNo)?.done,
+            answer: said === "Yes" || said === "No" ? said : "",
+            detail: (value as YesNo)?.detail ?? "",
+            ...((value as YesNo)?.round
+              ? { round: (value as YesNo).round }
+              : {}),
+          };
+          continue;
+        }
         answers[item.id] =
           part.kind === "checks"
             ? {
@@ -166,10 +228,25 @@ export function formAnswers(
   return answers;
 }
 
+function savedRows(saved: ChecklistAnswers[string] | undefined) {
+  return Array.isArray(saved) ? saved : [];
+}
+
+/** A fixed table's rows, or an open one's saved rows (one empty row to start with). */
 function tableRows(part: TablePart, saved: TableRow[] | undefined) {
-  const given = Array.isArray(saved) ? saved : [];
-  const count = part.rows.length || Math.max(part.blank_rows, given.length);
+  const given = savedRows(saved);
+  const count = part.rows.length || Math.max(1, given.length);
   return Array.from({ length: count }, (_, i) => emptyRow(part, given[i]));
+}
+
+/** A row added to a list of checks: a topic and its notes. */
+export function addedRow(from: TableRow = {}): TableRow {
+  return {
+    ...(from.done ? { done: true } : {}),
+    ...(from.done && from.round ? { round: from.round } : {}),
+    topic: String(from.topic ?? ""),
+    notes: String(from.notes ?? ""),
+  };
 }
 
 /** A table row with every column it stores (a fixed table's first column is its label). */
@@ -186,8 +263,37 @@ export function storedColumns(part: TablePart) {
   return part.rows.length ? part.columns.slice(1) : part.columns;
 }
 
-/** Ticked boxes out of all of them (checks and the rows of fixed tables with boxes), and
- * how many of them at meeting `meetingNo` (a box ticked and not saved yet counts there). */
+/** Whether a box is ticked, or something is written in a check (its notes), a table row
+ * (any column) or a Yes / No question (answered). */
+export function isCovered(answer: Check | Pick | YesNo | TableRow | undefined) {
+  const content = Object.entries(answer ?? {}).filter(
+    ([key]) => key !== "done" && key !== "round"
+  );
+  if (!content.length) return !!answer?.done;
+  return content.some(([, value]) => String(value ?? "").trim() !== "");
+}
+
+/** The tracked answers of one part: a list's checks (not the rows added), or a fixed table's
+ * tracked rows. */
+export function trackedAnswers(
+  part: ChecklistPart,
+  answers: ChecklistAnswers
+): (Check | Pick | YesNo | TableRow)[] {
+  // a box counts by its tick, not its notes
+  if (part.kind === "picks")
+    return part.items.map((item) => {
+      const { done, round } = answers[item.id] as Pick;
+      return { done, round };
+    });
+  if (part.kind === "checks" || part.kind === "yesno")
+    return part.items.map((item) => answers[item.id] as Check | YesNo);
+  if (part.kind === "table" && part.rows.length && part.ticks)
+    return answers[part.id] as TableRow[];
+  return [];
+}
+
+/** Items written in out of all the tracked ones (checks and tracked fixed rows), and how
+ * many of them at meeting `meetingNo` (one written in and not saved yet counts there). */
 export function tickCount(
   checklist: LeadChecklist,
   answers: ChecklistAnswers,
@@ -198,24 +304,20 @@ export function tickCount(
   let atMeeting = 0;
   for (const section of checklist.sections) {
     for (const part of section.parts) {
-      let boxes: { done?: boolean }[] = [];
-      if (part.kind === "checks")
-        boxes = part.items.map((item) => answers[item.id] as Check);
-      else if (part.kind === "table" && part.rows.length && part.ticks)
-        boxes = answers[part.id] as TableRow[];
+      const boxes = trackedAnswers(part, answers);
       total += boxes.length;
-      const done = boxes.filter((box) => box?.done);
+      const done = boxes.filter(isCovered);
       ticked += done.length;
       atMeeting += done.filter(
-        (box) => !(box as Check).round || (box as Check).round === meetingNo
+        (box) => !box.round || box.round === meetingNo
       ).length;
     }
   }
   return { ticked, total, atMeeting };
 }
 
-/** The meeting each ticked item was saved as covered in, by item id ("<table>:<row>" for a
- * table row): what the form puts below the items still to go through. */
+/** The meeting each item was saved as covered in, by item id ("<list>:<row>" for a table
+ * row or an added row): what the form puts below the items still to go through. */
 export function savedRounds(answers: ChecklistAnswers) {
   const rounds: Record<string, number> = {};
   for (const [id, value] of Object.entries(answers)) {
