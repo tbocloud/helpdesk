@@ -141,7 +141,11 @@ def request_action(
         extra=_extra(extra),
         ticket=ticket or None,
     )
-    return actions.as_dict(frappe.get_doc(actions.ACTION, asked["approval"]))
+    # the same app on the same site asked while a card is open: that request, joined
+    return {
+        **actions.as_dict(frappe.get_doc(actions.ACTION, asked["approval"])),
+        "joined": bool(asked.get("joined")),
+    }
 
 
 @frappe.whitelist()

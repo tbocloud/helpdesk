@@ -17,6 +17,7 @@ from helpdesk.api import chat_settings
 from helpdesk.copilot import assistant, people, teams
 from helpdesk.test_utils import (
     TEST_TEAMS_CHANNEL_URL,
+    TEST_TEAMS_DIRECT_URL,
     call_as_user,
     create_agent,
     enable_chat_notifications,
@@ -304,6 +305,17 @@ class TestTheBotStaysQuietInChannels(BotCase):
             ["personal"],
         )
 
+    def test_a_team_scoped_app_declares_its_channel_support(self):
+        # the Teams admin centre refuses a team-scoped app without supportsChannelFeatures, which
+        # exists from manifest 1.25 on (1.0.7 was refused, 4 Dec 2026)
+        manifest = teams.manifest()
+        self.assertEqual(manifest["manifestVersion"], "1.25")
+        self.assertEqual(
+            manifest["$schema"],
+            "https://developer.microsoft.com/en-us/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
+        )
+        self.assertEqual(manifest["supportsChannelFeatures"], "tier1")
+
 
 class SendersCase(BotCase):
     def setUp(self):
@@ -576,6 +588,134 @@ class TestWhoTheBotCantReach(SendersCase):
         for method in ("get_settings", "send_test_of_each_kind"):
             with self.assertRaises(frappe.PermissionError):
                 call_as_user(AGENT[0], API + method)
+
+
+class TestTeamsRefusesAPerson(SendersCase):
+    """Teams answers BotDisabledByAdmin (or the app was removed, or the person blocked the bot):
+    that person is reached the other way, without an Error Log each time, and listed as one the
+    bot can't reach (Arun, 4 Dec 2026)."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat()
+        self.user = create_agent("refused@one-bot.example").name
+        self.personal = "a:refused-personal"
+        frappe.get_doc(
+            {
+                "doctype": teams.TEAMS_USER,
+                "aad_object_id": "aad-refused",
+                "user": self.user,
+                "email": self.user,
+                "service_url": SERVICE,
+                "conversation_id": self.personal,
+            }
+        ).insert(ignore_permissions=True)
+        self.refusal = "BotDisabledByAdmin"
+
+    def fake_call(self, method, service_url, path, body=None):
+        if method == "POST" and self.personal in path and self.refusal:
+            self.calls.append((method, service_url, path, body))
+            raise teams.TeamsError(
+                "Bot Framework POST: 403 BotDisabledByAdmin", code=self.refusal
+            )
+        return super().fake_call(method, service_url, path, body)
+
+    def row(self):
+        return frappe.get_doc(teams.TEAMS_USER, {"user": self.user})
+
+    def tries(self) -> int:
+        return len([c for c in self.calls if self.personal in c[2]])
+
+    def test_a_refused_person_gets_the_workflow_and_no_error_is_logged(self):
+        with patch.object(chat_notifications.frappe, "log_error") as logged:
+            route = chat_notifications.direct_route(self.user, "Your ticket moved")
+            self.assertEqual(route, chat_notifications.WORKFLOWS)
+            self.assertEqual(self.workflow_urls(), [TEST_TEAMS_DIRECT_URL])
+            row = self.row()
+            self.assertTrue(row.refused_since)
+            self.assertEqual(
+                row.refused_reason,
+                "The Teams admin has blocked the app for this person.",
+            )
+            # the next message doesn't ask Teams again for a day
+            self.assertFalse(teams.reachable(self.user))
+            chat_notifications.direct_route(self.user, "And again")
+            self.assertEqual(self.tries(), 1)
+            self.assertEqual(len(self.workflow_urls()), 2)
+        logged.assert_not_called()
+        (listed,) = [
+            p for p in chat_settings.unreachable_people() if p["user"] == self.user
+        ]
+        self.assertEqual(
+            listed["why"], "The Teams admin has blocked the app for this person."
+        )
+
+    def test_each_refusal_teams_gives_counts(self):
+        for code, words in (
+            ("BotNotInConversationRoster", "The app isn't installed"),
+            ("ConversationBlockedByUser", "This person has blocked the bot."),
+        ):
+            self.row().db_set({"refused_since": None, "refused_reason": None})
+            self.refusal = code
+            self.assertFalse(
+                chat_notifications.send_by_copilot_bot(self.user, "Hi", None)
+            )
+            self.assertIn(words, self.row().refused_reason)
+
+    def test_the_bot_tries_again_a_day_later_and_when_they_write(self):
+        chat_notifications.direct_route(self.user, "Blocked")
+        self.row().db_set("refused_since", frappe.utils.add_to_date(None, hours=-25))
+        self.assertTrue(teams.reachable(self.user))
+        self.refusal = None  # the admin has installed it for them since
+        self.assertEqual(
+            chat_notifications.direct_route(self.user, "Now it works"),
+            chat_notifications.BOT,
+        )
+        self.assertFalse(self.row().refused_since)
+        self.assertNotIn(
+            self.user, [p["user"] for p in chat_settings.unreachable_people()]
+        )
+        # refused again, then they write to the bot in their personal chat
+        self.refusal = "BotDisabledByAdmin"
+        chat_notifications.direct_route(self.user, "Blocked again")
+        self.assertTrue(self.row().refused_since)
+        teams.remember(
+            {
+                "from": {"id": "29:refused", "aadObjectId": "aad-refused"},
+                "conversation": {"id": self.personal, "conversationType": "personal"},
+                "serviceUrl": SERVICE,
+            }
+        )
+        self.assertFalse(self.row().refused_since)
+        self.assertTrue(teams.reachable(self.user))
+
+    def test_other_failures_are_still_errors(self):
+        self.refusal = None
+        self.fail_posts = True  # a 403 without Bot Framework's code
+        with patch.object(chat_notifications.frappe, "log_error") as logged:
+            self.assertEqual(
+                chat_notifications.direct_route(self.user, "Hi"),
+                chat_notifications.WORKFLOWS,
+            )
+        self.assertEqual(
+            logged.call_args.kwargs["title"], chat_notifications.BOT_DIRECT_ERROR
+        )
+        self.assertFalse(self.row().refused_since)
+        self.assertTrue(teams.reachable(self.user))
+
+    def test_a_copilot_card_waits_in_the_persons_panel(self):
+        reply = assistant.card("A deploy waits for you", ["Approve or reject it"])
+        with patch.object(assistant.frappe, "log_error") as logged:
+            channel = assistant.send(self.user, reply)
+        logged.assert_not_called()
+        self.assertEqual(channel, "Web")
+        message = frappe.get_last_doc(assistant.MESSAGE, {"user": self.user})
+        self.assertEqual(
+            frappe.db.get_value(assistant.CHAT, message.chat, "channel"), "Web"
+        )
+        # the next card goes to the panel at once
+        self.assertEqual(assistant.send(self.user, reply), "Web")
+        self.assertEqual(self.tries(), 1)
 
 
 class TestATestOfEachKind(SendersCase):

@@ -155,6 +155,13 @@ System Managers only). No new storage: it is the same Single the desk form edits
     Agent, enabled user) without an HDS Teams User row holding their personal chat, with a
     one-line hint: the Teams admin installs the app for the staff in Teams admin center → Teams
     apps → Manage apps → TBO Copilot → Users and groups → Install for.
+    Also listed, with the reason: agents Teams refused in the last day. When Bot Framework
+    answers `BotDisabledByAdmin` (the Teams admin blocked the app for them),
+    `BotNotInConversationRoster` (the app was removed for them) or `ConversationBlockedByUser`,
+    `teams.send_card` keeps it on their HDS Teams User (*Teams refused since*, *Why Teams
+    refused*) and raises `teams.Unreachable`: the message goes the other way (the Workflow, the
+    TBO Support panel, email) with no Error Log, and the bot leaves them for a day, or until they
+    write to it in their personal chat.
     A warning shows while the bot is off (HDS Copilot Settings → Teams bot).
 - **Microsoft Teams Workflows** (Teams only): Direct Message Workflow URL and Escalation
   Channel Workflow URL, the fallback. **Slack** (Slack only): Bot Token and Escalation

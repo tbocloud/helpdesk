@@ -674,7 +674,9 @@ runs is what the approver saw.
   `api.copilot_actions.decide_action` (a reason is needed to reject).
 - The caller runs the action after Approve: `actions.approved_for(kind, payload, user)` finds the
   live approval of exactly that payload for that person; `actions.mark_executed(name, ok, log)` keeps
-  the outcome (Executed / Failed). Every record expires **60 minutes** after it was asked, run or not.
+  the outcome (Executed / Failed). Every record expires **60 minutes** after it was asked, run or not,
+  except an approved Press deploy waiting for its bench group: it has its own two-hour limit (see
+  Press tools, "One deploy at a time per bench group").
 - `actions.remind_and_escalate` (every 15 minutes): a reminder at 15 minutes, the managers at 45,
   expiry at 60.
 - Endpoints for the desktop app and the panel (agents only): `request_action_approval`,
@@ -810,8 +812,50 @@ is the guard**:
     new code, and asks nobody to approve yet.
   - **a bench group named:** the whole group, every site, as before (or only the named apps).
   - The approved payload carries `apps` and `sites`; `as_copilot_asks` checks them like any
-    argument. What changed between the card and Approve (the app deployed meanwhile, the site
-    moved) runs nothing: the request is marked failed with the reason.
+    argument. A site moved off the group between the card and Approve runs nothing: the request
+    is marked failed with the reason. An app deployed meanwhile is skipped (see below).
+- **One deploy at a time per bench group** (the owner, 4 Dec 2026: two people asked for the same
+  deploy, two cards went out and Press ran two deploys of TBO Team v16 at once):
+  - **The same app on the same site is one card.** While a deploy request is open (pending, or
+    approved and not run yet), anyone asking for apps it already takes to sites it already moves
+    gets no second card: `press_tools.covers` (a whole-group request covers each of its sites,
+    "every app with new code" covers each app). This is checked before "no new code" (an app
+    being deployed may show none). They are added to the request (`also_asked_by`, written under
+    the row's lock), hear "*Name* already asked for the same at 10:52; it is waiting for *X* to
+    approve", and get its outcome, a rejection or an expiry included. The desktop API answers
+    with that request and `joined: true`.
+  - **Another app or another site is its own card.** When it partly meets an open request (the
+    same app to a site both name), its card says so: "helpdesk is also in *Name*'s open request
+    TBO-ACT-…".
+  - **An approved deploy starts only while nothing else deploys its bench group.** Approve
+    queues the deploy's background job; when that job runs, Copilot takes the group's lock (Redis SET NX, `copilot:press-deploy:<group>`, kept two
+    minutes after a start until Press shows the deploy). Right before Press is asked to deploy,
+    the lock is checked and renewed in one Redis step: a request whose lock lapsed and was taken
+    by another never reaches Press, and only the holder renews or frees it. Press is the last
+    guard: its Bench Update refuses a deploy of a group that is deploying ("A deploy for this
+    bench is already in progress"), and a request Press refuses that way waits instead of
+    failing. When the deploy call times out or the connection drops after the request left,
+    Press may be building it anyway: the group stays locked for the lock's full ten minutes,
+    nothing retries by itself, and the request fails with "Press did not answer in time, so the
+    deploy may have started anyway … look at the bench group in Press before asking again". Copilot asks Press
+    (`deploy_information`: `deploy_in_progress`, `has_running_release_pipeline`). Busy: the
+    request stays Approved with `waiting_since`, its card says "Approved, waiting for the running
+    deploy", the people who asked hear it once, and the Infrastructure people get one line (from
+    Copilot People, never a name in code). `press_tools.start_waiting_deploys` (every minute)
+    starts the oldest waiting deploy of a group once Press is free; the hourly expiry leaves a
+    waiting request alone.
+  - **What the earlier deploy brought is skipped.** At the start, an app with no new code any
+    more is left out ("helpdesk had no new code any more (already deployed), so only galom
+    went"). With nothing new at the group, each named site (every site when none is named) is
+    checked with Press's `check_for_updates`: a site still on an older bench (an earlier deploy
+    moved only other sites) is never called deployed; the request fails with "… still run an
+    older build of it. Ask Copilot to update …", and moving the site is its own approved action
+    (`update_site`, whose job Copilot follows). With no site behind, nothing is deployed and the
+    request is done, not failed: "Already deployed with the deploy *Name* asked for at 11:20",
+    naming a deploy only when exactly one Copilot deploy of the last hours could have brought it.
+  - **Two hours at most** (`DEPLOY_WAIT_MINUTES`): then "Not run: … stayed busy with another
+    deploy for 2 hours. Ask again when it is free", to the people who asked and the
+    Infrastructure people.
 - **Database downloads** (the owner, 4 Dec 2026: "I want the latest db of this site"; `copilot/press_downloads.py`):
   - **Offsite backups only.** Press signs a download link only for a backup's offsite copy
     (`press.api.site.get_backup_link`: a presigned S3 link, valid for Press Settings'

@@ -59,6 +59,77 @@ def is_expired(approval, now=None) -> bool:
 # --- asking -------------------------------------------------------------------------------
 
 
+def locked(approval, *fields):
+    """`approval` with `fields` as the database holds them now, read under the row's lock. On
+    MariaDB (REPEATABLE READ, Frappe's default there) a plain read later in a transaction can see
+    the transaction's older snapshot; a locking read sees the newest committed row (CodeRabbit,
+    PR #410). Returns `approval`."""
+    row = frappe.db.get_value(
+        ACTION, approval.name, list(fields), as_dict=True, for_update=True
+    )
+    for field in fields:
+        approval.set(field, (row or {}).get(field))
+    return approval
+
+
+def also_asked(approval) -> list[str]:
+    """The people who asked for the same thing while this request was open (one per line)."""
+    return [u for u in (approval.get("also_asked_by") or "").splitlines() if u.strip()]
+
+
+def add_asker(approval, user: str) -> bool | None:
+    """`user` asked for exactly what `approval` already covers: no second card; they are added and
+    hear how it went. False when they asked it themselves or are on it already; None when the
+    request ended (decided, run or expired) before the lock was taken, so they would hear nothing:
+    the caller treats the ask as a new one. The status and the list are read and written under
+    the row's lock, so two people joining at once both stay on it."""
+    row = frappe.db.get_value(
+        ACTION,
+        approval.name,
+        ["status", "expires_at", "also_asked_by", "waiting_since"],
+        as_dict=True,
+        for_update=True,
+    )
+    if not row or row.status not in (PENDING, APPROVED) or is_expired(row):
+        return None
+    # what the person is told comes from the row as it is now
+    approval.status, approval.waiting_since = row.status, row.waiting_since
+    people = [u for u in (row.also_asked_by or "").splitlines() if u.strip()]
+    if user == approval.requested_by or user in people:
+        return False
+    people.append(user)
+    frappe.db.set_value(
+        ACTION, approval.name, "also_asked_by", "\n".join(people), update_modified=False
+    )
+    approval.also_asked_by = "\n".join(people)
+    return True
+
+
+def tell_also_asked(approval, text: str):
+    """The people who joined a request hear how it ended when it is rejected or expires (a deploy's
+    outcome reaches them through press_tools._report)."""
+    from helpdesk.copilot import assistant
+
+    locked(approval, "also_asked_by")
+    for person in also_asked(approval):
+        try:
+            assistant.send(
+                person,
+                assistant.text_card(
+                    _("{0}: {1}").format(approval.title, text), "warning"
+                ),
+                action_approval=approval.name,
+                ticket=approval.ticket,
+            )
+        except Exception:
+            frappe.log_error(title=f"Copilot could not tell the end of {approval.name}")
+
+
+def askers(approval) -> list[str]:
+    """Everyone told how the action went: the person who asked, then the others who asked too."""
+    return list(dict.fromkeys([approval.requested_by, *also_asked(approval)]))
+
+
 def open_request(kind: str, digest: str, user: str):
     """The person's own live request for the same payload: Pending, or Approved and not yet run."""
     name = frappe.db.get_value(
@@ -274,9 +345,13 @@ def may_act(user: str, risk: str = "normal") -> bool:
 def may_decide(approval, user: str) -> str | None:
     """Why `user` may not decide `approval`, or None when they may: everyone `_may_steps` names
     (a normal action: Infrastructure, Infrastructure Senior and the Leaders; a risky one:
-    Infrastructure Senior and the Leaders), never the requester."""
+    Infrastructure Senior and the Leaders), never the requester nor anyone who joined the
+    request."""
     if user == approval.requested_by:
         return _("You asked for this action, so someone else must approve it.")
+    if user in also_asked(approval):
+        # joining someone's request is asking for it too (CodeRabbit, PR #410)
+        return _("You asked for this action too, so someone else must approve it.")
     if may_act(user, approval.risk):
         return None
     if approval.risk == "senior":
@@ -298,8 +373,9 @@ def _follow_up(approval):
 
 def decide(name: str, user: str, approve: bool, note: str = "", via: str = "Web"):
     """The first decision wins; an expired request is refused and marked so."""
-    frappe.db.get_value(ACTION, name, "status", for_update=True)
-    approval = frappe.get_doc(ACTION, name)
+    approval = locked(
+        frappe.get_doc(ACTION, name), "status", "expires_at", "also_asked_by"
+    )
     if approval.status != PENDING:
         who = (
             frappe.utils.get_fullname(approval.decided_by)
@@ -331,6 +407,18 @@ def decide(name: str, user: str, approve: bool, note: str = "", via: str = "Web"
     )
     refresh_cards(name)
     _follow_up(approval)
+    if not approve:
+        tell_also_asked(
+            approval,
+            " ".join(
+                part
+                for part in (
+                    _("Rejected by {0}.").format(frappe.utils.get_fullname(user)),
+                    (note or "").strip(),
+                )
+                if part
+            ),
+        )
     if approve and approval.kind in EXECUTORS:
         frappe.enqueue(
             EXECUTORS[approval.kind],
@@ -348,6 +436,12 @@ def expire(approval):
     )
     refresh_cards(approval.name)
     _follow_up(approval)
+    tell_also_asked(
+        approval,
+        _("Not decided within {0} minutes, so it expired; ask again.").format(
+            EXPIRES_MINUTES
+        ),
+    )
 
 
 # --- executing ---------------------------------------------------------------------------
@@ -371,9 +465,9 @@ def approved_for(kind: str, payload: dict, user: str):
 
 
 def mark_executed(name: str, ok: bool, log: str = ""):
-    """After the caller ran the approved action: the outcome, kept on the record."""
-    frappe.db.get_value(ACTION, name, "status", for_update=True)
-    approval = frappe.get_doc(ACTION, name)
+    """After the caller ran the approved action: the outcome, kept on the record, and the record
+    as it is now (everyone who asked, a join a moment ago included)."""
+    approval = locked(frappe.get_doc(ACTION, name), "status", "also_asked_by")
     if approval.status != APPROVED:
         frappe.throw(
             _("Only an approved action can be marked as run; this one is {0}.").format(
@@ -404,6 +498,10 @@ def remind_and_escalate(now=None):
         ACTION, filters={"status": ["in", (PENDING, APPROVED)]}, pluck="name"
     ):
         approval = frappe.get_doc(ACTION, name)
+        if approval.get("waiting_since"):
+            # an approved deploy waiting for Press: press_tools.start_waiting_deploys starts it,
+            # or ends it after its own limit with the reason (never "not decided in time")
+            continue
         if is_expired(approval, now):
             expire(approval)
         elif approval.status == PENDING:
@@ -508,8 +606,11 @@ def decided_card(approval) -> dict:
         if approval.decided_at
         else ""
     )
+    waiting = approval.status == APPROVED and approval.get("waiting_since")
     status = {
-        APPROVED: _("Approved"),
+        APPROVED: _("Approved, waiting for the running deploy")
+        if waiting
+        else _("Approved"),
         REJECTED: _("Rejected"),
         EXPIRED: _("Expired"),
         EXECUTED: _("Approved and run"),
@@ -658,6 +759,8 @@ def as_dict(approval) -> dict:
         "expires_at": str(approval.expires_at or "") or None,
         "executed_at": str(approval.executed_at or "") or None,
         "execution_log": approval.execution_log,
+        "waiting_since": str(approval.get("waiting_since") or "") or None,
+        "also_asked_by": also_asked(approval),
         "payload_hash": approval.payload_hash,
         "ticket": approval.ticket,
     }
