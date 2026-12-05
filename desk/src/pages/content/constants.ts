@@ -165,9 +165,13 @@ export interface ContentOccasion {
 // Text Editor fields store HTML; the dialogs edit plain text
 export function htmlToText(html?: string) {
   if (!html) return "";
-  const el = document.createElement("div");
-  el.innerHTML = html;
-  return el.innerText.trim();
+  // innerText of an element not on the page drops every line break, so the breaks are
+  // put back by hand: the inverse of textToHtml (<br> a line, <p> a blank line between)
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+  doc.querySelectorAll("li").forEach((el) => el.append("\n"));
+  doc.querySelectorAll("p, div").forEach((el) => el.append("\n\n"));
+  return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export function textToHtml(text: string) {
