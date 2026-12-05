@@ -16,6 +16,21 @@ from helpdesk.test_utils import create_agent
 from helpdesk.tests.test_copilot_press_tools import FakePress, PressCase
 
 SITE = "galom.tbo365.cloud"
+
+
+class FakeClock:
+    """time.monotonic and time.sleep for a watch that would take half an hour."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float):
+        self.now += seconds
+
+
 # galom's backups as press.api.site.backups lists them, newest first: one kept only on the server
 # (a backup taken through Press's API), then an offsite one with files, then an older offsite one
 BACKUPS = [
@@ -164,6 +179,26 @@ class TestTheDownloadCard(DownloadCase):
             s for s in self.sent if isinstance(s, tuple) and s[0] == self.helper
         ]
         self.assertIn("The newest offsite backup, taken 4 Dec, 03:00.", to_helper[1])
+
+    def test_a_card_that_could_not_be_given_leaves_no_executed_approval(self):
+        def refuse(user, reply, **links):
+            if user == self.helper:
+                raise RuntimeError("the chat could not be stored")
+            self.sent.append((user, reply["lines"]))
+
+        got = press_downloads.request(SITE, None, self.helper, "Teams")
+        title = f"Copilot could not send the download of {got['approval']}"
+        self.addCleanup(frappe.db.delete, "Error Log", {"method": title})
+        approval = frappe.get_doc(actions.ACTION, got["approval"])
+        with patch("helpdesk.copilot.assistant.send", side_effect=refuse):
+            actions.decide(approval.name, approval.assigned_to, True)
+        approval.reload()
+        self.assertEqual(approval.status, "Failed")
+        self.assertIn("could not be given", approval.execution_log)
+        self.assertNotIn("Download button sent", approval.execution_log)
+        self.assertTrue(frappe.db.exists("Error Log", {"method": title}))
+        # no grant: the button refuses until someone approves again
+        self.assertFalse(press_downloads.granted(self.helper, SITE, "database"))
 
     def test_a_payload_not_as_asked_runs_nothing(self):
         got = press_downloads.request(SITE, None, self.helper, "Teams")
@@ -337,11 +372,39 @@ class TestInChat(DownloadCase):
                 "site": SITE,
             },
         )
-        with patch("helpdesk.copilot.press_downloads.time.sleep"):
+        # a clock of its own: each wait moves it, and each answer of Press takes 5 seconds
+        clock = FakeClock()
+        answer = self.press.__call__
+
+        def slow_press(method, **args):
+            clock.sleep(5)
+            return answer(method, **args)
+
+        with patch("helpdesk.copilot.press.call", side_effect=slow_press), patch(
+            "helpdesk.copilot.press_downloads.time.monotonic", clock.monotonic
+        ), patch("helpdesk.copilot.press_downloads.time.sleep", clock.sleep):
             press_downloads.tell_when_done(self.one, "48300", SITE, "Backup")
         self.assertIn(
             "is still running after 30 minutes (job 48300)", self.sent[-1][1][0]
         )
+        # the 30 minutes hold, Press's own time counted (CodeRabbit, PR #412)
+        self.assertLessEqual(clock.now, press_downloads.FOLLOW_SECONDS)
+        self.assertGreater(clock.now, press_downloads.FOLLOW_SECONDS - 60)
+
+    def test_the_job_told_about_in_the_background_is_the_one_asked_about_next(self):
+        self.ask(self.one, "status of job 48213", {"intent": "press_job", "job": ""})
+        self.press.jobs.insert(
+            0,
+            {
+                "name": "48299",
+                "job_type": "Backup Site",
+                "status": "Success",
+                "site": SITE,
+            },
+        )
+        press_downloads.tell_when_done(self.one, "48299", SITE, "Backup")
+        (again,) = self.ask(self.one, "is it done?", {"intent": "press_job", "job": ""})
+        self.assertEqual(again["title"], "Backup Site job 48299: Success")
 
     def test_what_is_the_status_answers_the_job_not_the_site(self):
         # the owner's own message: Copilot's line pasted back with a question, read as a status ask
@@ -353,8 +416,7 @@ class TestInChat(DownloadCase):
         self.assertIn(["Duration", "0:00:41"], reply["facts"])
         # the follow outlives the whole watch (the long queue's own 1500 s would end it first)
         self.assertGreater(
-            press_downloads.FOLLOW_TIMEOUT,
-            press_downloads.FOLLOW_TRIES * press_downloads.FOLLOW_EVERY,
+            press_downloads.FOLLOW_TIMEOUT, press_downloads.FOLLOW_SECONDS
         )
         # the job asked about by name is the one "is it done?" means next
         (again,) = self.ask(self.one, "is it done?", {"intent": "press_job", "job": ""})

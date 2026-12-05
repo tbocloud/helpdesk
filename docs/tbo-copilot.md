@@ -871,15 +871,17 @@ is the guard**:
   - **Who:** the Infrastructure people, the Infrastructure Seniors and the Leaders (Copilot People;
     `actions.may_act`) get the card at once. Anyone else asks, and an approver decides (an Action
     Approval, kind Press, normal risk). After Approve, the person who asked gets the card and may
-    use its buttons for 24 hours (`GRANT_HOURS`).
+    use its buttons for 24 hours (`GRANT_HOURS`). A card that couldn't be given to them leaves the
+    request Failed, not Executed: they ask again.
   - **Which files:** the database unless asked; "files" means the public and private files (the
     database too only when it is asked for as well, "the db and files"), when the backup has them.
     An approval covers only the files it was approved for. The site config is never given: it holds the database password and the
     encryption key. The button refuses an onsite backup, another site's backup, and a file the
     backup lacks.
 - **Jobs followed to their end:** a backup still running when Copilot answers (after the first
-  three minutes) is followed in the background (`press_downloads.tell_when_done`, up to 30 minutes),
-  and the person hears "Backup of galom… finished: job 48299 success (0:01:20)".
+  three minutes) is followed in the background (`press_downloads.tell_when_done`, up to 30 minutes
+  by the clock, Press's answers counted), and the person hears "Backup of galom… finished: job
+  48299 success (0:01:20)". That job is then the one "is it done?" means.
 - **"What is the status?"** of a job answers that job, not its site: a job named in the message
   ("job m39c6j6bbn"; Press's names have a digit), else the last job Copilot told the person about
   (kept six hours). The intent `press_job` asks for it; a `press_status` message that names a job

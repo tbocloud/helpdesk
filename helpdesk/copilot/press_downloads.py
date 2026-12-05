@@ -41,12 +41,15 @@ FILE_WORDS = {
 }
 CONFIG_WORDS = ("config", "site config", "site_config", "site_config.json")
 GRANT_HOURS = 24  # an approved download stays open to the person who asked this long
-# a job is followed in the background for up to FOLLOW_TRIES x FOLLOW_EVERY seconds, under its
-# own RQ time limit: every wait plus every Press call at its longest, and a minute (the long
-# queue's 1500 s would end a 30-minute follow before it reports; CodeRabbit, PR #412)
-FOLLOW_TRIES = 90
+# a job is followed in the background for up to FOLLOW_MINUTES, looked at every FOLLOW_EVERY
+# seconds, under its own RQ time limit: the whole watch, one Press call at its longest and a
+# minute (the long queue's 1500 s would end a 30-minute follow before it reports; CodeRabbit,
+# PR #412)
+FOLLOW_MINUTES = 30
+FOLLOW_SECONDS = FOLLOW_MINUTES * 60
 FOLLOW_EVERY = 20
-FOLLOW_TIMEOUT = FOLLOW_TRIES * (FOLLOW_EVERY + press.TIMEOUT) + 60
+FOLLOW_TIMEOUT = FOLLOW_SECONDS + press.TIMEOUT + 60
+CARD_SAVEPOINT = "press_download_card"
 DONE = ("Success", "Failure", "Delivery Failure", "Cancelled")
 # "job m39c6j6bbn" in a message: Press's Agent Job names have a digit, so "job status" is no name
 JOB_RE = re.compile(r"\bjob\s*#?\s*((?=[a-z0-9]*\d)[a-z0-9]{5,})\b", re.I)
@@ -257,19 +260,21 @@ def execute_approved(approval, payload: dict):
             else _("{0} has no offsite backup in Press any more.").format(site)
         )
     if problem:
-        actions.mark_executed(approval.name, False, problem)
+        ok, log = False, problem
         reply = assistant.text_card(
             _("{0}: {1}").format(approval.title, problem), "warning"
         )
     else:
-        actions.mark_executed(
-            approval.name,
-            True,
-            _("Download button sent: backup {0} of {1}, taken {2}.").format(
-                backup.get("name"), site, _when(backup.get("creation"))
-            ),
+        ok, log = True, _("Download button sent: backup {0} of {1}, taken {2}.").format(
+            backup.get("name"), site, _when(backup.get("creation"))
         )
         reply = card(site, backup, files)
+    # the outcome first: it redraws every card of the approval (actions.refresh_cards), which
+    # would replace the Download buttons if the card came before it. A card that couldn't be
+    # stored undoes the outcome, so the approval is never Executed without its card
+    # (CodeRabbit, PR #412)
+    frappe.db.savepoint(CARD_SAVEPOINT)
+    actions.mark_executed(approval.name, ok, log)
     try:
         assistant.send(
             approval.requested_by,
@@ -278,8 +283,16 @@ def execute_approved(approval, payload: dict):
             ticket=approval.ticket,
         )
     except Exception:
+        frappe.db.rollback(save_point=CARD_SAVEPOINT)
         frappe.log_error(
             title=f"Copilot could not send the download of {approval.name}"
+        )
+        actions.mark_executed(
+            approval.name,
+            False,
+            _(
+                "The card with the Download button could not be given to {0}, so nothing was given: ask again."
+            ).format(frappe.utils.get_fullname(approval.requested_by)),
         )
 
 
@@ -417,14 +430,14 @@ def follow_later(user: str, job: dict | None, site: str, job_type: str) -> bool:
 
 
 def tell_when_done(user: str, job: str, site: str, job_type: str):
-    """Background: the job, watched every FOLLOW_EVERY seconds until it ends; then the person who
-    asked hears how it went."""
+    """Background: the job, watched every FOLLOW_EVERY seconds until it ends or FOLLOW_MINUTES
+    have passed; then the person who asked hears how it went."""
     from helpdesk.copilot import assistant
 
+    # a deadline, not a number of looks: Press's answers take time too (CodeRabbit, PR #412)
+    deadline = time.monotonic() + FOLLOW_SECONDS
     row = None
-    for attempt in range(FOLLOW_TRIES):
-        if attempt:
-            time.sleep(FOLLOW_EVERY)
+    while True:
         try:
             rows = press.get_list(
                 "Agent Job",
@@ -437,6 +450,11 @@ def tell_when_done(user: str, job: str, site: str, job_type: str):
         row = rows[0] if rows else row
         if row and row.get("status") in DONE:
             break
+        # the next look, its wait and its request (at most press.TIMEOUT), ends by the deadline
+        left = deadline - time.monotonic() - press.TIMEOUT
+        if left <= 0:
+            break
+        time.sleep(min(FOLLOW_EVERY, left))
     status = (row or {}).get("status") or _("unknown")
     done = status in DONE
     text = (
@@ -454,7 +472,7 @@ def tell_when_done(user: str, job: str, site: str, job_type: str):
             job_type,
             site,
             status.lower(),
-            FOLLOW_TRIES * FOLLOW_EVERY // 60,
+            FOLLOW_MINUTES,
             job,
         )
     )
@@ -465,6 +483,11 @@ def tell_when_done(user: str, job: str, site: str, job_type: str):
         )
     except Exception:
         frappe.log_error(title=f"Copilot could not tell the end of the Press job {job}")
+        return
+    # the job just told about is the one "is it done?" means next (CodeRabbit, PR #412)
+    remember_job(
+        user, {"name": job, "job_type": (row or {}).get("job_type") or job_type}, site
+    )
 
 
 def job_name(user: str, intent: dict, text: str) -> str | None:
