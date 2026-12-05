@@ -5,174 +5,385 @@
   >
     <header>
       <h3 :id="headingId" class="text-base-medium text-ink-gray-9">
-        {{ number }}. {{ section.title }}
+        <button
+          type="button"
+          class="flex w-full items-center gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+          :aria-expanded="open"
+          :aria-controls="bodyId"
+          @click="open = !open"
+        >
+          <LucideChevronRight
+            class="size-4 shrink-0 text-ink-gray-6 transition-transform"
+            :class="{ 'rotate-90': open }"
+            aria-hidden="true"
+          />
+          {{ number }}. {{ section.title }}
+          <span
+            v-if="!open && progress"
+            class="font-mono text-xs font-normal tabular-nums text-ink-gray-6"
+          >
+            {{ progress }}
+          </span>
+        </button>
       </h3>
-      <p v-if="section.intro" class="mt-0.5 text-p-sm text-ink-gray-6">
+      <p v-if="section.intro && open" class="mt-0.5 text-p-sm text-ink-gray-6">
         {{ section.intro }}
       </p>
     </header>
 
-    <template v-for="(part, index) in section.parts" :key="index">
-      <!-- items to tick, each with its notes: what is still to go through first, then what
-           an earlier meeting covered -->
-      <div v-if="part.kind === 'checks'" class="flex flex-col gap-2">
-        <template
-          v-for="group in checkGroups(part.items)"
-          :key="group.earlier ? 'earlier' : 'now'"
-        >
-          <p
-            v-if="group.earlier"
-            class="mt-1 text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
+    <div v-show="open" :id="bodyId" class="flex flex-col gap-3">
+      <template v-for="(part, index) in section.parts" :key="index">
+        <!-- items to go through, each with its notes: what is still to go through first,
+             then what an earlier meeting covered; then the rows added for what isn't listed -->
+        <div v-if="part.kind === 'checks'" class="flex flex-col gap-2">
+          <template
+            v-for="group in checkGroups(part.items)"
+            :key="group.earlier ? 'earlier' : 'now'"
           >
-            {{ __("Covered in earlier meetings ({0})", group.items.length) }}
-          </p>
-          <ul class="flex flex-col gap-2">
-            <li
-              v-for="item in group.items"
-              :key="item.id"
-              class="flex flex-col gap-1.5 rounded-lg p-2.5 sm:flex-row sm:items-start sm:gap-3"
-              :class="
-                group.earlier
-                  ? 'border border-outline-gray-2'
-                  : 'bg-surface-gray-1'
-              "
+            <p
+              v-if="group.earlier"
+              class="mt-1 text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
             >
-              <div class="flex flex-col gap-1 sm:w-2/5 sm:shrink-0 sm:pt-1.5">
-                <Checkbox
-                  v-model="check(item.id).done"
+              {{ __("Covered in earlier meetings ({0})", group.items.length) }}
+            </p>
+            <ul class="flex flex-col gap-2">
+              <li
+                v-for="item in group.items"
+                :key="item.id"
+                class="flex flex-col gap-1.5 rounded-lg p-2.5 sm:flex-row sm:items-start sm:gap-3"
+                :class="
+                  group.earlier
+                    ? 'border border-outline-gray-2'
+                    : 'bg-surface-gray-1'
+                "
+              >
+                <div class="flex flex-col gap-1 sm:w-2/5 sm:shrink-0 sm:pt-1.5">
+                  <span class="text-p-sm text-ink-gray-8">{{
+                    item.label
+                  }}</span>
+                  <span
+                    v-if="rounds[item.id]"
+                    class="w-fit rounded-full bg-surface-gray-2 px-2 py-0.5 text-2xs font-medium text-ink-gray-7"
+                  >
+                    {{ meetingLabel(rounds[item.id]) }}
+                  </span>
+                </div>
+                <FormControl
+                  v-model="check(item.id).notes"
+                  type="text"
                   size="sm"
-                  :label="item.label"
+                  class="min-w-0 flex-1"
+                  :placeholder="__('Notes')"
+                  :aria-label="__('Notes: {0}', item.label)"
+                />
+              </li>
+            </ul>
+          </template>
+          <ul v-if="rows(part).length" class="flex flex-col gap-2">
+            <li
+              v-for="(row, rowIndex) in rows(part)"
+              :key="rowIndex"
+              class="flex flex-col gap-1.5 rounded-lg bg-surface-gray-1 p-2.5 sm:flex-row sm:items-start sm:gap-3"
+            >
+              <div class="flex flex-col gap-1 sm:w-2/5 sm:shrink-0">
+                <FormControl
+                  v-model="row.topic"
+                  type="text"
+                  size="sm"
+                  :placeholder="__('Item')"
+                  :aria-label="__('Item {0}', rowIndex + 1)"
                 />
                 <span
-                  v-if="rounds[item.id]"
-                  class="ml-6 w-fit rounded-full bg-surface-gray-2 px-2 py-0.5 text-2xs font-medium text-ink-gray-7"
+                  v-if="rounds[`${part.id}:${rowIndex}`]"
+                  class="w-fit rounded-full bg-surface-gray-2 px-2 py-0.5 text-2xs font-medium text-ink-gray-7"
                 >
-                  {{ meetingLabel(rounds[item.id]) }}
+                  {{ meetingLabel(rounds[`${part.id}:${rowIndex}`]) }}
                 </span>
               </div>
+              <div class="flex min-w-0 flex-1 items-start gap-2">
+                <FormControl
+                  v-model="row.notes"
+                  type="text"
+                  size="sm"
+                  class="min-w-0 flex-1"
+                  :placeholder="__('Notes')"
+                  :aria-label="__('Notes: item {0}', rowIndex + 1)"
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  :aria-label="__('Remove item {0}', rowIndex + 1)"
+                  @click="removeRow(part, rowIndex)"
+                >
+                  <LucideX class="size-4" aria-hidden="true" />
+                </Button>
+              </div>
+            </li>
+          </ul>
+          <Button
+            v-if="rows(part).length < MAX_TABLE_ROWS"
+            class="self-start"
+            variant="subtle"
+            size="sm"
+            :label="__('Add row')"
+            @click="rows(part).push(addedRow())"
+          >
+            <template #prefix>
+              <LucidePlus class="size-4" aria-hidden="true" />
+            </template>
+          </Button>
+        </div>
+
+        <!-- boxes to tick, side by side; with notes, the ones ticked listed below with theirs -->
+        <div v-else-if="part.kind === 'picks'" class="flex flex-col gap-2">
+          <div
+            class="grid gap-x-4 gap-y-2 rounded-lg bg-surface-gray-1 p-2.5 sm:grid-cols-2 lg:grid-cols-3"
+          >
+            <div
+              v-for="item in part.items"
+              :key="item.id"
+              class="flex items-center gap-2"
+            >
+              <Checkbox
+                v-model="pick(item.id).done"
+                size="sm"
+                :label="item.label"
+              />
+              <span
+                v-if="rounds[item.id]"
+                class="w-fit rounded-full bg-surface-gray-2 px-2 py-0.5 text-2xs font-medium text-ink-gray-7"
+              >
+                {{ meetingLabel(rounds[item.id]) }}
+              </span>
+            </div>
+          </div>
+          <template v-if="part.notes">
+            <div
+              v-for="item in part.items.filter((i) => pick(i.id).done)"
+              :key="item.id"
+              class="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3"
+            >
+              <span class="text-p-sm text-ink-gray-8 sm:w-2/5 sm:shrink-0">
+                {{ item.label }}
+              </span>
               <FormControl
-                v-model="check(item.id).notes"
+                v-model="pick(item.id).notes"
                 type="text"
                 size="sm"
                 class="min-w-0 flex-1"
                 :placeholder="__('Notes')"
                 :aria-label="__('Notes: {0}', item.label)"
               />
-            </li>
-          </ul>
-        </template>
-      </div>
+            </div>
+          </template>
+        </div>
 
-      <!-- labelled answers -->
-      <div
-        v-else-if="part.kind === 'fields'"
-        class="grid gap-3"
-        :class="part.items[0]?.multiline ? '' : 'sm:grid-cols-2'"
-      >
-        <FormControl
-          v-for="item in part.items"
-          :key="item.id"
-          v-model="answers[item.id]"
-          :type="item.multiline ? 'textarea' : 'text'"
-          :rows="item.multiline ? 3 : undefined"
-          :label="item.label"
-        />
-      </div>
-
-      <!-- a table: one card a row, its columns side by side on a wide screen -->
-      <div v-else class="flex flex-col gap-2">
-        <fieldset
-          v-for="(row, rowIndex) in rows(part)"
-          :key="rowIndex"
-          class="flex flex-col gap-2 rounded-lg bg-surface-gray-1 p-2.5"
-        >
-          <legend class="sr-only">{{ rowLabel(part, rowIndex) }}</legend>
-          <div class="flex items-center justify-between gap-2">
-            <div v-if="part.ticks" class="flex flex-wrap items-center gap-2">
-              <Checkbox
-                v-model="row.done"
-                size="sm"
-                :label="rowLabel(part, rowIndex)"
+        <!-- Yes / No questions, a Yes asking for its detail (a link, say) -->
+        <ul v-else-if="part.kind === 'yesno'" class="flex flex-col gap-2">
+          <li
+            v-for="item in part.items"
+            :key="item.id"
+            class="flex flex-col gap-2 rounded-lg bg-surface-gray-1 p-2.5"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  :id="`${headingId}-${item.id}`"
+                  class="text-p-sm text-ink-gray-8"
+                >
+                  {{ item.label }}
+                </span>
+                <span
+                  v-if="rounds[item.id]"
+                  class="w-fit rounded-full bg-surface-gray-2 px-2 py-0.5 text-2xs font-medium text-ink-gray-7"
+                >
+                  {{ meetingLabel(rounds[item.id]) }}
+                </span>
+              </div>
+              <TabButtons
+                v-model="yesNo(item.id).answer"
+                :buttons="YES_NO"
+                :aria-labelledby="`${headingId}-${item.id}`"
               />
+            </div>
+            <FormControl
+              v-if="item.detail && yesNo(item.id).answer === 'Yes'"
+              v-model="yesNo(item.id).detail"
+              type="text"
+              size="sm"
+              :label="item.detail"
+            />
+          </li>
+        </ul>
+
+        <!-- labelled answers -->
+        <div
+          v-else-if="part.kind === 'fields'"
+          class="grid gap-3"
+          :class="part.items[0]?.multiline ? '' : 'sm:grid-cols-2'"
+        >
+          <FormControl
+            v-for="item in part.items"
+            :key="item.id"
+            v-model="answers[item.id]"
+            :type="item.multiline ? 'textarea' : 'text'"
+            :rows="item.multiline ? 3 : undefined"
+            :label="item.label"
+          />
+        </div>
+
+        <!-- a fixed table: one card a row, its columns side by side on a wide screen -->
+        <div v-else-if="part.rows.length" class="flex flex-col gap-2">
+          <fieldset
+            v-for="(row, rowIndex) in rows(part)"
+            :key="rowIndex"
+            class="flex flex-col gap-2 rounded-lg bg-surface-gray-1 p-2.5"
+          >
+            <legend class="sr-only">{{ part.rows[rowIndex] }}</legend>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm-medium text-ink-gray-8">
+                {{ part.rows[rowIndex] }}
+              </span>
               <span
                 v-if="rounds[`${part.id}:${rowIndex}`]"
-                class="rounded-full bg-surface-gray-2 px-2 py-0.5 text-2xs font-medium text-ink-gray-7"
+                class="w-fit rounded-full bg-surface-gray-2 px-2 py-0.5 text-2xs font-medium text-ink-gray-7"
               >
                 {{ meetingLabel(rounds[`${part.id}:${rowIndex}`]) }}
               </span>
             </div>
-            <span v-else class="text-sm-medium text-ink-gray-8">
-              {{ rowLabel(part, rowIndex) }}
-            </span>
-            <Button
-              v-if="!part.rows.length && rows(part).length > part.blank_rows"
-              variant="ghost"
-              size="sm"
-              :aria-label="__('Remove row {0}', rowIndex + 1)"
-              @click="rows(part).splice(rowIndex, 1)"
+            <div
+              class="grid gap-2"
+              :class="COLUMNS[storedColumns(part).length]"
             >
-              <LucideX class="size-4" aria-hidden="true" />
-            </Button>
-          </div>
-          <div class="grid gap-2" :class="COLUMNS[storedColumns(part).length]">
+              <FormControl
+                v-for="column in storedColumns(part)"
+                :key="column.id"
+                v-model="row[column.id]"
+                type="text"
+                size="sm"
+                :label="column.label"
+              />
+            </div>
+          </fieldset>
+        </div>
+
+        <!-- an open table: a line a row, the column names over the first; with a wide
+             column (notes) a card a row, that column below the others -->
+        <div v-else class="flex flex-col gap-2">
+          <div
+            v-for="(row, rowIndex) in rows(part)"
+            :key="rowIndex"
+            role="group"
+            :aria-label="__('Row {0}', rowIndex + 1)"
+            class="flex flex-col gap-2"
+            :class="{
+              'rounded-lg bg-surface-gray-1 p-2.5': wideColumns(part).length,
+            }"
+          >
+            <div class="flex items-end gap-2">
+              <div
+                class="grid min-w-0 flex-1 gap-2"
+                :class="COLUMNS[narrowColumns(part).length]"
+              >
+                <FormControl
+                  v-for="column in narrowColumns(part)"
+                  :key="column.id"
+                  v-model="row[column.id]"
+                  type="text"
+                  size="sm"
+                  :label="
+                    rowIndex === 0 || wideColumns(part).length
+                      ? column.label
+                      : undefined
+                  "
+                  :placeholder="column.label"
+                  :aria-label="`${column.label}, ${__(
+                    'row {0}',
+                    rowIndex + 1
+                  )}`"
+                />
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                :disabled="rows(part).length === 1"
+                :aria-label="__('Remove row {0}', rowIndex + 1)"
+                @click="removeRow(part, rowIndex)"
+              >
+                <LucideX class="size-4" aria-hidden="true" />
+              </Button>
+            </div>
             <FormControl
-              v-for="column in storedColumns(part)"
+              v-for="column in wideColumns(part)"
               :key="column.id"
               v-model="row[column.id]"
               type="text"
               size="sm"
-              :label="column.label"
+              :placeholder="column.label"
+              :aria-label="`${column.label}, ${__('row {0}', rowIndex + 1)}`"
             />
           </div>
-        </fieldset>
-        <Button
-          v-if="!part.rows.length && rows(part).length < MAX_TABLE_ROWS"
-          class="self-start"
-          variant="subtle"
-          size="sm"
-          :label="__('Add row')"
-          @click="rows(part).push(emptyRow(part))"
-        >
-          <template #prefix>
-            <LucidePlus class="size-4" aria-hidden="true" />
-          </template>
-        </Button>
-      </div>
-    </template>
+          <Button
+            v-if="rows(part).length < MAX_TABLE_ROWS"
+            class="self-start"
+            variant="subtle"
+            size="sm"
+            :label="__('Add row')"
+            @click="rows(part).push(emptyRow(part))"
+          >
+            <template #prefix>
+              <LucidePlus class="size-4" aria-hidden="true" />
+            </template>
+          </Button>
+        </div>
+      </template>
 
-    <p
-      v-if="section.notice"
-      role="note"
-      class="flex items-start gap-2 rounded-lg border border-outline-gray-2 p-2.5 text-p-sm text-ink-gray-7"
-    >
-      <LucideShieldAlert
-        class="mt-0.5 size-4 shrink-0 text-warning"
-        aria-hidden="true"
-      />
-      {{ section.notice }}
-    </p>
+      <p
+        v-if="section.notice"
+        role="note"
+        class="flex items-start gap-2 rounded-lg border border-outline-gray-2 p-2.5 text-p-sm text-ink-gray-7"
+      >
+        <LucideShieldAlert
+          class="mt-0.5 size-4 shrink-0 text-warning"
+          aria-hidden="true"
+        />
+        {{ section.notice }}
+      </p>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
 import { __ } from "@/translation";
-import { Button, Checkbox, FormControl } from "frappe-ui";
-import { useId } from "vue";
+import { Button, Checkbox, FormControl, TabButtons } from "frappe-ui";
+import { computed, ref, useId } from "vue";
+import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucidePlus from "~icons/lucide/plus";
 import LucideShieldAlert from "~icons/lucide/shield-alert";
 import LucideX from "~icons/lucide/x";
 import {
+  addedRow,
   emptyRow,
+  isCovered,
   MAX_TABLE_ROWS,
   meetingLabel,
   storedColumns,
+  trackedAnswers,
   type Check,
   type ChecklistAnswers,
   type ChecklistItem,
   type ChecklistSection,
+  type ChecksPart,
   type TablePart,
+  type Pick,
   type TableRow,
+  type YesNo,
 } from "./leadChecklists";
+
+const YES_NO = [
+  { label: __("Yes"), value: "Yes" },
+  { label: __("No"), value: "No" },
+];
 
 // a table's columns side by side from a small screen up
 const COLUMNS: Record<number, string> = {
@@ -180,6 +391,7 @@ const COLUMNS: Record<number, string> = {
   2: "sm:grid-cols-2",
   3: "sm:grid-cols-3",
   4: "sm:grid-cols-2 lg:grid-cols-4",
+  5: "sm:grid-cols-2 lg:grid-cols-5",
 };
 
 const props = defineProps<{
@@ -195,17 +407,61 @@ const props = defineProps<{
 const answers = defineModel<ChecklistAnswers>("answers", { required: true });
 
 const headingId = `checklist-section-${useId()}`;
+const bodyId = `${headingId}-body`;
+// shut until opened, so the checklist reads as a list of its sections
+const open = ref(false);
+
+/** What a shut section's heading says of it: its answers and items written in, out of all. */
+const progress = computed(() => {
+  let done = 0;
+  let total = 0;
+  for (const part of props.section.parts) {
+    if (part.kind === "fields") {
+      total += part.items.length;
+      done += part.items.filter((item) =>
+        String(answers.value[item.id] ?? "").trim()
+      ).length;
+    } else {
+      const tracked = trackedAnswers(part, answers.value);
+      total += tracked.length;
+      done += tracked.filter(isCovered).length;
+    }
+  }
+  return total ? __("{0} of {1} answered", done, total) : "";
+});
 
 function check(id: string) {
   return answers.value[id] as Check;
 }
 
-function rows(part: TablePart) {
+function pick(id: string) {
+  return answers.value[id] as Pick;
+}
+
+function narrowColumns(part: TablePart) {
+  return storedColumns(part).filter((column) => !column.wide);
+}
+
+function wideColumns(part: TablePart) {
+  return storedColumns(part).filter((column) => column.wide);
+}
+
+function yesNo(id: string) {
+  return answers.value[id] as YesNo;
+}
+
+/** A table's rows, or the rows added to a list of checks. */
+function rows(part: TablePart | ChecksPart) {
   return answers.value[part.id] as TableRow[];
 }
 
-/** The items still to go through (and those this meeting ticked), then the ones an earlier
- * meeting covered. Ordered by what was saved, so an item doesn't move as it is ticked. */
+function removeRow(part: TablePart | ChecksPart, index: number) {
+  rows(part).splice(index, 1);
+}
+
+/** The items still to go through (and those covered at this meeting), then the ones an
+ * earlier meeting covered. Ordered by what was saved, so an item doesn't move as it is
+ * written in. */
 function checkGroups(items: ChecklistItem[]) {
   const earlier = items.filter(
     (item) => (props.rounds[item.id] ?? props.meetingNo) < props.meetingNo
@@ -214,9 +470,5 @@ function checkGroups(items: ChecklistItem[]) {
     { earlier: false, items: items.filter((item) => !earlier.includes(item)) },
     { earlier: true, items: earlier },
   ].filter((group) => group.items.length);
-}
-
-function rowLabel(part: TablePart, index: number) {
-  return part.rows[index] ?? __("Row {0}", index + 1);
 }
 </script>

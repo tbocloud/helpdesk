@@ -5,8 +5,9 @@ changes with it.
 
 At a lead's first meeting the salesperson goes through a requirement checklist with the
 client: the **ERPNext** checklist for an ERP lead, the **Digital Marketing** checklist for a
-content / digital marketing lead, both for a lead buying both. They tick what was covered,
-write the client's answers in the notes and the meeting's own notes, save it on the lead, and
+content / digital marketing lead, both for a lead buying both. They write the client's answer
+against each item (nothing is ticked by hand: an item is covered once something is written in
+it), add rows for what the list doesn't have, write the meeting's own notes, save it on the lead, and
 download it as a PDF. What one meeting doesn't finish is **carried to the next**: at the 2nd
 meeting the items still to go through come first, and the ones the 1st meeting covered sit
 below them marked "1st meeting"; the 3rd meeting the same. Every saved checklist is listed on
@@ -40,16 +41,38 @@ A lead's type (`tbo_lead_type`, kept on the ERP site) decides which checklists i
 ## The checklists (`helpdesk/lead_checklists.py`)
 
 Both are defined in code, transcribed from the team's printed forms
-(`ERPNext_Client_Requirement_Checklist_with_Notes.pdf`, 14 sections, and
+(`ERPNext_Client_Requirement_Checklist_with_Notes.pdf`, 14 sections, now 12, and
 `Digital_Marketing_Client_Requirement_Checklist.pdf`, 14 sections). A checklist is sections;
 a section has a title, an optional `intro` and `notice` (the DM checklist's security
 reminder), and parts:
 
 - `fields`: labelled answers, one line or `multiline` (the "notes" blocks);
-- `checks`: items to tick, each with its notes;
-- `table`: rows of columns. Fixed `rows` (stakeholders, departments, platforms) have their
-  label as the first column; an open table starts with `blank_rows` empty rows (branches,
-  action tracker) and takes up to 30. `ticks` says whether a row has a box, as on the paper.
+- `checks`: items each with its notes, covered once the notes are written; plus rows the
+  salesperson adds (a topic and notes, up to 30), kept under the part's `id`
+  (`<first item>_more`), empty ones dropped;
+- `picks`: boxes ticked by hand, side by side in the dialog; with `notes` (ERP modules,
+  customization & integration requirements) each box ticked is listed below the boxes with
+  a notes field, kept only while it is ticked;
+- `yesno`: Yes / No questions; one with a `detail` label asks for it on a Yes (the website's
+  URL, the LinkedIn page, the social media links) and keeps it only then. Covered once
+  answered;
+- `table`: rows of columns. Fixed `rows` (platforms, accounts) have their label as the
+  first column; an open table (branches, stakeholders, action tracker) keeps the rows written
+  in, up to 30, and starts in the dialog with one empty row; `blank_rows` is how many empty
+  rows the printed blank form has. A `wide` column (stakeholder notes, the action trackers'
+  status / notes) goes below the others in the dialog, each row then a card. `ticks` says whether a row is tracked as covered (once
+  something is written in it), with a box on the paper.
+
+Changes from the printed forms (2026-12-05, asked by the sales team): ERPNext drops
+"Registered company name"; **Website, online presence & company materials** is four Yes / No
+questions (website + URL, LinkedIn page + link, social media + links, brochure); **Primary
+contact & key stakeholders** is an open table with a **Contact role** column; **Existing
+system & business challenges** is four fields: current operations, existing software,
+business challenges and notes; **ERP modules required** and **Customization & integration requirements** are tick boxes
+side by side, each option ticked getting notes;
+**Department-wise requirements** and **Documents / information to request** are gone, and
+so are "Top priority 1–3" and "Budget discussed"; stakeholders and the action trackers have
+their notes below each row.
 
 Item ids are unique within a checklist and key the saved answers; renaming one drops what was
 saved under it on the next save. To change a checklist, edit its definition; to add a new kind
@@ -73,17 +96,22 @@ sections is offered as "not added yet" and can't be saved or downloaded.
 
 **Meeting** tabs (1st meeting, 2nd meeting, … and the next one; switching waits until the
 changes are saved), one tab per checklist (only with more than one), the lead type and
-"N of M ticked, K at this meeting". Then **Notes from the 2nd meeting** (this meeting's own),
-**Notes from earlier meetings** to read (folded), and every section. Checks are a box and a
-notes field; in each list the items still to go through (and those this meeting ticked) come
+"N of M answered, K at this meeting". Then **Notes from the 2nd meeting** (this meeting's own),
+**Notes from earlier meetings** to read (folded), and every section. Every section starts shut:
+its heading is a button (`aria-expanded`) that opens it, and while shut it shows "N of M
+answered" (its labelled answers, items, questions and tracked fixed rows). Checks are the
+item and a notes field, then the rows added (topic, notes, remove) and **Add row**; Yes / No
+questions are a Yes / No switch, with the detail field on a Yes; in each list the items still to go through (and those covered at this meeting) come
 first, then **Covered in earlier meetings (n)**, each marked with its meeting. The order is
-what was saved when the dialog opened, so an item doesn't move as it is ticked. Tables are one
-card a row, a ticked row marked with its meeting; open tables have **Add row** and a remove
-button on added rows.
+what was saved when the dialog opened, so an item doesn't move as it is written in. Tables are one
+card a row, a covered row marked with its meeting; open tables are a line a row (the column
+names over the first) with a remove button and **Add row**.
 
-- **Save 2nd meeting** saves every checklist that changed, as that meeting: a box ticked now
-  is marked with it (the server decides, `round` on the answer), one ticked before keeps its
-  meeting, and one unticked and ticked again later gets the later meeting. **Close** keeps
+- **Save 2nd meeting** saves every checklist that changed, as that meeting: an item written in
+  now is marked with it (the server decides, `done` and `round` on the answer), one written in
+  before keeps its meeting, and one emptied and written in again later gets the later
+  meeting. Answers saved before 2026-12-05 that were ticked without notes count as not
+  covered from their next save. **Close** keeps
   unsaved answers and notes as a draft in the browser (`lead-checklist-drafts` in local
   storage, per lead and checklist, with the meeting); the next open goes to that meeting and
   restores them with **Discard them**. Saving clears the draft.
@@ -94,10 +122,10 @@ button on added rows.
 
 One per lead and checklist, named `<lead>-erpnext` / `<lead>-digital-marketing`: `lead` (the
 ERP site's lead name; the hub keeps no copy of the lead), `lead_name`, `lead_type` (when last
-saved), `checklist`, `answers` (JSON; a ticked check or row carries `round`, the meeting it was
-ticked in), `meetings` (JSON text, as a JSON field takes no list: `[{no, meeting, notes,
-saved_on, saved_by}]`, one per meeting it was saved at) and `ticked` / `total` (ticked boxes
-out of all checks and fixed-table rows with a box). A save is for one meeting (1 to 10; a
+saved), `checklist`, `answers` (JSON; a covered item or row carries `done` and `round`, the
+meeting it was first covered in), `meetings` (JSON text, as a JSON field takes no list: `[{no, meeting, notes,
+saved_on, saved_by}]`, one per meeting it was saved at) and `ticked` / `total` (covered items
+out of all items, Yes / No questions and tracked fixed-table rows). A save is for one meeting (1 to 10; a
 checklist may start at a later one, e.g. the Digital Marketing one after the lead's type
 changed). The controller keeps only the checklist's own items, each in its shape, text trimmed
 and capped at 5,000 characters; a save without notes keeps that meeting's notes.
@@ -111,7 +139,7 @@ copy, decides) may fill in its checklist, and nobody else; a BD only their own l
 | Method | Arguments | Returns |
 | --- | --- | --- |
 | `get_lead_checklists` | `lead` | `{lead, lead_name, lead_type, checklists: [{name, title, purpose, reminder, ready, sections, answers, meetings: [{no, label, notes, meeting, saved_on, saved_by_name}], saved_on, ticked, total}]}`; the type's checklists and any saved one of another type |
-| `get_lead_checklist_status` | `lead` | `{complete, meetings}`: every checklist of the lead's type saved with every box ticked, and the most meetings any was saved at; from the hub alone (no ERP call) |
+| `get_lead_checklist_status` | `lead` | `{complete, meetings}`: every checklist of the lead's type saved with every item covered, and the most meetings any was saved at; from the hub alone (no ERP call) |
 | `save_lead_checklist` (POST) | `lead, checklist, answers, meeting_no` (1 for the first), `notes` (that meeting's), `meeting?` (the HD Meeting) | the saved checklist's `answers, meetings, saved_on, ticked, total`; `meeting` is kept only when that meeting is with this lead |
 | `download_lead_checklist` | `checklist, lead?, meeting_no?, view?` | an A4 PDF, see [The PDFs](#the-pdfs); the print-ready page where wkhtmltopdf is missing |
 | `list_lead_checklists` | `search, checklist, start, page_length` (≤ 100) | `{rows, total, checklists}`, latest first. System Managers and Agent Managers see all; anyone else the ones they filled in or last changed |
@@ -135,7 +163,7 @@ who filled it in, progress) and teal table headings with thin rules:
 ## Leads → Checklists (`LeadChecklists.vue`, `/leads/checklists`)
 
 In the Sales menu after Leads, for anyone with Leads (salespeople too). Search by lead, a tab
-per checklist, rows with the lead (opens the lead), checklist, ticked count, who saved it last
+per checklist, rows with the lead (opens the lead), checklist, covered count ("N of M answered"), who saved it last
 and when, how many meetings, **Open** (the dialog) and **Download** (each meeting's summary
 or the full checklist); 20 a page. **Download blank** in the header
 gives either printed form.
@@ -145,7 +173,7 @@ gives either printed form.
 `helpdesk/tests/test_lead_checklists.py` (`leads.get_lead` patched with
 `test_utils.checklist_lead`, `make_lead_meeting`): the checklists by type, a saved one kept
 after the type changes, answers cleaned to their shapes, fixed and open tables, one checklist
-per lead, each item keeping the meeting it was ticked in and each meeting its notes, at most
+per lead, each item keeping the meeting it was covered in and each meeting its notes, at most
 ten meetings, tables without boxes, an unknown checklist refused, no access without the lead,
 the status, a meeting's number with its lead, the list's scope, search and meetings, and the
 full, meeting and blank PDFs.

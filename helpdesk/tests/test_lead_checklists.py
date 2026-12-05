@@ -62,12 +62,12 @@ class TestLeadChecklists(FrappeTestCase):
 
     def test_a_checklist_saved_before_the_type_changed_still_comes(self):
         self.lead(lead_type=ERP_TYPE)
-        self.save({"company_name": {"done": True, "notes": "Acme Pvt Ltd"}})
+        self.save({"brand_name": {"notes": "Acme Pvt Ltd"}})
         with patch(GET_LEAD, return_value=checklist_lead(LEAD, CONTENT_TYPE)):
             got = api.get_lead_checklists(LEAD)
         self.assertEqual([c["name"] for c in got["checklists"]], [ERPNEXT, DIGITAL])
         self.assertEqual(
-            got["checklists"][0]["answers"]["company_name"],
+            got["checklists"][0]["answers"]["brand_name"],
             {"done": True, "round": 1, "notes": "Acme Pvt Ltd"},
         )
 
@@ -76,10 +76,12 @@ class TestLeadChecklists(FrappeTestCase):
         saved = self.save(
             {
                 "meeting_when": "  3 Dec, 11am  ",
-                "company_name": {"done": 1, "notes": " Acme "},
+                "brand_name": {"done": 1, "notes": " Acme "},
+                "year_established": {"done": True},
                 "industry": "not a check",
                 "unknown_item": "dropped",
-                "stakeholders": [{"done": True, "name": "Ravi", "role": "typed over"}],
+                "stakeholders": [{"role": "Decision maker", "name": "Ravi", "x": "dropped"}],
+                "module_sales": {"done": True},
                 "branches": [{"location": f"B{i}"} for i in range(40)],
             }
         )
@@ -87,37 +89,54 @@ class TestLeadChecklists(FrappeTestCase):
         self.assertNotIn("unknown_item", answers)
         self.assertEqual(answers["meeting_when"], "3 Dec, 11am")
         self.assertEqual(
-            answers["company_name"], {"done": True, "round": 1, "notes": "Acme"}
+            answers["brand_name"], {"done": True, "round": 1, "notes": "Acme"}
         )
         self.assertEqual(answers["industry"], {"done": False, "notes": ""})
-        # a fixed table keeps exactly its rows, and its label column isn't stored
-        self.assertEqual(len(answers["stakeholders"]), 6)
-        self.assertEqual(answers["stakeholders"][0]["name"], "Ravi")
-        self.assertNotIn("role", answers["stakeholders"][0])
-        # an open table keeps the rows given, up to the cap
+        # nothing is ticked by hand: an item without notes isn't covered
+        self.assertEqual(answers["year_established"], {"done": False, "notes": ""})
+        # a box to tick is ticked by hand
+        self.assertEqual(
+            answers["module_sales"], {"done": True, "round": 1, "notes": ""}
+        )
+        # an open table keeps the rows written in, its own columns only, up to the cap
         self.assertEqual(len(answers["branches"]), 30)
-        self.assertEqual(saved["ticked"], 2)  # one check and one stakeholder row
+        self.assertEqual(
+            answers["stakeholders"],
+            [
+                {
+                    "done": True,
+                    "round": 1,
+                    "role": "Decision maker",
+                    "name": "Ravi",
+                    "designation": "",
+                    "phone": "",
+                    "email": "",
+                    "notes": "",
+                }
+            ],
+        )
+        self.assertEqual(saved["ticked"], 2)  # one check and one module
         doc = frappe.get_doc("HD Lead Checklist", "LEAD-CK-1-erpnext")
         self.assertEqual((doc.lead_name, doc.lead_type), ("Asha Traders", ERP_TYPE))
 
     def test_saving_again_changes_the_same_checklist(self):
         self.lead()
-        self.save({"company_name": {"done": True}})
-        self.save({"brand_name": {"done": True}})
+        self.save({"industry": {"notes": "Yes"}})
+        self.save({"brand_name": {"notes": "Yes"}})
         rows = frappe.get_all("HD Lead Checklist", fields=["name", "ticked"])
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].ticked, 1)
 
-    def test_each_item_keeps_the_meeting_it_was_ticked_in(self):
+    def test_each_item_keeps_the_meeting_it_was_covered_in(self):
         self.lead()
-        self.save({"company_name": {"done": True}}, meeting_no=1, notes="Met the owner")
+        self.save({"brand_name": {"notes": "Yes"}}, meeting_no=1, notes="Met the owner")
         saved = self.save(
-            {"company_name": {"done": True}, "industry": {"done": True}},
+            {"brand_name": {"notes": "Yes"}, "industry": {"notes": "Yes"}},
             meeting_no=2,
             notes="Went through modules",
         )
         answers = saved["answers"]
-        self.assertEqual(answers["company_name"]["round"], 1)
+        self.assertEqual(answers["brand_name"]["round"], 1)
         self.assertEqual(answers["industry"]["round"], 2)
         self.assertEqual(
             [(m["no"], m["notes"], m["label"]) for m in saved["meetings"]],
@@ -126,24 +145,94 @@ class TestLeadChecklists(FrappeTestCase):
                 (2, "Went through modules", "2nd meeting"),
             ],
         )
-        # unticked and ticked again later: the later meeting
-        self.save({"industry": {"done": True}}, meeting_no=2)
+        # emptied and written in again later: the later meeting
+        self.save({"industry": {"notes": "Yes"}}, meeting_no=2)
         again = self.save(
-            {"industry": {"done": True}, "company_name": {"done": True}}, meeting_no=3
+            {"industry": {"notes": "Yes"}, "brand_name": {"notes": "Yes"}}, meeting_no=3
         )
-        self.assertEqual(again["answers"]["company_name"]["round"], 3)
+        self.assertEqual(again["answers"]["brand_name"]["round"], 3)
         self.assertEqual(again["answers"]["industry"]["round"], 2)
         # saving the 2nd meeting without notes keeps the notes it had
-        self.save({"industry": {"done": True}}, meeting_no=2)
+        self.save({"industry": {"notes": "Yes"}}, meeting_no=2)
         self.assertEqual(
             frappe.parse_json(self.doc().meetings)[1]["notes"], "Went through modules"
         )
+
+    def test_rows_are_added_to_a_list_and_the_empty_ones_dropped(self):
+        self.lead()
+        saved = self.save(
+            {
+                "brand_name_more": [
+                    {"topic": " GST number ", "notes": "29ABC"},
+                    {"topic": "", "notes": ""},
+                    "not a row",
+                ],
+                "branches": [{"location": ""}, {"location": "Kochi"}],
+            }
+        )
+        answers = saved["answers"]
+        self.assertEqual(
+            answers["brand_name_more"],
+            [{"done": True, "round": 1, "topic": "GST number", "notes": "29ABC"}],
+        )
+        self.assertEqual([row["location"] for row in answers["branches"]], ["Kochi"])
+        # the rows added don't count towards the list's progress
+        self.assertEqual(saved["ticked"], 0)
+
+    def test_a_yes_no_question_keeps_its_detail_only_on_a_yes(self):
+        self.lead()
+        saved = self.save(
+            {
+                "has_website": {"answer": "Yes", "detail": " https://asha.example "},
+                "linkedin": {"answer": "No", "detail": "dropped"},
+                "brochure": {"answer": "Maybe"},
+            }
+        )
+        answers = saved["answers"]
+        self.assertEqual(
+            answers["has_website"],
+            {"done": True, "round": 1, "answer": "Yes", "detail": "https://asha.example"},
+        )
+        self.assertEqual(
+            answers["linkedin"], {"done": True, "round": 1, "answer": "No", "detail": ""}
+        )
+        self.assertEqual(
+            answers["brochure"], {"done": False, "answer": "", "detail": ""}
+        )
+        self.assertEqual(saved["ticked"], 2)
 
     def test_a_checklist_is_carried_through_at_most_ten_meetings(self):
         self.lead()
         self.assertEqual(self.save({}, meeting_no=2)["meetings"][0]["no"], 2)
         with self.assertRaises(frappe.ValidationError):
             self.save({}, meeting_no=11)
+
+    def test_a_box_with_notes_keeps_them_only_while_ticked(self):
+        self.lead()
+        answers = self.save(
+            {
+                "whatsapp": {"done": True, "notes": " Meta API "},
+                "email_sms": {"done": False, "notes": "dropped"},
+            }
+        )["answers"]
+        self.assertEqual(
+            answers["whatsapp"], {"done": True, "round": 1, "notes": "Meta API"}
+        )
+        self.assertEqual(answers["email_sms"], {"done": False, "notes": ""})
+
+    def test_a_fixed_table_keeps_exactly_its_rows(self):
+        self.lead(lead_type=CONTENT_TYPE)
+        saved = self.save(
+            {"accounts": [{"account": "@asha", "platform": "typed over"}]},
+            checklist=DIGITAL,
+        )
+        accounts = saved["answers"]["accounts"]
+        self.assertEqual(len(accounts), 9)
+        self.assertEqual(accounts[0]["account"], "@asha")
+        # its label column isn't stored, and a row written in is covered
+        self.assertNotIn("platform", accounts[0])
+        self.assertTrue(accounts[0]["done"])
+        self.assertFalse(accounts[1]["done"])
 
     def test_a_digital_table_without_boxes_has_no_ticks(self):
         self.lead(lead_type=CONTENT_TYPE)
@@ -175,7 +264,7 @@ class TestLeadChecklists(FrappeTestCase):
         )
         self.lead(lead_type=BOTH_TYPE)
         everything = {
-            item["id"]: {"done": True}
+            item["id"]: {"notes": "Yes"}
             for section in api.translated(ERPNEXT)["sections"]
             for part in section["parts"]
             if part["kind"] == "checks"
@@ -183,7 +272,26 @@ class TestLeadChecklists(FrappeTestCase):
         }
         everything.update(
             {
-                part["id"]: [{"done": True}] * len(part["rows"])
+                item["id"]: {"answer": "No"}
+                for section in api.translated(ERPNEXT)["sections"]
+                for part in section["parts"]
+                if part["kind"] == "yesno"
+                for item in part["items"]
+            }
+        )
+        everything.update(
+            {
+                item["id"]: {"done": True}
+                for section in api.translated(ERPNEXT)["sections"]
+                for part in section["parts"]
+                if part["kind"] == "picks"
+                for item in part["items"]
+            }
+        )
+        everything.update(
+            {
+                part["id"]: [{c["id"]: "Yes" for c in part["columns"][1:]}]
+                * len(part["rows"])
                 for section in api.translated(ERPNEXT)["sections"]
                 for part in section["parts"]
                 if part["kind"] == "table" and part["rows"]
@@ -231,7 +339,10 @@ class TestLeadChecklists(FrappeTestCase):
     def test_the_full_pdf_prints_every_meeting_and_where_each_item_was_covered(self):
         self.lead(lead_name="Asha Traders")
         self.save(
-            {"website_url": "https://asha.example", "company_name": {"done": True}},
+            {
+                "has_website": {"answer": "Yes", "detail": "https://asha.example"},
+                "brand_name": {"notes": "Yes"},
+            },
             notes="Owner keen on stock",
         )
         with patch("shutil.which", return_value=None):  # the printable page, not a PDF
@@ -248,10 +359,10 @@ class TestLeadChecklists(FrappeTestCase):
 
     def test_a_meeting_pdf_has_what_it_covered_what_is_pending_and_its_notes(self):
         self.lead(lead_name="Asha Traders")
-        self.save({"company_name": {"done": True}}, meeting_no=1)
+        self.save({"brand_name": {"notes": "Yes"}}, meeting_no=1)
         self.save(
             {
-                "company_name": {"done": True},
+                "brand_name": {"notes": "Yes"},
                 "industry": {"done": True, "notes": "Pharma distribution"},
             },
             meeting_no=2,

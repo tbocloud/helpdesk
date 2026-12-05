@@ -21,8 +21,8 @@ from helpdesk.lead_checklists import (
 class HDLeadChecklist(Document):
     """A lead's discovery checklist (docs/lead-checklists.md), carried through its meetings: one
     per lead and checklist, so its name is both. Each save is for one meeting (`flags.round`,
-    1 for the first); an item ticked then keeps that meeting as its `round`, and the meeting's
-    notes (`flags.round_notes`) are kept in `meetings`."""
+    1 for the first); an item first written in then keeps that meeting as its `round`, and
+    the meeting's notes (`flags.round_notes`) are kept in `meetings`."""
 
     def autoname(self):
         self.name = self.name_for(self.lead, self.checklist)
@@ -56,8 +56,9 @@ class HDLeadChecklist(Document):
             )
 
     def clean_answers(self):
-        """Only the checklist's own items, each in its shape; text is trimmed and capped. A box
-        ticked now gets this meeting as its round; one ticked before keeps its own."""
+        """Only the checklist's own items, each in its shape; text is trimmed and capped. An item
+        or row is done once something is written in it: done now, it gets this meeting as its
+        round; done before, it keeps its own."""
         given = frappe.parse_json(self.answers) if self.answers else {}
         given = given if isinstance(given, dict) else {}
         before = self.answers_before()
@@ -68,13 +69,24 @@ class HDLeadChecklist(Document):
                     part, given.get(part["id"]), before.get(part["id"])
                 )
                 continue
+            if part["kind"] == "checks":
+                kept[part["id"]] = self.clean_added(
+                    given.get(part["id"]), before.get(part["id"])
+                )
             for item in part["items"]:
                 value = given.get(item["id"])
-                kept[item["id"]] = (
-                    self.clean_check(value, before.get(item["id"]))
-                    if part["kind"] == "checks"
-                    else self.clean_text(value)
-                )
+                if part["kind"] == "checks":
+                    kept[item["id"]] = self.clean_check(value, before.get(item["id"]))
+                elif part["kind"] == "picks":
+                    kept[item["id"]] = self.clean_pick(
+                        part, value, before.get(item["id"])
+                    )
+                elif part["kind"] == "yesno":
+                    kept[item["id"]] = self.clean_yes_no(
+                        item, value, before.get(item["id"])
+                    )
+                else:
+                    kept[item["id"]] = self.clean_text(value)
         self.answers = kept
 
     def record_round(self):
@@ -98,16 +110,17 @@ class HDLeadChecklist(Document):
         self.meetings = json.dumps(sorted(kept, key=lambda m: m["no"]))
 
     def count_ticks(self):
-        """Ticked items and fixed rows with a box, out of all of them: the list's progress."""
+        """Items and tracked fixed rows written in, out of all of them: the list's progress."""
         self.ticked = self.total = 0
         for answers in self.boxes():
             self.total += len(answers)
             self.ticked += sum(1 for answer in answers if answer["done"])
 
     def boxes(self):
-        """Each part's answers that have a box: its checks, or a fixed table's rows."""
+        """Each part's tracked answers: its checks (not the rows added), boxes or questions,
+        or a fixed table's rows."""
         for part in parts_of(self.checklist):
-            if part["kind"] == "checks":
+            if part["kind"] in ("checks", "picks", "yesno"):
                 yield [self.answers[item["id"]] for item in part["items"]]
             elif part["kind"] == "table" and part["rows"] and part["ticks"]:
                 yield self.answers[part["id"]]
@@ -126,37 +139,73 @@ class HDLeadChecklist(Document):
 
     def clean_rows(self, part: dict, rows, before) -> list[dict]:
         """A fixed table keeps exactly its rows, its first column being the row's label; an
-        open one keeps the rows given (at least its blank ones, at most `MAX_TABLE_ROWS`)."""
-        rows = rows if isinstance(rows, list) else []
-        before = before if isinstance(before, list) else []
+        open one keeps the rows written in, at most `MAX_TABLE_ROWS`."""
         columns = [c["id"] for c in part["columns"]]
         if part["rows"]:
             columns = columns[1:]
-            count = len(part["rows"])
-        else:
-            count = max(part["blank_rows"], min(len(rows), MAX_TABLE_ROWS))
+        return self.clean_list(
+            rows, before, columns, part["ticks"], len(part["rows"]) or None
+        )
+
+    def clean_added(self, rows, before) -> list[dict]:
+        """The rows added to a list of checks: a topic and its notes, the empty ones dropped."""
+        return self.clean_list(rows, before, ["topic", "notes"], True)
+
+    def clean_list(
+        self, rows, before, columns: list, track: bool, count: int | None = None
+    ) -> list[dict]:
+        """`count` rows (without one, those written in, at most `MAX_TABLE_ROWS`), each with
+        `columns`; with `track`, done when something is written in it."""
+        rows = rows if isinstance(rows, list) else []
+        before = before if isinstance(before, list) else []
+        if count is None:
+            rows = [
+                row
+                for row in rows[:MAX_TABLE_ROWS]
+                if isinstance(row, dict) and any(self.clean_text(row.get(c)) for c in columns)
+            ]
         kept = []
-        for index in range(count):
+        for index in range(len(rows) if count is None else count):
             row = self.at(rows, index)
+            cells = {col: self.clean_text(row.get(col)) for col in columns}
             box = (
-                self.ticked_box(row.get("done"), self.at(before, index))
-                if part["ticks"]
+                self.ticked_box(any(cells.values()), self.at(before, index))
+                if track
                 else {}
             )
-            kept.append(
-                {**box, **{col: self.clean_text(row.get(col)) for col in columns}}
-            )
+            kept.append({**box, **cells})
         return kept
 
     def clean_check(self, value, before) -> dict:
         value = value if isinstance(value, dict) else {}
+        notes = self.clean_text(value.get("notes"))
+        return {**self.ticked_box(bool(notes), before), "notes": notes}
+
+    def clean_pick(self, part: dict, value, before) -> dict:
+        """A box ticked by hand; with the part's `notes`, its notes while it is ticked."""
+        value = value if isinstance(value, dict) else {}
+        box = self.ticked_box(value.get("done"), before)
+        if not part.get("notes"):
+            return box
+        return {**box, "notes": self.clean_text(value.get("notes")) if box["done"] else ""}
+
+    def clean_yes_no(self, item: dict, value, before) -> dict:
+        """Yes, No or not answered yet; the detail only with a Yes to a question asking it."""
+        value = value if isinstance(value, dict) else {}
+        answer = value.get("answer") if value.get("answer") in ("Yes", "No") else ""
+        detail = (
+            self.clean_text(value.get("detail"))
+            if answer == "Yes" and item.get("detail")
+            else ""
+        )
         return {
-            **self.ticked_box(value.get("done"), before),
-            "notes": self.clean_text(value.get("notes")),
+            **self.ticked_box(bool(answer), before),
+            "answer": answer,
+            "detail": detail,
         }
 
     def ticked_box(self, done, before) -> dict:
-        """`done`, and the meeting it was ticked in when it is."""
+        """`done`, and the meeting it was first done in when it is."""
         if not done:
             return {"done": False}
         before = before if isinstance(before, dict) else {}
