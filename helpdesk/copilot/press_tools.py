@@ -51,15 +51,14 @@ FOLLOWING, FINISHED, FAILED, NOT_KNOWN = "Following", "Finished", "Failed", "Not
 DOMAINS_KEY = "copilot:press-domains"
 DOMAINS_KEEP_SECONDS = 2 * 24 * 3600
 DOMAINS_RETRY_MINUTES = 10
-# what Press answers when it does not list Site Domain at all (not permitted, not allowed, no such
-# doctype): the main domains alone are the book. Anything else (busy, unreachable) keeps the domains
-# already known (CodeRabbit, PR #416)
-DOMAINS_UNAVAILABLE = (401, 403, 404, 417)
+# what Press answers when it does not let Copilot read a doctype at all (not permitted, not allowed,
+# no such doctype), as against a busy or unreachable Press, which is asked again (CodeRabbit,
+# PR #416): without Site Domain the main domains alone are the book; without Release Pipeline a
+# deploy's pipeline can't be read
+NOT_READABLE = (401, 403, 404, 417)
 # a deploy's site updates, read this many sites at a time (CodeRabbit, PR #416: one read of 50
 # never finished a deploy of more sites)
 UPDATE_BATCH = 20
-# a Deploy Candidate Build Press has not finished
-BUILDING = {"Draft", "Scheduled", "Pending", "Preparing", "Running"}
 
 # an action: its level, Press's method, what the target names, the risk for the approval card,
 # and the job Press runs so the outcome can be followed
@@ -174,8 +173,9 @@ def list_sites(status: str | None = "Active", query: str = "") -> list[dict]:
 def find_site(text: str) -> list[dict]:
     """The sites a person may mean by `text`: the exact name, else the site one of whose domains it
     is (`site_named`), else the names (or main domains) that start with it, else those that
-    contain it. Empty when there is none; a domain no site has yet rebuilds the address book soon
-    (it may have been added in Press since)."""
+    contain it. A whole domain is never matched by part of a name. Empty when there is none; a
+    domain no site has yet rebuilds the address book soon (it may have been added in Press
+    since)."""
     address = site_address(text)
     if not address:
         return []
@@ -186,10 +186,10 @@ def find_site(text: str) -> list[dict]:
     owner = _domain_owner(address, sites)
     if owner:
         return [s for s in sites if s["name"] == owner]
-    if _whole_domain(address) and not _book_is_fresh():
-        # a whole domain the address book may not know yet (added in Press since): never a guess at
-        # a site whose name merely contains it; the book is rebuilt and the next ask finds it
-        # (CodeRabbit, PR #416)
+    if _whole_domain(address):
+        # a whole domain no site has as far as Copilot knows: never a guess at a site whose name
+        # merely contains it, even with a book built a minute ago, since the domain may have been
+        # added in Press since; the book is rebuilt and a later ask finds it (CodeRabbit, PR #416)
         refresh_domains_soon()
         return []
 
@@ -298,7 +298,7 @@ def refresh_site_domains() -> dict:
                 "Site Domain", {"site": site["name"]}, ["domain", "site"], limit=50
             )
         except PressError as e:
-            if e.status not in DOMAINS_UNAVAILABLE:
+            if e.status not in NOT_READABLE:
                 # Press busy or unreachable part way: the sites not reached keep the domains
                 # already known for them (CodeRabbit, PR #416)
                 for domain, owner in (domain_book().get("domains") or {}).items():
@@ -857,12 +857,13 @@ def execute_approved(name: str):
     _report(approval, ok, text)
 
 
-def _report(approval, ok: bool, text: str):
+def _report(approval, ok: bool, text: str, record: dict | None = None):
     """The outcome on the record, to everyone who asked (the person who asked and the people who
-    asked for the same since), and on the ticket."""
+    asked for the same since), and on the ticket. `record`: more of the outcome (a deploy Copilot
+    follows to its end), kept with it before anyone is told."""
     from helpdesk.copilot import assistant
 
-    approval = actions.mark_executed(approval.name, ok, text)
+    approval = actions.mark_executed(approval.name, ok, text, record=record)
     for person in actions.askers(approval):
         try:
             assistant.send(
@@ -1221,20 +1222,18 @@ def _deploy_approved(approval, payload: dict):
                 text,
             ]
         )
-    _report(approval, ok, text)
+    following = None
     if ok and follow_sites is not None:
-        # followed by follow_started_deploys until Press has finished (the owner, 5 Dec 2026)
-        frappe.db.set_value(
-            actions.ACTION,
-            approval.name,
-            {
-                "deploy_end": FOLLOWING,
-                "deploy_sites": "\n".join(follow_sites),
-                # Press's answer: its build is this deploy's, not a later one of the group
-                "deploy_reference": reference,
-            },
-            update_modified=False,
-        )
+        # followed by follow_started_deploys until Press has finished (the owner, 5 Dec 2026), and
+        # kept before anyone is told: a deploy of TBO Support's own bench restarts its workers
+        # (CodeRabbit, PR #416)
+        following = {
+            "deploy_end": FOLLOWING,
+            "deploy_sites": "\n".join(follow_sites),
+            # Press's answer: which build is this deploy's (_its_build)
+            "deploy_reference": reference,
+        }
+    _report(approval, ok, text, following)
 
 
 def submission_unsure(error: PressError) -> bool:
@@ -1461,13 +1460,92 @@ def deploy_ended(
     """How the deploy ended, from Press's builds of the group and updates of its sites: (FINISHED
     or FAILED, the words), or None while it runs. Read as the release train reads it
     (helpdesk.copilot.deploy._follow): a failed build ends it at once, since Press then changes no
-    site. Its build is the one Press's answer named (`reference`), else the one made nearest the
-    start, never a later deploy's (CodeRabbit, PR #416). Site updates count only once that build is
-    done, and only those made after it ended (else after the start): an earlier deploy's update,
-    or one made in Press while it built, is never taken for this one's."""
-    from helpdesk.copilot import settings as copilot_settings
+    site. Only its own build counts (_its_build); while Press can't say which that is, it is
+    followed on, never guessed (CodeRabbit, PR #416). Once that build has succeeded, each site's
+    first update made after the build ended decides: an earlier deploy's update of the site, or one
+    made in Press while it built, comes before that, and a later deploy's after it."""
     from helpdesk.copilot.deploy import SITE_DONE, SITE_FAILED
 
+    build, pipeline = _its_build(group, reference, started)
+    if build.get("status") == "Failure":
+        return FAILED, _(
+            "Press's build {0} failed, so no site was changed: {1}"
+        ).format(build["name"], _press_link("deploy-candidate-build", build["name"]))
+    if pipeline.get("status") == "Failure":
+        # Press's new deploy flow stopped before, or after, its build: its checks, or the benches
+        return FAILED, _("Press's deploy {0} failed: {1}").format(
+            pipeline["name"], _press_link("release-pipeline", pipeline["name"])
+        )
+    if build.get("status") != "Success":
+        return None  # building, or not made yet
+    if not sites:
+        return FINISHED, _(
+            "Finished: Press built the new bench of {0} (no site was moved)."
+        ).format(group)
+    since = started
+    if build.get("build_end"):
+        since = max(started, get_datetime(build["build_end"]))
+    first = {}
+    for at in range(0, len(sites), UPDATE_BATCH):
+        _first_updates(sites[at : at + UPDATE_BATCH], since, first)
+    failed = [s for s in sites if (first.get(s) or {}).get("status") in SITE_FAILED]
+    if failed:
+        return FAILED, _(
+            "Press could not update {0} ({1}). Press puts a site back on its old code when its update fails."
+        ).format(
+            ", ".join(site_label(s) for s in failed),
+            ", ".join(sorted({first[s]["status"] for s in failed})),
+        )
+    if all((first.get(s) or {}).get("status") in SITE_DONE for s in sites):
+        return FINISHED, _("Finished: Press updated {0}.").format(
+            ", ".join(site_label(s) for s in sites)
+        )
+    return None
+
+
+def _first_updates(batch: list[str], since, first: dict):
+    """Each site's first Site Update since `since`, into `first`: Press lists no field that ties an
+    update to its build, and a later deploy's update of the site comes after this one's
+    (CodeRabbit, PR #416). One read for the batch, oldest first; when Press's answer was cut at
+    its limit, each site still without one is read alone."""
+    fields = ["name", "site", "status", "creation"]
+    limit = len(batch) * 5
+    rows = press.get_list(
+        "Site Update",
+        filters={"site": ["in", batch], "creation": [">=", str(since)]},
+        fields=fields,
+        limit=limit,
+        order_by="creation asc",
+    )
+    for update in rows:
+        first.setdefault(update.get("site"), update)
+    if len(rows) < limit:
+        return
+    for site in batch:
+        if site in first:
+            continue
+        for update in press.get_list(
+            "Site Update",
+            filters={"site": site, "creation": [">=", str(since)]},
+            fields=fields,
+            limit=1,
+            order_by="creation asc",
+        ):
+            first[site] = update
+
+
+def _its_build(group: str, reference: str | None, started) -> tuple[dict, dict]:
+    """The deploy's own build, and its Release Pipeline when Press's answer named one. The build is
+    {} while Press can't say which is its own yet: never the build made nearest the start, which
+    may be another deploy's, failed (CodeRabbit, PR #416).
+
+    Press's old deploy flow answers with the build (or the deploy candidate it builds). Its new
+    one (Release Pipelines, as on TBO's Press) answers with the pipeline, whose build is the
+    group's first made after it, as Press itself tells a pipeline's build; Press refuses a second
+    deploy of a group while a pipeline runs. The group's builds are read oldest first, so a busy
+    group's later builds never push this one out of the read."""
+    if not reference:
+        return {}, {}
     builds = press.get_list(
         "Deploy Candidate Build",
         filters={
@@ -1476,89 +1554,43 @@ def deploy_ended(
         },
         fields=["name", "status", "creation", "deploy_candidate", "build_end"],
         limit=20,
+        order_by="creation asc",
     )
-    build = _its_build(builds, reference, started)
-    if build.get("status") == "Failure":
-        url = (copilot_settings.get_settings().get("press_url") or "").rstrip("/")
-        name = build.get("name")
-        return FAILED, _(
-            "Press's build {0} failed, so no site was changed: {1}"
-        ).format(name, f"{url}/app/deploy-candidate-build/{name}")
-    if build.get("status") in BUILDING:
-        return None
-    if not sites:
-        if build.get("status") == "Success":
-            return FINISHED, _(
-                "Finished: Press built the new bench of {0} (no site was moved)."
-            ).format(group)
-        return None
-    since = started
-    if build.get("build_end"):
-        since = max(started, get_datetime(build["build_end"]))
-    latest = {}
-    for at in range(0, len(sites), UPDATE_BATCH):
-        batch = sites[at : at + UPDATE_BATCH]
-        _newest_updates(batch, since, latest)
-    failed = [s for s in sites if (latest.get(s) or {}).get("status") in SITE_FAILED]
-    if failed:
-        return FAILED, _(
-            "Press could not update {0} ({1}). Press puts a site back on its old code when its update fails."
-        ).format(
-            ", ".join(site_label(s) for s in failed),
-            ", ".join(sorted({latest[s]["status"] for s in failed})),
-        )
-    if all((latest.get(s) or {}).get("status") in SITE_DONE for s in sites):
-        return FINISHED, _("Finished: Press updated {0}.").format(
-            ", ".join(site_label(s) for s in sites)
-        )
-    return None
-
-
-def _newest_updates(batch: list[str], since, latest: dict):
-    """Each site's newest Site Update since `since`, into `latest`. One read for the batch; when
-    Press's answer was cut at its limit, one site's many updates may hide another's, so each site
-    still without one is read alone (CodeRabbit, PR #416)."""
-    fields = ["name", "site", "status", "creation"]
-    limit = len(batch) * 5
-    rows = press.get_list(
-        "Site Update",
-        filters={"site": ["in", batch], "creation": [">=", str(since)]},
-        fields=fields,
-        limit=limit,
-        order_by="creation desc",
-    )
-    for update in rows:
-        latest.setdefault(update.get("site"), update)
-    if len(rows) < limit:
-        return
-    for site in batch:
-        if site in latest:
-            continue
-        for update in press.get_list(
-            "Site Update",
-            filters={"site": site, "creation": [">=", str(since)]},
-            fields=fields,
-            limit=1,
-            order_by="creation desc",
-        ):
-            latest[site] = update
-
-
-def _its_build(builds: list[dict], reference: str | None, started) -> dict:
-    """The deploy's own build among the group's: the one Press's answer named (a build, or the
-    deploy candidate it built), else the one made nearest the start, else the newest."""
     builds = [b for b in builds or [] if b]
-    if reference:
-        for build in builds:
-            if reference in (build.get("name"), build.get("deploy_candidate")):
-                return build
-    dated = [b for b in builds if b.get("creation")]
-    if dated:
-        return min(
-            dated,
-            key=lambda b: abs((get_datetime(b["creation"]) - started).total_seconds()),
+    for build in builds:
+        if reference in (build.get("name"), build.get("deploy_candidate")):
+            return build, {}
+    pipeline = _release_pipeline(reference)
+    if not pipeline.get("creation"):
+        return {}, pipeline
+    made = get_datetime(pipeline["creation"])
+    after = [
+        b for b in builds if b.get("creation") and get_datetime(b["creation"]) >= made
+    ]
+    first = min(after, key=lambda b: get_datetime(b["creation"])) if after else {}
+    return first, pipeline
+
+
+def _release_pipeline(name: str) -> dict:
+    """Press's Release Pipeline of that name, or {}: Press's answer named a build, or this Press
+    does not let Copilot read pipelines (then the deploy is followed until DEPLOY_FOLLOW_HOURS)."""
+    try:
+        rows = press.get_list(
+            "Release Pipeline", {"name": name}, ["name", "status", "creation"], limit=1
         )
-    return builds[0] if builds else {}
+    except PressError as e:
+        if e.status in NOT_READABLE:
+            return {}
+        raise  # busy: the next minute asks again
+    return next((r for r in rows or [] if r.get("name") == name), {})
+
+
+def _press_link(doctype_path: str, name: str) -> str:
+    """A record's page in Press's desk."""
+    from helpdesk.copilot import settings as copilot_settings
+
+    url = (copilot_settings.get_settings().get("press_url") or "").rstrip("/")
+    return f"{url}/app/{doctype_path}/{name}"
 
 
 def _deploy_told(approval, end: str, text: str):

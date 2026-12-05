@@ -811,9 +811,10 @@ is the guard**:
     is used, Press is asked whether the site still has it (one call): a domain moved to another
     site never sends an action to the old one, and the book is rebuilt. A domain no site has yet
     rebuilds it too, at most once in 10 minutes (it may have been added in Press since);
-  - **a whole domain the book may not know yet** (erp.galom.com, not "galom") is never matched to
-    a site by part of its name until the book has been rebuilt; part of a Press name ("galom",
-    "galom.tbo365") is matched at once, as before;
+  - **a whole domain** (erp.galom.com, not "galom") is never matched to a site by part of its
+    name, even when the book was rebuilt a minute ago: the domain may have been added in Press
+    since, and the book is rebuilt for it. Part of a Press name ("galom", "galom.tbo365") is
+    matched at once, as before;
   - a Press that refuses Site Domain (401, 403, 404, 417) leaves the main domains; one that is busy
     or unreachable part way keeps the domains already known for the sites it did not reach, and
     one that can't be read at all keeps the book as it was;
@@ -884,21 +885,28 @@ is the guard**:
   - **Told when it ends** (the owner, 5 Dec 2026: after "Press accepted it" nobody heard when the
     deploy finished). The start says "Copilot tells you when Press has finished it", and the
     request is marked **Following** (`deploy_end`, with the sites it moves in `deploy_sites` and
-    Press's answer in `deploy_reference`).
+    Press's answer in `deploy_reference`). These are written with the outcome and committed before
+    anyone is told (`actions.mark_executed`'s `record`), so a worker stopped while it tells people
+    still leaves the deploy followed.
     `press_tools.follow_started_deploys` (every minute) reads Press as the release train does
     (`deploy._follow`):
-    - **its own build:** the one Press's answer names (the build, or the deploy candidate it
-      builds), else the one made nearest the start; never a later deploy of the group made in
-      Press meanwhile. A failed build ends it at once ("Press's build … failed, so no site was
-      changed", with its link).
-    - **its sites:** once the build is done, it has ended when each site's newest Site Update is
-      Success (**Finished**: "Press updated galom…"), or one failed (**Failed**: "Press could not
-      update … (Recovered)"). Only updates made after the build ended count (after the start when
-      Press doesn't say when it ended), so an earlier deploy's update of the same site, or one
-      made in Press while this one built, is never taken for this one's. The sites are read 20 at
-      a time (`UPDATE_BATCH`), so a deploy of many sites still ends; when Press's answer for a
-      batch is cut at its limit, each site still without an update is read alone, so one site's
-      many updates never hide another's.
+    - **its own build only:** Press's old deploy flow answers with the build (or the deploy
+      candidate it builds); its new one (Release Pipelines, as on TBO's Press) with the pipeline,
+      whose build is the group's first made after it, as Press itself tells a pipeline's build.
+      The group's builds are read oldest first, so a busy group's later builds never push this
+      one out of the read. While Press can't say which build is this deploy's (not made yet, or a
+      Press that does not let Copilot read pipelines), the deploy is followed on, never matched
+      to the nearest build, which may be another deploy's. A failed build ends it at once
+      ("Press's build … failed, so no site was changed", with its link), and so does a failed
+      pipeline ("Press's deploy … failed", with its link).
+    - **its sites:** only once its build has succeeded, each site's first Site Update made after
+      the build ended decides: Success for all (**Finished**: "Press updated galom…"), or one
+      failed (**Failed**: "Press could not update … (Recovered)"). Press lists no field that ties
+      an update to its build, but an earlier deploy's update of the site, or one made in Press
+      while this one built, comes before the build ended, and a later deploy's after this one's:
+      neither is taken for this one's. The sites are read 20 at a time (`UPDATE_BATCH`), oldest
+      update first, so a deploy of many sites still ends; when Press's answer for a batch is cut
+      at its limit, each site still without an update is read alone.
     - A deploy that moves no site ends with the build. Still running after two hours
       (`DEPLOY_FOLLOW_HOURS`): **Not known**, "look at the bench group in Press".
     - The end goes, once, onto the ticket, then to everyone who asked, those who joined and the

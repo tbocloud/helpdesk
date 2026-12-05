@@ -458,9 +458,11 @@ def approved_for(kind: str, payload: dict, user: str):
     return frappe.get_doc(ACTION, name) if name else None
 
 
-def mark_executed(name: str, ok: bool, log: str = ""):
+def mark_executed(name: str, ok: bool, log: str = "", record: dict | None = None):
     """After the caller ran the approved action: the outcome, kept on the record, and the record
-    as it is now (everyone who asked, a join a moment ago included)."""
+    as it is now (everyone who asked, a join a moment ago included). `record`: more fields of the
+    outcome, written with it and committed before any card or message goes out (a deploy Copilot
+    follows: a deploy of TBO Support's own bench restarts its workers, CodeRabbit PR #416)."""
     approval = locked(frappe.get_doc(ACTION, name), "status", "also_asked_by")
     if approval.status != APPROVED:
         frappe.throw(
@@ -473,9 +475,12 @@ def mark_executed(name: str, ok: bool, log: str = ""):
             "status": EXECUTED if ok else FAILED,
             "executed_at": now_datetime(),
             "execution_log": (log or "")[:LOG_CHARS],
+            **(record or {}),
         },
         update_modified=False,
     )
+    if record:
+        frappe.db.commit()  # kept before anyone is told; runs in a job or the cron - nosemgrep
     refresh_cards(name)
     _follow_up(approval)
     return approval

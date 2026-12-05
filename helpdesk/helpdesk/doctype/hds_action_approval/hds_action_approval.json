@@ -256,7 +256,7 @@
 			"read_only": 1
 		},
 		{
-			"description": "What Press answered when it took the deploy: Copilot follows that build, not a later one of the bench group.",
+			"description": "What Press answered when it took the deploy: its build (or deploy candidate), or with Press's new deploy flow its Release Pipeline. Copilot follows only that deploy's own build; while Press can't say which build that is, the deploy stays Following, and after 2 hours it is Not known.",
 			"fieldname": "deploy_reference",
 			"fieldtype": "Data",
 			"label": "Deploy reference",
@@ -264,7 +264,7 @@
 		}
 	],
 	"links": [],
-	"modified": "2026-12-05 15:30:00.000000",
+	"modified": "2026-12-05 17:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Action Approval",
