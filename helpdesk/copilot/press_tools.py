@@ -51,6 +51,13 @@ FOLLOWING, FINISHED, FAILED, NOT_KNOWN = "Following", "Finished", "Failed", "Not
 DOMAINS_KEY = "copilot:press-domains"
 DOMAINS_KEEP_SECONDS = 2 * 24 * 3600
 DOMAINS_RETRY_MINUTES = 10
+# what Press answers when it does not list Site Domain at all (not permitted, not allowed, no such
+# doctype): the main domains alone are the book. Anything else (busy, unreachable) keeps the domains
+# already known (CodeRabbit, PR #416)
+DOMAINS_UNAVAILABLE = (401, 403, 404, 417)
+# a deploy's site updates, read this many sites at a time (CodeRabbit, PR #416: one read of 50
+# never finished a deploy of more sites)
+UPDATE_BATCH = 20
 # a Deploy Candidate Build Press has not finished
 BUILDING = {"Draft", "Scheduled", "Pending", "Preparing", "Running"}
 
@@ -179,6 +186,12 @@ def find_site(text: str) -> list[dict]:
     owner = _domain_owner(address, sites)
     if owner:
         return [s for s in sites if s["name"] == owner]
+    if _whole_domain(address) and not _book_is_fresh():
+        # a whole domain the address book may not know yet (added in Press since): never a guess at
+        # a site whose name merely contains it; the book is rebuilt and the next ask finds it
+        # (CodeRabbit, PR #416)
+        refresh_domains_soon()
+        return []
 
     def known_as(site):
         return [site["name"].lower(), (site.get("host_name") or "").lower()]
@@ -200,7 +213,10 @@ def site_named(text: str) -> str | None:
         return None
     sites = list_sites(status=None)
     exact = next((s["name"] for s in sites if s["name"].lower() == address), None)
-    return exact or _domain_owner(address, sites)
+    found = exact or _domain_owner(address, sites)
+    if not found and "." in address:
+        refresh_domains_soon()  # a domain added in Press since (CodeRabbit, PR #416)
+    return found
 
 
 def site_address(text: str) -> str:
@@ -209,14 +225,23 @@ def site_address(text: str) -> str:
     return text.split("/", 1)[0].split(":", 1)[0].rstrip(".")
 
 
+def _whole_domain(address: str) -> bool:
+    """Whether `address` reads as a whole domain (erp.galom.com), not part of a Press name."""
+    return bool(re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", address))
+
+
 def _domain_owner(address: str, sites: list[dict]) -> str | None:
     """The site whose domain `address` is: its main domain (Press's `host_name`, in the list
-    already read), any other of its domains (the address book), or a site card's Site URL."""
+    already read), any other of its domains (the address book, once Press confirms the site still
+    has it), or a site card's Site URL."""
     owner = next(
         (s["name"] for s in sites if (s.get("host_name") or "").lower() == address),
         None,
-    ) or (domain_book().get("domains") or {}).get(address)
+    )
     if owner:
+        return owner
+    owner = (domain_book().get("domains") or {}).get(address)
+    if owner and _still_its_domain(owner, address):
         return owner
     for card in frappe.get_all(
         "HDS Site Registry",
@@ -226,6 +251,22 @@ def _domain_owner(address: str, sites: list[dict]) -> str | None:
         if site_address(card.site_url) == address:
             return card.press_site
     return None
+
+
+def _still_its_domain(site: str, address: str) -> bool:
+    """Whether Press still has `address` as a domain of `site`. The book may be a day old, and a
+    domain moved to another site must not send an action to the old one (CodeRabbit, PR #416):
+    not confirmed, it is not used, and the book is rebuilt."""
+    try:
+        rows = press.get_list(
+            "Site Domain", {"site": site, "domain": address}, ["domain"], limit=1
+        )
+    except PressError:
+        return False  # not confirmed this time: the person names it again, or by Press's name
+    if any((row.get("domain") or "").lower() == address for row in rows or []):
+        return True
+    refresh_domains_soon()
+    return False
 
 
 def domain_book() -> dict:
@@ -246,7 +287,7 @@ def refresh_site_domains() -> dict:
         sites = list_sites(status=None)
     except PressError:
         return domain_book()
-    domains, main = {}, {}
+    domains, main, reached = {}, {}, set()
     for site in sites:
         host = (site.get("host_name") or "").lower()
         if host and host != site["name"].lower():
@@ -256,8 +297,16 @@ def refresh_site_domains() -> dict:
             rows = press.get_list(
                 "Site Domain", {"site": site["name"]}, ["domain", "site"], limit=50
             )
-        except PressError:
-            break  # this Press does not list a site's domains: the main ones stay
+        except PressError as e:
+            if e.status not in DOMAINS_UNAVAILABLE:
+                # Press busy or unreachable part way: the sites not reached keep the domains
+                # already known for them (CodeRabbit, PR #416)
+                for domain, owner in (domain_book().get("domains") or {}).items():
+                    if owner not in reached:
+                        domains.setdefault(domain, owner)
+            # else this Press does not list a site's domains: the main ones stay
+            break
+        reached.add(site["name"])
         for row in rows or []:
             domain = (row.get("domain") or "").lower()
             if domain and domain != site["name"].lower():
@@ -267,12 +316,17 @@ def refresh_site_domains() -> dict:
     return book
 
 
+def _book_is_fresh() -> bool:
+    """Whether the address book was built in the last DOMAINS_RETRY_MINUTES."""
+    built = domain_book().get("built_at")
+    return bool(built) and now_datetime() - get_datetime(built) < timedelta(
+        minutes=DOMAINS_RETRY_MINUTES
+    )
+
+
 def refresh_domains_soon():
     """The address book rebuilt in the background, at most once in DOMAINS_RETRY_MINUTES."""
-    built = domain_book().get("built_at")
-    if built and now_datetime() - get_datetime(built) < timedelta(
-        minutes=DOMAINS_RETRY_MINUTES
-    ):
+    if _book_is_fresh():
         return
     frappe.enqueue(
         "helpdesk.copilot.press_tools.refresh_site_domains",
@@ -824,11 +878,25 @@ def _report(approval, ok: bool, text: str):
             frappe.log_error(
                 title=f"Copilot could not report the Press action {approval.name}"
             )
-    if approval.ticket:
-        from helpdesk.intake import add_comment
+    _note_on_ticket(approval, text)
 
+
+def _note_on_ticket(approval, text: str):
+    """The words on the request's ticket. A comment that fails is logged and undone alone: the
+    outcome already written (and a deploy's following) stays (CodeRabbit, PR #416)."""
+    if not approval.ticket:
+        return
+    from helpdesk.intake import add_comment
+
+    frappe.db.savepoint("copilot_press_note")
+    try:
         add_comment(
             approval.ticket, f"<p><b>Press:</b> {frappe.utils.escape_html(text)}</p>"
+        )
+    except Exception:
+        frappe.db.rollback(save_point="copilot_press_note")
+        frappe.log_error(
+            title=f"Copilot could not note the Press action {approval.name} on its ticket"
         )
 
 
@@ -1050,7 +1118,7 @@ def _deploy_approved(approval, payload: dict):
             _("another approved deploy of {0} is starting").format(group),
         )
     started = unsure = False
-    follow_sites = None
+    follow_sites = reference = None
     try:
         info = press.deploy_information(group)
         if info.get("deploy_in_progress") or info.get("has_running_release_pipeline"):
@@ -1087,6 +1155,7 @@ def _deploy_approved(approval, payload: dict):
                     started = unsure = True
                 raise
             started = True
+            reference = str(result or "")[:140]
             text = " ".join(
                 [
                     outcome_text(
@@ -1158,7 +1227,12 @@ def _deploy_approved(approval, payload: dict):
         frappe.db.set_value(
             actions.ACTION,
             approval.name,
-            {"deploy_end": FOLLOWING, "deploy_sites": "\n".join(follow_sites)},
+            {
+                "deploy_end": FOLLOWING,
+                "deploy_sites": "\n".join(follow_sites),
+                # Press's answer: its build is this deploy's, not a later one of the group
+                "deploy_reference": reference,
+            },
             update_modified=False,
         )
 
@@ -1366,7 +1440,7 @@ def follow_deploy(approval, now=None):
     started = get_datetime(approval.executed_at)
     sites = [s for s in (approval.deploy_sites or "").split("\n") if s.strip()]
     try:
-        ended = deploy_ended(group, sites, started)
+        ended = deploy_ended(group, sites, started, approval.get("deploy_reference"))
     except PressError:
         ended = None  # Press could not be asked this time; the next minute tries again
     if ended:
@@ -1381,13 +1455,16 @@ def follow_deploy(approval, now=None):
         )
 
 
-def deploy_ended(group: str, sites: list[str], started) -> tuple | None:
+def deploy_ended(
+    group: str, sites: list[str], started, reference: str | None = None
+) -> tuple | None:
     """How the deploy ended, from Press's builds of the group and updates of its sites: (FINISHED
     or FAILED, the words), or None while it runs. Read as the release train reads it
     (helpdesk.copilot.deploy._follow): a failed build ends it at once, since Press then changes no
-    site. Its build is the group's newest (Press makes it just before Copilot writes the start, so
-    a few minutes before count). Site updates count only once that build is done, and only from
-    the start on: an earlier deploy's update of the same site is never taken for this one's."""
+    site. Its build is the one Press's answer named (`reference`), else the one made nearest the
+    start, never a later deploy's (CodeRabbit, PR #416). Site updates count only once that build is
+    done, and only those made after it ended (else after the start): an earlier deploy's update,
+    or one made in Press while it built, is never taken for this one's."""
     from helpdesk.copilot import settings as copilot_settings
     from helpdesk.copilot.deploy import SITE_DONE, SITE_FAILED
 
@@ -1397,32 +1474,38 @@ def deploy_ended(group: str, sites: list[str], started) -> tuple | None:
             "group": group,
             "creation": [">=", str(started - timedelta(minutes=5))],
         },
-        fields=["name", "status"],
-        limit=5,
+        fields=["name", "status", "creation", "deploy_candidate", "build_end"],
+        limit=20,
     )
-    newest = (builds or [{}])[0] or {}
-    if newest.get("status") == "Failure":
+    build = _its_build(builds, reference, started)
+    if build.get("status") == "Failure":
         url = (copilot_settings.get_settings().get("press_url") or "").rstrip("/")
-        build = newest.get("name")
+        name = build.get("name")
         return FAILED, _(
             "Press's build {0} failed, so no site was changed: {1}"
-        ).format(build, f"{url}/app/deploy-candidate-build/{build}")
-    if newest.get("status") in BUILDING:
+        ).format(name, f"{url}/app/deploy-candidate-build/{name}")
+    if build.get("status") in BUILDING:
         return None
     if not sites:
-        if newest.get("status") == "Success":
+        if build.get("status") == "Success":
             return FINISHED, _(
                 "Finished: Press built the new bench of {0} (no site was moved)."
             ).format(group)
         return None
+    since = started
+    if build.get("build_end"):
+        since = max(started, get_datetime(build["build_end"]))
     latest = {}
-    for update in press.get_list(
-        "Site Update",
-        filters={"site": ["in", sites], "creation": [">=", str(started)]},
-        fields=["name", "site", "status", "creation"],
-        limit=50,
-    ):
-        latest.setdefault(update.get("site"), update)
+    for at in range(0, len(sites), UPDATE_BATCH):
+        batch = sites[at : at + UPDATE_BATCH]
+        for update in press.get_list(
+            "Site Update",
+            filters={"site": ["in", batch], "creation": [">=", str(since)]},
+            fields=["name", "site", "status", "creation"],
+            limit=len(batch) * 5,
+            order_by="creation desc",
+        ):
+            latest.setdefault(update.get("site"), update)
     failed = [s for s in sites if (latest.get(s) or {}).get("status") in SITE_FAILED]
     if failed:
         return FAILED, _(
@@ -1436,6 +1519,23 @@ def deploy_ended(group: str, sites: list[str], started) -> tuple | None:
             ", ".join(site_label(s) for s in sites)
         )
     return None
+
+
+def _its_build(builds: list[dict], reference: str | None, started) -> dict:
+    """The deploy's own build among the group's: the one Press's answer named (a build, or the
+    deploy candidate it built), else the one made nearest the start, else the newest."""
+    builds = [b for b in builds or [] if b]
+    if reference:
+        for build in builds:
+            if reference in (build.get("name"), build.get("deploy_candidate")):
+                return build
+    dated = [b for b in builds if b.get("creation")]
+    if dated:
+        return min(
+            dated,
+            key=lambda b: abs((get_datetime(b["creation"]) - started).total_seconds()),
+        )
+    return builds[0] if builds else {}
 
 
 def _deploy_told(approval, end: str, text: str):
@@ -1460,6 +1560,9 @@ def _deploy_told(approval, end: str, text: str):
         },
         update_modified=False,
     )
+    # on the ticket before anyone is told: a comment that fails is logged, never a reason to tell
+    # everyone again the next minute (CodeRabbit, PR #416)
+    _note_on_ticket(approval, text)
     for person in dict.fromkeys([*actions.askers(approval), approval.decided_by]):
         if not person:
             continue
@@ -1477,12 +1580,6 @@ def _deploy_told(approval, end: str, text: str):
             frappe.log_error(
                 title=f"Copilot could not tell the end of the deploy {approval.name}"
             )
-    if approval.ticket:
-        from helpdesk.intake import add_comment
-
-        add_comment(
-            approval.ticket, f"<p><b>Press:</b> {frappe.utils.escape_html(text)}</p>"
-        )
 
 
 def job_type_filter(job):

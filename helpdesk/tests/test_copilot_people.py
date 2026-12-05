@@ -19,6 +19,7 @@ from helpdesk.test_utils import (
     make_hd_leave,
     make_tasky_user,
     make_ticket,
+    request_press_approval,
     set_customer_people,
 )
 
@@ -846,13 +847,7 @@ class TestCopilotPeople(FrappeTestCase):
             ]
         )
         make_hd_leave(INFRA[0], nowdate(), add_days(nowdate(), 2))
-        payload = {"action": "restart_bench", "target": "bench-0015"}
-        with patch.object(actions, "send_card"), patch(
-            "helpdesk.work_reminders.notify_users"
-        ):
-            approval = actions.request(
-                "Press", "Restart bench-0015", "", payload, user=FIRST[0]
-            )
+        approval = request_press_approval("bench-0015", FIRST[0])
         self.assertEqual(approval.assigned_to, OTHER[0])
         self.assertTrue(
             approval.assigned_why.startswith("infrastructure (Fallback 1), because"),
@@ -865,30 +860,13 @@ class TestCopilotPeople(FrappeTestCase):
         )
         # nobody passed over: no such line
         frappe.db.delete("HD Leave", {"user": INFRA[0]})
-        with patch.object(actions, "send_card"), patch(
-            "helpdesk.work_reminders.notify_users"
-        ):
-            second = actions.request(
-                "Press", "Restart bench-0016", "", {**payload, "target": "bench-0016"}
-            )
+        second = request_press_approval("bench-0016")
         self.assertEqual((second.assigned_to, second.assigned_why), (INFRA[0], ""))
         self.assertEqual(actions.asked_as(second), [])
 
     def test_the_card_says_when_main_is_unset_or_only_the_asker(self):
         # review of #380: nobody away, yet a later level approves
-        payload = {"action": "restart_bench", "target": "bench-0015"}
-
-        def ask(target, user):
-            with patch.object(actions, "send_card"), patch(
-                "helpdesk.work_reminders.notify_users"
-            ):
-                return actions.request(
-                    "Press",
-                    f"Restart {target}",
-                    "",
-                    {**payload, "target": target},
-                    user=user,
-                )
+        ask = request_press_approval
 
         self.settings(
             rows=[*self.COMMON_ROWS, row(people.INFRA, OTHER[0], "Fallback 1")]
@@ -948,19 +926,8 @@ class TestCopilotPeople(FrappeTestCase):
     def test_a_normal_action_goes_to_infrastructure_senior_before_a_leader(self):
         # the owner, 5 Dec 2026: Infrastructure, else Infrastructure Senior, else a Leader; a
         # missing Infrastructure person never skips the senior
-        payload = {"action": "restart_bench", "target": "bench-0015"}
-
         def ask(target, user=OTHER[0]):
-            with patch.object(actions, "send_card"), patch(
-                "helpdesk.work_reminders.notify_users"
-            ):
-                return actions.request(
-                    "Press",
-                    f"Restart {target}",
-                    "",
-                    {**payload, "target": target},
-                    user=user,
-                )
+            return request_press_approval(target, user)
 
         # nobody in Infrastructure
         self.settings(

@@ -181,9 +181,12 @@ scheduler_events = {
             "helpdesk.work_summary.send_weekly_summaries",
         ],
     },
-    "daily": [
-        # the sites' custom domains on Press, so Copilot finds a site by any of them
+    "daily_long": [
+        # the sites' custom domains on Press, so Copilot finds a site by any of them: one Press
+        # call per site (at most press_tools.MAX_SITES), so on the long queue (CodeRabbit, PR #416)
         "helpdesk.copilot.press_tools.refresh_site_domains",
+    ],
+    "daily": [
         "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.close_tickets_after_n_days",
         "helpdesk.tasks.health_check_connections",
         "helpdesk.tasks.retry_pending_triages",

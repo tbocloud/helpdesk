@@ -16,7 +16,7 @@ from helpdesk.copilot.mcp.shape import clip
 
 SITE = {
     "type": "string",
-    "maxLength": 140,
+    "maxLength": 253,  # a domain's longest (CodeRabbit, PR #416)
     "description": "The site as Press names it, or one of its custom domains",
 }
 MAX_CHARS = 20_000

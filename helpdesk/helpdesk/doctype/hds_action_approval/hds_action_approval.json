@@ -36,7 +36,8 @@
 		"execution_log",
 		"deploy_end",
 		"deploy_ended_at",
-		"deploy_sites"
+		"deploy_sites",
+		"deploy_reference"
 	],
 	"fields": [
 		{
@@ -253,10 +254,17 @@
 			"fieldtype": "Small Text",
 			"label": "Deploy sites",
 			"read_only": 1
+		},
+		{
+			"description": "What Press answered when it took the deploy: Copilot follows that build, not a later one of the bench group.",
+			"fieldname": "deploy_reference",
+			"fieldtype": "Data",
+			"label": "Deploy reference",
+			"read_only": 1
 		}
 	],
 	"links": [],
-	"modified": "2026-12-05 12:30:00.000000",
+	"modified": "2026-12-05 15:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Action Approval",
