@@ -1,9 +1,11 @@
+"""WhatsApp outreach (docs/whatsapp-outreach.md) from a WhatsApp account TBO Support connects to
+directly (phase 36.3; Chatwoot is switched off, 36.6b). Meta is never called: the fake Graph API
+of test_whatsapp_direct stands in for it, and a fake ERP site for TBO Smart."""
+
 import json
-import random
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
 
 from helpdesk import whatsapp_outreach as wa
 from helpdesk.api import leads as leads_api
@@ -11,30 +13,29 @@ from helpdesk.api import outreach as outreach_api
 from helpdesk.api import whatsapp as api
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.test_utils import (
-    WHATSAPP_INBOX,
-    FakeChatwootAPI,
     FakeCRM,
+    ai_chat_answer,
+    call_whatsapp_webhook,
+    connect_whatsapp,
     create_agent,
     enable_chatwoot_bridge,
     enable_leads,
     enable_whatsapp_outreach,
-    get_chat_conversation,
-    hold_commits,
-    make_whatsapp_payload,
+    meta_refusal,
     outbox,
     outreach_message,
-    send_chatwoot_webhook,
+    wa_delivery,
+    wa_message,
+    wa_status,
     whatsapp_queue_row,
     whatsapp_template_row,
 )
+from helpdesk.tests.test_chat_messages import MessagesCase
+from helpdesk.tests.test_whatsapp_direct import CONVERSATION, EVENT, WhatsAppFakes
 
 BDE = "wa.bde@leads.example"
 FROM_SETTINGS = "helpdesk.integrations.crm.client.CRMClient.from_settings"
-REQUEST = "helpdesk.chatwoot_bridge.requests.request"
-CALL_AI = "helpdesk.chatwoot_bridge.call_haiku"
-SEARCH = "GET /contacts/search?q=%2B919847012345"
 STATE = {
-    "to": "+919847012345",
     "conversation_id": None,
     "contact_id": None,
     "window_open": False,
@@ -43,22 +44,25 @@ STATE = {
 }
 
 
-class WhatsAppCase(FrappeTestCase):
+class WhatsAppCase(WhatsAppFakes, MessagesCase):
     def setUp(self):
-        hold_commits(self)
-        self.addCleanup(frappe.set_user, "Administrator")
+        super().setUp()
         create_agent(BDE, "Bina", "BDE")
         enable_leads(teams=())
-        enable_whatsapp_outreach()
+        self.use_whatsapp()
+        self.outreach_on()
+        # the lead: the number the ERP hands out and the one replies come from
+        self.lead = f"+{self.number}"
         self.crm = FakeCRM()
-        self.chat = FakeChatwootAPI()
-        for target, replacement in (
-            (FROM_SETTINGS, {"return_value": self.crm}),
-            (REQUEST, {"new": self.chat}),
-        ):
-            patcher = patch(target, **replacement)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = patch(FROM_SETTINGS, return_value=self.crm)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def outreach_on(self, templates=None, **values):
+        """Outreach from this test's WhatsApp account (enable_whatsapp_outreach)."""
+        return enable_whatsapp_outreach(
+            values.pop("whatsapp_inbox_id", self.account.inbox_id), templates, **values
+        )
 
     def erp_calls(self, method):
         return [
@@ -73,6 +77,11 @@ class WhatsAppCase(FrappeTestCase):
 
     def report(self):
         return self.erp_calls("report_whatsapp")[0][1]
+
+    def to_lead(self, name: str = "OUT-00001", **fields):
+        """A queued message to this test's lead."""
+        fields.setdefault("to", self.lead)
+        return whatsapp_queue_row(name, **fields)
 
 
 class TestWhatsAppPlan(WhatsAppCase):
@@ -99,7 +108,7 @@ class TestWhatsAppPlan(WhatsAppCase):
         self.assertIn("approved message templates", plan["note"])
 
     def test_a_template_can_name_the_leads_product_and_its_intro(self):
-        enable_whatsapp_outreach(
+        self.outreach_on(
             templates=[
                 whatsapp_template_row(
                     body="Hi {{1}}, this is {{2}}. {{3}}",
@@ -143,7 +152,7 @@ class TestWhatsAppPlan(WhatsAppCase):
         )
 
     def test_without_a_template_it_falls_back_to_manual_and_says_why(self):
-        enable_whatsapp_outreach(templates=[])
+        self.outreach_on(templates=[])
         plan = wa.plan(self.facts())
         self.assertEqual(plan["mode"], "manual")
         self.assertIn("Settings → TBO Chat", plan["note"])
@@ -154,7 +163,7 @@ class TestWhatsAppPlan(WhatsAppCase):
         self.assertFalse(wa.auto_send())
 
     def test_the_template_ticked_for_first_messages_wins(self):
-        enable_whatsapp_outreach(
+        self.outreach_on(
             templates=[
                 whatsapp_template_row(
                     template_name="other",
@@ -169,94 +178,100 @@ class TestWhatsAppPlan(WhatsAppCase):
 
 
 class TestSendingTheQueue(WhatsAppCase):
-    def test_a_first_message_goes_as_the_template_through_a_new_contact_and_conversation(
-        self,
-    ):
-        self.queue(whatsapp_queue_row())
+    def test_a_first_message_goes_as_the_template_with_its_blanks_filled(self):
+        self.queue(self.to_lead())
         self.assertEqual(wa.send_pending(), 1)
         self.assertEqual(
             self.erp_calls("get_whatsapp_queue")[0][1], {"country_code": "91"}
         )
-        self.assertEqual(len(self.chat.calls_to("/contacts")), 1)
-        contact = self.chat.calls_to("/contacts")[0]["body"]
+        sent = self.graph.sent()
+        self.assertEqual(len(sent), 1)
         self.assertEqual(
-            (contact["inbox_id"], contact["phone_number"]),
-            (WHATSAPP_INBOX, "+919847012345"),
+            (sent[0]["to"], sent[0]["template"]["name"]), (self.number, "tbo_intro")
         )
         self.assertEqual(
-            self.chat.calls_to("/conversations")[0]["body"]["inbox_id"], WHATSAPP_INBOX
+            sent[0]["template"]["components"][0]["parameters"],
+            [
+                {"type": "text", "text": "Palm"},
+                {"type": "text", "text": "You take bookings by phone only"},
+            ],
         )
-        message = self.chat.calls_to("/messages")[0]["body"]
-        params = message["template_params"]
-        self.assertEqual(params["name"], "tbo_intro")
-        self.assertEqual(
-            params["processed_params"],
-            {"1": "Palm", "2": "You take bookings by phone only"},
-        )
-        self.assertIn("Hi Palm", message["content"])
         report = self.report()
         self.assertEqual((report["state"], report["template"]), ("sent", "tbo_intro"))
-        self.assertTrue(report["message_id"] and report["conversation_id"])
-        self.assertEqual(report["text"], message["content"])
-
-    def test_inside_24_hours_the_text_goes_as_written_on_the_known_conversation(self):
-        self.queue(
-            whatsapp_queue_row(window_open=True, contact_id="5", conversation_id="88")
-        )
-        wa.send_pending()
-        self.assertEqual(self.chat.calls_to("/contacts"), [])
-        self.assertEqual(self.chat.calls_to("/conversations"), [])
-        message = self.chat.calls_to("/conversations/88/messages")[0]["body"]
         self.assertEqual(
-            message["content"], "Hi, we help resorts take bookings online."
+            (report["conversation_id"], report["contact_id"]),
+            (str(self.row().conversation_id), ""),
         )
-        self.assertNotIn("template_params", message)
-        self.assertIsNone(self.report()["template"])
-
-    def test_an_existing_contact_is_found_by_phone(self):
-        self.chat.answers[SEARCH] = {
-            "payload": [{"id": 31, "phone_number": "+919847012345"}]
-        }
-        self.queue(whatsapp_queue_row())
-        wa.send_pending()
-        self.assertEqual(self.chat.calls_to("/contacts"), [])
+        self.assertTrue(report["message_id"])
         self.assertEqual(
-            self.chat.calls_to("/conversations")[0]["body"]["contact_id"], 31
+            report["text"],
+            "Hi Palm, this is TBO. You take bookings by phone only. Can we talk?",
+        )
+
+    def test_inside_24_hours_the_text_goes_as_written_and_the_number_finds_the_chat(
+        self,
+    ):
+        # the ids the ERP remembers are Chatwoot's: the number finds the chat
+        self.queue(self.to_lead(window_open=True, contact_id="5", conversation_id="88"))
+        wa.send_pending()
+        sent = self.graph.sent()[0]
+        self.assertEqual(
+            (sent["type"], sent["text"]["body"]),
+            ("text", "Hi, we help resorts take bookings online."),
+        )
+        report = self.report()
+        self.assertIsNone(report["template"])
+        self.assertEqual(report["conversation_id"], str(self.row().conversation_id))
+
+    def test_the_leads_chat_is_found_again_by_the_number(self):
+        self.queue(self.to_lead("OUT-1"), self.to_lead("OUT-2", window_open=True))
+        wa.send_pending()
+        reports = [params for _p, params in self.erp_calls("report_whatsapp")]
+        self.assertEqual([r["state"] for r in reports], ["sent", "sent"])
+        self.assertEqual(reports[0]["conversation_id"], reports[1]["conversation_id"])
+        self.assertEqual(
+            frappe.db.count(CONVERSATION, {"messaging_account": self.account.name}), 1
         )
 
     def test_no_template_means_manual_not_failed(self):
-        enable_whatsapp_outreach(templates=[])
-        self.queue(whatsapp_queue_row())
+        self.outreach_on(templates=[])
+        self.queue(self.to_lead())
         wa.send_pending()
-        self.assertEqual(self.chat.calls_to("/messages"), [])
+        self.assertEqual(self.graph.sent(), [])
         self.assertEqual(self.report()["state"], "manual")
 
-    def test_a_chatwoot_failure_is_reported_in_words(self):
-        self.chat.answers["POST /contacts"] = None
-        self.queue(whatsapp_queue_row())
+    def test_metas_refusal_is_reported_in_words(self):
+        self.graph.routes["POST /messages"] = meta_refusal(131026)
+        self.queue(self.to_lead())
         wa.send_pending()
         report = self.report()
         self.assertEqual(report["state"], "failed")
-        self.assertIn("contact", report["error"])
+        self.assertIn("can't receive WhatsApp messages", report["error"])
 
     def test_one_failing_message_does_not_stop_the_rest(self):
         self.queue(
-            whatsapp_queue_row("OUT-1", to="+919000000001"),
-            whatsapp_queue_row("OUT-2", window_open=True, conversation_id="7"),
+            self.to_lead("OUT-1", to="+919000000001"),
+            self.to_lead("OUT-2", window_open=True),
         )
-        with patch.object(wa, "contact_for", side_effect=[RuntimeError("boom"), 5]):
+        account = wa.sender()
+        with patch.object(wa, "sender", side_effect=[RuntimeError("boom"), account]):
             wa.send_pending()
         states = [params["state"] for _p, params in self.erp_calls("report_whatsapp")]
         self.assertEqual(states, ["failed", "sent"])
 
     def test_nothing_is_asked_without_an_inbox_or_with_automatic_sending_off(self):
         for values in ({"whatsapp_auto_send": 0}, {"whatsapp_inbox_id": 0}):
-            enable_whatsapp_outreach(**values)
+            self.outreach_on(**values)
             self.assertEqual(wa.send_pending(), 0)
         self.assertEqual(self.erp_calls("get_whatsapp_queue"), [])
 
+    def test_an_inbox_that_is_no_whatsapp_account_sends_nothing(self):
+        self.outreach_on(whatsapp_inbox_id=self.account.inbox_id + 100000)
+        self.assertFalse(wa.inbox_ready())
+        self.assertEqual(wa.send_pending(), 0)
+
     def test_the_default_country_code_is_passed_to_the_erp(self):
-        enable_whatsapp_outreach(whatsapp_country_code="+971")
+        self.outreach_on(whatsapp_country_code="+971")
         self.queue()
         wa.send_pending()
         self.assertEqual(
@@ -325,16 +340,12 @@ class TestApproving(WhatsAppCase):
 
 
 class TestIncoming(WhatsAppCase):
-    def setUp(self):
-        super().setUp()
-        self.cid = random.randint(10**6, 10**8)
-        self.mid = self.cid * 10
-
-    def deliver(self, source="account", **overrides):
-        overrides.setdefault("conversation_id", self.cid)
-        overrides.setdefault("message_id", self.mid)
-        return send_chatwoot_webhook(
-            source, make_whatsapp_payload("message_created", **overrides)
+    def lead_says(self, text="Yes, tell me more", **fields):
+        """The lead writes, with the AI ready to answer if the message ever reaches it."""
+        return self.says(
+            text={"body": text},
+            answer=ai_chat_answer("Hello, how can I help?"),
+            **fields,
         )
 
     def test_a_leads_reply_goes_to_the_erp_and_not_to_the_support_ai(self):
@@ -342,100 +353,98 @@ class TestIncoming(WhatsAppCase):
             "matched": True,
             "lead": "CRM-LEAD-1",
         }
-        with patch(CALL_AI) as ai:
-            result = self.deliver(content="Yes, tell me more", name="Palm Owner")
-        self.assertTrue(result.get("queued"))
+        message = self.lead_says()
         post, params = self.erp_calls("receive_whatsapp")[0]
         self.assertTrue(post)
         self.assertEqual(
             (params["phone"], params["text"], params["conversation_id"]),
-            ("+919847012345", "Yes, tell me more", str(self.cid)),
+            (self.lead, "Yes, tell me more", str(self.row().conversation_id)),
         )
-        ai.assert_not_called()
-        self.assertIsNone(get_chat_conversation(self.cid), "no support chat is opened")
+        self.assertEqual(
+            params["message_id"], str(self.kept(message["id"])[0].chatwoot_message_id)
+        )
+        self.last_ai.assert_not_called()
+        self.assertEqual(self.graph.sent(), [], "the support AI never answers a lead")
+        self.assertFalse(self.row().hd_ticket)
 
     def test_a_chat_from_someone_else_carries_on_as_support(self):
         self.crm.lead_answers["receive_whatsapp"] = {"matched": False}
-        self.deliver(phone="+919000000000")
-        self.assertTrue(get_chat_conversation(self.cid))
+        self.lead_says("Hi, I need help with my invoice")
+        self.assertEqual(len(self.erp_calls("receive_whatsapp")), 1)
+        self.last_ai.assert_called()
+        self.assertEqual(self.graph.sent()[0]["text"]["body"], "Hello, how can I help?")
 
-    def test_the_other_inboxes_are_not_asked_about(self):
-        self.deliver(inbox_id=3, channel="Channel::WebWidget")
+    def test_another_accounts_chats_are_not_asked_about(self):
+        other = connect_whatsapp(f"WA other {self.cid}")
+        call_whatsapp_webhook(
+            wa_delivery(
+                other.channel_account, [wa_message(self.number, text={"body": "Hi"})]
+            )
+        )
         self.assertEqual(self.erp_calls("receive_whatsapp"), [])
 
     def test_an_erp_failure_shows_as_a_failed_event_and_the_ai_stays_out(self):
         self.crm.lead_answers["receive_whatsapp"] = CRMError("down")
-        with patch(CALL_AI) as ai:
-            self.deliver()
-        ai.assert_not_called()
-        event = frappe.get_all(
-            "HD Chatwoot Event",
-            filters={"event_key": f"message:{self.mid}"},
-            pluck="status",
+        message = self.lead_says()
+        self.last_ai.assert_not_called()
+        self.assertEqual(
+            frappe.db.get_value(EVENT, f"wa:{message['id']}", "status"), "Failed"
         )
-        self.assertEqual(event, ["Failed"])
 
-    def test_an_unsigned_or_wrongly_signed_delivery_is_refused_before_anything_is_read(
-        self,
-    ):
-        payload = make_whatsapp_payload(
-            "message_created", conversation_id=self.cid, message_id=self.mid
+    def test_an_unsigned_delivery_is_refused_before_anything_is_read(self):
+        body = wa_delivery(
+            self.number_id, [wa_message(self.number, text={"body": "Hi"})]
         )
-        for signature in (None, "sha256=bad"):
-            with self.assertRaises(frappe.AuthenticationError):
-                send_chatwoot_webhook("account", payload, signature=signature)
+        with self.assertRaises(frappe.AuthenticationError):
+            call_whatsapp_webhook(body, signature=None)
         self.assertEqual(self.erp_calls("receive_whatsapp"), [])
-        self.assertFalse(
-            frappe.db.exists("HD Chatwoot Event", {"event_key": f"message:{self.mid}"})
-        )
 
     def test_a_replayed_delivery_is_handled_once(self):
         self.crm.lead_answers["receive_whatsapp"] = {"matched": True}
-        self.deliver()
-        self.assertTrue(self.deliver().get("duplicate"))
+        message = wa_message(self.number, text={"body": "Yes"})
+        self.assertTrue(self.deliver([message]).get("queued"))
+        self.assertTrue(self.deliver([message]).get("duplicate"))
         self.assertEqual(len(self.erp_calls("receive_whatsapp")), 1)
 
 
 class TestReceipts(WhatsAppCase):
-    def receipt(self, status, **overrides):
-        overrides.setdefault("message_id", 4242)
-        return send_chatwoot_webhook(
-            "account",
-            make_whatsapp_payload("message_updated", status=status, **overrides),
+    def setUp(self):
+        super().setUp()
+        self.sent = wa.deliver(
+            wa.get_settings(), self.lead, "Palm Resort", {"first_name": "Palm"}
+        )
+        self.wamid = self.kept(direction="Out")[0].channel_message_id
+        self.crm.lead_answers["whatsapp_status"] = {"matched": True}
+
+    def tick(self, status, **fields):
+        return self.deliver(
+            statuses=[wa_status(self.wamid, status, self.number, **fields)]
         )
 
     def test_read_and_delivered_receipts_are_forwarded(self):
-        self.crm.lead_answers["whatsapp_status"] = {"matched": True}
         for status in ("delivered", "read"):
-            self.assertTrue(self.receipt(status).get("queued"))
-        statuses = [p["status"] for _x, p in self.erp_calls("whatsapp_status")]
-        self.assertEqual(statuses, ["delivered", "read"])
-        self.assertEqual(self.erp_calls("whatsapp_status")[0][1]["message_id"], "4242")
+            self.assertTrue(self.tick(status).get("queued"))
+        calls = [params for _p, params in self.erp_calls("whatsapp_status")]
+        self.assertEqual([c["status"] for c in calls], ["delivered", "read"])
+        self.assertEqual(calls[0]["message_id"], self.sent["message_id"])
 
     def test_a_failure_carries_the_reason(self):
-        self.crm.lead_answers["whatsapp_status"] = {"matched": True}
-        payload = make_whatsapp_payload(
-            "message_updated", status="failed", message_id=77
+        self.tick(
+            "failed",
+            errors=[
+                {
+                    "code": 131026,
+                    "title": "Message undeliverable",
+                    "message": "Message undeliverable",
+                }
+            ],
         )
-        payload["content_attributes"] = {"external_error": "Number is not on WhatsApp"}
-        send_chatwoot_webhook("account", payload)
-        self.assertEqual(
-            self.erp_calls("whatsapp_status")[0][1]["error"],
-            "Number is not on WhatsApp",
-        )
+        error = self.erp_calls("whatsapp_status")[0][1]["error"]
+        self.assertIn("can't receive WhatsApp messages", error)
 
-    def test_updates_outside_the_whatsapp_inbox_are_ignored(self):
-        result = self.receipt("read", inbox_id=3)
-        self.assertIn("ignored", result)
-        self.assertEqual(self.erp_calls("whatsapp_status"), [])
-
-    def test_an_unsigned_receipt_is_refused(self):
-        with self.assertRaises(frappe.AuthenticationError):
-            send_chatwoot_webhook(
-                "account",
-                make_whatsapp_payload("message_updated", status="read"),
-                signature=None,
-            )
+    def test_ticks_outside_the_outreach_inbox_are_not_forwarded(self):
+        enable_chatwoot_bridge(whatsapp_inbox_id=0)
+        self.tick("read")
         self.assertEqual(self.erp_calls("whatsapp_status"), [])
 
 
@@ -444,26 +453,28 @@ class TestTemplatesAndSettings(WhatsAppCase):
         super().setUp()
         frappe.set_user("Administrator")
 
-    def test_approved_templates_are_read_from_the_inbox(self):
-        self.chat.answers["GET /inboxes/9"] = {
-            "message_templates": [
-                {
-                    "name": "tbo_intro",
-                    "language": "en",
-                    "status": "APPROVED",
-                    "components": [
-                        {"type": "BODY", "text": "Hi {{1}}, new text {{2}}"}
-                    ],
-                },
-                {
-                    "name": "tbo_offer",
-                    "language": "en",
-                    "status": "APPROVED",
-                    "components": [{"type": "BODY", "text": "Offer for {{1}}"}],
-                },
-                {"name": "tbo_draft", "language": "en", "status": "PENDING"},
-            ]
+    def meta_has(self, *templates):
+        self.graph.routes["GET /message_templates"] = {
+            "data": list(templates),
+            "paging": {"cursors": {"before": "A", "after": "A"}},
         }
+
+    def test_approved_templates_are_read_from_meta(self):
+        self.meta_has(
+            {
+                "name": "tbo_intro",
+                "language": "en",
+                "status": "APPROVED",
+                "components": [{"type": "BODY", "text": "Hi {{1}}, new text {{2}}"}],
+            },
+            {
+                "name": "tbo_offer",
+                "language": "en",
+                "status": "APPROVED",
+                "components": [{"type": "BODY", "text": "Offer for {{1}}"}],
+            },
+            {"name": "tbo_draft", "language": "en", "status": "PENDING"},
+        )
         result = api.sync_templates()
         self.assertTrue(result["ok"])
         names = {t["template_name"]: t for t in result["templates"]}
@@ -473,27 +484,35 @@ class TestTemplatesAndSettings(WhatsAppCase):
         self.assertIn("1 new", result["message"])
 
     def test_a_template_no_longer_approved_is_put_out_of_use(self):
-        self.chat.answers["GET /inboxes/9"] = {"message_templates": []}
+        self.meta_has()
         result = api.sync_templates()
         self.assertFalse(result["templates"][0]["enabled"])
 
-    def test_the_sync_says_in_words_when_chat_does_not_answer(self):
-        self.chat.answers["GET /inboxes/9"] = None
+    def test_the_sync_says_in_words_when_meta_refuses(self):
+        self.graph.routes["GET /message_templates"] = meta_refusal(
+            200, "Permissions error"
+        )
         result = api.sync_templates()
         self.assertFalse(result["ok"])
-        self.assertIn("did not answer", result["message"])
+        self.assertIn("whatsapp_business_management", result["message"])
+
+    def test_without_a_whatsapp_account_the_sync_says_what_to_connect(self):
+        enable_chatwoot_bridge(whatsapp_inbox_id=0)
+        result = api.sync_templates()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], wa.not_connected_text())
 
     def test_settings_are_saved_and_the_country_code_is_cleaned(self):
         saved = api.save_settings(
             {
-                "whatsapp_inbox_id": 12,
+                "whatsapp_inbox_id": self.account.inbox_id,
                 "whatsapp_country_code": "+971",
                 "whatsapp_auto_send": 0,
             },
             templates=json.dumps([whatsapp_template_row(template_name="mine")]),
         )
         self.assertEqual(saved["settings"]["whatsapp_country_code"], "971")
-        self.assertEqual(saved["settings"]["whatsapp_inbox_id"], 12)
+        self.assertEqual(saved["settings"]["whatsapp_inbox_id"], self.account.inbox_id)
         self.assertEqual([t["template_name"] for t in saved["templates"]], ["mine"])
         self.assertTrue(saved["connected"])
 
@@ -519,31 +538,38 @@ class TestLeadReplyBox(WhatsAppCase):
     def setUp(self):
         super().setUp()
         frappe.set_user(BDE)
-        self.crm.lead_answers["get_lead_whatsapp"] = dict(STATE)
+        self.set_state()
         self.crm.lead_answers["get_lead"] = {"lead": dict(self.LEAD)}
         self.crm.lead_answers["log_lead_whatsapp"] = {"communication": "COMM-1"}
 
     def set_state(self, **fields):
-        self.crm.lead_answers["get_lead_whatsapp"] = {**STATE, **fields}
+        self.crm.lead_answers["get_lead_whatsapp"] = {
+            **STATE,
+            "to": self.lead,
+            **fields,
+        }
 
     def test_inside_24_hours_the_persons_own_words_go_and_are_logged(self):
         self.set_state(window_open=True, conversation_id="55", contact_id="6")
         result = api.reply("CRM-LEAD-1", text="Thanks, call you at 4?")
-        message = self.chat.calls_to("/conversations/55/messages")[0]["body"]
-        self.assertEqual(message["content"], "Thanks, call you at 4?")
-        self.assertNotIn("template_params", message)
+        sent = self.graph.sent()[0]
+        self.assertEqual(
+            (sent["type"], sent["text"]["body"]), ("text", "Thanks, call you at 4?")
+        )
+        row = self.row()
         post, params = self.erp_calls("log_lead_whatsapp")[0]
         self.assertTrue(post)
         self.assertEqual(
             (params["lead"], params["text"], params["conversation_id"]),
-            ("CRM-LEAD-1", "Thanks, call you at 4?", "55"),
+            ("CRM-LEAD-1", "Thanks, call you at 4?", str(row.conversation_id)),
         )
-        self.assertIn("/conversations/55", result["chat_url"])
+        self.assertTrue(result["chat_url"].endswith(f"/helpdesk/messages?c={row.name}"))
+        # kept in Messages as the person's own reply
+        self.assertEqual(self.kept(direction="Out")[0].author, BDE)
 
     def test_outside_24_hours_a_template_is_sent_instead_of_free_text(self):
         result = api.reply("CRM-LEAD-1", text="ignored free text")
-        message = self.chat.calls_to("/messages")[0]["body"]
-        self.assertEqual(message["template_params"]["name"], "tbo_intro")
+        self.assertEqual(self.graph.sent()[0]["template"]["name"], "tbo_intro")
         self.assertIn("Hi Palm", self.erp_calls("log_lead_whatsapp")[0][1]["text"])
         self.assertEqual(result["template"], "tbo_intro")
 
@@ -551,7 +577,7 @@ class TestLeadReplyBox(WhatsAppCase):
         self.set_state(blocked="The lead unsubscribed.")
         with self.assertRaises(frappe.ValidationError):
             api.reply("CRM-LEAD-1", text="Hi")
-        self.assertEqual(self.chat.calls_to("/messages"), [])
+        self.assertEqual(self.graph.sent(), [])
 
     def test_someone_who_cannot_write_to_the_lead_cannot_send(self):
         self.set_state(can_write=False)
@@ -564,20 +590,27 @@ class TestLeadReplyBox(WhatsAppCase):
             api.reply("CRM-LEAD-1", text="Hi")
         self.assertIn("Open WhatsApp", str(caught.exception))
 
-    def test_nothing_is_logged_when_chat_refuses(self):
-        self.set_state(window_open=True, conversation_id="55")
-        self.chat.answers["POST /conversations/55/messages"] = None
+    def test_nothing_is_logged_when_meta_refuses(self):
+        self.set_state(window_open=True)
+        self.graph.routes["POST /messages"] = meta_refusal(131026)
         with self.assertRaises(frappe.ValidationError):
             api.reply("CRM-LEAD-1", text="Hi")
         self.assertEqual(self.erp_calls("log_lead_whatsapp"), [])
 
     def test_the_lead_page_carries_the_card_with_a_link_and_filled_templates(self):
+        frappe.set_user("Administrator")
+        wa.deliver(wa.get_settings(), self.lead, "Palm Resort", {"first_name": "Palm"})
+        frappe.set_user(BDE)
+        row = self.row()
         lead = {
             **self.LEAD,
-            "whatsapp": {**STATE, "conversation_id": "55"},
+            "whatsapp": {**STATE, "conversation_id": str(row.conversation_id)},
         }
         self.crm.lead_answers["get_lead"] = {"lead": lead}
         box = leads_api.get_lead("CRM-LEAD-1")["lead"]["whatsapp_box"]
         self.assertTrue(box["chat_ready"])
-        self.assertTrue(box["chat_url"].endswith("/app/accounts/1/conversations/55"))
+        self.assertTrue(box["chat_url"].endswith(f"/helpdesk/messages?c={row.name}"))
         self.assertIn("Hi Palm", box["templates"][0]["preview"])
+
+    def test_an_id_messages_doesnt_know_gives_no_link(self):
+        self.assertIsNone(wa.conversation_url(wa.get_settings(), str(2_140_000_000)))

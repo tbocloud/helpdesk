@@ -335,9 +335,10 @@ disables their Microsoft account, and that must end their access to the hub too.
    (user, reason, when) and, once per run, tells the Agent Managers in one notification
    (helpdesk panel plus email or chat). Nothing is unassigned, so tickets and tasks keep
    their history.
-4. **TBO Chat follows.** A User who is disabled (by this job or by hand) or an HD Agent who
-   is deactivated is removed from the Chatwoot account, and an HD Offboarding Log row with
-   action **Removed from TBO Chat** records it. See [chatwoot-sso.md](chatwoot-sso.md).
+4. **TBO Chat followed, until phase 36.6b.** A User who was disabled or an HD Agent who was
+   deactivated was removed from the Chatwoot account, logged as **Removed from TBO Chat**. With
+   Chatwoot gone (36.6b) there is nothing to remove; the old rows stay. See
+   [chatwoot-sso.md](chatwoot-sso.md).
 
 ### Safety rules
 

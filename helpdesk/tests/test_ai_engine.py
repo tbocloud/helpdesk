@@ -635,12 +635,13 @@ class TestRedact(FrappeTestCase):
 
 
 class TestTheLibraryLoadsOnFirstUse(FrappeTestCase):
-    def test_the_chatwoot_webhooks_load_without_the_anthropic_library(self):
-        """A cold worker must answer Chatwoot within 5 seconds, or Chatwoot hands the chat to
-        people; importing anthropic alone takes about a second."""
+    def test_the_chat_webhooks_load_without_the_anthropic_library(self):
+        """A cold worker must answer Meta's webhooks and the website chat quickly (Meta sends a
+        delivery again when it waits too long); importing anthropic alone takes about a second."""
         code = (
             "import sys, frappe; frappe.init(site=sys.argv[1], sites_path=sys.argv[2]); "
-            "import helpdesk.api.chatwoot; print('anthropic' in sys.modules)"
+            "import helpdesk.api.meta_messages, helpdesk.api.website_chat; "
+            "print('anthropic' in sys.modules)"
         )
         result = subprocess.run(
             [sys.executable, "-c", code, frappe.local.site, frappe.local.sites_path],

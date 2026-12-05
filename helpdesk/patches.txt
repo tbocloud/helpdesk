@@ -113,3 +113,4 @@ helpdesk.patches.v16_0_3.content_post_manager_decision
 helpdesk.patches.v16_0_3.content_post_drop_head_review
 helpdesk.patches.v16_0_3.inbox_purposes_starting_set
 helpdesk.patches.v16_0_3.chat_customer_messages_not_staff
+helpdesk.patches.v16_0_3.chatwoot_settings_removed

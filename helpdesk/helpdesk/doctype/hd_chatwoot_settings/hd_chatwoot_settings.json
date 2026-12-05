@@ -5,20 +5,10 @@
 	"engine": "InnoDB",
 	"field_order": [
 		"enabled",
-		"base_url",
-		"account_id",
-		"column_break_connection",
-		"api_access_token",
-		"bot_access_token",
-		"webhooks_section",
-		"webhook_secret",
-		"column_break_webhooks",
-		"bot_webhook_secret",
 		"behaviour_section",
 		"ai_first_reply",
 		"max_ai_replies",
 		"column_break_behaviour",
-		"handoff_team_id",
 		"default_customer",
 		"ai_receptionist_section",
 		"ai_contact_per_minute",
@@ -62,13 +52,6 @@
 		"office_opens",
 		"office_closes",
 		"whatsapp_month_warning",
-		"sso_section",
-		"sso_enabled",
-		"platform_api_token",
-		"column_break_sso",
-		"sso_create_users",
-		"sso_default_role",
-		"sso_managers_as_admins",
 		"whatsapp_section",
 		"whatsapp_inbox_id",
 		"whatsapp_country_code",
@@ -82,13 +65,7 @@
 		"column_break_messages_replies",
 		"reply_signature",
 		"customer_chats_section",
-		"customer_chats",
-		"history_section",
-		"history_status",
-		"history_started_at",
-		"column_break_history",
-		"history_finished_at",
-		"history_report"
+		"customer_chats"
 	],
 	"fields": [
 		{
@@ -96,62 +73,7 @@
 			"fieldname": "enabled",
 			"fieldtype": "Check",
 			"label": "Enabled",
-			"description": "Connects TBO Chat (Chatwoot) to TBO Support. Chat conversations become tickets here; agent replies on those tickets are posted back to the chat."
-		},
-		{
-			"default": "https://chat.teambackoffice.com",
-			"fieldname": "base_url",
-			"fieldtype": "Data",
-			"label": "Chatwoot URL",
-			"mandatory_depends_on": "enabled"
-		},
-		{
-			"default": "1",
-			"fieldname": "account_id",
-			"fieldtype": "Int",
-			"label": "Account ID",
-			"mandatory_depends_on": "enabled",
-			"description": "The number after /app/accounts/ in Chatwoot's address bar. Webhooks from other accounts are ignored."
-		},
-		{
-			"fieldname": "column_break_connection",
-			"fieldtype": "Column Break"
-		},
-		{
-			"fieldname": "api_access_token",
-			"fieldtype": "Password",
-			"label": "Bridge User Access Token",
-			"mandatory_depends_on": "enabled",
-			"description": "Access token (Profile settings) of a Chatwoot administrator named e.g. \"TBO Support\". Used to read conversations, post agent replies and private notes, and resolve conversations."
-		},
-		{
-			"fieldname": "bot_access_token",
-			"fieldtype": "Password",
-			"label": "Agent Bot Access Token",
-			"description": "Access token of the Chatwoot Agent Bot \"TBO AI\". The AI's replies and hand-offs are posted as the bot. Leave empty to turn the AI off: bot-handled conversations then wait for a person."
-		},
-		{
-			"fieldname": "webhooks_section",
-			"fieldtype": "Section Break",
-			"label": "Webhooks",
-			"description": "Account webhook (Chatwoot Settings > Integrations > Webhooks): https://&lt;this site&gt;/api/method/helpdesk.api.chatwoot.account_webhook with Conversation Created, Conversation Status Changed, Conversation Updated and Message Created. Agent Bot webhook URL: https://&lt;this site&gt;/api/method/helpdesk.api.chatwoot.bot_webhook"
-		},
-		{
-			"fieldname": "webhook_secret",
-			"fieldtype": "Password",
-			"label": "Account Webhook Secret",
-			"mandatory_depends_on": "enabled",
-			"description": "The secret Chatwoot shows for the account webhook. Every delivery must carry a valid X-Chatwoot-Signature made with it, signed less than 5 minutes ago."
-		},
-		{
-			"fieldname": "column_break_webhooks",
-			"fieldtype": "Column Break"
-		},
-		{
-			"fieldname": "bot_webhook_secret",
-			"fieldtype": "Password",
-			"label": "Agent Bot Webhook Secret",
-			"description": "The Agent Bot's own webhook secret, which Chatwoot signs bot deliveries with. If you can't find it, leave this empty and add ?token=&lt;Account Webhook Secret&gt; to the bot's webhook URL instead."
+			"description": "Customers' chats (WhatsApp, Messenger, Instagram, the website chat) come to TBO Support. Chat conversations become tickets here; agent replies on those tickets go back to the chat. Each channel is an HD Messaging Account."
 		},
 		{
 			"fieldname": "behaviour_section",
@@ -163,7 +85,7 @@
 			"fieldname": "ai_first_reply",
 			"fieldtype": "Check",
 			"label": "AI answers new chats first",
-			"description": "In inboxes with the TBO AI bot, the AI answers from the knowledge base, raises a ticket when the team is needed, and hands the chat to a person when asked or unsure. Off: new chats go straight to a person."
+			"description": "In inboxes where the AI replies (Channels), the AI answers from the knowledge base, raises a ticket when the team is needed, and hands the chat to a person when asked or unsure. Off: new chats go straight to a person."
 		},
 		{
 			"default": "6",
@@ -176,13 +98,6 @@
 		{
 			"fieldname": "column_break_behaviour",
 			"fieldtype": "Column Break"
-		},
-		{
-			"fieldname": "handoff_team_id",
-			"fieldtype": "Int",
-			"label": "Hand-off Team ID",
-			"non_negative": 1,
-			"description": "Optional. The Chatwoot team (Settings > Teams, the number in its address) a chat is assigned to when the AI hands over."
 		},
 		{
 			"fieldname": "default_customer",
@@ -229,14 +144,14 @@
 			"fieldname": "messages_settings_section",
 			"fieldtype": "Section Break",
 			"label": "Messages section",
-			"description": "TBO Support keeps every message and file of TBO Chat (WhatsApp, Instagram, Facebook, website) and shows them in Messages (docs/messages.md)."
+			"description": "TBO Support keeps every message and file of the chats (WhatsApp, Instagram, Facebook, website) and shows them in Messages (docs/messages.md)."
 		},
 		{
 			"default": "0",
 			"fieldname": "messages_section",
 			"fieldtype": "Check",
 			"label": "Keep messages in TBO Support",
-			"description": "Every message, file and delivery status from TBO Chat is kept here. Needs Message Updated (and outgoing messages) in the account webhook."
+			"description": "Every message, file and delivery status of the chats is kept here."
 		},
 		{
 			"default": "0",
@@ -273,7 +188,7 @@
 			"fieldtype": "Int",
 			"label": "Largest file to keep (MB)",
 			"non_negative": 1,
-			"description": "A bigger file is not copied; the message keeps a note and Chatwoot's link."
+			"description": "A bigger file is not copied; the message keeps a note."
 		},
 		{
 			"fieldname": "ticket_update_template",
@@ -479,50 +394,6 @@
 			"label": "Warn at WhatsApp replies a month"
 		},
 		{
-			"fieldname": "sso_section",
-			"fieldtype": "Section Break",
-			"label": "Sign-in with Microsoft",
-			"description": "TBO Chat signs agents in through TBO Support, so Microsoft is the only way in (docs/chatwoot-sso.md)."
-		},
-		{
-			"default": "0",
-			"fieldname": "sso_enabled",
-			"fieldtype": "Check",
-			"label": "Sign in through TBO Support",
-			"description": "Open TBO Chat sends an active agent who is signed in here straight into TBO Chat. Needs the Platform App Token and the Bridge User Access Token."
-		},
-		{
-			"fieldname": "platform_api_token",
-			"fieldtype": "Password",
-			"label": "Platform App Token",
-			"description": "Access token of a Chatwoot Platform App (Super Admin console > Platform Apps). It signs agents in, adds new agents and removes people who leave."
-		},
-		{
-			"fieldname": "column_break_sso",
-			"fieldtype": "Column Break"
-		},
-		{
-			"default": "1",
-			"fieldname": "sso_create_users",
-			"fieldtype": "Check",
-			"label": "Add agents who aren't in TBO Chat yet",
-			"description": "Off: only people already in the Chatwoot account can open TBO Chat."
-		},
-		{
-			"default": "agent",
-			"fieldname": "sso_default_role",
-			"fieldtype": "Select",
-			"label": "Role for new agents",
-			"options": "agent\nadministrator"
-		},
-		{
-			"default": "1",
-			"fieldname": "sso_managers_as_admins",
-			"fieldtype": "Check",
-			"label": "Managers join as administrators",
-			"description": "New System Managers and Agent Managers get the administrator role. People already in TBO Chat keep their role."
-		},
-		{
 			"fieldname": "whatsapp_section",
 			"fieldtype": "Section Break",
 			"label": "WhatsApp outreach"
@@ -531,7 +402,7 @@
 			"fieldname": "whatsapp_inbox_id",
 			"fieldtype": "Int",
 			"label": "WhatsApp inbox ID",
-			"description": "The TBO Chat inbox of the WhatsApp number. Blank: WhatsApp outreach stays manual (Open WhatsApp)."
+			"description": "The Inbox ID of the WhatsApp account (HD Messaging Account) outreach sends from. Blank: WhatsApp outreach stays manual (Open WhatsApp)."
 		},
 		{
 			"fieldname": "whatsapp_country_code",
@@ -561,7 +432,7 @@
 			"fieldtype": "Section Break",
 			"label": "Channels",
 			"depends_on": "messages_section",
-			"description": "Which TBO Chat inboxes feed Messages. Load inboxes (the button at the top) reads them from TBO Chat and keeps what you ticked. With the table empty, every inbox but email is in Messages and has the AI. Once it has rows, it is the list: an inbox missing from it is off until Load inboxes adds it."
+			"description": "Which channels feed Messages. Each WhatsApp, Messenger, Instagram or website account TBO Support connects to has its row. Rows without an account are Chatwoot's old inboxes (until phase 36.6b): they decide whether those inboxes' old chats show in Messages."
 		},
 		{
 			"fieldname": "inboxes",
@@ -604,49 +475,12 @@
 			"fieldtype": "Check",
 			"label": "Customer chats in Support",
 			"description": "Support → Customer chats: the chats in customers' ERP (TBO Support Client app), live while the AI talks, for the people who work Support's tickets. Off: the menu, its count and its screen are closed; the chats themselves go on as before."
-		},
-		{
-			"collapsible": 1,
-			"description": "Chatwoot's old chats copied into Messages before Chatwoot is switched off (phase 36.6). Settings → TBO Chat starts it.",
-			"fieldname": "history_section",
-			"fieldtype": "Section Break",
-			"label": "Chatwoot's History"
-		},
-		{
-			"fieldname": "history_status",
-			"fieldtype": "Select",
-			"label": "Copy Status",
-			"options": "\nCopying\nDone\nFailed",
-			"read_only": 1
-		},
-		{
-			"fieldname": "history_started_at",
-			"fieldtype": "Datetime",
-			"label": "Copy Started",
-			"read_only": 1
-		},
-		{
-			"fieldname": "column_break_history",
-			"fieldtype": "Column Break"
-		},
-		{
-			"fieldname": "history_finished_at",
-			"fieldtype": "Datetime",
-			"label": "Copy Finished",
-			"read_only": 1
-		},
-		{
-			"description": "What the last copy did, as JSON: the counts, what failed, and the chats Chatwoot still had open.",
-			"fieldname": "history_report",
-			"fieldtype": "Long Text",
-			"label": "Copy Report",
-			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-10 11:00:00.000000",
+	"modified": "2026-12-10 13:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",

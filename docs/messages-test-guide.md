@@ -1,8 +1,8 @@
 # Phases 32–35 test guide: Messages, Support → Customer chats, purposes, the AI receptionist, voice notes and files
 
 For the owner. It checks each *Done when* item of phase 32 (the plan's section 5) on the **demo hub (demo-tbo,
-https://demo-tbo.tbocloud.in)**, connected to a separate Chatwoot account **"TBO Test"** with **Meta's free WhatsApp
-test number**. The live TBO Chat account and its inboxes are not touched.
+https://demo-tbo.tbocloud.in)**, with **Meta's free WhatsApp test number** and a test website chat, both connected to
+TBO Support directly (phase 36): no Chatwoot. The live number and the live Page are not touched.
 
 What each part does is in `docs/messages.md`. Start when the phase 32 code is deployed on demo-tbo (its deploy runs the
 migrate).
@@ -23,46 +23,25 @@ migrate).
    - create a **Utility** template with two blanks for ticket updates, for example *"Hi {{1}}, an update on your
      request: {{2}}"*, and wait for *Approved*.
 
-## Part B: the "TBO Test" account in Chatwoot
+## Part B: the channels in TBO Support
 
-1. **The account.** A Chatwoot super admin creates *TBO Test* (Super Admin console → Accounts → New) and adds you as
-   its administrator. Its number is in the address bar: `/app/accounts/<number>/…`.
-2. **The bridge user.** Add an administrator named, for example, *TBO Support*. Sign in as it once and copy its
-   **Access Token** (Profile settings).
-3. **Inboxes** (Settings → Inboxes → Add inbox):
-   - **WhatsApp**, provider *WhatsApp Cloud*: the Phone number ID, the Business Account ID and the token from part A.
-     Chatwoot then shows a **webhook URL** and a **verify token**. Put both in the Meta app (**WhatsApp →
-     Configuration → Webhook → Edit**, then **Verify and save**), and subscribe to the **messages** field.
-   - **Website**: any name and address. Open `https://<chatwoot address>/widget?website_token=<the inbox's token>` in
-     a browser to chat as a visitor, or paste its script on any test page.
-   - Optional: **Email** (any address, forwarding), only to see that email stays out of Messages.
-   - Optional: a test Facebook Page or Instagram account, if you have one.
-4. **The AI bot.** Settings → Bots → Add: name *TBO AI*, webhook URL
-   `https://demo-tbo.tbocloud.in/api/method/helpdesk.api.chatwoot.bot_webhook`. Copy its **access token** and, if shown,
-   its **webhook secret**. In each inbox: Settings → **Bot configuration** → *TBO AI*.
-5. **The account webhook** (Settings → Integrations → Webhooks → Add):
-   - URL: `https://demo-tbo.tbocloud.in/api/method/helpdesk.api.chatwoot.account_webhook`;
-   - events: **Conversation Created, Conversation Status Changed, Conversation Updated, Message Created and Message
-     Updated**. *Message Updated* carries the delivery ticks (✓, ✓✓, Read) and Meta's reasons for failures; without
-     it, staff never see *Delivered*;
-   - copy the webhook's **secret**.
+Never paste a token or secret into chat, a ticket or a document: only into the HD Messaging Account form.
+
+1. **WhatsApp:** follow `docs/messages.md`, "The owner's steps in Meta for demo-tbo" (36.3), steps 2 to 8, with the
+   test number from part A. It makes an HD Messaging Account for the number and points the test number's webhook at
+   demo-tbo.
+2. **Website:** `/app/hd-messaging-account/new`, Connection **Website**, *Website Addresses*
+   `https://demo-tbo.tbocloud.in`, tick **Enabled**, Save (`docs/messages.md`, "36.5"). To chat as a visitor, open
+   `https://demo-tbo.tbocloud.in/api/method/helpdesk.api.website_chat.test_page?key=<its key>` in a private window.
+3. Optional: a test Facebook Page and its Instagram account (`docs/messages.md`, "36.4").
 
 ## Part C: the settings on demo-tbo
 
-Write down the current values first: demo-tbo moves to TBO Test with these steps (this also affects *Open TBO Chat*
-sign-in on demo-tbo, which uses the same account).
-
-**1. HD Chatwoot Settings** (`/app/hd-chatwoot-settings`):
+**1. HD Chatwoot Settings** (`/app/hd-chatwoot-settings`; the name stayed when Chatwoot went):
 
 | Section | Setting | Value |
 |---|---|---|
 | top | Enabled | on |
-| | Chatwoot URL | the Chatwoot address |
-| | Account ID | TBO Test's number |
-| | Bridge User Access Token | from B2 |
-| | Agent Bot Access Token | from B4 |
-| Webhooks | Account Webhook Secret | from B5 |
-| | Agent Bot Webhook Secret | from B4; if there is none, add `?token=<Account Webhook Secret>` to the bot's URL instead |
 | AI and Hand-off | AI answers new chats first | on |
 | Messages section | Keep messages in TBO Support | on |
 | | A ticket for every conversation | on |
@@ -71,8 +50,7 @@ sign-in on demo-tbo, which uses the same account).
 | | Ticket update template (WhatsApp) | the Utility template's name from A5 |
 
 Save. Then:
-- **Load inboxes** (button at the top). The *Channels* table lists TBO Test's inboxes: WhatsApp and Website ticked
-  (*In Messages*, *AI replies*), Email unticked.
+- *Channels*: each account from part B has its row. Tick **In Messages** and **AI replies** on WhatsApp and Website.
 - *Messages*: **Response target (minutes)** `2` for the test (15 later), **Signature on replies**
   `— {first_name}, TBO`.
 - *Support: customer chats*: **Customer chats in Support** on.
@@ -81,10 +59,10 @@ Save again.
 
 **2. The templates** (Settings → TBO Chat → WhatsApp outreach): add `hello_world` (language `en_US`, no blanks) and the
 Utility template (two blanks) **by hand**, ticked *In use*.
-- Leave **WhatsApp inbox ID** empty, unless demo-tbo's Leads connection to its CRM site works. With an inbox ID, every
-  WhatsApp message is first checked with the CRM site for a sales lead, and when the CRM can't be reached the
-  message fails (HD Chatwoot Event shows *Failed*).
-- With the inbox ID and a working CRM, **Read from TBO Chat** fills the templates for you.
+- Leave **WhatsApp inbox ID** empty, unless demo-tbo's Leads connection to its CRM site works. With an inbox ID (the
+  WhatsApp account's *Channels Row*), every WhatsApp message is first checked with the CRM site for a sales lead, and
+  when the CRM can't be reached the message fails (HD Chatwoot Event shows *Failed*).
+- With the inbox ID and a working CRM, **Read from Meta** fills the templates for you.
 
 **3. SLA for Messages** (optional, for item 2): Helpdesk → SLA policies → new policy *Messages*, condition
 `doc.custom_section == "Messages"`, first response 15 minutes.
@@ -105,9 +83,9 @@ is in the sidebar.
 - From your phone, WhatsApp the test number: "Hi, do you do ERPNext?". Then send a photo and a PDF.
 - **You should see:** within 10 seconds the chat at the top of *Waiting for us*, the AI's reply under it, then the
   photo inline and the PDF as a link. A file arrives a few seconds after its message (it is copied in the background).
-- Repeat from the website widget (text, then a file).
+- Repeat from the website chat's test page (text, then a file).
 - **If nothing comes:** HD Chatwoot Event (`/app/hd-chatwoot-event`) shows each delivery. None at all: check the
-  webhook URL and its secret. *Failed*: open it and send the error.
+  test number's webhook override and the account's app secret (B1). *Failed*: open it and send the error.
 
 ### 2. It has a ticket in the Messages section; Support's lists, SLA and reports don't show it
 - In the chat's header: **Ticket #N**. Open it: *Section* = Messages, *Came In By* = WhatsApp.
@@ -119,7 +97,7 @@ is in the sidebar.
 - In the chat, type a reply and press **Send**; then **Attach** a picture, and then a PDF, and send each.
 - **On your phone:** the text ending with "— *your first name*, TBO" (the signature), the picture and the PDF.
 - **In Messages:** under each reply ✓ (sent), then ✓✓ (delivered), then *✓✓ Read* once you open it on the phone.
-  Ticks need *Message Updated* in the account webhook (B5).
+  Ticks come with Meta's webhook (the **messages** field, B1).
 
 ### 4. After 24 hours, WhatsApp offers only templates
 - Don't write from the phone for 24 hours (the window counts from the customer's last message). The list shows
@@ -164,7 +142,7 @@ is in the sidebar.
 - The hub learns a site's abilities at pairing and at the daily check, so an updated site gets files from the next day
   (or after re-pairing).
 
-### 11. A full day without Chatwoot's screens, each team seeing only its own section
+### 11. A full day in Messages, each team seeing only its own section
 - Work one day's chats only from Messages and Customer chats.
 - **The front-desk member** sees *Messages* (with its count), and no *Tickets* or *Customer chats*.
 - **The support person** sees *Tickets* and *Customer chats*, and no *Messages*.
@@ -173,12 +151,10 @@ is in the sidebar.
 ## Part E: the new switches and settings (step 9)
 
 ### Channels
-- **Load inboxes** again after ticking something: your ticks stay.
-- Untick **In Messages** on the Website inbox and save. Write from the widget: nothing new in Messages, no ticket;
-  the AI still answers there (as before Messages). Tick it again.
+- Untick **In Messages** on the Website row and save. Write from the website chat: nothing new in Messages, no
+  ticket. Tick it again.
 - Untick **AI replies** on WhatsApp and save. Write from the phone: the chat comes to Messages with its ticket, the AI
   says nothing, and the chat is *With a person*. Tick it again.
-- Email inbox (if added): it stays out of Messages.
 
 ### Response target
 - With the target at 2 minutes: write from the phone, press **I'll answer**, and don't reply.

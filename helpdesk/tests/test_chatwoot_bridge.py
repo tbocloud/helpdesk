@@ -1,5 +1,4 @@
 import random
-import time
 from unittest.mock import patch
 
 import frappe
@@ -7,10 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from helpdesk import chatwoot_bridge
 from helpdesk.test_utils import (
-    CHATWOOT_TEST_SECRET,
-    FakeChatwootAPI,
     ai_chat_answer,
-    chatwoot_signature,
     create_contact,
     create_customer,
     enable_chatwoot_bridge,
@@ -19,10 +15,10 @@ from helpdesk.test_utils import (
     make_chatwoot_payload,
     make_phone_contact,
     make_ticket,
-    send_chatwoot_webhook,
+    send_chat_event,
+    use_test_channel,
 )
 
-REQUEST = "helpdesk.chatwoot_bridge.requests.request"
 # the bot's replies come from the customer chat's engine (helpdesk.copilot.conversation)
 CALL_AI = "helpdesk.ai_engine.call_haiku"
 AI_CONFIGURED = "helpdesk.chatwoot_bridge.is_ai_configured"
@@ -45,22 +41,20 @@ class ChatwootCase(FrappeTestCase):
             self.addCleanup(frappe.cache().delete_keys, key)
         # other tests' rows must never collide with ours; message ids stay within an Int column
         self.cid = random.randint(10**6, 10**8)
-        self.mid = self.cid * 10
-        self.api = FakeChatwootAPI()
-        request = patch(REQUEST, self.api)
-        request.start()
-        self.addCleanup(request.stop)
+        # a customer's message numbers come after the ones TBO Support gave what it sent (the
+        # database sequence, from 1,000,000,000), as on a live channel; within an Int column
+        self.mid = 2_000_000_000 + self.cid
+        # the test channel (phase 36.6b): chats in the shape, what TBO Support sends recorded
+        self.api = use_test_channel(self)
 
-    def message(self, source="bot", **overrides):
+    def message(self, **overrides):
         overrides.setdefault("conversation_id", self.cid)
         overrides.setdefault("message_id", self.mid)
-        return send_chatwoot_webhook(
-            source, make_chatwoot_payload("message_created", **overrides)
-        )
+        return send_chat_event(make_chatwoot_payload("message_created", **overrides))
 
-    def conversation_event(self, event, source="account", **overrides):
+    def conversation_event(self, event, **overrides):
         overrides.setdefault("conversation_id", self.cid)
-        return send_chatwoot_webhook(source, make_chatwoot_payload(event, **overrides))
+        return send_chat_event(make_chatwoot_payload(event, **overrides))
 
     def ask_ai(self, answer, **overrides):
         """Sends a customer message while the AI gives `answer` (a return value or an exception)."""
@@ -78,78 +72,21 @@ class ChatwootCase(FrappeTestCase):
         return f"chat-{self.cid}@chat.invalid"
 
 
-class TestWebhookReceiving(ChatwootCase):
-    def test_signed_delivery_is_queued(self):
+class TestReceiving(ChatwootCase):
+    def test_a_delivery_is_queued_and_its_chat_kept(self):
         result = self.conversation_event("conversation_created")
         self.assertTrue(result.get("queued"))
         self.assertTrue(self.row())
 
-    def test_wrong_signature_is_refused(self):
-        with self.assertRaises(frappe.AuthenticationError):
-            send_chatwoot_webhook(
-                "account",
-                make_chatwoot_payload("conversation_created", conversation_id=self.cid),
-                signature=chatwoot_signature(
-                    b"another body", str(int(time.time())), CHATWOOT_TEST_SECRET
-                ),
-            )
-        self.assertIsNone(self.row())
-
-    def test_missing_signature_is_refused(self):
-        with self.assertRaises(frappe.AuthenticationError):
-            send_chatwoot_webhook(
-                "account",
-                make_chatwoot_payload("conversation_created", conversation_id=self.cid),
-                signature=None,
-            )
-
-    def test_old_timestamp_is_refused(self):
-        with self.assertRaises(frappe.AuthenticationError):
-            send_chatwoot_webhook(
-                "account",
-                make_chatwoot_payload("conversation_created", conversation_id=self.cid),
-                timestamp=str(int(time.time()) - 10 * 60),
-            )
-
-    def test_bot_url_token_works_without_the_bot_secret(self):
-        enable_chatwoot_bridge(bot_webhook_secret=None)
-        payload = make_chatwoot_payload(
-            "conversation_created", conversation_id=self.cid
-        )
-        with self.assertRaises(frappe.AuthenticationError):
-            send_chatwoot_webhook("bot", payload, signature=None, token="guess")
-        result = send_chatwoot_webhook(
-            "bot", payload, signature=None, token=CHATWOOT_TEST_SECRET
-        )
-        self.assertTrue(result.get("queued"))
-
-    def test_everything_is_refused_while_disabled(self):
-        enable_chatwoot_bridge(enabled=0)
-        with self.assertRaises(frappe.AuthenticationError):
-            self.conversation_event("conversation_created")
-
-    def test_same_message_from_both_webhooks_is_handled_once(self):
+    def test_the_same_message_twice_is_handled_once(self):
+        # a channel's retry carries the same message again
         with patch(AI_CONFIGURED, return_value=True), patch(
             CALL_AI, return_value=ai_chat_answer("Hi Anita, how can I help?")
         ) as ai:
-            self.assertTrue(self.message("bot").get("queued"))
-            self.assertTrue(self.message("account").get("duplicate"))
-            self.assertTrue(self.message("bot").get("duplicate"))
+            self.assertTrue(self.message().get("queued"))
+            self.assertTrue(self.message().get("duplicate"))
         self.assertEqual(ai.call_count, 1)
         self.assertEqual(self.api.posted(), ["Hi Anita, how can I help?"])
-
-    def test_same_conversation_event_from_both_webhooks_is_handled_once(self):
-        # the account webhook and the bot webhook print the time with different precision
-        self.assertTrue(
-            self.conversation_event(
-                "conversation_updated", "account", updated_at="1790790557.753267"
-            ).get("queued")
-        )
-        self.assertTrue(
-            self.conversation_event(
-                "conversation_updated", "bot", updated_at=1790790557.7532673
-            ).get("duplicate")
-        )
 
     def test_event_is_retried_after_racing_its_sibling(self):
         race = frappe.DuplicateEntryError("Contact", "Anita Rao", None)
@@ -173,17 +110,22 @@ class TestWebhookReceiving(ChatwootCase):
             frappe.db.get_value("HD Chatwoot Event", queued, "status"), "Failed"
         )
 
-    def test_outgoing_and_private_messages_are_ignored(self):
-        self.assertTrue(self.message(message_type="outgoing").get("ignored"))
-        self.assertTrue(
-            self.message(message_id=self.mid + 1, private=True).get("ignored")
-        )
-        self.assertTrue(
-            self.message(message_id=self.mid + 2, sender_type="agent_bot").get(
-                "ignored"
-            )
-        )
-        self.assertFalse(frappe.db.exists("HD Chatwoot Event", f"message:{self.mid}"))
+    def test_outgoing_messages_and_notes_get_no_answer(self):
+        with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI) as ai:
+            for n, values in enumerate(
+                (
+                    {"message_type": "outgoing", "sender_type": "user"},
+                    {"private": True, "sender_type": "user"},
+                    {"message_type": "outgoing", "sender_type": "agent_bot"},
+                )
+            ):
+                queued = self.message(message_id=self.mid + n, **values).get("queued")
+                self.assertEqual(
+                    frappe.db.get_value("HD Chatwoot Event", queued, "status"),
+                    "Ignored",
+                )
+        ai.assert_not_called()
+        self.assertEqual(self.api.calls, [])
 
 
 class TestAIFirstReply(ChatwootCase):
@@ -192,14 +134,11 @@ class TestAIFirstReply(ChatwootCase):
             ai_chat_answer("Go to Print Settings and pick the Standard format."),
             content="How do I change the invoice print format?",
         )
-        posts = self.api.calls_to("/messages")
-        self.assertEqual(len(posts), 1)
-        self.assertEqual(posts[0]["token"], "ai-bot-token")
-        self.assertEqual(posts[0]["body"]["message_type"], "outgoing")
-        self.assertFalse(posts[0]["body"]["private"])
+        sent = self.api.sent("text")
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0]["as_ai"])
         self.assertEqual(
-            posts[0]["body"]["content"],
-            "Go to Print Settings and pick the Standard format.",
+            sent[0]["text"], "Go to Print Settings and pick the Standard format."
         )
         row = self.row()
         self.assertEqual(row.ai_reply_count, 1)
@@ -214,7 +153,6 @@ class TestAIFirstReply(ChatwootCase):
         self.assertEqual(self.api.posted(), ["See for the steps."])
 
     def test_ticket_action_creates_linked_ticket_and_hands_off(self):
-        enable_chatwoot_bridge(handoff_team_id=4)
         self.ask_ai(
             ai_chat_answer(
                 "Thanks, our team will look into the VAT on your invoices.",
@@ -238,9 +176,6 @@ class TestAIFirstReply(ChatwootCase):
         self.assertIn(f"#{ticket.name}", posted[0])
         self.assertTrue(posted[0].startswith("Thanks, our team"))
         self.assertEqual(self.api.statuses(), ["open"])
-        self.assertEqual(
-            [c["body"] for c in self.api.calls_to("/assignments")], [{"team_id": 4}]
-        )
         # the opening message is the customer's, not the Administrator who ran the job
         opening = frappe.get_all(
             "Communication",
@@ -350,52 +285,6 @@ class TestTheSharedEngine(ChatwootCase):
         )
 
 
-class TestManualTicket(ChatwootCase):
-    def test_ticket_label_creates_ticket_once(self):
-        self.api.messages = [
-            {
-                "id": self.mid - 1,
-                "content": "Hi! How can I help?",
-                "message_type": 1,
-                "sender": {"type": "agent_bot"},
-            },
-            {
-                "id": self.mid,
-                "content": "Printer shows blank invoices",
-                "message_type": 0,
-                "sender": {"type": "contact"},
-            },
-        ]
-        with patch(AI_CONFIGURED, return_value=False):
-            self.conversation_event(
-                "conversation_updated", status="open", labels=["ticket"], updated_at=1.5
-            )
-            self.conversation_event(
-                "conversation_updated",
-                status="open",
-                labels=["ticket", "vip"],
-                updated_at=2.5,
-            )
-        row = self.row()
-        self.assertTrue(row.hd_ticket)
-        self.assertEqual(
-            frappe.db.get_value("HD Ticket", row.hd_ticket, "subject"),
-            "Printer shows blank invoices",
-        )
-        description = frappe.db.get_value("HD Ticket", row.hd_ticket, "description")
-        self.assertIn("[TBO AI]", description)
-        self.assertNotIn("You (assistant)", description)
-        notes = self.api.posted(private=True)
-        self.assertEqual(len(notes), 1)
-        self.assertIn(f"#{row.hd_ticket}", notes[0])
-        self.assertEqual(self.api.posted(private=False), [])
-        self.assertEqual(row.last_synced_message_id, self.mid)
-
-    def test_other_labels_create_nothing(self):
-        self.conversation_event("conversation_updated", status="open", labels=["vip"])
-        self.assertFalse(self.row().hd_ticket)
-
-
 class TestTicketSync(ChatwootCase):
     def setUp(self):
         super().setUp()
@@ -423,20 +312,19 @@ class TestTicketSync(ChatwootCase):
             message='<p>Please update to <a href="https://tbo.example.com/fix">the fix</a>.</p>',
             to=self.placeholder(),
         )
-        posts = self.api.calls_to("/messages")
-        self.assertEqual(len(posts), 1)
-        self.assertEqual(posts[0]["token"], "bridge-user-token")
+        sent = self.api.sent("text")
+        self.assertEqual(len(sent), 1)
+        self.assertFalse(sent[0]["as_ai"])
         self.assertEqual(
-            posts[0]["body"]["content"],
-            "Please update to [the fix](https://tbo.example.com/fix).",
+            sent[0]["text"], "Please update to [the fix](https://tbo.example.com/fix)."
         )
         self.assertFalse(
             frappe.db.exists("Email Queue Recipient", {"recipient": self.placeholder()})
         )
 
     def test_customer_message_becomes_a_ticket_reply_once(self):
-        self.message("account", content="It is still broken today.", status="open")
-        self.message("bot", content="It is still broken today.", status="open")
+        self.message(content="It is still broken today.", status="open")
+        self.message(content="It is still broken today.", status="open")
         self.assertEqual(self.received(), ["Chat"])
         self.assertEqual(self.row().last_synced_message_id, self.mid)
         # nothing echoes back to the chat, and no AI answers a linked chat
@@ -480,15 +368,12 @@ class TestTicketSync(ChatwootCase):
         self.assertEqual(
             frappe.db.get_value("HD Ticket", self.ticket.name, "status"), "Closed"
         )
-        self.message(
-            content="It is still broken today.", status="open", labels=["ticket"]
-        )
+        self.message(content="It is still broken today.", status="open")
         self.assertEqual(self.received(), [])
         self.assertFalse(self.row().hd_ticket)
-        self.assertEqual(
-            [c["body"] for c in self.api.calls_to("/labels")], [{"labels": []}]
-        )
-        self.assertEqual(len(self.api.posted(private=True)), 1)
+        notes = self.api.posted(private=True)
+        self.assertEqual(len(notes), 1)
+        self.assertIn(f"#{self.ticket.name} is closed", notes[0])
 
 
 class TestContactMatching(ChatwootCase):

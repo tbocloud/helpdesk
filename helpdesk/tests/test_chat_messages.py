@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
@@ -8,7 +9,6 @@ from frappe.utils import get_datetime
 
 from helpdesk import chat_messages, chatwoot_bridge
 from helpdesk.test_utils import (
-    CHATWOOT_TEST_URL,
     ai_chat_answer,
     create_customer,
     create_user,
@@ -19,10 +19,10 @@ from helpdesk.test_utils import (
     make_hd_leave,
     make_team,
     make_ticket,
-    send_chatwoot_webhook,
+    send_chat_event,
     set_customer_people,
 )
-from helpdesk.tests.test_chatwoot_bridge import ChatwootCase
+from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, ChatwootCase
 
 MESSAGE = "HD Chat Message"
 DOWNLOAD = "helpdesk.chat_messages.requests.get"
@@ -30,6 +30,15 @@ DOWNLOAD = "helpdesk.chat_messages.requests.get"
 
 def kept(message_id):
     return frappe.get_doc(MESSAGE, {"chatwoot_message_id": message_id})
+
+
+def last_kept(conversation: str):
+    """The conversation's latest message: what TBO Support just sent (its number is the newest)."""
+    return frappe.get_last_doc(
+        MESSAGE,
+        filters={"conversation": conversation},
+        order_by="chatwoot_message_id desc",
+    )
 
 
 def epoch(moment: datetime) -> int:
@@ -79,14 +88,14 @@ class MessagesCase(ChatwootCase):
         super().setUp()
         enable_chatwoot_bridge(messages_section=1, max_file_mb=1)
 
-    def send(self, source="account", **overrides):
+    def send(self, **overrides):
         overrides.setdefault("conversation_id", self.cid)
         overrides.setdefault("message_id", self.mid)
         payload = make_chatwoot_payload("message_created", **overrides)
         for key in ("created_at", "content_attributes", "status"):
             if f"msg_{key}" in overrides:
                 payload[key] = overrides[f"msg_{key}"]
-        return send_chatwoot_webhook(source, payload)
+        return send_chat_event(payload)
 
     def receipt(self, status, message_id=None, error=None):
         payload = make_chatwoot_payload(
@@ -99,19 +108,23 @@ class MessagesCase(ChatwootCase):
         payload["status"] = status
         if error:
             payload["content_attributes"] = {"external_error": error}
-        return send_chatwoot_webhook("account", payload)
+        return send_chat_event(payload)
 
 
 class TestOffByDefault(ChatwootCase):
     def test_without_the_switch_nothing_is_kept_and_agents_messages_are_ignored(self):
         answer = self.message(message_type="outgoing", sender_type="user")
-        self.assertIn("ignored", answer)
+        self.assertEqual(
+            frappe.db.get_value("HD Chatwoot Event", answer["queued"], "status"),
+            "Ignored",
+        )
         self.assertFalse(frappe.db.exists(MESSAGE, {"chatwoot_message_id": self.mid}))
 
 
 class TestKeepingMessages(MessagesCase):
     def test_a_customers_message_without_a_sender_type_is_the_customers(self):
-        # Chatwoot's webhook leaves "type" out of a contact's sender (demo-tbo, 4 Dec 2026)
+        # Chatwoot's webhook left "type" out of a contact's sender (demo-tbo, 4 Dec 2026): a
+        # delivery without it is still the customer's
         payload = make_chatwoot_payload(
             "message_created",
             conversation_id=self.cid,
@@ -121,7 +134,7 @@ class TestKeepingMessages(MessagesCase):
         )
         del payload["sender"]["type"]
         with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
-            send_chatwoot_webhook("account", payload)
+            send_chat_event(payload)
         message = kept(self.mid)
         self.assertEqual((message.direction, message.sender_type), ("In", "Customer"))
         self.assertEqual(self.row().waiting_on, "Us")
@@ -176,7 +189,7 @@ class TestKeepingMessages(MessagesCase):
             content="Yes, we do.",
         )
         payload["sender"]["email"] = user.name
-        send_chatwoot_webhook("account", payload)
+        send_chat_event(payload)
         message = kept(self.mid)
         self.assertEqual(
             (message.direction, message.sender_type, message.author),
@@ -202,8 +215,8 @@ class TestKeepingMessages(MessagesCase):
         self.assertEqual(self.row().last_message, "Hello!")
 
     def test_both_webhooks_delivering_the_same_message_keep_one_row(self):
-        self.send(source="bot", message_type="outgoing", sender_type="agent_bot")
-        self.send(source="account", message_type="outgoing", sender_type="agent_bot")
+        self.send(message_type="outgoing", sender_type="agent_bot")
+        self.send(message_type="outgoing", sender_type="agent_bot")
         self.assertEqual(frappe.db.count(MESSAGE, {"chatwoot_message_id": self.mid}), 1)
 
     def test_an_older_message_arriving_late_does_not_change_the_last_message(self):
@@ -304,12 +317,12 @@ class TestRepliesFromTBOSupport(MessagesCase):
         self.assertTrue(
             conversation.post_agent_reply("<p>We will call you.</p>", author=user.name)
         )
-        # the fake Chatwoot answers each POST with id 900000 + the number of calls so far
-        posted_id = 900000 + len(self.api.calls)
-        message = kept(posted_id)
+        message = last_kept(conversation.row.name)
+        posted_id = message.chatwoot_message_id
         self.assertEqual((message.sender_type, message.author), ("Staff", user.name))
         self.assertEqual(message.hd_ticket, ticket.name)
-        # Chatwoot's echo of the same message (as the bridge's user) keeps the person and fills the text
+        # the channel's echo of the same message (Messenger and Instagram send one) keeps the
+        # person and fills the text
         payload = make_chatwoot_payload(
             "message_created",
             conversation_id=self.cid,
@@ -318,7 +331,7 @@ class TestRepliesFromTBOSupport(MessagesCase):
             sender_type="user",
             content="We will call you.",
         )
-        send_chatwoot_webhook("account", payload)
+        send_chat_event(payload)
         message.reload()
         self.assertEqual(
             (message.author, message.content), (user.name, "We will call you.")
@@ -329,7 +342,7 @@ class TestRepliesFromTBOSupport(MessagesCase):
         make_chat_conversation(self.cid, hd_ticket=ticket.name, status="Open")
         conversation = chatwoot_bridge.ChatConversation.for_ticket(ticket.name)
         conversation.post_agent_reply("Working on it", sender_type="System")
-        self.assertEqual(kept(900000 + len(self.api.calls)).sender_type, "System")
+        self.assertEqual(last_kept(conversation.row.name).sender_type, "System")
 
 
 class TestFiles(MessagesCase):
@@ -337,8 +350,9 @@ class TestFiles(MessagesCase):
         return {
             "id": 1,
             "file_type": file_type,
+            # a customer's file on Meta's servers (Messenger, Instagram)
             "data_url": url
-            or f"{CHATWOOT_TEST_URL}/rails/active_storage/blobs/redirect/x/receipt.png",
+            or "https://cdn.fbsbx.com/v/t59.2708-21/x/receipt.png?_nc=1",
         }
 
     def test_a_picture_is_copied_privately(self):
@@ -378,38 +392,32 @@ class TestFiles(MessagesCase):
                 ]
             )
         self.assertEqual(download.urls, [])
-        self.assertIn("isn't served by TBO Chat", kept(self.mid).files[0].note)
+        self.assertIn("isn't on Meta's servers", kept(self.mid).files[0].note)
 
-    def test_a_redirect_is_followed_only_to_tbo_chat_or_its_storage(self):
-        start = f"{CHATWOOT_TEST_URL}/rails/active_storage/blobs/redirect/x/receipt.png"
-        same_host = f"{CHATWOOT_TEST_URL}/rails/active_storage/disk/y/receipt.png"
+    def test_a_redirect_is_followed_only_within_metas_servers(self):
+        start = "https://cdn.fbsbx.com/v/t59.2708-21/x/receipt.png?_nc=1"
+        same_host = "https://scontent.xx.fbcdn.net/v/t59.2708-21/y/receipt.png"
         download = FakeDownload(redirects={start: same_host})
         with patch(DOWNLOAD, download), patch(
             chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False
         ):
-            self.send(attachments=[self.picture()])
+            self.send(attachments=[self.picture(url=start)])
         self.assertEqual(download.urls, [start, same_host])
         row = kept(self.mid).files[0]
         self.assertTrue(row.file)
         path = frappe.get_doc("File", {"file_url": row.file}).get_full_path()
         self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
 
-    def test_a_redirect_elsewhere_is_refused_unless_its_host_is_allowed(self):
-        start = f"{CHATWOOT_TEST_URL}/rails/active_storage/blobs/redirect/x/receipt.png"
+    def test_a_redirect_away_from_meta_is_refused(self):
+        start = "https://cdn.fbsbx.com/v/t59.2708-21/x/receipt.png?_nc=1"
         elsewhere = "https://files.example.net/bucket/receipt.png"
         download = FakeDownload(redirects={start: elsewhere})
         with patch(DOWNLOAD, download), patch(
             chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False
         ):
-            self.send(attachments=[self.picture()])
+            self.send(attachments=[self.picture(url=start)])
         self.assertEqual(download.urls, [start])
         self.assertIn("isn't allowed to come from", kept(self.mid).files[0].note)
-        # the storage's host named in the site config (chat_file_hosts): it comes from there
-        with patch(DOWNLOAD, FakeDownload(redirects={start: elsewhere})):
-            data = chat_messages.download(
-                start, 10**6, chat_messages.file_hosts("files.example.net")
-            )
-        self.assertEqual(data, b"\x89PNG fake")
 
     def test_our_own_upload_fills_the_webhooks_row_once(self):
         # the webhook's copy came first, its file not copied (too big): the upload fills its row
@@ -811,6 +819,16 @@ class TestMessagesScreen(TicketsCase):
     def test_the_list_and_its_views(self):
         self.assertIn(self.chat, self.listed("all"))
         self.assertIn(self.chat, self.listed("ai"))
+        # the AI answered: the customer is next
+        self.assertNotIn(self.chat, self.listed("waiting"))
+        # a second later: our reply's time has microseconds, Meta's times whole seconds
+        with patch(AI_CONFIGURED, return_value=False):
+            self.send(
+                content="Hello?",
+                message_id=self.mid + 1,
+                channel="Channel::Whatsapp",
+                msg_created_at=int(time.time()) + 1,
+            )
         self.assertIn(self.chat, self.listed("waiting"))
 
     def test_a_chat_moved_to_support_leaves_the_list(self):
@@ -875,16 +893,6 @@ class TestMessagesScreen(TicketsCase):
             ),
         )
         self.assertEqual(self.row().status, "Open")
-
-    def test_a_takeover_tbo_chat_refuses_leaves_the_chat_with_the_ai(self):
-        from helpdesk.api import messages
-
-        self.api.answers["POST /toggle_status"] = None  # TBO Chat answers HTTP 500
-        with patch.object(frappe, "log_error"), self.assertRaises(
-            frappe.ValidationError
-        ):
-            messages.take_over(self.chat)
-        self.assertEqual(self.row().status, "Pending")
 
     def test_a_new_team_is_saved_through_the_ticket(self):
         from helpdesk.api import messages
@@ -995,10 +1003,8 @@ class TestFilesAndTemplates(TicketsCase):
 
         file = self.upload()
         sent = messages.send_message(self.chat, "Our plans", files=[file.file_url])
-        call = self.api.calls_to("/messages")[-1]
-        self.assertEqual(
-            (call["body"]["content"], call["files"]), ("Our plans", ["plan.png"])
-        )
+        call = self.api.sent("files")[-1]
+        self.assertEqual((call["text"], call["files"]), ("Our plans", ["plan.png"]))
         row = frappe.get_doc(MESSAGE, sent["message"])
         self.assertEqual(
             (row.files[0].file_type, row.files[0].file), ("Image", file.file_url)
@@ -1050,10 +1056,10 @@ class TestFilesAndTemplates(TicketsCase):
         sent = messages.send_template(
             self.chat, "tbo_update", ["Anita", "we will call you today"]
         )
-        call = self.api.calls_to("/messages")[-1]
-        self.assertEqual(call["body"]["template_params"]["name"], "tbo_update")
+        call = self.api.sent("template")[-1]
+        self.assertEqual(call["template"]["name"], "tbo_update")
         self.assertEqual(
-            call["body"]["template_params"]["processed_params"],
+            call["template"]["processed_params"],
             {"1": "Anita", "2": "we will call you today"},
         )
         row = frappe.get_doc(MESSAGE, sent["message"])
@@ -1101,7 +1107,7 @@ class TestFilesAndTemplates(TicketsCase):
             sender_type="user",
             content="Sent from TBO Support",
         )
-        send_chatwoot_webhook("account", payload)
+        send_chat_event(payload)
         self.assertFalse(kept(self.mid + 5).author)
         chat = chatwoot_bridge.ChatConversation(
             frappe.get_doc("HD Chat Conversation", self.chat),
@@ -1164,9 +1170,9 @@ class TestAfterTheWindow(TicketsCase):
                 "<p>We fixed the invoice print.</p>", author="Administrator"
             )
         )
-        call = self.api.calls_to("/messages")[-1]
+        call = self.api.sent("template")[-1]
         self.assertEqual(
-            call["body"]["template_params"]["processed_params"],
+            call["template"]["processed_params"],
             {"1": "Anita", "2": "We fixed the invoice print."},
         )
         latest = frappe.get_all(
@@ -1185,9 +1191,9 @@ class TestAfterTheWindow(TicketsCase):
         )
 
     def test_without_the_template_the_ticket_says_it_was_not_delivered(self):
-        before = len(self.api.calls_to("/messages"))
+        before = len(self.api.posted())
         self.assertFalse(self.chat().post_agent_reply("<p>We fixed it.</p>"))
-        self.assertEqual(len(self.api.calls_to("/messages")), before)
+        self.assertEqual(len(self.api.posted()), before)
         self.assertTrue(any("Not delivered on WhatsApp" in n for n in self.notes()))
 
     def test_instagram_and_facebook_never_send_after_the_window(self):
@@ -1195,9 +1201,9 @@ class TestAfterTheWindow(TicketsCase):
         frappe.db.set_value(
             "HD Chat Conversation", self.row().name, "channel", "Channel::Instagram"
         )
-        before = len(self.api.calls_to("/messages"))
+        before = len(self.api.posted())
         self.assertFalse(self.chat().post_agent_reply("<p>We fixed it.</p>"))
-        self.assertEqual(len(self.api.calls_to("/messages")), before)
+        self.assertEqual(len(self.api.posted()), before)
         self.assertTrue(any("Not delivered on Instagram" in n for n in self.notes()))
 
     def test_an_open_window_takes_the_text_itself(self):
@@ -1292,9 +1298,14 @@ class TestTicketChat(TicketsCase):
 
     def test_the_whole_chat_with_the_earlier_ticket_before_where_this_one_starts(self):
         first = self.ticket_name
-        two_days_ago = frappe.utils.add_to_date(frappe.utils.now_datetime(), days=-2)
-        for name in frappe.get_all(MESSAGE, {"conversation": self.chat}, pluck="name"):
-            frappe.db.set_value(MESSAGE, name, "sent_at", two_days_ago)
+        # two days back, each message keeping its place: our reply's number (the database
+        # sequence) is below the test customer's, so equal times would put the reply first
+        for m in frappe.get_all(
+            MESSAGE, {"conversation": self.chat}, ["name", "sent_at"]
+        ):
+            frappe.db.set_value(
+                MESSAGE, m.name, "sent_at", frappe.utils.add_to_date(m.sent_at, days=-2)
+            )
         ticket = frappe.get_doc("HD Ticket", first)
         ticket.status = "Resolved"
         ticket.save(ignore_permissions=True)

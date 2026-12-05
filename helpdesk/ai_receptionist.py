@@ -813,7 +813,7 @@ def take_turn(conversation, message: dict) -> bool:
     row = conversation.row
     pending = row.status == "Pending"
     if not conversation.sender.can_answer_as_ai:
-        # without the bot, people answer in TBO Chat as usual
+        # a chat Chatwoot carried, kept as history (36.6b): nothing can answer on it
         return False
     if (
         not chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
@@ -1020,24 +1020,10 @@ def summary_note(conversation, reason: str):
 
 
 def newer_message(conversation, message: dict) -> bool:
-    """Whether the customer wrote after `message`: by Chatwoot's numbers, or on a direct channel
-    by the time Meta gives (phase 36.3)."""
-    from helpdesk import channels
+    """Whether the customer wrote after `message`, by the time the channel gives (phase 36.3)."""
+    from helpdesk.channels import direct
 
-    if channels.is_direct(conversation.row):
-        from helpdesk.channels import direct
-
-        return direct.newer_message(conversation.row.name, message)
-    return bool(
-        frappe.db.exists(
-            chat_messages.MESSAGE,
-            {
-                "conversation": conversation.row.name,
-                "direction": "In",
-                "chatwoot_message_id": (">", cint(message.get("id"))),
-            },
-        )
-    )
+    return direct.newer_message(conversation.row.name, message)
 
 
 def keep_details(conversation, purpose, found: dict) -> bool:

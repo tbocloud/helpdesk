@@ -280,12 +280,9 @@ user_invitation = {
 doctype_js = {"Task": "public/js/task_desktop.js"}
 
 doc_events = {
-    # a disabled user keeps no OAuth tokens (helpdesk/offboarding.py) and leaves TBO Chat
+    # a disabled user keeps no OAuth tokens (helpdesk/offboarding.py)
     "User": {
-        "on_update": [
-            "helpdesk.offboarding.revoke_tokens_of_disabled_user",
-            "helpdesk.chatwoot_sso.on_user_update",
-        ],
+        "on_update": "helpdesk.offboarding.revoke_tokens_of_disabled_user",
     },
     "Project": {
         # content tasks made before the customer had a content project join it
@@ -310,15 +307,10 @@ doc_events = {
     "File": {
         "after_insert": "helpdesk.storage.s3.after_insert",
     },
-    # a new or re-activated agent gets their TBO CRM user (helpdesk/integrations/crm);
-    # a deactivated one leaves TBO Chat (helpdesk/chatwoot_sso.py)
+    # a new or re-activated agent gets their TBO CRM user (helpdesk/integrations/crm)
     "HD Agent": {
         "after_insert": "helpdesk.integrations.crm.users.on_agent_change",
-        "on_trash": "helpdesk.chatwoot_sso.on_agent_trash",
-        "on_update": [
-            "helpdesk.integrations.crm.users.on_agent_change",
-            "helpdesk.chatwoot_sso.on_agent_update",
-        ],
+        "on_update": "helpdesk.integrations.crm.users.on_agent_change",
     },
     "Assignment Rule": {
         "on_trash": "helpdesk.extends.assignment_rule.on_assignment_rule_trash",

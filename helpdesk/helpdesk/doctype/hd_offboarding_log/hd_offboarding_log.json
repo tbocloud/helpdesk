@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "hash",
  "creation": "2026-10-11 12:00:00.000000",
- "description": "Who offboarding disabled in TBO Support or removed from TBO Chat, why and when (helpdesk.offboarding, helpdesk.chatwoot_sso).",
+ "description": "Who offboarding disabled in TBO Support, why and when (helpdesk.offboarding). Rows saying Removed from TBO Chat are from before Chatwoot was switched off (phase 36.6b).",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -64,7 +64,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-14 12:00:00.000000",
+ "modified": "2026-12-05 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HD Offboarding Log",

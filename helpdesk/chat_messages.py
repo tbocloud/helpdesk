@@ -1,13 +1,15 @@
 # Copyright (c) 2026, Quark Cyber Systems FZC and contributors
 # For license information, please see license.txt
 
-"""The Messages section (TBO Copilot phase 32): every TBO Chat message kept in TBO Support.
+"""The Messages section (TBO Copilot phase 32): every chat message kept in TBO Support.
 
-A message is one HD Chat Message row per Chatwoot message id. The row is written:
-- by the webhook, for every message: customers', the AI's, people's (also those typed in Chatwoot's
-  own screens), templates, private notes and Chatwoot's activity lines; delivery receipts update it;
-- or the moment TBO Support posts a person's reply, so the person who sent it is known. The webhook's
-  copy of that message then only adds what is missing: the first writer's sender stays.
+A message is one HD Chat Message row per message number (`chatwoot_message_id`: Chatwoot's id until
+phase 36.6b, ours since 36.2). The row is written:
+- by the channel's webhook (helpdesk/channels): customers' messages, replies typed outside TBO
+  Support (Meta Business Suite, the Instagram app); delivery receipts update it;
+- or the moment TBO Support sends a message (a person's reply, the AI's, a template, a note), so who
+  sent it is known. A receipt of that message then only adds what is missing: the first writer's
+  sender stays.
 
 Files are copied into private Files by a background job (`copy_files`), because a webhook must answer
 quickly. Story mentions keep no media (Meta's rule), only a note.
@@ -89,7 +91,7 @@ CAME_IN_BY = {
     "Channel::TwilioSms": "SMS",
     "Channel::Email": "Email",
 }
-# support@ reaches TBO Support through its own email account: its TBO Chat inbox stays out
+# support@ reaches TBO Support through its own email account: Chatwoot's email inbox stayed out
 EMAIL_CHANNEL = "Channel::Email"
 
 
@@ -194,8 +196,9 @@ def tickets_for_all(settings=None) -> bool:
 
 
 def inbox_rows(settings, direct: bool | None = None) -> dict:
-    """The Channels table by inbox id: all of it, or only TBO Chat's inboxes (`direct=False`) or
-    only the accounts TBO Support connects to directly (`direct=True`, phase 36)."""
+    """The Channels table by inbox id: all of it, or only Chatwoot's old inboxes (`direct=False`,
+    for their chats' history) or only the accounts TBO Support connects to directly (`direct=True`,
+    phase 36)."""
     return {
         cint(row.get("inbox_id")): row
         for row in settings.get("inboxes") or []
@@ -205,10 +208,9 @@ def inbox_rows(settings, direct: bool | None = None) -> dict:
 
 
 def inbox_switch(settings, inbox_id, channel: str | None, field: str) -> bool:
-    """An inbox's "In Messages" or "AI replies". A direct account's row says it. For TBO Chat's
-    inboxes: with none in the table, every inbox but email (support@ is TBO Support's own email
-    account); once TBO Chat's inboxes are loaded, the table is the list: an inbox missing from it
-    is off until Load inboxes adds it. A direct account's row never changes that rule."""
+    """An inbox's "In Messages" or "AI replies". A direct account's row says it. For Chatwoot's
+    old inboxes (their chats are history since 36.6b): with none in the table, every inbox but
+    email; with rows, the table is the list. A direct account's row never changes that rule."""
     direct = inbox_rows(settings, direct=True).get(cint(inbox_id))
     if direct:
         return bool(cint(direct.get(field)))
@@ -264,70 +266,6 @@ def inbox_condition(chat, settings):
     return (condition & chat.inbox_id.notin(list(direct))) | chat.inbox_id.isin(
         chosen or [0]
     )
-
-
-def load_inboxes(settings=None) -> dict:
-    """Reads the account's inboxes from TBO Chat into the Channels table. Known inboxes keep their
-    switches; new ones start as an empty table would treat them (on, but email off); inboxes TBO
-    Chat no longer has leave the table. Raises in words when TBO Chat does not answer."""
-    from helpdesk.chatwoot_bridge import ChatwootClient
-
-    settings = settings or frappe.get_single(SETTINGS)
-    if not settings.base_url:
-        frappe.throw(_("Add the Chatwoot URL and the Bridge User Access Token first."))
-    answer = ChatwootClient(settings).list_inboxes()
-    found = answer.get("payload") if isinstance(answer, dict) else answer
-    if not isinstance(found, list):
-        frappe.throw(
-            _("TBO Chat did not answer. Check the Chatwoot URL, account and token.")
-        )
-    known = inbox_rows(settings, direct=False)
-    rows, added = [], 0
-    for inbox in sorted(
-        (i for i in found if isinstance(i, dict) and cint(i.get("id"))),
-        key=lambda i: cint(i.get("id")),
-    ):
-        inbox_id = cint(inbox["id"])
-        channel = str(inbox.get("channel_type") or "")[:140]
-        row = known.get(inbox_id)
-        default = int(channel != EMAIL_CHANNEL)
-        rows.append(
-            {
-                "inbox_id": inbox_id,
-                "inbox_name": str(inbox.get("name") or "")[:140],
-                "channel_type": channel,
-                "in_messages": cint(row.in_messages) if row else default,
-                "ai_replies": cint(row.ai_replies) if row else default,
-            }
-        )
-        added += not row
-    removed = len(set(known) - {row["inbox_id"] for row in rows})
-    # the accounts TBO Support connects to directly are not TBO Chat's: they stay as they are
-    direct = [
-        {
-            field: row.get(field)
-            for field in (
-                "inbox_id",
-                "inbox_name",
-                "channel_type",
-                "in_messages",
-                "ai_replies",
-                "messaging_account",
-            )
-        }
-        for row in settings.inboxes
-        if row.messaging_account
-    ]
-    settings.set("inboxes", rows + direct)
-    settings.save(ignore_permissions=True)
-    return {
-        "found": len(rows),
-        "added": added,
-        "removed": removed,
-        "message": _("{0} inboxes found: {1} new, {2} no longer in TBO Chat.").format(
-            len(rows), added, removed
-        ),
-    }
 
 
 # --- response target and spam (docs/messages.md, step 7) ------------------------------------------
@@ -390,7 +328,7 @@ def is_spam(row) -> bool:
 
 
 def contacts_conversations(row) -> list[str]:
-    """This conversation and the contact's others (one Chatwoot contact can have several)."""
+    """This conversation and the contact's others (one Chatwoot contact could have several)."""
     names = {row.name}
     contact = cint(row.get("chatwoot_contact_id"))
     if contact:
@@ -403,8 +341,8 @@ def contacts_conversations(row) -> list[str]:
 
 
 def mark_spam(chat, user: str) -> list[str]:
-    """Marks the contact's conversations as spam and closes their Messages tickets; the chats
-    close in TBO Chat too. Their new messages are still kept, but open no ticket and get no AI
+    """Marks the contact's conversations as spam and closes their Messages tickets and chats.
+    Their new messages are still kept, but open no ticket and get no AI
     reply until a person clears the mark. `chat` is the bridge's ChatConversation."""
     from helpdesk.chatwoot_bridge import ChatConversation
 
@@ -428,8 +366,8 @@ def mark_spam(chat, user: str) -> list[str]:
 
 
 def close_as_spam(chat, user: str):
-    """Its Messages ticket closed (resolving it closes the chat in TBO Chat, docs step 2); a chat
-    without one is resolved in TBO Chat directly."""
+    """Its Messages ticket closed (resolving it resolves the chat, docs step 2); a chat without
+    one is resolved directly."""
     ticket = chat.row.hd_ticket
     if ticket:
         doc = frappe.get_doc(TICKET, str(ticket))
@@ -490,7 +428,7 @@ def support_only(filters):
     return filters
 
 
-# --- reading a Chatwoot message -------------------------------------------------------------------
+# --- reading a message in the shape (channels/shape.py) ------------------------------------------------------------------
 
 
 def message_type(message: dict) -> str:
@@ -530,7 +468,7 @@ def direction_of(message: dict) -> str:
 
 
 def staff_member(message: dict) -> str | None:
-    """The TBO Support user a Chatwoot agent is, matched by email; staff sign in with Microsoft."""
+    """The TBO Support user who sent a message, matched by email; staff sign in with Microsoft."""
     from helpdesk.chatwoot_bridge import sender_type_of
 
     if sender_type_of(message) != "user":
@@ -772,8 +710,7 @@ def new_message(
     kind: str | None = None,
     files: list[dict] | None = None,
 ):
-    """The HD Chat Message for `message` in the conversation `row`, not inserted yet: `keep` and
-    the copy of Chatwoot's history (phase 36.6, `chatwoot_history`) make their rows alike."""
+    """The HD Chat Message for `message` in the conversation `row`, not inserted yet (`keep`)."""
     status, error = delivery(message)
     return frappe.get_doc(
         {
@@ -937,30 +874,28 @@ def copy_files(message: str):
 
 def copy_rows(doc) -> bool:
     """A private copy of each of the message's files not copied yet, within the size limit;
-    whether any row changed (the caller saves). The copy of Chatwoot's history uses it alone
-    (phase 36.6): no CV on a ticket, nothing read by the AI."""
+    whether any row changed (the caller saves)."""
     settings = frappe.get_cached_doc(SETTINGS)
     limit = max(cint(settings.get("max_file_mb")) or 25, 1) * MB
-    host = urlparse(settings.get("base_url") or "").hostname
     changed = False
     for row in doc.files:
         if row.file or row.file_type not in COPY_TYPES or not row.source_url:
             continue
-        row.note, saved = copy_one(doc, row, host, limit)
+        row.note, saved = copy_one(doc, row, limit)
         if saved:
             row.file, row.file_name, row.size = saved
         changed = True
     return changed
 
 
-# Messenger's and Instagram's files come from Meta's own servers (phase 36.4): only these hosts,
-# over https
+# Messenger's and Instagram's media come from Meta's own servers: only these hosts, over https
+# (Messenger serves a customer's files from cdn.fbsbx.com too, phase 36.4)
 META_MEDIA_HOSTS = ("lookaside.fbsbx.com", "lookaside.facebook.com", "cdn.fbsbx.com")
 META_MEDIA_DOMAINS = (".fbcdn.net", ".cdninstagram.com")
 
 
 def is_meta_media(url: str) -> bool:
-    """Whether `url` is Meta's media server, over https."""
+    """A file on Meta's media servers, over https; never an address a message could point anywhere."""
     parsed = urlparse(url)
     name = (parsed.hostname or "").lower()
     return parsed.scheme == "https" and (
@@ -981,7 +916,7 @@ def fetcher_for(url: str):
     return frappe.get_attr(MEDIA_FETCHERS[prefix]) if prefix else None
 
 
-def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]:
+def copy_one(doc, row, limit: int) -> tuple[str, tuple | None]:
     """(note, (file url, name, size) or None)."""
     url = row.source_url
     fetcher = fetcher_for(url)
@@ -993,37 +928,18 @@ def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]
         except MediaNotFetched as e:
             return _("Not copied yet: {0}").format(str(e)[:200]), None
         return save_copy(doc, safe_name(name), data)
-    from_meta = is_meta_media(url)
-    if not from_meta and (not host or urlparse(url).hostname != host):
-        # only files TBO Chat (or Meta, for Messenger and Instagram) serves; never an address a
-        # message could point anywhere
-        return _("Not copied: the file isn't served by TBO Chat."), None
+    if not is_meta_media(url):
+        # only files Meta serves
+        return _("Not copied: the file isn't on Meta's servers."), None
     try:
-        if from_meta:
-            data = download(url, limit, allowed=is_meta_media)
-        else:
-            data = download(url, limit, file_hosts(host))
+        data = download(url, limit, allowed=is_meta_media)
     except RedirectRefused:
-        if from_meta:
-            return (
-                _(
-                    "Not copied: Meta sent it to an address it isn't allowed to come from."
-                ),
-                None,
-            )
         return (
-            _(
-                "Not copied: TBO Chat sent it to an address it isn't allowed to come from."
-            ),
+            _("Not copied: Meta sent it to an address it isn't allowed to come from."),
             None,
         )
     except FileTooBig:
-        return (
-            _("Not copied: bigger than {0} MB. Open it in TBO Chat.").format(
-                limit // MB
-            ),
-            None,
-        )
+        return _("Not copied: bigger than {0} MB.").format(limit // MB), None
     except requests.RequestException as e:
         return _("Not copied yet: {0}").format(str(e)[:200]), None
     return save_copy(doc, file_name(url, row.file_type, doc.chatwoot_message_id), data)
@@ -1068,15 +984,6 @@ class RedirectRefused(Exception):
 
 class MediaNotFetched(Exception):
     """A direct channel couldn't give the file; the text says why, in words."""
-
-
-def file_hosts(host: str) -> set[str]:
-    """Where a file may come from: TBO Chat itself, and the hosts its storage sends files from
-    when that is elsewhere (site config `chat_file_hosts`, for example an S3 bucket's host)."""
-    extra = frappe.conf.get("chat_file_hosts") or []
-    if isinstance(extra, str):
-        extra = [extra]
-    return {host, *(str(h).strip().lower() for h in extra if str(h).strip())}
 
 
 def download(

@@ -3058,26 +3058,15 @@ def get_task_comments(task: str, like: str = "%") -> list[str]:
     )
 
 
-CHATWOOT_TEST_SECRET = "test-chatwoot-account-secret"
-CHATWOOT_TEST_BOT_SECRET = "test-chatwoot-bot-secret"
-CHATWOOT_TEST_URL = "https://chat.example.com"
-
-
 def enable_chatwoot_bridge(**values):
-    """Turns on HD Chatwoot Settings with test tokens and both webhook secrets, plus any overrides."""
+    """Turns on HD Chatwoot Settings (the chats' settings; the name is from Chatwoot's time) with
+    the AI answering first, plus any overrides."""
     doc = frappe.get_doc("HD Chatwoot Settings")
     doc.update(
         {
             "enabled": 1,
-            "base_url": CHATWOOT_TEST_URL,
-            "account_id": 1,
-            "api_access_token": "bridge-user-token",
-            "bot_access_token": "ai-bot-token",
-            "webhook_secret": CHATWOOT_TEST_SECRET,
-            "bot_webhook_secret": CHATWOOT_TEST_BOT_SECRET,
             "ai_first_reply": 1,
             "max_ai_replies": 6,
-            "handoff_team_id": 0,
             "default_customer": None,
             **values,
         }
@@ -3087,11 +3076,12 @@ def enable_chatwoot_bridge(**values):
 
 
 def make_chatwoot_payload(event: str, **overrides) -> dict:
-    """A Chatwoot webhook payload shaped like the real one for `event`.
+    """A delivery in the shape (helpdesk/channels/shape.py: Chatwoot's webhook payload, which every
+    part of Messages reads) for `event`.
 
     Overrides: conversation_id, message_id, content, message_type, private,
-    sender_type, attachments, status, labels, name, email, phone, contact_id,
-    channel, inbox_id, hmac_verified, updated_at, account_id.
+    sender_type, attachments, status, name, email, phone, contact_id,
+    channel, inbox_id, hmac_verified, updated_at.
     """
     import time
 
@@ -3102,13 +3092,11 @@ def make_chatwoot_payload(event: str, **overrides) -> dict:
         "phone_number": overrides.get("phone", ""),
         "type": "contact",
     }
-    account = {"id": overrides.get("account_id", 1), "name": "TBO"}
     conversation = {
         "id": overrides.get("conversation_id", 4242),
         "inbox_id": overrides.get("inbox_id", 3),
         "status": overrides.get("status", "pending"),
         "channel": overrides.get("channel", "Channel::WebWidget"),
-        "labels": overrides.get("labels", []),
         "meta": {
             "sender": contact,
             "assignee": None,
@@ -3132,249 +3120,230 @@ def make_chatwoot_payload(event: str, **overrides) -> dict:
             "content_type": "text",
             "private": overrides.get("private", False),
             "attachments": overrides.get("attachments", []),
-            # Chatwoot always says when (epoch seconds); a test that needs it missing pops it
+            # the channel always says when (epoch seconds); a test that needs it missing pops it
             "created_at": overrides.get("created_at", int(time.time())),
-            "account": account,
             "inbox": {"id": conversation["inbox_id"], "name": "Website"},
             "sender": sender,
             "conversation": conversation,
         }
-    return {
-        "event": event,
-        "account": account,
-        "changed_attributes": [],
-        **conversation,
-    }
+    return {"event": event, "changed_attributes": [], **conversation}
 
 
-def chatwoot_signature(body: bytes, timestamp: str, secret: str) -> str:
-    """The X-Chatwoot-Signature header Chatwoot sends: HMAC-SHA256 over "{timestamp}.{body}"."""
-    import hashlib
-    import hmac
+# --- the test channel (phase 36.6b) ---
+# Chatwoot is switched off. A test chat comes in through a test-only channel whose deliveries are
+# already in the shape (`make_chatwoot_payload`), and goes through the pipeline every channel uses:
+# chatwoot_bridge.receive → HD Chatwoot Event → process_event → ChatwootEvent. Its chats are direct
+# rows (the connection of their channel) without an HD Messaging Account, and what TBO Support sends
+# on them is recorded by a ChatRecorder (`use_test_channel`).
 
-    signed = timestamp.encode() + b"." + body
-    return "sha256=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
-
-
-def send_chatwoot_webhook(
-    source: str,
-    payload: dict | None = None,
-    signature: str | None = "sign",
-    timestamp: str | None = None,
-    token: str | None = None,
-    body: bytes | None = None,
-):
-    """Calls helpdesk.api.chatwoot.<source>_webhook with a fake request carrying Chatwoot's headers.
-
-    `signature="sign"` signs the body with the test secret of that webhook; None
-    leaves the signature out. `token` goes in the query string.
-    """
-    import time
-
-    from werkzeug.test import EnvironBuilder
-    from werkzeug.wrappers import Request
-
-    from helpdesk.api.chatwoot import account_webhook, bot_webhook
-
-    body = body if body is not None else json.dumps(payload or {}).encode()
-    timestamp = timestamp or str(int(time.time()))
-    headers = {
-        "X-Chatwoot-Timestamp": timestamp,
-        "X-Chatwoot-Delivery": frappe.generate_hash(length=20),
-    }
-    if signature == "sign":
-        secret = CHATWOOT_TEST_BOT_SECRET if source == "bot" else CHATWOOT_TEST_SECRET
-        headers["X-Chatwoot-Signature"] = chatwoot_signature(body, timestamp, secret)
-    elif signature:
-        headers["X-Chatwoot-Signature"] = signature
-    method = f"helpdesk.api.chatwoot.{source}_webhook"
-    builder = EnvironBuilder(
-        path=f"/api/method/{method}",
-        method="POST",
-        base_url="http://localhost",
-        headers=headers,
-        data=body,
-        content_type="application/json",
-        query_string={"token": token} if token else None,
-    )
-    previous = getattr(frappe.local, "request", None)
-    frappe.local.request = Request(builder.get_environ())
-    try:
-        return bot_webhook() if source == "bot" else account_webhook()
-    finally:
-        frappe.local.request = previous
+# a test chat's connection, by its channel
+TEST_CHANNEL_CONNECTIONS = {
+    "Channel::WebWidget": "Website",
+    "Channel::Whatsapp": "WhatsApp",
+    "Channel::FacebookPage": "Messenger",
+    "Channel::Instagram": "Instagram",
+}
+# HD Chatwoot Event's source for a test delivery: any of its options; the delivery itself says it
+# is the test channel's
+TEST_CHANNEL_SOURCE = "website"
+SHAPED = "test-channel"
 
 
-class FakeChatwootAPI:
-    """Stands in for `requests.request` in helpdesk.chatwoot_bridge: records every call and answers like Chatwoot.
+class ChatRecorder:
+    """What TBO Support sends on the test channel's chats, in order: each call is {"kind": text,
+    files, template, note or status, "conversation", "text", "as_ai", "files", "template",
+    "status"}. `fail = True`: the channel takes nothing, and each send answers None with `error`
+    as the sender's last_error."""
 
-    GET .../messages returns `messages`; every POST returns a new message id.
-    `fail=True` answers everything with HTTP 500. `answers` maps "METHOD url-suffix"
-    (e.g. "GET /agents") to the JSON to answer with, or to None for HTTP 500.
-    """
-
-    def __init__(
-        self,
-        messages: list[dict] | None = None,
-        fail: bool = False,
-        answers: dict | None = None,
-    ):
-        self.messages = messages or []
-        self.fail = fail
-        self.answers = answers or {}
+    def __init__(self):
         self.calls = []
-
-    def __call__(self, method, url, json=None, headers=None, timeout=None, **kwargs):
-        from unittest.mock import MagicMock
-
-        self.calls.append(
-            {
-                "method": method,
-                "url": url,
-                # a message with files comes as a multipart form: its fields read like a body
-                "body": json or kwargs.get("data") or {},
-                "files": [name for _field, (name, *_rest) in kwargs.get("files") or []],
-                "token": (headers or {}).get("Api-Access-Token"),
-            }
-        )
-        response = MagicMock()
-        # the last matching key wins, so a later override beats a default
-        answer = next(
-            (
-                (value,)
-                for key, value in reversed(list(self.answers.items()))
-                if key.split(" ", 1)[0] == method and url.endswith(key.split(" ", 1)[1])
-            ),
-            None,
-        )
-        if self.fail or (answer and answer[0] is None):
-            response.status_code = 500
-            response.text = "Internal Server Error"
-            return response
-        response.status_code = 200
-        if answer:
-            response.json.return_value = answer[0]
-        elif method == "GET":
-            response.json.return_value = {"payload": self.messages}
-        else:
-            response.json.return_value = {"id": 900000 + len(self.calls)}
-        return response
-
-    def calls_to(self, suffix: str, method: str = "POST") -> list[dict]:
-        return [
-            c for c in self.calls if c["method"] == method and c["url"].endswith(suffix)
-        ]
+        self.fail = False
+        self.error = "The test channel refused it."
 
     def posted(self, private: bool | None = None) -> list[str]:
-        """Contents of the messages posted, optionally only private notes (True) or public ones (False)."""
-
-        def is_private(value) -> bool:
-            # JSON sends True/False; a multipart form, "true"/"false"
-            return value is True or str(value).lower() in ("true", "1")
-
+        """The texts sent, in order: messages to the customer (False), notes (True), or both."""
         return [
-            c["body"].get("content")
-            for c in self.calls_to("/messages")
-            if private is None or is_private(c["body"].get("private")) == private
+            c["text"]
+            for c in self.calls
+            if c["kind"] != "status"
+            and (private is None or (c["kind"] == "note") == private)
         ]
 
+    def messages(self) -> list[dict]:
+        """Every message sent or noted, in order (no status changes)."""
+        return [c for c in self.calls if c["kind"] != "status"]
+
     def statuses(self) -> list[str]:
-        """The statuses the bridge toggled conversations to, in order."""
-        return [c["body"].get("status") for c in self.calls_to("/toggle_status")]
+        """The statuses the bridge set its chats to, in order."""
+        return [c["status"] for c in self.calls if c["kind"] == "status"]
+
+    def sent(self, kind: str | None = None) -> list[dict]:
+        return [c for c in self.calls if kind is None or c["kind"] == kind]
 
 
-CHATWOOT_TEST_PLATFORM_TOKEN = "test-chatwoot-platform-token"
-CHATWOOT_TEST_SIGN_IN = f"{CHATWOOT_TEST_URL}/app/login?email=x&sso_auth_token=one-time"
+class RecordingSender(DirectSender):
+    """The test channel's sender: each call recorded on the test's ChatRecorder, each message
+    answered as a direct channel answers (our number, the channel's id)."""
+
+    recorder: ChatRecorder = ChatRecorder()
+
+    def __init__(self, connection: str = ""):
+        super().__init__(None)
+        self.connection = connection
+
+    def record(self, chat, kind: str, **values):
+        RecordingSender.recorder.calls.append(
+            {"kind": kind, "conversation": chat.row.get("name"), **values}
+        )
+
+    def deliver(self, chat, text, files=None, template=None):
+        recorder = RecordingSender.recorder
+        if recorder.fail:
+            self.last_error = recorder.error
+            return None
+        return {"channel_message_id": f"test.{frappe.generate_hash(length=16)}"}
+
+    def send_text(self, chat, text: str, as_ai: bool = False):
+        self.record(chat, "text", text=text, as_ai=as_ai)
+        return super().send_text(chat, text, as_ai=as_ai)
+
+    def send_files(self, chat, text: str, files):
+        self.record(chat, "files", text=text, files=[f[0] for f in files])
+        return super().send_files(chat, text, files)
+
+    def send_template(self, chat, content: str, template: dict):
+        self.record(chat, "template", text=content, template=template)
+        return super().send_template(chat, content, template)
+
+    def note(self, chat, text: str, files=None):
+        self.record(chat, "note", text=text, files=[f[0] for f in files or []])
+        return super().note(chat, text, files)
+
+    def set_status(self, chat, status: str, as_ai: bool = False):
+        self.record(chat, "status", status=status, as_ai=as_ai)
+        return super().set_status(chat, status, as_ai=as_ai)
 
 
-def enable_chatwoot_sso(**values):
-    """Turns on sign-in through TBO Support (HD Chatwoot Settings) with the bridge's test
-    settings and a test Platform App token, plus any overrides."""
-    return enable_chatwoot_bridge(
-        **{
-            "sso_enabled": 1,
-            "platform_api_token": CHATWOOT_TEST_PLATFORM_TOKEN,
-            "sso_create_users": 1,
-            "sso_default_role": "agent",
-            "sso_managers_as_admins": 1,
-            **values,
+def is_test_chat(row) -> bool:
+    return bool(row) and (
+        row.get("connection") in TEST_CHANNEL_CONNECTIONS.values()
+        and not row.get("messaging_account")
+    )
+
+
+class ShapeAdapter:
+    """The test channel's webhook: one delivery in the shape is one event. Its chat's row is made
+    first, as a direct channel's adapter makes it (`direct.open_conversation`). A logged delivery
+    that isn't the test channel's goes to the real adapter of its source (`fallback`)."""
+
+    source = TEST_CHANNEL_SOURCE
+
+    def __init__(self, fallback=None):
+        self.fallback = fallback
+
+    def verify(self, raw, headers, token=None):
+        pass
+
+    def deliveries(self, raw: bytes) -> list[dict]:
+        payload = json.loads(raw)
+        event = str(payload.get("event") or "")
+        return [
+            frappe._dict(
+                event=event,
+                key=shape_event_key(event, payload),
+                conversation_id=shape_conversation_number(event, payload),
+                payload={SHAPED: payload},
+            )
+        ]
+
+    def to_shape(self, event: str, payload: dict) -> list:
+        if SHAPED not in payload:
+            return self.fallback().to_shape(event, payload)
+        shaped = payload[SHAPED]
+        make_shaped_chat(event, shaped)
+        return [(event, shaped)]
+
+
+def shape_conversation_number(event: str, payload: dict) -> int:
+    details = payload.get("conversation") if event.startswith("message_") else payload
+    return int((details or {}).get("id") or 0)
+
+
+def shape_event_key(event: str, payload: dict) -> str:
+    """The same delivery twice has the same key, as a channel's retry has."""
+    if event == "message_created":
+        return f"test:message:{payload.get('id')}"
+    if event == "message_updated":
+        return f"test:message_status:{payload.get('id')}:{payload.get('status')}"
+    stamp = payload.get("updated_at") or payload.get("timestamp")
+    return f"test:{event}:{shape_conversation_number(event, payload)}:{stamp}"
+
+
+def make_shaped_chat(event: str, payload: dict):
+    """The chat's row, when it has none yet: a direct row of its channel's connection."""
+    from helpdesk.chatwoot_bridge import STATUSES
+
+    number = shape_conversation_number(event, payload)
+    if not number or frappe.db.exists(
+        "HD Chat Conversation", {"conversation_id": number}
+    ):
+        return
+    details = payload.get("conversation") if event.startswith("message_") else payload
+    details = details or {}
+    channel = details.get("channel") or "Channel::WebWidget"
+    frappe.get_doc(
+        {
+            "doctype": "HD Chat Conversation",
+            "conversation_id": number,
+            "connection": TEST_CHANNEL_CONNECTIONS.get(channel, "Website"),
+            "channel": channel,
+            "inbox_id": int(details.get("inbox_id") or 0) or None,
+            "status": STATUSES.get(str(details.get("status") or ""), "Pending"),
         }
-    )
+    ).insert(ignore_permissions=True)
 
 
-def fake_chatwoot_platform(
-    test_case,
-    agents: list[dict] | None = None,
-    chat_user_id: int = 501,
-    answers: dict | None = None,
-):
-    """Patches Chatwoot for TBO Chat sign-in and returns the FakeChatwootAPI.
+def use_test_channel(test_case) -> ChatRecorder:
+    """The test channel for this test: its deliveries are read by ShapeAdapter, and its
+    chats send through RecordingSender. Returns the test's ChatRecorder."""
+    from helpdesk import channels
 
-    The account has `agents` ({id, email, role}); creating a user answers with
-    `chat_user_id`, and its one-time link is CHATWOOT_TEST_SIGN_IN. `answers`
-    overrides any route, e.g. {"GET /login": None} for an HTTP 500.
-    """
-    api = FakeChatwootAPI(
-        answers={
-            "GET /agents": agents or [],
-            "POST /platform/api/v1/users": {"id": chat_user_id},
-            f"GET /users/{chat_user_id}/login": {"url": CHATWOOT_TEST_SIGN_IN},
-            **(answers or {}),
-        }
-    )
-    request = patch("helpdesk.chatwoot_bridge.requests.request", api)
-    request.start()
-    test_case.addCleanup(request.stop)
-    return api
+    real_adapter, real_sender = channels.adapter_for, channels.sender_for
+
+    def adapter_for(source):
+        return ShapeAdapter(fallback=lambda: real_adapter(source))
+
+    def sender_for(chat):
+        if is_test_chat(chat.row):
+            return RecordingSender(chat.row.get("connection"))
+        return real_sender(chat)
+
+    for name, value in (("adapter_for", adapter_for), ("sender_for", sender_for)):
+        patcher = patch.object(channels, name, value)
+        patcher.start()
+        test_case.addCleanup(patcher.stop)
+    RecordingSender.recorder = ChatRecorder()
+    return RecordingSender.recorder
 
 
-def open_tbo_chat(user: str, referer: str | None = None, **query) -> dict:
-    """Calls helpdesk.api.chatwoot_sso.login as `user` (or "Guest") in a GET request
-    carrying `referer` and the `query` arguments, and returns what it answered:
-    frappe.local.response, a redirect or a page."""
-    from werkzeug.test import EnvironBuilder
-    from werkzeug.wrappers import Request
+def send_chat_event(payload: dict) -> dict:
+    """One delivery of the test channel (`use_test_channel`), in the shape."""
+    from helpdesk import chatwoot_bridge
 
-    from helpdesk import chatwoot_sso
-    from helpdesk.api.chatwoot_sso import login
-
-    builder = EnvironBuilder(
-        path=chatwoot_sso.LOGIN_PATH,
-        base_url="http://localhost",
-        headers={"Referer": referer} if referer else None,
-        query_string=query or None,
-    )
-    previous = (getattr(frappe.local, "request", None), frappe.local.form_dict)
-    frappe.local.request = Request(builder.get_environ())
-    frappe.local.response = frappe._dict({"docs": []})
-    frappe.set_user(user)
-    # after set_user, which empties form_dict
-    frappe.local.form_dict = frappe._dict(query)
-    try:
-        login()
-    finally:
-        frappe.set_user("Administrator")
-        frappe.local.request, frappe.local.form_dict = previous
-    return dict(frappe.local.response)
-
-
-def reset_chat_sign_in_limit(user: str):
-    """Forgets `user`'s recent TBO Chat sign-ins, so the per-user limit and the
-    signed-out check start afresh."""
-    from helpdesk import chatwoot_sso
-
-    frappe.cache.delete(frappe.cache.make_key(f"chatwoot-sso:{user}"))
-    frappe.cache.delete_value(chatwoot_sso.opened_key(user))
+    return chatwoot_bridge.receive(ShapeAdapter(), json.dumps(payload).encode(), {})
 
 
 def make_chat_conversation(conversation_id: int, **values):
-    """Creates an HD Chat Conversation row for `conversation_id` (Open, website chat) with any overrides."""
+    """Creates an HD Chat Conversation row for `conversation_id` (Open, website chat, on the test
+    channel) with any overrides."""
+    channel = values.get("channel", "Channel::WebWidget")
     return frappe.get_doc(
         {
             "doctype": "HD Chat Conversation",
             "conversation_id": conversation_id,
             "status": "Open",
-            "channel": "Channel::WebWidget",
+            "channel": channel,
+            "connection": TEST_CHANNEL_CONNECTIONS.get(channel, "Website"),
             "contact_name": "Anita Rao",
             **values,
         }
@@ -6841,7 +6810,6 @@ def prospect_run(name: str = "PR-0001", **fields) -> dict:
     }
 
 
-WHATSAPP_INBOX = 9
 WHATSAPP_LEAD_PHONE = "+919847012345"
 
 
@@ -6859,12 +6827,15 @@ def whatsapp_template_row(**fields) -> dict:
     }
 
 
-def enable_whatsapp_outreach(templates: list[dict] | None = None, **values):
-    """TBO Chat on with WhatsApp inbox 9, automatic sending on, country code 91 and the given
-    templates (default: tbo_intro); `values` override any settings field."""
+def enable_whatsapp_outreach(
+    whatsapp_inbox_id: int, templates: list[dict] | None = None, **values
+):
+    """TBO Chat on with outreach from the WhatsApp account whose inbox is `whatsapp_inbox_id`,
+    automatic sending on, country code 91 and the given templates (default: tbo_intro); `values`
+    override any settings field."""
     return enable_chatwoot_bridge(
         **{
-            "whatsapp_inbox_id": WHATSAPP_INBOX,
+            "whatsapp_inbox_id": whatsapp_inbox_id,
             "whatsapp_country_code": "91",
             "whatsapp_auto_send": 1,
             "whatsapp_templates": [whatsapp_template_row()]
@@ -6892,22 +6863,6 @@ def whatsapp_queue_row(name: str = "OUT-00001", **fields) -> dict:
         "window_open": False,
         **fields,
     }
-
-
-def make_whatsapp_payload(event: str = "message_created", **overrides) -> dict:
-    """A Chatwoot webhook payload for the WhatsApp inbox (id 9) from the lead's number. A
-    `status` makes it a delivery receipt (message_updated, an outgoing message)."""
-    status = overrides.pop("status", None)
-    overrides.setdefault("inbox_id", WHATSAPP_INBOX)
-    overrides.setdefault("phone", WHATSAPP_LEAD_PHONE)
-    overrides.setdefault("channel", "Channel::Whatsapp")
-    if status:
-        overrides.setdefault("message_type", "outgoing")
-        overrides.setdefault("sender_type", "user")
-    payload = make_chatwoot_payload(event, **overrides)
-    if status:
-        payload["status"] = status
-    return payload
 
 
 def outreach_message(name: str = "OUT-00001", **fields) -> dict:

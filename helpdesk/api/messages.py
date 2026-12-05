@@ -255,7 +255,7 @@ def _window(
     """The 24-hour reply window of WhatsApp, Instagram and Facebook; None for other channels.
     `people`: closed, but a person may still reply until `people_until` (Messenger and Instagram
     straight from Meta, with the Human Agent tag; chat_messages.people_until). `direct`: TBO
-    Support carries the chat (no Chatwoot)."""
+    Support carries the chat (not one Chatwoot carried, kept as history)."""
     if (channel or "") not in chat_messages.WINDOW_CHANNELS:
         return None
     now = now_datetime()
@@ -721,11 +721,11 @@ def send_message(
     if posted is None:
         frappe.throw(
             chat.sender.last_error
-            or _("TBO Chat didn't take the message. Try again in a moment.")
+            or _("The channel didn't take the message. Try again in a moment.")
         )
     # Suggest mode's measure: the reply beside the AI's draft (sent as drafted, edited, not used)
     draft_use = None if private else ai_receptionist.draft_use(chat, typed)
-    # what Chatwoot answers is the message; what we sent fills in anything it leaves out
+    # what the sender answers is the message; what we sent fills in anything it leaves out
     message = {
         "content": text,
         "private": private,
@@ -899,7 +899,7 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
     if not posted:
         frappe.throw(
             chat.sender.last_error
-            or _("TBO Chat didn't take the template. Try again in a moment.")
+            or _("The channel didn't take the template. Try again in a moment.")
         )
     kept = chat_messages.keep(
         chat,
@@ -923,16 +923,9 @@ def take_over(name: str) -> dict:
 
 def _take_over(chat):
     if chat.row.status == "Pending":
-        # as the bridge's user, not the bot: a person has the chat now. Only once TBO Chat took
-        # it: else the chat stays with the AI, and the person tries again. A chat straight from
-        # Meta or the website has no one to tell: our own row is its status
-        if (
-            not channels.is_direct(chat.row)
-            and chat.sender.set_status(chat, "open") is None
-        ):
-            frappe.throw(
-                _("TBO Chat didn't hand the chat over. Try again in a moment.")
-            )
+        # a person has the chat now: the channel is told (a direct one needs nothing), and our
+        # own row is its status
+        chat.sender.set_status(chat, "open")
         chat.set_values({"status": "Open"})
     ticket = chat.row.hd_ticket
     if ticket and not _assignees(ticket):
@@ -1006,7 +999,7 @@ def move_to_support(ticket: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 @agent_only
 def mark_spam(name: str) -> dict:
-    """ "Mark as spam": the ticket closes and the chat closes in TBO Chat. The contact's new messages
+    """ "Mark as spam": the ticket closes and the chat closes. The contact's new messages
     are still kept, but open no ticket and get no AI reply until a person clears the mark."""
     _require_use()
     chat = _chat(name)
@@ -1021,17 +1014,6 @@ def clear_spam(name: str) -> dict:
     _require_use()
     chat = _chat(name)
     return {"conversations": chat_messages.clear_spam(chat)}
-
-
-@frappe.whitelist(methods=["POST"])
-def load_inboxes() -> dict:
-    """HD Chatwoot Settings → Channels → Load inboxes: the account's inboxes from TBO Chat."""
-    # not frappe.only_for: Frappe v15 skips it in tests, so the rule would go untested
-    if "System Manager" not in frappe.get_roles():
-        frappe.throw(
-            _("Only System Managers can load the inboxes."), frappe.PermissionError
-        )
-    return chat_messages.load_inboxes()
 
 
 # --- phase 34: purposes and the AI receptionist's tools (docs/messages.md, Phase 34) ---------------
@@ -1172,7 +1154,7 @@ def get_report(from_date: str | None = None, to_date: str | None = None) -> dict
 @frappe.whitelist()
 @agent_only
 def get_failed_events() -> dict:
-    """For those who may read HD Chatwoot Event (admins): how many TBO Chat deliveries were not
+    """For those who may read HD Chatwoot Event (admins): how many chat deliveries were not
     processed in the last days, among them those whose job was lost three times (phase 36.1), so
     a person looks at them. Zero for everyone else."""
     from frappe.utils import add_days
