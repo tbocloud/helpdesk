@@ -802,7 +802,7 @@ is the guard**:
 - **A site by any of its domains** (the owner, 5 Dec 2026: people know a site by its custom
   domain, not its Press name, and a site may have two or more). `press_tools.find_site` and
   `site_named` (chat, MCP, a deploy named by a site, the facts an alert's diagnosis reads) take
-  a Press name or any domain, typed with or without `https://` or a path:
+  a Press name or any domain, typed with or without `https://`, a path or a `?query`:
   - the site's **main domain** comes with the site list (Press's `host_name`), so it finds the
     site at once;
   - **every other domain** is in the address book (`refresh_site_domains`, daily on the long
@@ -811,20 +811,24 @@ is the guard**:
     is used, Press is asked whether the site still has it (one call): a domain moved to another
     site never sends an action to the old one, and the book is rebuilt. A domain no site has yet
     rebuilds it too, at most once in 10 minutes (it may have been added in Press since);
-  - **a whole domain** (erp.galom.com, not "galom") is never matched to a site by part of its
-    name, even when the book was rebuilt a minute ago: the domain may have been added in Press
+  - **a whole domain** (erp.galom.com, or portal.xn--p1ai with a punycode top-level label; not
+    "galom") is never matched to a site by part of its name, even when the book was rebuilt a minute ago: the domain may have been added in Press
     since, and the book is rebuilt for it. Part of a Press name ("galom", "galom.tbo365") is
     matched at once, as before;
   - a Press that refuses Site Domain (401, 403, 404, 417) leaves the main domains; one that is busy
     or unreachable part way keeps the domains already known for the sites it did not reach, and
     one that can't be read at all keeps the book as it was;
-  - a **site card's Site URL** (HDS Site Registry with a Press Site) finds its Press site too.
+  - a **site card's Site URL** (HDS Site Registry with a Press Site) finds its Press site too,
+    except the site Press has just said no longer has that domain (a card not updated since the
+    domain moved).
   - Cards, titles, "which site do you mean?" and the deploy-finished message show the domain
     people know with Press's name: "erp.galom.com (galom.tbo365.cloud)". Press is always called
     with its own name. The desktop app picks sites from Press's list, so it sends Press names.
 - **A deploy named by a site** (the owner, 30 Nov 2026: "deploy india.teambackoffice.com" went to
   Press as a bench group, and Press answered 403): `press_tools.group_for_deploy` takes a bench
-  group Copilot sees as it is, else finds the named site's bench group. A name that is neither a
+  group Copilot sees as it is, else the site of that Press name, else the site one of whose
+  domains it is (asked only then, so a deploy by the site's name needs no list of every site),
+  and takes that site's bench group. A name that is neither a
   bench group nor a site Copilot sees is refused at once, before anyone is asked to approve.
 - **Only the named app, only the named site** (the owner, 3 Dec 2026: "update a particular app in
   a particular site, not all the bench"). Press builds the group's new release, but:
@@ -900,8 +904,10 @@ is the guard**:
       ("Press's deploy … failed", with its link), looked at before any build: a pipeline that
       failed before building has no build, and the group's next one is a later deploy's. A failed
       build ends it at once too ("Press's build … failed, so no site was changed", with its link).
-    - **its sites:** only once its build has succeeded, each site's first Site Update made after
-      the build ended decides: Success for all (**Finished**: "Press updated galom…"), or one
+    - **its sites:** only once its build has succeeded and Press has written when it ended (a
+      succeeded build without its end is followed on), each site's first Site Update made after
+      the build ended decides (from the build's end, not from when Copilot wrote the start down,
+      so a worker slow to write it never hides the deploy's own update): Success for all (**Finished**: "Press updated galom…"), or one
       failed (**Failed**: "Press could not update … (Recovered)"). Press lists no field that ties
       an update to its build, but an earlier deploy's update of the site, or one made in Press
       while this one built, comes before the build ended, and a later deploy's after this one's:
@@ -913,7 +919,8 @@ is the guard**:
     - A deploy that moves no site ends with the build. Still running after two hours
       (`DEPLOY_FOLLOW_HOURS`): **Not known**, "look at the bench group in Press".
     - The end goes, once, onto the ticket, then to everyone who asked, those who joined and the
-      approver, and into the execution log (`deploy_ended_at`). A ticket comment that fails (at the
+      approver, and into the execution log (`deploy_ended_at`). It is committed before the first
+      message, so a worker stopped while it tells people never tells them twice. A ticket comment that fails (at the
       start or the end) is logged and undone alone: it never stops the following, and nobody is
       told twice.
     - A cron rather than a job that waits, so a deploy of TBO Support's own bench, which restarts

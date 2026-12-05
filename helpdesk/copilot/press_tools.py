@@ -220,20 +220,25 @@ def site_named(text: str) -> str | None:
 
 
 def site_address(text: str) -> str:
-    """What a person typed, as an address: no https://, path, port or trailing dot, lower case."""
+    """What a person typed, as an address: no https://, path, query, fragment, port or trailing
+    dot, lower case."""
     text = re.sub(r"^[a-z][a-z0-9+.-]*://", "", (text or "").strip().lower())
-    return text.split("/", 1)[0].split(":", 1)[0].rstrip(".")
+    return re.split(r"[/?#]", text, maxsplit=1)[0].split(":", 1)[0].rstrip(".")
 
 
 def _whole_domain(address: str) -> bool:
-    """Whether `address` reads as a whole domain (erp.galom.com), not part of a Press name."""
-    return bool(re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", address))
+    """Whether `address` reads as a whole domain (erp.galom.com, or one whose top-level label is
+    punycode, portal.xn--p1ai), not part of a Press name (galom.tbo365)."""
+    return bool(
+        re.fullmatch(r"(?:[a-z0-9-]+\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})", address)
+    )
 
 
 def _domain_owner(address: str, sites: list[dict]) -> str | None:
     """The site whose domain `address` is: its main domain (Press's `host_name`, in the list
     already read), any other of its domains (the address book, once Press confirms the site still
-    has it), or a site card's Site URL."""
+    has it), or a site card's Site URL. A card never gives back the site Press just said no
+    longer has the domain: a card not updated since the domain moved (CodeRabbit, PR #416)."""
     owner = next(
         (s["name"] for s in sites if (s.get("host_name") or "").lower() == address),
         None,
@@ -248,7 +253,7 @@ def _domain_owner(address: str, sites: list[dict]) -> str | None:
         filters={"press_site": ["is", "set"], "site_url": ["is", "set"]},
         fields=["site_url", "press_site"],
     ):
-        if site_address(card.site_url) == address:
+        if site_address(card.site_url) == address and card.press_site != owner:
             return card.press_site
     return None
 
@@ -271,8 +276,10 @@ def _still_its_domain(site: str, address: str) -> bool:
 
 def domain_book() -> dict:
     """The address book: {"domains": {domain: site}, "main": {site: main domain}, "built_at"},
-    or {} before it is built."""
-    return frappe.cache().get_value(DOMAINS_KEY) or {}
+    or {} before it is built. Read with `expires`: on Frappe 15 a plain read keeps its answer for
+    the rest of the request, and a book built after it (set with an expiry, which that copy never
+    sees) would stay unknown until the next one."""
+    return frappe.cache().get_value(DOMAINS_KEY, expires=True) or {}
 
 
 def refresh_site_domains() -> dict:
@@ -455,9 +462,14 @@ def group_for_deploy(name: str) -> tuple[str, str | None]:
     group = find_group(name)
     if group:
         return group, None
-    # a site's custom domain names it too (the owner, 5 Dec 2026)
-    name = site_named(name) or name
     rows = press.get_list("Site", {"name": name}, ["group"], limit=1)
+    if not rows:
+        # a site's custom domain names it too (the owner, 5 Dec 2026); asked only when no site has
+        # that name, so a deploy by the site's name needs no list of every site (CodeRabbit, PR #416)
+        site = site_named(name)
+        if site:
+            name = site
+            rows = press.get_list("Site", {"name": name}, ["group"], limit=1)
     group = rows[0].get("group") if rows else None
     if not group:
         frappe.throw(
@@ -1484,9 +1496,13 @@ def deploy_ended(
         return FINISHED, _(
             "Finished: Press built the new bench of {0} (no site was moved)."
         ).format(group)
-    since = started
-    if build.get("build_end"):
-        since = max(started, get_datetime(build["build_end"]))
+    if not build.get("build_end"):
+        # Press has not said when it ended: an update made while it built must not finish it, so
+        # it is followed on (Not known after the hours) (CodeRabbit, PR #416)
+        return None
+    # from the build's end, not when Copilot wrote the start down: a worker slow to write it must
+    # not hide this deploy's own update (CodeRabbit, PR #416)
+    since = get_datetime(build["build_end"])
     first = {}
     for at in range(0, len(sites), UPDATE_BATCH):
         _first_updates(sites[at : at + UPDATE_BATCH], since, first, until)
@@ -1646,6 +1662,9 @@ def _deploy_told(approval, end: str, text: str):
     # on the ticket before anyone is told: a comment that fails is logged, never a reason to tell
     # everyone again the next minute (CodeRabbit, PR #416)
     _note_on_ticket(approval, text)
+    # kept before the first message: a worker stopped while it tells people never leaves the deploy
+    # Following, to be told again the next minute (CodeRabbit, PR #416)
+    frappe.db.commit()  # runs in the cron - nosemgrep
     for person in dict.fromkeys([*actions.askers(approval), approval.decided_by]):
         if not person:
             continue
