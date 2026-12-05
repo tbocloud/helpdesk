@@ -911,11 +911,12 @@ is the guard**:
       failed (**Failed**: "Press could not update … (Recovered)"). Press lists no field that ties
       an update to its build, but an earlier deploy's update of the site, or one made in Press
       while this one built, comes before the build ended, and a later deploy's after this one's:
-      neither is taken for this one's. Only updates made before the group's next build ended
-      count: a site this deploy never updated is not decided by the later deploy's update; it
-      stays followed (Not known after two hours). The sites are read 20 at a time (`UPDATE_BATCH`), oldest
-      update first, so a deploy of many sites still ends; when Press's answer for a batch is cut
-      at its limit, each site still without an update is read alone.
+      neither is taken for this one's. Only updates made before the group's next successful
+      build ended count (a failed one changes no site): a site this deploy never updated is not
+      decided by the later deploy's update; it stays followed (Not known after two hours). The
+      sites are read 20 at a time (`UPDATE_BATCH`), oldest update first, so a deploy of many sites
+      still ends; when Press's answer for a batch is cut at its limit, each site still without an
+      update is read alone.
     - A deploy that moves no site ends with the build. Still running after two hours
       (`DEPLOY_FOLLOW_HOURS`): **Not known**, "look at the bench group in Press".
     - The end goes, once, onto the ticket, then to everyone who asked, those who joined and the

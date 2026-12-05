@@ -462,14 +462,17 @@ def group_for_deploy(name: str) -> tuple[str, str | None]:
     group = find_group(name)
     if group:
         return group, None
-    rows = press.get_list("Site", {"name": name}, ["group"], limit=1)
-    if not rows:
+    rows = press.get_list("Site", {"name": name}, ["name", "group"], limit=1)
+    if rows:
+        # Press compares names without case: its own spelling is the one the deploy moves
+        name = str(rows[0].get("name") or name)
+    else:
         # a site's custom domain names it too (the owner, 5 Dec 2026); asked only when no site has
         # that name, so a deploy by the site's name needs no list of every site (CodeRabbit, PR #416)
         site = site_named(name)
         if site:
             name = site
-            rows = press.get_list("Site", {"name": name}, ["group"], limit=1)
+            rows = press.get_list("Site", {"name": name}, ["name", "group"], limit=1)
     group = rows[0].get("group") if rows else None
     if not group:
         frappe.throw(
@@ -1600,7 +1603,9 @@ def _its_build(group: str, reference: str | None, started) -> tuple[dict, dict, 
 
 def _next_build_end(builds: list[dict], build: dict):
     """When the group's next deploy's build ended (None: none has): a build made after this one,
-    of another deploy candidate (both builds of one candidate are one deploy)."""
+    of another deploy candidate (both builds of one candidate are one deploy), that succeeded. A
+    failed build changes no site, so it never cuts this deploy's own updates off (a fresh-eyes
+    review of PR #416)."""
     if not build.get("creation"):
         return None
     made = get_datetime(build["creation"])
@@ -1609,6 +1614,7 @@ def _next_build_end(builds: list[dict], build: dict):
         for b in builds
         if b.get("creation")
         and b.get("build_end")
+        and b.get("status") == "Success"
         and get_datetime(b["creation"]) > made
         and b.get("deploy_candidate") != build.get("deploy_candidate")
     ]

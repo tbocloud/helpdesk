@@ -214,8 +214,9 @@ class FakePress:
         doctype, filters = args["doctype"], args.get("filters") or {}
         if doctype == "Site":
             rows = SITES
-            if filters.get("name"):
-                rows = [s for s in rows if s["name"] == filters["name"]]
+            if filters.get("name") and not isinstance(filters["name"], list):
+                # Press compares names without case (MariaDB's collation)
+                rows = [s for s in rows if s["name"].lower() == filters["name"].lower()]
             if isinstance(filters.get("name"), list):
                 needle = filters["name"][1].strip("%")
                 rows = [s for s in SITES if needle in s["name"]]
@@ -1808,6 +1809,31 @@ class TestADeployFollowedToItsEnd(PressCase):
         self.follow()
         self.assertEqual(self.deploy_end(approval), "Finished")
 
+    def test_a_later_build_that_failed_never_cuts_its_own_updates_off(self):
+        # a fresh-eyes review of PR #416: a later deploy's build failed (changing no site) before
+        # Press updated this deploy's site; that update is still this deploy's
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-1",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started),
+                "build_end": str(started + timedelta(minutes=10)),
+            },
+            {
+                "name": "DCB-2",
+                "status": "Failure",
+                "deploy_candidate": "DC-0002",
+                "creation": str(started + timedelta(minutes=11)),
+                "build_end": str(started + timedelta(minutes=13)),
+            },
+        ]
+        self.site_updates("Success", at=started + timedelta(minutes=15))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
     def test_the_end_is_kept_before_anyone_is_told(self):
         # CodeRabbit, PR #416: a worker stopped after the first message must not leave the deploy
         # Following, to be told again the next minute
@@ -2184,3 +2210,11 @@ class TestASiteByAnyOfItsDomains(PressCase):
                 press_tools.group_for_deploy("galom.tbo365.cloud"),
                 ("bench-group-1", "galom.tbo365.cloud"),
             )
+
+    def test_a_deploy_named_in_other_capitals_moves_presss_own_name(self):
+        # a fresh-eyes review of PR #416: Press finds the site whatever the case; the deploy
+        # must carry Press's spelling, or it finds no such site on the group when it runs
+        self.assertEqual(
+            press_tools.group_for_deploy("Galom.TBO365.cloud"),
+            ("bench-group-1", "galom.tbo365.cloud"),
+        )
