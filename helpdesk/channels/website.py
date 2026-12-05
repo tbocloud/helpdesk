@@ -31,6 +31,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import time
 from urllib.parse import urlencode, urlparse
 
 import frappe
@@ -366,7 +367,9 @@ def log(account, visitor, message: dict) -> dict:
                 "visitor": visitor.visitor_id,
                 "message": {
                     **message,
-                    "created_at": int(now_datetime().timestamp()),
+                    # the real clock: now_datetime() is the site's local time, which
+                    # .timestamp() would read in the server's own zone
+                    "created_at": time.time(),
                     "channel_message_id": key,
                 },
             },
