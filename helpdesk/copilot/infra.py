@@ -6,10 +6,12 @@
 The watcher opens an Alert ticket; Copilot tells the alert's owner and the Infrastructure people
 through the TBO Copilot bot, investigates (a worker reads Press, the hub's health and the
 watcher's evidence, with secrets taken out), and proposes at most one action from a fixed list.
-The proposal becomes an HDS Action Approval that a DevOps person (normal) or a Leader (risky)
-decides; nothing runs before that. In scope (Copilot May Change) the hub runs the approved action
-through Press; anything else is described for a person to run. After the action, the watcher's next
-look decides: healthy is "Fixed by Copilot", still failing after half an hour goes to a Leader.
+The proposal becomes an HDS Action Approval that Copilot People decide (`actions._steps`: a
+normal action, Infrastructure, else Infrastructure Senior, else a Leader; a risky one,
+Infrastructure Senior, else a Leader); nothing runs before that. In scope (Copilot May Change) the
+hub runs the approved action through Press; anything else is described for a person to run. After
+the action, the watcher's next look decides: healthy is "Fixed by Copilot", still failing after
+half an hour goes to a Leader.
 
 The AI never holds a key, never calls Press itself, and may only name an action and a target: the
 hub checks both before anyone is asked.
@@ -591,8 +593,9 @@ def on_report(run_name: str, report: dict):
 
 
 def _ask(run, proposal: dict, found: dict):
-    """The approval for exactly this action, assigned by risk (a DevOps person, a Leader for a
-    risky one); nothing runs before Approve. Also a backup, which a person would run at once."""
+    """The approval for exactly this action, assigned by risk (`actions._steps`: Infrastructure,
+    else Infrastructure Senior, else a Leader; a risky one, Infrastructure Senior, else a Leader);
+    nothing runs before Approve. Also a backup, which a person would run at once."""
     from helpdesk.automation import automation_user
     from helpdesk.copilot import actions, press_tools
 

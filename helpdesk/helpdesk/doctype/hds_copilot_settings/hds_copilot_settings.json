@@ -811,7 +811,7 @@
    "fieldname": "infra_copilot_section",
    "fieldtype": "Section Break",
    "label": "Copilot on Infrastructure (Phase 25)",
-   "description": "Copilot investigates every alert the watcher opens, tells the alert's owner and the Infrastructure people through the TBO Copilot bot, and proposes one action from a fixed list. Nothing runs before a DevOps person (normal) or a Leader (risky) approves it."
+   "description": "Copilot investigates every alert the watcher opens, tells the alert's owner and the Infrastructure people through the TBO Copilot bot, and proposes one action from a fixed list. Nothing runs before Copilot People approve it: a normal action, Infrastructure, else Infrastructure Senior, else a Leader; a risky one, Infrastructure Senior, else a Leader."
   },
   {
    "fieldname": "infra_investigate",
@@ -853,7 +853,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-25 18:00:00.000000",
+ "modified": "2026-12-05 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HDS Copilot Settings",

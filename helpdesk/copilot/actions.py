@@ -154,22 +154,14 @@ def _role(risk: str) -> str:
 
 
 def _steps(risk: str) -> tuple:
-    """Who is asked (the owner, 18 Nov 2026): a normal action, the Infrastructure people (Main,
-    then the fallbacks), else a Leader; a risky one, Infrastructure Senior first, else a Leader."""
+    """Who is asked, and who may decide: a normal action, the Infrastructure people (Main, then
+    the fallbacks), else Infrastructure Senior, else a Leader (the owner, 5 Dec 2026: a missing
+    Infrastructure person never skips the senior); a risky one, Infrastructure Senior, else a
+    Leader (the owner, 18 Nov 2026)."""
     from helpdesk.copilot import people
 
     if risk == "senior":
         return ((people.INFRA_SENIOR, "common"), (people.LEADER, "common"))
-    return ((people.INFRA, "common"), (people.LEADER, "common"))
-
-
-def _may_steps(risk: str) -> tuple:
-    """Who may decide: a risky action, Infrastructure Senior and the Leaders; a normal one, also
-    the Infrastructure people (a senior may approve what a junior may)."""
-    from helpdesk.copilot import people
-
-    if risk == "senior":
-        return _steps(risk)
     return (
         (people.INFRA, "common"),
         (people.INFRA_SENIOR, "common"),
@@ -179,8 +171,8 @@ def _may_steps(risk: str) -> tuple:
 
 def deciders(risk: str, exclude: set[str] | None = None) -> list[str]:
     """Who approves an action of this risk (Copilot People, `_steps`): the Infrastructure people
-    working today, else a Leader (a risky action: Infrastructure Senior, else a Leader); with nobody
-    working, whoever is set."""
+    working today, else Infrastructure Senior, else a Leader (a risky action: Infrastructure
+    Senior, else a Leader); with nobody working, whoever is set."""
     from helpdesk.copilot import people
 
     return people.resolve(_role(risk), exclude=exclude or (), steps=_steps(risk))[
@@ -330,7 +322,7 @@ def request(
 
 
 def may_decide(approval, user: str) -> str | None:
-    """Why `user` may not decide `approval`, or None when they may: everyone `_may_steps` names
+    """Why `user` may not decide `approval`, or None when they may: everyone `_steps` names
     (a normal action: Infrastructure, Infrastructure Senior and the Leaders; a risky one:
     Infrastructure Senior and the Leaders), never the requester nor anyone who joined the
     request."""
@@ -344,7 +336,7 @@ def may_decide(approval, user: str) -> str | None:
     allowed = {
         u
         for group in people.chain_groups(
-            _role(approval.risk), steps=_may_steps(approval.risk)
+            _role(approval.risk), steps=_steps(approval.risk)
         )
         for u in group["users"]
     }
@@ -354,7 +346,9 @@ def may_decide(approval, user: str) -> str | None:
         return _(
             "This action is a heavy one; only Infrastructure Senior people or a Leader may approve it."
         )
-    return _("Only the Infrastructure people or a Leader may decide actions.")
+    return _(
+        "Only the Infrastructure people, Infrastructure Senior people or a Leader may decide actions."
+    )
 
 
 def _follow_up(approval):

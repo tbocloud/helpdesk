@@ -660,9 +660,10 @@ approved is the exact payload (the method and its arguments, or the AWS command)
 runs is what the approver saw.
 
 - `actions.request(kind, title, details, payload, risk, user, via, ticket)`: a Pending record,
-  assigned to the least loaded approver (`actions._steps`, the owner's rule of 18 Nov 2026: a normal
-  action, the Infrastructure people, else a Leader; a risky one, `risk="senior"`, Infrastructure
-  Senior, else a Leader; Infrastructure Senior may also decide normal ones), never the requester; the
+  assigned to the least loaded approver (`actions._steps`, the owner's rules of 18 Nov and 5 Dec 2026:
+  a normal action, the Infrastructure people, else Infrastructure Senior, else a Leader, so a missing
+  Infrastructure person never skips the senior; a risky one, `risk="senior"`, Infrastructure Senior,
+  else a Leader; whoever may be asked may decide), never the requester; the
   same ask twice returns the live request. The card goes out like a fix's card: Teams when the bot
   can reach the approver, else the panel plus the usual notification. When someone was passed over,
   the request keeps why (`assigned_why`, `actions.approver_and_why`) and the card, the requester's
@@ -936,7 +937,7 @@ A customer's own table holds only Developer, Fix Approver and Project Coordinato
 | Project Coordinator | every new ticket, choosing a person when no developer can take a ticket, "Talk to a person", risk alerts, writing in the ticket chat |
 | Senior | being a customer's ticket's developer when none of its own Developers works (before the common Developers), sensitive fixes, corrections, releases that need a senior, Deploy Now, letting a release through without green CI |
 | Leader | the last resort for everything: escalations, approvals nobody else can take, "Copilot needs a person", failed deploys, the AI budget and worker alerts, the weekly pilot email. With no Leader set, the Agent Managers (the settings page warns) |
-| Infrastructure, Infrastructure Senior | taking alert tickets (Infrastructure, then Infrastructure Senior), Press, AWS and repair actions (normal: Infrastructure, else a Leader; risky: Infrastructure Senior, else a Leader), Copilot's infrastructure alerts, the watcher's follow-ups, pausing auto-repair |
+| Infrastructure, Infrastructure Senior | taking alert tickets (Infrastructure, then Infrastructure Senior), Press, AWS and repair actions (normal: Infrastructure, else Infrastructure Senior, else a Leader; risky: Infrastructure Senior, else a Leader), Copilot's infrastructure alerts, the watcher's follow-ups, pausing auto-repair |
 | Risk Alerts, Deploy Notices | news only: everyone in the role is told |
 
 **The fallback order** (`people.CHAINS`, `people.resolve`). For each role Copilot looks at the customer's rows (Main, then Fallback 1, 2, 3), then the common rows, then the next role, and takes the first group with someone **working today** (TBO Support's rule, `ticket_assignment.working_today`: an active agent, not on approved leave, not Unavailable). Several people at one level: a ticket goes to them in turn (`people.next_in_turn`: the one TBO AI gave a ticket longest ago; the owner, 28 Nov 2026), and all of them hear news. With nobody working anywhere, the first group with anybody at all, so work is never lost.

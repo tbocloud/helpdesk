@@ -798,7 +798,8 @@ class TestCopilotPeople(FrappeTestCase):
         )
         self.assertIsNone(actions.may_decide(approval, INFRA_SENIOR[0]))
         self.assertIsNone(actions.may_decide(approval, LEAD[0]))
-        # a normal one goes to Infrastructure (else a Leader); a senior may decide it too
+        # a normal one goes to Infrastructure (else Infrastructure Senior, else a Leader); a
+        # senior may decide it too
         normal = frappe._dict(requested_by=OTHER[0], risk="normal")
         for person in (INFRA[0], INFRA_SENIOR[0], LEAD[0]):
             self.assertIsNone(actions.may_decide(normal, person), person)
@@ -943,6 +944,69 @@ class TestCopilotPeople(FrappeTestCase):
             self.assertEqual(people.infra_today(), [LEAD[0]])
             # an alert's own messages never fall back to a Leader (they see it in their panel)
             self.assertEqual(people.infra_today(leader_fallback=False), [INFRA[0]])
+
+    def test_a_normal_action_goes_to_infrastructure_senior_before_a_leader(self):
+        # the owner, 5 Dec 2026: Infrastructure, else Infrastructure Senior, else a Leader; a
+        # missing Infrastructure person never skips the senior
+        payload = {"action": "restart_bench", "target": "bench-0015"}
+
+        def ask(target, user=OTHER[0]):
+            with patch.object(actions, "send_card"), patch(
+                "helpdesk.work_reminders.notify_users"
+            ):
+                return actions.request(
+                    "Press",
+                    f"Restart {target}",
+                    "",
+                    {**payload, "target": target},
+                    user=user,
+                )
+
+        # nobody in Infrastructure
+        self.settings(
+            rows=[*self.COMMON_ROWS, row(people.INFRA_SENIOR, INFRA_SENIOR[0])]
+        )
+        self.assertEqual(actions.deciders("normal"), [INFRA_SENIOR[0]])
+        approval = ask("bench-0015")
+        self.assertEqual(approval.assigned_to, INFRA_SENIOR[0])
+        self.assertEqual(
+            approval.assigned_why,
+            "infrastructure senior, because nobody is set as infrastructure",
+        )
+        self.assertIsNone(actions.may_decide(approval, INFRA_SENIOR[0]))
+        self.assertIsNone(actions.may_decide(approval, LEAD[0]))
+        self.assertIn(
+            "Only the Infrastructure people, Infrastructure Senior people or a Leader",
+            actions.may_decide(approval, SENIOR[0]),
+        )
+        # the Infrastructure person is away
+        self.settings(
+            rows=[
+                *self.COMMON_ROWS,
+                row(people.INFRA, INFRA[0]),
+                row(people.INFRA_SENIOR, INFRA_SENIOR[0]),
+            ]
+        )
+        make_hd_leave(INFRA[0], nowdate(), add_days(nowdate(), 2))
+        approval = ask("bench-0016")
+        self.assertEqual(approval.assigned_to, INFRA_SENIOR[0])
+        self.assertTrue(
+            approval.assigned_why.startswith("infrastructure senior, because"),
+            approval.assigned_why,
+        )
+        self.assertIn("Gopal Infra is on leave until", approval.assigned_why)
+        frappe.db.delete("HD Leave", {"user": INFRA[0]})
+        # the only Infrastructure person asked for it
+        approval = ask("bench-0017", user=INFRA[0])
+        self.assertEqual(approval.assigned_to, INFRA_SENIOR[0])
+        self.assertEqual(
+            approval.assigned_why,
+            "infrastructure senior, because Gopal Infra asked for it",
+        )
+        # neither set: a Leader
+        self.settings()
+        self.assertEqual(actions.deciders("normal"), [LEAD[0]])
+        self.assertEqual(ask("bench-0018").assigned_to, LEAD[0])
 
     def test_with_no_infrastructure_senior_a_leader_decides_heavy_actions(self):
         self.settings(rows=[*self.COMMON_ROWS, row(people.INFRA, INFRA[0])])
