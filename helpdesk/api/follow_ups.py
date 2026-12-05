@@ -53,13 +53,19 @@ def get_settings() -> dict:
         "chat": {
             "enabled": bool(chat.enabled),
             "platform": chat.platform,
-            "direct_messages": bool(
-                chat.get_password("teams_direct_webhook", raise_exception=False)
-                if chat.platform == "Microsoft Teams"
-                else chat.slack_bot_token
-            ),
+            "direct_messages": direct_messages(chat),
         },
     }
+
+
+def direct_messages(chat) -> bool:
+    """Chat can carry a message to a person: on Teams the TBO Copilot bot is set up (it
+    reaches everyone with a personal chat with it), on Slack a bot token is saved."""
+    if chat.platform == "Microsoft Teams":
+        from helpdesk.copilot import teams
+
+        return teams.enabled()
+    return bool(chat.slack_bot_token)
 
 
 def working_hours() -> dict:

@@ -1,11 +1,12 @@
 # Copyright (c) 2026, Quark Cyber Systems FZC and contributors
 # For license information, please see license.txt
 
-"""Phase 38, release A: the TBO Copilot bot carries every Teams notification. It keeps the
-channels of the teams it is added to (HDS Teams Channel), posts there, stays quiet in channels,
-and the channel senders use it first (Workflows stays the fallback); infrastructure lines go
-only to the infrastructure channel. Settings → Chat & Teams lists who the bot can't reach and
-sends a test of each kind. Bot Framework is faked: nothing reaches Microsoft."""
+"""Phase 38: the TBO Copilot bot carries every Teams notification. It keeps the channels of
+the teams it is added to (HDS Teams Channel), posts there, stays quiet in channels, and every
+Teams sender uses only it (release B removed Workflows: someone it can't reach gets an email when
+allowed, a channel it can't post in gets nothing); infrastructure lines go only to the
+infrastructure channel. Settings → Chat & Teams lists who the bot can't reach and sends a test of
+each kind. Bot Framework is faked: nothing reaches Microsoft."""
 
 from unittest.mock import MagicMock, patch
 
@@ -16,8 +17,6 @@ from helpdesk import chat_notifications, error_alerts, intake, repairs, standup
 from helpdesk.api import chat_settings
 from helpdesk.copilot import assistant, people, teams
 from helpdesk.test_utils import (
-    TEST_TEAMS_CHANNEL_URL,
-    TEST_TEAMS_DIRECT_URL,
     call_as_user,
     create_agent,
     enable_chat_notifications,
@@ -33,8 +32,8 @@ BOT = "28:bot-app-id"
 TEAM = "19:team-ops@thread.tacv2"
 INFRA = "19:infra@thread.tacv2"
 DEPLOYS = "19:deploys@thread.tacv2"
-WORKFLOWS = "helpdesk.chat_notifications.requests.post"
-DEPARTMENT_URL = TEST_TEAMS_CHANNEL_URL.replace("sig=test-channel", "sig=one-bot-dept")
+# plain HTTP from chat_notifications is Slack's only: on Teams nothing goes that way
+HTTP_POST = "helpdesk.chat_notifications.requests.post"
 MANAGER = ("manager.bot@one-bot.example", "Bot Manager")
 AGENT = ("agent.bot@one-bot.example", "Bot Agent")
 API = "helpdesk.api.chat_settings."
@@ -60,8 +59,8 @@ class BotCase(FrappeTestCase):
         patcher = patch.object(teams, "call", side_effect=self.fake_call)
         patcher.start()
         self.addCleanup(patcher.stop)
-        patcher = patch(WORKFLOWS, return_value=MagicMock(status_code=202))
-        self.workflows = patcher.start()
+        patcher = patch(HTTP_POST, return_value=MagicMock(status_code=202))
+        self.http_post = patcher.start()
         self.addCleanup(patcher.stop)
 
     def fake_call(self, method, service_url, path, body=None):
@@ -114,7 +113,7 @@ class BotCase(FrappeTestCase):
 
 
 def text_of(body: dict) -> str:
-    """The first line of a Bot Framework activity or a Workflows payload."""
+    """The first line of a Bot Framework activity."""
     if body.get("text"):
         return body["text"]
     return body["attachments"][0]["content"]["body"][0]["text"]
@@ -325,11 +324,7 @@ class SendersCase(BotCase):
         self.infra = self.channel(INFRA).name
 
     def chat(self, **values):
-        values.setdefault("teams_channel_webhook", TEST_TEAMS_CHANNEL_URL)
         enable_chat_notifications("Microsoft Teams", **values)
-
-    def workflow_urls(self) -> list[str]:
-        return [c.args[0] for c in self.workflows.call_args_list]
 
 
 class TestTheSendersUseTheBot(SendersCase):
@@ -341,28 +336,25 @@ class TestTheSendersUseTheBot(SendersCase):
             body["attachments"][0]["content"]["body"][0]["text"],
             "Copilot needs a person",
         )
-        self.workflows.assert_not_called()
+        self.http_post.assert_not_called()
 
-    def test_the_workflows_url_stays_the_fallback(self):
+    def test_without_the_bots_escalation_channel_nothing_is_posted(self):
         self.chat()  # no bot channel picked
-        self.assertEqual(
-            chat_notifications.channel_route("Escalated"), chat_notifications.WORKFLOWS
-        )
+        self.assertIsNone(chat_notifications.channel_route("Escalated"))
+        chat_notifications.deliver_escalation("Copilot needs a person", "/tickets/7")
         self.chat(teams_bot_channel=self.general)
         self.channel(TEAM).db_set("active", 0)  # the bot left the channel
-        self.assertEqual(
-            chat_notifications.channel_route("Escalated"), chat_notifications.WORKFLOWS
-        )
+        self.assertIsNone(chat_notifications.channel_route("Escalated"))
         self.channel(TEAM).db_set("active", 1)
         self.fail_posts = True  # Bot Framework refuses the post
         with patch.object(chat_notifications.frappe, "log_error") as logged:
             route = chat_notifications.channel_route("Escalated")
-        self.assertEqual(route, chat_notifications.WORKFLOWS)
+        self.assertIsNone(route)
         self.assertEqual(
             logged.call_args.kwargs["title"], chat_notifications.BOT_CHANNEL_ERROR
         )
-        self.assertEqual(self.workflow_urls(), [TEST_TEAMS_CHANNEL_URL] * 3)
-        self.assertEqual(self.posts_to(TEAM), [])
+        self.assertEqual(self.posted(), [])
+        self.http_post.assert_not_called()
         # and it is left out of the error digest, as other delivery errors are
         self.assertIn(
             chat_notifications.BOT_CHANNEL_ERROR, error_alerts.CHAT_ERROR_TITLES
@@ -382,30 +374,43 @@ class TestTheSendersUseTheBot(SendersCase):
             "One bot digest test error",
             body["attachments"][0]["content"]["body"][0]["text"],
         )
-        self.workflows.assert_not_called()
+        self.http_post.assert_not_called()
 
     def test_stand_up_summaries_go_to_the_departments_bot_channel_first(self):
         self.chat(teams_bot_channel=self.general)
         path = "/standup?team=Delivery"
         self.assertEqual(
-            standup.post_summary(
-                "Stand-up · Delivery", DEPARTMENT_URL, path, self.infra
-            ),
+            standup.post_summary("Stand-up · Delivery", path, self.infra),
             chat_notifications.BOT,
         )
-        self.assertEqual(len(self.posts_to(INFRA)), 1)
-        self.workflows.assert_not_called()
-        # no bot channel: its workflow URL; neither: the escalation channel
         self.assertEqual(
-            standup.post_summary("Stand-up · Delivery", DEPARTMENT_URL, path),
-            chat_notifications.WORKFLOWS,
+            [text_of(body) for body in self.posts_to(INFRA)], ["Stand-up · Delivery"]
         )
-        self.assertEqual(self.workflow_urls(), [DEPARTMENT_URL])
+        self.assertEqual(self.posts_to(TEAM), [])
+        self.http_post.assert_not_called()
+
+    def test_a_department_without_a_bot_channel_goes_to_the_escalation_channel(self):
+        self.chat(teams_bot_channel=self.general)
+        path = "/standup?team=Sales"
         self.assertEqual(
-            standup.post_summary("Stand-up · Sales", None, path),
+            standup.post_summary("Stand-up · Sales", path), chat_notifications.BOT
+        )
+        # the bot left the department's channel: the escalation channel too
+        self.channel(INFRA).db_set("active", 0)
+        self.assertEqual(
+            standup.post_summary("Stand-up · Delivery", path, self.infra),
             chat_notifications.BOT,
         )
-        self.assertEqual(len(self.posts_to(TEAM)), 1)
+        self.assertEqual(
+            [text_of(body) for body in self.posts_to(TEAM)],
+            ["Stand-up · Sales", "Stand-up · Delivery"],
+        )
+        self.assertEqual(self.posts_to(INFRA), [])
+        # no escalation channel either: not posted
+        self.chat()
+        self.assertIsNone(standup.post_summary("Stand-up · Sales", path))
+        self.assertEqual(len(self.posted()), 2)
+        self.http_post.assert_not_called()
 
     def test_alert_notices_and_repair_lines_go_only_to_the_infrastructure_channel(self):
         # no infrastructure channel: nothing is posted, not even to the escalation channel
@@ -413,7 +418,7 @@ class TestTheSendersUseTheBot(SendersCase):
         self.assertIsNone(intake.post_to_channel("Alert opened: disk full", "7"))
         self.assertIsNone(repairs.post_now("🔧 Fixed by Copilot: disk"))
         self.assertEqual(self.posted(), [])
-        self.workflows.assert_not_called()
+        self.http_post.assert_not_called()
 
         self.chat(teams_bot_channel=self.general, teams_infra_channel=self.infra)
         self.assertEqual(
@@ -429,7 +434,7 @@ class TestTheSendersUseTheBot(SendersCase):
             ["Alert opened: disk full", "🔧 Fixed by Copilot: disk"],
         )
         self.assertEqual(self.posts_to(TEAM), [])
-        self.workflows.assert_not_called()
+        self.http_post.assert_not_called()
 
     def test_on_slack_alert_notices_keep_the_escalation_channel(self):
         enable_chat_notifications("Slack", slack_escalation_channel="C0123ABCD")
@@ -460,17 +465,17 @@ class TestInfrastructureNeverEscalates(SendersCase):
         escalated.assert_not_called()
         self.assertEqual(frappe.db.count("HD Chat Escalation"), escalations)
         self.assertEqual(self.posts_to(TEAM), [])
-        self.assertNotIn(TEST_TEAMS_CHANNEL_URL, self.workflow_urls())
+        self.http_post.assert_not_called()
 
     def check_only_the_infrastructure_channel(self, tell, words: str):
-        """`tell()` sends infrastructure news: never the escalation channel (by the bot or its
-        workflow); with an infrastructure channel picked, there."""
+        """`tell()` sends infrastructure news: never the escalation channel; with an
+        infrastructure channel picked, there."""
         self.chat(teams_bot_channel=self.general)  # no infrastructure channel yet
         with patch.object(chat_notifications, "post_escalation") as escalated:
             tell()
         escalated.assert_not_called()
         self.assertEqual(self.posted(), [])
-        self.assertNotIn(TEST_TEAMS_CHANNEL_URL, self.workflow_urls())
+        self.http_post.assert_not_called()
         self.chat(teams_bot_channel=self.general, teams_infra_channel=self.infra)
         with patch.object(chat_notifications, "post_escalation") as escalated:
             tell()
@@ -478,7 +483,7 @@ class TestInfrastructureNeverEscalates(SendersCase):
         (body,) = self.posts_to(INFRA)
         self.assertIn(words, text_of(body))
         self.assertEqual(self.posts_to(TEAM), [])
-        self.assertNotIn(TEST_TEAMS_CHANNEL_URL, self.workflow_urls())
+        self.http_post.assert_not_called()
 
     def test_a_quiet_monitor_nobody_is_set_for_reaches_only_the_infrastructure_channel(
         self,
@@ -592,8 +597,8 @@ class TestWhoTheBotCantReach(SendersCase):
 
 class TestTeamsRefusesAPerson(SendersCase):
     """Teams answers BotDisabledByAdmin (or the app was removed, or the person blocked the bot):
-    that person is reached the other way, without an Error Log each time, and listed as one the
-    bot can't reach (Arun, 4 Dec 2026)."""
+    that person gets no Teams message (an email when allowed), without an Error Log each time,
+    and is listed as one the bot can't reach (Arun, 4 Dec 2026)."""
 
     def setUp(self):
         super().setUp()
@@ -626,11 +631,10 @@ class TestTeamsRefusesAPerson(SendersCase):
     def tries(self) -> int:
         return len([c for c in self.calls if self.personal in c[2]])
 
-    def test_a_refused_person_gets_the_workflow_and_no_error_is_logged(self):
+    def test_a_refused_person_gets_no_teams_message_and_no_error_is_logged(self):
         with patch.object(chat_notifications.frappe, "log_error") as logged:
             route = chat_notifications.direct_route(self.user, "Your ticket moved")
-            self.assertEqual(route, chat_notifications.WORKFLOWS)
-            self.assertEqual(self.workflow_urls(), [TEST_TEAMS_DIRECT_URL])
+            self.assertIsNone(route)
             row = self.row()
             self.assertTrue(row.refused_since)
             self.assertEqual(
@@ -639,10 +643,10 @@ class TestTeamsRefusesAPerson(SendersCase):
             )
             # the next message doesn't ask Teams again for a day
             self.assertFalse(teams.reachable(self.user))
-            chat_notifications.direct_route(self.user, "And again")
+            self.assertIsNone(chat_notifications.direct_route(self.user, "And again"))
             self.assertEqual(self.tries(), 1)
-            self.assertEqual(len(self.workflow_urls()), 2)
         logged.assert_not_called()
+        self.http_post.assert_not_called()
         (listed,) = [
             p for p in chat_settings.unreachable_people() if p["user"] == self.user
         ]
@@ -689,14 +693,36 @@ class TestTeamsRefusesAPerson(SendersCase):
         self.assertFalse(self.row().refused_since)
         self.assertTrue(teams.reachable(self.user))
 
+    def test_a_refused_person_gets_an_email_when_allowed(self):
+        from helpdesk.helpdesk.doctype.hd_notification.hd_notification import (
+            HDNotification,
+        )
+
+        for email_them in (1, 0):
+            self.chat(email_when_unreachable=email_them)
+            notification = frappe.get_doc(
+                {
+                    "doctype": "HD Notification",
+                    "notification_type": "Reminder",
+                    "user_to": self.user,
+                    "user_from": self.user,
+                    "message": f"Your ticket moved ({email_them})",
+                    "link": "/my-work",
+                }
+            )
+            notification.flags.skip_delivery = True
+            notification.insert(ignore_permissions=True)
+            with patch.object(HDNotification, "send_email") as emailed:
+                chat_notifications.deliver_notification(notification.name)
+            self.assertEqual(emailed.call_count, email_them)
+        self.assertEqual(self.tries(), 1)  # refused once, then left for a day
+        self.http_post.assert_not_called()
+
     def test_other_failures_are_still_errors(self):
         self.refusal = None
         self.fail_posts = True  # a 403 without Bot Framework's code
         with patch.object(chat_notifications.frappe, "log_error") as logged:
-            self.assertEqual(
-                chat_notifications.direct_route(self.user, "Hi"),
-                chat_notifications.WORKFLOWS,
-            )
+            self.assertIsNone(chat_notifications.direct_route(self.user, "Hi"))
         self.assertEqual(
             logged.call_args.kwargs["title"], chat_notifications.BOT_DIRECT_ERROR
         )
@@ -733,19 +759,20 @@ class TestATestOfEachKind(SendersCase):
             }
         ).insert(ignore_permissions=True)
         self.with_bot = make_department("One Bot Delivery").name
-        self.with_url = make_department("One Bot Sales").name
+        self.without_channel = make_department("One Bot Sales").name
 
     def test_each_kind_goes_its_way_marked_test(self):
         self.chat(teams_bot_channel=self.general, teams_infra_channel=self.infra)
         set_standup_settings(
             departments=[
                 {"department": self.with_bot, "bot_channel": self.infra},
-                {"department": self.with_url, "channel_webhook": DEPARTMENT_URL},
+                # no channel of its own: its summary goes to the escalation channel, tested
+                {"department": self.without_channel},
             ]
         )
         result = call_as_user(MANAGER[0], API + "send_test_of_each_kind")
         routes = {row["kind"]: row["route"] for row in result["results"]}
-        bot, workflows = chat_notifications.BOT, chat_notifications.WORKFLOWS
+        bot = chat_notifications.BOT
         self.assertEqual(
             routes,
             {
@@ -758,7 +785,6 @@ class TestATestOfEachKind(SendersCase):
                 "Escalation": bot,
                 "Error digest": bot,
                 f"Stand-up summary: {self.with_bot}": bot,
-                f"Stand-up summary: {self.with_url}": workflows,
                 "Alert notice": bot,
                 "Repair line": bot,
             },
@@ -770,34 +796,40 @@ class TestATestOfEachKind(SendersCase):
         self.assertEqual(len(self.posts_to("a:personal-manager")), 6)
         self.assertEqual(len(self.posts_to(TEAM)), 2)
         self.assertEqual(len(self.posts_to(INFRA)), 3)
-        texts = [text_of(body) for *_call, body in self.calls if body] + [
-            text_of(c.kwargs["json"]) for c in self.workflows.call_args_list
-        ]
-        self.assertEqual(len(texts), 12)
+        texts = [text_of(body) for *_call, body in self.calls if body]
+        self.assertEqual(len(texts), 11)
         for text in texts:
             self.assertTrue(text.startswith("Test:"), text)
-        self.assertEqual(self.workflow_urls(), [DEPARTMENT_URL])
+        self.http_post.assert_not_called()
 
     def test_nothing_set_up_says_why_for_each(self):
         make_copilot_settings(teams_bot_enabled=0)
-        self.chat(
-            teams_direct_webhook="", teams_channel_webhook="", email_when_unreachable=0
-        )
+        self.chat(email_when_unreachable=0)
         set_standup_settings(departments=[])
         result = call_as_user(MANAGER[0], API + "send_test_of_each_kind")
         self.assertFalse(result["ok"])
         self.assertEqual({row["route"] for row in result["results"]}, {""})
         outcomes = {row["kind"]: row["outcome"] for row in result["results"]}
-        self.assertIn("no personal chat", outcomes["Mention"])
+        self.assertIn("the TBO Copilot bot is off", outcomes["Mention"])
         self.assertIn("no escalation channel", outcomes["Escalation"])
         self.assertIn("no department has its own channel", outcomes["Stand-up summary"])
         self.assertIn("no infrastructure channel", outcomes["Alert notice"])
         self.assertEqual(self.posted(), [])
-        self.workflows.assert_not_called()
+        self.http_post.assert_not_called()
+
+    def test_with_the_bot_on_a_person_without_its_chat_is_told_why(self):
+        self.chat(email_when_unreachable=0)
+        frappe.db.delete(teams.TEAMS_USER, {"user": MANAGER[0]})
+        row = chat_settings.direct_test(
+            "Reminder", MANAGER[0], "Test: x", "/my-work", MagicMock()
+        )
+        self.assertEqual(row["route"], "")
+        self.assertIn("no personal chat with you", row["outcome"])
+        self.assertEqual(self.posted(), [])
 
     def test_a_kind_chat_cant_carry_goes_by_email_when_allowed(self):
         make_copilot_settings(teams_bot_enabled=0)
-        self.chat(teams_direct_webhook="", email_when_unreachable=1)
+        self.chat(email_when_unreachable=1)
         send_email = MagicMock()
         with patch.object(chat_settings, "queued_emails", side_effect=[0, 1]):
             row = chat_settings.direct_test(
@@ -834,7 +866,7 @@ class TestTheStandUpPagePicksTheBotChannel(SendersCase):
         (row,) = result["departments"]
         self.assertEqual(row["bot_channel"], self.infra)
         self.assertIn(self.infra, [c["value"] for c in result["teams_channels"]])
-        # sent without it (only the workflow URL changes): kept
+        # sent without it: kept
         result = call_as_user(
             MANAGER[0], save, values={"departments": [{"department": department}]}
         )
@@ -851,3 +883,109 @@ class TestTheStandUpPagePicksTheBotChannel(SendersCase):
                     ]
                 },
             )
+
+
+class TestTheWorkflowLinksAreCleared(BotCase):
+    """Release B's migrate patch: the links saved in the removed Workflow URL fields are cleared
+    (the password store, the settings' stored values, the stand-up departments' old column),
+    and running it again changes nothing."""
+
+    def saved(self) -> dict:
+        """What is left of the links: password rows, the settings' stored values and the
+        departments' old column."""
+        from helpdesk.patches.v16_0_3 import remove_teams_workflow_links as patch_
+
+        Auth = frappe.qb.Table("__Auth")
+        auth = list(
+            frappe.qb.from_(Auth)
+            .select(Auth.doctype, Auth.fieldname)
+            .where(
+                (
+                    (Auth.doctype == patch_.CHAT_SETTINGS)
+                    & Auth.fieldname.isin(patch_.CHAT_FIELDS)
+                )
+                | (
+                    (Auth.doctype == patch_.STANDUP_DEPARTMENT)
+                    & (Auth.fieldname == patch_.STANDUP_FIELD)
+                )
+            )
+            .run()
+        )
+        Singles = frappe.qb.DocType("Singles")
+        singles = (
+            frappe.qb.from_(Singles)
+            .select(Singles["field"])
+            .where(Singles.doctype == patch_.CHAT_SETTINGS)
+            .where(Singles["field"].isin(patch_.CHAT_FIELDS))
+            .run(pluck=True)
+        )
+        column = []
+        if frappe.db.has_column(patch_.STANDUP_DEPARTMENT, patch_.STANDUP_FIELD):
+            table = frappe.qb.DocType(patch_.STANDUP_DEPARTMENT)
+            column = (
+                frappe.qb.from_(table)
+                .select(table.name)
+                .where(table[patch_.STANDUP_FIELD].isnotnull())
+                .run(pluck=True)
+            )
+        return {"auth": auth, "singles": singles, "column": column}
+
+    def test_the_saved_links_are_cleared_and_again_changes_nothing(self):
+        from frappe.utils.password import get_decrypted_password, set_encrypted_password
+
+        from helpdesk.patches.v16_0_3 import remove_teams_workflow_links as patch_
+
+        enable_chat_notifications("Microsoft Teams")  # the Slack token stays
+        department = make_department("One Bot Workflows Gone").name
+        (row,) = set_standup_settings(
+            departments=[{"department": department}]
+        ).departments
+        url = "https://prod-01.westeurope.logic.azure.com/workflows/x/paths/invoke?sig=old"
+        for field in patch_.CHAT_FIELDS:
+            set_encrypted_password(
+                patch_.CHAT_SETTINGS, patch_.CHAT_SETTINGS, url, field
+            )
+            Singles = frappe.qb.Table("tabSingles")
+            frappe.qb.into(Singles).columns("doctype", "field", "value").insert(
+                patch_.CHAT_SETTINGS, field, "*****"
+            ).run()
+        set_encrypted_password(
+            patch_.STANDUP_DEPARTMENT, row.name, url, patch_.STANDUP_FIELD
+        )
+        if frappe.db.has_column(patch_.STANDUP_DEPARTMENT, patch_.STANDUP_FIELD):
+            table = frappe.qb.DocType(patch_.STANDUP_DEPARTMENT)
+            frappe.qb.update(table).set(table[patch_.STANDUP_FIELD], "*****").where(
+                table.name == row.name
+            ).run()
+        self.assertEqual(len(self.saved()["auth"]), 3)
+
+        patch_.execute()
+        self.assertEqual(self.saved(), {"auth": [], "singles": [], "column": []})
+        # the settings' own secret is untouched
+        self.assertEqual(
+            get_decrypted_password(
+                patch_.CHAT_SETTINGS, patch_.CHAT_SETTINGS, "slack_bot_token"
+            ),
+            "xoxb-test-token",
+        )
+
+        patch_.execute()  # again: nothing left to clear, no error
+        self.assertEqual(self.saved(), {"auth": [], "singles": [], "column": []})
+
+    def test_a_site_without_the_old_column_is_fine(self):
+        from helpdesk.patches.v16_0_3 import remove_teams_workflow_links as patch_
+
+        with patch.object(frappe.db, "has_column", return_value=False) as asked:
+            patch_.execute()
+        asked.assert_called_once_with(patch_.STANDUP_DEPARTMENT, patch_.STANDUP_FIELD)
+
+    def test_the_workflow_fields_are_gone(self):
+        self.assertFalse(
+            frappe.get_meta("HD Chat Settings").has_field("teams_direct_webhook")
+        )
+        self.assertFalse(
+            frappe.get_meta("HD Chat Settings").has_field("teams_channel_webhook")
+        )
+        self.assertFalse(
+            frappe.get_meta("HD Standup Department").has_field("channel_webhook")
+        )

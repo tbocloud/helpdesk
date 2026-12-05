@@ -1,6 +1,6 @@
 import json
 from datetime import datetime, time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -9,8 +9,8 @@ from frappe.utils import add_days, getdate, now_datetime
 from helpdesk import home_plan, standup
 from helpdesk.content_team import ensure_role
 from helpdesk.test_utils import (
-    TEST_TEAMS_CHANNEL_URL,
     add_company_holiday,
+    bot_cards,
     call_as_user,
     call_mobile_as,
     enable_chat_notifications,
@@ -27,7 +27,6 @@ from helpdesk.test_utils import (
     make_project,
     make_standup,
     make_task,
-    make_task_in_status,
     make_tasky_user,
     make_teams_channel,
     make_ticket_communication,
@@ -54,9 +53,6 @@ SATURDAY = "2026-10-10"
 FRIDAY = "2026-10-09"
 THURSDAY = "2026-10-08"
 TUESDAY = "2026-10-13"
-DEPARTMENT_CHANNEL_URL = TEST_TEAMS_CHANNEL_URL.replace(
-    "sig=test-channel", "sig=test-standup-delivery"
-)
 
 
 class StandupCase(FrappeTestCase):
@@ -435,13 +431,21 @@ class TestSummary(StandupCase):
         super().setUp()
         # assigned before chat is on, so its assignment message isn't sent
         held = self.task("Customer GST file", status="On Hold")
-        enable_chat_notifications(teams_channel_webhook=TEST_TEAMS_CHANNEL_URL)
+        # every Teams post is the TBO Copilot bot's (faked): the escalation channel, and the
+        # department's own channel
+        enable_teams_bot(self)
+        self.escalation = make_teams_channel("Escalations")
+        self.department_channel = make_teams_channel("Delivery stand-up")
+        enable_chat_notifications(teams_bot_channel=self.escalation.name)
         self.addCleanup(
             frappe.clear_document_cache, "HD Chat Settings", "HD Chat Settings"
         )
         set_standup_settings(
             departments=[
-                {"department": DEPARTMENT, "channel_webhook": DEPARTMENT_CHANNEL_URL}
+                {
+                    "department": DEPARTMENT,
+                    "bot_channel": self.department_channel.name,
+                }
             ]
         )
         make_standup(
@@ -469,25 +473,23 @@ class TestSummary(StandupCase):
                 }
             ],
         )
-        post = patch("helpdesk.chat_notifications.requests.post")
-        self.post = post.start()
-        self.post.return_value = MagicMock(status_code=202)
-        self.addCleanup(post.stop)
         ai_on = patch("helpdesk.ai_suggestion.is_ai_configured", return_value=True)
         ai_on.start()
         self.addCleanup(ai_on.stop)
 
     def posted_text(self):
-        self.assertEqual(self.post.call_count, 1)
-        url = self.post.call_args.args[0]
-        card = self.post.call_args.kwargs["json"]["attachments"][0]["content"]
-        return url, card["body"][0]["text"]
+        """The one post the bot made: the channel (its conversation id) and the text."""
+        ((method, _url, path, body),) = self.bot_calls
+        self.assertEqual(method, "POST")
+        channel = path.removeprefix("/v3/conversations/").removesuffix("/activities")
+        (card,) = bot_cards(self, channel)
+        return channel, card["text"]
 
     def test_blockers_first_and_drafts_marked_auto(self):
         with patch.object(standup, "call_haiku", side_effect=Exception("AI is down")):
             standup.post_summaries(standup.get_settings(), self.today)
-        url, text = self.posted_text()
-        self.assertEqual(url, DEPARTMENT_CHANNEL_URL)
+        channel, text = self.posted_text()
+        self.assertEqual(channel, self.department_channel.channel_id)
         lines = [line for line in text.split("\n") if line]
         self.assertTrue(lines[0].startswith(f"**Stand-up · {DEPARTMENT}"))
         # no headline when the AI fails: the blockers come right after the title
@@ -532,7 +534,7 @@ class TestSummary(StandupCase):
         with patch.object(standup, "call_haiku", side_effect=Exception("down")):
             posted = standup.post_summaries(standup.get_settings(), self.today)
         self.assertEqual(posted, {})
-        self.post.assert_not_called()
+        self.assertEqual(self.bot_calls, [])
         # their drafts stay drafts: nothing went out for them
         self.assertEqual(
             frappe.db.get_value(
@@ -545,35 +547,18 @@ class TestSummary(StandupCase):
         set_standup_settings(departments=[{"department": DEPARTMENT}])
         with patch.object(standup, "call_haiku", side_effect=Exception("down")):
             standup.post_summaries(standup.get_settings(), self.today)
-        url, _text = self.posted_text()
-        self.assertEqual(url, TEST_TEAMS_CHANNEL_URL)
+        channel, text = self.posted_text()
+        self.assertEqual(channel, self.escalation.channel_id)
+        self.assertIn(f"Stand-up · {DEPARTMENT}", text)
 
-    def test_the_departments_bot_channel_comes_first(self):
-        # Phase 38: the TBO Copilot bot posts in the department's channel; the workflow URL
-        # stays the fallback until release B
-        enable_teams_bot(self)
-        channel = make_teams_channel("Delivery stand-up")
-        set_standup_settings(
-            departments=[
-                {
-                    "department": DEPARTMENT,
-                    "bot_channel": channel.name,
-                    "channel_webhook": DEPARTMENT_CHANNEL_URL,
-                }
-            ]
-        )
+    def test_without_any_channel_nothing_is_posted(self):
+        # Phase 38, release B: no Workflows fallback; no bot channel anywhere, no post
+        set_standup_settings(departments=[{"department": DEPARTMENT}])
+        enable_chat_notifications(teams_bot_channel=None)
         with patch.object(standup, "call_haiku", side_effect=Exception("down")):
-            standup.post_summaries(standup.get_settings(), self.today)
-        self.post.assert_not_called()
-        ((method, _url, path, body),) = self.bot_calls
-        self.assertEqual(
-            (method, path),
-            ("POST", f"/v3/conversations/{channel.channel_id}/activities"),
-        )
-        self.assertIn(
-            f"Stand-up · {DEPARTMENT}",
-            body["attachments"][0]["content"]["body"][0]["text"],
-        )
+            posted = standup.post_summaries(standup.get_settings(), self.today)
+        self.assertIn(DEPARTMENT, posted)  # composed, and the drafts went out as auto
+        self.assertEqual(self.bot_calls, [])
 
 
 class TestPermissions(StandupCase):

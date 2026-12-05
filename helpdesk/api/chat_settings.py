@@ -1,11 +1,11 @@
 """Settings → Chat & Teams: HD Chat Settings for System Managers and Agent Managers.
 
-The bot token and the workflow URLs are secrets (a Teams workflow URL carries its
-&sig= key), so once saved they never go back to the browser: the page gets a
-masked value and whether each is set, and sends a secret only to replace or
-remove it. The TBO Copilot bot's channels are picked from the channels it knows
-(HDS Teams Channel); the page lists who the bot can't reach yet, and sends a test
-of each kind of message (Phase 38). docs/settings-ui.md describes the page.
+The Slack bot token is a secret, so once saved it never goes back to the browser:
+the page gets a masked value and whether it is set, and sends it only to replace or
+remove it. On Teams every message comes from the TBO Copilot bot: its channels are
+picked from the channels it knows (HDS Teams Channel); the page lists who the bot
+can't reach yet, and sends a test of each kind of message (Phase 38).
+docs/settings-ui.md describes the page.
 """
 
 from urllib.parse import urlparse
@@ -29,7 +29,7 @@ PLAIN_FIELDS = (
     "teams_bot_channel",
     "teams_infra_channel",
 )
-SECRET_FIELDS = ("slack_bot_token", "teams_direct_webhook", "teams_channel_webhook")
+SECRET_FIELDS = ("slack_bot_token",)
 TARGETS = ("direct", "channel")
 
 
@@ -145,7 +145,7 @@ def unreachable_people() -> list[dict]:
 
 def last_problem() -> dict | None:
     """The latest logged chat delivery failure: its title and time, not the
-    traceback, which can hold the workflow URL."""
+    traceback, which can hold a URL or a secret."""
     ErrorLog = frappe.qb.DocType("Error Log")
     rows = (
         frappe.qb.from_(ErrorLog)
@@ -169,7 +169,7 @@ def get_settings() -> dict:
 @frappe.whitelist(methods=["POST"])
 def save_settings(values: dict | str) -> dict:
     """Plain fields as sent. A secret only when its key is sent: a value replaces
-    it, an empty string removes it; HDChatSettings.validate checks the URLs."""
+    it, an empty string removes it."""
     check_admin()
     values = frappe.parse_json(values) or {}
     doc = frappe.get_doc(SETTINGS)
@@ -232,11 +232,13 @@ def not_sent_message(target: str) -> str:
         if slack:
             return _("No escalation channel ID yet: add it, save, then test again.")
         return _(
-            "No escalation channel yet: pick the TBO Copilot bot's channel (or add an Escalation Channel Workflow URL), save, then test again."
+            "No escalation channel yet: pick the TBO Copilot bot's channel, save, then test again."
         )
     if slack:
         return chat_notifications.direct_not_sent_message()
-    return _("No Direct Message Workflow URL yet: add it, save, then test again.")
+    return _(
+        "The TBO Copilot bot can't reach you: it is off (HDS Copilot Settings → Teams bot), or you have no personal chat with it yet. Open TBO Copilot in Teams and say hello, then test again."
+    )
 
 
 # --- Send a test of each kind (Phase 38) ------------------------------------------------------------
@@ -246,7 +248,7 @@ def not_sent_message(target: str) -> str:
 def send_test_of_each_kind() -> dict:
     """One sample of each kind of message, marked "Test:", through the senders the real ones
     use: the direct kinds to the caller, the channel kinds to their channels. Says for each
-    how it went: by the bot, by Workflows, by Slack, by email, or not sent and why."""
+    how it went: by the bot, by Slack, by email, or not sent and why."""
     check_admin()
     results = direct_tests(frappe.session.user) + channel_tests()
     sent = sum(1 for row in results if row["route"])
@@ -268,7 +270,6 @@ def send_test_of_each_kind() -> dict:
 def outcome(kind: str, route: str | None, why: str | None = None) -> dict:
     words = {
         chat_notifications.BOT: _("Sent by the TBO Copilot bot"),
-        chat_notifications.WORKFLOWS: _("Sent by Workflows"),
         chat_notifications.SLACK_ROUTE: _("Sent by Slack"),
         chat_notifications.EMAIL: _("Sent by email"),
     }
@@ -345,6 +346,7 @@ def direct_test(label: str, user: str, text: str, path: str, send_email) -> dict
     from helpdesk.copilot import teams
 
     settings = chat_notifications.get_settings()
+    slack = settings.platform == chat_notifications.SLACK
     why = None
     try:
         email = frappe.db.get_value("User", user, "email") or user
@@ -354,17 +356,18 @@ def direct_test(label: str, user: str, text: str, path: str, send_email) -> dict
     except (chat_notifications.ChatError, requests.RequestException) as e:
         route, why = None, chat_notifications.describe_error(e)
     if route:
-        if route == chat_notifications.WORKFLOWS and teams.reachable(user):
-            return outcome(label, route, _("the bot couldn't: see the Error Log"))
         return outcome(label, route)
     if not why:
-        why = (
-            _("you weren't found in Slack")
-            if settings.platform == chat_notifications.SLACK
-            else _(
-                "the bot has no personal chat with you, and there is no Direct Message Workflow URL"
+        if slack:
+            why = _("you weren't found in Slack")
+        elif not teams.enabled():
+            why = _("the TBO Copilot bot is off (HDS Copilot Settings → Teams bot)")
+        elif teams.reachable(user):
+            why = _("the bot couldn't: see the Error Log")
+        else:
+            why = _(
+                "the bot has no personal chat with you, or Teams refused it (see Who the bot can't reach)"
             )
-        )
     if not settings.email_when_unreachable:
         return outcome(label, None, why)
     before = queued_emails(user)
@@ -392,6 +395,11 @@ def channel_tests() -> list[dict]:
 
     settings = chat_notifications.get_settings()
     slack = settings.platform == chat_notifications.SLACK
+    no_escalation = (
+        _("no escalation channel ID")
+        if slack
+        else _("no escalation channel: pick the bot's channel")
+    )
     results = [
         channel_test(
             _("Escalation"),
@@ -402,9 +410,7 @@ def channel_tests() -> list[dict]:
                 chat_notifications.helpdesk_url(None),
             ),
             None if slack else settings.get("teams_bot_channel"),
-            _("no escalation channel: pick the bot's channel, or add a Workflow URL")
-            if not slack
-            else _("no escalation channel ID"),
+            no_escalation,
         ),
         channel_test(
             _("Error digest"),
@@ -417,28 +423,21 @@ def channel_tests() -> list[dict]:
                 frappe.utils.get_url("/app/error-log"),
             ),
             None if slack else settings.get("teams_bot_channel"),
-            _("no escalation channel: pick the bot's channel, or add a Workflow URL")
-            if not slack
-            else _("no escalation channel ID"),
+            no_escalation,
         ),
     ]
     day = frappe.utils.getdate()
-    rows = [
-        (
-            row.department,
-            row.get("bot_channel"),
-            row.get_password("channel_webhook", raise_exception=False),
-        )
+    with_channel = [
+        (row.department, row.get("bot_channel"))
         for row in frappe.get_doc(standup.SETTINGS).get("departments") or []
+        if not slack and row.get("bot_channel")
     ]
-    with_channel = [row for row in rows if not slack and (row[1] or row[2])]
-    for department, bot_channel, webhook in with_channel:
+    for department, bot_channel in with_channel:
         results.append(
             channel_test(
                 _("Stand-up summary: {0}").format(department),
-                lambda d=department, b=bot_channel, w=webhook: standup.post_summary(
+                lambda d=department, b=bot_channel: standup.post_summary(
                     _("Test: the stand-up summary of {0} is posted here.").format(d),
-                    w,
                     standup.team_path(d, day),
                     b,
                 ),
@@ -489,7 +488,7 @@ def channel_tests() -> list[dict]:
 
 def channel_test(label: str, send, bot_channel: str | None, nothing: str) -> dict:
     """One channel kind; when the bot didn't post, why (it is off, it left the channel, or the
-    post failed and the Workflows URL took it)."""
+    post failed)."""
     from helpdesk.copilot import teams
 
     try:

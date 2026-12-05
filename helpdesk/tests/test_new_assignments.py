@@ -4,18 +4,18 @@ My Work and My Tasks until they open it.
 See docs/workspace-pages.md, "New tasks".
 """
 
-from unittest.mock import MagicMock, patch
-
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.test_utils import (
-    TEST_TEAMS_DIRECT_URL,
+    bot_cards,
     call_as_user,
     create_customer,
     enable_chat_notifications,
+    enable_teams_bot,
     get_assignment_notices,
     get_assignment_state,
+    give_teams_chat,
     hand_over_task_as,
     hold_commits,
     make_assigned_task,
@@ -163,23 +163,17 @@ class TestAssignmentNotice(NewAssignmentsCase):
         )
 
     def test_chat_gets_one_message_per_assignment(self):
+        # on Teams the TBO Copilot bot carries it, to the person's personal chat
+        enable_teams_bot(self)
+        chat = give_teams_chat(DEV[0])
         enable_chat_notifications("Microsoft Teams")
-        response = MagicMock(status_code=200)
-        response.json.return_value = {"ok": True}
-        with patch(
-            "helpdesk.chat_notifications.requests.post", return_value=response
-        ) as post:
-            self.give("Configure GST e-invoicing")
+        self.addCleanup(
+            frappe.clear_document_cache, "HD Chat Settings", "HD Chat Settings"
+        )
+        self.give("Configure GST e-invoicing")
 
-        direct = [
-            c
-            for c in post.call_args_list
-            if c.args[0] == TEST_TEAMS_DIRECT_URL
-            and c.kwargs["json"]["recipient"] == DEV[0]
-        ]
-        self.assertEqual(len(direct), 1)
-        card = direct[0].kwargs["json"]["attachments"][0]["content"]
-        self.assertIn("assigned you a new task", card["body"][0]["text"])
+        (card,) = bot_cards(self, chat)
+        self.assertIn("assigned you a new task", card["text"])
 
     def test_frappes_own_notice_opens_the_task_in_helpdesk(self):
         task = self.give("Configure GST e-invoicing")

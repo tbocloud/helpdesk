@@ -5,14 +5,19 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
 from helpdesk import chat_notifications
+from helpdesk.copilot import teams
 from helpdesk.test_utils import (
-    TEST_TEAMS_CHANNEL_URL,
-    TEST_TEAMS_DIRECT_URL,
+    bot_cards,
     enable_chat_notifications,
+    enable_teams_bot,
+    give_teams_chat,
+    hold_commits,
     make_assignment,
+    make_copilot_settings,
     make_project,
     make_task,
     make_tasky_user,
+    make_teams_channel,
     make_ticket,
     run_as_user,
     send_task_reminder,
@@ -20,8 +25,6 @@ from helpdesk.test_utils import (
 
 PM = ("pm.chat@chat-notify.example", "Rekha Pillai")
 DEV = ("dev.chat@chat-notify.example", "Arjun Menon")
-TEAMS_DIRECT = TEST_TEAMS_DIRECT_URL
-TEAMS_CHANNEL = TEST_TEAMS_CHANNEL_URL
 
 
 def ok_response(payload=None, status=200):
@@ -32,11 +35,8 @@ def ok_response(payload=None, status=200):
 
 class ChatCase(FrappeTestCase):
     def setUp(self):
-        self.addCleanup(frappe.db.rollback)
+        hold_commits(self)
         self.addCleanup(frappe.set_user, "Administrator")
-        commit = patch.object(frappe.db, "commit")
-        commit.start()
-        self.addCleanup(commit.stop)
         self.addCleanup(
             frappe.clear_document_cache, "HD Chat Settings", "HD Chat Settings"
         )
@@ -47,8 +47,8 @@ class ChatCase(FrappeTestCase):
             "Chat Rollout", members=[(DEV[0], "Developer")], owner=PM[0]
         ).name
 
-    def due_soon_task(self):
-        task = make_task(self.project, "Configure GST", add_days(nowdate(), 1))
+    def due_soon_task(self, subject: str = "Configure GST"):
+        task = make_task(self.project, subject, add_days(nowdate(), 1))
         self.assign(task.name)
         return task.name
 
@@ -59,103 +59,126 @@ class ChatCase(FrappeTestCase):
 
 
 class TestTeams(ChatCase):
-    def test_reminder_goes_to_teams_instead_of_email(self):
+    """On Teams every message comes from the TBO Copilot bot (Phase 38, release B: Workflows
+    removed). Bot Framework is faked: nothing reaches Microsoft."""
+
+    def setUp(self):
+        super().setUp()
+        enable_teams_bot(self)
+        http = patch("helpdesk.chat_notifications.requests.post")
+        self.http_post = http.start()
+        self.addCleanup(http.stop)
+
+    def test_reminder_goes_to_teams_by_the_bot_instead_of_email(self):
         enable_chat_notifications("Microsoft Teams")
+        chat = give_teams_chat(DEV[0])
         task = self.due_soon_task()
-        with patch(
-            "helpdesk.chat_notifications.requests.post", return_value=ok_response()
-        ) as post, patch("frappe.sendmail") as sendmail:
+        with patch("frappe.sendmail") as sendmail:
             send_task_reminder(task)
 
-        direct = [
-            c
-            for c in post.call_args_list
-            if c.args[0] == TEAMS_DIRECT and c.kwargs["json"]["recipient"] == DEV[0]
-        ]
-        self.assertEqual(len(direct), 1)
-        body = direct[0].kwargs["json"]
-        self.assertEqual(body["recipient"], DEV[0])
-        card = body["attachments"][0]["content"]
-        self.assertIn("Configure GST", card["body"][0]["text"])
-        self.assertTrue(
-            card["actions"][0]["url"].endswith(f"/helpdesk/my-work?task={task}")
-        )
+        (card,) = [c for c in bot_cards(self, chat) if "Configure GST" in c["text"]]
+        self.assertTrue(card["links"][0].endswith(f"/helpdesk/my-work?task={task}"))
         self.assertFalse(sendmail.called)
+        self.http_post.assert_not_called()
 
-    def test_escalations_are_posted_to_the_channel_once(self):
-        enable_chat_notifications(
-            "Microsoft Teams", teams_channel_webhook=TEAMS_CHANNEL
-        )
+    def test_escalations_are_posted_to_the_bots_channel_once(self):
+        channel = make_teams_channel("Escalations")
+        enable_chat_notifications("Microsoft Teams", teams_bot_channel=channel.name)
         task = make_task(self.project, "Go-live checklist", add_days(nowdate(), -5))
         self.assign(task.name)
-        with patch(
-            "helpdesk.chat_notifications.requests.post", return_value=ok_response()
-        ) as post:
-            send_task_reminder(task.name, escalate=True)
-            send_task_reminder(task.name, escalate=True)
+        send_task_reminder(task.name, escalate=True)
+        send_task_reminder(task.name, escalate=True)
 
-        posts = [
-            c.kwargs["json"]["attachments"][0]["content"]["body"][0]["text"]
-            for c in post.call_args_list
-            if c.args[0] == TEAMS_CHANNEL
-        ]
-        mine = [text for text in posts if "Go-live checklist" in text]
-        self.assertEqual(len(mine), 1)
-        self.assertEqual(mine[0], "Due tomorrow: Go-live checklist")
+        posts = [c["text"] for c in bot_cards(self, channel.channel_id)]
+        self.assertEqual(posts, ["Due tomorrow: Go-live checklist"])
+        self.http_post.assert_not_called()
 
-    def test_failed_webhook_falls_back_to_email(self):
+    def test_a_person_the_bot_cant_reach_gets_an_email_and_no_teams_message(self):
+        # no personal chat with the bot: no Teams message, no error, an email
         enable_chat_notifications("Microsoft Teams")
         task = self.due_soon_task()
-        with patch(
-            "helpdesk.chat_notifications.requests.post",
-            return_value=ok_response(status=500),
-        ), patch("frappe.sendmail") as sendmail, patch.object(frappe, "log_error"):
-            send_task_reminder(task)
-        emailed = [c.kwargs["recipients"] for c in sendmail.call_args_list]
-        self.assertIn(DEV[0], emailed)
-
-    def test_channel_only_setup_emails_reminders_without_errors(self):
-        # until the direct-message workflow exists, only escalations use Teams
-        enable_chat_notifications(
-            "Microsoft Teams",
-            teams_direct_webhook="",
-            teams_channel_webhook=TEAMS_CHANNEL,
-        )
-        task = self.due_soon_task()
-        with patch(
-            "helpdesk.chat_notifications.requests.post", return_value=ok_response()
-        ) as post, patch("frappe.sendmail") as sendmail, patch.object(
+        with patch("frappe.sendmail") as sendmail, patch.object(
             frappe, "log_error"
         ) as log_error:
             send_task_reminder(task)
-
-        self.assertFalse([c for c in post.call_args_list if c.args[0] != TEAMS_CHANNEL])
         self.assertIn(DEV[0], [c.kwargs["recipients"] for c in sendmail.call_args_list])
+        self.assertEqual(self.bot_calls, [])
+        self.http_post.assert_not_called()
         titles = [c.kwargs.get("title") for c in log_error.call_args_list]
         self.assertNotIn("Chat notification not sent", titles)
+        self.assertNotIn(chat_notifications.BOT_DIRECT_ERROR, titles)
+
+        # with "Email people who can't be reached in chat" off: nothing at all
+        enable_chat_notifications("Microsoft Teams", email_when_unreachable=0)
+        task = self.due_soon_task("Bank reconciliation")
+        with patch("frappe.sendmail") as sendmail:
+            send_task_reminder(task)
+        self.assertFalse(sendmail.called)
+        self.assertEqual(self.bot_calls, [])
+
+    def test_with_the_bot_off_people_get_an_email(self):
+        give_teams_chat(DEV[0])
+        make_copilot_settings(teams_bot_enabled=0)
+        enable_chat_notifications("Microsoft Teams")
+        task = self.due_soon_task()
+        with patch("frappe.sendmail") as sendmail:
+            send_task_reminder(task)
+        self.assertIn(DEV[0], [c.kwargs["recipients"] for c in sendmail.call_args_list])
+        self.assertEqual(self.bot_calls, [])
+
+    def test_a_failed_bot_message_falls_back_to_email(self):
+        enable_chat_notifications("Microsoft Teams")
+        give_teams_chat(DEV[0])
+        task = self.due_soon_task()
+        with patch.object(
+            teams, "send_card", side_effect=teams.TeamsError("Bot Framework POST: 500")
+        ), patch("frappe.sendmail") as sendmail, patch.object(
+            frappe, "log_error"
+        ) as log_error:
+            send_task_reminder(task)
+        emailed = [c.kwargs["recipients"] for c in sendmail.call_args_list]
+        self.assertIn(DEV[0], emailed)
+        self.assertIn(
+            chat_notifications.BOT_DIRECT_ERROR,
+            [c.kwargs.get("title") for c in log_error.call_args_list],
+        )
+
+    def test_without_the_bots_escalation_channel_nothing_is_posted(self):
+        enable_chat_notifications("Microsoft Teams")  # no channel picked
+        self.assertIsNone(chat_notifications.channel_route("Escalated"))
+        chat_notifications.deliver_escalation("Copilot needs a person", "/tickets/7")
+
+        channel = make_teams_channel("Escalations")
+        enable_chat_notifications("Microsoft Teams", teams_bot_channel=channel.name)
+        channel.db_set("active", 0)  # the bot was removed from the team
+        self.assertFalse(chat_notifications.post_to_channel("Escalated"))
+
+        channel.db_set("active", 1)
+        make_copilot_settings(teams_bot_enabled=0)  # the bot is off
+        self.assertFalse(chat_notifications.post_to_channel("Escalated"))
+        self.assertEqual(self.bot_calls, [])
+        self.http_post.assert_not_called()
 
     def test_test_message_checks_only_the_channel_when_that_is_all(self):
-        enable_chat_notifications(
-            "Microsoft Teams",
-            teams_direct_webhook="",
-            teams_channel_webhook=TEAMS_CHANNEL,
-        )
-        with patch(
-            "helpdesk.chat_notifications.requests.post", return_value=ok_response()
-        ) as post:
+        channel = make_teams_channel("Escalations")
+        enable_chat_notifications("Microsoft Teams", teams_bot_channel=channel.name)
+        with patch.object(frappe, "msgprint") as told:
+            # Administrator has no personal chat with the bot
             result = chat_notifications.send_test_message()
 
         self.assertEqual(result, {"direct": False, "channel": True})
-        self.assertEqual([c.args[0] for c in post.call_args_list], [TEAMS_CHANNEL])
-
-    def test_test_message_needs_at_least_one_workflow(self):
-        enable_chat_notifications(
-            "Microsoft Teams", teams_direct_webhook="", teams_channel_webhook=""
+        self.assertEqual(
+            [c["text"] for c in bot_cards(self, channel.channel_id)],
+            [chat_notifications.setup_check_text()],
         )
-        with patch("helpdesk.chat_notifications.requests.post") as post:
-            with self.assertRaises(frappe.ValidationError):
-                chat_notifications.send_test_message()
-        self.assertFalse(post.called)
+        self.assertIn("can't reach you", told.call_args.args[0])
+
+    def test_test_message_needs_the_bot(self):
+        enable_chat_notifications("Microsoft Teams")
+        with self.assertRaises(frappe.ValidationError) as caught:
+            chat_notifications.send_test_message()
+        self.assertIn("TBO Copilot bot", str(caught.exception))
+        self.assertEqual(self.bot_calls, [])
 
 
 class TestOutsideLinks(ChatCase):
@@ -170,62 +193,6 @@ class TestOutsideLinks(ChatCase):
         self.assertTrue(
             chat_notifications.helpdesk_url(None).endswith("/helpdesk/my-work")
         )
-
-
-class TestTeamsUrlCheck(ChatCase):
-    def refused(self, url, field="teams_direct_webhook"):
-        with self.assertRaises(frappe.ValidationError) as caught:
-            enable_chat_notifications("Microsoft Teams", **{field: url})
-        return str(caught.exception)
-
-    def test_a_teams_message_link_is_refused(self):
-        message = self.refused(
-            "https://teams.microsoft.com/l/message/19:abc@unq.gbl.spaces/1790916392311"
-        )
-        self.assertIn("link to a Teams message", message)
-
-    def test_a_cut_off_workflow_url_is_refused(self):
-        cut = TEAMS_CHANNEL.split("&sig=")[0]
-        self.assertIn("cut off", self.refused(cut, "teams_channel_webhook"))
-
-    def test_other_sites_are_refused(self):
-        self.assertIn(
-            "Power Automate", self.refused("https://example.com/hook?sig=abc")
-        )
-        # a look-alike name, not a subdomain
-        self.assertIn(
-            "Power Automate",
-            self.refused("https://notpowerplatform.com/hook?sp=x&sv=1.0&sig=abc"),
-        )
-
-    def test_spaces_alone_clear_the_url(self):
-        enable_chat_notifications("Microsoft Teams", teams_channel_webhook="   ")
-
-        doc = frappe.get_doc("HD Chat Settings")
-        self.assertIsNone(
-            doc.get_password("teams_channel_webhook", raise_exception=False)
-        )
-
-    def test_saving_again_keeps_the_stored_url(self):
-        enable_chat_notifications(
-            "Microsoft Teams", teams_channel_webhook=TEAMS_CHANNEL
-        )
-        doc = frappe.get_doc("HD Chat Settings")
-        doc.email_when_unreachable = 0
-        doc.save(ignore_permissions=True)  # the URLs are masked "*****" here
-
-        self.assertEqual(doc.get_password("teams_direct_webhook"), TEAMS_DIRECT)
-
-    def test_a_refusal_explains_itself(self):
-        enable_chat_notifications("Microsoft Teams", teams_channel_webhook="")
-        with patch(
-            "helpdesk.chat_notifications.requests.post",
-            return_value=ok_response(status=405),
-        ):
-            with self.assertRaises(frappe.ValidationError) as caught:
-                chat_notifications.send_test_message()
-        self.assertIn("http_405", str(caught.exception))
-        self.assertIn("isn't a workflow's HTTP URL", str(caught.exception))
 
 
 class TestSlack(ChatCase):

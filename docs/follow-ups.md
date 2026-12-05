@@ -349,10 +349,12 @@ dedupe: one per person and project, unread again only if the rule changes. The s
 
 ## After deploy
 
-- **Teams**: Settings → Chat & Teams (HD Chat Settings) → enabled, platform Microsoft Teams, the *Direct Message
-  Workflow URL* (one workflow for everyone; it receives the recipient's email) and the
-  *Escalation Channel Workflow URL*. Without the direct-message workflow, digests and pings
-  go by email. People are matched by their user email.
+- **Teams**: Settings → Chat & Teams (HD Chat Settings) → enabled, platform Microsoft Teams,
+  and the TBO Copilot bot on (HDS Copilot Settings → Teams bot) with its *Escalation channel*
+  picked. Every Teams message comes from the bot (Microsoft Teams Workflows were removed in
+  Phase 38 release B). Someone the bot can't reach (no personal chat with it; see *Who the bot
+  can't reach* on the same page) gets digests and pings by email when *Email people who can't
+  be reached in chat* is on. People are matched by their user email.
 - **Working hours and days**: the default SLA policy's hours, HD Work Settings' weekly off
   and Saturdays off, and the business holidays (synced from the CRM site when Settings → CRM
   → Holidays and leave is on, which also brings approved leave).

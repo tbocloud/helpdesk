@@ -9,7 +9,6 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from helpdesk.helpdesk.doctype.hd_chat_settings.hd_chat_settings import HDChatSettings
 from helpdesk.helpdesk.doctype.hd_follow_up_settings.hd_follow_up_settings import (
     HDFollowUpSettings,
 )
@@ -45,7 +44,7 @@ class HDStandupSettings(Document):
             )
 
     def validate_departments(self):
-        """Each department once; a channel URL must be a Teams workflow's."""
+        """Each department once."""
         seen = set()
         for row in self.departments:
             if row.department in seen:
@@ -53,14 +52,6 @@ class HDStandupSettings(Document):
                     _("{0} is listed twice under Departments.").format(row.department)
                 )
             seen.add(row.department)
-            raw = row.channel_webhook or ""
-            # an unchanged password field holds "*****"
-            if not raw or row.is_dummy_password(raw):
-                continue
-            row.channel_webhook = raw.strip()
-            problem = HDChatSettings.teams_url_problem(row.channel_webhook)
-            if problem:
-                frappe.throw(_("{0}'s channel: {1}").format(row.department, problem))
 
     @staticmethod
     def normalized_time(value) -> str:
