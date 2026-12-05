@@ -856,6 +856,36 @@ is the guard**:
   - **Two hours at most** (`DEPLOY_WAIT_MINUTES`): then "Not run: … stayed busy with another
     deploy for 2 hours. Ask again when it is free", to the people who asked and the
     Infrastructure people.
+- **Database downloads** (the owner, 4 Dec 2026: "I want the latest db of this site"; `copilot/press_downloads.py`):
+  - **Offsite backups only.** Press signs a download link only for a backup's offsite copy
+    (`press.api.site.get_backup_link`: a presigned S3 link, valid for Press Settings'
+    `remote_link_expiry`, an hour by default). A backup taken through `press.api.site.backup`
+    stays on the server. So "latest db of galom" offers the newest offsite backup (from Press's
+    scheduled backups) and says when it was taken (the owner chose "offsite only").
+  - **A Download button, never the link.** The card ("galom…: database backup") carries one button
+    per file, pointing at TBO Support (`helpdesk.api.copilot_press.download_backup`). Only when the
+    button is pressed does TBO Support check the person, ask Press for a fresh link, and send the
+    browser to it, so no link is kept in a chat. Someone not signed in signs in first and comes
+    back. Each link given goes to the Call Log (`press_download_link`), and Press writes "Access
+    Offsite Backups" on the site's activity.
+  - **Who:** the Infrastructure people, the Infrastructure Seniors and the Leaders (Copilot People;
+    `actions.may_act`) get the card at once. Anyone else asks, and an approver decides (an Action
+    Approval, kind Press, normal risk). After Approve, the person who asked gets the card and may
+    use its buttons for 24 hours (`GRANT_HOURS`). A card that couldn't be given to them leaves the
+    request Failed, not Executed: they ask again.
+  - **Which files:** the database unless asked; "files" means the public and private files (the
+    database too only when it is asked for as well, "the db and files"), when the backup has them.
+    An approval covers only the files it was approved for. The site config is never given: it holds the database password and the
+    encryption key. The button refuses an onsite backup, another site's backup, and a file the
+    backup lacks.
+- **Jobs followed to their end:** a backup still running when Copilot answers (after the first
+  three minutes) is followed in the background (`press_downloads.tell_when_done`, up to 30 minutes
+  by the clock, Press's answers counted), and the person hears "Backup of galom… finished: job
+  48299 success (0:01:20)". That job is then the one "is it done?" means.
+- **"What is the status?"** of a job answers that job, not its site: a job named in the message
+  ("job m39c6j6bbn"; Press's names have a digit), else the last job Copilot told the person about
+  (kept six hours). The intent `press_job` asks for it; a `press_status` message that names a job
+  is read the same way.
 - **Endpoints** (agents only): `sites`, `site_status`, `jobs`, `job`, `failed_jobs`, `benches`,
   `deploy_history`, `servers`, `logs`, `backup`, `request_action`, `actions_table`.
 - **MCP** (people only): `press_site_status`, `press_sites`, `press_jobs`, `press_job`,
