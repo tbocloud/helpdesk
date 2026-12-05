@@ -12,8 +12,9 @@ person who wrote none of it approves, and Press deploys it tonight or now (deplo
   release's approver gets its card again with the request; they still decide, and nobody
   approves their own change.
 - `alert_deploy`: when Press starts a deploy, it goes live, or it fails, Copilot People's Deploy
-  Notices (else the Infrastructure people, else a Leader) hear it in Teams and TBO Support. Every Press
-  deploy: releases, Copilot's own fixes and Deploy Now. Nobody is named in the code.
+  Notices (else the Infrastructure people, else Infrastructure Senior, else a Leader) hear it in
+  Teams and TBO Support. Every Press deploy: releases, Copilot's own fixes and Deploy Now. Nobody
+  is named in the code.
 """
 
 import frappe

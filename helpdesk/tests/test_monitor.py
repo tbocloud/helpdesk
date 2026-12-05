@@ -162,8 +162,9 @@ class TestFollowups(MonitorCase):
 
 
 class TestFollowupAssignee(MonitorCase):
-    """Phase 24 (the owner, 17 Nov 2026): a follow-up task goes to the Infrastructure people
-    working today, else a Leader; never Infrastructure Senior."""
+    """Phase 24: a follow-up task goes to the Infrastructure people working today, else
+    Infrastructure Senior, else a Leader (the owner, 5 Dec 2026; until then it skipped the
+    senior)."""
 
     def set_people(self, rows):
         from helpdesk.copilot import people
@@ -205,12 +206,21 @@ class TestFollowupAssignee(MonitorCase):
         )
         self.assertTrue(any("Copilot People" in (n or "") for n in note), note)
 
-    def test_with_no_infrastructure_person_a_leader_gets_it_never_infrastructure_senior(
-        self,
-    ):
+    def test_with_no_infrastructure_person_infrastructure_senior_gets_it(self):
         self.set_people(
             [("Infrastructure Senior", self.infra_senior), ("Leader", self.leader)]
         )
+        made = monitor.followup("cert:tbocloud.in", "Certificate expires in 13 days")
+        self.assertEqual(made["assigned_to"], self.infra_senior)
+        note = frappe.get_all(
+            "Comment",
+            filters={"reference_doctype": "Task", "reference_name": made["task"]},
+            pluck="content",
+        )
+        self.assertTrue(any("infrastructure senior" in (n or "") for n in note), note)
+
+    def test_with_neither_infrastructure_nor_a_senior_a_leader_gets_it(self):
+        self.set_people([("Leader", self.leader)])
         made = monitor.followup("cert:tbocloud.in", "Certificate expires in 13 days")
         self.assertEqual(made["assigned_to"], self.leader)
 

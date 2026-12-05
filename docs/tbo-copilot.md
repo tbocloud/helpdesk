@@ -660,9 +660,10 @@ approved is the exact payload (the method and its arguments, or the AWS command)
 runs is what the approver saw.
 
 - `actions.request(kind, title, details, payload, risk, user, via, ticket)`: a Pending record,
-  assigned to the least loaded approver (`actions._steps`, the owner's rule of 18 Nov 2026: a normal
-  action, the Infrastructure people, else a Leader; a risky one, `risk="senior"`, Infrastructure
-  Senior, else a Leader; Infrastructure Senior may also decide normal ones), never the requester; the
+  assigned to the least loaded approver (`actions._steps`, the owner's rules of 18 Nov and 5 Dec 2026:
+  a normal action, the Infrastructure people, else Infrastructure Senior, else a Leader, so a missing
+  Infrastructure person never skips the senior; a risky one, `risk="senior"`, Infrastructure Senior,
+  else a Leader; whoever may be asked may decide), never the requester; the
   same ask twice returns the live request. The card goes out like a fix's card: Teams when the bot
   can reach the approver, else the panel plus the usual notification. When someone was passed over,
   the request keeps why (`assigned_why`, `actions.approver_and_why`) and the card, the requester's
@@ -760,8 +761,9 @@ from"; `monitor.status`, Phase 24): the heartbeat lives in the cache, not in a f
   does (`intake.open_alert`, `intake.resolved_status`). Sending the same thing twice changes nothing.
 - `followup(key, subject, details, priority)`: one open Task per key in the internal project
   (`custom_monitor_key`), for slow-burning issues (a certificate expiring in two weeks, a disk filling).
-  It goes to the **Infrastructure** people working today (Main, then the fallbacks), else a **Leader**,
-  never Infrastructure Senior (`monitor.followup_assignee`, Phase 24); of them the one with the fewest
+  It goes to the **Infrastructure** people working today (Main, then the fallbacks), else
+  **Infrastructure Senior**, else a **Leader** (`monitor.followup_assignee`, Phase 24; the owner,
+  5 Dec 2026: the same order as a normal action, where before it skipped the senior); of them the one with the fewest
   open follow-ups, with a comment saying why. Nobody set: it stays unassigned, and the next time the watcher
   reports it while still open, it is assigned the same way (testing fixes 3; one made before Phase 24 too).
 - Alert tickets (above), from the watcher or an alert mail, go to Infrastructure, then Infrastructure
@@ -793,12 +795,40 @@ is the guard**:
 | never | `press_tools.NEVER`: archive, reinstall, deactivate, login as admin, site config, SQL, uninstall app, bench archive, server archive and reboot, `press.api.client` writes | not callable; a test fails if any of these names appears anywhere else in the code |
 
 - **Chat** (`assistant.py`): intents `press_status`, `press_backup`, `press_action`; a site is found
-  by its exact name, then the name it starts with, then the name that contains it; two matches ask
-  which. "Restart the bench of galom" restarts galom's bench (`bench-NNNN`) after approval. A
-  restore or a new site needs files or a form, so the chat sends the person to the desktop app.
+  by its exact name, then any of its domains (below), then the name it starts with, then the name
+  that contains it; two matches ask which. "Restart the bench of galom" restarts galom's bench
+  (`bench-NNNN`) after approval. A restore or a new site needs files or a form, so the chat sends
+  the person to the desktop app.
+- **A site by any of its domains** (the owner, 5 Dec 2026: people know a site by its custom
+  domain, not its Press name, and a site may have two or more). `press_tools.find_site` and
+  `site_named` (chat, MCP, a deploy named by a site, the facts an alert's diagnosis reads) take
+  a Press name or any domain, typed with or without `https://`, a path or a `?query`:
+  - the site's **main domain** comes with the site list (Press's `host_name`), so it finds the
+    site at once;
+  - **every other domain** is in the address book (`refresh_site_domains`, daily on the long
+    queue, in the cache for 2 days). Press lists a site's domains (Site Domain) only one site at a
+    time, so the book is built in the background, one call per site. Before a domain from the book
+    is used, Press is asked whether the site still has it (one call): a domain moved to another
+    site never sends an action to the old one, and the book is rebuilt. A domain no site has yet
+    rebuilds it too, at most once in 10 minutes (it may have been added in Press since);
+  - **a whole domain** (erp.galom.com, or portal.xn--p1ai with a punycode top-level label; not
+    "galom") is never matched to a site by part of its name, even when the book was rebuilt a minute ago: the domain may have been added in Press
+    since, and the book is rebuilt for it. Part of a Press name ("galom", "galom.tbo365") is
+    matched at once, as before;
+  - a Press that refuses Site Domain (401, 403, 404, 417) leaves the main domains; one that is busy
+    or unreachable part way keeps the domains already known for the sites it did not reach, and
+    one that can't be read at all keeps the book as it was;
+  - a **site card's Site URL** (HDS Site Registry with a Press Site) finds its Press site too,
+    except the site Press has just said no longer has that domain (a card not updated since the
+    domain moved).
+  - Cards, titles, "which site do you mean?" and the deploy-finished message show the domain
+    people know with Press's name: "erp.galom.com (galom.tbo365.cloud)". Press is always called
+    with its own name. The desktop app picks sites from Press's list, so it sends Press names.
 - **A deploy named by a site** (the owner, 30 Nov 2026: "deploy india.teambackoffice.com" went to
   Press as a bench group, and Press answered 403): `press_tools.group_for_deploy` takes a bench
-  group Copilot sees as it is, else finds the named site's bench group. A name that is neither a
+  group Copilot sees as it is, else the site of that Press name, else the site one of whose
+  domains it is (asked only then, so a deploy by the site's name needs no list of every site),
+  and takes that site's bench group. A name that is neither a
   bench group nor a site Copilot sees is refused at once, before anyone is asked to approve.
 - **Only the named app, only the named site** (the owner, 3 Dec 2026: "update a particular app in
   a particular site, not all the bench"). Press builds the group's new release, but:
@@ -856,6 +886,47 @@ is the guard**:
   - **Two hours at most** (`DEPLOY_WAIT_MINUTES`): then "Not run: … stayed busy with another
     deploy for 2 hours. Ask again when it is free", to the people who asked and the
     Infrastructure people.
+  - **Told when it ends** (the owner, 5 Dec 2026: after "Press accepted it" nobody heard when the
+    deploy finished). The start says "Copilot tells you when Press has finished it", and the
+    request is marked **Following** (`deploy_end`, with the sites it moves in `deploy_sites` and
+    Press's answer in `deploy_reference`). These are written with the outcome and committed before
+    anyone is told (`actions.mark_executed`'s `record`), so a worker stopped while it tells people
+    still leaves the deploy followed.
+    `press_tools.follow_started_deploys` (every minute) reads Press as the release train does
+    (`deploy._follow`):
+    - **its own build only:** Press's old deploy flow answers with the build (or the deploy
+      candidate it builds); its new one (Release Pipelines, as on TBO's Press) with the pipeline,
+      whose build is the group's first made after it, as Press itself tells a pipeline's build.
+      The group's builds are read oldest first, so a busy group's later builds never push this
+      one out of the read. While Press can't say which build is this deploy's (not made yet, or a
+      Press that does not let Copilot read pipelines), the deploy is followed on, never matched
+      to the nearest build, which may be another deploy's. A failed pipeline ends it at once
+      ("Press's deploy … failed", with its link), looked at before any build: a pipeline that
+      failed before building has no build, and the group's next one is a later deploy's. A failed
+      build ends it at once too ("Press's build … failed, so no site was changed", with its link).
+    - **its sites:** only once its build has succeeded and Press has written when it ended (a
+      succeeded build without its end is followed on), each site's first Site Update made after
+      the build ended decides (from the build's end, not from when Copilot wrote the start down,
+      so a worker slow to write it never hides the deploy's own update): Success for all (**Finished**: "Press updated galom…"), or one
+      failed (**Failed**: "Press could not update … (Recovered)"). Press lists no field that ties
+      an update to its build, but an earlier deploy's update of the site, or one made in Press
+      while this one built, comes before the build ended, and a later deploy's after this one's:
+      neither is taken for this one's. Only updates made before the group's next successful
+      build ended count (a failed one changes no site): a site this deploy never updated is not
+      decided by the later deploy's update; it stays followed (Not known after two hours). The
+      sites are read 20 at a time (`UPDATE_BATCH`), oldest update first, so a deploy of many sites
+      still ends; when Press's answer for a batch is cut at its limit, each site still without an
+      update is read alone.
+    - A deploy that moves no site ends with the build. Still running after two hours
+      (`DEPLOY_FOLLOW_HOURS`): **Not known**, "look at the bench group in Press".
+    - The end goes, once, onto the ticket, then to everyone who asked, those who joined and the
+      approver, and into the execution log (`deploy_ended_at`). It is committed before the first
+      message, so a worker stopped while it tells people never tells them twice. A ticket comment that fails (at the
+      start or the end) is logged and undone alone: it never stops the following, and nobody is
+      told twice.
+    - A cron rather than a job that waits, so a deploy of TBO Support's own bench, which restarts
+      its workers, is still followed. A deploy that did not start (waiting, refused, Press not
+      answering, already deployed) is not followed.
 - **Database downloads** (the owner, 4 Dec 2026: "I want the latest db of this site"; `copilot/press_downloads.py`):
   - **Offsite backups only.** Press signs a download link only for a backup's offsite copy
     (`press.api.site.get_backup_link`: a presigned S3 link, valid for Press Settings'
@@ -966,7 +1037,7 @@ A customer's own table holds only Developer, Fix Approver and Project Coordinato
 | Project Coordinator | every new ticket, choosing a person when no developer can take a ticket, "Talk to a person", risk alerts, writing in the ticket chat |
 | Senior | being a customer's ticket's developer when none of its own Developers works (before the common Developers), sensitive fixes, corrections, releases that need a senior, Deploy Now, letting a release through without green CI |
 | Leader | the last resort for everything: escalations, approvals nobody else can take, "Copilot needs a person", failed deploys, the AI budget and worker alerts, the weekly pilot email. With no Leader set, the Agent Managers (the settings page warns) |
-| Infrastructure, Infrastructure Senior | taking alert tickets (Infrastructure, then Infrastructure Senior), Press, AWS and repair actions (normal: Infrastructure, else a Leader; risky: Infrastructure Senior, else a Leader), Copilot's infrastructure alerts, the watcher's follow-ups, pausing auto-repair |
+| Infrastructure, Infrastructure Senior | taking alert tickets (Infrastructure, then Infrastructure Senior), Press, AWS and repair actions (normal: Infrastructure, else Infrastructure Senior, else a Leader; risky: Infrastructure Senior, else a Leader), Copilot's infrastructure alerts, the watcher's follow-ups, pausing auto-repair |
 | Risk Alerts, Deploy Notices | news only: everyone in the role is told |
 
 **The fallback order** (`people.CHAINS`, `people.resolve`). For each role Copilot looks at the customer's rows (Main, then Fallback 1, 2, 3), then the common rows, then the next role, and takes the first group with someone **working today** (TBO Support's rule, `ticket_assignment.working_today`: an active agent, not on approved leave, not Unavailable). Several people at one level: a ticket goes to them in turn (`people.next_in_turn`: the one TBO AI gave a ticket longest ago; the owner, 28 Nov 2026), and all of them hear news. With nobody working anywhere, the first group with anybody at all, so work is never lost.

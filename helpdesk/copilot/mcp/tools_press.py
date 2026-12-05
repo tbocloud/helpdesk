@@ -14,7 +14,11 @@ from helpdesk.copilot import press_tools
 from helpdesk.copilot.mcp.registry import READ, WRITE, register_tool
 from helpdesk.copilot.mcp.shape import clip
 
-SITE = {"type": "string", "maxLength": 140, "description": "The site as Press names it"}
+SITE = {
+    "type": "string",
+    "maxLength": 253,  # a domain's longest (CodeRabbit, PR #416)
+    "description": "The site as Press names it, or one of its custom domains",
+}
 MAX_CHARS = 20_000
 
 
@@ -26,7 +30,7 @@ def _site(args_site: str) -> str:
         frappe.throw(_("No site on Press matches {0}.").format(args_site))
     frappe.throw(
         _("Several sites match {0}: {1}.").format(
-            args_site, ", ".join(s["name"] for s in found[:8])
+            args_site, ", ".join(press_tools.site_choice(s) for s in found[:8])
         )
     )
 
