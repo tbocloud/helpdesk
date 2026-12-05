@@ -761,8 +761,9 @@ from"; `monitor.status`, Phase 24): the heartbeat lives in the cache, not in a f
   does (`intake.open_alert`, `intake.resolved_status`). Sending the same thing twice changes nothing.
 - `followup(key, subject, details, priority)`: one open Task per key in the internal project
   (`custom_monitor_key`), for slow-burning issues (a certificate expiring in two weeks, a disk filling).
-  It goes to the **Infrastructure** people working today (Main, then the fallbacks), else a **Leader**,
-  never Infrastructure Senior (`monitor.followup_assignee`, Phase 24); of them the one with the fewest
+  It goes to the **Infrastructure** people working today (Main, then the fallbacks), else
+  **Infrastructure Senior**, else a **Leader** (`monitor.followup_assignee`, Phase 24; the owner,
+  5 Dec 2026: the same order as a normal action, where before it skipped the senior); of them the one with the fewest
   open follow-ups, with a comment saying why. Nobody set: it stays unassigned, and the next time the watcher
   reports it while still open, it is assigned the same way (testing fixes 3; one made before Phase 24 too).
 - Alert tickets (above), from the watcher or an alert mail, go to Infrastructure, then Infrastructure
