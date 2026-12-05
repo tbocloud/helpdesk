@@ -1664,6 +1664,61 @@ class TestADeployFollowedToItsEnd(PressCase):
             self.told(self.senior)[-1],
         )
 
+    def test_a_failed_pipeline_is_told_not_a_later_deploys_failed_build(self):
+        # CodeRabbit, PR #416: this deploy's pipeline failed before building; the group's next
+        # build is a later deploy's, and its failure is not this one's
+        self.press.answer, self.press.builds = "RP-4", []
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.pipelines = {
+            "RP-4": {
+                "status": "Failure",
+                "creation": str(started - timedelta(seconds=5)),
+            }
+        }
+        self.press.builds = [
+            {
+                "name": "DCB-12",
+                "status": "Failure",
+                "deploy_candidate": "DC-0012",
+                "creation": str(started + timedelta(minutes=3)),
+            }
+        ]
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Failed")
+        told = self.told(self.senior)[-1]
+        self.assertIn("https://press.example.com/app/release-pipeline/RP-4", told)
+        self.assertNotIn("DCB-12", told)
+
+    def test_a_site_this_deploy_never_updated_is_not_decided_by_a_later_deploy(self):
+        # CodeRabbit, PR #416: the only update of the site was made after the group's next build
+        # ended, so it may be that deploy's: the site stays followed, never Finished on it
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-1",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started),
+                "build_end": str(started + timedelta(minutes=10)),
+            },
+            {
+                "name": "DCB-2",
+                "status": "Success",
+                "deploy_candidate": "DC-0002",
+                "creation": str(started + timedelta(minutes=20)),
+                "build_end": str(started + timedelta(minutes=30)),
+            },
+        ]
+        self.site_updates("Success", at=started + timedelta(minutes=35))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Following")
+        # made between its build's end and the next one's: this deploy's
+        self.site_updates("Success", at=started + timedelta(minutes=12))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
     def test_an_answer_copilot_cannot_tie_to_a_build_is_followed_never_guessed(self):
         # a Press that does not let Copilot read pipelines: the build made nearest the start may
         # be another deploy's, so none is taken; after the hours it is not known

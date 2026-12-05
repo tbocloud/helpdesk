@@ -1466,16 +1466,18 @@ def deploy_ended(
     made in Press while it built, comes before that, and a later deploy's after it."""
     from helpdesk.copilot.deploy import SITE_DONE, SITE_FAILED
 
-    build, pipeline = _its_build(group, reference, started)
+    build, pipeline, until = _its_build(group, reference, started)
+    if pipeline.get("status") == "Failure":
+        # Press's new deploy flow stopped: its checks, its build or the benches. Told before any
+        # build: one that failed before building has none, and the group's next build is a later
+        # deploy's (CodeRabbit, PR #416)
+        return FAILED, _("Press's deploy {0} failed: {1}").format(
+            pipeline["name"], _press_link("release-pipeline", pipeline["name"])
+        )
     if build.get("status") == "Failure":
         return FAILED, _(
             "Press's build {0} failed, so no site was changed: {1}"
         ).format(build["name"], _press_link("deploy-candidate-build", build["name"]))
-    if pipeline.get("status") == "Failure":
-        # Press's new deploy flow stopped before, or after, its build: its checks, or the benches
-        return FAILED, _("Press's deploy {0} failed: {1}").format(
-            pipeline["name"], _press_link("release-pipeline", pipeline["name"])
-        )
     if build.get("status") != "Success":
         return None  # building, or not made yet
     if not sites:
@@ -1487,7 +1489,7 @@ def deploy_ended(
         since = max(started, get_datetime(build["build_end"]))
     first = {}
     for at in range(0, len(sites), UPDATE_BATCH):
-        _first_updates(sites[at : at + UPDATE_BATCH], since, first)
+        _first_updates(sites[at : at + UPDATE_BATCH], since, first, until)
     failed = [s for s in sites if (first.get(s) or {}).get("status") in SITE_FAILED]
     if failed:
         return FAILED, _(
@@ -1503,13 +1505,19 @@ def deploy_ended(
     return None
 
 
-def _first_updates(batch: list[str], since, first: dict):
+def _first_updates(batch: list[str], since, first: dict, until=None):
     """Each site's first Site Update since `since`, into `first`: Press lists no field that ties an
     update to its build, and a later deploy's update of the site comes after this one's
-    (CodeRabbit, PR #416). One read for the batch, oldest first; when Press's answer was cut at
-    its limit, each site still without one is read alone."""
+    (CodeRabbit, PR #416). Only one made before `until` (when the group's next build ended) is
+    this deploy's: a site without one then is never decided by that later deploy's update, and
+    stays followed. One read for the batch, oldest first; when Press's answer was cut at its
+    limit, each site still without one is read alone."""
     fields = ["name", "site", "status", "creation"]
     limit = len(batch) * 5
+
+    def ours(update):
+        return not until or get_datetime(update.get("creation")) < until
+
     rows = press.get_list(
         "Site Update",
         filters={"site": ["in", batch], "creation": [">=", str(since)]},
@@ -1518,7 +1526,8 @@ def _first_updates(batch: list[str], since, first: dict):
         order_by="creation asc",
     )
     for update in rows:
-        first.setdefault(update.get("site"), update)
+        if ours(update):
+            first.setdefault(update.get("site"), update)
     if len(rows) < limit:
         return
     for site in batch:
@@ -1531,13 +1540,15 @@ def _first_updates(batch: list[str], since, first: dict):
             limit=1,
             order_by="creation asc",
         ):
-            first[site] = update
+            if ours(update):
+                first[site] = update
 
 
-def _its_build(group: str, reference: str | None, started) -> tuple[dict, dict]:
-    """The deploy's own build, and its Release Pipeline when Press's answer named one. The build is
-    {} while Press can't say which is its own yet: never the build made nearest the start, which
-    may be another deploy's, failed (CodeRabbit, PR #416).
+def _its_build(group: str, reference: str | None, started) -> tuple[dict, dict, object]:
+    """The deploy's own build, its Release Pipeline when Press's answer named one, and when the
+    group's next build ended (None: not yet), after which a site update may be that deploy's. The
+    build is {} while Press can't say which is its own yet: never the build made nearest the
+    start, which may be another deploy's, failed (CodeRabbit, PR #416).
 
     Press's old deploy flow answers with the build (or the deploy candidate it builds). Its new
     one (Release Pipelines, as on TBO's Press) answers with the pipeline, whose build is the
@@ -1545,7 +1556,7 @@ def _its_build(group: str, reference: str | None, started) -> tuple[dict, dict]:
     deploy of a group while a pipeline runs. The group's builds are read oldest first, so a busy
     group's later builds never push this one out of the read."""
     if not reference:
-        return {}, {}
+        return {}, {}, None
     builds = press.get_list(
         "Deploy Candidate Build",
         filters={
@@ -1559,16 +1570,33 @@ def _its_build(group: str, reference: str | None, started) -> tuple[dict, dict]:
     builds = [b for b in builds or [] if b]
     for build in builds:
         if reference in (build.get("name"), build.get("deploy_candidate")):
-            return build, {}
+            return build, {}, _next_build_end(builds, build)
     pipeline = _release_pipeline(reference)
     if not pipeline.get("creation"):
-        return {}, pipeline
+        return {}, pipeline, None
     made = get_datetime(pipeline["creation"])
     after = [
         b for b in builds if b.get("creation") and get_datetime(b["creation"]) >= made
     ]
     first = min(after, key=lambda b: get_datetime(b["creation"])) if after else {}
-    return first, pipeline
+    return first, pipeline, _next_build_end(builds, first)
+
+
+def _next_build_end(builds: list[dict], build: dict):
+    """When the group's next deploy's build ended (None: none has): a build made after this one,
+    of another deploy candidate (both builds of one candidate are one deploy)."""
+    if not build.get("creation"):
+        return None
+    made = get_datetime(build["creation"])
+    ends = [
+        get_datetime(b["build_end"])
+        for b in builds
+        if b.get("creation")
+        and b.get("build_end")
+        and get_datetime(b["creation"]) > made
+        and b.get("deploy_candidate") != build.get("deploy_candidate")
+    ]
+    return min(ends) if ends else None
 
 
 def _release_pipeline(name: str) -> dict:

@@ -896,15 +896,18 @@ is the guard**:
       The group's builds are read oldest first, so a busy group's later builds never push this
       one out of the read. While Press can't say which build is this deploy's (not made yet, or a
       Press that does not let Copilot read pipelines), the deploy is followed on, never matched
-      to the nearest build, which may be another deploy's. A failed build ends it at once
-      ("Press's build … failed, so no site was changed", with its link), and so does a failed
-      pipeline ("Press's deploy … failed", with its link).
+      to the nearest build, which may be another deploy's. A failed pipeline ends it at once
+      ("Press's deploy … failed", with its link), looked at before any build: a pipeline that
+      failed before building has no build, and the group's next one is a later deploy's. A failed
+      build ends it at once too ("Press's build … failed, so no site was changed", with its link).
     - **its sites:** only once its build has succeeded, each site's first Site Update made after
       the build ended decides: Success for all (**Finished**: "Press updated galom…"), or one
       failed (**Failed**: "Press could not update … (Recovered)"). Press lists no field that ties
       an update to its build, but an earlier deploy's update of the site, or one made in Press
       while this one built, comes before the build ended, and a later deploy's after this one's:
-      neither is taken for this one's. The sites are read 20 at a time (`UPDATE_BATCH`), oldest
+      neither is taken for this one's. Only updates made before the group's next build ended
+      count: a site this deploy never updated is not decided by the later deploy's update; it
+      stays followed (Not known after two hours). The sites are read 20 at a time (`UPDATE_BATCH`), oldest
       update first, so a deploy of many sites still ends; when Press's answer for a batch is cut
       at its limit, each site still without an update is read alone.
     - A deploy that moves no site ends with the build. Still running after two hours
