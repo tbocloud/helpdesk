@@ -88,7 +88,11 @@ def yes_no(*items: tuple) -> dict:
     return {
         "kind": "yesno",
         "items": [
-            {"id": item[0], "label": item[1], "detail": item[2] if len(item) > 2 else ""}
+            {
+                "id": item[0],
+                "label": item[1],
+                "detail": item[2] if len(item) > 2 else "",
+            }
             for item in items
         ],
     }
@@ -170,7 +174,11 @@ ERPNEXT_SECTIONS = [
         "title": "Website, online presence & company materials",
         "parts": [
             yes_no(
-                ("has_website", "Does the company have an official website?", "Website URL"),
+                (
+                    "has_website",
+                    "Does the company have an official website?",
+                    "Website URL",
+                ),
                 ("linkedin", "LinkedIn company page available?", "LinkedIn page link"),
                 (
                     "social_media",
@@ -207,7 +215,10 @@ ERPNEXT_SECTIONS = [
         "title": "Existing system & business challenges",
         "parts": [
             fields(
-                ("current_operations", "Current operations (manual / Excel / software)"),
+                (
+                    "current_operations",
+                    "Current operations (manual / Excel / software)",
+                ),
                 ("existing_software", "Existing software name(s)"),
             ),
             fields(

@@ -80,7 +80,9 @@ class TestLeadChecklists(FrappeTestCase):
                 "year_established": {"done": True},
                 "industry": "not a check",
                 "unknown_item": "dropped",
-                "stakeholders": [{"role": "Decision maker", "name": "Ravi", "x": "dropped"}],
+                "stakeholders": [
+                    {"role": "Decision maker", "name": "Ravi", "x": "dropped"}
+                ],
                 "module_sales": {"done": True},
                 "branches": [{"location": f"B{i}"} for i in range(40)],
             }
@@ -191,10 +193,16 @@ class TestLeadChecklists(FrappeTestCase):
         answers = saved["answers"]
         self.assertEqual(
             answers["has_website"],
-            {"done": True, "round": 1, "answer": "Yes", "detail": "https://asha.example"},
+            {
+                "done": True,
+                "round": 1,
+                "answer": "Yes",
+                "detail": "https://asha.example",
+            },
         )
         self.assertEqual(
-            answers["linkedin"], {"done": True, "round": 1, "answer": "No", "detail": ""}
+            answers["linkedin"],
+            {"done": True, "round": 1, "answer": "No", "detail": ""},
         )
         self.assertEqual(
             answers["brochure"], {"done": False, "answer": "", "detail": ""}

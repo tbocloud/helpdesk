@@ -162,7 +162,8 @@ class HDLeadChecklist(Document):
             rows = [
                 row
                 for row in rows[:MAX_TABLE_ROWS]
-                if isinstance(row, dict) and any(self.clean_text(row.get(c)) for c in columns)
+                if isinstance(row, dict)
+                and any(self.clean_text(row.get(c)) for c in columns)
             ]
         kept = []
         for index in range(len(rows) if count is None else count):
@@ -187,7 +188,10 @@ class HDLeadChecklist(Document):
         box = self.ticked_box(value.get("done"), before)
         if not part.get("notes"):
             return box
-        return {**box, "notes": self.clean_text(value.get("notes")) if box["done"] else ""}
+        return {
+            **box,
+            "notes": self.clean_text(value.get("notes")) if box["done"] else "",
+        }
 
     def clean_yes_no(self, item: dict, value, before) -> dict:
         """Yes, No or not answered yet; the detail only with a Yes to a question asking it."""
