@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>
+      {{ checklist.title|e }}{% if lead_name %} · {{ lead_name|e }}{% endif %}{%
+      if meeting %} · {{ meeting.label|e }}{% endif %}
+    </title>
+    <style>
+      /* A lead's discovery checklist (docs/lead-checklists.md) in three modes: `blank`, the
+         form to fill in by hand; `full`, everything recorded over the meetings; `meeting`,
+         what one meeting covered, what is still pending and its notes. The minutes' look: the
+         letterhead on top, teal table headings, thin rules. wkhtmltopdf has no flexbox, so the
+         layout is tables. */
+      @page {
+        size: A4;
+        margin: 12mm 11mm;
+      }
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body {
+        font-family: "Lato", "Carlito", "Calibri", -apple-system, "Segoe UI",
+          Helvetica, Arial, sans-serif;
+        color: #1f2933;
+        font-size: 10.5px;
+        line-height: 1.45;
+        margin: 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      p {
+        margin: 0;
+      }
+      .letterhead-html img {
+        width: 100% !important;
+        height: auto !important;
+        display: block;
+      }
+      .letterhead .logo {
+        max-height: 48px;
+        max-width: 190px;
+      }
+      .letterhead .band {
+        background: #177892;
+        color: #ffffff;
+        font-weight: 700;
+        font-size: 13px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        text-align: right;
+        padding: 12px 16px;
+        border-bottom: 4px solid #f89921;
+      }
+      .sheet {
+        padding: 0 4mm;
+      }
+      h1 {
+        font-size: 18px;
+        font-weight: 800;
+        letter-spacing: 0.01em;
+        text-transform: uppercase;
+        color: #17202a;
+        margin: 14px 0 2px;
+      }
+      .kicker {
+        color: #177892;
+        font-size: 12px;
+        font-weight: 700;
+        margin-bottom: 10px;
+      }
+      .facts td {
+        padding: 3px 0;
+        vertical-align: top;
+      }
+      .facts .k {
+        width: 24%;
+        color: #52606d;
+      }
+      .facts .v {
+        font-weight: 600;
+      }
+      .lead-in {
+        color: #52606d;
+        margin: 8px 0 0;
+      }
+      h2 {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #17202a;
+        border-bottom: 2px solid #177892;
+        padding-bottom: 3px;
+        margin: 16px 0 6px;
+      }
+      h3 {
+        font-size: 10.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #52606d;
+        margin: 8px 0 4px;
+      }
+      .muted {
+        color: #52606d;
+      }
+      .grid {
+        margin-bottom: 8px;
+      }
+      .grid th {
+        background: #177892;
+        color: #ffffff;
+        font-weight: 700;
+        text-align: left;
+        padding: 5px 7px;
+        font-size: 9.5px;
+      }
+      .grid td {
+        border-bottom: 1px solid #d9e2ec;
+        padding: 5px 7px;
+        vertical-align: top;
+      }
+      .grid .box {
+        width: 14px;
+        text-align: center;
+        font-size: 12px;
+        color: #177892;
+      }
+      .grid .label {
+        width: 38%;
+      }
+      .grid .met {
+        width: 16%;
+        color: #52606d;
+        white-space: nowrap;
+      }
+      .write {
+        height: 18px;
+      }
+      .text {
+        white-space: pre-line;
+      }
+      .notes-box {
+        border: 1px solid #d9e2ec;
+        border-left: 3px solid #177892;
+        padding: 7px 9px;
+        white-space: pre-line;
+        margin-bottom: 6px;
+      }
+      .rule {
+        border-bottom: 1px solid #bcccdc;
+        height: 18px;
+      }
+      .pending li {
+        margin-bottom: 2px;
+      }
+      .pending {
+        margin: 0 0 8px;
+        padding-left: 16px;
+      }
+      .notice {
+        border-left: 3px solid #c0461f;
+        padding: 4px 8px;
+        margin: 6px 0;
+      }
+      .reminder {
+        margin: 16px 0 0;
+        padding: 8px 10px;
+        background: #f0f4f8;
+        color: #334e68;
+        font-weight: 600;
+      }
+      .footer {
+        margin-top: 10px;
+        font-size: 8.5px;
+        color: #829ab1;
+      }
+      tr,
+      li,
+      .notes-box {
+        page-break-inside: avoid;
+      }
+      h2,
+      h3 {
+        page-break-after: avoid;
+      }
+    </style>
+  </head>
+  <body>
+    {% if brand.letter_head %}
+    <div class="letterhead-html">{{ brand.letter_head }}</div>
+    {% else %}
+    <table class="letterhead">
+      <tr>
+        <td style="width: 34%">
+          {% if brand.logo %}<img class="logo" src="{{ brand.logo }}" alt="" />{%
+          endif %}
+        </td>
+        <td class="band">{{ brand.name|e }}</td>
+      </tr>
+    </table>
+    {% endif %}
+
+    <div class="sheet">
+      <h1>{{ checklist.title|e }}</h1>
+      <p class="kicker">
+        {% if mode == "meeting" %}{{ _("{0} summary").format(meeting.label)|e }}{%
+        elif mode == "full" %}{{ _("Full record") }}{% else %}{{ _("Client requirement form") }}{% endif %}
+      </p>
+
+      <table class="facts">
+        <tr>
+          <td class="k">{{ _("Client / lead") }}</td>
+          <td class="v">
+            {% if lead %}{{ (lead_name or "")|e }}
+            <span class="muted">({{ lead|e }})</span>{% else %}
+            <div class="rule"></div>
+            {% endif %}
+          </td>
+        </tr>
+        {% if lead_type %}
+        <tr>
+          <td class="k">{{ _("Lead type") }}</td>
+          <td class="v">{{ lead_type|e }}</td>
+        </tr>
+        {% endif %} {% if meeting %}
+        <tr>
+          <td class="k">{{ _("Meeting") }}</td>
+          <td class="v">{{ meeting.label|e }}</td>
+        </tr>
+        <tr>
+          <td class="k">{{ _("Filled in by") }}</td>
+          <td class="v">
+            {{ meeting.saved_by_name|e }}, {{ meeting.saved_on_text|e }}
+          </td>
+        </tr>
+        {% elif mode == "blank" %}
+        <tr>
+          <td class="k">{{ _("Meeting date") }}</td>
+          <td><div class="rule"></div></td>
+        </tr>
+        <tr>
+          <td class="k">{{ _("Filled in by") }}</td>
+          <td><div class="rule"></div></td>
+        </tr>
+        {% endif %} {% if progress %}
+        <tr>
+          <td class="k">{{ _("Progress") }}</td>
+          <td class="v">
+            {{ _("{0} of {1} ticked").format(progress.ticked, progress.total) }}
+          </td>
+        </tr>
+        {% endif %}
+      </table>
+
+      {% if mode == "blank" and checklist.purpose %}
+      <p class="lead-in">{{ checklist.purpose|e }}</p>
+      {% endif %}
+
+      <!-- the meeting's own notes, or every meeting's in the full record -->
+      {% if mode == "meeting" %}
+      <h2>{{ _("Notes from the {0}").format(meeting.label)|e }}</h2>
+      <div class="notes-box">
+        {{ (meeting.notes or _("No notes were written."))|e }}
+      </div>
+      {% elif mode == "full" and meetings %}
+      <h2>{{ _("Meetings") }}</h2>
+      <table class="grid">
+        <tr>
+          <th style="width: 16%">{{ _("Meeting") }}</th>
+          <th style="width: 30%">{{ _("Filled in by") }}</th>
+          <th>{{ _("Notes") }}</th>
+        </tr>
+        {% for m in meetings %}
+        <tr>
+          <td>{{ m.label|e }}</td>
+          <td>
+            {{ m.saved_by_name|e }}<br /><span class="muted"
+              >{{ m.saved_on_text|e }}</span
+            >
+          </td>
+          <td class="text">{{ (m.notes or "—")|e }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% endif %} {% for section in sections %}
+      <h2>{{ section.title|e }}</h2>
+      {% if section.intro and mode == "blank" %}
+      <p class="muted">{{ section.intro|e }}</p>
+      {% endif %} {% for part in section.parts %} {% if part.kind == "checks" and
+      mode == "meeting" %} {% if part.covered %}
+      <h3>{{ _("Covered in this meeting") }}</h3>
+      <table class="grid">
+        <tr>
+          <th class="box"></th>
+          <th class="label">{{ _("Item") }}</th>
+          <th>{{ _("Notes") }}</th>
+        </tr>
+        {% for item in part.covered %}
+        <tr>
+          <td class="box">☑</td>
+          <td class="label">{{ item.label|e }}</td>
+          <td class="text">{{ item.notes|e }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% endif %} {% if part.pending %}
+      <h3>{{ _("Still pending") }}</h3>
+      <ul class="pending">
+        {% for item in part.pending %}
+        <li>
+          {{ item.label|e }}{% if item.notes %} —
+          <span class="muted">{{ item.notes|e }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %} {% if part.earlier %}
+      <p class="muted">
+        {{ _("{0} covered in earlier meetings.").format(part.earlier) }}
+      </p>
+      {% endif %} {% elif part.kind == "checks" %}
+      <table class="grid">
+        <tr>
+          <th class="box"></th>
+          <th class="label">{{ _("Item") }}</th>
+          <th>{{ _("Notes") }}</th>
+          {% if mode == "full" %}
+          <th class="met">{{ _("Covered in") }}</th>
+          {% endif %}
+        </tr>
+        {% for item in part["items"] %}
+        <tr>
+          <td class="box">{% if item.done %}☑{% else %}☐{% endif %}</td>
+          <td class="label">{{ item.label|e }}</td>
+          <td class="text{% if mode == 'blank' %} write{% endif %}">
+            {{ item.notes|e }}
+          </td>
+          {% if mode == "full" %}
+          <td class="met">{{ item.met|e }}</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </table>
+      {% elif part.kind == "fields" and part["items"][0].multiline %} {% for item
+      in part["items"] %}
+      <h3>{{ item.label|e }}</h3>
+      {% if item.answer %}
+      <div class="notes-box">{{ item.answer|e }}</div>
+      {% elif mode == "blank" %}
+      <div class="rule"></div>
+      <div class="rule"></div>
+      {% else %}
+      <p class="muted">—</p>
+      {% endif %} {% endfor %} {% elif part.kind == "fields" %}
+      <table class="grid">
+        {% for item in part["items"] %}
+        <tr>
+          <td class="label muted">{{ item.label|e }}</td>
+          <td class="text{% if mode == 'blank' %} write{% endif %}">
+            {{ item.answer|e if item.answer else ("—" if mode == "full" else "")
+            }}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% elif part.kind == "table" %}
+      <table class="grid">
+        <tr>
+          {% if part.ticks %}<th class="box"></th>{% endif %} {% for column in
+          part.columns %}
+          <th>{{ column.label|e }}</th>
+          {% endfor %} {% if part.ticks and mode != "blank" %}
+          <th class="met">{{ _("Covered in") }}</th>
+          {% endif %}
+        </tr>
+        {% for row in part.rows %}
+        <tr>
+          {% if part.ticks %}
+          <td class="box">{% if row.done %}☑{% else %}☐{% endif %}</td>
+          {% endif %} {% for cell in row.cells %}
+          <td class="text{% if mode == 'blank' %} write{% endif %}">
+            {{ cell|e }}
+          </td>
+          {% endfor %} {% if part.ticks and mode != "blank" %}
+          <td class="met">{{ row.met|e }}</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </table>
+      {% endif %} {% endfor %} {% if section.notice %}
+      <p class="notice">{{ section.notice|e }}</p>
+      {% endif %} {% endfor %} {% if checklist.reminder %}
+      <p class="reminder">{{ checklist.reminder|e }}</p>
+      {% endif %}
+      <p class="footer">
+        {{ brand.name|e }} · {{ checklist.title|e }} · {{ _("Printed {0} by {1}").format(generated_on, generated_by)|e }}
+      </p>
+    </div>
+
+    {% if auto_print %}
+    <script>
+      window.onload = () => window.print();
+    </script>
+    {% endif %}
+  </body>
+</html>

@@ -283,6 +283,27 @@ The endpoint guard (`helpdesk/auth.py`, `block_endpoints`) already lets every
    System Managers can see or change these settings.
 4. Do the same on tboindia once its endpoint exists.
 
+## Password sign-in
+
+Beside Microsoft, a person can sign in with their email and **this site's password**
+(`helpdesk/api/mobile_password.py`). Same people, same token: the answer is the same
+`{v, data: {access_token, expires_in, token_type, scope, user, full_name}}` as the
+Microsoft exchange, plus a `refresh_token`.
+
+| Method | Body | Answers |
+| --- | --- | --- |
+| `POST helpdesk.api.mobile_password.login_with_password` | `email`, `password` | 200 tokens; 401 wrong email or password (counts towards Frappe's lockout); 403 not an active agent, no allowed role, password login off, two-factor account, expired password; 429 more than 10 a minute from one IP |
+| `POST helpdesk.api.mobile_password.refresh_password_session` | `refresh_token` | 200 new tokens (the old pair is revoked); 401 unknown, used, idle for 30 days, or password login turned off; 403 the person may no longer use the app |
+
+- The password is checked by Frappe's own login (`LoginManager.authenticate`): the
+  consecutive-failure and IP lockouts and the Authentication Log apply. **System Settings
+  → Disable Username/Password Login** turns this off.
+- The app has no OTP step: an account with two-factor login is told to use Microsoft.
+- Each refresh checks the person again, so disabling the User or deactivating the agent
+  ends a password session at its next renewal (within the hour). A refresh token works
+  once; a session unused for 30 days signs in again.
+- The app never stores the password, only the tokens (in the phone's secure store).
+
 ## Offboarding
 
 The owner's rule: Microsoft is the only sign-in for TBO staff. When someone leaves, TBO
@@ -392,6 +413,51 @@ refusal shows Microsoft's message; a 403 without User.Read.All in the token says
 `HomeCounts`: `open_tickets`, `awaiting_reply`, `tasks_open`, `tasks_due_today`,
 `tasks_overdue`, `tasks_on_hold`, `tasks_in_review`, `escalated_to_head` (own tasks at L2+),
 `approvals` (tasks waiting for my review), `unread_notifications`.
+
+### Divisions (India, KSA, UAE)
+
+Owner, 2026-11-30: the app works for every division and keeps each division's and each
+person's data apart, on the server. Rules live in `helpdesk/divisions.py`
+(docs/divisions.md).
+
+`get_me` adds:
+
+| Field | Meaning |
+| --- | --- |
+| `division.divisions[]` | Every division the person is in (all for a Super Admin): `code`, `name`, `country`, `currency`, `time_zone` (IANA), `language`, `erp_url` (the division's ERP site from its `HD CRM Source`, or null; never a key or secret), `role` (their membership role), `can_switch`, `manages` (a manager role there). |
+| `division.active` | The division they work in now (`active_division`); null for a Super Admin on "All divisions", or with no divisions. |
+| `division.can_switch`, `division.is_super_admin` | Who switches: Super Admins, and managers of several divisions. |
+| `view` | `management` (a manager role in the active division, a Super Admin, or anyone with a team, projects or reviews to run) or `employee`. |
+| `time_zone` | The hub's own zone; the app moves the hub's naive times to the division's zone. |
+
+`switch_division(division)` (POST): `set_active_division` decides (employees and managers
+of one division are refused with 403; only Super Admins pick "All divisions"), the audit
+log records it, and the answer is `get_me`. The app then points HR and CRM at the new
+division's `erp_url`, signs in there and drops its cache.
+
+**What the server enforces for the app:**
+
+- Projects and tasks: a division's records only for its members (permission hooks). A
+  division's **Group Admin, Division Admin, Division Manager and Project Manager**
+  (`divisions.TEAM_ROLES`) also read every project and task of that division, and see its
+  people's work in `get_team` and `get_team_member` (`can_see_overview` is true for them).
+  Reading is all: changing a task still needs a project role.
+- `get_team`, `get_team_member`, `get_teammates`: people of the active division only
+  (`divisions.team_scope`); a Super Admin on "All divisions" sees everyone.
+- `rate_task`: refuses a task the person can't read before anything else.
+- `get_team_standup`: people of the division; an employee who leads no one gets only their
+  own stand-up.
+- `get_scoreboard`, `get_competition`: the active division's people only
+  (`divisions.scoreboard_people`); stored champions are left out for a narrowed board.
+- `get_repeat_issues`: tasks of divisions they can't see and people outside their division
+  are left out (tickets aren't divided yet, docs/divisions.md).
+- HR, check-in, leave, advances and leads come from the division's own ERP site, which the
+  app signs into separately: a person with no user on another division's site is refused
+  there (403 on `exchange_microsoft_token`).
+
+Tests: `helpdesk/tests/test_mobile_divisions.py`, with a manager and an employee in each of
+India, KSA and UAE, each refused when opening another division's or another person's
+records.
 
 ### Capabilities
 

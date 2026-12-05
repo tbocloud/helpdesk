@@ -87,9 +87,10 @@ phone rows and empty state are its own (see [customer-portal-and-kb.md](customer
 ## Calendar (`/calendar`)
 
 `desk/src/pages/work/WorkCalendar.vue`; API `helpdesk.api.calendar.get_calendar(start, end,
-team)`: Teams meetings the user scheduled or is invited to, their open tasks due in the
-range, the hub's holidays and approved leave; project leads and managers can switch to
-Mine / Team.
+team)`: the meetings the user scheduled or is invited to (every status but cancelled: a
+started or completed meeting still took place then), their open tasks due in the range, the
+hub's holidays and approved leave; project leads and managers can switch to Mine / Team.
+The team's meetings have their own page, [Meetings](meetings.md).
 
 - **Holidays**: the named holidays on the default SLA's holiday list (weekly offs and
   Saturdays off are left out), including those synced from the CRM site
@@ -119,5 +120,6 @@ Mine / Team.
   several days is listed on each of them inside the week. Rotating into the phone layout starts
   on this week. Skeleton rows (hidden from screen readers, which hear "Loading calendar")
   while the first load runs; an empty week shows "Nothing this week".
-- There is no "New meeting" here: a meeting is always scheduled from a ticket or task (the
-  meeting needs its reference), through `components/meetings/ScheduleMeetingDialog.vue`.
+- There is no "New meeting" here: a team meeting is scheduled on the [Meetings](meetings.md)
+  page, and one about a ticket or task from it, through
+  `components/meetings/ScheduleMeetingDialog.vue`.

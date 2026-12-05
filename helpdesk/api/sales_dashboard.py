@@ -6,7 +6,7 @@ so parallel requests would wait on each other (docs/leads.md, "How the Overview 
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, getdate, today
+from frappe.utils import add_days, add_months, cint, flt, get_last_day, getdate, today
 
 from helpdesk.api import call_batches, leads
 from helpdesk.content_team import manages_sales, only_sales_team
@@ -48,33 +48,57 @@ def get_my_dashboard(fresh: int | str = 0) -> dict:
 
 @frappe.whitelist()
 def get_team_dashboard(
-    period: str = "today", owner: str | None = None, fresh: int | str = 0
+    period: str = "today",
+    owner: str | None = None,
+    fresh: int | str = 0,
+    department: str | None = None,
+    source: str | None = None,
+    month: str | None = None,
 ) -> dict:
-    """The team's figures for `period` (today, week or month), everyone's or one person's:
-    `overview` (the Leads Overview's totals, pipeline, funnel and AI counts), `people` (each
-    salesperson's calls in the period), `week` (each one's calls per day since Monday) and
-    `handed_out` (today's call batches by slot). The overview is required; the rest are
-    optional, with their messages in `errors`. Not for BDs."""
+    """The team's figures for `period` (today, week or month; with `month`, "YYYY-MM", the
+    month picked: a past one whole), everyone's or one person's:
+    `overview` (the Leads Overview's totals, pipeline, funnel, AI counts and each person's
+    leads), `people` (each salesperson's calls in the period), `week` (each one's calls per
+    day since Monday), `handed_out` (today's call batches by slot), `previous` (the same
+    days of the period before), `revenue` (each salesperson's won value, everyone's view
+    only) and `money` (collected and still to collect). `department` and `source` keep
+    every figure to the leads of that lead department and lead source; the batches handed
+    out follow the department only (they aren't counted per lead), and the money isn't read
+    at all (the ERP site doesn't count it per department or source). The overview is
+    required; the rest are optional, with their messages in `errors`. Not for BDs."""
     require_leads()
-    leads.refuse_bd()
+    leads.refuse_team()
     if period not in TEAM_PERIODS:
-        frappe.throw(_("Pick today, this week or this month."))
+        frappe.throw(_("Pick today, this week or a month."))
+    month = past_month(month) if period == "month" else None
+    when = team_when(period, month)
     owner = owner or None
+    narrow = {"department": department or None, "source": source or None}
+    overview = team_overview(when, owner, fresh, **narrow)
     page = {
         "period": period,
-        "overview": team_overview(period, owner, fresh),
+        "month": month,
+        "overview": overview,
         "people": None,
         "week": None,
         "handed_out": None,
+        "previous": None,
+        "revenue": None,
+        "money": None,
     }
-    page["errors"] = read_parts(
-        page,
-        (
-            ("people", lambda: team_calls(period, owner, fresh)),
-            ("week", lambda: week_calls(owner, fresh)),
-            ("handed_out", handed_out_today),
-        ),
-    )
+    parts = [
+        ("people", lambda: team_calls(when, owner, fresh, **narrow)),
+        ("week", lambda: week_calls(owner, fresh, **narrow)),
+        ("handed_out", lambda: handed_out_today(narrow["department"])),
+        ("previous", lambda: previous_totals(period, month, owner, fresh, **narrow)),
+    ]
+    if not owner:
+        parts.append(
+            ("revenue", lambda: won_by_person(when, overview, fresh, **narrow))
+        )
+    if not any(narrow.values()):
+        parts.append(("money", lambda: team_money(when, owner, fresh)))
+    page["errors"] = read_parts(page, parts)
     return page
 
 
@@ -116,11 +140,16 @@ def own_follow_ups(user: str, fresh) -> dict:
     }
 
 
-def team_overview(period: str, owner: str | None, fresh) -> dict:
+def team_overview(
+    when: tuple, owner: str | None, fresh, department=None, source=None
+) -> dict:
     """The Overview's figures for the period, with the owner picker cut to the sales team."""
-    overview = leads.read_overview(period, None, None, owner, fresh)
+    overview = leads.read_overview(
+        *when, owner, fresh, source=source, department=department
+    )
     ai = overview.get("ai") or {}
     people, _empty = only_sales_team(overview.get("people") or [], keep=(owner,))
+    by_owner, _empty = only_sales_team(overview.get("by_owner") or [], keep=(owner,))
     return {
         "from_date": overview.get("from_date"),
         "to_date": overview.get("to_date"),
@@ -133,20 +162,142 @@ def team_overview(period: str, owner: str | None, fresh) -> dict:
             for key in ("enabled", "high_intent", "unhappy", "stage_suggested")
         },
         "people": people,
+        "currency": overview.get("currency"),
+        "by_owner": by_owner,
     }
 
 
-def team_calls(period: str, owner: str | None, fresh) -> list[dict] | None:
+def past_month(month: str | None, day=None) -> str | None:
+    """`month` ("YYYY-MM") when it is a month before this one; None for this month or none
+    picked (the running month, read as the ERP site's own month period)."""
+    if not month:
+        return None
+    try:
+        start = getdate(f"{month}-01")
+    except Exception:
+        frappe.throw(_("Pick a month as YYYY-MM."))
+    this_month = getdate(day or today()).replace(day=1)
+    if start > this_month:
+        frappe.throw(_("That month hasn't started yet."))
+    return None if start == this_month else f"{start:%Y-%m}"
+
+
+def team_when(period: str, month: str | None = None) -> tuple:
+    """(period, from_date, to_date) as the Leads reads take it: a past month is a custom
+    range of its 1st to its last day (the ERP site's month is only the running one); the
+    rest go as they are."""
+    if not month:
+        return period, None, None
+    start = getdate(f"{month}-01")
+    return "custom", str(start), str(get_last_day(start))
+
+
+def previous_bounds(period: str, day=None, month: str | None = None) -> tuple:
+    """The same stretch of the period before, so a running period is compared like for
+    like: yesterday for today, last week's Monday to the same weekday, last month's 1st to
+    the same date (its last day when that month is shorter). A past month has ended, so it
+    is compared with the whole month before it."""
+    if month:
+        start = add_months(getdate(f"{month}-01"), -1)
+        return start, getdate(get_last_day(start))
+    day = getdate(day or today())
+    if period == "today":
+        start = add_days(day, -1)
+        return start, start
+    if period == "week":
+        start = add_days(day, -day.weekday() - 7)
+        return start, add_days(day, -7)
+    start = add_months(day.replace(day=1), -1)
+    return start, min(add_months(day, -1), get_last_day(start))
+
+
+def previous_totals(
+    period: str,
+    month: str | None,
+    owner: str | None,
+    fresh,
+    department=None,
+    source=None,
+) -> dict:
+    """The Overview's totals for the same days of the period before (`previous_bounds`)."""
+    start, end = previous_bounds(period, month=month)
+    overview = leads.read_overview(
+        "custom",
+        str(start),
+        str(end),
+        owner,
+        fresh,
+        source=source,
+        department=department,
+    )
+    return {
+        "from_date": str(start),
+        "to_date": str(end),
+        "totals": overview.get("totals") or {},
+    }
+
+
+def won_by_person(
+    when: tuple, overview: dict, fresh, department=None, source=None
+) -> list[dict]:
+    """Each salesperson's won value in the period, most first. The Overview counts won
+    leads per person but their value only for everyone together, so each person who won
+    something is read on their own; nobody else is asked."""
+    rows = []
+    for person in overview["by_owner"]:
+        if not cint(person.get("won")):
+            continue
+        own = leads.read_overview(
+            *when,
+            person["user"],
+            fresh,
+            source=source,
+            department=department,
+        )
+        rows.append(
+            {
+                "user": person["user"],
+                "full_name": person.get("full_name") or person["user"],
+                "won": cint(person.get("won")),
+                "won_value": flt((own.get("totals") or {}).get("won_value")),
+            }
+        )
+    return sorted(rows, key=lambda r: (-r["won_value"], -r["won"]))
+
+
+def team_money(when: tuple, owner: str | None, fresh) -> dict | None:
+    """What the period's won deals have paid and what is still to collect, as the Overview's
+    "Proposals & money" counts it. None while the ERP site is older than this."""
+    money = leads.read_proposal_money(*when, owner, fresh)
+    if not money.get("available"):
+        return None
+    totals = money.get("totals") or {}
+    return {
+        "currency": money.get("currency"),
+        **{
+            key: flt(totals.get(key))
+            for key in ("proposals_value", "advances", "to_collect", "overdue")
+        },
+    }
+
+
+def team_calls(
+    when: tuple, owner: str | None, fresh, department=None, source=None
+) -> list[dict] | None:
     """Each salesperson's calls in the period: handed out (`given`), `called` and
     `contacted` (someone answered). None while the ERP site is older than this."""
-    analysis = leads.read_lead_analysis(period, None, None, owner, fresh)
+    analysis = leads.read_lead_analysis(
+        *when, owner, fresh, source=source, department=department
+    )
     if not analysis.get("available"):
         return None
     rows, _empty = only_sales_team(analysis.get("calling") or [], keep=(owner,))
     return [calling_row(row) for row in rows]
 
 
-def week_calls(owner: str | None, fresh, own: bool = False) -> dict | None:
+def week_calls(
+    owner: str | None, fresh, own: bool = False, department=None, source=None
+) -> dict | None:
     """Called and contacted per person for each day from Monday to today, counted as Today's
     calls counts them (the ERP site's calling analysis, one day at a time). `own` keeps only
     the signed-in person; otherwise the sales team. None while the ERP site is older."""
@@ -154,7 +305,12 @@ def week_calls(owner: str | None, fresh, own: bool = False) -> dict | None:
     days = [add_days(day, -offset) for offset in range(day.weekday(), -1, -1)]
     people: dict[str, dict] = {}
     for index, date in enumerate(days):
-        answer = day_analysis(date, owner, fresh if date == day else 0)
+        answer = day_analysis(
+            date,
+            owner,
+            fresh if date == day else 0,
+            leads.narrowing(source, department),
+        )
         if answer is None:
             return None
         rows = answer.get("calling") or []
@@ -177,38 +333,54 @@ def week_calls(owner: str | None, fresh, own: bool = False) -> dict | None:
     return {"days": [str(d) for d in days], "people": list(people.values())}
 
 
-def day_analysis(date, owner: str | None, fresh) -> dict | None:
-    """The ERP site's calling analysis for one day; a day that has ended is kept an hour."""
+def day_analysis(
+    date, owner: str | None, fresh, narrow: dict | None = None
+) -> dict | None:
+    """The ERP site's calling analysis for one day; a day that has ended is kept an hour.
+    `narrow`: the lead source and department picked (`leads.narrowing`)."""
     ttl = leads.READ_TTL if date == getdate(today()) else CLOSED_DAY_TTL
     params = {"period": "custom", "from_date": str(date), "to_date": str(date)}
+    narrow = narrow or {}
     return leads.cached_read(
         "analysis_day",
-        {**params, "owner": owner},
+        {**params, "owner": owner, **narrow},
         ttl,
         fresh,
-        lambda: call_if_deployed("get_lead_analysis", **params, owner=owner),
+        lambda: leads.applied(
+            call_if_deployed("get_lead_analysis", **params, owner=owner, **narrow),
+            narrow,
+        ),
         keep=lambda answer: answer is not None,
     )
 
 
 def calling_row(row: dict) -> dict:
+    """One salesperson's calls: handed out, called and contacted as Today's calls counts
+    them, then the call log's dialled calls, missed calls, talk time and overdue follow-ups."""
     return {
         "user": row.get("user"),
         "full_name": row.get("full_name") or row.get("user"),
         "given": cint(row.get("given")),
         "called": cint(row.get("called")),
         "contacted": cint(row.get("reached")),
+        "calls": cint(row.get("calls")),
+        "missed": cint(row.get("missed")),
+        "talk_seconds": cint(row.get("talk_seconds")),
+        "overdue": cint(row.get("overdue")),
     }
 
 
-def handed_out_today() -> list[dict] | None:
+def handed_out_today(department: str | None = None) -> list[dict] | None:
     """Today's call batches by slot and department, in the order the slots start: the leads
-    handed out and how many were called. None while the ERP site is older than this."""
+    handed out and how many were called; only `department`'s when given. None while the ERP
+    site is older than this."""
     report = call_batches.get_call_batches_report()
     if not report.get("available"):
         return None
     slots: dict[tuple, dict] = {}
     for person in report.get("people") or []:
+        if department and person.get("department") != department:
+            continue
         for batch in person.get("batches") or []:
             key = (batch.get("slot"), person.get("department"))
             slot = slots.setdefault(

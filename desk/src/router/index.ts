@@ -12,6 +12,7 @@ import {
   SALES_EMPLOYEE_ROUTES,
 } from "@/pages/content/contentTeam";
 import { createRouter, createWebHistory } from "vue-router";
+import { rememberScroll } from "./scrollMemory";
 const { isMobileView } = useScreenSize();
 
 export const LOGIN_PAGE = "/login";
@@ -23,6 +24,7 @@ const LEADS_ROUTES = new Set([
   "LeadProposalSetup",
   "AssignLeads",
   "MemberCalls",
+  "LeadChecklists",
 ]);
 
 // type the meta fields
@@ -156,6 +158,12 @@ const portalRoutes = [
     name: "ContentReport",
     component: () => import("@/pages/content/ContentReport.vue"),
   },
+  // how far each client's Facebook and Instagram reached (docs/meta-insights.md)
+  {
+    path: "/content/reach",
+    name: "ContentReach",
+    component: () => import("@/pages/content/ContentReach.vue"),
+  },
   {
     path: "/content/plans",
     name: "ContentPlans",
@@ -184,6 +192,12 @@ const portalRoutes = [
     component: () => import("@/pages/leads/MemberCalls.vue"),
     props: true,
   },
+  // the discovery checklists filled in at first meetings (docs/lead-checklists.md)
+  {
+    path: "/leads/checklists",
+    name: "LeadChecklists",
+    component: () => import("@/pages/leads/LeadChecklists.vue"),
+  },
   {
     path: "/leads/:leadId",
     name: "Lead",
@@ -211,9 +225,31 @@ const portalRoutes = [
   },
   // the central and per-division overview and reports (docs/divisions.md)
   {
+    path: "/divisions",
+    name: "DivisionsHome",
+    component: () => import("@/pages/divisions/DivisionsHome.vue"),
+    beforeEnter: () =>
+      useAuthStore().canViewDivisionOverview || { name: "Home" },
+  },
+  {
+    path: "/divisions/:division",
+    name: "DivisionDashboard",
+    component: () => import("@/pages/divisions/DivisionDashboard.vue"),
+    props: true,
+    beforeEnter: () =>
+      useAuthStore().canViewDivisionOverview || { name: "Home" },
+  },
+  {
     path: "/business-overview",
     name: "DivisionOverview",
     component: () => import("@/pages/divisions/DivisionOverview.vue"),
+    beforeEnter: () =>
+      useAuthStore().canViewDivisionOverview || { name: "Home" },
+  },
+  {
+    path: "/lead-status",
+    name: "DivisionLeads",
+    component: () => import("@/pages/divisions/DivisionLeads.vue"),
     beforeEnter: () =>
       useAuthStore().canViewDivisionOverview || { name: "Home" },
   },
@@ -257,11 +293,25 @@ const portalRoutes = [
     component: () => import("@/pages/sales-targets/TeamTargets.vue"),
     beforeEnter: () => useAuthStore().canAssignSalesTargets || { name: "Home" },
   },
+  // the sales team a Sales Head adds to, changes and removes from (docs/sales-team.md)
+  {
+    path: "/sales-team",
+    name: "SalesTeam",
+    component: () => import("@/pages/sales-team/SalesTeam.vue"),
+    beforeEnter: () => useAuthStore().canManageSalesTeam || { name: "Home" },
+  },
   {
     path: "/my-targets",
     name: "MyTargets",
     component: () => import("@/pages/sales-targets/MyTargets.vue"),
     beforeEnter: () => useAuthStore().hasSalesTargets || { name: "Home" },
+  },
+  // a division's salespeople's leads of the week, with filters (docs/weekly-lead-report.md)
+  {
+    path: "/lead-report",
+    name: "LeadReport",
+    component: () => import("@/pages/weekly-lead-report/WeeklyLeadReport.vue"),
+    beforeEnter: () => useAuthStore().hasWeeklyLeadReport || { name: "Home" },
   },
   // expense claims on the division's ERP site: claim and approve (docs/expenses.md)
   {
@@ -343,6 +393,12 @@ const portalRoutes = [
     path: "/projects/:projectId/credentials",
     name: "TaskyCredentials",
     component: () => import("@/pages/tasky/ProjectCredentials.vue"),
+    props: true,
+  },
+  {
+    path: "/projects/:projectId/access",
+    name: "TaskyAccess",
+    component: () => import("@/pages/tasky/ProjectAccess.vue"),
     props: true,
   },
   {
@@ -491,6 +547,12 @@ const portalRoutes = [
     beforeEnter: () => useAuthStore().canSeeOverview || { name: "Home" },
   },
   {
+    path: "/handover",
+    name: "EmployeeHandover",
+    component: () => import("@/pages/work/EmployeeHandover.vue"),
+    beforeEnter: () => useAuthStore().canHandOver || { name: "Home" },
+  },
+  {
     path: "/adoption",
     name: "Adoption",
     component: () => import("@/pages/work/Adoption.vue"),
@@ -514,12 +576,11 @@ const portalRoutes = [
     name: "WorkCalendar",
     component: () => import("@/pages/work/WorkCalendar.vue"),
   },
-  // the same calendar with meetings only: a click on a day schedules one
+  // the team's meetings: cards, filters, starting them and their minutes (?meeting= opens one)
   {
     path: "/meetings",
-    name: "MeetingCalendar",
-    component: () => import("@/pages/work/WorkCalendar.vue"),
-    props: { meetingsOnly: true },
+    name: "Meetings",
+    component: () => import("@/pages/meetings/Meetings.vue"),
   },
   {
     path: "/meetings/types",
@@ -648,6 +709,35 @@ const handleMobileView = (componentName: string) => {
 export const router = createRouter({
   history: createWebHistory("/helpdesk/"),
   routes,
+});
+
+rememberScroll(router);
+
+// A deploy renames the page chunks, so a tab opened before it asks for files that are
+// gone. Load the page fresh instead; the session flag stops a loop if the file is
+// really missing.
+const STALE_RELOAD_KEY = "hd-stale-chunk-reload";
+router.onError((error, to) => {
+  const stale =
+    /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
+      error?.message || ""
+    );
+  if (!stale) return;
+  let reloaded = false;
+  try {
+    reloaded = sessionStorage.getItem(STALE_RELOAD_KEY) === to.fullPath;
+    sessionStorage.setItem(STALE_RELOAD_KEY, to.fullPath);
+  } catch {
+    // no storage: still reload once, below
+  }
+  if (!reloaded) window.location.assign(router.resolve(to).href);
+});
+router.afterEach(() => {
+  try {
+    sessionStorage.removeItem(STALE_RELOAD_KEY);
+  } catch {
+    // ignore
+  }
 });
 
 router.beforeEach(async (to, _, next) => {

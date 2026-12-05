@@ -57,6 +57,7 @@ class TeamMeetingCase(FrappeTestCase):
                     "ends_on": self.at(end),
                     "attendees": json.dumps([p[0] for p in people]),
                     "meeting_type": MEETING_TYPE,
+                    "agenda": "Go through the numbers",
                     **values,
                 }
             )
@@ -85,6 +86,19 @@ class TestScheduling(TeamMeetingCase):
         self.assertEqual(meeting.scheduled_by, ORGANISER[0])
         self.assertEqual(meeting.organizer, ORGANISER[0])
         self.assertEqual([a.email for a in meeting.attendees], [COLLEAGUE[0]])
+
+    def test_a_meeting_can_be_at_any_time_a_past_one_too(self):
+        for day, start, end in (
+            (add_days(nowdate(), -3), "09:00", "09:30"),
+            (nowdate(), "00:00", "00:30"),
+            (add_days(nowdate(), 1), "22:30", "23:30"),
+        ):
+            self.day = day
+            name = self.schedule(start=start, end=end)["name"]
+            self.assertEqual(
+                str(frappe.db.get_value("HD Meeting", name, "starts_on")),
+                f"{day} {start}:00",
+            )
 
     def test_the_people_invited_are_notified_but_not_the_organiser(self):
         name = self.schedule()["name"]
@@ -156,6 +170,9 @@ class TestScheduling(TeamMeetingCase):
             self.schedule()
         with self.assertRaises(frappe.ValidationError):
             self.schedule(meeting_type="No such type")
+        for missing in (None, ""):
+            with self.assertRaises(frappe.ValidationError):
+                self.schedule(meeting_type=missing)
 
 
 class TestMeetingEmails(TeamMeetingCase):
@@ -169,6 +186,34 @@ class TestMeetingEmails(TeamMeetingCase):
         self.assertIn("Q3 numbers", mail["message"])
         self.assertIn(COLLEAGUE[1], mail["message"])
         self.assertEqual(mail["reference_name"], name)
+        # sent as the meeting is saved, not when the email queue next runs
+        self.assertTrue(mail["now"])
+
+    def test_a_meeting_link_typed_in_is_sent_in_the_invitation(self):
+        link = "https://meet.google.com/abc-defg-hij"
+        name = self.schedule(meeting_link=f"  {link} ")["name"]
+
+        meeting = frappe.get_doc("HD Meeting", name)
+        self.assertEqual(meeting.join_url, link)
+        self.assertFalse(meeting.provider)
+        self.assertIn(f'href="{link}"', self.sendmail.call_args.kwargs["message"])
+
+    def test_a_meeting_link_must_be_a_web_address(self):
+        for bad in ("meet.google.com/abc", "javascript:alert(1)", "ftp://x.example"):
+            with self.assertRaises(frappe.ValidationError):
+                self.schedule(meeting_link=bad)
+
+    def test_the_reminder_gives_the_meeting_link(self):
+        link = "https://zoom.us/j/123456789"
+        name = self.schedule(meeting_link=link)["name"]
+        self.sendmail.reset_mock()
+
+        frappe.get_doc("HD Meeting", name).send_reminder()
+
+        self.assertIn(link, self.sendmail.call_args.kwargs["message"])
+        self.assertTrue(
+            any(link in m for m in get_reminder_messages(COLLEAGUE[0], name))
+        )
 
     def test_the_organiser_alone_gets_no_email(self):
         self.schedule(people=(ORGANISER,))
@@ -216,13 +261,12 @@ class TestMeetingEmails(TeamMeetingCase):
 
 
 class TestMeetingCalendar(TeamMeetingCase):
-    def test_the_meetings_calendar_shows_meetings_with_their_people(self):
+    def test_the_calendar_shows_meetings_with_their_people(self):
         name = self.schedule()["name"]
         frappe.set_user(COLLEAGUE[0])
-        data = calendar.get_calendar(self.day, self.day, meetings_only=1)
+        data = calendar.get_calendar(self.day, self.day)
         frappe.set_user("Administrator")
 
-        self.assertEqual(data["tasks"], [])
         [meeting] = [m for m in data["meetings"] if m["name"] == name]
         self.assertEqual(meeting["meeting_type"], MEETING_TYPE)
         self.assertEqual(meeting["attendees"], [COLLEAGUE[1]])
@@ -241,3 +285,35 @@ class TestMeetingType(FrappeTestCase):
         )
         with self.assertRaises(frappe.ValidationError):
             doc.insert(ignore_permissions=True)
+
+
+class TestDeletingMeetingType(TeamMeetingCase):
+    def make_type(self, name: str):
+        return frappe.get_doc(
+            {"doctype": "HD Meeting Type", "meeting_type": name, "default_duration": 30}
+        ).insert(ignore_permissions=True)
+
+    def test_a_type_no_meeting_uses_can_be_deleted(self):
+        self.make_type("Unused type")
+
+        frappe.delete_doc("HD Meeting Type", "Unused type")
+
+        self.assertFalse(frappe.db.exists("HD Meeting Type", "Unused type"))
+
+    def test_a_type_in_use_is_kept_and_says_turn_it_off(self):
+        self.schedule()
+
+        with self.assertRaises(frappe.LinkExistsError) as raised:
+            frappe.delete_doc("HD Meeting Type", MEETING_TYPE)
+
+        self.assertIn("Turn it off", str(raised.exception))
+        self.assertTrue(frappe.db.exists("HD Meeting Type", MEETING_TYPE))
+
+    def test_an_agent_cannot_delete_a_type(self):
+        self.make_type("Agents keep out")
+        frappe.set_user(COLLEAGUE[0])
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                frappe.delete_doc("HD Meeting Type", "Agents keep out")
+        finally:
+            frappe.set_user("Administrator")

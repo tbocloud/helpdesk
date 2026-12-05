@@ -247,6 +247,7 @@ import {
   DEFAULT_STALE_DAYS,
   loadLeadOptions,
   leadDepartments,
+  leadTypes,
   leadOptions,
   type LeadAssignment,
   type LeadDepartment,
@@ -284,8 +285,6 @@ const props = defineProps<{
 
 const { agents } = useAgentStore();
 const formId = `lead-department-${useId()}`;
-// the two types the owner works with, until the ERP site's options say otherwise
-const FALLBACK_TYPES = ["ERP / Software", "Content / Digital Marketing"];
 
 const available = computed(() => !!leadDepartments.data?.available);
 const departments = computed(
@@ -322,8 +321,7 @@ function people(list: { user: string; full_name?: string }[]) {
 }
 
 const typeOptions = computed(() => {
-  const types =
-    (leadOptions.data as LeadOptions | undefined)?.lead_types ?? FALLBACK_TYPES;
+  const types = leadTypes(leadOptions.data as LeadOptions | undefined);
   return types.map((t) => ({ label: t, value: t }));
 });
 

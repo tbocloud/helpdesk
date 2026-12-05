@@ -54,6 +54,10 @@ OVERVIEW_ROLES = {
     PROJECT_MANAGER,
 }
 
+# see every project and task of the division (read only) and its people's work, as their
+# team's managers; Sales Managers see their team's leads on the ERP site instead
+TEAM_ROLES = {GROUP_ADMIN, DIVISION_ADMIN, DIVISION_MANAGER, PROJECT_MANAGER}
+
 
 def divisions_on() -> bool:
     return bool(frappe.db.count(DIVISION))
@@ -146,6 +150,123 @@ def overview_divisions(user: str | None = None) -> list[str]:
     return allowed
 
 
+def team_divisions(user: str | None = None) -> list[str]:
+    """The active divisions whose projects, tasks and people the user oversees as a
+    manager (`TEAM_ROLES`). Super Admins see everything anyway and get none here."""
+    return [d for d, role in memberships(user).items() if role in TEAM_ROLES]
+
+
+def division_members(divisions: list[str] | set[str]) -> set[str]:
+    """The users who are members of any of `divisions`."""
+    if not divisions:
+        return set()
+    return set(
+        frappe.get_all(
+            MEMBER,
+            filters={"parenttype": DIVISION, "parent": ("in", list(divisions))},
+            pluck="user",
+        )
+    )
+
+
+def team_scope(user: str | None = None) -> set[str] | None:
+    """Whose work the user's team views may hold, by division: None when divisions don't
+    narrow them (no divisions, or a Super Admin on "All divisions"); else the members of
+    the active division (a Super Admin, or a manager who switched), and for a manager
+    without an active division, of the divisions they oversee. Always includes the user."""
+    user = user or frappe.session.user
+    if not divisions_on():
+        return None
+    active = active_division(user)
+    if is_super_admin(user):
+        return None if not active else division_members([active]) | {user}
+    if active:
+        return division_members([active]) | {user}
+    return division_members(team_divisions(user)) | {user}
+
+
+def mobile_divisions(user: str | None = None) -> dict:
+    """The TBO Smart app's division payload (docs/tbo-smart-api.md, Divisions): every
+    division the user is in (all for a Super Admin), each with its ERP site's URL (the
+    app's HR and CRM site while it is active), currency, time zone and language; the
+    active one; and whether they may switch. Never an ERP key or secret."""
+    user = user or frappe.session.user
+    super_admin = is_super_admin(user)
+    mine = memberships(user)
+    switchable = set(switchable_divisions(user))
+    rows = frappe.get_all(
+        DIVISION,
+        filters={"status": "Active"},
+        fields=[
+            "name",
+            "division_name",
+            "country",
+            "currency",
+            "time_zone",
+            "language",
+            "crm_source",
+        ],
+        order_by="division_name asc",
+    )
+    out = []
+    for d in rows:
+        if not (super_admin or d.name in mine):
+            continue
+        role = mine.get(d.name)
+        out.append(
+            {
+                "code": d.name,
+                "name": d.division_name,
+                "country": d.country,
+                "currency": d.currency,
+                "time_zone": d.time_zone,
+                "language": d.language,
+                "erp_url": erp_url(d.crm_source),
+                "role": role,
+                "can_switch": d.name in switchable,
+                "manages": super_admin or role in OVERVIEW_ROLES,
+            }
+        )
+    return {
+        "divisions": out,
+        "active": active_division(user),
+        "can_switch": can_switch_division(user),
+        "is_super_admin": super_admin,
+    }
+
+
+def erp_url(source: str | None) -> str | None:
+    """The public URL of an ERP site (an HD CRM Source), or of the CRM connection when the
+    source reuses it; None when there is none."""
+    if not source:
+        return None
+    row = frappe.db.get_value(
+        "HD CRM Source",
+        source,
+        ["site_url", "use_crm_connection", "enabled"],
+        as_dict=True,
+    )
+    if not row or not row.enabled:
+        return None
+    url = row.site_url
+    if row.use_crm_connection:
+        url = frappe.db.get_single_value("HD CRM Settings", "site_url")
+    return (url or "").strip().rstrip("/") or None
+
+
+def is_division_manager(user: str | None = None) -> bool:
+    """A Super Admin, or someone holding a manager role in their active division (any of
+    their divisions when none is active): the app's management view."""
+    user = user or frappe.session.user
+    if is_super_admin(user):
+        return True
+    mine = memberships(user)
+    active = active_division(user)
+    if active:
+        return mine.get(active) in OVERVIEW_ROLES
+    return any(role in OVERVIEW_ROLES for role in mine.values())
+
+
 def division_condition(column: str, user: str | None = None) -> str | None:
     """SQL for a permission query: `column` is empty or one of the user's divisions.
     None when the user isn't narrowed (a Super Admin, or no divisions yet)."""
@@ -175,11 +296,27 @@ def request_division() -> str | None:
     return None
 
 
+def switchable_divisions(user: str | None = None) -> list[str]:
+    """The divisions the user may switch to: every active one for a Super Admin; for
+    anyone else, the ones they manage (an overview role). Employees and sales users work
+    in their own division and don't switch."""
+    if is_super_admin(user):
+        return user_divisions(user)
+    return [d for d, role in memberships(user).items() if role in OVERVIEW_ROLES]
+
+
+def can_switch_division(user: str | None = None) -> bool:
+    """A Super Admin (with divisions), or a manager of more than one division."""
+    if is_super_admin(user):
+        return divisions_on()
+    return len(switchable_divisions(user)) > 1
+
+
 def active_division(user: str | None = None) -> str | None:
-    """The division the user is working in: the one whose URL they came in on, else (a Super
-    Admin) the one they picked last, else their first. None means every division (a Super
-    Admin's default) or that there are no divisions. Only Super Admins switch: everyone
-    else works in their own division."""
+    """The division the user is working in: the one whose URL they came in on, else the
+    one they picked last (a Super Admin, or a manager among the divisions they manage),
+    else (not a Super Admin) their first. None means every division (a Super Admin's
+    default) or that there are no divisions."""
     user = user or frappe.session.user
     if user == "Guest" or not divisions_on():
         return None
@@ -187,24 +324,32 @@ def active_division(user: str | None = None) -> str | None:
     by_host = request_division()
     if by_host in mine:
         return by_host
-    if not is_super_admin(user):
-        return mine[0] if mine else None
     picked = frappe.defaults.get_user_default(ACTIVE_DEFAULT, user)
-    return picked if picked in mine else None
+    if is_super_admin(user):
+        return picked if picked in mine else None
+    if picked and picked in switchable_divisions(user):
+        return picked
+    return mine[0] if mine else None
 
 
 def set_active_division(division: str | None, user: str | None = None):
     user = user or frappe.session.user
-    if not is_super_admin(user):
+    super_admin = is_super_admin(user)
+    if not super_admin and not can_switch_division(user):
         frappe.throw(
             _(
-                "Only Super Admins switch divisions; you work in your own. Ask one to move you."
+                "Only Super Admins and managers of several divisions switch; you work in your own. Ask a Super Admin to move you."
             ),
             frappe.PermissionError,
         )
-    if division and division not in user_divisions(user):
+    if not division and not super_admin:
         frappe.throw(
-            _("There's no active {0} division.").format(division),
+            _("Only Super Admins see all divisions at once. Pick one of yours."),
+            frappe.PermissionError,
+        )
+    if division and division not in switchable_divisions(user):
+        frappe.throw(
+            _("You can't switch to the {0} division.").format(division),
             frappe.PermissionError,
         )
     frappe.defaults.set_user_default(ACTIVE_DEFAULT, division or "", user)
@@ -250,16 +395,26 @@ def leads_role(user: str | None = None) -> str | None:
     return role if role in ERP_SALES_ROLES else None
 
 
+def is_division_sales_user(user: str | None = None) -> bool:
+    """A Division Sales User of their active division (not a Super Admin): a salesperson who
+    works their own and allocated leads and sees none of the team's figures."""
+    user = user or frappe.session.user
+    return leads_role(user) == DIVISION_SALES_USER and not is_super_admin(user)
+
+
 def scoreboard_people(user: str | None = None) -> set[str] | None:
-    """Whose numbers the user sees on the Scoreboard: a Division Admin their division's
-    members, a Division Sales User only themselves; None for everyone else, who sees the
-    whole team as before."""
+    """Whose numbers the user sees on the Scoreboard and the app's Compete boards: a
+    Division Sales User only themselves; anyone else in a division, its members (the
+    active one); None (the whole team) for a Super Admin on "All divisions" and for
+    people in no division."""
     user = user or frappe.session.user
     role = leads_role(user)
-    if not role or is_super_admin(user):
-        return None
-    if role == DIVISION_SALES_USER:
+    if role == DIVISION_SALES_USER and not is_super_admin(user):
         return {user}
+    if not divisions_on():
+        return None
+    if not active_division(user):
+        return None
     return set(
         frappe.get_all(
             MEMBER,
@@ -357,6 +512,9 @@ def division_info(user: str | None = None) -> dict:
     user = user or frappe.session.user
     super_admin = is_super_admin(user)
     mine = memberships(user)
+    switchable = set(switchable_divisions(user))
+    active = active_division(user)
+    overview = overview_divisions(user)
     return {
         "divisions": [
             {
@@ -366,13 +524,18 @@ def division_info(user: str | None = None) -> dict:
                 "currency": d.currency,
                 "workspace_url": d.workspace_url,
                 "role": mine.get(d.name),
+                "can_switch": d.name in switchable,
             }
             for d in active_divisions()
             if super_admin or d.name in mine
         ],
-        "active_division": active_division(user),
+        "active_division": active,
+        # the overview and reports open on the active division when the person may see
+        # its figures; else on every division they may see
+        "overview_division": active if active in overview else None,
         "is_super_admin": super_admin,
+        "can_switch_division": can_switch_division(user),
         "can_manage_divisions": super_admin
         or any(role in MANAGE_ROLES for role in mine.values()),
-        "can_view_division_overview": bool(overview_divisions(user)),
+        "can_view_division_overview": bool(overview),
     }

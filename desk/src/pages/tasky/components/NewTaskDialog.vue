@@ -164,6 +164,14 @@
         />
       </div>
 
+      <PendingAttachments
+        ref="pendingAttachments"
+        v-model="files"
+        :rules="rules.data"
+        :rules-error="!!rules.error"
+        :disabled="busy"
+      />
+
       <div
         v-if="errorMessage"
         role="alert"
@@ -181,8 +189,16 @@
           variant="solid"
           type="submit"
           :form="formId"
-          :label="__('Create task')"
-          :loading="addTask.loading"
+          :label="
+            attaching
+              ? __(
+                  'Attaching {0} of {1}…',
+                  String(attaching),
+                  String(files.length)
+                )
+              : __('Create task')
+          "
+          :loading="busy"
           :disabled="
             !form.task_name.trim() ||
             !project ||
@@ -219,6 +235,8 @@ import {
 import DueDateNote from "@/components/DueDateNote.vue";
 import RequiredMark from "@/components/RequiredMark.vue";
 import EstimateInput from "./EstimateInput.vue";
+import PendingAttachments from "./PendingAttachments.vue";
+import { uploadTaskFile } from "../taskAttachments";
 import TaskDescriptionField, {
   type DraftContext,
 } from "./TaskDescriptionField.vue";
@@ -423,10 +441,50 @@ const phaseOptions = computed(() =>
   )
 );
 
+// images and videos picked before the task exists; uploaded once it's created
+const files = ref<File[]>([]);
+const pendingAttachments = ref<InstanceType<typeof PendingAttachments> | null>(
+  null
+);
+// the file being uploaded (1-based), 0 when none
+const attaching = ref(0);
+const busy = computed(() => addTask.loading || attaching.value > 0);
+
+const rules = createResource({
+  url: "helpdesk.api.task_attachments.attachment_rules",
+  cache: "tasky-attachment-rules",
+  // the picker says it couldn't load them
+  onError() {},
+});
+
+// the task is created already, so a file that fails doesn't stop the others or the dialog
+// from closing; the toast names them so they can be added from the task's details
+async function attachFiles(task: string) {
+  const failed: string[] = [];
+  for (const [i, file] of files.value.entries()) {
+    attaching.value = i + 1;
+    try {
+      await uploadTaskFile(task, file);
+    } catch (e: any) {
+      failed.push(e?.message || file.name);
+    }
+  }
+  attaching.value = 0;
+  return failed;
+}
+
 const addTask = createResource({
   url: "helpdesk.tasky.api.add_task",
-  onSuccess(data: Record<string, any>) {
-    toast.success(__("Task created"));
+  async onSuccess(data: Record<string, any>) {
+    const failed = files.value.length ? await attachFiles(data.name) : [];
+    if (failed.length)
+      toast.warning(
+        __(
+          "Task created, but some files weren't attached: {0}. Add them from the task's details.",
+          failed.join(" ")
+        )
+      );
+    else toast.success(__("Task created"));
     emit("created", data);
     emit("update:open", false);
   },
@@ -447,6 +505,9 @@ watch(
   (open) => {
     if (!open) return;
     resetForm();
+    files.value = [];
+    pendingAttachments.value?.reset();
+    rules.fetch();
     addTask.reset();
     pickedProject.value = null;
     if (props.projectId) {
@@ -475,7 +536,7 @@ watch(pickedProject, (picked) => {
 });
 
 function submit() {
-  if (!form.task_name.trim() || !project.value || addTask.loading) return;
+  if (!form.task_name.trim() || !project.value || busy.value) return;
   addTask.submit({
     project: project.value,
     task_name: form.task_name.trim(),

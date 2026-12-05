@@ -6,6 +6,7 @@
 export const CONTENT_ROUTES = new Set([
   "ContentCalendar",
   "ContentReport",
+  "ContentReach",
   "ContentPlans",
   "Performance",
 ]);
@@ -50,16 +51,23 @@ export const SALES_EMPLOYEE_ROUTES = new Set([
   "LeadNewProposal",
   "LeadProposalSetup",
   "AssignLeads",
+  "LeadChecklists",
   // a Sales Manager of a division (docs/divisions.md)
   "DivisionOverview",
+  "DivisionLeads",
   "DivisionReports",
   "SalesTargets",
   "TeamTargets",
+  "SalesTeam",
   "MyTargets",
+  "LeadReport",
   "Expenses",
   "TeamDashboard",
   // their meetings, holidays and leave; the server lists them no tasks
   "WorkCalendar",
+  // their own meetings (no Team view) and the meeting types, to schedule calls
+  "Meetings",
+  "MeetingTypes",
   "Notifications",
   "Invalid Page",
   // shown only to who may use it (authStore.canUseCompanyKnowledge): sales read the offers
@@ -73,6 +81,7 @@ export const CONTENT_TEAM_ROUTES = new Set([
   "Lead",
   "ContentCalendar",
   "ContentReport",
+  "ContentReach",
   "Performance",
   "TaskyProjects",
   "TaskyProject",

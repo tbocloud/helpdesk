@@ -103,6 +103,21 @@
             <LucideCircleCheck class="size-4" aria-hidden="true" />
           </template>
         </Button>
+        <!-- the client said yes outside the page (email, a call, a signed copy) -->
+        <Button
+          v-if="proposal.can_mark_accepted"
+          size="md"
+          :label="__('Mark accepted')"
+          :tooltip="
+            __('The client accepted by email, on a call or on a signed copy')
+          "
+          @click="showAccept = true"
+        >
+          <!-- its icon only on a phone (the label stays its accessible name) -->
+          <template #[iconSlot]>
+            <LucideCircleCheck class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
         <Button
           v-if="proposal.can_write && canSendStatus"
           variant="solid"
@@ -445,10 +460,28 @@
               >
                 {{ __("Price") }}
               </h2>
-              <fieldset
-                :disabled="!editable || !proposal.can_price"
-                class="min-w-0"
-              >
+              <!-- a site before proposals without price sends no with_price -->
+              <template v-if="proposal.with_price !== undefined">
+                <TabButtons
+                  v-if="editable"
+                  :model-value="form.with_price ? 'with' : 'without'"
+                  :aria-label="__('Show the price')"
+                  :options="priceOptions"
+                  class="w-fit"
+                  @update:model-value="form.with_price = $event === 'with'"
+                />
+                <p v-else class="text-p-sm text-ink-gray-7">
+                  {{ form.with_price ? __("With price") : __("Without price") }}
+                </p>
+                <p v-if="!form.with_price" class="text-p-sm text-ink-gray-6">
+                  {{
+                    __(
+                      "The client reads “Commercials shared separately”. Once they accept, a quotation priced from these prices is made for them to accept."
+                    )
+                  }}
+                </p>
+              </template>
+              <fieldset :disabled="!editable" class="min-w-0">
                 <ProposalPriceEstimate
                   v-model:scoping="form.scoping"
                   v-model:prices="modulePrices"
@@ -538,7 +571,8 @@
                 :headings="kind?.default_headings"
                 :valid-till="form.valid_till"
                 :sections="form.sections"
-                :quotation="proposal.quotation"
+                :quotation="form.with_price ? proposal.quotation : null"
+                :without-price="isProposal && !form.with_price"
                 :pricing-mode="proposal.pricing_mode || 'Itemised'"
                 :modules="form.modules"
                 :letter-head="letterHeadPreview"
@@ -575,6 +609,17 @@
             )
           "
           required
+        />
+        <FormControl
+          v-model="sendForm.cc"
+          type="email"
+          :label="__('Cc')"
+          :placeholder="__('accounts@client.example')"
+          :description="
+            __(
+              'Optional. People who get a copy, such as the client\'s accounts team or your manager. Separate addresses with commas.'
+            )
+          "
         />
         <p
           v-if="editable"
@@ -619,6 +664,12 @@
       </template>
     </Dialog>
 
+    <ProposalAcceptedDialog
+      v-model:open="showAccept"
+      :lead-id="leadId"
+      @saved="detail.reload()"
+    />
+
     <!-- one confirm for the actions that can't be undone or write over edits -->
     <Dialog v-model:open="confirm.open" :title="confirm.title" size="md">
       <p class="text-p-base text-ink-gray-7">{{ confirm.message }}</p>
@@ -640,6 +691,7 @@
 <script setup lang="ts">
 import { shortDate } from "@/pages/tasky/taskMeta";
 import LayoutHeader from "@/components/LayoutHeader.vue";
+import { useOwnBackButton } from "@/composables/goBack";
 import { useScreenSize } from "@/composables/screen";
 import TaskyBadge from "@/components/TaskyBadge.vue";
 import TaskyState from "@/components/TaskyState.vue";
@@ -652,6 +704,7 @@ import {
   Dialog,
   Dropdown,
   FormControl,
+  TabButtons,
   toast,
 } from "frappe-ui";
 import { computed, reactive, ref, useId, watch } from "vue";
@@ -668,6 +721,7 @@ import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import ClientProfileForm from "./ClientProfileForm.vue";
 import DocumentQuestionnaire from "./DocumentQuestionnaire.vue";
+import ProposalAcceptedDialog from "./ProposalAcceptedDialog.vue";
 import ProposalAssistant from "./ProposalAssistant.vue";
 import ProposalBlocks from "./ProposalBlocks.vue";
 import ProposalPaymentTermsField from "./ProposalPaymentTermsField.vue";
@@ -699,6 +753,7 @@ import {
 
 const props = defineProps<{ leadId: string; proposalId: string }>();
 const router = useRouter();
+useOwnBackButton();
 const { isMobileView } = useScreenSize();
 const sendFormId = `proposal-send-${useId()}`;
 const priceTitleId = `proposal-price-${useId()}`;
@@ -720,8 +775,14 @@ const form = reactive({
   scoping: emptyScoping() as Scoping,
   modules: [] as ProposalModule[],
   sections: [] as ProposalSection[],
+  /** false: the proposal goes without its price (TBO Smart's client-documents.md §1.2) */
+  with_price: true,
 });
 const saved = ref("");
+const priceOptions = [
+  { label: __("With price"), value: "with" },
+  { label: __("Without price"), value: "without" },
+];
 
 /** The catalogue with each module's price as the proposal has it (an Item's rate, say). */
 const priceCatalogue = computed(
@@ -768,6 +829,7 @@ function setProposal(p: Proposal) {
   form.scoping = { ...emptyScoping(), ...(p.scoping || {}) };
   form.modules = (p.modules || []).map((m) => ({ ...m }));
   form.sections = p.sections.map((s) => ({ ...s }));
+  form.with_price = p.with_price !== false;
   saved.value = snapshot();
 }
 
@@ -1085,6 +1147,9 @@ function save() {
             client_profile: form.client_profile,
             scoping: form.scoping,
             modules: form.modules,
+            ...(proposal.value?.with_price !== undefined
+              ? { with_price: form.with_price ? 1 : 0 }
+              : {}),
           }
         : {}),
     },
@@ -1208,16 +1273,27 @@ const revisionResource = createResource({
   },
 });
 
+// --- accepted outside the page ---
+
+const showAccept = ref(false);
+const iconSlot = computed(() => (isMobileView.value ? "icon" : "prefix"));
+
 // --- send ---
 
 const showPricing = ref(false);
 const showSend = ref(false);
 const sendError = ref("");
-const sendForm = reactive({ recipients: "", message: "", attach_pdf: false });
+const sendForm = reactive({
+  recipients: "",
+  cc: "",
+  message: "",
+  attach_pdf: false,
+});
 
 function openSend() {
   sendForm.recipients =
     proposal.value?.tracking.sent_to || proposal.value?.lead_email || "";
+  sendForm.cc = "";
   sendForm.message = "";
   sendForm.attach_pdf = false;
   sendError.value = "";
@@ -1286,6 +1362,7 @@ async function send() {
   sendResource.submit({
     name: props.proposalId,
     recipients: sendForm.recipients,
+    cc: sendForm.cc,
     message: sendForm.message,
     attach_pdf: sendForm.attach_pdf ? 1 : 0,
   });

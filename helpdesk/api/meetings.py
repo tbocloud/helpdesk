@@ -1,26 +1,62 @@
-"""Teams meetings scheduled from a ticket or a task (see helpdesk.teams_meetings)."""
+"""Meetings: Teams meetings scheduled from a ticket or a task (see helpdesk.teams_meetings),
+and the team's own meetings on the Meetings page, with their minutes (docs/meetings.md)."""
 
 import json
+import re
+from urllib.parse import urlparse
 
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, cint, get_datetime, now_datetime
+from frappe.query_builder import Case
+from frappe.query_builder.functions import Count, IfNull
+from frappe.utils import (
+    add_days,
+    add_to_date,
+    cint,
+    format_date,
+    format_datetime,
+    get_datetime,
+    getdate,
+    now_datetime,
+    nowdate,
+)
 
 from helpdesk import teams_meetings
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import (
+    ACCEPTED,
+    ASSIGNED,
     CANCELLED,
+    COMPLETED,
+    IN_PROGRESS,
     MAX_DURATION,
     MEETING_GAP,
     MIN_DURATION,
     REFERENCE_DOCTYPES,
+    REQUESTED,
     SCHEDULED,
+    START_EARLY,
     people_in_meetings,
 )
-from helpdesk.utils import agent_only, is_chat_placeholder_email
-from helpdesk.work_reminders import _assignees
+from helpdesk.utils import (
+    agent_only,
+    is_chat_placeholder_email,
+    report_brand,
+    send_report_pdf,
+)
+from helpdesk.work_reminders import _assignees, notify_users
 
 PAST_MEETINGS = 5
 MAX_SUGGESTIONS = 10
+MINUTES = "HD Meeting Minutes"
+# the meetings read for the client names added by hand (Other clients)
+OTHER_CLIENT_ROWS = 2000
+MANAGER_ROLES = {"Agent Manager", "System Manager"}
+# the Meetings page: its cards, and the list under them a page at a time
+BOARD_VIEWS = ("all", "today", "upcoming", "completed", "cancelled")
+BOARD_SORTS = ("date_asc", "date_desc", "client", "type")
+BOARD_PAGE = 50
+MAX_CLIENTS = 200
+MAX_PICKS = 8
 # addresses that can never receive an invitation (RFC 2606 test names, chat stand-ins)
 UNDELIVERABLE_DOMAINS = ("example.com", "example.org", "example.net", "localhost")
 UNDELIVERABLE_SUFFIXES = (".test", ".invalid", ".localhost")
@@ -51,7 +87,10 @@ def get_meetings(reference_doctype: str, reference_name: str | int) -> dict:
     )
     now = now_datetime()
     upcoming = [
-        r for r in rows if r.status == SCHEDULED and get_datetime(r.ends_on) >= now
+        r
+        for r in rows
+        if r.status == IN_PROGRESS
+        or (r.status == SCHEDULED and get_datetime(r.ends_on) >= now)
     ]
     earlier = [r for r in rows if r not in upcoming][-PAST_MEETINGS:][::-1]
     for row in upcoming + earlier:
@@ -109,9 +148,8 @@ def schedule_meeting(
     agenda: str | None = None,
 ) -> dict:
     """Creates the Teams meeting in Outlook (invitations go out) and records it."""
+    # any time, a past one too (a meeting already held, to record with its minutes)
     start = get_datetime(starts_on)
-    if start < add_to_date(now_datetime(), minutes=-5):
-        frappe.throw(_("Pick a time in the future."))
     return _create_meeting(
         reference_doctype, reference_name, subject, start, duration, attendees, agenda
     )
@@ -203,6 +241,8 @@ def cancel_meeting(meeting: str, reason: str | None = None) -> dict:
             ),
             frappe.PermissionError,
         )
+    if doc.status != SCHEDULED:
+        frappe.throw(_("Only a meeting that hasn't started can be cancelled."))
     reason = (reason or "").strip()
     if not reason:
         frappe.throw(_("Write why the meeting is cancelled."))
@@ -260,22 +300,37 @@ def schedule_team_meeting(
     meeting_type: str | None = None,
     agenda: str | None = None,
     teams_link: int | str = 0,
+    requested: str | list | None = None,
+    client: str | None = None,
+    customer: str | None = None,
+    lead: str | None = None,
+    parent_meeting: str | None = None,
+    meeting_link: str | None = None,
 ) -> dict:
     """An internal meeting, about no ticket or task, with active employees who are
-    free then. Everyone invited is notified; with `teams_link` Outlook also sends the
-    invitations with a Teams link."""
-    start, end = _meeting_times(starts_on, ends_on)
-    if start < add_to_date(now_datetime(), minutes=-5):
-        frappe.throw(_("Pick a time in the future."))
-    subject = (subject or "").strip()
-    if not subject:
-        frappe.throw(_("Write what the meeting is for."))
-    if meeting_type and frappe.db.get_value(
-        "HD Meeting Type", meeting_type, "disabled"
-    ) in (None, 1):
-        frappe.throw(_("Pick a meeting type that is in use."))
-    people = _invited_employees(attendees, start, end)
+    free then: `attendees` are assigned to it, `requested` are asked and accept or
+    decline. Each is told which. With `teams_link` Outlook also sends the
+    invitations with a Teams link; otherwise `meeting_link` (a Google Meet or Zoom
+    link, say) is the link the emails, reminders and the meeting give to join.
+
+    The client is a `customer`, a `lead`, or a `client` name typed in. A meeting that
+    follows up `parent_meeting` takes that meeting's action items as its agenda when
+    none is written; any other needs an agenda."""
+    values, people, asked = _team_meeting_values(
+        subject,
+        starts_on,
+        ends_on,
+        attendees,
+        requested,
+        meeting_type,
+        agenda,
+        client,
+        customer,
+        lead,
+        parent_meeting,
+    )
     teams = bool(cint(teams_link))
+    link = None if teams else _meeting_link(meeting_link)
     if teams and not teams_meetings.is_enabled():
         frappe.throw(
             _(
@@ -287,16 +342,12 @@ def schedule_team_meeting(
     meeting = frappe.get_doc(
         {
             "doctype": "HD Meeting",
-            "subject": subject,
-            "meeting_type": meeting_type or None,
-            "starts_on": start,
-            "ends_on": end,
+            **values,
             "organizer": teams_meetings.organizer_mailbox()
             if teams
             else frappe.db.get_value("User", me, "email"),
             "scheduled_by": me,
-            "agenda": (agenda or "").strip(),
-            "attendees": [{"email": p.email, "full_name": p.full_name} for p in people],
+            "join_url": link,
         }
     )
     meeting.insert(ignore_permissions=True)
@@ -306,17 +357,251 @@ def schedule_team_meeting(
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not created"))
         meeting.save(ignore_permissions=True)
-    invited = _("{0} invited you to a meeting on {1}: {2}").format(
-        frappe.utils.get_fullname(me), meeting.when_label(), meeting.subject
-    )
-    meeting.notify_staff(invited, skip_user=me, deliver=False)
-    meeting.email_attendees(
-        _("Meeting invitation: {0} on {1}").format(
-            meeting.subject, meeting.when_label()
-        ),
-        invited,
-    )
+    _tell_invited(meeting, people, asked)
     return {"name": meeting.name, "join_url": meeting.join_url}
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def update_team_meeting(
+    meeting: str,
+    subject: str,
+    starts_on: str,
+    ends_on: str,
+    attendees: str | list,
+    meeting_type: str | None = None,
+    agenda: str | None = None,
+    requested: str | list | None = None,
+    client: str | None = None,
+    customer: str | None = None,
+    lead: str | None = None,
+    parent_meeting: str | None = None,
+    meeting_link: str | None = None,
+) -> dict:
+    """The organizer changes a team meeting that hasn't started, as it was scheduled
+    (schedule_team_meeting). People added are invited, people removed are told, and
+    the others hear of a new time or new details; a Teams meeting is changed in
+    Outlook, which sends the attendees the update, and keeps its Teams link."""
+    doc = _changeable(meeting)
+    if doc.status != SCHEDULED:
+        frappe.throw(_("Only a meeting that hasn't started can be changed."))
+    if doc.reference_doctype:
+        frappe.throw(_("A meeting about a ticket or task is changed from it."))
+    values, people, asked = _team_meeting_values(
+        subject,
+        starts_on,
+        ends_on,
+        attendees,
+        requested,
+        meeting_type,
+        agenda,
+        client,
+        customer,
+        lead,
+        parent_meeting,
+        exclude=doc.name,
+    )
+    if not doc.external_id:
+        values["join_url"] = _meeting_link(meeting_link)
+    before = {a.email: a for a in doc.attendees}
+    moved = get_datetime(values["starts_on"]) != get_datetime(doc.starts_on) or (
+        get_datetime(values["ends_on"]) != get_datetime(doc.ends_on)
+    )
+    details_changed = moved or any(
+        (values[key] or None) != (doc.get(key) or None)
+        for key in (
+            "subject",
+            "meeting_type",
+            "agenda",
+            "client",
+            "customer",
+            "lead",
+            "join_url",
+        )
+        if key in values
+    )
+    for row in values["attendees"]:
+        kept = before.get(row["email"])
+        # a requested person keeps their answer while they stay requested
+        if kept and kept.role == row["role"]:
+            row["response"] = kept.response
+    doc.update({k: v for k, v in values.items() if k != "attendees"})
+    doc.set("attendees", values["attendees"])
+    if moved:
+        doc.reset_reminders()
+    if doc.external_id:
+        try:
+            teams_meetings.update_event(doc)
+        except teams_meetings.GraphError as e:
+            frappe.throw(str(e), title=_("Meeting not changed"))
+    doc.save(ignore_permissions=True)
+
+    now = {a.email: a.role for a in doc.attendees}
+    new_people = [
+        p
+        for p in people
+        if (email := (p.email or "").lower()) not in before
+        or before[email].role != now[email]
+    ]
+    _tell_invited(
+        doc, new_people, [u for u in asked if u in {p.user for p in new_people}]
+    )
+    who = frappe.utils.get_fullname(frappe.session.user)
+    removed = [email for email in before if email not in now]
+    if removed:
+        text = _("{0} removed you from the meeting on {1}: {2}").format(
+            who, doc.when_label(), doc.subject
+        )
+        _notify_emails(doc, removed, text)
+        doc.email_attendees(
+            _("Removed from meeting: {0}").format(doc.subject), text, emails=removed
+        )
+    told = {(p.email or "").lower() for p in new_people}
+    stayed = [email for email in now if email not in told and email in before]
+    if stayed and details_changed:
+        text = (
+            _("{0} moved the meeting to {1}: {2}")
+            if moved
+            else _("{0} changed the meeting on {1}: {2}")
+        ).format(who, doc.when_label(), doc.subject)
+        _notify_emails(doc, stayed, text)
+        doc.email_attendees(
+            _("Meeting changed: {0} on {1}").format(doc.subject, doc.when_label()),
+            text,
+            emails=stayed,
+        )
+    return _meeting_detail(doc)
+
+
+def _team_meeting_values(
+    subject,
+    starts_on,
+    ends_on,
+    attendees,
+    requested,
+    meeting_type,
+    agenda,
+    client,
+    customer,
+    lead,
+    parent_meeting,
+    exclude: str | None = None,
+) -> tuple[dict, list[dict], list[str]]:
+    """A team meeting's fields, checked: (values, the people invited, the users only
+    requested). `exclude` is the meeting being changed, which keeps no one busy."""
+    # any time, a past one too (a meeting already held, to record with its minutes)
+    start, end = _meeting_times(starts_on, ends_on)
+    subject = (subject or "").strip()
+    if not subject:
+        frappe.throw(_("Write what the meeting is for."))
+    if not meeting_type:
+        frappe.throw(_("Pick the meeting type."))
+    if frappe.db.get_value("HD Meeting Type", meeting_type, "disabled") in (None, 1):
+        frappe.throw(_("Pick a meeting type that is in use."))
+    if parent_meeting:
+        _viewable(parent_meeting)
+    agenda = (agenda or "").strip() or (
+        parent_agenda(parent_meeting) if parent_meeting else ""
+    )
+    if not agenda:
+        frappe.throw(_("Write the agenda: what the meeting will go through."))
+    if customer and not frappe.db.exists("HD Customer", customer):
+        frappe.throw(_("Customer {0} was not found.").format(customer))
+    if lead and not customer and not _can_see_lead(lead):
+        frappe.throw(_("Lead {0} was not found.").format(lead))
+    assigned = _user_list(attendees)
+    asked = [u for u in _user_list(requested) if u not in assigned]
+    people = _invited_employees(assigned + asked, start, end, exclude)
+    values = {
+        "subject": subject,
+        "meeting_type": meeting_type,
+        "starts_on": start,
+        "ends_on": end,
+        "agenda": agenda,
+        "customer": customer or None,
+        "lead": None if customer else lead or None,
+        "client": None if customer or lead else (client or "").strip() or None,
+        "parent_meeting": parent_meeting or None,
+        "attendees": [
+            {
+                "email": (p.email or "").lower(),
+                "full_name": p.full_name,
+                "role": REQUESTED if p.user in asked else ASSIGNED,
+            }
+            for p in people
+        ],
+    }
+    return values, people, asked
+
+
+def _meeting_link(link: str | None) -> str | None:
+    """The link typed in to join the meeting (Google Meet, Zoom...), checked."""
+    link = (link or "").strip()
+    if not link:
+        return None
+    url = urlparse(link)
+    if url.scheme not in ("http", "https") or "." not in url.netloc or " " in link:
+        frappe.throw(_("The meeting link must be a web address starting with https://"))
+    return link
+
+
+def _tell_invited(meeting, people: list[dict], asked: list[str]):
+    """Tells each of `people` they were assigned to the meeting, or asked to attend."""
+    me = frappe.session.user
+    who = frappe.utils.get_fullname(me)
+    when = meeting.when_label()
+    for role, users, message, subject_line in (
+        (
+            ASSIGNED,
+            [p.user for p in people if p.user not in asked],
+            _("{0} assigned you to a meeting on {1}: {2}").format(
+                who, when, meeting.subject
+            ),
+            _("Meeting assigned: {0} on {1}").format(meeting.subject, when),
+        ),
+        (
+            REQUESTED,
+            [p.user for p in people if p.user in asked],
+            _(
+                "{0} requested you to attend a meeting on {1}: {2}. Accept or decline it in TBO Support."
+            ).format(who, when, meeting.subject),
+            _("Meeting request: {0} on {1}").format(meeting.subject, when),
+        ),
+    ):
+        if not users:
+            continue
+        notify_users(
+            [u for u in users if u != me],
+            meeting.doctype,
+            meeting.name,
+            message,
+            chat_or_email=False,
+            once=False,
+        )
+        emails = {(p.email or "").lower() for p in people if p.user in users}
+        meeting.email_attendees(
+            subject_line,
+            message,
+            emails=[a.email for a in meeting.attendees if a.email in emails],
+        )
+
+
+def _notify_emails(meeting, emails: list[str], message: str):
+    """A note in the panel for the staff among `emails`, but me."""
+    users = frappe.get_all("User", filters={"email": ("in", emails)}, pluck="name")
+    notify_users(
+        [u for u in users if u != frappe.session.user],
+        meeting.doctype,
+        meeting.name,
+        message,
+        chat_or_email=False,
+        once=False,
+    )
+
+
+def _user_list(value) -> list[str]:
+    users = value if isinstance(value, list) else json.loads(value or "[]")
+    return list(dict.fromkeys(u for u in users if u))
 
 
 def _meeting_times(starts_on: str, ends_on: str):
@@ -357,11 +642,12 @@ def _active_employees(users: list[str] | None = None) -> list[dict]:
     return query.run(as_dict=True)
 
 
-def _invited_employees(attendees, start, end) -> list[dict]:
+def _invited_employees(
+    users: list[str], start, end, exclude: str | None = None
+) -> list[dict]:
     """The people to invite: each an active employee who is free at that time,
-    with MEETING_GAP minutes clear of their other meetings."""
-    users = attendees if isinstance(attendees, list) else json.loads(attendees or "[]")
-    users = list(dict.fromkeys(u for u in users if u))
+    with MEETING_GAP minutes clear of their other meetings (not `exclude`, the
+    meeting being changed)."""
     if not users:
         frappe.throw(_("Add at least one person."))
     people = _active_employees(users)
@@ -372,7 +658,7 @@ def _invited_employees(attendees, start, end) -> list[dict]:
                 ", ".join(sorted(missing))
             )
         )
-    busy = people_in_meetings(start, end)
+    busy = people_in_meetings(start, end, exclude=exclude)
     clashing = [p for p in people if (p.email or "").lower() in busy]
     if clashing:
         frappe.throw(
@@ -417,10 +703,27 @@ def _reference(doctype: str, name):
 
 
 def can_change_meeting(meeting) -> bool:
+    """The organizer, or a manager: who may cancel, start, stop and write the minutes."""
     user = frappe.session.user
     return meeting.scheduled_by == user or bool(
-        {"Agent Manager", "System Manager"} & set(frappe.get_roles(user))
+        MANAGER_ROLES & set(frappe.get_roles(user))
     )
+
+
+def can_see_minutes(meeting) -> bool:
+    """The minutes of meeting are the organizer's alone: only whoever scheduled the
+    meeting writes, views and downloads them (not the people in it, nor managers)."""
+    return bool(meeting.scheduled_by) and meeting.scheduled_by == frappe.session.user
+
+
+def _with_minutes_access(name: str):
+    doc = _viewable(name)
+    if not can_see_minutes(doc):
+        frappe.throw(
+            _("Only the person who scheduled this meeting can see its minutes."),
+            frappe.PermissionError,
+        )
+    return doc
 
 
 def _default_subject(reference) -> str:
@@ -550,3 +853,838 @@ def _parse_attendees(attendees) -> list[dict]:
         if isinstance(item, dict) and (item.get("email") or "").strip():
             rows.append(item)
     return rows
+
+
+# --- the Meetings page (docs/meetings.md) ---
+
+
+def visible_meetings(Meeting, user: str):
+    """The criterion for the meetings that are `user`'s own: those they scheduled or
+    are invited to."""
+    Attendee = frappe.qb.DocType("HD Meeting Attendee")
+    email = (frappe.db.get_value("User", user, "email") or user).lower()
+    invited = (
+        frappe.qb.from_(Attendee)
+        .select(Attendee.parent)
+        .where(Attendee.parenttype == "HD Meeting")
+        .where(Attendee.email == email)
+    )
+    return (Meeting.scheduled_by == user) | Meeting.name.isin(invited)
+
+
+def _team_scope(team) -> bool:
+    """Everyone's meetings instead of my own: for project leads and managers."""
+    from helpdesk.api.work import can_see_overview
+
+    if not cint(team):
+        return False
+    if not can_see_overview():
+        frappe.throw(
+            _("Only project leads and managers can see the team's meetings."),
+            frappe.PermissionError,
+        )
+    return True
+
+
+@frappe.whitelist()
+@agent_only
+def get_meeting_board(
+    view: str = "today",
+    sort: str = "date_asc",
+    client: str | None = None,
+    meeting_type: str | None = None,
+    search: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    team: int | str = 0,
+    start: int | str = 0,
+) -> dict:
+    """The Meetings page: a count for each card, and a page of the meetings in `view`
+    (today: today's, but the cancelled; upcoming: scheduled from tomorrow; completed;
+    cancelled; all), filtered and in `sort` order. `type_counts`: the meetings of each
+    type in `view` with the other filters, for the small type cards (every type in
+    use, and a turned-off one that still has meetings)."""
+    from helpdesk.api.work import can_see_overview
+
+    if view not in BOARD_VIEWS:
+        frappe.throw(_("Unknown view: {0}").format(view))
+    if sort not in BOARD_SORTS:
+        frappe.throw(_("Unknown order: {0}").format(sort))
+    team = _team_scope(team)
+    Meeting = frappe.qb.DocType("HD Meeting")
+    mine = None if team else visible_meetings(Meeting, frappe.session.user)
+    criteria = [c for c in (mine,) if c is not None]
+    if client:
+        criteria.append(Meeting.client == client)
+    term = (search or "").strip()
+    if term:
+        criteria.append(
+            Meeting.subject.like(f"%{term}%") | Meeting.client.like(f"%{term}%")
+        )
+    if from_date:
+        criteria.append(Meeting.starts_on >= getdate(from_date))
+    if to_date:
+        criteria.append(Meeting.starts_on < add_days(getdate(to_date), 1))
+    today = getdate(nowdate())
+    tomorrow = add_days(today, 1)
+    views = {
+        "all": None,
+        "today": (Meeting.status != CANCELLED)
+        & (Meeting.starts_on >= today)
+        & (Meeting.starts_on < tomorrow),
+        "upcoming": (Meeting.status == SCHEDULED) & (Meeting.starts_on >= tomorrow),
+        "completed": Meeting.status == COMPLETED,
+        "cancelled": Meeting.status == CANCELLED,
+    }
+
+    # the type cards count across types, so every filter but the type
+    by_type = list(criteria)
+    if meeting_type:
+        criteria.append(Meeting.meeting_type == meeting_type)
+
+    def where(query, extra=None, base=None):
+        for criterion in [*(criteria if base is None else base), extra]:
+            if criterion is not None:
+                query = query.where(criterion)
+        return query
+
+    counts = {
+        key: where(
+            frappe.qb.from_(Meeting).select(Count(Meeting.name)), criterion
+        ).run()[0][0]
+        for key, criterion in views.items()
+    }
+    query = where(
+        frappe.qb.from_(Meeting).select(
+            Meeting.name,
+            Meeting.subject,
+            Meeting.meeting_type,
+            Meeting.starts_on,
+            Meeting.ends_on,
+            Meeting.status,
+            Meeting.client,
+            Meeting.scheduled_by,
+            Meeting.join_url,
+            Meeting.reference_doctype,
+            Meeting.reference_name,
+        ),
+        views[view],
+    )
+    if sort in ("client", "type"):
+        column = Meeting.client if sort == "client" else Meeting.meeting_type
+        # meetings without one go last
+        query = query.orderby(column.isnull()).orderby(column)
+    query = query.orderby(
+        Meeting.starts_on,
+        order=frappe.qb.desc if sort == "date_desc" else frappe.qb.asc,
+    )
+    offset = max(cint(start), 0)
+    rows = query.limit(BOARD_PAGE + 1).offset(offset).run(as_dict=True)
+    per_type = dict(
+        where(
+            frappe.qb.from_(Meeting)
+            .select(Meeting.meeting_type, Count(Meeting.name))
+            .where(Meeting.meeting_type.isnotnull())
+            .groupby(Meeting.meeting_type),
+            views[view],
+            base=by_type,
+        ).run()
+    )
+    types = frappe.get_all(
+        "HD Meeting Type", fields=["name", "disabled"], order_by="name asc"
+    )
+    type_counts = [
+        {"type": t.name, "count": per_type.get(t.name, 0)}
+        for t in types
+        if not t.disabled or per_type.get(t.name)
+    ]
+    clients = frappe.qb.from_(Meeting).select(Meeting.client).distinct()
+    if mine is not None:
+        clients = clients.where(mine)
+    return {
+        "meetings": _board_rows(rows[:BOARD_PAGE]),
+        "has_more": len(rows) > BOARD_PAGE,
+        "counts": counts,
+        "type_counts": type_counts,
+        "clients": clients.where(Meeting.client.isnotnull())
+        .orderby(Meeting.client)
+        .limit(MAX_CLIENTS)
+        .run(pluck=True),
+        "can_see_team": can_see_overview(),
+    }
+
+
+def _board_rows(rows: list[dict]) -> list[dict]:
+    names = [row.name for row in rows]
+    people = _people_of(names)
+    with_minutes = (
+        set(
+            frappe.get_all(MINUTES, filters={"meeting": ("in", names)}, pluck="meeting")
+        )
+        if names
+        else set()
+    )
+    organizers = _full_names({row.scheduled_by for row in rows if row.scheduled_by})
+    me = _my_email()
+    out = []
+    for row in rows:
+        attendees = people.get(row.name, [])
+        mine = next((a for a in attendees if a["email"] == me), None)
+        out.append(
+            {
+                **row,
+                "starts_on": str(get_datetime(row.starts_on)),
+                "ends_on": str(get_datetime(row.ends_on)),
+                "organizer_name": organizers.get(row.scheduled_by) or row.scheduled_by,
+                "attendees": attendees,
+                "has_minutes": row.name in with_minutes,
+                "can_see_minutes": can_see_minutes(row),
+                "my_role": mine and mine["role"],
+                "my_response": mine and mine["response"],
+                "can_manage": can_change_meeting(row),
+                "can_start": _can_start(row),
+            }
+        )
+    return out
+
+
+def _people_of(meetings: list[str]) -> dict[str, list[dict]]:
+    """{meeting: [{email, full_name, role, response, image}]}, in the order invited."""
+    if not meetings:
+        return {}
+    rows = frappe.get_all(
+        "HD Meeting Attendee",
+        filters={"parenttype": "HD Meeting", "parent": ("in", meetings)},
+        fields=["parent", "email", "full_name", "role", "response"],
+        order_by="idx asc",
+    )
+    images = dict(
+        frappe.get_all(
+            "User",
+            filters={"email": ("in", list({r.email for r in rows}) or [""])},
+            fields=["email", "user_image"],
+            as_list=True,
+        )
+    )
+    people: dict[str, list[dict]] = {}
+    for row in rows:
+        people.setdefault(row.parent, []).append(
+            {
+                "email": row.email,
+                "full_name": row.full_name or row.email,
+                "role": row.role or ASSIGNED,
+                "response": row.response or None,
+                "image": images.get(row.email),
+            }
+        )
+    return people
+
+
+def _full_names(users: set[str]) -> dict[str, str]:
+    if not users:
+        return {}
+    return dict(
+        frappe.get_all(
+            "User",
+            filters={"name": ("in", list(users))},
+            fields=["name", "full_name"],
+            as_list=True,
+        )
+    )
+
+
+def _can_start(meeting) -> bool:
+    return (
+        meeting.status == SCHEDULED
+        and can_change_meeting(meeting)
+        and now_datetime()
+        >= add_to_date(get_datetime(meeting.starts_on), minutes=-START_EARLY)
+    )
+
+
+def can_view_meeting(meeting) -> bool:
+    """Its organizer, the people invited, whoever may read its ticket or task, and
+    project leads and managers (who see the team's meetings)."""
+    from helpdesk.api.work import can_see_overview
+
+    user = frappe.session.user
+    if meeting.scheduled_by == user or MANAGER_ROLES & set(frappe.get_roles(user)):
+        return True
+    if _my_email() in {a.email for a in meeting.attendees}:
+        return True
+    if meeting.reference_doctype and frappe.has_permission(
+        meeting.reference_doctype, doc=meeting.reference_name
+    ):
+        return True
+    return can_see_overview()
+
+
+def _viewable(name: str):
+    doc = frappe.get_doc("HD Meeting", name)
+    if not can_view_meeting(doc):
+        frappe.throw(_("You can't open this meeting."), frappe.PermissionError)
+    return doc
+
+
+def _changeable(name: str):
+    doc = _viewable(name)
+    if not can_change_meeting(doc):
+        frappe.throw(
+            _(
+                "Only the person who scheduled this meeting or an Agent Manager can do this."
+            ),
+            frappe.PermissionError,
+        )
+    return doc
+
+
+@frappe.whitelist()
+@agent_only
+def get_meeting(meeting: str) -> dict:
+    """Everything about one meeting, for its details on the Meetings page."""
+    return _meeting_detail(_viewable(meeting))
+
+
+def _meeting_detail(doc) -> dict:
+    parent = (
+        frappe.db.get_value(
+            "HD Meeting",
+            doc.parent_meeting,
+            ["name", "subject", "starts_on", "status"],
+            as_dict=True,
+        )
+        if doc.parent_meeting
+        else None
+    )
+    follow_ups = frappe.get_all(
+        "HD Meeting",
+        filters={"parent_meeting": doc.name, "status": ("!=", CANCELLED)},
+        fields=["name", "subject", "starts_on", "status"],
+        order_by="starts_on asc",
+    )
+    attendees = _people_of([doc.name]).get(doc.name, [])
+    me = _my_email()
+    mine = next((a for a in attendees if a["email"] == me), None)
+    return {
+        "name": doc.name,
+        "subject": doc.subject,
+        "meeting_type": doc.meeting_type,
+        "starts_on": str(get_datetime(doc.starts_on)),
+        "ends_on": str(get_datetime(doc.ends_on)),
+        "status": doc.status,
+        "client": doc.client,
+        "customer": doc.customer,
+        "lead": doc.lead,
+        # starting a meeting with a lead opens its discovery checklist while something is
+        # left, as that meeting's round (docs/lead-checklists.md)
+        **_lead_checklist_state(doc),
+        "agenda": doc.agenda,
+        "join_url": doc.join_url,
+        "is_teams": bool(doc.external_id),
+        "started_at": doc.started_at and str(get_datetime(doc.started_at)),
+        "completed_at": doc.completed_at and str(get_datetime(doc.completed_at)),
+        "cancel_reason": doc.cancel_reason,
+        "reference_doctype": doc.reference_doctype,
+        "reference_name": doc.reference_name,
+        "scheduled_by": doc.scheduled_by,
+        "organizer_name": frappe.utils.get_fullname(doc.scheduled_by)
+        if doc.scheduled_by
+        else None,
+        "parent": parent
+        and {**parent, "starts_on": str(get_datetime(parent.starts_on))},
+        "follow_ups": [
+            {**row, "starts_on": str(get_datetime(row.starts_on))} for row in follow_ups
+        ],
+        "attendees": attendees,
+        "has_minutes": bool(frappe.db.exists(MINUTES, doc.name)),
+        "can_see_minutes": can_see_minutes(doc),
+        "my_role": mine and mine["role"],
+        "my_response": mine and mine["response"],
+        "can_manage": can_change_meeting(doc),
+        "can_start": _can_start(doc),
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def start_meeting(meeting: str) -> dict:
+    """The organizer starts the meeting, which lets them write its minutes."""
+    doc = _changeable(meeting)
+    doc.start()
+    doc.save(ignore_permissions=True)
+    return _meeting_detail(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def stop_meeting(meeting: str) -> dict:
+    """The organizer stops the meeting: it is completed and everyone in it is free."""
+    doc = _changeable(meeting)
+    doc.complete()
+    doc.save(ignore_permissions=True)
+    return _meeting_detail(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def respond_to_meeting(meeting: str, response: str) -> dict:
+    """A requested person accepts or declines; the organizer is told."""
+    doc = _viewable(meeting)
+    doc.respond(_my_email(), response)
+    doc.save(ignore_permissions=True)
+    if doc.scheduled_by:
+        who = frappe.utils.get_fullname(frappe.session.user)
+        text = (
+            _("{0} accepted your meeting on {1}: {2}")
+            if response == ACCEPTED
+            else _("{0} declined your meeting on {1}: {2}")
+        )
+        notify_users(
+            [doc.scheduled_by],
+            doc.doctype,
+            doc.name,
+            text.format(who, doc.when_label(), doc.subject),
+            chat_or_email=False,
+            once=False,
+        )
+    return _meeting_detail(doc)
+
+
+# --- minutes of meeting ---
+
+
+@frappe.whitelist()
+@agent_only
+def get_minutes(meeting: str) -> dict:
+    """The meeting's minutes, for its organizer only; before they are written, a draft
+    from the meeting (its agenda and the people in it)."""
+    doc = _with_minutes_access(meeting)
+    can_edit = doc.status in (IN_PROGRESS, COMPLETED)
+    if frappe.db.exists(MINUTES, doc.name):
+        return {
+            "exists": True,
+            "can_edit": can_edit,
+            "minutes": _minutes_dict(frappe.get_doc(MINUTES, doc.name)),
+        }
+    if not can_edit:
+        frappe.throw(_("This meeting has no minutes yet."))
+    return {"exists": False, "can_edit": True, "minutes": _draft_minutes(doc)}
+
+
+def _minutes_dict(minutes) -> dict:
+    return {
+        "agenda": minutes.agenda,
+        "next_meeting": minutes.next_meeting,
+        "attendees": [
+            {
+                "full_name": r.full_name,
+                "designation": r.designation,
+                "organisation": r.organisation,
+            }
+            for r in minutes.attendees
+        ],
+        "discussion_points": [
+            {"discussion": r.discussion, "outcome": r.outcome}
+            for r in minutes.discussion_points
+        ],
+        "action_items": [
+            {
+                "action": r.action,
+                "responsible": r.responsible,
+                "deadline": str(r.deadline) if r.deadline else None,
+                "task": r.task,
+            }
+            for r in minutes.action_items
+        ],
+    }
+
+
+def _draft_minutes(doc) -> dict:
+    """The organizer, then everyone in the meeting, from this organisation; each with
+    the designation they had in the last minutes that listed them."""
+    organisation = report_brand()["name"]
+    names = []
+    if doc.scheduled_by:
+        names.append(frappe.utils.get_fullname(doc.scheduled_by))
+    names += [a.full_name or a.email for a in doc.attending()]
+    names = list(dict.fromkeys(names))
+    designations = _last_designations(names, organisation)
+    return {
+        "agenda": doc.agenda or "",
+        "next_meeting": "",
+        "attendees": [
+            {
+                "full_name": name,
+                "designation": designations.get(name, ""),
+                "organisation": organisation,
+            }
+            for name in names
+        ],
+        "discussion_points": [],
+        "action_items": [],
+    }
+
+
+def _last_designations(names: list[str], organisation: str) -> dict[str, str]:
+    if not names:
+        return {}
+    rows = frappe.get_all(
+        "HD Meeting Minutes Attendee",
+        filters={
+            "parenttype": MINUTES,
+            "full_name": ("in", names),
+            "organisation": organisation,
+            "designation": ("is", "set"),
+        },
+        fields=["full_name", "designation"],
+        order_by="creation desc",
+    )
+    found: dict[str, str] = {}
+    for row in rows:
+        found.setdefault(row.full_name, row.designation)
+    return found
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def save_minutes(meeting: str, minutes: str | dict) -> dict:
+    """The organizer writes (or corrects) the minutes of a meeting that has started.
+    Each action item naming TBO staff becomes a task for them (meeting_tasks)."""
+    from helpdesk import meeting_tasks
+
+    doc = _with_minutes_access(meeting)
+    data = minutes if isinstance(minutes, dict) else json.loads(minutes or "{}")
+    if frappe.db.exists(MINUTES, doc.name):
+        record = frappe.get_doc(MINUTES, doc.name)
+    else:
+        record = frappe.new_doc(MINUTES)
+        record.meeting = doc.name
+    earlier = [
+        {
+            "action": r.action or "",
+            "responsible_user": r.responsible_user,
+            "task": r.task,
+        }
+        for r in record.get("action_items") or []
+    ]
+    record.agenda = _text(data.get("agenda"))
+    record.next_meeting = _text(data.get("next_meeting"))
+    record.set(
+        "attendees",
+        _rows(data.get("attendees"), ("full_name", "designation", "organisation")),
+    )
+    record.set(
+        "discussion_points",
+        _rows(data.get("discussion_points"), ("discussion", "outcome")),
+    )
+    record.set(
+        "action_items", _rows(data.get("action_items"), ("action", "responsible"))
+    )
+    for row, given in zip(
+        record.action_items,
+        [r for r in data.get("action_items") or [] if _text(r.get("action"))],
+    ):
+        row.deadline = getdate(given.get("deadline")) if given.get("deadline") else None
+    meeting_tasks.link_tasks(doc, record, earlier)
+    record.save(ignore_permissions=True)
+    given = meeting_tasks.give_tasks(doc, record)
+    return {
+        "name": record.name,
+        "tasks": [
+            {"task": item.task, "user": user, "action": item.action}
+            for user, items in given.items()
+            for item in items
+            if item.task
+        ],
+    }
+
+
+def _text(value) -> str:
+    return (value or "").strip() if isinstance(value, str) else ""
+
+
+def _rows(rows, fields: tuple[str, ...]) -> list[dict]:
+    """The form's rows with their text fields trimmed; empty rows are dropped by the
+    minutes themselves."""
+    return [
+        {field: _text(row.get(field)) for field in fields}
+        for row in rows or []
+        if isinstance(row, dict)
+    ]
+
+
+@frappe.whitelist()
+@agent_only
+def download_minutes(meeting: str, view: int | str = 0):
+    """The minutes as an A4 PDF on the organisation's letterhead, for its organizer."""
+    doc = _with_minutes_access(meeting)
+    if not frappe.db.exists(MINUTES, doc.name):
+        frappe.throw(_("This meeting has no minutes yet."))
+    minutes = frappe.get_doc(MINUTES, doc.name)
+    brand = report_brand()
+    starts = get_datetime(doc.starts_on)
+    send_report_pdf(
+        "helpdesk/templates/meeting_minutes_pdf.html",
+        {
+            "brand": brand,
+            "title": _("Minutes of meeting"),
+            "subject": doc.subject,
+            "client": doc.client,
+            "organised_by": brand["name"],
+            "date": format_datetime(starts, "d MMMM yyyy"),
+            "time": format_datetime(starts, "h:mm a"),
+            "meeting_type": doc.meeting_type,
+            "agenda": minutes.agenda,
+            "attendees": minutes.attendees,
+            "discussion_points": minutes.discussion_points,
+            "action_groups": action_groups(minutes.action_items),
+            "next_meeting": minutes.next_meeting,
+        },
+        "MOM_{0}_{1}".format(
+            re.sub(r"[^\w-]+", "_", doc.client or doc.subject).strip("_"),
+            format_datetime(starts, "dd-MMM-yyyy"),
+        ),
+        orientation="Portrait",
+        inline=bool(cint(view)),
+        # the letterhead runs nearly edge to edge, as on TBO's own minutes; the footer
+        # image and the page number under it need the room at the foot
+        pdf_options={
+            "margin-top": "10mm",
+            "margin-left": "9mm",
+            "margin-right": "9mm",
+            "margin-bottom": "44mm" if brand["letter_head_footer"] else "22mm",
+        },
+    )
+
+
+def _lead_checklist_state(doc) -> dict:
+    """Which meeting with its lead this is (1 for the first, cancelled ones not counted) and
+    whether the lead's checklists are complete."""
+    if not doc.lead:
+        return {"lead_meeting_no": None, "lead_checklist_complete": False}
+    from helpdesk.api.lead_checklists import is_complete
+
+    meeting = frappe.qb.DocType("HD Meeting")
+    number = (
+        frappe.qb.from_(meeting)
+        .select(Count("*"))
+        .where(
+            (meeting.lead == doc.lead)
+            & (meeting.status != CANCELLED)
+            & (meeting.starts_on <= doc.starts_on)
+        )
+        .run()[0][0]
+    )
+    rows = frappe.get_all(
+        "HD Lead Checklist",
+        filters={"lead": doc.lead},
+        fields=["checklist", "lead_type", "ticked", "total"],
+    )
+    return {
+        "lead_meeting_no": max(number, 1),
+        "lead_checklist_complete": is_complete(rows),
+    }
+
+
+def action_groups(items) -> list[dict]:
+    """Action items next to each other with the same person and deadline print as one
+    row with a bullet for each action, as the minutes are usually written."""
+    groups: list[dict] = []
+    for item in items:
+        deadline = format_date(item.deadline, "d MMM yyyy") if item.deadline else ""
+        last = groups[-1] if groups else None
+        if last and (last["responsible"], last["deadline"]) == (
+            item.responsible,
+            deadline,
+        ):
+            last["actions"].append(item.action)
+        else:
+            groups.append(
+                {
+                    "actions": [item.action],
+                    "responsible": item.responsible,
+                    "deadline": deadline,
+                }
+            )
+    return groups
+
+
+# --- following up an earlier meeting, and the client ---
+
+
+def parent_agenda(meeting: str) -> str:
+    """A follow-up meeting's agenda: the earlier meeting's action items, one a line."""
+    items = frappe.get_all(
+        "HD Meeting Action Item",
+        filters={"parenttype": MINUTES, "parent": meeting},
+        fields=["action", "responsible", "deadline"],
+        order_by="idx asc",
+    )
+    lines = []
+    for item in items:
+        who = ", ".join(
+            part
+            for part in (
+                item.responsible,
+                _("by {0}").format(format_date(item.deadline, "d MMM yyyy"))
+                if item.deadline
+                else "",
+            )
+            if part
+        )
+        lines.append(f"• {item.action.strip()}" + (f" ({who})" if who else ""))
+    return "\n".join(lines)
+
+
+@frappe.whitelist()
+@agent_only
+def get_parent_agenda(meeting: str) -> str:
+    """The agenda a follow-up of `meeting` starts with."""
+    _viewable(meeting)
+    return parent_agenda(meeting)
+
+
+@frappe.whitelist()
+@agent_only
+def search_meetings(txt: str | None = None) -> list[dict]:
+    """Earlier meetings a new one can follow up: mine (everyone's for project leads and
+    managers), not cancelled, the latest first."""
+    from helpdesk.api.work import can_see_overview
+
+    Meeting = frappe.qb.DocType("HD Meeting")
+    query = (
+        frappe.qb.from_(Meeting)
+        .select(Meeting.name, Meeting.subject, Meeting.client, Meeting.starts_on)
+        .where(Meeting.status != CANCELLED)
+        .orderby(Meeting.starts_on, order=frappe.qb.desc)
+        .limit(20)
+    )
+    if not can_see_overview():
+        query = query.where(visible_meetings(Meeting, frappe.session.user))
+    term = (txt or "").strip()
+    if term:
+        query = query.where(
+            Meeting.subject.like(f"%{term}%") | Meeting.client.like(f"%{term}%")
+        )
+    rows = query.run(as_dict=True)
+    with_minutes = set(
+        frappe.get_all(
+            MINUTES,
+            filters={"meeting": ("in", [r.name for r in rows] or [""])},
+            pluck="meeting",
+        )
+    )
+    return [
+        {
+            **row,
+            "starts_on": str(get_datetime(row.starts_on)),
+            "has_minutes": row.name in with_minutes,
+        }
+        for row in rows
+    ]
+
+
+@frappe.whitelist()
+@agent_only
+def search_clients(txt: str | None = None) -> dict:
+    """Customers, the leads I can see in the hub's copy of the ERP's leads (no call
+    to the ERP), and the other clients added before (`others`), for a meeting's client;
+    a new one is added by name (Add new client)."""
+    term = (txt or "").strip()
+    customers = frappe.get_list(
+        "HD Customer",
+        filters={"name": ("like", f"%{term}%")} if term else None,
+        pluck="name",
+        order_by="name asc",
+        limit_page_length=MAX_PICKS,
+    )
+    from helpdesk.helpdesk.doctype.hd_lead_mirror.hd_lead_mirror import (
+        DOCTYPE as MIRROR,
+    )
+
+    Copy = frappe.qb.DocType(MIRROR)
+    # many leads have a person's name and no company
+    label = IfNull(Copy.company_name, Copy.lead_name)
+    query = _visible_leads()
+    if term:
+        query = query.where(
+            Copy.company_name.like(f"%{term}%") | Copy.lead_name.like(f"%{term}%")
+        ).orderby(Case().when(label.like(f"{term}%"), 0).else_(1))
+    leads = [
+        {
+            "name": row.name,
+            "label": (row.company_name or row.lead_name or row.name).strip(),
+            "contact": (row.lead_name or "").strip() if row.company_name else None,
+        }
+        for row in query.orderby(label).limit(MAX_PICKS).run(as_dict=True)
+    ]
+    return {"customers": customers, "leads": leads, "others": _other_clients(term)}
+
+
+def _other_clients(term: str) -> list[str]:
+    """The client names added in Schedule a meeting (neither a customer nor a lead),
+    from every meeting, so one added once is picked again; a name a customer now has
+    is left to the customer."""
+    Meeting = frappe.qb.DocType("HD Meeting")
+    query = (
+        frappe.qb.from_(Meeting)
+        .select(Meeting.client)
+        .where(Meeting.client.isnotnull() & (Meeting.client != ""))
+        .where(Meeting.customer.isnull() & Meeting.lead.isnull())
+        # the spelling first used wins
+        .orderby(Meeting.creation)
+        .limit(OTHER_CLIENT_ROWS)
+    )
+    if term:
+        query = query.where(Meeting.client.like(f"%{term}%"))
+    names: dict[str, str] = {}
+    for name in query.run(pluck=True):
+        name = (name or "").strip()
+        if name:
+            names.setdefault(name.casefold(), name)
+    customers = (
+        {
+            c.casefold()
+            for c in frappe.get_all(
+                "HD Customer",
+                filters={"name": ("in", list(names.values()))},
+                pluck="name",
+            )
+        }
+        if names
+        else set()
+    )
+    return sorted(
+        (n for key, n in names.items() if key not in customers), key=str.casefold
+    )[:MAX_PICKS]
+
+
+def _can_see_lead(lead: str) -> bool:
+    from helpdesk.helpdesk.doctype.hd_lead_mirror.hd_lead_mirror import (
+        DOCTYPE as MIRROR,
+    )
+
+    Copy = frappe.qb.DocType(MIRROR)
+    return bool(_visible_leads().where(Copy.name == lead).run())
+
+
+def _visible_leads():
+    """A query over the leads I may see in the hub's copy of the ERP's leads
+    (docs/lead-mirror.md), read whether or not the copy still syncs: managers see
+    every lead; others the leads of their ERP scope once a sync has given it, else
+    the leads they own or are assigned to."""
+    from helpdesk import lead_mirror_read
+    from helpdesk.helpdesk.doctype.hd_lead_mirror.hd_lead_mirror import (
+        DOCTYPE as MIRROR,
+    )
+
+    Copy = frappe.qb.DocType(MIRROR)
+    query = frappe.qb.from_(Copy).select(Copy.name, Copy.company_name, Copy.lead_name)
+    user = frappe.session.user
+    if MANAGER_ROLES & set(frappe.get_roles(user)):
+        return query
+    scope = lead_mirror_read.scope_of(user) if lead_mirror_read.ready() else None
+    if scope is None:
+        scope = {"all": False, "team": [user], "departments": []}
+    criterion = lead_mirror_read.visible(Copy, scope)
+    return query if criterion is None else query.where(criterion)

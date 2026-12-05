@@ -12,7 +12,7 @@ from frappe import _
 from frappe.utils import cint, cstr, escape_html
 from frappe.utils.html_utils import sanitize_html
 
-from helpdesk.api.leads import clear_cached_reads
+from helpdesk.api.leads import MAX_PHOTO_BASE64, clear_cached_reads
 from helpdesk.integrations.crm.leads import call, call_if_deployed, require_leads
 
 PROPOSALS = "tbo_smart.api.hub_proposals"
@@ -168,8 +168,55 @@ def skip_steps(
 
 
 @frappe.whitelist(methods=["POST"])
+def mark_sent_outside(
+    lead: str, filename: str, content: str, note: str | None = None
+) -> dict:
+    """The proposal went to the client outside the system (made in Word, sent by email):
+    the file that went (`content` base64) is required. The ERP site attaches it to the
+    lead, shows the Proposal step Sent outside, moves the lead to Proposal Sent and decides
+    who may (as for a skip). Returns the chain."""
+    require_leads()
+    note = cstr(note).strip()
+    if not content:
+        frappe.throw(_("Attach the proposal that was sent."))
+    # the ERP site checks it too; refusing here spares sending a big file there
+    if len(content) > MAX_PHOTO_BASE64:
+        frappe.throw(_("Choose a file of at most 10 MB."))
+    if len(note) > MAX_SKIP_REASON:
+        frappe.throw(_("Keep the note under {0} characters.").format(MAX_SKIP_REASON))
+    chain = proposals(
+        "mark_sent_outside",
+        post=True,
+        lead=lead,
+        filename=cstr(filename).strip()[:140],
+        content=content,
+        note=note or None,
+    )
+    clear_cached_reads()
+    return chain
+
+
+@frappe.whitelist(methods=["POST"])
+def mark_accepted(lead: str, note: str) -> dict:
+    """The client accepted the proposal outside its page (by email, on a call, a signed
+    copy): how, in a few words, is required. The ERP site marks the proposal Accepted (sent
+    from here) or the step Accepted outside (sent outside), moves the lead on as an
+    acceptance does, and decides who may (as for a skip). Returns the chain."""
+    require_leads()
+    note = cstr(note).strip()
+    if not note:
+        frappe.throw(_("Say how the client accepted, in a few words."))
+    if len(note) > MAX_SKIP_REASON:
+        frappe.throw(_("Keep the note under {0} characters.").format(MAX_SKIP_REASON))
+    chain = proposals("mark_accepted", post=True, lead=lead, note=note)
+    clear_cached_reads()
+    return chain
+
+
+@frappe.whitelist(methods=["POST"])
 def bring_back_step(lead: str, document_type: str) -> dict:
-    """A skipped or not-used step wanted again. Returns the chain."""
+    """A skipped, not-used or sent-outside step wanted again (an accepted one isn't).
+    Returns the chain."""
     require_leads()
     chain = proposals(
         "bring_back_step", post=True, lead=lead, document_type=document_type
@@ -717,7 +764,10 @@ def send_proposal(
     recipients: str | None = None,
     message: str | None = None,
     attach_pdf: int | str = 0,
+    cc: str | None = None,
 ) -> dict:
+    """`cc`: comma-separated addresses copied on the email. A TBO Smart before it ignores
+    the argument (Frappe drops what a method doesn't take)."""
     require_leads()
     sent = proposal(
         "send_proposal",
@@ -726,6 +776,7 @@ def send_proposal(
         recipients=(recipients or "").strip() or None,
         message=(message or "").strip() or None,
         attach_pdf=1 if cint(attach_pdf) else 0,
+        cc=(cc or "").strip() or None,
     )
     clear_cached_reads()
     return sent

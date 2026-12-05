@@ -56,7 +56,7 @@ user exists there with a sales role, applies what they may see, and records writ
 | Method | HTTP | Arguments | Returns |
 | --- | --- | --- | --- |
 | `get_options` | GET | | `{stages: [{name, label, type, color}], sources, segments, owners: [{email, full_name}], territories, industries, org_sizes, states, kerala_districts, districts_by_state, can_call, departments: [{name, lead_type, is_active, is_head, is_member}], lead_types}` (the last two from the departments release of TBO Smart) |
-| `list_leads` | GET | `search, stage, owner, segment, department, industry, state, district, org_size, product, last_call_result, last_reply_class, source, temperature, metric, period, from_date, to_date, view, start, page_length` | `{rows: [{name, lead_name, company_name, email_id, mobile_no, tbo_stage, segment, lead_owner, owner_name, score, next_follow_up, modified, latest_quotation, latest_proposal, tbo_department, tbo_lead_type, product, industry, state, district, org_size}], total}` |
+| `list_leads` | GET | `search, stage, owner, segment, department, industry, state, district, org_size, product, last_call_result, last_reply_class, source, temperature, metric, period, from_date, to_date, view, start, page_length` | `{rows: [{name, lead_name, company_name, email_id, mobile_no, tbo_stage, segment, lead_owner, owner_name, score, next_follow_up, modified, latest_quotation, latest_proposal, tbo_department, tbo_lead_type, product, source, industry, state, district, org_size}], total}` |
 | `get_category_counts` | GET | | `{industry, state, district, org_size, product}`, each `{value: leads}` (TBO Smart v1.14, `hub-leads-api.md` §2.14) |
 | `add_industry` | POST | `name` | `{name, created}`; managers only |
 | `bulk_set_lead_category` | POST | `leads, values` | `{updated, skipped}`; managers only (a department head may set `product`) |
@@ -84,7 +84,7 @@ user exists there with a sales role, applies what they may see, and records writ
 | `get_stale_leads` | GET | `days` | `[{name, lead_name, company_name, lead_owner, tbo_department, tbo_stage, last_activity_on, idle_days}]` idle for `days` or more, scoped to the acting user's visibility |
 | `create_lead` | POST | `data, allow_duplicate` (1 only after the person confirmed) | the lead (at least `name`); an email another lead has is refused with DuplicateEntryError "Possible duplicate of <lead> (<owner>)" unless `allow_duplicate`; a number another lead has always ("... it already has the number <number>, and a number belongs to one lead.", [One lead per number](#one-lead-per-number)) |
 | `update_lead` | POST | `name, data` | the lead |
-| `set_stage` | POST | `name, stage, note` | the lead |
+| `set_stage` | POST | `name, stage, note, won_amount` (Closed – Won only, above 0) | the lead; `won_amount_not_kept` when the ERP site dropped the amount |
 | `add_note` | POST | `name, note` | the note |
 
 - `metric` (`new`, `intake`, `contacted`, `meetings`, `quotations`, `won`, `lost`, `stale`,
@@ -105,7 +105,7 @@ user exists there with a sales role, applies what they may see, and records writ
   `hub_leads.created_by`, 2026-11-17; on an older TBO Smart it shows only in the Lead Bank). An older TBO Smart ignores both and has no `called`. Each row also brings
   `created_by` and `call_count`. The hub sends `page_length` 20 (at most 100) and `start` from 0.
 - `data` (create and update) uses these keys: `lead_name, company_name, email_id, mobile_no,
-  source, segment, territory, industry, state, district, org_size, lead_owner, next_follow_up` (date, `YYYY-MM-DD`), and `tbo_department` (a department's name).
+  source, segment, territory, industry, state, district, org_size, lead_owner, next_follow_up` (date, `YYYY-MM-DD`), `tbo_department` (a department's name) and `tbo_lead_type` (one of `get_options`' `lead_types`; [lead-checklists.md](lead-checklists.md#lead-types)).
   An update sends only the fields that changed; an empty string clears a field.
 - `allowed_stages` may be stage names or stage objects; the hub offers only those (minus the
   current stage).
@@ -127,10 +127,13 @@ user exists there with a sales role, applies what they may see, and records writ
 ## Lead departments
 
 Departments (GrowthX, ...) are created in the hub, kept on the ERP site and put on leads:
-each has a **lead type** (`ERP / Software` or `Content / Digital Marketing`), **heads** and
+each has a **lead type** (`ERP / Software`, `Content / Digital Marketing` or, from TBO Smart's
+2026-12-03 release, `ERP + Digital Marketing`), **heads** and
 **members** (users, by the email both sites share) and an active switch. A head sees every
 lead in the department, a member the leads they own; **the ERP site enforces that**, the hub
-only filters and shows. The department's type is the lead's type (`tbo_lead_type`).
+only filters and shows. The department's type is the lead's type (`tbo_lead_type`) unless
+the lead form's **Lead type** sets another; the type picks the first meeting's discovery
+checklists ([lead-checklists.md](lead-checklists.md)).
 
 - **Settings → CRM → Lead departments** (`LeadDepartments.vue`, only for System Managers and
   Agent Managers, once Leads is on): list with type, heads, member count and an active
@@ -240,20 +243,22 @@ on an older one; every hub proxy asks through `call_if_deployed`.
 
 Presentation only. **The lead page** (`Lead.vue`): a header with back, `id · department ·
 product`, the name, a temperature pill (when the lead carries one), **WhatsApp** (`wa.me`),
-**Log call**, **Edit** and the primary **Call**; under it the stage row. Every stage in one row
+**Checklist**, **Edit** and the primary **Call**; under it the stage row. Every stage in one row
 (sixteen on TBO Smart) left the names too narrow to read, so the row shows only the main path as
-steps (`STAGE_PATH` in `leads.ts`): New Lead → Contacted → Meeting → Proposal Sent → Negotiation →
-Closed – Won. **Meeting** is one step for Meeting Scheduled and the First, Second and Third Meeting
-Completed; while the lead is in one of them the step shows that stage's name. Done steps are
+steps (`STAGE_PATH` in `leads.ts`): New Lead → Contacted → Meeting set → 1st meeting → 2nd meeting
+→ 3rd meeting → Proposal Sent → Negotiation → Closed – Won. Each meeting stage (Meeting Scheduled,
+First, Second and Third Meeting Completed) is its own step with a short label (the full stage name
+is the tooltip), and the steps are compact (32px, `text-xs`) so all nine fit beside Move to. Done steps are
 `brand-soft` with a check, the current one `brand` (`aria-current="step"`), later ones gray. Every
 other stage (Not Responding, Positive / Interested, Follow-up Required, On Hold, Closed – Lost, Not
 Interested, Wrong Number, Small Business, and any stage the ERP site adds) is a side stage: **Move to…** at the end
 of the row lists the ones the ERP site allows from here, and a lead in a side stage shows it as a
 "Now" pill (the list's stage tone and icon). Only what the ERP site allows from here moves the
-lead: a step opens the Move stage dialog with its first allowed stage picked (the current Meeting
-step, the next meeting), and the others stay dimmed but focusable (`aria-disabled`) with the reason
+lead: a step opens the Move stage dialog with its stage picked, and the others stay dimmed but focusable (`aria-disabled`) with the reason
 as a tooltip. The dialog itself is unchanged: an optional note, and the ERP site's message when it
-refuses a move. A path stage the ERP site doesn't have is left out. On a phone the row is one
+refuses a move. The dialog never offers a main-path stage before the current one: past
+Meeting Scheduled, it lists neither Meeting Scheduled nor New Lead or Contacted (a lead in a side
+stage is offered every stage the ERP site allows); the done steps keep their ticked look but aren't clickable, with the full stage name as the tooltip. Picking **Closed – Won** adds a required **Won amount** (see *Won amount* below). A path stage the ERP site doesn't have is left out. On a phone the row is one
 **Stage: Contacted** button that opens the same dialog. Left: the AI suggests and WhatsApp cards
 and the **Activity** timeline with the add-note box. Right (first on a phone): the duplicate
 notice (unchanged: Open and Merge), **Next step** (the follow-up date), **Numbers**
@@ -272,7 +277,9 @@ from the hub's copy. They took the place of the *Your calls* strip on My leads, 
 "contacted" (answered calls) and stage names read as one another.
 
 **The list tabs** (All, My leads, Call today, Follow-up, Called): one toolbar row of Search,
-Stage, Owner, Follow-up date (My leads and Follow-up), **Created**, Product (and Created by or
+Stage, Owner, Follow-up date (My leads and Follow-up), **Created**, Product, **Source** (the
+ERP site's sources; a source opened from the Overview's By source shows in it, not as a chip)
+(and Created by or
 Last called where they apply), **More filters** (a dialog with Segment, Department, Industry, State, District, Organisation size, Last call
 and Replied) and **Select leads**. Under the toolbar a results row
 starts with the number of leads, in bold: "404 leads", or "71 of 404 leads match" while a filter
@@ -281,9 +288,85 @@ answer when there is one, else from one extra `list_leads` call of that tab with
 1, kept per tab until Refresh; the pill once showed the filtered number, which read as the tab's
 size. What narrows the list beyond the toolbar follows in that row as removable chips, with **Clear
 all** at its right end while any filter is on. The leads are a table: lead (name, company, department, segment,
-category, number, score), stage, owner, product, last call, next follow-up, updated, and the call
+category, number, score), stage, owner, product, source (where the lead came from; the column
+stays out while an older TBO Smart sends no `source` with the rows), last call, next follow-up, updated, and the call
 button; on a phone the stage, follow-up and owner fold in under the name. Every filter and URL
 parameter works as before.
+
+### Export (2026-12-01)
+
+**Export** at the end of the list's results row downloads the list as it stands (its tab,
+every filter and the search) as an Excel workbook, `leads-<date>-<time>.xlsx`: one Leads sheet,
+one lead a row (lead, name, company, mobile, email, stage, score, owner, department, product,
+source, segment, industry, state, district, organisation size, calls, last call and its result,
+next follow-up, updated), the headings frozen and filterable. Everyone who can open Leads has
+it, on every list tab.
+
+`helpdesk.api.leads.export_leads` takes the list's own parameters and reads the rows through
+`list_leads`, 100 a request (the ERP site's page), so the export holds exactly the leads the
+list does: a BD their own, anyone else what the ERP site lets them read
+(`helpdesk/lead_export.py` builds the workbook). A list of more than 5,000 leads is refused
+before reading on, in words ("Narrow the list to 5,000 or fewer…"), so the request ends in
+time; the button is off with that tooltip too. While it runs the button reads *Exporting…*; a
+refusal or the ERP site away shows as a toast.
+
+### Won amount (2026-11-23)
+
+Moving a lead to **Closed – Won** asks what it was won for: a required **Won amount** in the
+Move stage dialog, above 0. It starts from the lead's latest quotation total (`quoted_amount`)
+when there is one, and the hint says so; the move button stays off until there is an amount.
+The amount is saved on the ERP site as the lead's `tbo_won_amount`, shows in Details, and is the
+lead's won value for **Sales targets** (Target Amount, counted for the lead's owner) and the
+overview, ahead of its quotation, deal or Sales Orders (TBO Smart `lead-pipeline.md`, *Won
+amount*). Leads won before keep counting their quotation, deal or Sales Orders.
+
+The ERP site enforces it for every path into Closed – Won: the mobile app, the MOM's lead stage
+and the ERPNext desk refuse the move without an amount; a quotation or proposal accepted wins the
+lead with the quotation's total. The hub checks the amount too, so an older TBO Smart, which
+silently drops a parameter it doesn't know, can't move a lead without one; when the reply lacks
+`won_amount` the hub says `won_amount_not_kept` and the page warns that the ERP site needs the
+latest TBO Smart.
+
+### Proposal before Won (2026-11-27)
+
+A lead can be marked **Closed – Won** only once its proposal has reached the client: sent from
+the hub (sent, viewed, accepted, declined or expired since all count) or recorded as **Sent
+outside the system** with the file that went ([proposals.md](proposals.md)). A draft doesn't
+count. The ERP site enforces it on every path into Closed – Won (the hub, the mobile app, the
+MOM's lead stage, the ERPNext desk), while Proposals is on there; a move the system makes (the
+client accepted a quotation or proposal) isn't asked, nor leads won before. TBO Smart
+`lead-pipeline.md` §2.1, *Proposal before Won*.
+
+The lead carries the ERP site's reason as `won_refused` (text, or null once the proposal went).
+While it is set, picking **Closed – Won** in the Move stage dialog shows that reason in a warning
+note (icon and text, `role="status"`) in place of the Won amount, and the move button stays off.
+If the move is refused anyway (the proposal was brought back meanwhile), the ERP site's text
+shows in the dialog as any refusal does. To keep the rule whole the Proposal step can't be
+skipped (the Documents card offers *Sent outside the system…* instead). An older TBO Smart sends
+no `won_refused`, and nothing changes.
+
+### Proposal Sent needs the proposal (2026-12-01)
+
+**Proposal Sent** counts as a send on Sales targets and the reports, so a lead moves there only
+with a proposal that reached the client: sent from the hub (the ERP site moves the lead itself),
+or recorded as **Sent outside the system** with the file that went
+([proposals.md](proposals.md#sent-outside-the-system-proposalsentoutsidedialogvue)). The rule
+holds while the lead's `won_refused` is set, which the ERP site sets exactly while no proposal
+has reached the client (*Proposal before Won* above); once one has, or from an older TBO Smart
+that sends no `won_refused`, the move is the plain one.
+
+Picking **Proposal Sent** in the Move stage dialog (from its step on the stage row, or the
+radio list) then shows a warning note in place of the note field and the move button: what the
+stage needs, and that making the proposal here is **New proposal**, whose header's **Proposal
+sent** does the same. **Attach the proposal** (when the Proposal step offers `send_outside`, or
+`skip` from an older TBO Smart: the owner, a head or a manager) closes the dialog and opens
+*Sent outside the system*, whose file is required; saving it moves the lead to Proposal Sent.
+**New proposal** opens the new-proposal page. Someone the step offers neither is told who can.
+
+The hub checks it too: `set_stage` to Proposal Sent reads the lead first (`get_lead` on the ERP
+site) and refuses while `won_refused` is set, so no page or script moves it there without the
+proposal. The ERP site itself doesn't enforce it yet, so the mobile app and the ERPNext desk can
+still move a lead to Proposal Sent by hand.
 
 ## Calls through MyOperator
 
@@ -1341,9 +1424,13 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   box only if it's still that lead and the text wasn't changed meanwhile. Edit lead has no
   Remarks; the lead page's note composer does that.
 - **Lead** (`/helpdesk/leads/<name>`, `Lead.vue`): details, *Move stage* (the primary
-  action; only `allowed_stages`, with an optional note), *Edit* (the same dialog, sending
+  action; only `allowed_stages`, with an optional note, and a required won amount for
+  Closed – Won), *Edit* (the same dialog, sending
   only changed fields), a note composer and the timeline, and the quotations read-only
-  (`LeadQuotations.vue`).
+  (`LeadQuotations.vue`). The lead's **source** (where it came from: Website, Phone call,
+  Staff referral, Prospecting – <provider>, Meta Lead Ads, or the one picked on the form)
+  shows in the header line after the ID, department and product, and always in Details,
+  where an empty one reads *Not set* so it can be filled in with Edit.
 - **AI suggests** on the lead page (`LeadAISuggests.vue`, its own component under Details):
   - the AI's summary, sentiment and intent (badges with icons; an unhappy customer amber),
     the phrases that show it, and the **next step** with its channel and day (already the
@@ -1536,9 +1623,10 @@ positive lead, a new quotation and a new lead are) is in TBO Smart's `docs/hub-l
   ERP site refuses is skipped, one failure doesn't stop the rest, and the whole run is
   silent while the ERP site is older.
 - **Log call** (`LogCallDialog.vue`, `helpdesk.api.leads.log_call(lead, outcome, note,
-  callback_at)`, POST): a *Log call* button on the lead page beside Call, for calls made outside
-  MyOperator. The six outcomes are the ones Today's calls has (Connected, Not answered, Busy,
-  Call back with a time, Not interested, Wrong number), each with its icon, and a line says
+  callback_at)`, POST): for calls made outside MyOperator. **Hidden on the lead page since
+  2026-12-04** (the button and dialog are no longer mounted in `Lead.vue`; `LogCallDialog.vue` and
+  the API are kept so it can be put back). The six outcomes are the ones Today's calls has
+  (Connected, Not answered, Busy, Call back with a time, Not interested, Wrong number), each with its icon, and a line says
   what it does to the stage. The ERP site records an outgoing call as the signed-in person
   (which counts in the report), sets the lead's last call result and moves its stage (below).
   Shown only with `can_log_call`; the person's cached reads are cleared after it, and the

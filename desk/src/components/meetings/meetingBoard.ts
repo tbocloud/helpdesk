@@ -1,0 +1,150 @@
+import { __ } from "@/translation";
+import { call, dayjs } from "frappe-ui";
+
+// what the Meetings page and its dialogs share (docs/meetings.md)
+
+export type MeetingStatus =
+  | "Scheduled"
+  | "In Progress"
+  | "Completed"
+  | "Cancelled";
+export type MeetingRole = "Assigned" | "Requested";
+
+export interface MeetingPerson {
+  email: string;
+  full_name: string;
+  role: MeetingRole;
+  /** a requested person's answer: Accepted, Declined or No reply */
+  response: string | null;
+  image: string | null;
+}
+
+export interface MeetingRow {
+  name: string;
+  /** set for a meeting about a ticket or task */
+  reference_doctype?: string | null;
+  subject: string;
+  meeting_type: string | null;
+  starts_on: string;
+  ends_on: string;
+  status: MeetingStatus;
+  client: string | null;
+  scheduled_by: string | null;
+  organizer_name: string | null;
+  join_url: string | null;
+  attendees: MeetingPerson[];
+  has_minutes: boolean;
+  /** only whoever scheduled it writes, views and downloads its minutes */
+  can_see_minutes: boolean;
+  my_role: MeetingRole | null;
+  my_response: string | null;
+  can_manage: boolean;
+  can_start: boolean;
+}
+
+export interface MeetingLink {
+  name: string;
+  subject: string;
+  starts_on: string;
+  status: MeetingStatus;
+}
+
+export interface MeetingDetail extends MeetingRow {
+  agenda: string | null;
+  customer: string | null;
+  lead: string | null;
+  /** which meeting with its lead this is, 1 for the first (docs/lead-checklists.md) */
+  lead_meeting_no: number | null;
+  /** the lead's discovery checklists are saved with every box ticked */
+  lead_checklist_complete: boolean;
+  started_at: string | null;
+  completed_at: string | null;
+  cancel_reason: string | null;
+  reference_doctype: string | null;
+  reference_name: string | null;
+  parent: MeetingLink | null;
+  follow_ups: MeetingLink[];
+  /** the link is Teams' (Outlook keeps it); otherwise it is the one typed in */
+  is_teams: boolean;
+}
+
+/** the status as a label and its tone; colour only beside the words */
+export function statusBadge(status: MeetingStatus) {
+  return {
+    Scheduled: { label: __("Scheduled"), tone: "neutral" },
+    "In Progress": { label: __("In progress"), tone: "info" },
+    Completed: { label: __("Completed"), tone: "success" },
+    Cancelled: { label: __("Cancelled"), tone: "neutral" },
+  }[status] as { label: string; tone: "neutral" | "info" | "success" };
+}
+
+export const BADGE_CLASSES = {
+  neutral: "bg-surface-gray-2 text-ink-gray-7",
+  info: "bg-info-soft text-info",
+  success: "bg-success-soft text-success",
+  warning: "bg-warning-soft text-warning",
+  danger: "bg-danger-soft text-danger",
+};
+
+/** Whether a person is coming, as a colour: assigned or a request accepted is green, a
+ * request still waiting yellow, a request declined red (the owner's ask, 2026-11-30). */
+export function personTone(
+  person: MeetingPerson
+): "success" | "warning" | "danger" {
+  if (person.role !== "Requested" || person.response === "Accepted")
+    return "success";
+  return person.response === "Declined" ? "danger" : "warning";
+}
+
+export function timeRange(m: { starts_on: string; ends_on: string }) {
+  return `${dayjs(m.starts_on).format("HH:mm")}–${dayjs(m.ends_on).format(
+    "HH:mm"
+  )}`;
+}
+
+export function dayLabel(date: string) {
+  return dayjs(date).format("ddd D MMM YYYY");
+}
+
+/** a requested person's answer, in words */
+export function responseLabel(person: MeetingPerson) {
+  if (person.role !== "Requested") return "";
+  if (person.response === "Accepted") return __("Accepted");
+  if (person.response === "Declined") return __("Declined");
+  return __("Waiting for a reply");
+}
+
+/** the organizer changes a team meeting (not one about a ticket or task) until it starts */
+export function canEdit(
+  m: Pick<MeetingRow, "status" | "can_manage"> & {
+    reference_doctype?: string | null;
+  }
+) {
+  return m.status === "Scheduled" && m.can_manage && !m.reference_doctype;
+}
+
+export function needsMyReply(m: MeetingRow) {
+  return (
+    m.status === "Scheduled" &&
+    m.my_role === "Requested" &&
+    (!m.my_response || m.my_response === "No reply")
+  );
+}
+
+/** the minutes PDF: `view` opens it in the browser, else it downloads */
+export function minutesUrl(meeting: string, view: boolean) {
+  const params = new URLSearchParams({ meeting, view: view ? "1" : "0" });
+  return `/api/method/helpdesk.api.meetings.download_minutes?${params}`;
+}
+
+export function download(meeting: string) {
+  window.location.href = minutesUrl(meeting, false);
+}
+
+/** start_meeting, stop_meeting or respond_to_meeting: answers with the meeting's details */
+export function meetingAction(method: string, params: object) {
+  return call(
+    `helpdesk.api.meetings.${method}`,
+    params
+  ) as Promise<MeetingDetail>;
+}

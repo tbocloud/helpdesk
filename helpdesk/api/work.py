@@ -1038,16 +1038,29 @@ def create_task_from_ticket(
 
 
 def _team_members(user: str, projects: list[str] | None) -> set[str]:
-    """Whose workload the viewer sees: every active agent for admins, else their projects' people."""
+    """Whose workload the viewer sees: every active agent for admins, else their projects'
+    people and, for a division's managers, its members; narrowed to the active division
+    (docs/divisions.md, `divisions.team_scope`)."""
+    from helpdesk.divisions import team_scope
+
+    scope = team_scope(user)
+    people = _team_members_unscoped(user, projects)
+    return people if scope is None else people & scope
+
+
+def _team_members_unscoped(user: str, projects: list[str] | None) -> set[str]:
+    from helpdesk.divisions import division_members, team_divisions
+
     if projects is None and is_tasky_admin(user):
         from helpdesk.tasky.api import get_users
 
         return {u.name for u in get_users()}
+    overseen = division_members(team_divisions(user)) if projects is None else set()
     projects = projects or list(
         set(get_managed_projects(user)) | set(get_led_projects(user))
     )
     if not projects:
-        return set()
+        return overseen
     members = set(
         frappe.get_all(
             "Project User",
@@ -1066,7 +1079,7 @@ def _team_members(user: str, projects: list[str] | None) -> set[str]:
         pluck="_assign",
     ):
         assignees.update(_assignees(raw))
-    return {u for u in members | set(leads) | assignees if u}
+    return {u for u in members | set(leads) | assignees | overseen if u}
 
 
 @frappe.whitelist()
@@ -1523,6 +1536,10 @@ def can_see_overview(user: str | None = None) -> bool:
     user = user or frappe.session.user
     if is_sales_employee(user):
         return False
-    return is_project_manager(user) or bool(
-        frappe.db.exists("Project", {"project_lead": user})
+    from helpdesk.divisions import team_divisions
+
+    return (
+        is_project_manager(user)
+        or bool(frappe.db.exists("Project", {"project_lead": user}))
+        or bool(team_divisions(user))
     )

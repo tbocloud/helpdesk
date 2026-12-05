@@ -26,12 +26,15 @@ from helpdesk.helpdesk.doctype.hd_customer.hd_customer import can_set_ticket_own
 from helpdesk.integrations.crm.leads import can_use_lead_bank, can_use_leads
 from helpdesk.sales_targets import (
     can_assign_targets,
+    can_give_targets,
     has_own_targets,
     hides_todays_calls,
 )
+from helpdesk.tasky.permissions import can_hand_over
 from helpdesk.tasky.permissions import is_project_manager as tasky_is_project_manager
 from helpdesk.utils import agent_only, get_agent_name, get_agents_team
 from helpdesk.utils import is_agent as _is_agent
+from helpdesk.weekly_lead_report import report_division
 
 
 @frappe.whitelist()
@@ -101,6 +104,8 @@ def get_user():
         "can_see_overview": can_see_overview(current_user)
         and not is_content_only(current_user),
         "can_see_adoption": can_see_adoption(current_user),
+        # the Handover page (helpdesk.api.employee_handover)
+        "can_hand_over": can_hand_over(current_user),
         "is_content_team": is_content_only(current_user),
         "is_dm_head": is_dm_head(current_user),
         "can_edit_content": can_edit_content(current_user),
@@ -134,10 +139,15 @@ def get_user():
         and not leads_closed_by_site(current_user),
         # Add a lead and My leads: every active agent while Leads is on (docs/lead-bank.md)
         "can_use_lead_bank": can_use_lead_bank(current_user),
-        # Sales targets: Sales Heads set each month's targets (docs/sales-targets.md)
-        "can_assign_sales_targets": can_assign_targets(current_user),
+        # Assign sales targets and Team targets: Sales Heads, and Division Admins for their
+        # division's people (docs/sales-targets.md)
+        "can_assign_sales_targets": can_give_targets(current_user),
+        # Sales team: Sales Heads only (docs/sales-team.md)
+        "can_manage_sales_team": can_assign_targets(current_user),
         # Sales targets (their own): Presales Executives and Sales Users read theirs
         "has_sales_targets": has_own_targets(current_user),
+        # Sales → Lead report, in a division that keeps it (docs/weekly-lead-report.md)
+        "has_weekly_lead_report": bool(report_division(current_user)),
         # Presales Executives don't get Today's calls: no sidebar item, no pill on Leads
         "hide_todays_calls": hides_todays_calls(current_user),
         # lets the frontend skip call-integration checks when telephony isn't installed

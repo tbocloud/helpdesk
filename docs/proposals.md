@@ -36,6 +36,19 @@ is no Quotation step: the agreement is made from the accepted proposal. Switched
 site, the chain is as before: Proposal → **Quotation** → Project Agreement → …. The hub follows
 whatever chain the ERP site sends; nothing here decides it.
 
+**A proposal without price** (the owner's request of 2026-12-02; TBO Smart's
+`docs/client-documents.md` §1.2): a template is **With price** or **Without price**
+(Settings → Rates and proposals, the template's Price section; the list marks one "Without
+price"), and a new proposal takes it from its template. On a draft the builder's **Price** card
+switches it (`TabButtons`, saved as `with_price` with the rest; a sent one shows which it is).
+Without price, the ERP site doesn't price the proposal (`can_price` false, so no Price the
+proposal button and no price blocker), the client reads **"Commercials shared separately"** in
+the Investment section (the preview shows the same callout and no amounts), and once they accept,
+a priced **Quotation** is made from it, priced from the Price card's prices, for them to accept:
+the chain shows that step even while the proposal is the quotation. The Price card stays editable
+for that reason. An ERP site before this sends no `with_price`: the switch isn't shown and every
+proposal is priced.
+
 **The ERPNext Quotation is internal** (accounts, the Sales Order, approvals): the client only ever
 sees the proposal, its number (`PROP-…`) and version. Staff see the Quotation's number as a small
 reference with a desk link (the builder's pricing block, the lead's Quotations, each with
@@ -67,12 +80,14 @@ sending `acting_user`; each maps 1:1 to `tbo_smart.api.hub_proposals.<same name>
 | `regenerate_section(name, index, force)`, `regenerate_proposal(name, force)`, `chat_edit(name, message)` | `chat_edit` refuses a blank message and caps it at 1,000 characters |
 | `get_pricing_form(name)`, `save_pricing(name, values)`, `request_approval(name, reason)` | A reason is required here too |
 | `delete_proposal(name)` | A draft only (the ERP site refuses one that went out); its draft quotation goes with it |
-| `share_proposal(name)`, `send_proposal(name, recipients, message, attach_pdf)`, `create_revision(name)` | |
+| `share_proposal(name)`, `send_proposal(name, recipients, message, attach_pdf, cc)`, `create_revision(name)` | |
 | `save_questions(name, questions)`, `share_questionnaire(name)`, `send_questionnaire(name, recipients, message)`, `apply_answers(name)` | A BRD's client questionnaire (the questions as a list; blank recipients and message trimmed) |
 | `create_project_from_plan(plan)` | The hub project from an approved plan, once (see below) |
 | `create_project_from_proposal(proposal)` | The hub project from an accepted strategy proposal (Content / Digital Marketing leads), once; see [leads.md](leads.md#content-and-digital-marketing-leads) |
 | `create_document(source, document_type, lead)`, `get_document_chain(lead)` | A step's document (`Quotation`, `Work Order`, `BRD`, `SRS`, `Implementation Plan`; anything else refused here) from the accepted `source`, or from the `lead` when no document before it is accepted (one of the two is required here); the lead's chain. `get_lead` carries the chain too (`documents`) |
 | `skip_steps(lead, document_types, reason, status)`, `bring_back_step(lead, document_type)` | Skip steps (`Skipped`) or mark earlier ones `Not used`, with a reason; bring one back. Refused here before sending: no step, steps not sent as a list, a blank reason or one over 500 characters, another status. The ERP site decides who may and what may be skipped |
+| `mark_sent_outside(lead, filename, content, note)` | A proposal sent outside the system, with the file that went (below, Sent outside the system). Refused here before sending: no file, one over 10 MB, a note over 500 characters. Needs TBO Smart's hub proposals API v3.1 on the ERP site; an older one answers that TBO Smart needs updating |
+| `mark_accepted(lead, note)` | The client accepted the proposal outside its page (below, Accepted outside the page). Refused here before sending: a blank note or one over 500 characters. Needs TBO Smart's hub proposals API v3.3 on the ERP site; an older one answers that TBO Smart needs updating |
 | `create_project_from_lead(lead)` | The hub project straight from the lead, once, when no plan makes it (below) |
 | `upload_proposal_image(name, filename, content)`, `use_library_image(name, image)` | Images over 5 MB or not base64 are refused here before anything is sent |
 | `save_template(data)`, `set_default_letter_head(letter_head)` | |
@@ -119,8 +134,27 @@ do with it:
   can't ("…Make this once it is accepted, or skip that step first.").
 - **Skip…** asks "Skip BRD?" with what happens in plain words ("The next step, SRS, opens. You can
   bring BRD back later.") and a reason (required, up to 500 characters), then the card moves on.
-  A step with the client or decided has no Skip (only a revision changes it).
-- **Bring back** a skipped step: it is a step to do again.
+  A step with the client or decided has no Skip (only a revision changes it). The **Proposal
+  step has no Skip** (2026-11-27): a lead is marked Won only once its proposal was sent
+  ([leads.md](leads.md#proposal-before-won-2026-11-27)), so the ERP site refuses skipping it or
+  marking it not used, and it is never shown as Not used.
+- **Sent outside the system…** (the Proposal step only, for the same people and with the same
+  refusals as Skip): the dialog below. It shows when the step offers `send_outside` (TBO Smart's
+  hub proposals API v3.2), or, from an older ERP site, `skip`.
+- **Mark accepted…** (the Proposal step only, for the same people as Skip): the dialog below. It
+  shows when the step offers `mark_accepted` (TBO Smart's hub proposals API v3.3): the proposal
+  is with the client (Sent or Viewed, the latest version) or was sent outside the system. While
+  it does, the card's header also shows **Mark accepted** as a secondary button beside the
+  primary one, so it isn't hidden in the menu.
+- **Bring back** a skipped step: it is a step to do again. On a proposal sent outside it reads
+  **Undo sent outside**; the file stays on the lead. A proposal accepted outside has no Bring
+  back: accepted stays, as the client's own acceptance does.
+
+A proposal **sent outside** shows a send icon, a *Sent outside* badge in the Sent colour, who,
+when and the note, and a link to the file that went (it opens from the ERP site, like the lead's
+Attachments); the card itself doesn't open (a draft left on it stays on the Proposals card).
+Once marked accepted it shows the green check, an *Accepted outside* badge in the Accepted colour,
+who marked it, when and how the client accepted, and the same file link.
 
 A chain started further on (a repeat client straight at the plan) shows the steps before it as
 **Not used**, with "…weren't used: the documents started further on." and **Mark them not used**:
@@ -138,6 +172,46 @@ people who can't send it see its status in words ([project-signoff.md](project-s
 the lead). A UAT with no project (the project skipped) waits with the ERP site's note. A Sales
 Employee's card stops at the client documents (no menu on the Project and UAT). One column on a
 phone; the cards and the ⋯ buttons are 44px targets there.
+
+### Sent outside the system (`ProposalSentOutsideDialog.vue`)
+
+The owner's request of 2026-11-27: a proposal made and sent by hand (Word, email) still counts.
+**Proposal sent** in the new-proposal page's header (a secondary button beside *Generate
+proposal*; its icon only on a phone, the label its accessible name), **Sent outside the
+system…** on the lead's Proposal step and **Attach the proposal** in the Move stage dialog when
+Proposal Sent is picked ([leads.md](leads.md#proposal-sent-needs-the-proposal-2026-12-01)) open
+one dialog: **the proposal that was sent (required)**,
+picked from the lead files' types (PDF, Word, Excel, PowerPoint, CSV, text, pictures or ZIP) up
+to 10 MB and checked before anything is read (`leadFiles.ts`, shared with the Attachments card),
+and an optional **note** (up to 500 characters). **Mark as sent** stays off until a file is
+picked. The ERP site (TBO Smart's `client-documents.md` §9.1) attaches the file to the lead (it
+shows in Attachments), marks the Proposal step **Sent outside**, moves the chain on, moves the
+lead to **Proposal Sent** (so the sales targets and the reports count it as a send) and tells the
+owner. From the new-proposal page the lead opens afterwards; on the lead the chain is read again.
+A refusal (not the owner, a head or a manager; the proposal already with the client; a lost lead)
+shows in the dialog in the ERP site's words.
+
+### Accepted outside the page (`ProposalAcceptedDialog.vue`)
+
+The owner's request of 2026-11-28: a client who says yes by email, on a call or on a signed copy
+never presses Accept on the proposal's page, so the chain stopped at *Sent*. **Mark accepted** on
+the lead's Documents card (the header's secondary button, or the Proposal step's ⋯ menu) and in
+the proposal's own header (beside *Send again*, while the proposal says `can_mark_accepted`; its
+icon only on a phone) opens one dialog: what happens in plain words, **How did the client
+accept? (required)**, up to 500 characters, and **Mark accepted**, off until it is filled. The
+ERP site (TBO Smart's `client-documents.md` §9.1) then:
+
+- **sent from here**: marks the proposal **Accepted** exactly as the client's Accept does (its
+  quotation Accepted or the lead Closed – Won, and the next document prepared as a draft), with
+  who marked it and how; the proposal's tracking card shows "Marked accepted by Bina: The
+  director confirmed by email on 27 Nov";
+- **sent outside the system**: shows the step **Accepted outside** (done, the file kept), moves
+  the lead to **Closed – Won** and the chain on, the next document made from the lead.
+
+Either way it is a line on the lead's timeline and the owner is told. It can't be undone. A
+refusal (not sent yet, already accepted, an older version, past its validity or its price, not
+the owner, a head or a manager, a lost lead) shows in the dialog in the ERP site's words. On the
+lead the chain is read again; on the proposal the proposal is.
 
 ### Lead page: Proposals (`LeadProposals.vue`)
 
@@ -261,6 +335,11 @@ points. In order:
 11. Before offering Generate, the chat asks for whatever required profile field is still empty
     (industry, pain points).
 
+**Industry field.** In the client profile form (`ClientProfileForm.vue`) Industry is a dropdown of
+the ERP site's industries (`get_options`' `industries`, the list the lead form uses) plus
+**Others**, which shows a box to type the industry. A value not on the list (typed, read from
+the website, or set by the chat) shows as Others with its text, so nothing is lost.
+
 **Off-script answers.** An answer that doesn't fit its question (an intent at the website step,
 words where a number was asked) and **any answer in Malayalam script** go, with the AI on, to
 `read_chat_answer`: one small structured call on the ERP site returns the English, the language,
@@ -335,7 +414,9 @@ shows inline and stays on the page.
   Send is off with unsaved edits and while the ERP site gives reasons (a draft's share blockers,
   a marked one's send blockers), the first as its tooltip.
 - **Send dialog:** **To** typed by hand (the lead's email, or whom it was last sent to, filled
-  in; several addresses separated by commas), a message and *Attach the PDF too*. On a draft it
+  in; several addresses separated by commas), an optional **Cc** (comma-separated, copied on the
+  email; added 2026-12-03, needs TBO Smart's `cc` on `send_proposal`, which an older ERP site
+  ignores), a message and *Attach the PDF too*. On a draft it
   says that sending marks it ready first, and Send marks it ready (`finalise_proposal`) and then
   sends; if marking fails nothing is sent and the reason shows in the dialog. If the send itself
   fails, a draft this Send marked ready is reopened, so it is a draft again; should that reopen
@@ -490,9 +571,13 @@ client accepts it", roles, screens and fields, validations, notifications).
 ### Settings → Rates and proposals (`components/Settings/Sales/`)
 
 For everyone who sees Leads; read only for people who may not change it on the ERP site.
+Everything here is the active division's (its own ERP site), and the description names the
+division, so each division keeps its own templates and libraries
+([divisions.md](divisions.md), The active division and the workspace URL).
 
 - **Segment rate card**, **Service rates**, **Proposal letter head** (as before).
-- **Proposal templates** (`ProposalTemplateEditor.vue`): name, solution type, description, length
+- **Proposal templates** (`ProposalTemplateEditor.vue`): name, solution type, description, **Price**
+  (With price / Without price, above), length
   guide, the **scoping questions** it asks, its **default modules**, the default packages and the
   sections (on or off, with each one's guidance).
 - **Payment terms templates** (`PaymentTermsSettings.vue`): the ERP site's Payment Terms library
@@ -532,6 +617,8 @@ list, a non-list refused here, blank recipients dropped); a step made from the l
 (`create_document` with `lead`, one of `source` or `lead` required); skipping and bringing back
 posted with their arguments (the reason trimmed, the steps as compact JSON) and refused here
 without a step, with steps that aren't a list, a blank or over-long reason, or another status; the
-ERP site's reason for a refused skip reaching the page; the project straight from the lead (named
+ERP site's reason for a refused skip reaching the page; a proposal sent outside posted with its
+file and note (the name and the note trimmed, a blank note sent as none) and refused here without
+a file, with one over 10 MB or a note over 500 characters; the project straight from the lead (named
 from the client and the lead type, linked with no plan, made once) and not left behind when the
 ERP site refuses it.

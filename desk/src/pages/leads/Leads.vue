@@ -38,7 +38,7 @@
     <div class="relative flex-1">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
         <!-- the day's new leads; the reports bring their own figures -->
-        <template v-if="isList && !isBd">
+        <template v-if="isList && seesTeam">
           <!-- hidden quietly until the ERP site's TBO Smart counts it, and on a failed read -->
           <div
             v-if="!intakeData && intakeLoading"
@@ -268,6 +268,14 @@
                 :only="['product']"
                 bare
               />
+              <FormControl
+                v-model="extra.source"
+                type="select"
+                size="md"
+                class="w-full sm:w-[150px]"
+                :aria-label="__('Source')"
+                :options="choices(options?.sources, __('Any source'))"
+              />
               <Button
                 size="md"
                 :label="
@@ -340,6 +348,30 @@
                 :label="__('Clear all')"
                 @click="clearFilters"
               />
+              <!-- the list as it stands, as a spreadsheet: tab, filters and search -->
+              <Button
+                v-if="data && !waitingForDates"
+                :class="hasFilters ? '' : 'ml-auto'"
+                :label="exporting ? __('Exporting…') : __('Export')"
+                :loading="exporting"
+                :disabled="!data.total || data.total > EXPORT_MAX"
+                :tooltip="
+                  data.total > EXPORT_MAX
+                    ? __(
+                        'Narrow the list to {0} leads or fewer to export it.',
+                        EXPORT_MAX.toLocaleString()
+                      )
+                    : __(
+                        'Download these {0} leads as an Excel file',
+                        data.total.toLocaleString()
+                      )
+                "
+                @click="exportLeads"
+              >
+                <template #prefix>
+                  <LucideDownload class="size-4" aria-hidden="true" />
+                </template>
+              </Button>
             </div>
 
             <!-- bulk actions on the leads picked -->
@@ -495,6 +527,13 @@
                       </th>
                       <th scope="col" class="hidden px-3 lg:table-cell">
                         {{ __("Product") }}
+                      </th>
+                      <th
+                        v-if="showSource"
+                        scope="col"
+                        class="hidden px-3 lg:table-cell"
+                      >
+                        {{ __("Source") }}
                       </th>
                       <th scope="col" class="hidden px-3 lg:table-cell">
                         {{ __("Last call") }}
@@ -744,6 +783,14 @@
                       >
                         {{ row.product || __("Not set") }}
                       </td>
+                      <td
+                        v-if="showSource"
+                        class="hidden max-w-40 truncate px-3 py-3 align-middle lg:table-cell"
+                        :class="!row.source && 'text-ink-gray-6'"
+                        :title="row.source || undefined"
+                      >
+                        {{ row.source || __("Not set") }}
+                      </td>
                       <td class="hidden px-3 py-3 align-middle lg:table-cell">
                         <div class="flex flex-col items-start gap-1">
                           <TaskyBadge
@@ -965,6 +1012,7 @@ import {
   Dropdown,
   FormControl,
   LoadingIndicator,
+  toast,
   Tooltip,
 } from "frappe-ui";
 import { computed, reactive, ref, watch } from "vue";
@@ -974,6 +1022,7 @@ import LucideChevronLeft from "~icons/lucide/chevron-left";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideClock from "~icons/lucide/clock";
+import LucideDownload from "~icons/lucide/download";
 import LucideEllipsis from "~icons/lucide/ellipsis";
 import LucideExternalLink from "~icons/lucide/external-link";
 import LucideSquareArrowOutUpRight from "~icons/lucide/square-arrow-out-up-right";
@@ -1049,6 +1098,8 @@ const TABS: { value: LeadTab; label: string }[] = [
   ...LEAD_VIEWS,
 ];
 // what a BD may open; Commission is their own, the ERP site shows them nobody else's
+// the team's figures, closed to a Division Sales User (docs/divisions.md)
+const TEAM_TABS: LeadTab[] = ["overview", "business"];
 const BD_TABS: LeadTab[] = [
   "today",
   "call_today",
@@ -1103,11 +1154,13 @@ function defaultTab(): LeadTab {
   if (authStore.isSalesBd && (!loaded || !loaded.departments)) return today;
   if (loaded?.is_bd ?? authStore.isSalesBd)
     return batchesOn(loaded) ? today : "call_today";
-  return authStore.isSalesEmployee &&
+  if (
+    authStore.isSalesEmployee &&
     batchesOn(loaded) &&
     !authStore.hideTodaysCalls
-    ? "today"
-    : "overview";
+  )
+    return "today";
+  return authStore.isDivisionSalesUser ? "all" : "overview";
 }
 
 function queryView(): LeadTab {
@@ -1272,9 +1325,12 @@ const emptyCategories = (): LeadCategories => ({
   last_reply_class: [],
 });
 
-// managers pick many leads and set their category at once
+// managers pick many leads and set their category at once; a Division Admin is a Sales
+// Manager on their division's ERP site, which checks it again
 const canCategorise = computed(
-  () => authStore.isManager && !!options.value?.org_sizes
+  () =>
+    (authStore.isManager || authStore.isActiveDivisionAdmin) &&
+    !!options.value?.org_sizes
 );
 const selected = ref(new Set<string>());
 const showSet = ref(false);
@@ -1354,12 +1410,6 @@ const extraChips = computed(() => {
         Object.assign(extra, { metric: "", period: "", from: "", to: "" }),
     });
   }
-  if (extra.source)
-    chips.push({
-      key: "source",
-      label: __("Source: {0}", extra.source),
-      remove: () => (extra.source = ""),
-    });
   if (extra.temperature)
     chips.push({
       key: "temperature",
@@ -1425,6 +1475,7 @@ const hasFilters = computed(
       filters.department ||
       filters.created_by ||
       filters.called ||
+      extra.source ||
       (hasFollowUpDate.value && followUpRange(filters.follow_up_date)[0]) ||
       hasCategories.value ||
       extra.metric ||
@@ -1497,10 +1548,12 @@ const hasOutreach = computed(() => !!options.value?.outreach);
 // a BD (a salesperson who is no manager or head) sees Today's calls, their own leads and
 // follow-ups, nothing of the team's: another BD may be calling the same lead (docs/leads.md)
 const isBd = computed(() => options.value?.is_bd ?? authStore.isSalesBd);
+const seesTeam = computed(() => !isBd.value && !authStore.isDivisionSalesUser);
 // Today's calls is the Call today list for people who get call batches: one place
 const tabs = computed(() =>
   TABS.filter((tab) => {
     if (isBd.value && !BD_TABS.includes(tab.value)) return false;
+    if (!seesTeam.value && TEAM_TABS.includes(tab.value)) return false;
     if (tab.value === "daily") return hasDaily.value;
     if (tab.value === "business") return canViewBusiness.value;
     if (tab.value === "outreach") return hasOutreach.value;
@@ -1593,6 +1646,8 @@ watch(options, (value) => {
   if (!value.outreach && view.value === "outreach") view.value = "overview";
   // an old link to a tab a BD doesn't have
   if (isBd.value && !BD_TABS.includes(view.value)) view.value = homeTab.value;
+  if (!seesTeam.value && TEAM_TABS.includes(view.value))
+    view.value = homeTab.value;
 });
 
 const stageOptions = computed(() => [
@@ -1620,9 +1675,17 @@ const ownerOptions = computed(() => [
   })),
 ]);
 
-const leads = createResource({
-  url: "helpdesk.api.leads.list_leads",
-  makeParams: () => ({
+// Follow-up has its own cards (when they are due), so the stage cards stay out there. Declared
+// before the list: its makeParams runs as the page sets up, and a const declared later throws
+// there ("Cannot access before initialization"), so the list never loads
+const hasStageCards = computed(
+  () => isList.value && view.value !== "follow_up"
+);
+
+/** What narrows the list: its tab, filters and search. The list adds its page, and the
+ * export takes these as they are, so it holds the same leads. */
+function listFilters() {
+  return {
     search: appliedSearch.value.trim() || null,
     stage: filters.stage || null,
     owner: filters.owner || null,
@@ -1656,6 +1719,13 @@ const leads = createResource({
       ? followUpRange(filters.follow_up_date)[1]
       : null,
     view: isList.value ? view.value : "all",
+  };
+}
+
+const leads = createResource({
+  url: "helpdesk.api.leads.list_leads",
+  makeParams: () => ({
+    ...listFilters(),
     stage_counts: hasStageCards.value ? 1 : null,
     start: (page.value - 1) * PAGE_LENGTH,
     page_length: PAGE_LENGTH,
@@ -1663,11 +1733,71 @@ const leads = createResource({
   auto: isList.value && !waitingForDates.value,
 });
 
+// the export reads the whole list on the server, page by page; it takes a while on a big one
+const exporting = ref(false);
+// the server's limit (helpdesk.lead_export.MAX_ROWS): a bigger list is narrowed first
+const EXPORT_MAX = 5000;
+
+async function exportLeads() {
+  if (exporting.value) return;
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(listFilters())) {
+    if (value === null || value === "" || value === undefined) continue;
+    query.set(
+      key,
+      Array.isArray(value) ? JSON.stringify(value) : String(value)
+    );
+  }
+  exporting.value = true;
+  try {
+    const response = await fetch(
+      `/api/method/helpdesk.api.leads.export_leads?${query}`,
+      { headers: { Accept: "application/octet-stream, application/json" } }
+    );
+    if (!response.ok) throw await exportError(response);
+    const name =
+      /filename="?([^";]+)"?/.exec(
+        response.headers.get("Content-Disposition") || ""
+      )?.[1] || "leads.xlsx";
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    // a network failure is a TypeError ("Failed to fetch"): say it in plain words
+    toast.error(
+      e instanceof TypeError
+        ? __("Couldn't export the leads. Check your connection and try again.")
+        : errorText(e, __("Couldn't export the leads. Try again."))
+    );
+  } finally {
+    exporting.value = false;
+  }
+}
+
+/** The server's own message for a refused export (too many leads, the ERP site away). */
+async function exportError(response: Response) {
+  try {
+    const body = await response.json();
+    const messages = JSON.parse(body._server_messages || "[]");
+    const text = messages.length
+      ? JSON.parse(messages[0]).message
+      : body.exception;
+    return new Error(text || response.statusText);
+  } catch {
+    return new Error(response.statusText);
+  }
+}
+
 // new leads taken today and yesterday; quiet on failure (the strip just stays out). The
 // Overview brings it with its own request, so only the list asks for it here.
 const intake = createResource({
   url: "helpdesk.api.leads.get_lead_intake",
-  auto: isList.value && !authStore.isSalesBd,
+  auto: isList.value && !authStore.isSalesBd && !authStore.isDivisionSalesUser,
   onSuccess(data: LeadIntake) {
     intakeData.value = data;
   },
@@ -1689,7 +1819,7 @@ function takeOverviewIntake(value: LeadIntake | undefined) {
 if (isList.value) staleLeads.fetch();
 
 watch(view, (tab) => {
-  if (isList.value && !intakeData.value && !isBd.value) intake.fetch();
+  if (isList.value && !intakeData.value && seesTeam.value) intake.fetch();
   if (isList.value && !staleLeads.data && !staleLeads.loading)
     staleLeads.fetch();
 });
@@ -1730,6 +1860,10 @@ const data = computed(
         }
       | undefined
 );
+// an older TBO Smart sends no source with the rows: no column then, rather than all "Not set"
+const showSource = computed(
+  () => !!data.value?.rows.some((row) => "source" in row)
+);
 // idle days by lead name; empty while the ERP site's TBO Smart is older than this
 const quiet = computed(
   () =>
@@ -1742,10 +1876,6 @@ const quiet = computed(
 );
 const statuses = computed(
   () => new Map((data.value?.rows ?? []).map((r) => [r.name, clientStatus(r)]))
-);
-// Follow-up has its own cards (when they are due), so the stage cards stay out there
-const hasStageCards = computed(
-  () => isList.value && view.value !== "follow_up"
 );
 // "All stages" first, then the stages with leads in their pipeline order; the one picked stays
 // even at 0, so it can be seen and let go

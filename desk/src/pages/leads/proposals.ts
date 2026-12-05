@@ -2,6 +2,7 @@
 // them there as the signed-in person (docs/proposals.md, TBO Smart's
 // hub-proposals-api.md).
 import type { Tone } from "@/components/tone";
+import { PROPOSAL_OPTIONS_CACHE } from "@/pages/divisions/divisions";
 import { __ } from "@/translation";
 import { createResource, toast } from "frappe-ui";
 
@@ -124,9 +125,20 @@ export interface Questionnaire {
 
 /** Skipped: this client doesn't need the step. Not used: the chain started after it. */
 export type StepSkipStatus = "Skipped" | "Not used";
+/** a proposal made and sent by hand, recorded with the file that went */
+export const SENT_OUTSIDE = "Sent outside";
+/** that proposal accepted by the client, as a person recorded: done, and not undone */
+export const ACCEPTED_OUTSIDE = "Accepted outside";
+type SettledOutside = typeof SENT_OUTSIDE | typeof ACCEPTED_OUTSIDE;
 
 /** What the signed-in person may do with a step (the ERP site decides). */
-export type StepAction = "open" | "create" | "skip" | "bring_back";
+export type StepAction =
+  | "open"
+  | "create"
+  | "send_outside"
+  | "mark_accepted"
+  | "skip"
+  | "bring_back";
 
 /** One step of the lead's chain of documents (after the plan: its project and the UAT). */
 export interface DocumentStep {
@@ -134,8 +146,8 @@ export interface DocumentStep {
   label: string;
   name: string | null;
   title: string | null;
-  /** the step's status: its document's, or Skipped / Not used */
-  status: ProposalStatus | StepSkipStatus | "Created" | null;
+  /** the step's status: its document's, or Skipped / Not used / Sent or Accepted outside */
+  status: ProposalStatus | StepSkipStatus | SettledOutside | "Created" | null;
   status_label: string | null;
   /** the document's own status, whatever the step shows */
   document_status?: ProposalStatus | null;
@@ -145,13 +157,16 @@ export interface DocumentStep {
   quotation_status: string | null;
   /** the project's link (the Project step) */
   url?: string | null;
-  /** skipped or marked not used: who, when and why */
+  /** skipped, marked not used, sent or accepted outside: who, when and why */
   skipped?: null | {
-    status: StepSkipStatus;
+    status: StepSkipStatus | SettledOutside;
     reason: string;
     by: string;
     by_name: string | null;
     on: string;
+    /** sent or accepted outside: the lead's file that went, while it is still on the lead */
+    file?: string | null;
+    file_name?: string | null;
   };
   /** shown Not used because a later step started; nothing is recorded yet */
   implicit?: boolean;
@@ -242,6 +257,9 @@ export interface ProposalTemplate {
   solution_type?: string | null;
   description?: string | null;
   enabled: number;
+  /** 0: its proposals go without a price and a priced quotation follows
+   * (TBO Smart's client-documents.md §1.2); a site before that sends none, which is priced */
+  with_price?: number;
   page_guide?: string | null;
   /** the scoping questions this template asks (QUESTIONS keys) */
   questions: string[];
@@ -771,6 +789,9 @@ export interface Proposal {
   source_document?: string | null;
   /** priced here (a proposal or a quotation); else it shows the accepted price */
   can_price: boolean;
+  /** false: a proposal that goes without its price; a priced quotation follows once the
+   * client accepts. Absent on a site before that: priced */
+  with_price?: boolean;
   /** the client signs with a designation (the agreement) */
   signature: boolean;
   /** its dates follow from the start date (the agreement, the plan) */
@@ -836,8 +857,15 @@ export interface Proposal {
     decided_by_email?: string | null;
     decided_by_designation?: string | null;
     decline_reason?: string | null;
+    /** the client accepted outside the page: who recorded it, and how they accepted */
+    accepted_by_user?: string | null;
+    acceptance_note?: string | null;
   };
+  /** who marked it accepted for the client (full name), else null */
+  accepted_by?: string | null;
   can_write: boolean;
+  /** with the client and the person may steer the lead: Mark accepted (the ERP site decides) */
+  can_mark_accepted?: boolean;
   /** why Send is off now, in words; empty when it can be sent */
   send_blockers: string[];
   /** the same without the email account: why Share link is off */
@@ -956,7 +984,7 @@ export function documentType(
 /** Fetched once per session: whether proposals are on, templates, catalogue, block types. */
 export const proposalOptions = createResource({
   url: "helpdesk.api.proposals.get_proposal_options",
-  cache: "hd-proposal-options",
+  cache: PROPOSAL_OPTIONS_CACHE,
 });
 
 // the cached copy shows at once, but it is fetched again once per page load: a setting

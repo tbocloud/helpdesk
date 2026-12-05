@@ -11,16 +11,21 @@ from frappe.utils import (
     add_days,
     add_months,
     cint,
+    flt,
     get_first_day,
     get_last_day,
     getdate,
     today,
 )
 
-from helpdesk import lead_mirror_read, whatsapp_outreach
+from helpdesk import lead_export, lead_mirror_read, whatsapp_outreach
 from helpdesk.api import pending_calls
 from helpdesk.content_team import is_sales_bd_role, only_sales_team
-from helpdesk.divisions import active_division, on_crm_connection
+from helpdesk.divisions import (
+    active_division,
+    is_division_sales_user,
+    on_crm_connection,
+)
 from helpdesk.integrations.crm.leads import (
     LeadsError,
     LeadsNotDeployedError,
@@ -55,6 +60,9 @@ DAYS_AGO = {"today": 0, "yesterday": 1}
 BUSINESS_PERIODS = ("month", "last_month", "quarter", "fy", "custom")
 FY_START_MONTH = 4
 MESSAGE_CHANNELS = ("whatsapp", "email")
+# moving here needs what the lead was won for: its won value on Sales targets
+CLOSED_WON = "Closed – Won"
+PROPOSAL_SENT = "Proposal Sent"
 # the call batch outcomes; an ERP site before them also takes the first two below, which
 # TBO Smart still reads as Not answered
 CALL_OUTCOMES = (
@@ -121,6 +129,17 @@ def refuse_bd() -> None:
     if is_bd():
         frappe.throw(
             _("This is for managers. Use Today's calls and My leads."),
+            frappe.PermissionError,
+        )
+
+
+def refuse_team() -> None:
+    """For the team's figures (Overview, Business, the team dashboard): not for a BD, nor a
+    Division Sales User, who works their own and allocated leads (docs/divisions.md)."""
+    refuse_bd()
+    if is_division_sales_user():
+        frappe.throw(
+            _("This is for managers. Use your leads."),
             frappe.PermissionError,
         )
 
@@ -200,7 +219,7 @@ def list_leads(
     due: str | None = None,
     due_from: str | None = None,
     due_to: str | None = None,
-    stage_counts: int | str = 0,
+    stage_counts: int | str | None = 0,
 ) -> dict:
     """A page of leads. With `stage_counts` the ERP site also counts the list per stage, its
     stage filter left out ({stage_counts: {stage: leads}}; missing from an older TBO Smart). `view` called lists the leads called at least once, last called first
@@ -277,6 +296,48 @@ def list_leads(
         lambda: call("list_leads", **params), lambda: list_from_copy(params)
     )
     return result or {"rows": [], "total": 0}
+
+
+# the list's own parameters an export takes: everything but the page and the stage counts
+EXPORT_PARAMS = (
+    "search",
+    "stage",
+    "owner",
+    "segment",
+    "view",
+    "source",
+    "temperature",
+    "metric",
+    "period",
+    "from_date",
+    "to_date",
+    "department",
+    "industry",
+    "state",
+    "district",
+    "org_size",
+    "last_call_result",
+    "last_reply_class",
+    "product",
+    "created_by_me",
+    "due",
+    "due_from",
+    "due_to",
+)
+
+
+@frappe.whitelist()
+def export_leads(**params) -> None:
+    """The list under its tab, filters and search as an Excel workbook (docs/leads.md,
+    Export), for everyone who can open Leads. Read through `list_leads`, so it holds exactly
+    the leads the list does."""
+    asked = {key: params.get(key) for key in EXPORT_PARAMS if key in params}
+    rows = lead_export.collect(
+        lambda start, page_length: list_leads(
+            **asked, start=start, page_length=page_length
+        )
+    )
+    lead_export.send_xlsx(rows)
 
 
 def read_or_copy(read, copy):
@@ -378,20 +439,50 @@ def get_overview(
     """The Overview: the pipeline, the funnel and the period's figures for the
     leads the signed-in person may see (theirs, their team's or everyone's)."""
     require_leads()
-    refuse_bd()
+    refuse_team()
     check_period(period, from_date, to_date)
     return read_overview(period, from_date, to_date, owner, fresh)
 
 
-def read_overview(period, from_date, to_date, owner, fresh) -> dict:
+def read_overview(
+    period, from_date, to_date, owner, fresh, source=None, department=None
+) -> dict:
     when = erp_period(period, from_date, to_date)
+    narrow = narrowing(source, department)
     return cached_read(
         "overview",
-        {**when, "owner": owner or None},
+        {**when, "owner": owner or None, **narrow},
         READ_TTL,
         fresh,
-        lambda: call("get_overview", **when, owner=owner or None) or {},
+        lambda: applied(
+            call("get_overview", **when, owner=owner or None, **narrow) or {}, narrow
+        ),
     )
+
+
+def narrowing(source: str | None, department: str | None) -> dict:
+    """The lead source and lead department the ERP site's figures keep to, only those picked:
+    a TBO Smart older than these refuses an argument it doesn't know."""
+    return {
+        key: value
+        for key, value in (("source", source), ("department", department))
+        if value
+    }
+
+
+def applied(answer, narrow: dict):
+    """`answer`, once the ERP site says it kept to the source and department asked for. An
+    older TBO Smart drops arguments it doesn't know and answers with everyone's figures, so
+    those are refused rather than shown as if they were narrowed."""
+    if narrow and answer is not None:
+        said = answer.get("narrowed") or {}
+        if any(said.get(key) != value for key, value in narrow.items()):
+            raise LeadsUnavailableError(
+                _(
+                    "The ERP site can't narrow these figures by department or source yet. Update TBO Smart there, or clear the filter."
+                )
+            )
+    return answer
 
 
 @frappe.whitelist()
@@ -400,7 +491,7 @@ def get_lead_intake(fresh: int | str = 0) -> dict:
     daily target from HD CRM Settings (0: none). `available` is false while the ERP
     site's TBO Smart is older than this, so the page leaves the strip out."""
     require_leads()
-    refuse_bd()
+    refuse_team()
     return read_lead_intake(fresh)
 
 
@@ -453,7 +544,7 @@ def get_proposal_money(
     period, and every payment split still to come in. `available` is false while the
     ERP site's TBO Smart is older than this."""
     require_leads()
-    refuse_bd()
+    refuse_team()
     check_period(period, from_date, to_date)
     return read_proposal_money(period, from_date, to_date, owner, fresh)
 
@@ -485,7 +576,7 @@ def get_business_overview(
     (System Manager or its TBO Management role) and nowhere else: a refusal there is a
     403 here. `available` is false while the ERP site's TBO Smart is older than this."""
     require_leads()
-    refuse_bd()
+    refuse_team()
     start, end = business_range(period, from_date, to_date)
     params = {
         "from_date": str(start),
@@ -538,16 +629,24 @@ def business_range(period: str, from_date: str | None, to_date: str | None) -> t
     return getdate(f"{year}-{FY_START_MONTH:02d}-01"), now
 
 
-def read_lead_analysis(period, from_date, to_date, owner, fresh) -> dict:
+def read_lead_analysis(
+    period, from_date, to_date, owner, fresh, source=None, department=None
+) -> dict:
     """The Overview's Calling performance and Lead quality. `available` is false while
     the ERP site's TBO Smart is older than this."""
     when = erp_period(period, from_date, to_date)
+    narrow = narrowing(source, department)
     result = cached_read(
         "analysis",
-        {**when, "owner": owner or None},
+        {**when, "owner": owner or None, **narrow},
         READ_TTL,
         fresh,
-        lambda: call_if_deployed("get_lead_analysis", **when, owner=owner or None),
+        lambda: applied(
+            call_if_deployed(
+                "get_lead_analysis", **when, owner=owner or None, **narrow
+            ),
+            narrow,
+        ),
         keep=lambda answer: answer is not None,
     )
     return {**result, "available": True} if result is not None else {"available": False}
@@ -566,7 +665,7 @@ def get_overview_page(
     another here instead of as parallel requests that wait on each other. The last three
     are optional: one that fails leaves the overview whole and says why in `errors`."""
     require_leads()
-    refuse_bd()
+    refuse_team()
     check_period(period, from_date, to_date)
     page = {
         "overview": read_overview(period, from_date, to_date, owner, fresh),
@@ -1033,20 +1132,48 @@ def category_write(method: str, permission_message: str, **params) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def set_stage(name: str, stage: str, note: str | None = None) -> dict:
+def set_stage(
+    name: str,
+    stage: str,
+    note: str | None = None,
+    won_amount: float | str | None = None,
+) -> dict:
+    """Move the lead on the ERP site. Closed – Won needs `won_amount`, what it was won for.
+    An ERP site without the won amount drops it silently, so the reply then says
+    `won_amount_not_kept` for the page to warn."""
     require_leads()
-    result = (
-        call(
-            "set_stage",
-            post=True,
-            name=name,
-            stage=stage,
-            note=(note or "").strip() or None,
-        )
-        or {}
-    )
+    if stage == PROPOSAL_SENT:
+        refuse_proposal_sent_without_proposal(name)
+    params = {"name": name, "stage": stage, "note": (note or "").strip() or None}
+    if stage == CLOSED_WON:
+        params["won_amount"] = required_won_amount(won_amount)
+    result = call("set_stage", post=True, **params) or {}
     clear_cached_reads()
+    if stage == CLOSED_WON and "won_amount" not in (result.get("lead") or {}):
+        result["won_amount_not_kept"] = True
     return result
+
+
+def refuse_proposal_sent_without_proposal(name: str) -> None:
+    """Proposal Sent counts as a send on the targets and reports, so until a proposal has
+    reached the client the move goes through `proposals.mark_sent_outside` with the file
+    that went. The ERP site's `won_refused` is set exactly while none has (docs/leads.md,
+    Proposal Sent needs the proposal); an older TBO Smart sends none and nothing changes."""
+    lead = (call("get_lead", name=name) or {}).get("lead") or {}
+    if lead.get("won_refused"):
+        frappe.throw(
+            _(
+                "Proposal Sent needs the proposal that went to the client. Attach the file that was sent, or make the proposal with New proposal."
+            ),
+            title=_("Proposal Sent"),
+        )
+
+
+def required_won_amount(won_amount: float | str | None) -> float:
+    amount = flt(won_amount)
+    if amount <= 0:
+        frappe.throw(_("Enter the amount the lead was won for."), title=_("Won amount"))
+    return amount
 
 
 @frappe.whitelist(methods=["POST"])

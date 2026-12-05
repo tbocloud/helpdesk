@@ -1,0 +1,389 @@
+<template>
+  <Dialog
+    :open="!!meeting"
+    :title="detail.data?.subject || __('Meeting')"
+    size="2xl"
+    @update:open="(isOpen: boolean) => !isOpen && (meeting = null)"
+  >
+    <TaskyState
+      v-if="detail.error"
+      error
+      :icon="LucideCircleAlert"
+      :title="__('Couldn\'t open the meeting')"
+      :message="
+        errorText(detail.error, __('Check your connection and try again.'))
+      "
+    >
+      <Button :label="__('Retry')" @click="detail.reload()" />
+    </TaskyState>
+    <p
+      v-else-if="!m"
+      role="status"
+      class="py-10 text-center text-p-sm text-ink-gray-5"
+    >
+      {{ __("Loading the meeting…") }}
+    </p>
+    <div v-else class="flex flex-col gap-5">
+      <div class="flex flex-wrap items-center gap-2">
+        <span
+          class="rounded px-1.5 py-0.5 text-xs font-medium"
+          :class="[
+            BADGE_CLASSES[statusBadge(m.status).tone],
+            m.status === 'Cancelled' ? 'line-through' : '',
+          ]"
+        >
+          {{ statusBadge(m.status).label }}
+        </span>
+        <span
+          v-if="needsMyReply(m)"
+          class="rounded px-1.5 py-0.5 text-xs font-medium"
+          :class="BADGE_CLASSES.warning"
+        >
+          {{ __("Waiting for your reply") }}
+        </span>
+      </div>
+
+      <dl class="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+        <div>
+          <dt class="text-xs text-ink-gray-5">{{ __("When") }}</dt>
+          <dd class="tabular-nums text-ink-gray-9">
+            {{ dayLabel(m.starts_on) }} · {{ timeRange(m) }}
+          </dd>
+        </div>
+        <div>
+          <dt class="text-xs text-ink-gray-5">{{ __("Type") }}</dt>
+          <dd class="text-ink-gray-9">{{ m.meeting_type || __("None") }}</dd>
+        </div>
+        <div>
+          <dt class="text-xs text-ink-gray-5">{{ __("Client") }}</dt>
+          <dd class="text-ink-gray-9">{{ m.client || __("None") }}</dd>
+        </div>
+        <div>
+          <dt class="text-xs text-ink-gray-5">{{ __("Organizer") }}</dt>
+          <dd class="text-ink-gray-9">{{ m.organizer_name || "—" }}</dd>
+        </div>
+        <div v-if="m.started_at">
+          <dt class="text-xs text-ink-gray-5">{{ __("Started") }}</dt>
+          <dd class="tabular-nums text-ink-gray-9">
+            {{ dayjs(m.started_at).format("HH:mm") }}
+            <template v-if="m.completed_at">
+              · {{ __("completed {0}", dayjs(m.completed_at).format("HH:mm")) }}
+            </template>
+          </dd>
+        </div>
+        <div v-if="m.parent">
+          <dt class="text-xs text-ink-gray-5">{{ __("Follows") }}</dt>
+          <dd>
+            <button
+              type="button"
+              class="text-left text-brand-ink underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+              @click="meeting = m.parent.name"
+            >
+              {{ m.parent.subject }} ·
+              {{ dayjs(m.parent.starts_on).format("D MMM") }}
+            </button>
+          </dd>
+        </div>
+      </dl>
+
+      <p
+        v-if="m.status === 'Cancelled' && m.cancel_reason"
+        class="rounded-md bg-surface-gray-1 px-3 py-2 text-p-sm text-ink-gray-7"
+      >
+        {{ __("Cancelled: {0}", m.cancel_reason) }}
+      </p>
+
+      <section :aria-labelledby="`${uid}-agenda`">
+        <h3 :id="`${uid}-agenda`" class="mb-1 text-xs text-ink-gray-5">
+          {{ __("Agenda") }}
+        </h3>
+        <p class="whitespace-pre-line text-p-sm text-ink-gray-8">
+          {{ m.agenda || __("No agenda written.") }}
+        </p>
+      </section>
+
+      <section :aria-labelledby="`${uid}-people`">
+        <h3
+          :id="`${uid}-people`"
+          class="mb-1 flex items-center justify-between text-xs text-ink-gray-5"
+        >
+          <span>{{ __("People") }}</span>
+          <span class="font-mono tabular-nums">{{ m.attendees.length }}</span>
+        </h3>
+        <ul
+          role="list"
+          class="divide-y divide-outline-gray-1 rounded-md border border-outline-gray-2"
+        >
+          <li
+            v-for="person in m.attendees"
+            :key="person.email"
+            class="flex items-center gap-3 px-3 py-2"
+          >
+            <PersonAvatar :name="person.full_name" size="sm" />
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="truncate text-sm text-ink-gray-8">
+                {{ person.full_name }}
+              </span>
+              <span class="truncate text-p-xs text-ink-gray-5">
+                {{ person.email }}
+              </span>
+            </span>
+            <span
+              v-if="responseLabel(person)"
+              class="shrink-0 text-p-xs"
+              :class="TONE_INK[personTone(person)]"
+            >
+              {{ responseLabel(person) }}
+            </span>
+            <!-- green: coming (assigned, or a request accepted); yellow: waiting; red: declined -->
+            <span
+              class="shrink-0 rounded px-1.5 text-2xs font-medium"
+              :class="BADGE_CLASSES[personTone(person)]"
+            >
+              {{
+                person.role === "Requested" ? __("Requested") : __("Assigned")
+              }}
+            </span>
+          </li>
+        </ul>
+      </section>
+
+      <section v-if="m.follow_ups.length" :aria-labelledby="`${uid}-next`">
+        <h3 :id="`${uid}-next`" class="mb-1 text-xs text-ink-gray-5">
+          {{ __("Follow-up meetings") }}
+        </h3>
+        <ul role="list" class="flex flex-col gap-1">
+          <li v-for="next in m.follow_ups" :key="next.name">
+            <button
+              type="button"
+              class="text-left text-p-sm text-brand-ink underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+              @click="meeting = next.name"
+            >
+              {{ next.subject }} ·
+              {{ dayjs(next.starts_on).format("D MMM, HH:mm") }} ·
+              {{ statusBadge(next.status).label }}
+            </button>
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <template #actions>
+      <div
+        v-if="m"
+        class="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div class="flex flex-wrap gap-2">
+          <Button
+            v-if="m.status === 'Scheduled' && m.can_manage"
+            variant="ghost"
+            theme="red"
+            :label="__('Cancel meeting')"
+            @click="emit('cancel', m)"
+          />
+          <Button
+            v-if="canEdit(m)"
+            variant="ghost"
+            :label="__('Edit')"
+            :icon-left="LucidePencil"
+            @click="emit('edit', m)"
+          />
+          <Button
+            v-if="m.status !== 'Cancelled'"
+            variant="ghost"
+            :label="__('Schedule follow-up')"
+            :icon-left="LucideCornerDownRight"
+            @click="emit('follow-up', m)"
+          />
+        </div>
+        <div class="flex flex-wrap justify-end gap-2">
+          <template v-if="needsMyReply(m)">
+            <Button
+              :label="__('Decline')"
+              :loading="busy === 'Declined'"
+              @click="respond('Declined')"
+            />
+            <Button
+              variant="solid"
+              :label="__('Accept')"
+              :loading="busy === 'Accepted'"
+              @click="respond('Accepted')"
+            />
+          </template>
+          <Button
+            v-if="m.join_url && ['Scheduled', 'In Progress'].includes(m.status)"
+            :label="__('Join')"
+            :icon-left="LucideVideo"
+            :link="m.join_url"
+          />
+          <!-- a meeting with a lead: its discovery checklists (docs/lead-checklists.md) -->
+          <Button
+            v-if="canFillChecklist(m)"
+            :label="__('Checklist')"
+            :icon-left="LucideClipboardList"
+            @click="emit('checklist', m)"
+          />
+          <template v-if="m.has_minutes && m.can_see_minutes">
+            <Button
+              :label="__('View MOM')"
+              :icon-left="LucideFileText"
+              :link="minutesUrl(m.name, true)"
+            />
+            <Button
+              :label="__('Download')"
+              :icon-left="LucideDownload"
+              @click="download(m.name)"
+            />
+          </template>
+          <Button
+            v-if="
+              m.can_see_minutes &&
+              ['In Progress', 'Completed'].includes(m.status)
+            "
+            :variant="m.status === 'In Progress' ? 'solid' : 'subtle'"
+            :label="m.has_minutes ? __('Edit MOM') : __('Create MOM')"
+            :icon-left="LucideNotebookPen"
+            @click="emit('minutes', m)"
+          />
+          <Button
+            v-if="m.status === 'In Progress' && m.can_manage"
+            :label="__('Stop')"
+            :icon-left="LucideSquare"
+            :loading="busy === 'stop'"
+            @click="act('stop')"
+          />
+          <Button
+            v-if="m.can_start"
+            variant="solid"
+            :label="__('Start')"
+            :icon-left="LucidePlay"
+            :loading="busy === 'start'"
+            @click="act('start')"
+          />
+        </div>
+      </div>
+    </template>
+  </Dialog>
+</template>
+
+<script setup lang="ts">
+import PersonAvatar from "@/components/PersonAvatar.vue";
+import TaskyState from "@/components/TaskyState.vue";
+import { __ } from "@/translation";
+import { errorText } from "@/utils";
+import { Button, Dialog, createResource, dayjs, toast } from "frappe-ui";
+import { computed, ref, useId, watch } from "vue";
+import { useAuthStore } from "@/stores/auth";
+import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucideClipboardList from "~icons/lucide/clipboard-list";
+import LucideCornerDownRight from "~icons/lucide/corner-down-right";
+import LucideDownload from "~icons/lucide/download";
+import LucideFileText from "~icons/lucide/file-text";
+import LucideNotebookPen from "~icons/lucide/notebook-pen";
+import LucidePencil from "~icons/lucide/pencil";
+import LucidePlay from "~icons/lucide/play";
+import LucideSquare from "~icons/lucide/square";
+import LucideVideo from "~icons/lucide/video";
+import {
+  BADGE_CLASSES,
+  canEdit,
+  dayLabel,
+  download,
+  meetingAction,
+  minutesUrl,
+  needsMyReply,
+  personTone,
+  responseLabel,
+  statusBadge,
+  timeRange,
+  type MeetingDetail,
+} from "./meetingBoard";
+
+// a reply's words in the colour of the person's badge
+const TONE_INK = {
+  success: "text-success",
+  warning: "text-warning",
+  danger: "text-danger",
+};
+
+/** the meeting shown; null keeps the dialog closed */
+const meeting = defineModel<string | null>("meeting", { default: null });
+
+const emit = defineEmits<{
+  /** started, stopped or answered: the list behind it is out of date */
+  changed: [];
+  minutes: [meeting: MeetingDetail];
+  cancel: [meeting: MeetingDetail];
+  edit: [meeting: MeetingDetail];
+  "follow-up": [meeting: MeetingDetail];
+  checklist: [meeting: MeetingDetail];
+}>();
+
+const auth = useAuthStore();
+
+/** The organizer of a meeting with a lead, who may open leads. */
+function canFillChecklist(meeting: MeetingDetail) {
+  return !!meeting.lead && meeting.can_see_minutes && auth.canUseLeads;
+}
+
+const uid = useId();
+
+const detail = createResource({
+  url: "helpdesk.api.meetings.get_meeting",
+  makeParams: () => ({ meeting: meeting.value }),
+  onError() {},
+});
+const m = computed<MeetingDetail | null>(() =>
+  detail.data?.name === meeting.value ? detail.data : null
+);
+
+watch(meeting, (name) => name && detail.fetch(), { immediate: true });
+
+defineExpose({ reload: () => meeting.value && detail.fetch() });
+
+const busy = ref<string | null>(null);
+
+async function run(key: string, method: string, params: object, done: string) {
+  busy.value = key;
+  try {
+    const result = await meetingAction(method, params);
+    detail.setData(result);
+    toast.success(done);
+    emit("changed");
+    // a meeting with the lead has started: its checklist is filled in as it goes, while
+    // something on it is left
+    if (
+      key === "start" &&
+      canFillChecklist(result) &&
+      !result.lead_checklist_complete
+    )
+      emit("checklist", result);
+  } catch (err) {
+    toast.error(errorText(err, __("Something went wrong. Try again.")));
+  } finally {
+    busy.value = null;
+  }
+}
+
+function act(what: "start" | "stop") {
+  if (!m.value) return;
+  run(
+    what,
+    what === "start" ? "start_meeting" : "stop_meeting",
+    { meeting: m.value.name },
+    what === "start"
+      ? __("Meeting started. Write the minutes as you go.")
+      : __("Meeting completed.")
+  );
+}
+
+function respond(response: "Accepted" | "Declined") {
+  if (!m.value) return;
+  run(
+    response,
+    "respond_to_meeting",
+    { meeting: m.value.name, response },
+    response === "Accepted" ? __("You've accepted.") : __("You've declined.")
+  );
+}
+</script>

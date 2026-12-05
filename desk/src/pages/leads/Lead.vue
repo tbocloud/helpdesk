@@ -37,6 +37,9 @@
                   · {{ departmentLabel(lead) }}
                 </template>
                 <template v-if="lead.product"> · {{ lead.product }}</template>
+                <template v-if="lead.source">
+                  · {{ __("Source: {0}", lead.source) }}
+                </template>
               </p>
               <h1
                 class="mt-1 truncate text-[24px] font-bold leading-tight tracking-[-0.01em] text-ink-gray-9"
@@ -63,15 +66,14 @@
                   <LucideMessageCircle class="size-4" aria-hidden="true" />
                 </template>
               </Button>
-              <!-- for a call made outside MyOperator; only once the ERP site can log it -->
+              <!-- the discovery checklists for its type (docs/lead-checklists.md) -->
               <Button
-                v-if="options?.can_log_call && !data?.from_copy"
                 size="md"
-                :label="__('Log call')"
-                @click="showLogCall = true"
+                :label="__('Checklist')"
+                @click="openChecklist(null)"
               >
                 <template #prefix>
-                  <LucidePhoneForwarded class="size-4" aria-hidden="true" />
+                  <LucideClipboardList class="size-4" aria-hidden="true" />
                 </template>
               </Button>
               <Button
@@ -143,7 +145,7 @@
                 >
                   <button
                     type="button"
-                    class="inline-flex h-10 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                    class="inline-flex h-8 w-full items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
                     :class="step.class"
                     :aria-disabled="!step.target || undefined"
                     :aria-current="step.current ? 'step' : undefined"
@@ -152,7 +154,7 @@
                   >
                     <LucideCheck
                       v-if="step.done"
-                      class="size-4 shrink-0"
+                      class="size-3.5 shrink-0"
                       aria-hidden="true"
                     />
                     {{ step.label }}
@@ -319,8 +321,11 @@
                 <template v-for="field in detailFields" :key="field.label">
                   <dt class="text-ink-gray-6">{{ field.label }}</dt>
                   <dd
-                    class="min-w-0 break-words text-ink-gray-8"
-                    :class="field.mono ? 'font-mono tabular-nums' : ''"
+                    class="min-w-0 break-words"
+                    :class="[
+                      field.mono ? 'font-mono tabular-nums' : '',
+                      field.muted ? 'text-ink-gray-6' : 'text-ink-gray-8',
+                    ]"
                   >
                     <a
                       v-if="field.href"
@@ -334,6 +339,11 @@
                 </template>
               </dl>
             </section>
+            <LeadSheetCard
+              v-if="lead && authStore.hasWeeklyLeadReport"
+              ref="sheetCard"
+              :lead-id="leadId"
+            />
             <template v-if="lead?.place">
               <LeadPlace
                 :lead-id="leadId"
@@ -487,17 +497,17 @@
       </div>
     </div>
 
-    <LogCallDialog
-      v-model:open="showLogCall"
-      :lead-id="leadId"
-      :numbers="(lead?.numbers ?? []).filter(isUsable)"
-      @logged="detail.reload()"
+    <LeadChecklistDialog
+      v-if="lead"
+      v-model:open="showChecklist"
+      :lead="leadId"
+      :meeting-number="checklistMeeting"
     />
     <LeadFormDialog
       v-if="lead"
       v-model:open="showEdit"
       :lead="lead"
-      @saved="detail.reload()"
+      @saved="edited"
     />
 
     <Dialog v-model:open="showStage" :title="__('Move stage')" size="md">
@@ -536,7 +546,81 @@
             }}</span>
           </label>
         </fieldset>
+        <p
+          v-if="wonRefused"
+          role="status"
+          class="flex items-start gap-2 rounded-md bg-warning-soft p-3 text-p-sm text-ink-gray-8"
+        >
+          <LucideCircleAlert
+            class="mt-0.5 size-4 shrink-0 text-warning"
+            aria-hidden="true"
+          />
+          {{ wonRefused }}
+        </p>
+        <!-- Proposal Sent counts as a send on the targets and reports, so until a proposal
+             has reached the client it is recorded with the file that went (docs/leads.md,
+             Proposal Sent needs the proposal) -->
+        <div
+          v-else-if="needsProposalFile"
+          role="status"
+          class="flex flex-col gap-3 rounded-md bg-warning-soft p-3 text-p-sm text-ink-gray-8"
+        >
+          <p class="flex items-start gap-2">
+            <LucideCircleAlert
+              class="mt-0.5 size-4 shrink-0 text-warning"
+              aria-hidden="true"
+            />
+            <span>
+              {{
+                canSendOutside
+                  ? __(
+                      "Proposal Sent needs the proposal that went to the client. Sent it yourself, by email or WhatsApp? Attach the file that was sent and the lead moves to Proposal Sent."
+                    )
+                  : __(
+                      "Proposal Sent needs the proposal that went to the client. The lead's owner, a head or a manager attaches the file that was sent."
+                    )
+              }}
+              {{
+                __(
+                  "Making it here? New proposal builds it, and Proposal sent in that page's header does the same as this."
+                )
+              }}
+            </span>
+          </p>
+          <div class="flex flex-wrap gap-2 pl-6">
+            <Button
+              v-if="canSendOutside"
+              variant="solid"
+              :label="__('Attach the proposal')"
+              @click="attachSentProposal"
+            >
+              <template #prefix>
+                <LucidePaperclip class="size-4" aria-hidden="true" />
+              </template>
+            </Button>
+            <Button
+              :label="__('New proposal')"
+              :route="{ name: 'LeadNewProposal', params: { leadId } }"
+            >
+              <template #prefix>
+                <LucidePlus class="size-4" aria-hidden="true" />
+              </template>
+            </Button>
+          </div>
+        </div>
         <FormControl
+          v-else-if="needsWonAmount"
+          v-model="wonAmount"
+          type="number"
+          min="1"
+          step="any"
+          inputmode="decimal"
+          required
+          :label="__('Won amount')"
+          :description="wonAmountHint"
+        />
+        <FormControl
+          v-if="!needsProposalFile"
           v-model="stageNote"
           type="textarea"
           :rows="3"
@@ -551,6 +635,7 @@
         <div class="flex justify-end gap-2">
           <Button :label="__('Cancel')" @click="close" />
           <Button
+            v-if="!needsProposalFile"
             variant="solid"
             type="submit"
             :form="stageFormId"
@@ -559,12 +644,19 @@
                 ? __('Move to {0}', stageLabel(options, nextStage))
                 : __('Move stage')
             "
-            :disabled="!nextStage"
+            :disabled="
+              !nextStage || !!wonRefused || (needsWonAmount && !wonAmountValid)
+            "
             :loading="setStage.loading"
           />
         </div>
       </template>
     </Dialog>
+    <ProposalSentOutsideDialog
+      v-model:open="sendingOutside"
+      :lead-id="leadId"
+      @saved="detail.reload()"
+    />
   </div>
 </template>
 
@@ -578,6 +670,7 @@ import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import {
   Button,
+  call,
   createResource,
   dayjs,
   Dialog,
@@ -593,7 +686,10 @@ import LucideCalendar from "~icons/lucide/calendar";
 import LucideCheck from "~icons/lucide/check";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
+import LucideClipboardList from "~icons/lucide/clipboard-list";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucidePaperclip from "~icons/lucide/paperclip";
+import LucidePlus from "~icons/lucide/plus";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideFlame from "~icons/lucide/flame";
 import LucideHistory from "~icons/lucide/history";
@@ -601,7 +697,6 @@ import LucideMessageCircle from "~icons/lucide/message-circle";
 import LucideMessageCircleReply from "~icons/lucide/message-circle-reply";
 import LucideMessageSquare from "~icons/lucide/message-square";
 import LucidePhone from "~icons/lucide/phone";
-import LucidePhoneForwarded from "~icons/lucide/phone-forwarded";
 import LucidePhoneIncoming from "~icons/lucide/phone-incoming";
 import LucidePhoneMissed from "~icons/lucide/phone-missed";
 import LucidePhoneOutgoing from "~icons/lucide/phone-outgoing";
@@ -612,16 +707,20 @@ import LeadNumbers from "./LeadNumbers.vue";
 import LeadCallEntry from "./LeadCallEntry.vue";
 import LeadCopyNotice from "./LeadCopyNotice.vue";
 import LucideScrollText from "~icons/lucide/scroll-text";
+import LeadSheetCard from "@/pages/weekly-lead-report/LeadSheetCard.vue";
+import { useAuthStore } from "@/stores/auth";
+import LeadChecklistDialog from "./LeadChecklistDialog.vue";
 import LeadFormDialog from "./LeadFormDialog.vue";
+import { MEETING_STAGES } from "./leadChecklists";
 import LeadPhotos from "./LeadPhotos.vue";
 import LeadPlace from "./LeadPlace.vue";
 import LeadWhatsApp from "./LeadWhatsApp.vue";
 import LeadWhyCall from "./LeadWhyCall.vue";
 import LeadDocuments from "./LeadDocuments.vue";
 import LeadDuplicates from "./LeadDuplicates.vue";
-import LogCallDialog from "./LogCallDialog.vue";
 import LeadProposals from "./LeadProposals.vue";
 import LeadQuotations from "./LeadQuotations.vue";
+import ProposalSentOutsideDialog from "./ProposalSentOutsideDialog.vue";
 import {
   departmentLabel,
   dropUnsavedNote,
@@ -635,6 +734,8 @@ import {
   stagePillClass,
   stageTone,
   STAGE_PATH,
+  CLOSED_WON,
+  PROPOSAL_SENT,
   unsavedNote,
   type LeadDetail,
   type LeadNumber,
@@ -709,7 +810,35 @@ function merged(keep: string) {
 }
 
 const showEdit = ref(false);
-const showLogCall = ref(false);
+const authStore = useAuthStore();
+// the KSA lead report's card: the Edit lead dialog changes its fields too
+const sheetCard = ref<InstanceType<typeof LeadSheetCard> | null>(null);
+
+function edited() {
+  detail.reload();
+  sheetCard.value?.reload();
+}
+const showChecklist = ref(false);
+// which meeting the checklist opens at; null: the latest it was filled in at
+const checklistMeeting = ref<number | null>(null);
+
+function openChecklist(meetingNo: number | null) {
+  checklistMeeting.value = meetingNo;
+  showChecklist.value = true;
+}
+
+/** A meeting with the lead is over: its checklist opens for that meeting, the first one
+ * always, a later one only while something on the checklist is left. */
+async function checklistAfterMeeting(meetingNo: number) {
+  if (meetingNo > 1) {
+    const status = (await call(
+      "helpdesk.api.lead_checklists.get_lead_checklist_status",
+      { lead: props.leadId }
+    ).catch(() => null)) as { complete: boolean } | null;
+    if (!status || status.complete) return;
+  }
+  openChecklist(meetingNo);
+}
 const stageFormId = `lead-stage-${useId()}`;
 
 loadLeadOptions();
@@ -810,6 +939,7 @@ const detailFields = computed(() => {
     value: string;
     href?: string;
     mono?: boolean;
+    muted?: boolean;
   }[] = [
     { label: __("Company"), value: l.company_name || "" },
     {
@@ -829,7 +959,17 @@ const detailFields = computed(() => {
       label: __("Owner"),
       value: l.owner_name || ownerName(options.value, l.lead_owner),
     },
-    { label: __("Source"), value: l.source || "" },
+    {
+      label: __("Won amount"),
+      value: l.won_amount ? Number(l.won_amount).toLocaleString() : "",
+      mono: true,
+    },
+    // kept when empty, so a missing source is seen and can be filled in with Edit
+    {
+      label: __("Source"),
+      value: l.source || __("Not set"),
+      muted: !l.source,
+    },
     { label: __("Segment"), value: l.segment || "" },
     { label: __("Territory"), value: l.territory || "" },
     { label: __("Product"), value: l.product || "" },
@@ -898,49 +1038,93 @@ const showStage = ref(false);
 const nextStage = ref("");
 const stageNote = ref("");
 const stageError = ref("");
+const wonAmount = ref<number | string>("");
 
-/** Only the stages the ERP site allows from here. */
-const stageChoices = computed<LeadStage[]>(() =>
-  (data.value?.allowed_stages ?? [])
+const needsWonAmount = computed(() => nextStage.value === CLOSED_WON);
+const wonAmountValid = computed(() => Number(wonAmount.value) > 0);
+/** the ERP site's reason Closed – Won isn't open yet: the proposal hasn't gone to the client */
+const wonRefused = computed(
+  () => (needsWonAmount.value && lead.value?.won_refused) || ""
+);
+const quotedAmount = computed(() => Number(lead.value?.quoted_amount) || 0);
+const wonAmountHint = computed(() => {
+  const counts = lead.value?.owner_name
+    ? __("It counts towards {0}'s sales target.", lead.value.owner_name)
+    : __("It counts towards the lead owner's sales target.");
+  return quotedAmount.value && Number(wonAmount.value) === quotedAmount.value
+    ? __(
+        "Filled in from its latest quotation. Change it if the deal closed at a different price. {0}",
+        counts
+      )
+    : __("What the client is paying for the deal. {0}", counts);
+});
+
+/** The ERP site's won_refused is set exactly while no proposal has reached the client
+ * (docs/leads.md, Proposal before Won), which is also when Proposal Sent needs one. */
+const needsProposalFile = computed(
+  () => nextStage.value === PROPOSAL_SENT && !!lead.value?.won_refused
+);
+/** the Proposal step offers recording one sent outside to this person (the ERP site decides
+ * who; an older TBO Smart offers it as the proposal's skip) */
+const canSendOutside = computed(() => {
+  const actions =
+    data.value?.documents?.steps.find((s) => s.document_type === "Proposal")
+      ?.actions ?? [];
+  return actions.includes("send_outside") || actions.includes("skip");
+});
+const sendingOutside = ref(false);
+
+function attachSentProposal() {
+  showStage.value = false;
+  sendingOutside.value = true;
+}
+
+// the latest quotation's total is the likely price, so start from it
+watch(needsWonAmount, (needed) => {
+  if (needed && !wonAmountValid.value && quotedAmount.value)
+    wonAmount.value = quotedAmount.value;
+});
+
+/** Only the stages the ERP site allows from here, and none of the main path's stages before
+ * the current one: a lead past Meeting Scheduled isn't offered it (or New Lead) again. A lead
+ * in a side stage keeps them all. */
+const stageChoices = computed<LeadStage[]>(() => {
+  const order = STAGE_PATH.map((step) => step.stage);
+  const at = order.indexOf(lead.value?.tbo_stage || "");
+  const behind = new Set(at === -1 ? [] : order.slice(0, at));
+  return (data.value?.allowed_stages ?? [])
     .map((s) =>
       typeof s === "string"
         ? options.value?.stages.find((o) => o.name === s) || { name: s }
         : s
     )
-    .filter((s) => s.name !== lead.value?.tbo_stage)
-);
+    .filter((s) => s.name !== lead.value?.tbo_stage && !behind.has(s.name));
+});
 
 /** The main path (STAGE_PATH) as steps, done ones before the current, and the side stage
- * the lead is in, if it's off the path. A step moves the lead to its first stage the ERP
- * site allows from here; the current step only to a later one (the next meeting). */
+ * the lead is in, if it's off the path. A step the ERP site allows from here opens the Move
+ * stage dialog with it picked. */
 const stagePath = computed(() => {
   const known = new Set((options.value?.stages ?? []).map((st) => st.name));
   const allowed = new Set(stageChoices.value.map((st) => st.name));
   const now = lead.value?.tbo_stage || "";
-  const path = STAGE_PATH.map((step) => ({
-    ...step,
-    stages: step.stages.filter((name) => known.has(name)),
-  })).filter((step) => step.stages.length);
-  const at = path.findIndex((step) => step.stages.includes(now));
+  const path = STAGE_PATH.filter((step) => known.has(step.stage));
+  const at = path.findIndex((step) => step.stage === now);
   const steps = path.map((step, i) => {
     const current = i === at;
-    const from = current ? step.stages.indexOf(now) + 1 : 0;
-    const target = step.stages.slice(from).find((name) => allowed.has(name));
-    const label =
-      current && step.label
-        ? stageLabel(options.value, now)
-        : step.label || stageLabel(options.value, step.stages[0]);
+    const full = stageLabel(options.value, step.stage);
+    const target = allowed.has(step.stage) ? step.stage : undefined;
     return {
-      key: step.stages[0],
-      label,
+      key: step.stage,
+      label: step.label || full,
       current,
       done: i < at,
       target,
       title: target
-        ? __("Move to {0}", stageLabel(options.value, target))
-        : current
-        ? ""
-        : __("This lead can't move to {0} from here.", label),
+        ? __("Move to {0}", full)
+        : current || i < at
+        ? full
+        : __("This lead can't move to {0} from here.", full),
       class: [
         current
           ? "bg-brand text-brand-on"
@@ -948,10 +1132,8 @@ const stagePath = computed(() => {
           ? "bg-brand-soft text-brand-ink"
           : "bg-surface-gray-2 text-ink-gray-8",
         target
-          ? current
-            ? "hover:bg-brand-hover"
-            : "hover:bg-surface-gray-3"
-          : current
+          ? "hover:bg-surface-gray-3"
+          : current || i < at
           ? "cursor-default"
           : "cursor-default opacity-60",
       ],
@@ -962,7 +1144,7 @@ const stagePath = computed(() => {
 
 /** Move to: the side stages the ERP site allows from here. */
 const sideMenu = computed(() => {
-  const onPath = new Set(STAGE_PATH.flatMap((step) => step.stages));
+  const onPath = new Set(STAGE_PATH.map((step) => step.stage));
   return stageChoices.value
     .filter((st) => !onPath.has(st.name))
     .map((st) => ({
@@ -978,18 +1160,33 @@ function openStageDialog(preselect?: string) {
     (stageChoices.value.length === 1 ? stageChoices.value[0].name : "");
   stageNote.value = "";
   stageError.value = "";
+  wonAmount.value =
+    nextStage.value === CLOSED_WON && quotedAmount.value
+      ? quotedAmount.value
+      : "";
   showStage.value = true;
 }
 
 const setStage = createResource({
   url: "helpdesk.api.leads.set_stage",
   method: "POST",
-  onSuccess() {
-    toast.success(
-      __("Moved to {0}", stageLabel(options.value, nextStage.value))
-    );
+  onSuccess(result: { won_amount_not_kept?: boolean }) {
+    if (result?.won_amount_not_kept)
+      toast.warning(
+        __(
+          "Moved to {0}, but the ERP site didn't keep the won amount. It needs the latest TBO Smart; until then the lead's quotation counts towards the target.",
+          stageLabel(options.value, nextStage.value)
+        )
+      );
+    else
+      toast.success(
+        __("Moved to {0}", stageLabel(options.value, nextStage.value))
+      );
     showStage.value = false;
     detail.reload();
+    // a meeting is over: record what the client said
+    const meetingNo = MEETING_STAGES[nextStage.value];
+    if (meetingNo) checklistAfterMeeting(meetingNo);
   },
   onError(e: unknown) {
     stageError.value = errorText(
@@ -1000,12 +1197,23 @@ const setStage = createResource({
 });
 
 function submitStage() {
-  if (setStage.loading || !nextStage.value) return;
+  if (
+    setStage.loading ||
+    !nextStage.value ||
+    wonRefused.value ||
+    needsProposalFile.value
+  )
+    return;
+  if (needsWonAmount.value && !wonAmountValid.value) {
+    stageError.value = __("Enter the amount the lead was won for.");
+    return;
+  }
   stageError.value = "";
   setStage.submit({
     name: props.leadId,
     stage: nextStage.value,
     note: stageNote.value.trim() || null,
+    won_amount: needsWonAmount.value ? Number(wonAmount.value) : null,
   });
 }
 </script>

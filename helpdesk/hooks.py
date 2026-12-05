@@ -54,6 +54,8 @@ scheduler_events = {
             "helpdesk.whatsapp_outreach.send_pending",
             # the local copy of the ERP's leads, while it is on (docs/lead-mirror.md)
             "helpdesk.lead_mirror.sync_lead_changes",
+            # meeting reminders, and the organizer's at the start and when one runs over
+            "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.send_reminders",
             # approved Press deploys waiting while their bench group deploys (one at a time)
             "helpdesk.copilot.press_tools.start_waiting_deploys",
         ],
@@ -97,7 +99,6 @@ scheduler_events = {
             "helpdesk.content_sync.sync_content_approvals",
             # posts the content calendar scheduled for Facebook / Instagram (docs/meta-publishing.md)
             "helpdesk.integrations.meta.publisher.publish_due",
-            "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.send_reminders",
             "helpdesk.copilot.runs.expire_stale_leases",
             # the TBO AI gateway while every AI call goes through it (Phase 37): the managers are
             # told when it stops answering and when it answers again
@@ -213,6 +214,8 @@ scheduler_events = {
         # the approved WhatsApp templates from Meta, while outreach sends from a WhatsApp account
         # connected directly (docs/messages.md, phase 36.3)
         "helpdesk.whatsapp_outreach.refresh_templates",
+        # nightly: each client's Facebook and Instagram reach (docs/meta-insights.md)
+        "helpdesk.integrations.meta.insights.sync_all",
     ],
     "hourly": [
         "helpdesk.triage.fail_stuck_triages",
@@ -224,6 +227,8 @@ scheduler_events = {
         "helpdesk.copilot.assistant.send_digest",
         # spend, reach and status of running boosts (docs/meta-publishing.md)
         "helpdesk.integrations.meta.ads.sync_active_boosts",
+        # Instagram Stories, whose numbers are gone a day after posting
+        "helpdesk.integrations.meta.insights.sync_stories",
     ],
     "hourly_long": [
         "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.update_sla_status_in_ticket"
