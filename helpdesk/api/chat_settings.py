@@ -231,6 +231,10 @@ def not_sent_message(target: str) -> str:
     if target == "channel":
         if slack:
             return _("No escalation channel ID yet: add it, save, then test again.")
+        if chat_notifications.get_settings().get("teams_bot_channel"):
+            return _(
+                "The TBO Copilot bot couldn't post in the escalation channel: it is off (HDS Copilot Settings → Teams bot), no longer in that channel's team, or the post failed (see the Error Log)."
+            )
         return _(
             "No escalation channel yet: pick the TBO Copilot bot's channel, save, then test again."
         )
@@ -436,13 +440,22 @@ def channel_tests() -> list[dict]:
         results.append(
             channel_test(
                 _("Stand-up summary: {0}").format(department),
-                lambda d=department, b=bot_channel: standup.post_summary(
-                    _("Test: the stand-up summary of {0} is posted here.").format(d),
-                    standup.team_path(d, day),
-                    b,
+                # its own channel only: a real summary that can't be posted there goes to
+                # the escalation channel (tested above), which would hide a dead channel
+                lambda d=department, b=bot_channel: (
+                    chat_notifications.BOT
+                    if chat_notifications.post_by_copilot_bot(
+                        b,
+                        _("Test: the stand-up summary of {0} is posted here.").format(
+                            d
+                        ),
+                        chat_notifications.helpdesk_url(standup.team_path(d, day)),
+                    )
+                    else None
                 ),
                 bot_channel,
                 _("no channel"),
+                _("its summaries go to the escalation channel until then"),
             )
         )
     if not slack and not with_channel:
@@ -486,9 +499,15 @@ def channel_tests() -> list[dict]:
     return results
 
 
-def channel_test(label: str, send, bot_channel: str | None, nothing: str) -> dict:
+def channel_test(
+    label: str,
+    send,
+    bot_channel: str | None,
+    nothing: str,
+    meanwhile: str | None = None,
+) -> dict:
     """One channel kind; when the bot didn't post, why (it is off, it left the channel, or the
-    post failed)."""
+    post failed), and `meanwhile` (where real messages go instead) when nothing was sent."""
     from helpdesk.copilot import teams
 
     try:
@@ -503,4 +522,6 @@ def channel_test(label: str, send, bot_channel: str | None, nothing: str) -> dic
         why = _("the bot is no longer in its channel")
     else:
         why = _("the bot couldn't post: see the Error Log")
+    if meanwhile and not route:
+        why = f"{why}; {meanwhile}"
     return outcome(label, route, why)

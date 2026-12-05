@@ -247,7 +247,7 @@
               >.
               {{
                 __(
-                  "Send a test message above to see the exact error and how to fix it."
+                  "Test again above to see what failed; the Error Log has the details."
                 )
               }}
             </span>

@@ -802,6 +802,45 @@ class TestATestOfEachKind(SendersCase):
             self.assertTrue(text.startswith("Test:"), text)
         self.http_post.assert_not_called()
 
+    def test_a_department_channel_the_bot_left_is_shown_not_hidden(self):
+        # a real summary would go to the escalation channel; the test says the channel is dead
+        self.chat(teams_bot_channel=self.general, teams_infra_channel=self.infra)
+        set_standup_settings(
+            departments=[{"department": self.with_bot, "bot_channel": self.infra}]
+        )
+        self.channel(INFRA).db_set("active", 0)  # the bot left the channel
+        self.addCleanup(self.channel(INFRA).db_set, "active", 1)
+        result = call_as_user(MANAGER[0], API + "send_test_of_each_kind")
+        rows = {row["kind"]: row for row in result["results"]}
+        summary = rows[f"Stand-up summary: {self.with_bot}"]
+        self.assertEqual(summary["route"], "")
+        self.assertIn("no longer in its channel", summary["outcome"])
+        self.assertIn("escalation channel until then", summary["outcome"])
+        self.assertEqual(rows["Escalation"]["route"], chat_notifications.BOT)
+        self.assertFalse(result["ok"])
+        self.assertEqual(len(self.posts_to(TEAM)), 2)  # escalation + error digest only
+        self.assertEqual(self.posts_to(INFRA), [])
+
+    def test_a_picked_channel_the_bot_cant_post_in_is_not_called_missing(self):
+        self.chat(teams_bot_channel=self.general)
+        make_copilot_settings(teams_bot_enabled=0)
+        said = chat_settings.not_sent_message("channel")
+        self.assertIn("couldn't post in the escalation channel", said)
+        self.chat(teams_bot_channel=None)
+        self.assertIn(
+            "No escalation channel yet", chat_settings.not_sent_message("channel")
+        )
+
+    def test_the_email_promise_follows_the_setting(self):
+        self.chat(email_when_unreachable=1)
+        self.assertIn(
+            "get their reminders by email", chat_notifications.direct_not_sent_message()
+        )
+        self.chat(email_when_unreachable=0)
+        said = chat_notifications.direct_not_sent_message()
+        self.assertIn("no reminder in chat or by email", said)
+        self.assertNotIn("get their reminders by email", said)
+
     def test_nothing_set_up_says_why_for_each(self):
         make_copilot_settings(teams_bot_enabled=0)
         self.chat(email_when_unreachable=0)

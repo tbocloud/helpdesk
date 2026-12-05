@@ -369,8 +369,12 @@ def direct_not_sent_message() -> str:
         return _(
             "{0} wasn't found in Slack. Use the same email in Slack and here."
         ).format(frappe.session.user)
+    if get_settings().email_when_unreachable:
+        return _(
+            "Only the escalation channel was tested. The TBO Copilot bot can't reach you yet (no personal chat with it, or it is off in HDS Copilot Settings): people it can't reach get their reminders by email."
+        )
     return _(
-        "Only the escalation channel was tested. The TBO Copilot bot can't reach you yet (no personal chat with it, or it is off in HDS Copilot Settings): people it can't reach get their reminders by email."
+        "Only the escalation channel was tested. The TBO Copilot bot can't reach you yet (no personal chat with it, or it is off in HDS Copilot Settings), and people it can't reach get no reminder in chat or by email: turn on 'Email people who can't be reached in chat' to email them."
     )
 
 
