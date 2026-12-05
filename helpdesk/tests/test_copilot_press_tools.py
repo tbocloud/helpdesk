@@ -13,7 +13,7 @@ from unittest.mock import patch
 import frappe
 import requests
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import get_fullname
+from frappe.utils import get_fullname, now_datetime
 
 from helpdesk.api import copilot_press as api
 from helpdesk.copilot import actions, assistant, press_tools
@@ -87,6 +87,10 @@ class FakePress:
         self.deploying = False
         # sites still on an older bench of their group, with the apps a move would change
         self.behind = {}
+        # a deploy's end as Press shows it: its builds of the group, newest first, and its site
+        # updates (None: the one old update every site has)
+        self.builds = []
+        self.updates = None
         self.jobs = [
             {
                 "name": "48213",
@@ -194,9 +198,16 @@ class FakePress:
                 }
             ]
         if doctype == "Site Update":
+            if self.updates is not None:
+                if isinstance(self.updates, Exception):
+                    raise self.updates
+                wanted = (filters.get("site") or ["in", []])[1]
+                return [dict(u) for u in self.updates if u["site"] in wanted]
             return [
                 {"name": "SU-1", "status": "Success", "creation": "2026-11-09 21:10:00"}
             ]
+        if doctype == "Deploy Candidate Build":
+            return [dict(b) for b in self.builds]
         if doctype == "Agent Job":
             # Press answers an Agent Job list only with a target (AgentJob.get_list_query)
             if not any(filters.get(k) for k in ("site", "bench", "group", "server")):
@@ -1297,3 +1308,183 @@ class TestOneDeployAtATime(PressCase):
         self.assertTrue(got["joined"])
         self.assertEqual(got["name"], first["approval"])
         self.assertEqual(got["also_asked_by"], [self.two])
+
+
+class TestADeployFollowedToItsEnd(PressCase):
+    """The owner, 5 Dec 2026: after a deploy started, nobody heard when it finished. A deploy
+    Press took is followed until Press has updated its sites; then everyone who asked and the
+    approver are told, once."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch("helpdesk.copilot.people.tell_infra", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def start(self, target="galom.tbo365.cloud", apps=("helpdesk",)):
+        asked = press_tools.run(
+            "deploy", target, self.one, "Teams", extra={"apps": list(apps)}
+        )
+        actions.decide(asked["approval"], self.senior, True)
+        return frappe.get_doc(actions.ACTION, asked["approval"])
+
+    def told(self, user):
+        return [
+            " ".join(sent[1])
+            for sent in self.sent
+            if isinstance(sent, tuple) and sent[0] == user
+        ]
+
+    def site_updates(self, status, *sites):
+        self.press.updates = [
+            {
+                "name": f"SU-{i}",
+                "site": site,
+                "status": status,
+                "creation": "2026-12-05 12:00:00",
+            }
+            for i, site in enumerate(sites or ("galom.tbo365.cloud",))
+        ]
+
+    def follow(self, **kw):
+        press_tools.follow_started_deploys(**kw)
+
+    def test_everyone_who_asked_and_the_approver_hear_it_finished_once(self):
+        approval = self.start()
+        self.assertEqual(
+            (approval.deploy_end, approval.deploy_sites),
+            ("Following", "galom.tbo365.cloud"),
+        )
+        (started,) = self.told(self.one)
+        self.assertIn("Copilot tells you when Press has finished it.", started)
+        self.site_updates("Running")
+        self.follow()
+        self.assertEqual(len(self.told(self.one)), 1, "nothing new while Press runs it")
+        self.site_updates("Success")
+        self.follow()
+        approval.reload()
+        self.assertEqual(approval.deploy_end, "Finished")
+        self.assertTrue(approval.deploy_ended_at)
+        self.assertIn(
+            "Finished: Press updated galom.tbo365.cloud.", approval.execution_log
+        )
+        for person in (self.one, self.senior):
+            self.assertIn(
+                "Finished: Press updated galom.tbo365.cloud.", self.told(person)[-1]
+            )
+        self.follow()
+        self.assertEqual(len(self.told(self.one)), 2, "told once")
+
+    def test_people_who_joined_hear_the_end_too(self):
+        asked = press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.one,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+        )
+        press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.two,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+        )
+        actions.decide(asked["approval"], self.senior, True)
+        self.site_updates("Success")
+        self.follow()
+        self.assertIn("Finished", self.told(self.two)[-1])
+
+    def test_a_site_press_could_not_update_is_told_in_presss_words(self):
+        approval = self.start()
+        self.site_updates("Recovered")
+        self.follow()
+        approval.reload()
+        self.assertEqual(approval.deploy_end, "Failed")
+        self.assertIn(
+            "Press could not update galom.tbo365.cloud (Recovered)",
+            self.told(self.one)[-1],
+        )
+
+    def test_a_failed_build_ends_it_at_once_with_its_link(self):
+        approval = self.start()
+        self.press.builds = [{"name": "DCB-7", "status": "Failure"}]
+        self.follow()
+        approval.reload()
+        self.assertEqual(approval.deploy_end, "Failed")
+        self.assertIn(
+            "https://press.example.com/app/deploy-candidate-build/DCB-7",
+            self.told(self.senior)[-1],
+        )
+
+    def test_a_whole_bench_deploy_ends_when_every_site_is_updated(self):
+        approval = self.start("bench-group-1")
+        sites = [s["name"] for s in SITES]
+        self.assertEqual(approval.deploy_sites.split("\n"), sites)
+        self.site_updates("Success", *sites[:2])
+        self.follow()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, approval.name, "deploy_end"),
+            "Following",
+        )
+        self.site_updates("Success", *sites)
+        self.follow()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, approval.name, "deploy_end"), "Finished"
+        )
+
+    def test_press_not_answering_is_asked_again_the_next_minute(self):
+        approval = self.start()
+        self.press.updates = PressError(502, "Bad gateway")
+        self.follow()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, approval.name, "deploy_end"),
+            "Following",
+        )
+        self.assertEqual(len(self.told(self.one)), 1)
+
+    def test_still_running_after_the_hours_is_told_as_not_known(self):
+        approval = self.start()
+        self.site_updates("Running")
+        self.follow(
+            now=now_datetime()
+            + timedelta(hours=press_tools.DEPLOY_FOLLOW_HOURS, minutes=1)
+        )
+        approval.reload()
+        self.assertEqual(approval.deploy_end, "Not known")
+        self.assertIn(
+            "Look at the bench group bench-group-1 in Press", self.told(self.one)[-1]
+        )
+
+    def test_site_updates_count_only_once_its_build_is_done(self):
+        # an earlier deploy's update of the site, or one made in Press, while this one builds
+        approval = self.start()
+        self.press.builds = [{"name": "DCB-8", "status": "Running"}]
+        self.site_updates("Success")
+        self.follow()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, approval.name, "deploy_end"),
+            "Following",
+        )
+        self.press.builds = [{"name": "DCB-8", "status": "Success"}]
+        self.follow()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, approval.name, "deploy_end"),
+            "Finished",
+        )
+
+    def test_site_updates_are_read_from_the_start_on(self):
+        approval = self.start()
+        self.site_updates("Running")
+        self.follow()
+        (args,) = [
+            a
+            for a in self.calls("press.api.client.get_list")
+            if a["doctype"] == "Site Update"
+        ]
+        self.assertEqual(args["filters"]["creation"], [">=", str(approval.executed_at)])
+
+    def test_a_deploy_that_did_not_start_is_not_followed(self):
+        self.press.deploying = True  # it waits for the deploy running in Press
+        approval = self.start()
+        self.assertFalse(approval.deploy_end)

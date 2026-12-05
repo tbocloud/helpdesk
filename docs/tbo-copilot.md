@@ -857,6 +857,21 @@ is the guard**:
   - **Two hours at most** (`DEPLOY_WAIT_MINUTES`): then "Not run: … stayed busy with another
     deploy for 2 hours. Ask again when it is free", to the people who asked and the
     Infrastructure people.
+  - **Told when it ends** (the owner, 5 Dec 2026: after "Press accepted it" nobody heard when the
+    deploy finished). The start says "Copilot tells you when Press has finished it", and the
+    request is marked **Following** (`deploy_end`, with the sites it moves in `deploy_sites`).
+    `press_tools.follow_started_deploys` (every minute) reads Press as the release train does
+    (`deploy._follow`): a failed build of the group ends it at once ("Press's build … failed, so no
+    site was changed", with its link). Once the build is done, it has ended when each site's newest
+    Site Update since the start is Success (**Finished**: "Press updated galom…"), or one failed
+    (**Failed**: "Press could not update … (Recovered)"). Site updates are read only from the start
+    on, and not while the build runs, so an earlier deploy's update of the same site is never taken
+    for this one's. A deploy that moves no site ends with the build. Still
+    running after two hours (`DEPLOY_FOLLOW_HOURS`): **Not known**, "look at the bench group in
+    Press". The end goes, once, to everyone who asked, those who joined and the approver, onto the
+    ticket, and into the execution log (`deploy_ended_at`). A cron rather than a job that waits, so
+    a deploy of TBO Support's own bench, which restarts its workers, is still followed. A deploy
+    that did not start (waiting, refused, Press not answering, already deployed) is not followed.
 - **Database downloads** (the owner, 4 Dec 2026: "I want the latest db of this site"; `copilot/press_downloads.py`):
   - **Offsite backups only.** Press signs a download link only for a backup's offsite copy
     (`press.api.site.get_backup_link`: a presigned S3 link, valid for Press Settings'

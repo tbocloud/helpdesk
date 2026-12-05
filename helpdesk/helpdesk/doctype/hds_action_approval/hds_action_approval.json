@@ -33,7 +33,10 @@
 		"section_execution",
 		"waiting_since",
 		"executed_at",
-		"execution_log"
+		"execution_log",
+		"deploy_end",
+		"deploy_ended_at",
+		"deploy_sites"
 	],
 	"fields": [
 		{
@@ -229,10 +232,31 @@
 			"fieldtype": "Small Text",
 			"label": "Execution log",
 			"read_only": 1
+		},
+		{
+			"description": "A deploy Press took: Following while Copilot follows it, then how it ended. Everyone who asked and the approver are told at the end.",
+			"fieldname": "deploy_end",
+			"fieldtype": "Select",
+			"label": "Deploy end",
+			"options": "\nFollowing\nFinished\nFailed\nNot known",
+			"read_only": 1
+		},
+		{
+			"fieldname": "deploy_ended_at",
+			"fieldtype": "Datetime",
+			"label": "Deploy ended at",
+			"read_only": 1
+		},
+		{
+			"description": "The sites the deploy moves to the new build, one per line: it has ended when Press has updated each.",
+			"fieldname": "deploy_sites",
+			"fieldtype": "Small Text",
+			"label": "Deploy sites",
+			"read_only": 1
 		}
 	],
 	"links": [],
-	"modified": "2026-12-04 12:00:00.000000",
+	"modified": "2026-12-05 12:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Action Approval",

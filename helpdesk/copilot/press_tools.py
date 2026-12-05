@@ -13,6 +13,7 @@ Press itself cannot limit what a key does, so this table is the guard
 
 import json
 import time
+from datetime import timedelta
 
 import frappe
 import requests
@@ -41,6 +42,11 @@ CLIP = 4000
 DEPLOY_WAIT_MINUTES = 120
 DEPLOY_LOCK_SECONDS = 600
 DEPLOY_SETTLE_SECONDS = 120
+# a deploy Press took is followed to its end (the owner, 5 Dec 2026), for this long at most
+DEPLOY_FOLLOW_HOURS = 2
+FOLLOWING, FINISHED, FAILED, NOT_KNOWN = "Following", "Finished", "Failed", "Not known"
+# a Deploy Candidate Build Press has not finished
+BUILDING = {"Draft", "Scheduled", "Pending", "Preparing", "Running"}
 
 # an action: its level, Press's method, what the target names, the risk for the approval card,
 # and the job Press runs so the outcome can be followed
@@ -918,6 +924,7 @@ def _deploy_approved(approval, payload: dict):
             _("another approved deploy of {0} is starting").format(group),
         )
     started = unsure = False
+    follow_sites = None
     try:
         info = press.deploy_information(group)
         if info.get("deploy_in_progress") or info.get("has_running_release_pipeline"):
@@ -954,7 +961,15 @@ def _deploy_approved(approval, payload: dict):
                     started = unsure = True
                 raise
             started = True
-            text = outcome_text("deploy", payload.get("target") or group, None, result)
+            text = " ".join(
+                [
+                    outcome_text(
+                        "deploy", payload.get("target") or group, None, result
+                    ),
+                    _("Copilot tells you when Press has finished it."),
+                ]
+            )
+            follow_sites = [site["name"] for site in plan["moving"]]
             if plan["skipped"]:
                 text = " ".join(
                     [
@@ -1012,6 +1027,14 @@ def _deploy_approved(approval, payload: dict):
             ]
         )
     _report(approval, ok, text)
+    if ok and follow_sites is not None:
+        # followed by follow_started_deploys until Press has finished (the owner, 5 Dec 2026)
+        frappe.db.set_value(
+            actions.ACTION,
+            approval.name,
+            {"deploy_end": FOLLOWING, "deploy_sites": "\n".join(follow_sites)},
+            update_modified=False,
+        )
 
 
 def submission_unsure(error: PressError) -> bool:
@@ -1186,6 +1209,152 @@ def start_waiting_deploys(now=None):
         except Exception:
             frappe.db.rollback()
             frappe.log_error(title=f"Copilot could not start the waiting deploy {name}")
+
+
+# --- a deploy Press took, followed to its end (the owner, 5 Dec 2026) ---------------------------
+
+
+def follow_started_deploys(now=None):
+    """Cron, every minute: each deploy Press took is followed until Press has updated its sites
+    (or its build failed); then everyone who asked and the approver hear how it ended. A cron, not
+    a job that waits: a deploy of TBO Support's own bench restarts its workers."""
+    for name in frappe.get_all(
+        actions.ACTION,
+        filters={"kind": KIND, "deploy_end": FOLLOWING},
+        order_by="executed_at asc",
+        pluck="name",
+    ):
+        try:
+            follow_deploy(frappe.get_doc(actions.ACTION, name), now)
+            frappe.db.commit()  # each deploy told once; a failure on the next must not undo it - nosemgrep
+        except Exception:
+            frappe.db.rollback()
+            frappe.log_error(title=f"Copilot could not follow the deploy {name}")
+
+
+def follow_deploy(approval, now=None):
+    """One look at Press for the deploy: ended, it is told; else the next minute looks again. One
+    still running after DEPLOY_FOLLOW_HOURS is told as not known."""
+    payload = frappe.parse_json(approval.payload or "{}") or {}
+    group = (payload.get("args") or {}).get("name")
+    started = get_datetime(approval.executed_at)
+    sites = [s for s in (approval.deploy_sites or "").split("\n") if s.strip()]
+    try:
+        ended = deploy_ended(group, sites, started)
+    except PressError:
+        ended = None  # Press could not be asked this time; the next minute tries again
+    if ended:
+        return _deploy_told(approval, *ended)
+    if (now or now_datetime()) - started > timedelta(hours=DEPLOY_FOLLOW_HOURS):
+        return _deploy_told(
+            approval,
+            NOT_KNOWN,
+            _(
+                "Press had not finished it after {0} hours, so Copilot stopped following. Look at the bench group {1} in Press."
+            ).format(DEPLOY_FOLLOW_HOURS, group),
+        )
+
+
+def deploy_ended(group: str, sites: list[str], started) -> tuple | None:
+    """How the deploy ended, from Press's builds of the group and updates of its sites: (FINISHED
+    or FAILED, the words), or None while it runs. Read as the release train reads it
+    (helpdesk.copilot.deploy._follow): a failed build ends it at once, since Press then changes no
+    site. Its build is the group's newest (Press makes it just before Copilot writes the start, so
+    a few minutes before count). Site updates count only once that build is done, and only from
+    the start on: an earlier deploy's update of the same site is never taken for this one's."""
+    from helpdesk.copilot import settings as copilot_settings
+    from helpdesk.copilot.deploy import SITE_DONE, SITE_FAILED
+
+    builds = press.get_list(
+        "Deploy Candidate Build",
+        filters={
+            "group": group,
+            "creation": [">=", str(started - timedelta(minutes=5))],
+        },
+        fields=["name", "status"],
+        limit=5,
+    )
+    newest = (builds or [{}])[0] or {}
+    if newest.get("status") == "Failure":
+        url = (copilot_settings.get_settings().get("press_url") or "").rstrip("/")
+        build = newest.get("name")
+        return FAILED, _(
+            "Press's build {0} failed, so no site was changed: {1}"
+        ).format(build, f"{url}/app/deploy-candidate-build/{build}")
+    if newest.get("status") in BUILDING:
+        return None
+    if not sites:
+        if newest.get("status") == "Success":
+            return FINISHED, _(
+                "Finished: Press built the new bench of {0} (no site was moved)."
+            ).format(group)
+        return None
+    latest = {}
+    for update in press.get_list(
+        "Site Update",
+        filters={"site": ["in", sites], "creation": [">=", str(started)]},
+        fields=["name", "site", "status", "creation"],
+        limit=50,
+    ):
+        latest.setdefault(update.get("site"), update)
+    failed = [s for s in sites if (latest.get(s) or {}).get("status") in SITE_FAILED]
+    if failed:
+        return FAILED, _(
+            "Press could not update {0} ({1}). Press puts a site back on its old code when its update fails."
+        ).format(
+            ", ".join(failed),
+            ", ".join(sorted({latest[s]["status"] for s in failed})),
+        )
+    if all((latest.get(s) or {}).get("status") in SITE_DONE for s in sites):
+        return FINISHED, _("Finished: Press updated {0}.").format(", ".join(sites))
+    return None
+
+
+def _deploy_told(approval, end: str, text: str):
+    """The deploy's end on the record, to everyone who asked and the approver, and on the ticket:
+    once, even when two runs of the cron overlap (the row is locked and looked at again)."""
+    from helpdesk.copilot import assistant
+
+    if (
+        frappe.db.get_value(
+            actions.ACTION, approval.name, "deploy_end", for_update=True
+        )
+        != FOLLOWING
+    ):
+        return
+    approval.db_set(
+        {
+            "deploy_end": end,
+            "deploy_ended_at": now_datetime(),
+            "execution_log": "\n".join(
+                line for line in (approval.execution_log, text) if line
+            ),
+        },
+        update_modified=False,
+    )
+    for person in dict.fromkeys([*actions.askers(approval), approval.decided_by]):
+        if not person:
+            continue
+        try:
+            assistant.send(
+                person,
+                assistant.text_card(
+                    _("{0}: {1}").format(approval.title, text),
+                    "good" if end == FINISHED else "warning",
+                ),
+                action_approval=approval.name,
+                ticket=approval.ticket,
+            )
+        except Exception:
+            frappe.log_error(
+                title=f"Copilot could not tell the end of the deploy {approval.name}"
+            )
+    if approval.ticket:
+        from helpdesk.intake import add_comment
+
+        add_comment(
+            approval.ticket, f"<p><b>Press:</b> {frappe.utils.escape_html(text)}</p>"
+        )
 
 
 def job_type_filter(job):
