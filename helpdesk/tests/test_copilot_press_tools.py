@@ -225,14 +225,16 @@ class FakePress:
             if self.updates is not None:
                 if isinstance(self.updates, Exception):
                     raise self.updates
-                wanted = (filters.get("site") or ["in", []])[1]
+                wanted = filters.get("site") or ["in", []]
+                wanted = wanted[1] if isinstance(wanted, list) else [wanted]
                 since = (filters.get("creation") or [">=", ""])[1]
                 rows = [
                     dict(u)
                     for u in self.updates
                     if u["site"] in wanted and str(u["creation"]) >= since
                 ]
-                return sorted(rows, key=lambda u: str(u["creation"]), reverse=True)
+                rows.sort(key=lambda u: str(u["creation"]), reverse=True)
+                return rows[: args.get("limit") or len(rows)]  # Press applies the limit
             return [
                 {"name": "SU-1", "status": "Success", "creation": "2026-11-09 21:10:00"}
             ]
@@ -1570,6 +1572,34 @@ class TestADeployFollowedToItsEnd(PressCase):
         ]
         self.assertEqual(reads, [sites[:2], sites[2:]])
         self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_one_sites_many_updates_never_hide_anothers(self):
+        # CodeRabbit, PR #416: the batch's limit is for all its sites; one site updated again and
+        # again (made in Press) must not hide the other's update
+        approval = self.start("bench-group-1")
+        sites = approval.deploy_sites.split("\n")
+        at = now_datetime() + timedelta(minutes=1)
+        self.press.updates = [
+            {
+                "name": f"SU-{i}",
+                "site": sites[0],
+                "status": "Success",
+                "creation": str(at + timedelta(seconds=10 + i)),
+            }
+            for i in range(12)
+        ] + [
+            {"name": f"SU-{s}", "site": s, "status": "Success", "creation": str(at)}
+            for s in sites[1:]
+        ]
+        with patch.object(press_tools, "UPDATE_BATCH", 2):
+            self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+        alone = [
+            a["filters"]["site"]
+            for a in self.calls("press.api.client.get_list")
+            if a["doctype"] == "Site Update" and isinstance(a["filters"]["site"], str)
+        ]
+        self.assertEqual(alone, [sites[1]], "read alone only when the batch was cut")
 
     def test_a_ticket_comment_that_fails_neither_stops_the_follow_nor_tells_twice(self):
         # CodeRabbit, PR #416: the comment failed at the start (never followed) or at the end

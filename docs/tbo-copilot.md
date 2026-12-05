@@ -896,7 +896,9 @@ is the guard**:
       update … (Recovered)"). Only updates made after the build ended count (after the start when
       Press doesn't say when it ended), so an earlier deploy's update of the same site, or one
       made in Press while this one built, is never taken for this one's. The sites are read 20 at
-      a time (`UPDATE_BATCH`), so a deploy of many sites still ends.
+      a time (`UPDATE_BATCH`), so a deploy of many sites still ends; when Press's answer for a
+      batch is cut at its limit, each site still without an update is read alone, so one site's
+      many updates never hide another's.
     - A deploy that moves no site ends with the build. Still running after two hours
       (`DEPLOY_FOLLOW_HOURS`): **Not known**, "look at the bench group in Press".
     - The end goes, once, onto the ticket, then to everyone who asked, those who joined and the

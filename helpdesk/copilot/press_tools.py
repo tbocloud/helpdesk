@@ -1498,14 +1498,7 @@ def deploy_ended(
     latest = {}
     for at in range(0, len(sites), UPDATE_BATCH):
         batch = sites[at : at + UPDATE_BATCH]
-        for update in press.get_list(
-            "Site Update",
-            filters={"site": ["in", batch], "creation": [">=", str(since)]},
-            fields=["name", "site", "status", "creation"],
-            limit=len(batch) * 5,
-            order_by="creation desc",
-        ):
-            latest.setdefault(update.get("site"), update)
+        _newest_updates(batch, since, latest)
     failed = [s for s in sites if (latest.get(s) or {}).get("status") in SITE_FAILED]
     if failed:
         return FAILED, _(
@@ -1519,6 +1512,36 @@ def deploy_ended(
             ", ".join(site_label(s) for s in sites)
         )
     return None
+
+
+def _newest_updates(batch: list[str], since, latest: dict):
+    """Each site's newest Site Update since `since`, into `latest`. One read for the batch; when
+    Press's answer was cut at its limit, one site's many updates may hide another's, so each site
+    still without one is read alone (CodeRabbit, PR #416)."""
+    fields = ["name", "site", "status", "creation"]
+    limit = len(batch) * 5
+    rows = press.get_list(
+        "Site Update",
+        filters={"site": ["in", batch], "creation": [">=", str(since)]},
+        fields=fields,
+        limit=limit,
+        order_by="creation desc",
+    )
+    for update in rows:
+        latest.setdefault(update.get("site"), update)
+    if len(rows) < limit:
+        return
+    for site in batch:
+        if site in latest:
+            continue
+        for update in press.get_list(
+            "Site Update",
+            filters={"site": site, "creation": [">=", str(since)]},
+            fields=fields,
+            limit=1,
+            order_by="creation desc",
+        ):
+            latest[site] = update
 
 
 def _its_build(builds: list[dict], reference: str | None, started) -> dict:
