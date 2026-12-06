@@ -260,12 +260,36 @@ class FakePress:
                 {"name": "SU-1", "status": "Success", "creation": "2026-11-09 21:10:00"}
             ]
         if doctype == "Deploy Candidate Build":
-            since = (filters.get("creation") or [">=", ""])[1]
-            rows = [
-                dict(b) for b in self.builds if str(b.get("creation") or since) >= since
-            ]
+            # the tests' builds are all the group's; a build without a time passes ">="
+            def kept(build):
+                for key, value in filters.items():
+                    have = build.get(key)
+                    if key == "group":
+                        continue
+                    if not isinstance(value, list):
+                        if have != value:
+                            return False
+                        continue
+                    op, want = value
+                    if op == "is":
+                        ok = bool(have) == (want == "set")
+                    elif op == "!=":
+                        ok = have != want
+                    elif op == ">":
+                        ok = bool(have) and str(have) > want
+                    elif op == ">=":
+                        ok = str(have or want) >= want
+                    else:
+                        raise AssertionError(f"filter {op} not faked")
+                    if not ok:
+                        return False
+                return True
+
+            order = args.get("order_by") or "creation desc"
+            rows = [dict(b) for b in self.builds if kept(b)]
             rows.sort(
-                key=lambda b: str(b.get("creation") or ""), reverse=newest_first(args)
+                key=lambda b: str(b.get(order.split()[0]) or ""),
+                reverse=order.endswith("desc"),
             )
             return rows[: args.get("limit") or len(rows)]
         if doctype == "Release Pipeline":
@@ -357,6 +381,10 @@ class PressCase(FrappeTestCase):
         # the sites' address book of another test
         frappe.cache().delete_value(press_tools.DOMAINS_KEY)
         self.addCleanup(frappe.cache().delete_value, press_tools.DOMAINS_KEY)
+        # what an earlier book saw (rolled back with the test)
+        frappe.db.set_single_value(
+            "HDS Copilot Settings", press_tools.DOMAINS_SEEN, None
+        )
         # a deploy's lock from another test (it is kept a little after a start)
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
         self.addCleanup(
@@ -1619,6 +1647,64 @@ class TestADeployFollowedToItsEnd(PressCase):
         self.follow()
         self.assertEqual(self.deploy_end(approval), "Finished")
 
+    def test_the_next_successful_build_bounds_it_however_many_builds_came_between(self):
+        # CodeRabbit, PR #416: with 20 builds read, a later deploy's success past them was missed
+        # and its update of the site finished this deploy
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = (
+            [
+                {
+                    "name": "DCB-1",
+                    "status": "Success",
+                    "deploy_candidate": "DC-0001",
+                    "creation": str(started),
+                    "build_end": str(started + timedelta(minutes=1)),
+                }
+            ]
+            + [
+                {
+                    "name": f"DCB-{n}",
+                    "status": "Failure",
+                    "deploy_candidate": f"DC-{n:04}",
+                    "creation": str(started + timedelta(minutes=n)),
+                }
+                for n in range(2, 30)
+            ]
+            + [
+                {
+                    "name": "DCB-40",
+                    "status": "Success",
+                    "deploy_candidate": "DC-0040",
+                    "creation": str(started + timedelta(minutes=40)),
+                    "build_end": str(started + timedelta(minutes=50)),
+                }
+            ]
+        )
+        self.site_updates("Success", at=started + timedelta(minutes=55))
+        self.follow()
+        self.assertEqual(
+            self.deploy_end(approval), "Following", "the later deploy's update"
+        )
+
+    def test_a_start_written_down_late_never_hides_its_own_build(self):
+        # CodeRabbit, PR #416: builds made over five minutes before the start was written down
+        # were never read, so a built and updated deploy ended as Not known
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-1",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started - timedelta(minutes=12)),
+                "build_end": str(started - timedelta(minutes=8)),
+            }
+        ]
+        self.site_updates("Success", at=started - timedelta(minutes=7))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
     def test_with_presss_new_deploy_flow_its_pipelines_build_is_followed(self):
         # CodeRabbit, PR #416: Press answers with a Release Pipeline. Until the pipeline's build is
         # made, an earlier deploy's failed build (made in Press) is never taken for this one's, and
@@ -2217,4 +2303,84 @@ class TestASiteByAnyOfItsDomains(PressCase):
         self.assertEqual(
             press_tools.group_for_deploy("Galom.TBO365.cloud"),
             ("bench-group-1", "galom.tbo365.cloud"),
+        )
+
+    def card(self, url, site):
+        frappe.get_doc(
+            {"doctype": "HDS Site Registry", "site_url": url, "press_site": site}
+        ).insert(ignore_permissions=True, ignore_mandatory=True)
+
+    def test_a_domain_press_removed_stays_off_its_old_sites_card_after_a_rebuild(self):
+        # CodeRabbit, PR #416: once the book was rebuilt without the domain, the card's old Site
+        # URL sent it back to the site Press had taken it from
+        press_tools.refresh_site_domains()
+        self.card("https://galom.example.org/", "galom.tbo365.cloud")
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["removed"], {"galom.example.org": ["galom.tbo365.cloud"]})
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        press_tools.refresh_site_domains()  # kept from book to book
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        # given back to the site in Press: found again, and no longer kept as removed
+        self.press.domains["galom.tbo365.cloud"].append("galom.example.org")
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["removed"], {})
+        self.assertEqual(
+            press_tools.site_named("galom.example.org"), "galom.tbo365.cloud"
+        )
+
+    def test_a_removed_domain_is_remembered_when_the_cache_is_emptied(self):
+        # a fresh-eyes review of PR #416: the removals lived only in the cache, which a restart
+        # empties, and the card then sent the domain back to its old site
+        press_tools.refresh_site_domains()
+        self.card("https://galom.example.org/", "galom.tbo365.cloud")
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        press_tools.refresh_site_domains()
+        frappe.cache().delete_value(
+            press_tools.DOMAINS_KEY
+        )  # a restart empties the cache
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        self.assertEqual(
+            press_tools.refresh_site_domains()["removed"],
+            {"galom.example.org": ["galom.tbo365.cloud"]},
+        )
+
+    def test_a_press_that_could_not_list_domains_removes_none(self):
+        press_tools.refresh_site_domains()
+        self.press.domains_refused = True
+        self.assertEqual(press_tools.refresh_site_domains()["removed"], {})
+
+    def test_a_card_spelt_otherwise_is_still_the_site_press_said_no_to(self):
+        # CodeRabbit, PR #416: the card's capitals made the rejected site look like another one
+        press_tools.refresh_site_domains()
+        self.card("https://galom.example.org/", "Galom.TBO365.cloud")
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+
+    def test_a_card_spelt_otherwise_gives_presss_spelling(self):
+        # CodeRabbit, PR #416: the approval carried the card's spelling, and the deploy then
+        # found no such site on the group
+        self.card("https://portal.galom.example/", "Galom.TBO365.cloud")
+        self.assertEqual(
+            press_tools.site_named("portal.galom.example"), "galom.tbo365.cloud"
+        )
+        with patch.object(press_tools, "site_named", return_value="Galom.TBO365.cloud"):
+            self.assertEqual(
+                press_tools.group_for_deploy("portal.galom.example"),
+                ("bench-group-1", "galom.tbo365.cloud"),
+            )
+
+    def test_the_host_comes_after_a_user_and_password(self):
+        # CodeRabbit, PR #416: the text before @ is a user, not the site
+        for typed in (
+            "https://erp.galom.com:x@other.example/app",
+            "erp.galom.com@other.example",
+        ):
+            self.assertEqual(press_tools.site_address(typed), "other.example")
+        self.assertEqual(
+            press_tools.site_address("https://erp.galom.com:8443/app"), "erp.galom.com"
+        )
+        self.assertIsNone(
+            press_tools.site_named("https://erp.galom.com:x@other.example/app")
         )

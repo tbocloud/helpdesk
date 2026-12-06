@@ -802,7 +802,8 @@ is the guard**:
 - **A site by any of its domains** (the owner, 5 Dec 2026: people know a site by its custom
   domain, not its Press name, and a site may have two or more). `press_tools.find_site` and
   `site_named` (chat, MCP, a deploy named by a site, the facts an alert's diagnosis reads) take
-  a Press name or any domain, typed with or without `https://`, a path or a `?query`:
+  a Press name or any domain, typed with or without `https://`, a user and password before `@`,
+  a port, a path or a `?query` (the host is what comes after any `@`):
   - the site's **main domain** comes with the site list (Press's `host_name`), so it finds the
     site at once;
   - **every other domain** is in the address book (`refresh_site_domains`, daily on the long
@@ -818,9 +819,15 @@ is the guard**:
   - a Press that refuses Site Domain (401, 403, 404, 417) leaves the main domains; one that is busy
     or unreachable part way keeps the domains already known for the sites it did not reach, and
     one that can't be read at all keeps the book as it was;
-  - a **site card's Site URL** (HDS Site Registry with a Press Site) finds its Press site too,
-    except the site Press has just said no longer has that domain (a card not updated since the
-    domain moved).
+  - a **site card's Site URL** (HDS Site Registry with a Press Site) finds its Press site too, in
+    Press's spelling, except a site Press took that domain from (a card not updated since the
+    domain moved or was removed): the one Press has just said no longer has it, or one the address
+    book saw lose it. Each rebuild keeps, in `removed`, the domains a site whose domains Press
+    listed no longer has, carried from book to book until Press gives the domain back to that
+    site; a Press that could not list a site's domains removes nothing. What the last book saw
+    and `removed` are kept in the database (HDS Copilot Settings' hidden *Press domains seen*,
+    written only by the rebuild), so a cache emptied by a restart forgets no removed domain. Site names are compared
+    without case, as Press compares them.
   - Cards, titles, "which site do you mean?" and the deploy-finished message show the domain
     people know with Press's name: "erp.galom.com (galom.tbo365.cloud)". Press is always called
     with its own name. The desktop app picks sites from Press's list, so it sends Press names.
@@ -897,8 +904,9 @@ is the guard**:
     - **its own build only:** Press's old deploy flow answers with the build (or the deploy
       candidate it builds); its new one (Release Pipelines, as on TBO's Press) with the pipeline,
       whose build is the group's first made after it, as Press itself tells a pipeline's build.
-      The group's builds are read oldest first, so a busy group's later builds never push this
-      one out of the read. While Press can't say which build is this deploy's (not made yet, or a
+      The build is read by that name (or the pipeline's time), never from a window of the group's
+      builds, so neither a start written down late nor a busy group's later builds can hide it.
+      While Press can't say which build is this deploy's (not made yet, or a
       Press that does not let Copilot read pipelines), the deploy is followed on, never matched
       to the nearest build, which may be another deploy's. A failed pipeline ends it at once
       ("Press's deploy … failed", with its link), looked at before any build: a pipeline that
@@ -912,7 +920,8 @@ is the guard**:
       an update to its build, but an earlier deploy's update of the site, or one made in Press
       while this one built, comes before the build ended, and a later deploy's after this one's:
       neither is taken for this one's. Only updates made before the group's next successful
-      build ended count (a failed one changes no site): a site this deploy never updated is not
+      build ended count (a failed one changes no site; Press is asked for that build on its own,
+      the earliest end first, so any number of builds between them never hides it): a site this deploy never updated is not
       decided by the later deploy's update; it stays followed (Not known after two hours). The
       sites are read 20 at a time (`UPDATE_BATCH`), oldest update first, so a deploy of many sites
       still ends; when Press's answer for a batch is cut at its limit, each site still without an

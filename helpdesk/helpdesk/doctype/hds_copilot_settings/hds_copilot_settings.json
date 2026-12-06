@@ -112,6 +112,7 @@
   "ask_before_every_fix",
   "column_break_ticket_chat",
   "deploy_needs_a_press",
+  "press_domains_seen",
   "infra_copilot_section",
   "infra_investigate",
   "infra_propose",
@@ -808,6 +809,14 @@
    "description": "Off: an approved fix deploys by itself, a low-risk one at once, the rest in the night window. On: a person presses Deploy, as before."
   },
   {
+   "fieldname": "press_domains_seen",
+   "fieldtype": "Long Text",
+   "label": "Press domains seen",
+   "description": "Kept by Copilot: the custom domains the last address book saw, and the domains each site lost (JSON).",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
    "fieldname": "infra_copilot_section",
    "fieldtype": "Section Break",
    "label": "Copilot on Infrastructure (Phase 25)",
@@ -853,7 +862,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-05 10:00:00.000000",
+ "modified": "2026-12-06 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HDS Copilot Settings",
