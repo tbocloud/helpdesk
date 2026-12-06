@@ -342,13 +342,19 @@ def _assign_followup(task, assign_to: str | None = None) -> str | None:
 
 
 def followup_assignee() -> tuple[str | None, str]:
-    """Who takes a new follow-up task (the owner's decision of 17 Nov 2026): the Infrastructure
-    people working today (Main, then the fallbacks), else a Leader; never Infrastructure Senior.
+    """Who takes a new follow-up task: the Infrastructure people working today (Main, then the
+    fallbacks), else Infrastructure Senior, else a Leader (the owner, 5 Dec 2026: the same order as
+    a normal action, `actions._steps`; until then a follow-up skipped the senior, 17 Nov 2026).
     Of them, the one with the fewest open follow-ups. (user, why), or (None, "") with nobody set."""
     from helpdesk.copilot import people
 
     found = people.resolve(
-        people.INFRA, steps=((people.INFRA, "common"), (people.LEADER, "common"))
+        people.INFRA,
+        steps=(
+            (people.INFRA, "common"),
+            (people.INFRA_SENIOR, "common"),
+            (people.LEADER, "common"),
+        ),
     )
     users = found["users"]
     if not users:

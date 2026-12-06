@@ -7154,3 +7154,20 @@ def make_lead_meeting(lead: str, starts_on, status: str = "Scheduled") -> str:
     doc.set_new_name()
     doc.db_insert()
     return doc.name
+
+
+def request_press_approval(target: str, user: str | None = None):
+    """A bench restart asked for (`helpdesk.copilot.actions.request`, a normal Press action),
+    with its card and the reminders not sent: the approval as Copilot People routed it."""
+    from helpdesk.copilot import actions
+
+    with patch.object(actions, "send_card"), patch(
+        "helpdesk.work_reminders.notify_users"
+    ):
+        return actions.request(
+            "Press",
+            f"Restart {target}",
+            "",
+            {"action": "restart_bench", "target": target},
+            **({"user": user} if user else {}),
+        )

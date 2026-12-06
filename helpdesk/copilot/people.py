@@ -1838,7 +1838,7 @@ def _warnings(customers: list[str]) -> list[str]:
         ),
         RISK: _("Nobody in Risk Alerts: they go to a Leader."),
         DEPLOY: _(
-            "Nobody in Deploy Notices: they go to the Infrastructure people, else a Leader."
+            "Nobody in Deploy Notices: they go to the Infrastructure people, else Infrastructure Senior, else a Leader."
         ),
     }
     for role, text in missing.items():
