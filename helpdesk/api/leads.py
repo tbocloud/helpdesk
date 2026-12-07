@@ -991,7 +991,9 @@ def apply_department_documents(lead: str, chain: dict, department: str) -> dict:
     elif upcoming and upcoming.get("document_type") in PLAN_DOCUMENT_TYPES:
         # a step the department doesn't use that couldn't be skipped: no button for it
         chain["next"] = None
-        chain["note"] = _("A step this department doesn't use is still open. Ask a manager to skip it.")
+        chain["note"] = _(
+            "A step this department doesn't use is still open. Ask a manager to skip it."
+        )
     return chain
 
 

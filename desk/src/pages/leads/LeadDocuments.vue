@@ -435,7 +435,8 @@ function opens(step: DocumentStep) {
   // left on it stays on the lead's Proposals)
   if (sentOutside(step) || acceptedOutside(step)) return false;
   return (
-    !!step.name && !(lockDelivery.value && DELIVERY_TYPES.has(step.document_type))
+    !!step.name &&
+    !(lockDelivery.value && DELIVERY_TYPES.has(step.document_type))
   );
 }
 
