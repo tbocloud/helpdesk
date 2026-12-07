@@ -4264,6 +4264,19 @@ def make_attachment(doctype: str, name: str, file_name: str, content: bytes, pri
     ).insert(ignore_permissions=True)
 
 
+def make_unattached_file(file_name: str, content: bytes = b"brochure", private=1):
+    """A File uploaded by the current user and not attached to anything yet, as the lead
+    checklist's brochure is before the checklist is saved."""
+    return frappe.get_doc(
+        {
+            "doctype": "File",
+            "file_name": file_name,
+            "is_private": private,
+            "content": content,
+        }
+    ).insert(ignore_permissions=True)
+
+
 def make_signoff_template(template_name: str, questions: list[tuple[str, str]]):
     """An active HD Signoff Template; `questions` is a list of (section, question)."""
     if frappe.db.exists("HD Signoff Template", template_name):

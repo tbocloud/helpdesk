@@ -84,7 +84,8 @@ def picks(*items: tuple, notes: bool = False) -> dict:
 
 
 def yes_no(*items: tuple) -> dict:
-    """Each item `(id, label)`, or `(id, label, detail)` to ask for the detail on a Yes."""
+    """Each item `(id, label)`, `(id, label, detail)` to ask for the detail on a Yes, or
+    `(id, label, detail, attach)` to also offer a file on a Yes (`detail` may be empty)."""
     return {
         "kind": "yesno",
         "items": [
@@ -92,6 +93,7 @@ def yes_no(*items: tuple) -> dict:
                 "id": item[0],
                 "label": item[1],
                 "detail": item[2] if len(item) > 2 else "",
+                "attach": item[3] if len(item) > 3 else "",
             }
             for item in items
         ],
@@ -185,7 +187,12 @@ ERPNEXT_SECTIONS = [
                     "Facebook / Instagram / other social media pages available?",
                     "Social media links",
                 ),
-                ("brochure", "Company brochure / company profile available?"),
+                (
+                    "brochure",
+                    "Company brochure / company profile available?",
+                    "",
+                    "Attach the brochure or company profile",
+                ),
             ),
         ],
     },
@@ -250,6 +257,7 @@ ERPNEXT_SECTIONS = [
                 ("module_mobile", "Mobile Application"),
                 ("module_portal", "Customer / Vendor Portal"),
                 ("module_integrations", "Third-party Integrations"),
+                ("module_pos", "Point of Sale (POS)"),
                 ("module_other", "Other modules"),
                 notes=True,
             )

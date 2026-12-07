@@ -25,6 +25,27 @@ class HelpdeskFile(File):
             frappe.PermissionError,
         )
 
+    def is_downloadable(self) -> bool:
+        return super().is_downloadable() or self.opens_with_its_lead()
+
+    def opens_with_its_lead(self) -> bool:
+        """A lead checklist's file (the brochure) opens for whoever may open the lead: the
+        checklist itself has no desk role for them (docs/lead-checklists.md)."""
+        if self.attached_to_doctype != "HD Lead Checklist" or not self.attached_to_name:
+            return False
+        lead = frappe.db.get_value("HD Lead Checklist", self.attached_to_name, "lead")
+        if not lead:
+            return False
+        from helpdesk.api.lead_checklists import read_lead
+
+        try:
+            read_lead(lead)
+        # refused, or the lead can't be read (gone, the ERP site down): not opened
+        except (frappe.PermissionError, frappe.ValidationError):
+            frappe.clear_last_message()
+            return False
+        return True
+
     @property
     def has_bucket_copy(self) -> bool:
         return bool(self.get(s3.KEY_FIELD))
