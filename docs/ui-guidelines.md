@@ -281,6 +281,19 @@ fixed and uses the existing tokens, never a new colour:
   `danger`**: it isn't a failure to shame. Every tone has its icon or words beside it.
 - No gradients, no tone outside the table above, and the rest of the app is unchanged.
 
+### The owner's exception: chats in their channel's colours (2026-12-07)
+
+The owner asked for a chat to look like its app when it opens (phase 39, the approved mockup): WhatsApp's beige
+with green bubbles, Instagram's purple, Messenger's blue. **Only the chat view** (`desk/src/components/channel-chat/`
+and the ticket page's `TicketChat.vue`): its messages, its header and its reply box. The page around it stays in
+the TBO look.
+
+- The colours sit in those files, light and dark, and each text colour passes 4.5:1 on its bubble (ticks and
+  icons 3:1).
+- Like the apps, not copies: no logos, no copied images. The one gradient is the ring around an Instagram
+  contact's initials, as the approved mockup draws it.
+- The channel is never told by colour alone: the tab and the header name it.
+
 ### The owner's exception: the division overview's charts are colourful (2026-11-13)
 
 The owner asked for the CRM dashboards page to be colourful, so each figure carries a tone

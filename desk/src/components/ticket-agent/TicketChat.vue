@@ -238,10 +238,15 @@ const windowNote = computed(() => {
   const w = chatWindow.value;
   if (!w || w.open) return "";
   if (props.chat.reply === "ticket")
-    return __(
-      "The 24-hour window closed {0}. A reply from here goes as the ticket's update: WhatsApp's update template, or else by email. If neither can reach the customer, a note on the ticket says so.",
-      closedWhen.value
-    );
+    return isWhatsApp.value
+      ? __(
+          "The 24-hour window closed {0}. A reply from here goes as the ticket's update: WhatsApp's update template, or else by email. If neither can reach the customer, a note on the ticket says so.",
+          closedWhen.value
+        )
+      : __(
+          "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here: a reply goes by email when the ticket has the customer's email address. If it can't reach them, a note on the ticket says so.",
+          closedWhen.value
+        );
   if (isWhatsApp.value)
     return __(
       "The 24-hour window closed {0}. WhatsApp takes only an approved template now. You can still add an internal note.",

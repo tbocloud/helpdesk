@@ -480,6 +480,68 @@ blocked contact's messages would not reach TBO Support at all).
 
 **How the owner tests phase 32:** `docs/messages-test-guide.md`.
 
+## Phase 39: each channel's own look (built)
+
+A chat shows in the colours and bubble shapes its customer sees, so staff know the channel at a glance. The owner
+approved the look on 7 Dec 2026 (the design repo's `phases/phase-39.md`).
+
+### One chat view (`desk/src/components/channel-chat/`)
+- `ChannelChat.vue` draws a chat's messages; `ChatComposer.vue` is its reply box; `ChatMessageFiles.vue` its files.
+  The Messages screen and the ticket page both use them.
+- **The looks** (`channelLooks.ts` picks one by the chat's channel; the colours are in `ChannelChat.vue`, light and
+  dark, each pair checked for contrast):
+
+  | Channel | Look |
+  |---|---|
+  | WhatsApp | beige; the customer's bubbles white, ours light green; time and ticks inside the bubble, blue when read; day chips; system lines as pale yellow chips; round green send button |
+  | Instagram | white; the customer's grey with their initials, ours purple; "Seen" under our last read message |
+  | Facebook Messenger | white; the customer's grey, ours blue; a run's bubbles with tight inner corners; their initial under our last read message |
+  | Website chat, Telegram, SMS and others | TBO's plain look |
+
+- **The same in every look:** the AI's messages are labelled *AI assistant* and a person's carry their name;
+  internal notes are amber, "Note, only our team sees this", and never sent; *Failed* with Meta's reason;
+  pictures, voice notes, videos, files and locations; the reply-window chip, and the reply box locked after the
+  window (a note is still allowed).
+- **"Ticket #N starts here"** marks where each ticket of the chat begins.
+- Like the apps, not copies: no logos and no copied images.
+
+### The ticket page shows the chat
+- **`helpdesk.api.messages.get_ticket_chat(ticket)`**: the chat a ticket came from, found by the conversation's
+  ticket, or else by the ticket its messages came in on (an earlier ticket of a chat that has moved on).
+  - **Who may read it:** whoever may read the ticket, Messages user or not.
+  - **What:** this ticket's messages and everything after them (up to 500, the newest), and up to 100 before them;
+    `starts_at` names the message where this ticket starts. People's comments on the ticket come in as notes;
+    Copilot's and the hub's own stay in the Activity tab.
+  - **Nothing** (`chat` None) for a ticket with no kept chat, or while the Messages section is off.
+- **The tab:** the *Customer* tab of a chat ticket is named after the channel (*WhatsApp*, *Instagram*, *Facebook*,
+  *Website chat*) and shows the chat first, with the part before this ticket folded ("Show N earlier messages").
+  Emails, comments and calls are a chip away.
+- **Which tab opens first:** a Messages ticket opens on its chat; a Support ticket keeps opening on Copilot's chat.
+- **Replying from the ticket page** (`reply`):
+  - `messages`, a Messages ticket for a Messages user: the Messages screen's reply (`send_message`, with the
+    24-hour window and the AI stopping). Templates and spam stay in Messages: **Open in Messages**.
+  - `ticket`, a Support ticket from a chat: the ticket's own reply (`reply_via_agent`), which reaches the chat
+    through `chatwoot_bridge.on_communication_insert`; *Note* adds a ticket comment. The chat shows the reply once,
+    from its kept message.
+  - none: a Messages ticket for someone who isn't a Messages user, or an earlier ticket of a chat that goes on in
+    a newer one; the page says why.
+- The header's *Reply* and *Comment* still open the ticket's email editor.
+- The ticket's header says *via WhatsApp* (or the chat's channel, from *Came in by*), not *via Email*.
+- The chat opens at its newest message, and stays there while pictures load, unless the person has scrolled up.
+- The phone's ticket page comes later (decision 5); its Messages screen has the looks already.
+
+### Email looks like email
+On the *Customer* tab, the email count and when the thread started sit on top; older emails fold to one line (the
+sender and the first words), the newest and the customer's since our last reply stay open; quoted text folds behind
+**··· Show quoted text**. An email first loaded behind another tab sizes itself when its tab opens (it showed as
+an empty line before).
+
+No new fields: no `bench migrate`; a desk build.
+
+ ## Next steps
+ 
+ 1. The owner's test of phases 32 to 35, following [messages-test-guide.md](messages-test-guide.md).
+
 ## Next steps
 
 1. The owner's test of phase 32, following [messages-test-guide.md](messages-test-guide.md).
