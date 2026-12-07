@@ -299,8 +299,9 @@ def printed_meetings(meetings: list) -> list[dict]:
 def printed_sections(spec: dict, answers: dict, meeting_no: int = 0) -> list[dict]:
     """The checklist's sections as the PDF prints them, each part in one shape:
 
-    - checks: `items` of `{label, done, notes, met}` (`met`: the meeting it was ticked in);
-    - fields: `items` of `{label, answer, multiline}`;
+    - checks: `items` of `{label, done, notes, met}` (`met`: the meeting it was covered in),
+      the rows added after the checklist's own (boxes to tick print as checks too);
+    - fields: `items` of `{label, answer, multiline}` (a Yes / No question prints as one);
     - table: `columns`, `ticks` and `rows` of `{cells, done, met}`.
 
     For one meeting (`meeting_no`), a check part splits into `covered` (ticked at it), `pending`
@@ -316,9 +317,14 @@ def printed_sections(spec: dict, answers: dict, meeting_no: int = 0) -> list[dic
 
 
 def printed_part(part: dict, answers: dict, meeting_no: int) -> dict | None:
-    if part["kind"] == "checks":
+    if part["kind"] in ("checks", "picks"):
+        added = answers.get(part["id"]) if part["kind"] == "checks" else None
         items = [
             check_line(item["label"], answers.get(item["id"])) for item in part["items"]
+        ] + [
+            check_line(row.get("topic") or _("Other"), row)
+            for row in (added if isinstance(added, list) else [])
+            if isinstance(row, dict)
         ]
         if not meeting_no:
             return {"kind": "checks", "items": items}
@@ -331,6 +337,14 @@ def printed_part(part: dict, answers: dict, meeting_no: int) -> dict | None:
             "pending": pending,
             "earlier": earlier,
         }
+    if part["kind"] == "yesno":
+        items = [
+            {"label": item["label"], "answer": yes_no_line(answers.get(item["id"]))}
+            for item in part["items"]
+        ]
+        if meeting_no:
+            items = [i for i in items if i["answer"]]
+        return {"kind": "fields", "items": items} if items else None
     if part["kind"] == "fields":
         items = [
             {
@@ -354,6 +368,15 @@ def printed_part(part: dict, answers: dict, meeting_no: int) -> dict | None:
         if rows
         else None
     )
+
+
+def yes_no_line(answer) -> str:
+    """ "Yes", "Yes: <detail>" or "No", translated; empty when not answered."""
+    answer = answer if isinstance(answer, dict) else {}
+    if answer.get("answer") not in ("Yes", "No"):
+        return ""
+    said = _(answer["answer"])
+    return f"{said}: {answer['detail']}" if answer.get("detail") else said
 
 
 def check_line(label: str, answer) -> dict:

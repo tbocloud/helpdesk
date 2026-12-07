@@ -2,15 +2,14 @@
 under the same filters, one row each with the columns the Sheet shows. See
 docs/content-calendar.md, Sheet: PDF."""
 
+import re
+from html import unescape
+
 import frappe
 from frappe import _
-from frappe.utils import date_diff, get_datetime, getdate, now_datetime
+from frappe.utils import date_diff, get_datetime, getdate, now_datetime, strip_html
 
-from helpdesk.api.content_board import user_full_names
-from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
-    CLOSED_STATUSES,
-    role_teams_of,
-)
+from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import CLOSED_STATUSES
 from helpdesk.utils import report_brand, send_report_pdf
 
 PDF_TEMPLATE = "helpdesk/templates/content_sheet_pdf.html"
@@ -18,7 +17,7 @@ PDF_TEMPLATE = "helpdesk/templates/content_sheet_pdf.html"
 MAX_POSTS = 1000
 # a month at most is on screen; a little over leaves room for any month
 MAX_DAYS = 31
-# the Sheet's people columns, in its order (constants.ts TEAM_ROLES)
+# the roles the person filter looks in (constants.ts TEAM_ROLES)
 TEAM_ROLES = (
     ("writer", "Writer"),
     ("designer", "Designer"),
@@ -36,6 +35,8 @@ FIELDS = [
     "branch",
     "special_day",
     "publish_on",
+    "concept",
+    "caption",
 ]
 # the client's side of the status, as the Sheet's chip shows it (constants.ts clientApproval)
 AWAITING_CLIENT = ("Client Review", "Changes Requested")
@@ -58,7 +59,7 @@ def send(
     brand = report_brand()
     send_report_pdf(
         PDF_TEMPLATE,
-        {**report, "brand": brand, "roles": TEAM_ROLES},
+        {**report, "brand": brand},
         report["filename"],
         orientation="Landscape",
         inline=view,
@@ -83,12 +84,8 @@ def build(
     if date_diff(end, start) + 1 > MAX_DAYS:
         frappe.throw(_("Print a month at most."))
     posts = posts_between(start, end, customer, branch, channel, status, person)
-    teams = role_teams_of([p.name for p in posts])
-    names = user_full_names(
-        {u for team in teams.values() for users in team.values() for u in users}
-    )
     now = now_datetime()
-    rows = [row_of(post, teams.get(post.name, {}), names, now) for post in posts]
+    rows = [row_of(number, post, now) for number, post in enumerate(posts, 1)]
     return {
         "title": _("Content Calendar"),
         "period": period_text(start, end),
@@ -141,42 +138,37 @@ def posts_between(start, end, customer, branch, channel, status, person) -> list
     )
 
 
-def row_of(post, team: dict, names: dict, now) -> dict:
-    """One post as the Sheet shows it."""
+def row_of(number: int, post, now) -> dict:
+    """One post as the Sheet shows it, in the content plan's columns."""
     publish_on = get_datetime(post.publish_on)
     return {
         "name": post.name,
-        "when": publish_on.strftime("%a %d %b, ")
+        "number": number,
+        "date": publish_on.strftime("%d/%m/%y"),
+        "time": publish_on.strftime("%a, ")
         + publish_on.strftime("%I:%M %p").lstrip("0"),
-        "text": copy_of(post),
         "special_day": post.special_day,
         "client": post.branch or post.customer or "",
-        "platforms": ", ".join(platforms_of(post)),
         "format": post.format or "",
         "status": post.status,
         "missed": publish_on < now and post.status not in CLOSED_STATUSES,
         "approval": approval_of(post.status),
-        "people": {
-            field: [names.get(u, u) for u in team.get(field, [])]
-            for field, _label in TEAM_ROLES
-        },
+        "concept": (post.concept or "").strip(),
+        "copy_text": copy_lines(post.title),
+        "sub_copy": text_of(post.caption),
     }
 
 
-def copy_of(post) -> str:
-    """What a post is called: its copy's points on one line, else its post type, then its ID
-    (constants.ts copyOf)."""
-    points = [p.strip() for p in (post.title or "").split("\n")]
-    return " · ".join(p for p in points if p) or post.format or post.name
+def copy_lines(title: str | None) -> str:
+    """The copy's points, one per line (constants.ts copyLine, without joining them)."""
+    return "\n".join(p.strip() for p in (title or "").split("\n") if p.strip())
 
 
-def platforms_of(post) -> list[str]:
-    """Every platform a post goes out on; older posts only have their channel."""
-    return [
-        p.strip()
-        for p in (post.platforms or post.channel or "").split(",")
-        if p.strip()
-    ]
+def text_of(html: str | None) -> str:
+    """A Text Editor field's HTML as plain text, its paragraphs and line breaks kept."""
+    text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", html or "")
+    text = unescape(strip_html(text)).replace("\xa0", " ")
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def approval_of(status: str) -> str | None:

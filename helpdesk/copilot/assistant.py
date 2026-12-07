@@ -1301,11 +1301,12 @@ def deploy_target(named: str):
         return sites[0]["name"], None
     if sites:
         return None, card(
-            _("Which site do you mean?"), [", ".join(s["name"] for s in sites[:8])]
+            _("Which site do you mean?"),
+            [", ".join(press_tools.site_choice(s) for s in sites[:8])],
         )
     return None, text_card(
         _(
-            "{0} is neither a bench group nor a site Copilot can see in Press. Name the bench group or the site as Press shows it."
+            "{0} is neither a bench group nor a site Copilot can see in Press. Name the bench group, or the site as Press shows it or by one of its domains."
         ).format(named),
         "warning",
     )
@@ -1325,12 +1326,14 @@ def resolve_site(text: str):
             break
     if not candidates:
         return None, text_card(
-            _("Which site? Name it as Press shows it, like galom.tbo365.cloud.")
+            _(
+                "Which site? Name it as Press shows it, like galom.tbo365.cloud, or by one of its domains."
+            )
         )
     if len(candidates) > 1:
         return None, card(
             _("Which site do you mean?"),
-            [", ".join(s["name"] for s in candidates[:8])],
+            [", ".join(press_tools.site_choice(s) for s in candidates[:8])],
         )
     return candidates[0]["name"], None
 

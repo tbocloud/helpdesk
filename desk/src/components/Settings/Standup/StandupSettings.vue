@@ -58,7 +58,7 @@
           :title="__('Departments and channels')"
           :description="
             __(
-              'Who is in the stand-up, and the Teams channel each department\'s summary goes to: the TBO Copilot bot\'s channel first, else the workflow URL. With none listed, everyone is in and every summary goes to the escalation channel.'
+              'Who is in the stand-up, and the Teams channel the TBO Copilot bot posts each department\'s summary in; without one, the escalation channel. With none listed, everyone is in and every summary goes to the escalation channel.'
             )
           "
         >
@@ -115,24 +115,10 @@
                 :label="__('Teams channel (TBO Copilot bot)')"
                 :description="
                   __(
-                    'Add TBO Copilot to the team in Teams and its channels appear here. Empty: the workflow URL below.'
+                    'Add TBO Copilot to the team in Teams and its channels appear here. Empty: the escalation channel.'
                   )
                 "
                 :options="channelOptions"
-              />
-              <SecretField
-                v-if="data?.chat.platform === 'Microsoft Teams'"
-                v-model="row.edit"
-                :label="__('Teams channel workflow URL')"
-                :description="
-                  __(
-                    'The fallback until Workflows are removed. Teams Workflow template \'Post to a channel when a webhook request is received\'. Empty: the escalation channel.'
-                  )
-                "
-                :status="row.status"
-                type="password"
-                placeholder="https://…logic.azure.com/…"
-                removable
               />
             </li>
           </ul>
@@ -201,11 +187,6 @@ import { computed, ref } from "vue";
 import LucidePlus from "~icons/lucide/plus";
 import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
-import SecretField, {
-  type SecretEdit,
-  type SecretStatus,
-} from "../SecretField.vue";
-import { secretValue } from "../secretEdit";
 import SettingRow from "../SettingRow.vue";
 import SettingsSection from "../SettingsSection.vue";
 
@@ -214,7 +195,6 @@ interface SettingsData {
   departments: {
     department: string;
     bot_channel: string;
-    channel: SecretStatus;
   }[];
   /** departments with content work, and whether their stand-up shows it */
   content: ContentRow[];
@@ -232,8 +212,6 @@ interface Row {
   key: number;
   department: string;
   botChannel: string;
-  status: SecretStatus;
-  edit: SecretEdit;
 }
 
 // Check fields come as 0/1 and go back the same way
@@ -302,8 +280,6 @@ function load(data: SettingsData) {
     key: nextKey++,
     department: d.department,
     botChannel: d.bot_channel || "",
-    status: d.channel,
-    edit: { mode: "keep", value: "" },
   }));
   content.value = data.content.map((c) => ({ ...c }));
   initial.value = snapshot();
@@ -312,7 +288,7 @@ function load(data: SettingsData) {
 function snapshot() {
   return JSON.stringify([
     form.value,
-    rows.value.map((r) => [r.department, r.botChannel, secretValue(r.edit)]),
+    rows.value.map((r) => [r.department, r.botChannel]),
     content.value,
   ]);
 }
@@ -337,8 +313,6 @@ function addRow() {
     key: nextKey++,
     department: "",
     botChannel: "",
-    status: { set: false, masked: "" },
-    edit: { mode: "replace", value: "" },
   });
 }
 
@@ -349,15 +323,7 @@ const save = createResource({
     for (const key of CHECKS) values[key] = values[key] ? 1 : 0;
     values.departments = rows.value
       .filter((r) => r.department)
-      .map((r) => {
-        const webhook = secretValue(r.edit);
-        const row: Record<string, string> = {
-          department: r.department,
-          bot_channel: r.botChannel,
-        };
-        if (webhook !== undefined) row.channel_webhook = webhook;
-        return row;
-      });
+      .map((r) => ({ department: r.department, bot_channel: r.botChannel }));
     values.content_off = content.value
       .filter((c) => !c.include)
       .map((c) => c.department);

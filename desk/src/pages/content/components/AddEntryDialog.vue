@@ -146,6 +146,17 @@
           </div>
         </fieldset>
 
+        <FormControl
+          :model-value="form.concept"
+          type="textarea"
+          :rows="2"
+          :label="__('Concept')"
+          :placeholder="
+            __('e.g. Mother and daughter, a scripted emotional reel')
+          "
+          @update:model-value="(v: string) => (form.concept = joinMalayalamSigns(v))"
+        />
+
         <!-- one point per line: Enter starts the next point, so three points read as
              three lines, each at the left edge, and the box grows with them. Tidied on
              blur and save, not per keystroke: rewriting the value moved the cursor to
@@ -278,6 +289,7 @@ import {
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import {
   copyPoints,
+  joinMalayalamSigns,
   TEAM_ROLES,
   type TeamRole,
   textToHtml,
@@ -314,6 +326,7 @@ const EMPTY = {
   time: "10:00",
   channels: ["Instagram"] as string[],
   format: "Post",
+  concept: "",
   title: "",
   caption: "",
   reference_link: "",
@@ -439,6 +452,7 @@ async function save(addNext: boolean) {
         caption: textToHtml(form.caption),
         reference_link: form.reference_link.trim(),
         brief: form.brief,
+        concept: form.concept.trim(),
         hashtags: form.hashtags,
         task_mode: form.task_mode,
         ...Object.fromEntries(
@@ -459,6 +473,7 @@ async function save(addNext: boolean) {
     }
     // keep customer, date, platforms, team and hours; clear what is specific to one post
     Object.assign(form, {
+      concept: "",
       title: "",
       caption: "",
       reference_link: "",

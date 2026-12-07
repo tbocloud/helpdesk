@@ -118,10 +118,10 @@ Telephony providers and pending invites.
 | Content, Tasks, File storage, CRM | TBO pages; sections of `SettingRow`s, Save in the header, load errors with Try again. See [content-calendar.md](content-calendar.md), [ai-task-descriptions.md](ai-task-descriptions.md), [project-files.md](project-files.md), [tbo-crm-integration.md](tbo-crm-integration.md). Tasks also has the Support hours section (email the customer when their hours run low; [support-contracts.md](support-contracts.md)). CRM also has the Invoicing section, whose pickers are read live from the CRM site and checked on save ([timesheet-invoicing.md](timesheet-invoicing.md)). |
 | Rates and proposals | Everyone who sees Leads; editable only for the people who edit quotation presets and prices on the ERP site. Segment rate card (price list and discount band per segment), Service rates per list, and Proposal templates (list and an editor sub-page with Enabled, Back and Save). See [proposals.md](proposals.md). |
 | Follow-ups | System Managers and Agent Managers. Enabled in the header; Delivery (digest times, Send me a test digest), Escalation ladder, Task rules and Ticket rules (a switch and threshold per rule), Customer follow-up, Working hours (read from the default SLA) and a Preview of each person's digest. See [follow-ups.md](follow-ups.md). |
-| Stand-up | System Managers and Agent Managers. Enabled in the header; Times (drafts open, reminder, summary posts) and Show hours logged; Departments and channels (each department with its TBO Copilot bot channel, picked from the channels the bot knows, and its masked Teams channel workflow URL, the fallback until release B); Team view (heads, leads and coordinators, project managers). See [standup.md](standup.md#settings--stand-up). |
+| Stand-up | System Managers and Agent Managers. Enabled in the header; Times (drafts open, reminder, summary posts) and Show hours logged; Departments and channels (each department with its TBO Copilot bot channel, picked from the channels the bot knows; without one, its summary goes to the escalation channel); Team view (heads, leads and coordinators, project managers). See [standup.md](standup.md#settings--stand-up). |
 | Ticket intake | System Managers and Agent Managers. Mail rules (ordered, each with On, move and remove), the built-in filter (HD Settings), Post monitor alerts, Apply rules to open tickets (Preview, then Apply), Recently kept out, Routing (Apply AI triage, default team, team per triage category, warnings for teams that would leave tickets unassigned), Customer detection (public mail domains, Fill customer domains from the CRM) and Customer feedback. See [ticket-intake.md](ticket-intake.md). |
 | Divisions | Super Admins and division admins. The divisions list (New division) and, for Super Admins, ERP sites (each site's divisions and sync health, Add ERP site) and the reporting currency (saves when picked); the division editor and the ERP site editor are sub-pages with Back; the division editor's ERP site row opens its site. See [divisions.md](divisions.md#settings). |
-| Chat & Teams | System Managers and Agent Managers. Every HD Chat Settings field; the TBO Copilot bot's escalation and infrastructure channels, who the bot can't reach, Send a test of each kind; secrets masked, with Send me a test and Send a test to the channel. See [Chat & Teams](#chat--teams) below. |
+| Chat & Teams | System Managers and Agent Managers. Every HD Chat Settings field; the TBO Copilot bot's escalation and infrastructure channels, who the bot can't reach, Send a test of each kind; on Slack the bot token masked, with Send me a test and Send a test to the channel. See [Chat & Teams](#chat--teams) below. |
 | TBO Chat | System Managers. Sign-in to TBO Chat through TBO Support: Enabled in the header; Connection (Chatwoot URL, account ID, masked Bridge User Access Token), Sign-in (masked Platform App Token, adding missing agents, their role) and the address Chatwoot's sign-in page is sent to; **WhatsApp outreach** (inbox ID, default country code, send automatically after approval, the approved templates, read from TBO Chat or typed by hand, with its own Save). See [chatwoot-sso.md](chatwoot-sso.md) and [whatsapp-outreach.md](whatsapp-outreach.md). |
 | GitHub | System Managers and Agent Managers. Every HD GitHub Settings field: the webhook (Payload URL with Copy, events, secret), the task sync, the org merge bot with Test token and Request a merge bot run now, the last webhook delivery and setup help. Secrets masked as on Chat & Teams. See [github-sync.md](github-sync.md#the-settings-page). |
 | AI providers | System Managers and Agent Managers. Banner while the primary fails; primary provider and fallback switch; OpenAI and Anthropic-compatible sections with model, base URL, masked API key and Test connection. See [ai-providers.md](ai-providers.md#settings--ai-providers). |
@@ -138,8 +138,9 @@ System Managers only). No new storage: it is the same Single the desk form edits
 - **Header**: Enabled switch and Save changes.
 - **Delivery**: platform (Microsoft Teams or Slack) and *Email people who can't be reached
   in chat*.
-- **TBO Copilot bot** (Teams only, Phase 38): the bot carries every Teams message; the
-  Workflows URLs are only the fallback until release B removes them.
+- **TBO Copilot bot** (Teams only, Phase 38): every Teams message comes from the bot.
+  Microsoft Teams Workflows (Power Automate URLs) were removed in release B; there is no
+  Workflow URL to paste.
   - *Escalation channel (TBO Copilot bot)* and *Infrastructure channel (TBO Copilot bot)*:
     each a choice among the channels the bot knows (**HDS Teams Channel**, kept when the bot
     is added to a team; `chat_settings.channel_options`). A channel the bot has since left
@@ -159,13 +160,13 @@ System Managers only). No new storage: it is the same Single the desk form edits
     answers `BotDisabledByAdmin` (the Teams admin blocked the app for them),
     `BotNotInConversationRoster` (the app was removed for them) or `ConversationBlockedByUser`,
     `teams.send_card` keeps it on their HDS Teams User (*Teams refused since*, *Why Teams
-    refused*) and raises `teams.Unreachable`: the message goes the other way (the Workflow, the
-    TBO Support panel, email) with no Error Log, and the bot leaves them for a day, or until they
-    write to it in their personal chat.
+    refused*) and raises `teams.Unreachable`: they get no Teams message (an email when *Email
+    people who can't be reached in chat* is on; Copilot's cards wait in their TBO Support
+    panel) and no Error Log, and the bot leaves them for a day, or until they write to it in
+    their personal chat.
     A warning shows while the bot is off (HDS Copilot Settings → Teams bot).
-- **Microsoft Teams Workflows** (Teams only): Direct Message Workflow URL and Escalation
-  Channel Workflow URL, the fallback. **Slack** (Slack only): Bot Token and Escalation
-  Channel ID.
+- **Slack** (Slack only): Bot Token and Escalation Channel ID, each with its test
+  button.
 - **Test each kind**: **Send a test of each kind** (`send_test_of_each_kind`, POST, below).
 - **Error alerts**: post hub errors to the escalation channel, and the titles to ignore.
   The digest groups titles that differ only by a number into one line with a count
@@ -175,26 +176,22 @@ System Managers only). No new storage: it is the same Single the desk form edits
   only runs when clicked, never on a schedule ([client-site-sync.md](client-site-sync.md)).
 - **Last delivery problem**: shown only when the Error Log has a chat delivery failure
   (`error_alerts.CHAT_ERROR_TITLES`); its title and time, never the traceback, which can
-  hold the URL.
-- **Creating the Teams workflows** (Teams only): the two templates, *Who can trigger the
-  flow* = Anyone, Recipient = `triggerBody()?['recipient']`, and the payload
-  `chat_notifications.teams_message` posts (plus `recipient` for direct messages).
+  hold a URL or a secret.
 
-**Secrets** (the bot token and both workflow URLs; a workflow URL carries its `&sig=` key):
-once saved they never go back to the browser. `get_settings` returns
-`secrets[field] = {set, masked}`, the mask being the URL's scheme and host or the token's
-`xoxb-` prefix. A saved secret shows masked with **Replace** (an input with Cancel) and, for
-the two optional URLs, **Remove** (Undo until saved). `save_settings(values)` keeps a
-secret whose key isn't sent (or is null), stores a sent value trimmed, and removes it for
-"". The URLs are checked by `HDChatSettings.validate` (`teams_url_problem`); its message
-starts with the field's label, so the page shows it under that field as well as in a toast.
+**Secrets** (the Slack bot token): once saved it never goes back to the browser.
+`get_settings` returns `secrets[field] = {set, masked}`, the mask being the token's `xoxb-`
+prefix. A saved secret shows masked with **Replace** (an input with Cancel).
+`save_settings(values)` keeps a secret whose key isn't sent (or is null), stores a sent value
+trimmed, and removes it for "". A save error that starts with a field's label (a bot channel
+the bot has left) shows under that field as well as in a toast.
 
 **Send a test** (`send_test(target)`, POST, `direct` or `channel`): uses the saved settings,
 so the buttons are disabled while the page has unsaved changes. It returns `{ok, message}`:
-sent, not set up yet ("add it, save, then test again"), or the platform's error with a hint
-(`chat_notifications.describe_error` / `error_hint`: Teams HTTP 401/403/404/405, Slack
-`invalid_auth`, `not_in_channel`, `missing_scope`…). A network error shows only its kind,
-since its text can hold the URL. The desk form's *Send test message*
+sent, not set up yet (on Teams: pick the bot's escalation channel, or the bot can't reach
+you yet), or the platform's error with a hint (`chat_notifications.describe_error` /
+`error_hint`: Slack `invalid_auth`, `not_in_channel`, `missing_scope`…). A network error shows
+only its kind, since its text can hold the URL. On Teams the page tests with **Send a test of
+each kind**. The desk form's *Send test message*
 (`chat_notifications.send_test_message`) uses the same wording. Tests:
 `helpdesk/tests/test_chat_settings.py`.
 
@@ -207,9 +204,9 @@ them and *Email people who can't be reached* is on) and the follow-up digest (th
 (`channel_route`), the stand-up summary of each department with a channel
 (`standup.post_summary`), the alert notice and the repair line (`post_to_infra_channel`). It
 returns `{ok, message, results, details}`; each result is a kind with how it went: sent by
-the TBO Copilot bot, by Workflows, by Slack, by email, or not sent and why (no channel
-picked, the bot is off or left the channel, the bot's post failed and Workflows took it, or
-the platform's error). The page shows `details`, one line per kind. With chat off, the
+the TBO Copilot bot, by Slack, by email, or not sent and why (no channel picked, the bot is
+off or left the channel, it has no personal chat with you, its post failed, or the platform's
+error). The page shows `details`, one line per kind. With chat off, the
 message adds that real notifications still go by email. Tests:
 `helpdesk/tests/test_teams_one_bot.py`.
 

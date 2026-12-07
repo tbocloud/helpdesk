@@ -38,7 +38,7 @@ MAX_FILE_BYTES = 50 * 1024 * 1024
 FILE_INFO = "application/vnd.microsoft.teams.file.download.info"
 CARD = "application/vnd.microsoft.card.adaptive"
 # Bot Framework's answers when Teams won't let the bot message a person: they can't be reached
-# that way (Workflows, email or the panel carry it), which is not an error to log each time
+# that way (email or the panel carries it), which is not an error to log each time
 REFUSED = (
     "BotDisabledByAdmin",
     "BotNotInConversationRoster",
@@ -511,7 +511,8 @@ def reply_in(activity: dict, reply: dict) -> str | None:
 
 # --- channels (Phase 38) ----------------------------------------------------------------------------
 # The bot is added to a team; it keeps the team's channels (HDS Teams Channel) and posts there
-# what the Workflows webhooks posted before. It never answers in a channel.
+# every channel notification (escalations, stand-up summaries, infrastructure lines). It never
+# answers in a channel.
 
 
 def can_post(channel: str | None) -> bool:

@@ -32,6 +32,7 @@
 		"video_editor_hours",
 		"marketer_hours",
 		"content_section",
+		"concept",
 		"caption",
 		"reference_link",
 		"hashtags",
@@ -163,6 +164,12 @@
 			"fieldname": "content_section",
 			"fieldtype": "Section Break",
 			"label": "Content"
+		},
+		{
+			"fieldname": "concept",
+			"fieldtype": "Small Text",
+			"label": "Concept",
+			"description": "The idea of the post: what it says and how. Shown in the Sheet and its PDF."
 		},
 		{
 			"fieldname": "caption",
@@ -448,7 +455,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-25 10:00:00.000000",
+	"modified": "2026-12-07 13:02:04.746475",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Content Post",

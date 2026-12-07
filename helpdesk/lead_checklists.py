@@ -4,10 +4,19 @@
 Each checklist is sections of parts; a part is one of:
 
 - `fields`: labelled answers (`multiline` for a longer one), each answer a string;
-- `checks`: items to tick, each answer `{"done": bool, "notes": str}`;
+- `checks`: items to go through, each answer `{"done": bool, "notes": str}`, plus rows the
+  salesperson adds (`id`, from the first item: a list of `{"done": bool, "topic": str,
+  "notes": str}`, up to `MAX_TABLE_ROWS`);
+- `picks`: boxes to tick side by side, each answer `{"done": bool}`; with `notes`, each box
+  ticked also has notes (`{"done": bool, "notes": str}`);
+- `yesno`: questions answered Yes or No, each answer `{"done": bool, "answer": "Yes" | "No" |
+  "", "detail": str}`; a question with a `detail` label asks for it (a link, say) on a Yes;
 - `table`: rows of columns, the answer a list of `{"done": bool, <column>: str}`. A table with
-  `rows` has those fixed rows (their label is the first column); one with `blank_rows` starts
-  with that many empty rows and can take more, up to `MAX_TABLE_ROWS`.
+  `rows` has those fixed rows (their label is the first column); an open one takes the rows
+  written, up to `MAX_TABLE_ROWS` (`blank_rows`: the empty rows the printed blank form has).
+
+Apart from `picks`, nothing is ticked by hand: an item or a row is `done` (covered) once
+something is written in it, and the server works that out on save.
 
 A section may have an `intro` (under its title) and a `notice` (a warning under its parts).
 Item ids are unique within their checklist and are the keys of the saved answers: rename one
@@ -60,7 +69,32 @@ def fields(*items: tuple, multiline: bool = False) -> dict:
 def checks(*items: tuple) -> dict:
     return {
         "kind": "checks",
+        "id": f"{items[0][0]}_more",
         "items": [{"id": item_id, "label": label} for item_id, label in items],
+    }
+
+
+def picks(*items: tuple, notes: bool = False) -> dict:
+    """`notes`: each box ticked gets a notes field."""
+    return {
+        "kind": "picks",
+        "notes": notes,
+        "items": [{"id": item_id, "label": label} for item_id, label in items],
+    }
+
+
+def yes_no(*items: tuple) -> dict:
+    """Each item `(id, label)`, or `(id, label, detail)` to ask for the detail on a Yes."""
+    return {
+        "kind": "yesno",
+        "items": [
+            {
+                "id": item[0],
+                "label": item[1],
+                "detail": item[2] if len(item) > 2 else "",
+            }
+            for item in items
+        ],
     }
 
 
@@ -71,11 +105,16 @@ def table(
     blank_rows: int = 0,
     ticks: bool = True,
 ) -> dict:
-    """`ticks`: each row has a box to tick, as on the printed checklist."""
+    """Each column `(id, label)`, or `(id, label, "wide")` for one (notes, say) the dialog
+    puts below the others. `ticks`: each row is tracked as covered (and in which meeting),
+    with a box to tick on the printed checklist."""
     return {
         "kind": "table",
         "id": item_id,
-        "columns": [{"id": col_id, "label": label} for col_id, label in columns],
+        "columns": [
+            {"id": col[0], "label": col[1], "wide": len(col) > 2 and col[2] == "wide"}
+            for col in columns
+        ],
         "rows": list(rows),
         "blank_rows": blank_rows,
         "ticks": ticks,
@@ -101,7 +140,6 @@ ERPNEXT_SECTIONS = [
         "title": "Company / business profile",
         "parts": [
             checks(
-                ("company_name", "Registered company name"),
                 ("brand_name", "Brand / trade name (if different)"),
                 ("industry", "Industry / business type"),
                 ("year_established", "Year established"),
@@ -135,34 +173,27 @@ ERPNEXT_SECTIONS = [
         "id": "online",
         "title": "Website, online presence & company materials",
         "parts": [
-            checks(
-                ("has_website", "Does the company have an official website?"),
-                ("website_url_check", "Website URL (if available)"),
-                ("website_active", "Is the website currently active and updated?"),
-                ("linkedin", "LinkedIn company page available?"),
+            yes_no(
+                (
+                    "has_website",
+                    "Does the company have an official website?",
+                    "Website URL",
+                ),
+                ("linkedin", "LinkedIn company page available?", "LinkedIn page link"),
                 (
                     "social_media",
                     "Facebook / Instagram / other social media pages available?",
+                    "Social media links",
                 ),
                 ("brochure", "Company brochure / company profile available?"),
-                ("catalogue", "Product or service catalogue available?"),
-                ("presentation", "Company presentation / portfolio available?"),
-                (
-                    "other_materials",
-                    "Other marketing or reference materials available?",
-                ),
-            ),
-            fields(
-                ("website_url", "Website URL"),
-                ("social_links", "Social media links"),
-                ("documents_received", "Documents / links received"),
-                ("documents_pending", "Documents / links pending"),
             ),
         ],
     },
     {
         "id": "contacts",
         "title": "Primary contact & key stakeholders",
+        "intro": "One row a contact: primary contact, decision maker, accounts / finance, "
+        "operations, IT and any other key contact.",
         "parts": [
             table(
                 "stakeholders",
@@ -172,15 +203,9 @@ ERPNEXT_SECTIONS = [
                     ("designation", "Designation"),
                     ("phone", "Phone / WhatsApp"),
                     ("email", "Email"),
+                    ("notes", "Notes", "wide"),
                 ),
-                rows=(
-                    "Primary contact",
-                    "Decision maker",
-                    "Accounts / Finance",
-                    "Operations / Department lead",
-                    "IT / Technical contact",
-                    "Other key contact",
-                ),
+                blank_rows=6,
             ),
             fields(("preferred_contact", "Preferred communication method / time")),
         ],
@@ -189,30 +214,17 @@ ERPNEXT_SECTIONS = [
         "id": "challenges",
         "title": "Existing system & business challenges",
         "parts": [
-            checks(
+            fields(
                 (
-                    "manual_excel",
-                    "Currently managing operations manually / using Excel",
+                    "current_operations",
+                    "Current operations (manual / Excel / software)",
                 ),
-                (
-                    "existing_system",
-                    "Using an existing ERP / CRM / accounting software",
-                ),
-                ("lead_follow_up", "Lead and customer follow-up challenges"),
-                ("sales_quotation", "Sales and quotation management challenges"),
-                ("purchase_supplier", "Purchase and supplier management challenges"),
-                ("stock_tracking", "Inventory / warehouse / stock tracking challenges"),
-                (
-                    "project_tracking",
-                    "Project / production / service tracking challenges",
-                ),
-                ("billing", "Billing, accounting, payment or collection challenges"),
-                ("reporting", "Reporting and management visibility challenges"),
-                ("other_challenges", "Other business challenges"),
+                ("existing_software", "Existing software name(s)"),
             ),
             fields(
-                ("existing_software", "Existing software name(s)"),
-                ("reason_erpnext", "Reason for considering ERPNext"),
+                ("business_challenges", "Business challenges"),
+                ("challenge_notes", "Notes"),
+                multiline=True,
             ),
         ],
     },
@@ -221,7 +233,7 @@ ERPNEXT_SECTIONS = [
         "title": "ERP modules required",
         "intro": "Tick the modules the client has said they may need.",
         "parts": [
-            checks(
+            picks(
                 ("module_sales", "Sales and CRM"),
                 ("module_purchase", "Purchase and Vendors"),
                 ("module_inventory", "Inventory and Warehouse"),
@@ -239,43 +251,15 @@ ERPNEXT_SECTIONS = [
                 ("module_portal", "Customer / Vendor Portal"),
                 ("module_integrations", "Third-party Integrations"),
                 ("module_other", "Other modules"),
+                notes=True,
             )
-        ],
-    },
-    {
-        "id": "departments",
-        "title": "Department-wise requirements",
-        "parts": [
-            table(
-                "departments",
-                (
-                    ("department", "Department"),
-                    ("current", "Current process / activities"),
-                    ("improve", "What should ERP improve or automate?"),
-                    ("notes", "Notes"),
-                ),
-                rows=(
-                    "Sales / CRM",
-                    "Purchase",
-                    "Inventory / Warehouse",
-                    "Accounts / Finance",
-                    "HR / Payroll",
-                    "Operations / Projects",
-                    "Production / Manufacturing",
-                    "Service / Support",
-                    "Other",
-                ),
-            ),
-            fields(
-                ("department_notes", "Department-wise additional notes"), multiline=True
-            ),
         ],
     },
     {
         "id": "customization",
         "title": "Customization & integration requirements",
         "parts": [
-            checks(
+            picks(
                 ("custom_fields", "Custom fields, forms or data entry screens"),
                 ("custom_reports", "Custom reports / dashboards"),
                 ("approval_levels", "Approval levels and workflows"),
@@ -285,6 +269,7 @@ ERPNEXT_SECTIONS = [
                 ("ecommerce", "Website / e-commerce integration"),
                 ("existing_integration", "Integration with existing software"),
                 ("other_integrations", "Other third-party integrations"),
+                notes=True,
             )
         ],
     },
@@ -306,25 +291,6 @@ ERPNEXT_SECTIONS = [
         ],
     },
     {
-        "id": "documents",
-        "title": "Documents / information to request",
-        "parts": [
-            checks(
-                ("doc_profile", "Company profile / brochure"),
-                ("doc_branches", "Branch and location list"),
-                ("doc_products", "Product / service list or catalogue"),
-                ("doc_quotation", "Existing quotation / proposal sample"),
-                ("doc_invoices", "Sample sales and purchase invoices"),
-                ("doc_parties", "Customer and supplier data (sample, if available)"),
-                ("doc_stock", "Inventory / stock report"),
-                ("doc_workflow", "Current workflow / process documents"),
-                ("doc_software", "Existing software details"),
-                ("doc_reports", "Sample reports / formats"),
-                ("doc_other", "Other relevant documents"),
-            )
-        ],
-    },
-    {
         "id": "expectations",
         "title": "Project expectations & commercial discussion",
         "parts": [
@@ -338,10 +304,6 @@ ERPNEXT_SECTIONS = [
                 ("other_expectations", "Other expectations"),
             ),
             fields(
-                ("priority_1", "Top priority 1"),
-                ("priority_2", "Top priority 2"),
-                ("priority_3", "Top priority 3"),
-                ("budget_discussed", "Budget discussed"),
                 ("expected_timeline", "Expected timeline"),
             ),
         ],
@@ -378,7 +340,7 @@ ERPNEXT_SECTIONS = [
                     ("action", "Action item"),
                     ("responsible", "Responsible person"),
                     ("due", "Due date"),
-                    ("status", "Status / notes"),
+                    ("status", "Status / notes", "wide"),
                 ),
                 blank_rows=4,
             )
@@ -816,7 +778,7 @@ DIGITAL_SECTIONS = [
                     ("action", "Pending item / action"),
                     ("responsible", "Responsible person"),
                     ("due", "Due date"),
-                    ("status", "Status / notes"),
+                    ("status", "Status / notes", "wide"),
                 ),
                 blank_rows=5,
             )
@@ -857,8 +819,8 @@ CHECKLISTS = {
     ERPNEXT: {
         "title": "ERPNext – client requirement checklist",
         "purpose": "Collect company information, understand business processes, identify ERP "
-        "requirements and record follow-up points. Tick each item that applies and write the "
-        "client's answer in its notes.",
+        "requirements and record follow-up points. Write the client's answer against each item "
+        "that applies, and add a row for anything the list doesn't have.",
         "reminder": "Record the client's answers accurately. Don't confirm customizations, "
         "integrations, pricing or implementation timelines before the ERP / implementation "
         "team has validated them.",
@@ -868,8 +830,8 @@ CHECKLISTS = {
         "title": "Digital marketing – client requirement checklist",
         "purpose": "Collect accurate business information, existing digital account details, "
         "brand assets, marketing requirements and access arrangements before the Digital "
-        "Marketing Team starts. Tick each item once the information or asset has been received "
-        "and verified, and record the details in its notes. Never write passwords here.",
+        "Marketing Team starts. Once the information or asset has been received and verified, "
+        "record the details against its item. Never write passwords here.",
         "reminder": "Internal use: the Digital Marketing Team verifies received assets and "
         "access before starting work, and confirms scope, responsibilities and campaign "
         "approvals before publishing content or launching ads.",
@@ -920,5 +882,12 @@ def translated_part(part: dict) -> dict:
         }
     return {
         **part,
-        "items": [{**item, "label": _(item["label"])} for item in part["items"]],
+        "items": [
+            {
+                **item,
+                "label": _(item["label"]),
+                **({"detail": _(item["detail"])} if item.get("detail") else {}),
+            }
+            for item in part["items"]
+        ],
     }

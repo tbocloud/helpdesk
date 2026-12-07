@@ -54,7 +54,7 @@
               <span v-if="current.ready" class="font-mono tabular-nums">
                 {{
                   __(
-                    "{0} of {1} ticked, {2} at this meeting",
+                    "{0} of {1} answered, {2} at this meeting",
                     counts.ticked,
                     counts.total,
                     counts.atMeeting
@@ -449,7 +449,7 @@ async function save() {
         }
       )) as Partial<LeadChecklist>;
       Object.assign(checklist, result);
-      // the server set each newly ticked item's meeting: the form takes it
+      // the server set the meeting of each item newly written in: the form takes it
       fillFromSaved(checklist);
       delete drafts.value[draftKey(checklist)];
       restored.delete(checklist.name);

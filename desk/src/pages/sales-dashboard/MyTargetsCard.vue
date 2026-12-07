@@ -11,11 +11,13 @@
         </h2>
         <p v-if="target" class="text-xs tabular-nums text-ink-gray-6">
           {{
-            __(
-              "Set by {0} · {1} days left in the month",
-              target.assigned_by_name || target.assigned_by,
-              String(daysLeft)
-            )
+            isThisMonth
+              ? __(
+                  "Set by {0} · {1} days left in the month",
+                  target.assigned_by_name || target.assigned_by,
+                  String(daysLeft)
+                )
+              : __("Set by {0}", target.assigned_by_name || target.assigned_by)
           }}
         </p>
       </div>
@@ -47,7 +49,11 @@
       v-else-if="!figures.length"
       class="py-6 text-center text-sm text-ink-gray-6"
     >
-      {{ __("No targets for this month yet.") }}
+      {{
+        isThisMonth
+          ? __("No targets for this month yet.")
+          : __("No targets for {0}.", monthTitle(month))
+      }}
     </p>
     <ul v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <li
@@ -106,7 +112,10 @@ import { computed, useId, watch } from "vue";
 import LucideArrowRight from "~icons/lucide/arrow-right";
 
 const heading = useId();
-const month = monthValue();
+// the dashboard's month (a past one), else this one; the card is made again when it changes
+const props = defineProps<{ month?: string }>();
+const month = props.month || monthValue();
+const isThisMonth = month === monthValue();
 const daysLeft = dayjs().daysInMonth() - dayjs().date();
 
 const mine = createResource<MyTargets>({
