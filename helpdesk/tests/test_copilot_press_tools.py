@@ -26,6 +26,8 @@ from helpdesk.test_utils import (
     make_site_registry,
     make_ticket,
     press_filters_keep,
+    recording,
+    store_domains_seen,
 )
 
 SITES = [
@@ -2407,25 +2409,48 @@ class TestASiteByAnyOfItsDomains(PressCase):
             book["removed"], {"demo.example.org": ["demoerp.tbo365.cloud"]}
         )
 
+    def test_a_site_spelt_otherwise_last_time_keeps_its_domains(self):
+        # CodeRabbit, PR #420: the site's spelling in the last book made it look like another
+        # site, and its own domain was recorded as taken from it
+        store_domains_seen({"galom.example.org": "Galom.TBO365.cloud"})
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["removed"], {})
+        self.assertEqual(book["domains"]["galom.example.org"], "galom.tbo365.cloud")
+        # nor does a list cut at the limit lose it
+        store_domains_seen({"galom.example.org": "Galom.TBO365.cloud"})
+        with patch.object(press_tools, "SITE_DOMAINS_LIMIT", 1):
+            book = press_tools.refresh_site_domains()
+        self.assertEqual(book["domains"]["galom.example.org"], "galom.tbo365.cloud")
+
+    def test_a_site_spelt_otherwise_last_time_still_loses_a_domain_taken_from_it(self):
+        # CodeRabbit, PR #420: listed in full, the site still counted as one Press had not listed,
+        # so it kept the domain Press had taken from it
+        store_domains_seen(
+            {
+                "galom.example.org": "Galom.TBO365.cloud",
+                "demo.example.org": "demoerp.tbo365.cloud",
+            }
+        )
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        self.press.domain_errors = {
+            "demoerp.tbo365.cloud": PressError(502, "Bad gateway")
+        }
+        book = press_tools.refresh_site_domains()
+        self.assertNotIn("galom.example.org", book["domains"])
+        self.assertEqual(book["domains"]["demo.example.org"], "demoerp.tbo365.cloud")
+        self.assertEqual(book["removed"], {"galom.example.org": ["galom.tbo365.cloud"]})
+
     def test_a_rebuild_reads_and_writes_the_database_as_it_stands_under_its_lock(self):
         # a fresh-eyes review of PR #420: a waiting job still saw the database as it was before
         # it waited, and could write the older book back
         steps = []
-        read, write = press_tools.domains_seen, frappe.db.set_single_value
-
-        def reading():
-            steps.append("read")
-            return read()
-
-        def writing(*args, **kwargs):
-            steps.append("write")
-            return write(*args, **kwargs)
-
+        read = recording(steps, "read", press_tools.domains_seen)
+        write = recording(steps, "write", frappe.db.set_single_value)
         with patch.object(
-            frappe.db, "commit", side_effect=lambda: steps.append("commit")
+            frappe.db, "commit", side_effect=recording(steps, "commit", lambda: None)
         ):
-            with patch.object(press_tools, "domains_seen", side_effect=reading):
-                with patch.object(frappe.db, "set_single_value", side_effect=writing):
+            with patch.object(press_tools, "domains_seen", side_effect=read):
+                with patch.object(frappe.db, "set_single_value", side_effect=write):
                     press_tools.refresh_site_domains()
         self.assertEqual(steps, ["commit", "read", "write", "commit"])
 

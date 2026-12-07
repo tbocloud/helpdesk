@@ -4652,6 +4652,26 @@ def make_site_registry(
     ).insert(ignore_permissions=True, ignore_mandatory=ignore_mandatory)
 
 
+def recording(steps: list, step: str, call):
+    """`call`, noting `step` in `steps` each time it runs: to check the order calls come in."""
+
+    def recorded(*args, **kwargs):
+        steps.append(step)
+        return call(*args, **kwargs)
+
+    return recorded
+
+
+def store_domains_seen(domains: dict, removed: dict | None = None):
+    """Stores, as the last Press address book saw them, `domains` ({domain: site}) and `removed`
+    ({domain: [sites that lost it]})."""
+    frappe.db.set_single_value(
+        "HDS Copilot Settings",
+        "press_domains_seen",
+        json.dumps({"domains": domains, "removed": removed or {}}, sort_keys=True),
+    )
+
+
 def press_filters_keep(row: dict, filters: dict, skip: tuple = ()) -> bool:
     """Whether a fake Press keeps `row` for a get_list's `filters` (fields in `skip` are not
     compared): a plain value is equality; ["is", "set"|"not set"], ["!=", x], [">", x] and

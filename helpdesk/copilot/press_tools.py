@@ -370,7 +370,7 @@ def _rebuild_site_domains() -> dict:
             # after every site is read, so a domain Press now lists under another site goes there
             cut.append(site["name"])
             continue
-        reached.add(site["name"])
+        reached.add(site["name"].lower())
     for name in cut:
         _keep_known(domains, known, reached, only=name)
     seen = dict(domains)
@@ -396,10 +396,14 @@ def _rebuild_site_domains() -> dict:
 
 def _keep_known(domains: dict, known: dict, reached: set, only: str | None = None):
     """Into `domains`, each domain `known` gave a site Press did not list in full this time (or
-    only `only`), unless another site has it now."""
+    only `only`), unless another site has it now. Site names are compared without case: `reached`
+    holds them in lower case."""
     for domain, owner in known.items():
-        if owner not in reached and (only is None or owner == only):
-            domains.setdefault(domain, owner)
+        site = owner.lower()
+        if site not in reached and (only is None or site == only.lower()):
+            domains.setdefault(
+                domain, only or owner
+            )  # Press's spelling, where it is known
 
 
 def domains_seen() -> dict:
@@ -419,7 +423,8 @@ def _removed_domains(before: dict, domains: dict, reached: set) -> dict:
     listed in full this time and no longer has one it had, or one whose domain Press now lists
     under another site (a domain is one site's), and what earlier books kept, less a site that has
     the domain again. Otherwise a site Press did not list in full loses nothing. A site card never
-    gives such a site back (_domain_owner)."""
+    gives such a site back (_domain_owner). Site names are compared without case, so a site Press
+    spells otherwise than last time keeps its domains (CodeRabbit, PR #420)."""
     removed = {}
     for domain, sites in (before.get("removed") or {}).items():
         now = (domains.get(domain) or "").lower()
@@ -427,9 +432,9 @@ def _removed_domains(before: dict, domains: dict, reached: set) -> dict:
         if kept:
             removed[domain] = kept
     for domain, site in (before.get("domains") or {}).items():
-        now = domains.get(domain)
-        if now != site and (site in reached or now is not None):
-            removed[domain] = sorted({*removed.get(domain, []), site.lower()})
+        now, site = (domains.get(domain) or "").lower(), site.lower()
+        if now != site and (site in reached or now):
+            removed[domain] = sorted({*removed.get(domain, []), site})
     return removed
 
 
