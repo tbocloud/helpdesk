@@ -121,14 +121,18 @@ body {
     margin: 10px 0 10px 0;
     visibility: visible;
     cursor: pointer;
-    display: flex;
-    font-weight: 700;
-    height: 12px;
-    line-height: 0.3;
-    background: var(--surface-gray-3);
-    width: 23px;
+    display: inline-flex;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 500;
+    height: 24px;
+    padding: 0 8px;
+    line-height: 1;
+    background: var(--surface-gray-2);
+    border: 1px solid var(--outline-gray-2);
+    color: var(--ink-gray-7);
     justify-content: center;
-    border-radius: 5px;
+    border-radius: 6px;
 }
 .replied-content .collapse:hover {
   background: var(--surface-gray-4);

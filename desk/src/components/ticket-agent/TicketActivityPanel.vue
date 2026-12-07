@@ -12,24 +12,32 @@
       size="sm"
       :variant="kind === chip.value ? 'solid' : 'subtle'"
       :aria-pressed="kind === chip.value"
-      @click="kind = chip.value"
+      @click="choose(chip.value)"
     >
       {{ chip.label }}
       <span
-        v-if="chip.value !== 'all' && chip.count"
+        v-if="chip.value !== 'all' && chip.value !== 'chat' && chip.count"
         class="ms-1 font-mono text-2xs tabular-nums opacity-70"
       >
         {{ chip.count }}
       </span>
     </Button>
   </div>
-  <div class="flex min-h-0 flex-1 flex-col">
+  <!-- the chat the ticket came from, in its channel's look (phase 39) -->
+  <TicketChat
+    v-if="showChat && chat"
+    :key="chat.ticket"
+    :chat="chat"
+    @reload="ticketChat?.reload()"
+  />
+  <div v-if="!showChat" class="flex min-h-0 flex-1 flex-col">
     <TicketAgentActivities
       v-if="Boolean(activities.data)"
       ref="ticketAgentActivitiesRef"
       :activities="shown"
       :title="title"
       :ticket-status="ticket.doc.status"
+      :fold-emails="mode === 'customer'"
       @email:reply="
         (e) => {
           communicationAreaRef?.replyToEmail(e);
@@ -67,6 +75,7 @@
   </div>
   <!-- Comm Area -->
   <CommunicationArea
+    v-show="!showChat"
     ref="communicationAreaRef"
     :ticketId="String(ticket.doc?.name)"
     :to-emails="[ticket.doc?.raised_by]"
@@ -84,6 +93,8 @@
 
 <script setup lang="ts">
 import CommunicationArea from "@/components/CommunicationArea.vue";
+import { lookOf } from "@/components/channel-chat/channelLooks";
+import { TicketChatSymbol } from "@/components/channel-chat/ticketChat";
 import TaskyState from "@/components/TaskyState.vue";
 import { useTicketActivities } from "@/composables/useTicketActivities";
 import { useTelephonyStore } from "@/stores/telephony";
@@ -92,9 +103,11 @@ import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button } from "frappe-ui";
 import { storeToRefs } from "pinia";
-import { computed, inject, ref } from "vue";
+import { computed, inject, ref, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import { showCommentBox, showEmailBox } from "@/pages/ticket/modalStates";
 import { TicketAgentActivities } from "../ticket";
+import TicketChat from "./TicketChat.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -121,10 +134,48 @@ const { filterActivities, filterConversation } = useTicketActivities(
   computed(() => ticket.value?.doc)
 );
 
-type Kind = "all" | "email" | "comment" | "call";
+// the ticket page's chat (TicketViews provides it; the phone's page doesn't, decision 5)
+const ticketChat = inject(TicketChatSymbol, null);
+const chat = computed(() => {
+  const answer = ticketChat?.answer.value;
+  return answer && answer.for === String(ticket.value?.doc?.name || "")
+    ? answer.chat
+    : null;
+});
+
+type Kind = "chat" | "all" | "email" | "comment" | "call";
 const kind = ref<Kind>("all");
+// a ticket from a chat shows the chat first; emails, comments and calls are a chip away
+const chose = ref(false);
+watch(
+  () => chat.value?.ticket,
+  (now, before) => {
+    if (now !== before) chose.value = false;
+    if (!chose.value) kind.value = now ? "chat" : "all";
+  },
+  { immediate: true }
+);
+function choose(value: Kind) {
+  chose.value = true;
+  kind.value = value;
+}
+const showChat = computed(
+  () => props.mode === "customer" && kind.value === "chat" && !!chat.value
+);
+// the header's Reply and Comment open the ticket's editor: it isn't under the chat
+watch([showEmailBox, showCommentBox], ([email, comment]) => {
+  if ((email || comment) && showChat.value) choose("all");
+});
+
 const chips = computed(() => {
-  const list: { value: Kind; label: string; count: number }[] = [
+  const list: { value: Kind; label: string; count: number }[] = [];
+  if (chat.value)
+    list.push({
+      value: "chat",
+      label: lookOf(chat.value.conversation.channel_key).label,
+      count: 0,
+    });
+  list.push(
     { value: "all", label: __("All"), count: 0 },
     {
       value: "email",
@@ -135,8 +186,8 @@ const chips = computed(() => {
       value: "comment",
       label: __("Comments"),
       count: filterConversation("comment").length,
-    },
-  ];
+    }
+  );
   if (isCallingEnabled.value)
     list.push({
       value: "call",
@@ -148,7 +199,7 @@ const chips = computed(() => {
 
 const shown = computed(() =>
   props.mode === "customer"
-    ? filterConversation(kind.value)
+    ? filterConversation(kind.value === "chat" ? "all" : kind.value)
     : filterActivities("activity")
 );
 const title = computed(() =>
