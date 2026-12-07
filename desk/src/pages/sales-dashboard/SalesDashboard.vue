@@ -181,7 +181,11 @@
               :icon="LucideTrendingUp"
               :sub="
                 pickedMonth
-                  ? __('{0} won in {1}', String(month.totals.won), monthTitle(pickedMonth))
+                  ? __(
+                      '{0} won in {1}',
+                      String(month.totals.won),
+                      monthTitle(pickedMonth)
+                    )
                   : month.totals.won === 1
                   ? __('1 won this month')
                   : __('{0} won this month', String(month.totals.won))
@@ -226,7 +230,10 @@
                   ? __('{0} overdue as well', String(followUps.counts.overdue))
                   : __('Leads to follow up today')
               "
-              :to="{ name: 'Leads', query: { view: 'follow_up', due: 'today' } }"
+              :to="{
+                name: 'Leads',
+                query: { view: 'follow_up', due: 'today' },
+              }"
             />
           </div>
           <p
@@ -318,7 +325,10 @@
                   <p class="text-xs tabular-nums text-ink-gray-6">
                     {{
                       pickedMonth
-                        ? __("{0} open leads now, by stage", String(pipelineTotal))
+                        ? __(
+                            "{0} open leads now, by stage",
+                            String(pipelineTotal)
+                          )
                         : __("{0} open leads, by stage", String(pipelineTotal))
                     }}
                   </p>
@@ -715,13 +725,18 @@ const monthRange = computed(() =>
   pickedMonth.value
     ? {
         from: `${pickedMonth.value}-01`,
-        to: dayjs(`${pickedMonth.value}-01`).endOf("month").format("YYYY-MM-DD"),
+        to: dayjs(`${pickedMonth.value}-01`)
+          .endOf("month")
+          .format("YYYY-MM-DD"),
       }
     : null
 );
 function setMonth(value: string) {
   router.replace({
-    query: { ...route.query, month: value && value !== THIS_MONTH ? value : undefined },
+    query: {
+      ...route.query,
+      month: value && value !== THIS_MONTH ? value : undefined,
+    },
   });
 }
 loadLeadOptions();
