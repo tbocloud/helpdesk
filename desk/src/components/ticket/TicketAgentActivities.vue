@@ -73,7 +73,7 @@
             </div>
           </div>
           <div
-            class="mb-4 flex flex-1"
+            class="mb-4 flex min-w-0 flex-1"
             :class="[i == activities.length - 1 && 'mb-5']"
           >
             <!-- an older email, folded to one line: who and the first words -->
@@ -213,6 +213,11 @@ function firstWords(content: string) {
   doc
     .querySelectorAll("blockquote, .gmail_quote, #appendonsend, style, script")
     .forEach((el) => el.remove());
+  // a line break or a paragraph's end is a space between words
+  doc.querySelectorAll("br").forEach((el) => el.replaceWith(" "));
+  doc
+    .querySelectorAll("p, div, li, tr, h1, h2, h3, h4, h5, h6")
+    .forEach((el) => el.append(" "));
   const text = (doc.body.textContent || "").replace(/\s+/g, " ").trim();
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }

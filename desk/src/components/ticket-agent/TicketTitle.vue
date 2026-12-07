@@ -46,14 +46,23 @@
           </TaskyBadge>
         </Tooltip>
         <span class="inline-flex items-center gap-1 text-xs text-ink-gray-5">
+          <LucideMessageCircle
+            v-if="chatChannel"
+            class="size-3.5"
+            aria-hidden="true"
+          />
           <GlobeIcon
-            v-if="ticket.doc.via_customer_portal"
+            v-else-if="ticket.doc.via_customer_portal"
             class="size-3.5"
             aria-hidden="true"
           />
           <EmailIcon v-else class="size-3.5" aria-hidden="true" />
           {{
-            ticket.doc.via_customer_portal ? __("via Portal") : __("via Email")
+            chatChannel
+              ? __("via {0}", __(chatChannel))
+              : ticket.doc.via_customer_portal
+              ? __("via Portal")
+              : __("via Email")
           }}
         </span>
       </div>
@@ -104,6 +113,7 @@ import { AssigneeSymbol, TicketContactSymbol, TicketSymbol } from "@/types";
 import { copyToClipboard } from "@/utils";
 import { Tooltip } from "frappe-ui";
 import { computed, inject } from "vue";
+import LucideMessageCircle from "~icons/lucide/message-circle";
 
 const emit = defineEmits<{ (e: "edit-subject"): void }>();
 
@@ -116,6 +126,13 @@ const status = computed(() =>
   statusBadge(ticket.value.doc.status, ticket.value.doc.status_category)
 );
 const priority = computed(() => priorityBadge(ticket.value.doc.priority));
+
+// a chat ticket came in by its channel (WhatsApp, Instagram...), not by email (phase 39)
+const NOT_CHATS = ["", "Email", "Portal", "Customer's ERP"];
+const chatChannel = computed(() => {
+  const by = String(ticket.value.doc.custom_came_in_by || "");
+  return NOT_CHATS.includes(by) ? "" : by;
+});
 
 const contactName = computed(
   () =>

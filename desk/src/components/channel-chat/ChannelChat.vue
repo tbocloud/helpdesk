@@ -7,13 +7,16 @@
     :class="`chl-${look.name}`"
     role="log"
     :aria-label="__('{0} chat', look.label)"
+    @scroll.passive="onScroll"
+    @load.capture="keepAtEnd"
+    @loadedmetadata.capture="keepAtEnd"
   >
     <slot name="top" />
     <div v-if="moreEarlier && (!folded || !startsAt)" class="chl-line">
       {{ __("Older messages aren't shown here.") }}
     </div>
     <div v-if="folded" class="mb-3 flex justify-center">
-      <button type="button" class="chl-fold" @click="showEarlier = true">
+      <button type="button" class="chl-fold" @click="unfold">
         <LucideChevronUp class="size-4" aria-hidden="true" />
         {{
           hiddenCount === 1
@@ -365,15 +368,46 @@ function fullTimeOf(stamp: string) {
   return stamp ? dateFormat(stamp, "D MMM YYYY, HH:mm") : "";
 }
 
-function isAtBottom() {
+function nearEnd() {
   const el = scroller.value;
   return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+}
+
+// whether the chat follows its newest message: a picture or video that loads later grows the
+// chat, and must not leave the newest messages out of sight
+const following = ref(true);
+let lastTop = 0;
+
+// only the person scrolling up stops the following; the chat growing under a scroll to the end
+// (a picture's size known before it loads) does not
+function onScroll() {
+  const el = scroller.value;
+  if (!el) return;
+  if (el.scrollTop < lastTop - 4) following.value = nearEnd();
+  else if (nearEnd()) following.value = true;
+  lastTop = el.scrollTop;
+}
+
+function isAtBottom() {
+  return following.value || nearEnd();
 }
 
 async function scrollToEnd() {
   await nextTick();
   const el = scroller.value;
   if (el) el.scrollTop = el.scrollHeight;
+  following.value = true;
+}
+
+// the person reads the earlier messages now: their pictures loading must not jump to the end
+function unfold() {
+  showEarlier.value = true;
+  following.value = false;
+}
+
+function keepAtEnd() {
+  const el = scroller.value;
+  if (el && following.value) el.scrollTop = el.scrollHeight;
 }
 
 defineExpose({ isAtBottom, scrollToEnd });
@@ -565,6 +599,12 @@ Ticks.props = ["status", "withWord"];
   --chl-meta: #a8a8a8;
   --chl-in-bg: #262626;
   --chl-in-ink: #f5f5f5;
+  /* the brand's own bubble in the dark too, not the general dark one above */
+  --chl-out-bg: #7136f5;
+  --chl-out-ink: #ffffff;
+  --chl-ai-bg: #7136f5;
+  --chl-ai-ink: #ffffff;
+  --chl-out-meta: #ffffff;
   --chl-name-ai: #d6b4fc;
   --chl-name-staff: #d4d4d4;
   --chl-system-bg: #1f1f1f;
@@ -579,6 +619,12 @@ Ticks.props = ["status", "withWord"];
   --chl-meta: #b0b3b8;
   --chl-in-bg: #303030;
   --chl-in-ink: #e4e6eb;
+  /* the brand's own bubble in the dark too, not the general dark one above */
+  --chl-out-bg: #0866ff;
+  --chl-out-ink: #ffffff;
+  --chl-ai-bg: #0866ff;
+  --chl-ai-ink: #ffffff;
+  --chl-out-meta: #ffffff;
   --chl-name-ai: #8fb8ff;
   --chl-name-staff: #d0d3d8;
   --chl-system-bg: #242526;

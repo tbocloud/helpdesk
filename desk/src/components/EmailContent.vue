@@ -152,26 +152,29 @@ const htmlContent = computed(
         margin: 10px 0 10px 0;
         visibility: visible;
         cursor: pointer;
-        display: flex;
-        font-size: larger;
-        font-weight: 700;
-        height: 12px;
-        line-height: 0.1;
-        color: #383838;
-        background: #e8eaed;
-        width: 23px;
+        display: inline-flex;
+        align-items: center;
         justify-content: center;
-        border-radius: 5px;
+        height: 24px;
+        padding: 0 8px;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1;
+        color: #383838;
+        background: #f3f3f3;
+        border: 1px solid #e2e2e2;
+        border-radius: 6px;
       }
       .replied-content .collapse:hover {
-        background: #dadce0;
+        background: #e8eaed;
       }
       [data-theme='dark'] .replied-content .collapse {
         color: #e2e2e2;
-        background: #424242;
+        background: #343434;
+        border-color: #424242;
       }
       [data-theme='dark'] .replied-content .collapse:hover {
-        background: #525252;
+        background: #424242;
       }
       .replied-content .collapse + input {
         display: none;
@@ -220,7 +223,14 @@ watch(iframeRef, (iframe) => {
       const font = getFontFamily(_content.value);
       if (font) emailContent.classList.add(font);
 
-      iframe.style.height = parent.offsetHeight + 1 + "px";
+      // an email loaded in a hidden tab measures 0: measure again whenever it changes size
+      const fit = () => {
+        if (parent.offsetHeight)
+          iframe.style.height = parent.offsetHeight + 1 + "px";
+      };
+      fit();
+      const Observer = (iframe.contentWindow as any)?.ResizeObserver;
+      if (Observer) new Observer(fit).observe(parent);
 
       // Clicks inside the iframe don't bubble to the parent document, popovers/dropdowns that close on outside-click never fire.
       iframe.contentDocument?.addEventListener("pointerdown", () => {
