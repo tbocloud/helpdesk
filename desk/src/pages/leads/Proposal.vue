@@ -978,16 +978,6 @@ const shareOptions = computed(() => [
     onClick: () => window.open(pdfUrl.value, "_blank", "noopener"),
   },
   {
-    label: __("Print"),
-    icon: "printer",
-    onClick: () =>
-      window.open(
-        `${proposal.value?.preview_url}&print=1`,
-        "_blank",
-        "noopener"
-      ),
-  },
-  {
     label: __("Preview link"),
     icon: "external-link",
     onClick: () =>
