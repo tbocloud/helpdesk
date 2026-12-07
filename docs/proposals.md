@@ -408,7 +408,7 @@ shows inline and stays on the page.
   **Edit proposal** below, asking first when there are unsaved edits; otherwise to the page
   before, or to the lead when the page was opened from a link; the New proposal page has the
   same), breadcrumb, status, **Share** (Copy link,
-  Download PDF, Print, Preview link), **Save changes** ("Saved" and off until something changes)
+  Download PDF, Preview link), **Save changes** ("Saved" and off until something changes)
   or **Create revision** once sent, and **Send** as the one primary action (**Send again** once
   sent). On a draft **Mark ready** sits beside it as a secondary button; once marked, **Reopen**.
   Send is off with unsaved edits and while the ERP site gives reasons (a draft's share blockers,
@@ -432,8 +432,8 @@ shows inline and stays on the page.
   **"Share this draft?"**: it goes out as Send does but without an email (blocked the same way,
   e.g. pricing waiting for approval), then its link is copied. A draft's link shows the client
   nothing.
-- **Download PDF** (the ERP site's A4 PDF, a draft's through its preview) and **Print** (the
-  client's page with the print dialog).
+- **Download PDF** (the ERP site's A4 PDF, a draft's through its preview). Print was taken out
+  of the Share menu on 2026-12-07; the PDF covers printing.
 - **Can't send yet:** every reason in the ERP site's words; while a draft has no quotation (and
   the person may price it), a **Price the proposal** button there opens the pricing dialog, the
   same as the Investment section's. **With the client**
