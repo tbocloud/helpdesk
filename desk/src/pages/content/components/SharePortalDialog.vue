@@ -105,7 +105,7 @@
                   ? __("post is waiting for their review.")
                   : __("posts are waiting for their review.")
               }}
-              <template v-if="!access.data.posts_in_review">
+              <template v-if="!access.data.posts_in_review && !ready.length">
                 {{
                   __(
                     "Move posts to Client Review so they show up for approval."
@@ -113,6 +113,91 @@
                 }}
               </template>
             </p>
+
+            <section
+              class="flex flex-col gap-2"
+              :aria-label="__('Manager-approved entries')"
+            >
+              <div class="flex items-center gap-2">
+                <p class="min-w-0 flex-1 text-sm font-medium text-ink-gray-8">
+                  {{ __("Manager-approved entries · {0}", periodLabel) }}
+                </p>
+                <label
+                  v-if="ready.length"
+                  class="inline-flex cursor-pointer items-center gap-2 text-sm text-ink-gray-7"
+                >
+                  <input
+                    type="checkbox"
+                    class="size-4 accent-brand"
+                    :checked="picked.length === ready.length"
+                    :indeterminate="
+                      !!picked.length && picked.length < ready.length
+                    "
+                    @change="
+                      picked =
+                        picked.length === ready.length
+                          ? []
+                          : ready.map((p) => p.name)
+                    "
+                  />
+                  {{ __("Select all") }}
+                </label>
+              </div>
+              <ul
+                v-if="ready.length"
+                class="flex max-h-60 flex-col divide-y divide-outline-gray-1 overflow-y-auto rounded-lg border border-outline-gray-2"
+              >
+                <li v-for="post in ready" :key="post.name">
+                  <label
+                    class="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-surface-gray-1"
+                  >
+                    <input
+                      v-model="picked"
+                      type="checkbox"
+                      class="size-4 shrink-0 accent-brand"
+                      :value="post.name"
+                    />
+                    <span
+                      class="w-28 shrink-0 font-mono text-xs tabular-nums text-ink-gray-6"
+                      >{{
+                        dayjs(post.publish_on).format("D MMM, h:mm A")
+                      }}</span
+                    >
+                    <span
+                      class="min-w-0 flex-1 truncate text-sm text-ink-gray-8"
+                    >
+                      {{ copyOf(post) }}
+                    </span>
+                    <span
+                      v-if="post.branch"
+                      class="shrink-0 truncate text-xs text-ink-gray-5"
+                      >{{ post.branch }}</span
+                    >
+                  </label>
+                </li>
+              </ul>
+              <p
+                v-else
+                class="rounded-lg border border-dashed border-outline-gray-2 px-3 py-4 text-center text-p-sm text-ink-gray-5"
+              >
+                {{
+                  __(
+                    "No manager-approved entries for this client in {0}. The email still sends the portal link.",
+                    periodLabel
+                  )
+                }}
+              </p>
+              <p v-if="picked.length" class="text-p-sm text-ink-gray-5">
+                {{
+                  picked.length === 1
+                    ? __("1 entry goes to Client Review with this email.")
+                    : __(
+                        "{0} entries go to Client Review with this email.",
+                        String(picked.length)
+                      )
+                }}
+              </p>
+            </section>
           </template>
         </template>
 
@@ -169,6 +254,7 @@ import {
   Button,
   createResource,
   Dialog,
+  dayjs,
   ErrorMessage,
   FormControl,
   toast,
@@ -178,36 +264,61 @@ import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideCopy from "~icons/lucide/copy";
 import LucideExternalLink from "~icons/lucide/external-link";
 import LucideMail from "~icons/lucide/mail";
+import { copyOf } from "../constants";
 import BranchSelect from "./BranchSelect.vue";
+
+interface ReadyPost {
+  name: string;
+  title?: string;
+  format?: string;
+  branch?: string | null;
+  publish_on: string;
+}
 
 interface PortalAccess {
   enabled: boolean;
   emails: string[];
   posts_in_review: number;
+  // manager-approved posts in the period, which this email can send to the client
+  ready: ReadyPost[];
   portal_url: string;
 }
 
 const OTHER = "__other__";
 
-const props = defineProps<{ customer?: string; branch?: string }>();
+const props = defineProps<{
+  customer?: string;
+  branch?: string;
+  // the period the calendar shows: its manager-approved entries are offered
+  start: string;
+  end: string;
+  periodLabel: string;
+}>();
 const open = defineModel<boolean>("open", { default: false });
+const emit = defineEmits<{ (e: "sent"): void }>();
 
 const customer = ref("");
 const branch = ref("");
 const choice = ref("");
 const typedEmail = ref("");
 const error = ref("");
+// the manager-approved entries ticked to go to the client; all of them to begin with
+const picked = ref<string[]>([]);
 
 const access = createResource({
   url: "helpdesk.api.content_portal.get_portal_access",
   makeParams: () => ({
     customer: customer.value,
     branch: branch.value || undefined,
+    start: props.start,
+    end: props.end,
   }),
   onSuccess(data: PortalAccess) {
     choice.value = data.emails[0] || OTHER;
+    picked.value = data.ready.map((p) => p.name);
   },
 });
+const ready = computed<ReadyPost[]>(() => access.data?.ready || []);
 
 const email = computed(() =>
   choice.value === OTHER || !access.data?.emails.length
@@ -225,6 +336,7 @@ function load() {
   loadedFor = key;
   error.value = "";
   access.reset();
+  picked.value = [];
   if (customer.value) access.reload();
 }
 
@@ -241,12 +353,27 @@ watch([customer, branch], () => open.value && load());
 
 const send = createResource({
   url: "helpdesk.api.content_portal.send_portal_access",
-  onSuccess(data: { success: boolean; message: string }) {
+  onSuccess(data: {
+    success: boolean;
+    message: string;
+    sent_to_client?: number;
+  }) {
     if (!data.success) {
       error.value = data.message;
       return;
     }
     toast.success(__("Portal email sent to {0}", email.value));
+    if (data.sent_to_client) {
+      toast.success(
+        data.sent_to_client === 1
+          ? __("1 manager-approved post moved to Client Review")
+          : __(
+              "{0} manager-approved posts moved to Client Review",
+              String(data.sent_to_client)
+            )
+      );
+      emit("sent");
+    }
     open.value = false;
   },
   onError(e: { messages?: string[] }) {
@@ -261,6 +388,7 @@ function submit() {
     customer: customer.value,
     email: email.value,
     branch: branch.value || undefined,
+    posts: JSON.stringify(picked.value),
   });
 }
 
