@@ -21,7 +21,9 @@ from helpdesk.copilot import approvals
 
 ACTION = "HDS Action Approval"
 KINDS = ("Press", "AWS", "Repair")
-RISKS = ("normal", "senior")
+# devops: a deploy now in the day, which only DevOps approves, for an emergency (Phase 40)
+RISKS = ("normal", "senior", "devops")
+DEVOPS = "devops"
 PENDING, APPROVED, REJECTED, EXPIRED, EXECUTED, FAILED = (
     "Pending",
     "Approved",
@@ -157,11 +159,14 @@ def _steps(risk: str) -> tuple:
     """Who is asked, and who may decide: a normal action, the Infrastructure people (Main, then
     the fallbacks), else Infrastructure Senior, else a Leader (the owner, 5 Dec 2026: a missing
     Infrastructure person never skips the senior); a risky one, Infrastructure Senior, else a
-    Leader (the owner, 18 Nov 2026)."""
+    Leader (the owner, 18 Nov 2026); a deploy now in the day, DevOps only: the Infrastructure
+    people, else Infrastructure Senior, never a Leader (Phase 40, decision 3)."""
     from helpdesk.copilot import people
 
     if risk == "senior":
         return ((people.INFRA_SENIOR, "common"), (people.LEADER, "common"))
+    if risk == DEVOPS:
+        return ((people.INFRA, "common"), (people.INFRA_SENIOR, "common"))
     return (
         (people.INFRA, "common"),
         (people.INFRA_SENIOR, "common"),
@@ -279,6 +284,12 @@ def request(
     existing = open_request(kind, digest, user)
     if existing:
         return existing
+    if risk == DEVOPS and not deciders(risk, exclude={user}):
+        frappe.throw(
+            _(
+                "Nobody else is set as DevOps (Infrastructure or Infrastructure Senior in Copilot People) to approve a deploy now in the day; it runs tonight instead."
+            )
+        )
     approver, why = approver_and_why(risk, exclude={user})
     now = now_datetime()
     doc = frappe.get_doc(
@@ -346,6 +357,10 @@ def may_decide(approval, user: str) -> str | None:
         return _("You asked for this action too, so someone else must approve it.")
     if may_act(user, approval.risk):
         return None
+    if approval.risk == DEVOPS:
+        return _(
+            "A deploy now in working hours needs DevOps: only the Infrastructure or Infrastructure Senior people may approve it."
+        )
     if approval.risk == "senior":
         return _(
             "This action is a heavy one; only Infrastructure Senior people or a Leader may approve it."
@@ -497,9 +512,12 @@ def remind_and_escalate(now=None):
         ACTION, filters={"status": ["in", (PENDING, APPROVED)]}, pluck="name"
     ):
         approval = frappe.get_doc(ACTION, name)
-        if approval.get("waiting_since"):
-            # an approved deploy waiting for Press: press_tools.start_waiting_deploys starts it,
-            # or ends it after its own limit with the reason (never "not decided in time")
+        if approval.status == APPROVED and (
+            approval.get("waiting_since") or approval.get("scheduled_for")
+        ):
+            # an approved deploy waiting for Press or for the night: press_tools.
+            # start_waiting_deploys starts it, or ends it with the reason (never "not decided in
+            # time")
             continue
         if is_expired(approval, now):
             expire(approval)
@@ -512,7 +530,10 @@ def remind_and_escalate(now=None):
                     _("An action has waited {0} minutes for approval: {1}").format(
                         int(waited), approval.title
                     ),
-                    also=approvals.leaders(),
+                    # a Leader may not decide a deploy now in the day: every DevOps person instead
+                    also=deciders(DEVOPS, exclude={approval.requested_by})
+                    if approval.risk == DEVOPS
+                    else approvals.leaders(),
                     escalate=True,
                 )
             elif waited >= REMIND_MINUTES and not approval.reminded_at:
@@ -570,6 +591,8 @@ def card(approval) -> dict:
                 _("Risk"),
                 _("senior approver needed")
                 if approval.risk == "senior"
+                else _("DevOps only: a build in working hours")
+                if approval.risk == DEVOPS
                 else _("normal"),
             ),
             (_("Ticket"), approval.ticket),
@@ -606,9 +629,12 @@ def decided_card(approval) -> dict:
         else ""
     )
     waiting = approval.status == APPROVED and approval.get("waiting_since")
+    tonight = approval.status == APPROVED and approval.get("scheduled_for")
     status = {
         APPROVED: _("Approved, waiting for the running deploy")
         if waiting
+        else _("Approved, scheduled for the night")
+        if tonight
         else _("Approved"),
         REJECTED: _("Rejected"),
         EXPIRED: _("Expired"),
@@ -759,6 +785,7 @@ def as_dict(approval) -> dict:
         "executed_at": str(approval.executed_at or "") or None,
         "execution_log": approval.execution_log,
         "waiting_since": str(approval.get("waiting_since") or "") or None,
+        "scheduled_for": str(approval.get("scheduled_for") or "") or None,
         "also_asked_by": also_asked(approval),
         "payload_hash": approval.payload_hash,
         "ticket": approval.ticket,

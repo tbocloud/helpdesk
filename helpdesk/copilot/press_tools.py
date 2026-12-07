@@ -812,11 +812,13 @@ def run(
 
     rule = spec(action)
     for_site = None
+    when = reason = ""
     if action == "deploy":
         # a person may name the site; Press builds its bench group's new release (the owner,
         # 30 Nov 2026) and moves only that site to it (the owner, 3 Dec 2026)
         target, for_site = group_for_deploy(target)
         extra = dict(extra or {})
+        when, reason = deploy_when(extra.pop("now", False), extra.pop("reason", ""))
         if for_site:
             extra["for_site"] = for_site
             extra["sites"] = [for_site]
@@ -834,7 +836,8 @@ def run(
         # because it is being deployed, and the person joins it rather than being refused.
         open_requests = open_deploys(target)
         for existing, theirs in open_requests:
-            if covers(theirs, args):
+            # a deploy now in the day never joins one waiting for the night, nor the other way
+            if covers(theirs, args) and when_of(existing) == when:
                 found = joined(existing, user, channel, args, target, for_site, ticket)
                 if found:
                     return found
@@ -861,6 +864,7 @@ def run(
                 )
         if overlap:
             details = "\n".join([details, *overlap])
+        details = "\n".join([runs_when(when, reason), details])
     if rule["level"] == LOGGED:
         try:
             result = press.call(rule["method"], **args)
@@ -877,12 +881,20 @@ def run(
         text = outcome_text(action, target, followed)
         log_action(user, channel, f"press_{action}", "OK", args, text, ticket=ticket)
         return {"ran": True, "result": result, "job": followed, "text": text}
+    payload = {
+        "action": action,
+        "method": rule["method"],
+        "args": args,
+        "target": target,
+    }
+    if when == NOW:
+        payload.update({"when": NOW, "reason": reason})
     approval = actions.request(
         KIND,
         title,
         details,
-        {"action": action, "method": rule["method"], "args": args, "target": target},
-        risk=rule.get("risk") or "normal",
+        payload,
+        risk=actions.DEVOPS if when == NOW else rule.get("risk") or "normal",
         user=user,
         via=channel,
         ticket=ticket,
@@ -906,7 +918,65 @@ def run(
         "for_site": for_site,
         "apps": args.get("apps") or [],
         "overlap": overlap,
+        "devops": when == NOW,
+        "runs_at": tonight_text() if action == "deploy" and when != NOW else "",
     }
+
+
+# --- when a deploy builds: at night, one at a time (Phase 40, Arun, 7 Dec 2026) ---------------
+
+NOW = "now"
+
+
+def deploy_when(now, reason) -> tuple[str, str]:
+    """A deploy asked "now": in the night window it is a deploy like any other (""); in the day it
+    is a deploy now for DevOps to approve (NOW), which needs the reason it can't wait."""
+    from helpdesk.copilot import deploy
+
+    reason = str(reason or "").strip()[:500]
+    if not frappe.utils.cint(now) and str(now).strip().lower() not in ("true", "now"):
+        return "", ""
+    if not deploy.daytime_now():
+        return "", ""
+    if not reason:
+        frappe.throw(
+            _(
+                "Copilot builds on Press at night ({0}). A deploy now in working hours is for an emergency, and DevOps decides: say why it can't wait for tonight."
+            ).format(deploy.night_text())
+        )
+    return NOW, reason
+
+
+def when_of(approval) -> str:
+    """NOW for a deploy now in the day that DevOps approves, else "" (at night)."""
+    payload = frappe.parse_json(approval.get("payload") or "{}") or {}
+    return NOW if payload.get("when") == NOW else ""
+
+
+def tonight_text() -> str:
+    """When a deploy approved now would run: "" in the night window (at once), else the night
+    start in the window's time zone."""
+    from helpdesk.copilot import deploy
+
+    if deploy.in_window():
+        return ""
+    return deploy.local_time(deploy.next_opening(now_counts=False))
+
+
+def runs_when(when: str, reason: str) -> str:
+    """The card's first line: when the deploy builds."""
+    from helpdesk.copilot import deploy
+
+    if when == NOW:
+        return _(
+            "Deploy now, in working hours: only DevOps may approve it, for an emergency. Reason: {0}. The build may slow live customer sites; it starts as soon as nothing else is building on Press."
+        ).format(reason)
+    at = tonight_text()
+    if at:
+        return _(
+            "Runs tonight at {0}, when nothing else is building on Press (Copilot builds at night, {1})."
+        ).format(at, deploy.night_text())
+    return _("Runs once approved, as soon as nothing else is building on Press.")
 
 
 def as_copilot_asks(approval, payload: dict) -> bool:
@@ -917,13 +987,19 @@ def as_copilot_asks(approval, payload: dict) -> bool:
     rule = ACTIONS.get(action) if isinstance(action, str) else None
     target = payload.get("target")
     args = payload.get("args")
+    risk = (rule or {}).get("risk") or "normal"
+    if action == "deploy" and payload.get("when") == NOW:
+        # a deploy now in the day: DevOps approved it, for the reason given (Phase 40)
+        if not str(payload.get("reason") or "").strip():
+            return False
+        risk = actions.DEVOPS
     if (
         not rule
         or not target
         or not isinstance(args, dict)
         or payload.get("method") != rule["method"]
         or rule["method"] in NEVER
-        or approval.risk != (rule.get("risk") or "normal")
+        or approval.risk != risk
     ):
         return False
     extra = {key: args.get(key) for key in rule.get("extra") or ()}
@@ -1183,11 +1259,18 @@ def joined(existing, user, channel, args, target, for_site, ticket) -> dict | No
         "why": "",
         "status": existing.status,
         "waiting": bool(existing.get("waiting_since")),
+        "scheduled_for": deploy_local(existing.get("scheduled_for")),
         "target": target,
         "for_site": for_site,
         "apps": args.get("apps") or [],
         "overlap": [],
     }
+
+
+def deploy_local(moment) -> str:
+    from helpdesk.copilot import deploy
+
+    return deploy.local_time(moment) if moment else ""
 
 
 def _deploy_lock_key(group: str) -> str:
@@ -1233,18 +1316,25 @@ def _release_deploy_lock(group: str, owner: str):
 
 
 def _deploy_approved(approval, payload: dict):
-    """An approved deploy starts only while nothing else deploys its bench group; otherwise it
-    waits, and start_waiting_deploys tries again when Press is free. It reaches Press only while
-    it still holds the group's lock."""
+    """An approved deploy builds only in the night window, unless DevOps approved it now (Phase
+    40): approved in the day, it is scheduled for the night start. It starts only while nothing
+    else builds on TBO's Press team (helpdesk.copilot.night) and nothing else deploys its bench
+    group; otherwise it waits its turn, and start_waiting_deploys tries again when Press is free.
+    It reaches Press only while it still holds the group's lock and the build slot."""
+    from helpdesk.copilot import deploy, night
+
     args = payload.get("args") or {}
     group = args["name"]
+    devops = when_of(approval) == NOW
+    if not devops and not deploy.in_window():
+        return _schedule(approval)
     if not _take_deploy_lock(group, approval.name):
         return _wait(
             approval,
             group,
             _("another approved deploy of {0} is starting").format(group),
         )
-    started = unsure = False
+    started = unsure = slot = False
     follow_sites = reference = None
     try:
         info = press.deploy_information(group)
@@ -1273,6 +1363,11 @@ def _deploy_approved(approval, payload: dict):
             # the look at Press above may be old by now: only the lock's holder may deploy
             if not _hold_deploy_lock(group, approval.name, DEPLOY_LOCK_SECONDS):
                 return _lost_lock(approval, group)
+            # one Copilot build on Press at a time, and none while anything builds (Phase 40)
+            busy = night.blocked(approval.name)
+            if busy:
+                return _wait(approval, group, busy)
+            slot = True
             try:
                 result = press.deploy_and_update(group, plan["chosen"], plan["moving"])
             except PressError as e:
@@ -1304,6 +1399,18 @@ def _deploy_approved(approval, payload: dict):
                         ),
                     ]
                 )
+            if devops:
+                text = " ".join(
+                    [
+                        _(
+                            "Deploy now approved by {0} (DevOps) for an emergency: {1}."
+                        ).format(
+                            get_fullname(approval.decided_by),
+                            payload.get("reason") or "",
+                        ),
+                        text,
+                    ]
+                )
             ok = True
     except PressError as e:
         if not started and "already in progress" in str(e).lower():
@@ -1333,20 +1440,21 @@ def _deploy_approved(approval, payload: dict):
                 approval.name,
                 DEPLOY_LOCK_SECONDS if unsure else DEPLOY_SETTLE_SECONDS,
             )
+            night.hold_slot(
+                approval.name,
+                night.SLOT_SECONDS if unsure else night.SLOT_SETTLE_SECONDS,
+            )
         else:
             _release_deploy_lock(group, approval.name)
+            if slot:
+                night.free_slot(approval.name)
     if approval.get("waiting_since"):
         waited = int(
             (now_datetime() - get_datetime(approval.waiting_since)).total_seconds()
             // 60
         )
         text = " ".join(
-            [
-                _("Waited {0} min for the earlier deploy of {1}.").format(
-                    waited, group
-                ),
-                text,
-            ]
+            [_("Waited {0} min for its turn on Press.").format(waited), text]
         )
     following = None
     if ok and follow_sites is not None:
@@ -1395,21 +1503,36 @@ def sites_left_behind(group: str, request: dict, info: dict) -> list[str]:
 
 
 def _wait(approval, group: str, reason: str):
-    """Press is busy with the bench group: the approved deploy stays Approved and waits. The people
-    who asked and the Infrastructure people hear it once."""
-    from helpdesk.copilot import assistant, people
+    """Press is busy (this bench group, or any build on TBO's Press team, Phase 40): the approved
+    deploy stays Approved and waits its turn. The people who asked and the Infrastructure people
+    hear it once, with its place in the queue."""
+    from helpdesk.copilot import assistant, deploy, night, people
 
     if approval.get("waiting_since"):
         return  # still waiting: they were told
     now = now_datetime()
-    text = _(
-        "Waiting: {0}. It starts as soon as that finishes (for up to {1} hours)."
-    ).format(reason, DEPLOY_WAIT_MINUTES // 60)
+    if when_of(approval) == NOW and not deploy.in_window(now):
+        until = _("for up to {0} hours, then it runs tonight").format(
+            DEPLOY_WAIT_MINUTES // 60
+        )
+    else:
+        until = _("until the night ends ({0}), then it moves to the next night").format(
+            deploy.night_text()
+        )
+    text = _("Waiting: {0}. It starts as soon as that finishes ({1}).").format(
+        reason, until
+    )
+    ahead = night.ahead(approval.decided_at, approval.name)
+    if ahead:
+        text = " ".join(
+            [text, _("{0} other Copilot deploys are ahead of it.").format(ahead)]
+        )
     approval.db_set(
         {
             "waiting_since": now,
-            # live while it waits, past the hour an approval normally keeps
-            "expires_at": add_to_date(now, minutes=DEPLOY_WAIT_MINUTES + 30),
+            # live while it waits, past the hour an approval normally keeps; the cron moves it
+            # to the next night when the night ends
+            "expires_at": add_to_date(now, hours=24),
             "execution_log": text,
         },
         update_modified=False,
@@ -1437,6 +1560,63 @@ def _wait(approval, group: str, reason: str):
         actions.ACTION,
         approval.name,
     )
+
+
+def _schedule(approval, moved: bool = False):
+    """Approved outside the night window (or not started by the night's end, `moved`): it waits
+    for the night start (Phase 40). The people who asked hear when it runs, once; a deploy moved
+    to the next night is told to the Infrastructure people too (decision 4)."""
+    from helpdesk.copilot import assistant, deploy, people
+
+    now = now_datetime()
+    if (
+        not moved
+        and approval.get("scheduled_for")
+        and get_datetime(approval.scheduled_for) > now
+    ):
+        return  # already scheduled: they were told
+    at = deploy.next_opening(now, now_counts=False)
+    when = deploy.local_time(at)
+    if moved:
+        text = _(
+            "Not started by the night's end ({0}): it waited for Press. It now runs at {1}, when nothing else is building on Press."
+        ).format(deploy.night_text(), when)
+    else:
+        text = _(
+            "Approved by {0}. Scheduled for tonight, {1}: Copilot builds on Press at night ({2}), one deploy at a time."
+        ).format(get_fullname(approval.decided_by), when, deploy.night_text())
+    approval.db_set(
+        {
+            "scheduled_for": at,
+            "waiting_since": None,
+            # live until it runs, past the hour an approval normally keeps
+            "expires_at": add_to_date(at, hours=24),
+            "execution_log": text,
+        },
+        update_modified=False,
+    )
+    actions.refresh_cards(approval.name)
+    actions.locked(approval, "also_asked_by")
+    for person in actions.askers(approval):
+        try:
+            assistant.send(
+                person,
+                assistant.text_card(_("{0}: {1}").format(approval.title, text)),
+                action_approval=approval.name,
+                ticket=approval.ticket,
+            )
+        except Exception:
+            frappe.log_error(
+                title=f"Copilot could not tell the schedule of {approval.name}"
+            )
+    if moved:
+        people.tell_infra(
+            _('A deploy moved to the next night: "{0}", asked by {1}.').format(
+                approval.title, get_fullname(approval.requested_by)
+            ),
+            actions.ACTION,
+            approval.name,
+        )
 
 
 def already_deployed(approval, group: str, apps: str) -> str:
@@ -1487,47 +1667,32 @@ def already_deployed(approval, group: str, apps: str) -> str:
 
 
 def start_waiting_deploys(now=None):
-    """Cron, every minute: each approved deploy waiting for Press tries again, oldest first. One
-    that has waited DEPLOY_WAIT_MINUTES is not run, and the people who asked and the
-    Infrastructure people are told."""
-    from helpdesk.copilot import people
+    """Cron, every minute: each approved deploy waiting for Press, or for the night, tries again,
+    oldest approval first (Phase 40). One scheduled for the night waits until its time. In the day
+    only a deploy now that DevOps approved may start; any other that is still waiting moves to the
+    next night (decision 4), as does a deploy now that waited DEPLOY_WAIT_MINUTES; the people who
+    asked and the Infrastructure people are told."""
+    from helpdesk.copilot import deploy
 
+    now = now or now_datetime()
     for name in frappe.get_all(
         actions.ACTION,
-        filters={
-            "kind": KIND,
-            "status": actions.APPROVED,
-            "waiting_since": ["is", "set"],
-        },
-        order_by="waiting_since asc",
+        filters={"kind": KIND, "status": actions.APPROVED},
+        or_filters={"waiting_since": ["is", "set"], "scheduled_for": ["is", "set"]},
+        order_by="decided_at asc",
         pluck="name",
     ):
         try:
             approval = frappe.get_doc(actions.ACTION, name)
-            waited = (now or now_datetime()) - get_datetime(approval.waiting_since)
-            if waited.total_seconds() >= DEPLOY_WAIT_MINUTES * 60:
-                group = (
-                    frappe.parse_json(approval.payload or "{}").get("args") or {}
-                ).get("name")
-                _report(
-                    approval,
-                    False,
-                    _(
-                        "Not run: {0} stayed busy with another deploy for {1} hours. Ask again when it is free."
-                    ).format(group, DEPLOY_WAIT_MINUTES // 60),
-                )
-                people.tell_infra(
-                    _(
-                        'A deploy of {0} was not run after waiting {1} hours: "{2}", asked by {3}.'
-                    ).format(
-                        group,
-                        DEPLOY_WAIT_MINUTES // 60,
-                        approval.title,
-                        get_fullname(approval.requested_by),
-                    ),
-                    actions.ACTION,
-                    name,
-                )
+            waiting = approval.get("waiting_since")
+            if not waiting and get_datetime(approval.scheduled_for) > now:
+                continue  # its night has not come
+            devops = when_of(approval) == NOW
+            waited = now - get_datetime(waiting) if waiting else timedelta(0)
+            if not deploy.in_window(now) and (
+                not devops or waited.total_seconds() >= DEPLOY_WAIT_MINUTES * 60
+            ):
+                _schedule(approval, moved=True)
             else:
                 execute_approved(name)
             frappe.db.commit()  # one deploy at a time; a failure on the next must not undo this - nosemgrep

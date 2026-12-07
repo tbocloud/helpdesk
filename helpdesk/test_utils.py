@@ -4697,6 +4697,20 @@ def make_site_registry(
     ).insert(ignore_permissions=True, ignore_mandatory=ignore_mandatory)
 
 
+def deploys_at_night(test_case, night: bool = True):
+    """Copilot builds on Press only in the night window (Phase 40): the test runs as if it were
+    night (or, `night` False, the day), whatever the clock says, and no other test's deploy holds
+    Press's build slot. Returns the patcher, which a test that sets its own times stops."""
+    from helpdesk.copilot import night as night_slot
+
+    frappe.cache().delete(night_slot._key())
+    test_case.addCleanup(lambda: frappe.cache().delete(night_slot._key()))
+    patcher = patch("helpdesk.copilot.deploy.in_window", return_value=night)
+    patcher.start()
+    test_case.addCleanup(patcher.stop)
+    return patcher
+
+
 def press_filters_keep(row: dict, filters: dict, skip: tuple = ()) -> bool:
     """Whether a fake Press keeps `row` for a get_list's `filters` (fields in `skip` are not
     compared): a plain value is equality; ["is", "set"|"not set"], ["!=", x], [">", x] and
@@ -4719,6 +4733,8 @@ def press_filters_keep(row: dict, filters: dict, skip: tuple = ()) -> bool:
             ok = bool(have) and str(have) > want
         elif op == ">=":
             ok = str(have or want) >= want
+        elif op == "in":
+            ok = have in want
         else:
             raise AssertionError(f"filter {op} not faked")
         if not ok:
@@ -5392,8 +5408,18 @@ class FakePress:
         """The bench's newest build fails: Press then updates no site."""
         self.builds[0]["status"] = "Failure"
         self.site_updates.clear()
+        self._settled()
+
+    @staticmethod
+    def _settled():
+        """Press ended the deploy: the minutes Copilot keeps its build slot after a start have
+        passed too (helpdesk.copilot.night)."""
+        from helpdesk.copilot import night
+
+        frappe.cache().delete(night._key())
 
     def finish(self, status: str = "Success"):
+        self._settled()
         for build in self.builds:
             build["status"] = "Success"
         for update in self.site_updates:
@@ -5442,14 +5468,22 @@ class FakePress:
                     },
                 )
             return f"DC-{len(self.deploys)}"
+        filters = args.get("filters") or {}
         if name == "get_list" and args.get("doctype") == "Site Update":
-            if "name" in args["filters"]:
+            if "name" in filters:
                 return [
                     dict(update)
                     for update in self.site_updates
-                    if update["name"] == args["filters"]["name"]
+                    if update["name"] == filters["name"]
                 ]
-            wanted = set(args["filters"]["site"][1])
+            if "status" in filters:
+                # what is still at work on Press (helpdesk.copilot.night)
+                return [
+                    dict(update)
+                    for update in self.site_updates
+                    if update["status"] in filters["status"][1]
+                ]
+            wanted = set(filters["site"][1])
             return [
                 dict(update) for update in self.site_updates if update["site"] in wanted
             ]
@@ -5457,7 +5491,7 @@ class FakePress:
             return [
                 dict(build)
                 for build in self.builds
-                if build["group"] == args["filters"]["group"]
+                if press_filters_keep(build, filters, skip=("creation",))
             ]
         raise PressError(404, f"no fake route for {method}")
 

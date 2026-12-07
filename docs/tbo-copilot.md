@@ -16,8 +16,9 @@ Code: `helpdesk/copilot/` (one module per concern), `helpdesk/api/copilot*.py` (
 | Min confidence | An investigation below this confidence (0 to 1) is treated as unclear (default 0.6) |
 | Messages to the customer | One row per stage (Received, Working on it, Fix scheduled, Resolved, With our team, Waiting for you); an empty or missing row uses the built-in text in `helpdesk/copilot/settings.py`. Placeholders: `{date}`, `{resolution}` |
 | Press URL, API key and secret, team | Copilot's own Press user in TBO's Press team, for deploys (see **Deploying through Press**). Without them Deploy is refused and Mark deployed stays the way |
-| Deploy window starts, ends, timezone | Deploy Tonight goes out in this window (default 21:00 to 06:00, Asia/Riyadh) |
-| Wait for Press (minutes) | How long a deploy waits for Press (another deploy running, the merged commit not yet on the bench) before it moves to the next window (default 60) |
+| Night window starts, ends, time zone | Copilot builds on Press only in this window (default 23:00 to 06:00, Asia/Kolkata): every deploy it starts, from the Press deploy action, a customer's fix or a release (Phase 40, see **Deploys at night, one at a time**) |
+| Night deploys start at | A deploy asked for in the day runs at this time (default 23:30; a time outside the window means the window's start) |
+| Wait for Press (minutes) | How long a fix or a release waits for Press when it cannot start for a reason of its own (the merged commit not yet on the bench, Press not answering) before it moves to the next night (default 60). Waiting its turn behind another build has no limit at night |
 | Check after deploy (minutes) | How long the check after a deploy may keep asking a site that does not answer (default 30) |
 | Skip Press's backup | Test benches only (off by default): Press updates the sites without a backup first, so a failed update cannot be restored from one. The Deploy dialog says so. Leave it off for customers' live sites |
 | Auto-deploy categories | Empty in the pilot. Root-cause categories or risk levels, one per line, whose approved fixes are scheduled for the window by themselves |
@@ -169,14 +170,14 @@ The weekly pilot report counts builds started, merged and reopened, their estima
 
 ## Deploying through Press (Phase 2: `press.py`, `deploy.py`, `verify.py`)
 
-After the merge, a person presses **Deploy** on the ticket's Copilot card: **Tonight** (the next deploy window; inside the window, at once) or **Now**. The Fix Approvers for every customer, the Seniors, the Leaders and the Agent Managers may deploy Tonight, and so may whoever may decide the customer's fixes (Copilot People and its fallbacks) once the fix was approved, never its authors (a fix merged on GitHub without its approval stays with the first group). Only the Seniors, the Leaders and the Agent Managers may deploy Now, and a bench other customers' sites share needs a Senior. An automatic deploy after an approval needs no second permission: the approval was the go. Deploy now on a fix already scheduled for tonight moves that deploy to now, under the same rules. If other customers' sites share the bench, only a senior may deploy, and they stay on their old code: Press's normal update moves only the sites it is given, and keeps every other app at its last deployed commit. TBO Support's own site may share the bench too (TBO's demo bench does): it is not another customer, it never moves (a site card naming it is refused), and its code stays as it is. The Deploy dialog lists the exact sites it updates before it is pressed, and pressing it approves that set: the deploy request keeps them as a fixed list (a change to it is refused), and only those rows go to Press. The card lists the sites left on the bench under **Not moved**; until they move, Press runs the old and the new bench side by side.
+After the merge, a person presses **Deploy** on the ticket's Copilot card: **Tonight** (the night start, 23:30 India time; inside the night window, at once) or **Now**. The Fix Approvers for every customer, the Seniors, the Leaders and the Agent Managers may deploy Tonight, and so may whoever may decide the customer's fixes (Copilot People and its fallbacks) once the fix was approved, never its authors (a fix merged on GitHub without its approval stays with the first group). In the night window the Seniors, the Leaders, the Agent Managers and DevOps may deploy Now; in the day only DevOps (the Infrastructure and Infrastructure Senior people in Copilot People), for an emergency, and the risk alert says "Deploy now during working hours … approved by *name* (DevOps)" (Phase 40). A bench other customers' sites share needs a Senior. An automatic deploy after an approval needs no second permission: the approval was the go. Deploy now on a fix already scheduled for tonight moves that deploy to now, under the same rules. If other customers' sites share the bench, only a senior may deploy, and they stay on their old code: Press's normal update moves only the sites it is given, and keeps every other app at its last deployed commit. TBO Support's own site may share the bench too (TBO's demo bench does): it is not another customer, it never moves (a site card naming it is refused), and its code stays as it is. The Deploy dialog lists the exact sites it updates before it is pressed, and pressing it approves that set: the deploy request keeps them as a fixed list (a change to it is refused), and only those rows go to Press. The card lists the sites left on the bench under **Not moved**; until they move, Press runs the old and the new bench side by side.
 
 **What moves.** The Press site of each of the customer's Production site cards on that bench, with the merged commit of the app whose repository the fix changed. The request (`HDS Deploy Request`, `TBO-DEP-.YYYY.-.#####`) lists the sites, the app with its old and new commit, and the other sites on the bench.
 
 **The steps** (the cron `deploy.run_due`, every 5 minutes):
 
-1. **Scheduled** until its time.
-2. **Starting.** One Copilot deploy at a time across TBO's Press (a lock, freed after 3 hours at the latest), none while Press is deploying that bench, and the merged commit must be Press's next release for the app (else the hub asks Press to fetch it and waits). While it cannot start it is **Waiting for Press**; after **Wait for Press** minutes it moves to the next window. A bench that already runs the merged commit goes straight to the check.
+1. **Scheduled** until its time. Outside the night window only a deploy now that DevOps asked for may start; any other request that is due (or still waiting) when the night ends moves to the next night start, and the deploy notice people, the person who asked and the approver hear it (Phase 40).
+2. **Starting.** One Copilot deploy at a time across TBO's Press (a lock, freed after 3 hours at the latest), none while Press is deploying that bench, none while anything builds on TBO's Press team (`night.blocked`, see **Deploys at night, one at a time**), and the merged commit must be Press's next release for the app (else the hub asks Press to fetch it and waits). While it cannot start it is **Waiting for Press**: waiting its turn behind another build or deploy it keeps its place until the night ends; for a reason of its own, after **Wait for Press** minutes it moves to the next night. A bench that already runs the merged commit goes straight to the check.
 3. **Deploying.** `deploy_and_update` for those sites only, with Press's backup first (unless **Skip Press's backup** is on) and Press's check that the update will not fail; the run is Deploying. The hub follows each site's Site Update. Failure, Fatal, Recovered or Recovery Failed (Press puts the site back on its old code), or no answer in 2 hours, fails the deploy. It also reads the bench's newest Deploy Candidate Build (Deploy Candidate itself has no status on TBO's Press): a build in Failure fails the deploy at once, with a link to the build, since Press then updates no site. Agent Jobs are not read: some fail by design on TBO's Press ("Add User to Proxy" on every new bench) without the deploy failing. With Press's new deploy flow on (Release Pipelines, as on TBO's Press) the hub follows the same Site Updates.
 4. **Checking.** The run is Verifying, and the hub checks the site through the customer's connection: it runs the merged commit; no error signature since the deploy began that the week before did not have (the connector's own left out); the scheduler is on and maintenance mode off; the documents the diagnosis names still open. A site that does not answer is asked again for **Check after deploy** minutes. A ticket without a connection is not checked, and the card says so.
 5. **Succeeded.** The run is Resolved, and the customer sees Resolved ("The fix is live") and is asked to confirm.
@@ -209,7 +210,7 @@ Every merge into a branch a customer's site runs reaches the site the same way a
 
 1. **Waiting for CI.** CI runs on a pull request's last commit, not on the merge, so each pull request is judged there; a push by its own commit; the branch tip too when CI ran on it. Every check must be green, and a commit with no check at all fails: nothing deploys unchecked. Red CI tells the people who wrote it once; a fix arrives as new commits. A **senior** may let it through with a reason (**Let through without green CI**), kept on the release.
 2. **Staging** (on unless **Stage before the approval** is off). When one of the customers has a **UAT** site card that runs the same branch on Press, the release first deploys there in the next window (a UAT deploy request, `staging_for` the release) with the check after. Otherwise a worker that offers `release_check` builds a fresh site with the card's apps at their commits and this app at the release's commit, then runs migrate, the app's tests and the new-errors check (`copilot_worker.claim_job` hands it out; `release_check_result` takes the evidence; 60-minute lease). A check no worker takes within **Hours a sandbox check may wait** is marked not run, and the seniors are told. A failed or missing check waits for a fix, or a senior lets it through.
-3. **Waiting for approval.** One approver who wrote none of it: not an assignee of the tasks it closes, nor a user with a commit's email. A **senior** for a push, a sensitive diff (`risk.py` on the release's changed files), several customers, or another customer's site on the bench. The release's card goes to them in Teams (else the Copilot panel), with **Approve for tonight**, **Deploy now** (seniors and Agent Managers) and **Reject** (a reason, sent to the people who wrote it). The card is bound to what the approver saw: new commits, or a decision someone already made, refuse it. Reminders after **approval_reminder_hours**. The same buttons are on the release's form in the desk.
+3. **Waiting for approval.** One approver who wrote none of it: not an assignee of the tasks it closes, nor a user with a commit's email. A **senior** for a push, a sensitive diff (`risk.py` on the release's changed files), several customers, or another customer's site on the bench. The release's card goes to them in Teams (else the Copilot panel), with **Approve for tonight**, **Deploy now** (in the night window the Seniors, the Leaders, the Agent Managers and DevOps; in the day DevOps only, who may then approve it even when they are not among the release's approvers, Phase 40) and **Reject** (a reason, sent to the people who wrote it). The card is bound to what the approver saw: new commits, or a decision someone already made, refuse it. Reminders after **approval_reminder_hours**. The same buttons are on the release's form in the desk.
 4. **Scheduled**, then the deploy as for a fix (window, lock, Press, Site Updates). **The nightly train:** approved requests due on the same bench go out in one Press deploy (one build), each app once; the others wait for the next train.
 5. **Checking** through each site card's own connection: the merged commit, no new errors, the scheduler. **Succeeded** tells the people who wrote it, the approver and the ticket.
 
@@ -567,8 +568,8 @@ each action's, release's and pull request's card with its buttons under the list
 
 **After the approval** an approved fix deploys by itself (`deploy.auto_request`, unless **Deploy Needs a Press**):
 
-- a low-risk fix: at once;
-- a high-risk or sensitive one, or a bench other customers share: in the night window (a senior may press Deploy now).
+- a low-risk fix: at once in the night window, else at the night start (an approval's own go never builds in the day, Phase 40);
+- a high-risk or sensitive one, or a bench other customers share: at the night start (a senior may press Deploy now in the window; in the day only DevOps).
 
 The deploy still goes one at a time, with Press's backup, the check after it, and Undo. A shared bench still needs a senior approver; if the approver is not one, the chat says the deploy could not start.
 
@@ -862,6 +863,43 @@ is the guard**:
   - The approved payload carries `apps` and `sites`; `as_copilot_asks` checks them like any
     argument. A site moved off the group between the card and Approve runs nothing: the request
     is marked failed with the reason. An app deployed meanwhile is skipped (see below).
+- **Deploys at night, one at a time** (Phase 40, Arun, 7 Dec 2026: at 15:21 IST a deploy Copilot
+  started built in the day; the workload server ran out of memory and earlyoom stopped live
+  customer sites' workers 28 times in about 15 minutes). One rule for every deploy Copilot starts
+  that builds on Press: this deploy action, a customer's fix and a release (`deploy.py`):
+  - **Night by default.** The night window is *Night window starts/ends* in *Night window time
+    zone* (23:00 to 06:00, Asia/Kolkata); *Night deploys start at* (23:30). A deploy approved
+    outside the window does not start: the request stays Approved with `scheduled_for` (*Runs
+    at*), its card says "Approved, scheduled for the night", and the people who asked hear
+    "Approved by *name*. Scheduled for tonight, 07 Dec 2026 23:30 (IST)". The asker's card and
+    reply say when it runs before anyone approves. Inside the window it starts once approved.
+    Asking for the same while it is scheduled joins it ("It is approved and scheduled for …").
+  - **One build at a time** (`helpdesk/copilot/night.py`). Right before Press is asked to build,
+    `night.blocked` looks at every bench group Copilot sees on TBO's Press team: a Deploy Candidate
+    Build Pending, Preparing or Running; a Release Pipeline Pending, Running or Retrying (skipped
+    when Press does not let Copilot read pipelines); a Site Update Pending, Running or Recovering.
+    Records left at work for more than 12 hours are not counted. Press not answering counts as
+    busy. A Redis slot (`copilot:press-build-slot`, SET NX, ten minutes; kept three minutes after a
+    start until Press shows the build) covers the moment between asking Press and Press showing
+    it, so two of Copilot's deploys never pass the look together. Busy: the deploy waits its turn
+    ("Waiting: Press is building bench-0021 (Running) …", with how many other Copilot deploys are
+    ahead of it), and `start_waiting_deploys` (every minute, oldest approval first) and
+    `deploy.run_due` (every five minutes) try again. Copilot sees only TBO's own Press team: a
+    build another team starts on the same server is not seen.
+  - **Not started by the night's end** (06:00): it moves to the next night start; the people who
+    asked and the Infrastructure people hear it.
+  - **Deploy now in the day: DevOps only, for an emergency.** Asked "deploy now" (in chat, or
+    `extra: {"now": true, "reason": "…"}` from the desktop app) outside the window, the request
+    needs the reason it can't wait and has the risk **devops**: only the Infrastructure people,
+    else Infrastructure Senior, may approve it (`actions._steps("devops")`, never a Leader; with
+    nobody else set it is refused and runs tonight instead). Its card says it builds in working
+    hours and gives the reason; escalation after 45 minutes goes to every DevOps person.
+    Approved, it starts as soon as nothing else builds (the rule above still holds), and the
+    outcome says "Deploy now approved by *name* (DevOps) for an emergency: *reason*". Refused or
+    not decided within the hour, nothing runs; ask again for tonight. A deploy now never joins a
+    request for the night, nor the other way. In the night window "now" changes nothing.
+  - Small actions that don't build (a backup, a bench restart, moving one site to a build that
+    exists) are unchanged.
 - **One deploy at a time per bench group** (the owner, 4 Dec 2026: two people asked for the same
   deploy, two cards went out and Press ran two deploys of TBO Team v16 at once):
   - **The same app on the same site is one card.** While a deploy request is open (pending, or
@@ -901,9 +939,9 @@ is the guard**:
     (`update_site`, whose job Copilot follows). With no site behind, nothing is deployed and the
     request is done, not failed: "Already deployed with the deploy *Name* asked for at 11:20",
     naming a deploy only when exactly one Copilot deploy of the last hours could have brought it.
-  - **Two hours at most** (`DEPLOY_WAIT_MINUTES`): then "Not run: … stayed busy with another
-    deploy for 2 hours. Ask again when it is free", to the people who asked and the
-    Infrastructure people.
+  - **At night it waits its turn until the night ends** (Phase 40): then it moves to the next
+    night start and the people who asked and the Infrastructure people hear it. A deploy now that
+    DevOps approved in the day waits two hours at most (`DEPLOY_WAIT_MINUTES`), then runs tonight.
   - **Told when it ends** (the owner, 5 Dec 2026: after "Press accepted it" nobody heard when the
     deploy finished). The start says "Copilot tells you when Press has finished it", and the
     request is marked **Following** (`deploy_end`, with the sites it moves in `deploy_sites` and

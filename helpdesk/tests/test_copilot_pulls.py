@@ -18,6 +18,7 @@ from helpdesk.test_utils import (
     create_agent,
     create_customer,
     create_user,
+    deploys_at_night,
     hold_commits,
     make_copilot_settings,
     make_customer_project,
@@ -159,6 +160,7 @@ class FakeGitHub:
 class PullCase(FrappeTestCase):
     def setUp(self):
         hold_commits(self)
+        deploys_at_night(self)  # Copilot builds at night (Phase 40)
         self.addCleanup(frappe.set_user, "Administrator")
         self.developer = create_agent("pulls.dev@example.com").name
         frappe.db.set_value("User", self.developer, "email", "dev@example.com")

@@ -3,15 +3,17 @@
 
 """Deploying a merged Copilot fix through Press (Phase 2).
 
-A person presses Deploy on the ticket: Tonight (the next deploy window) or
-Now (the Seniors, the Leaders and the Agent Managers only). A cron every five minutes
+A person presses Deploy on the ticket: Tonight (the night start, 23:30 India time by default) or
+Now (in the night window the Seniors, the Leaders, the Agent Managers and DevOps; in the day DevOps
+only, for an emergency: Phase 40, Arun, 7 Dec 2026). A cron every five minutes
 moves each deploy request along: it waits for Press (one Copilot deploy at a
-time, none while Press is deploying the bench, the merged commit registered
-on the bench), asks Press to update only the customer's sites (Press takes
+time, none while anything builds or deploys on TBO's Press team (helpdesk.copilot.night), the
+merged commit registered on the bench), asks Press to update only the customer's sites (Press takes
 its own backups first unless Skip Press's backup is on, for test benches, and
 restores a site whose update fails), follows Press
 until the sites are updated, then hands over to the check after
-(helpdesk.copilot.verify). A failure escalates the run with Press's reason.
+(helpdesk.copilot.verify). A failure escalates the run with Press's reason. A deploy not started
+by the night's end waits for the next night.
 """
 
 import json
@@ -35,7 +37,10 @@ PRESS_HOURS = 2
 # Press's Site Update statuses: done, and done badly (Press restores a site whose update fails)
 SITE_DONE = {"Success"}
 SITE_FAILED = {"Failure", "Fatal", "Recovered", "Recovery Failed"}
-DEFAULT_WINDOW = ("21:00", "06:00", "Asia/Riyadh")
+# Copilot builds on Press only at night (Phase 40, Arun, 7 Dec 2026): a build in the day slowed live
+# customer sites. A deploy asked for in the day starts at the night start.
+DEFAULT_WINDOW = ("23:00", "06:00", "Asia/Kolkata")
+DEFAULT_NIGHT_START = "23:30"
 
 
 # --- the window --------------------------------------------------------------------
@@ -74,26 +79,49 @@ def _naive(moment: datetime) -> datetime:
     return moment.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None)
 
 
-def in_window(moment: datetime | None = None) -> bool:
-    (sh, sm), (eh, em), zone = _window()
-    local = _aware(moment or now_datetime()).astimezone(zone)
-    minutes, start, end = local.hour * 60 + local.minute, sh * 60 + sm, eh * 60 + em
-    if start > end:  # over midnight, e.g. 21:00 to 06:00
+def _inside(minutes: int, start: int, end: int) -> bool:
+    if start > end:  # over midnight, e.g. 23:00 to 06:00
         return minutes >= start or minutes < end
     return start <= minutes < end
 
 
+def in_window(moment: datetime | None = None) -> bool:
+    (sh, sm), (eh, em), zone = _window()
+    local = _aware(moment or now_datetime()).astimezone(zone)
+    return _inside(local.hour * 60 + local.minute, sh * 60 + sm, eh * 60 + em)
+
+
+def _night_start() -> tuple[int, int]:
+    """When night deploys start (Night deploys start at): inside the window, else its start."""
+    (sh, sm), (eh, em), _zone = _window()
+    hours, minutes = _hm(
+        copilot_settings.get_settings().get("deploy_night_start"), DEFAULT_NIGHT_START
+    )
+    if _inside(hours * 60 + minutes, sh * 60 + sm, eh * 60 + em):
+        return hours, minutes
+    return sh, sm
+
+
 def next_opening(moment: datetime | None = None, now_counts: bool = True) -> datetime:
-    """When Tonight starts: now, when inside the window (and `now_counts`), else the window's next start."""
+    """When Tonight starts: now, when inside the window (and `now_counts`), else the next night
+    start (23:30 by default)."""
     moment = moment or now_datetime()
     if now_counts and in_window(moment):
         return moment
-    (sh, sm), _end, zone = _window()
+    sh, sm = _night_start()
+    _start, _end, zone = _window()
     local = _aware(moment).astimezone(zone)
     start = local.replace(hour=sh, minute=sm, second=0, microsecond=0)
     if start <= local:
         start += timedelta(days=1)
     return _naive(start)
+
+
+def night_text() -> str:
+    """The night window as people read it, e.g. "23:00 to 06:00 (IST)"."""
+    (sh, sm), (eh, em), zone = _window()
+    label = datetime.now(zone).strftime("%Z")
+    return f"{sh:02d}:{sm:02d} to {eh:02d}:{em:02d} ({label})"
 
 
 def local_time(moment) -> str:
@@ -130,12 +158,37 @@ def may_deploy(user: str, run=None) -> bool:
     return user in people.may_approve(run.customer, run.ticket)
 
 
-def may_deploy_now(user: str) -> bool:
+def may_deploy_now(user: str, moment: datetime | None = None) -> bool:
+    """Deploy now: in the night window the Seniors, the Leaders, the Agent Managers and DevOps;
+    in the day DevOps only (the Infrastructure and Infrastructure Senior people in Copilot
+    People), for an emergency (Phase 40, Arun, 7 Dec 2026)."""
     from helpdesk.copilot import people
 
+    devops = set(people.infra_people())
+    if not in_window(moment):
+        return user in devops
     return user in (
-        set(approvals.seniors()) | set(people.leaders()) | set(approvals.managers())
+        set(approvals.seniors())
+        | set(people.leaders())
+        | set(approvals.managers())
+        | devops
     )
+
+
+def now_refusal(moment: datetime | None = None) -> str:
+    """Why someone may not deploy now (`may_deploy_now`), in words."""
+    if not in_window(moment):
+        return _(
+            "Copilot builds on Press at night ({0}). In the day only DevOps (the Infrastructure people in Copilot People) may deploy now, for an emergency: schedule it for tonight, or ask DevOps."
+        ).format(night_text())
+    return _(
+        "Only the Seniors, the Leaders, the Agent Managers and DevOps may deploy now; schedule it for tonight."
+    )
+
+
+def daytime_now(moment: datetime | None = None) -> bool:
+    """A deploy now outside the night window: DevOps approved it, and the notices say so."""
+    return not in_window(moment)
 
 
 def open_request(run):
@@ -242,7 +295,8 @@ def _app_of(run, approval) -> dict:
 
 
 def request_deploy(run, when: str, user: str, auto: bool = False):
-    """Deploy the merged fix Tonight (the next window) or Now (seniors and Agent Managers).
+    """Deploy the merged fix Tonight (the night start) or Now (`may_deploy_now`: in the day DevOps
+    only, for an emergency, Phase 40).
 
     `auto`: asked on the approver's behalf once the fix is approved and merged (Phase 11, or an
     Auto-deploy category). Their approval is the go: a low-risk fix may go now without a senior;
@@ -281,31 +335,36 @@ def request_deploy(run, when: str, user: str, auto: bool = False):
             from helpdesk.copilot import people
 
             people.alert_risk(
-                _("Deploy Now pressed for ticket {0}").format(run.ticket),
+                _(
+                    "Deploy now during working hours for ticket {0}, approved by {1} (DevOps)"
+                ).format(run.ticket, frappe.utils.get_fullname(user))
+                if daytime_now()
+                else _("Deploy Now pressed for ticket {0}").format(run.ticket),
                 [_("By {0}.").format(frappe.utils.get_fullname(user))],
                 ticket=run.ticket,
                 customer=run.customer,
             )
             return waiting
+        if str(when).strip().lower() == "now" and not may_deploy_now(user):
+            frappe.throw(now_refusal(), frappe.PermissionError)
         frappe.throw(_("This fix already has a deploy waiting or running."))
     if not press.configured():
         frappe.throw(_("Press is not set up in HDS Copilot Settings."))
-    # an automatic deploy is the approver's own go: they already passed may_decide (Phase 23, A1)
-    if not auto and not may_deploy(user, run):
+    now = str(when).strip().lower() == "now"
+    # an automatic deploy is the approver's own go: they already passed may_decide (Phase 23, A1);
+    # in the day DevOps' OK is the go for a deploy now (Phase 40)
+    devops_go = now and daytime_now() and may_deploy_now(user)
+    if not auto and not devops_go and not may_deploy(user, run):
         frappe.throw(
             _(
                 "Only the people Copilot People puts on this customer's fixes, the Seniors, the Leaders and the Agent Managers may deploy fixes."
             ),
             frappe.PermissionError,
         )
-    now = str(when).strip().lower() == "now"
     if now and not auto and not may_deploy_now(user):
-        frappe.throw(
-            _(
-                "Only the Seniors, the Leaders and the Agent Managers may deploy now; schedule it for tonight."
-            ),
-            frappe.PermissionError,
-        )
+        frappe.throw(now_refusal(), frappe.PermissionError)
+    if auto and not in_window():
+        now = False  # an approval's own go never builds in the day: the night start (Phase 40)
     approval = frappe.get_doc("HDS Copilot Approval", run.approval)
     app = _app_of(run, approval)
     group, sites = target(run)
@@ -368,6 +427,7 @@ def request_deploy(run, when: str, user: str, auto: bool = False):
             "sites": sites,
             "by": user,
             "auto": auto,
+            "devops_now": bool(now and not auto and daytime_now()),
         },
         runs.SYSTEM if auto else runs.AGENT,
     )
@@ -380,10 +440,12 @@ def request_deploy(run, when: str, user: str, auto: bool = False):
 
         people.alert_risk(
             (
-                _("Deploy Now on ticket {0}, outside the night window")
-                if not in_window(at)
-                else _("Deploy Now on ticket {0}")
-            ).format(run.ticket),
+                _(
+                    "Deploy now during working hours on ticket {0}, approved by {1} (DevOps)"
+                ).format(run.ticket, frappe.utils.get_fullname(user))
+                if daytime_now(at)
+                else _("Deploy Now on ticket {0}").format(run.ticket)
+            ),
             [_("Asked by {0}.").format(frappe.utils.get_fullname(user))],
             ticket=run.ticket,
             customer=run.customer,
@@ -410,7 +472,11 @@ def auto_request(run, approval):
         # Phase 11: an approved fix deploys by itself; low risk at once, the rest tonight
         if not press.configured():
             return None
-        when = "now" if risk != "high" and not approval.sensitive else "tonight"
+        when = (
+            "now"
+            if risk != "high" and not approval.sensitive and in_window()
+            else "tonight"
+        )
         return _auto(run, approval, when)
     wanted = auto_categories()
     if (
@@ -519,6 +585,8 @@ def run_due():
 def step(request):
     if request.status in WAITING:
         if get_datetime(request.scheduled_for) <= now_datetime():
+            if not in_window() and not devops_now(request):
+                return to_next_night(request)
             _start(request)
     elif request.status == "Deploying":
         _follow(request)
@@ -526,6 +594,44 @@ def step(request):
         from helpdesk.copilot import verify
 
         verify.step(request)
+
+
+def devops_now(request) -> bool:
+    """A deploy now that DevOps asked for or approved: it may build in the day (Phase 40)."""
+    from helpdesk.copilot import people
+
+    if request.when != "Now":
+        return False
+    asked = {request.requested_by, request.get("decided_by")} - {None, ""}
+    return bool(asked & set(people.infra_people()))
+
+
+def to_next_night(request):
+    """Not started by the night's end: it waits for the next night, and the people who asked and
+    the deploy notice people hear it (Phase 40, decision 4)."""
+    at = next_opening(now_counts=False)
+    request.db_set(
+        {
+            "status": "Scheduled",
+            "when": "Tonight",
+            "scheduled_for": at,
+            "waiting_since": None,
+        }
+    )
+    _note(
+        request,
+        "deploy_moved_to_next_night",
+        {"request": request.name, "to": str(at), "reason": request.error or ""},
+    )
+    from helpdesk.copilot import go_live
+
+    go_live.alert_deploy(
+        request.name,
+        "next_night",
+        _("It had not started by the night's end ({0}); it starts at {1}.").format(
+            night_text(), local_time(at)
+        ),
+    )
 
 
 def _press_app(info: dict, app: str) -> dict | None:
@@ -633,14 +739,16 @@ def _already_running(request, run):
 
 
 def _start(request):
+    from helpdesk.copilot import night
+
     run = _run_of(request)
     if not _take_lock(request.name):
-        return _wait(request, _("another Copilot deploy is running"))
+        return _wait(request, _("another Copilot deploy is running"), turn=True)
     try:
         info = press.deploy_information(request.release_group)
         if info.get("deploy_in_progress") or info.get("has_running_release_pipeline"):
             _release_lock(request.name)
-            return _wait(request, _("Press is already deploying this bench"))
+            return _wait(request, _("Press is already deploying this bench"), turn=True)
         offer = _offer(info, request)
         if offer == "current":
             return _already_running(request, run)
@@ -680,7 +788,25 @@ def _start(request):
                     "hash": press.app_commits(row)[1],
                 }
             )
-        reference = press.deploy_and_update(request.release_group, apps, sites)
+        # one Copilot build on Press at a time, and none while anything builds (Phase 40)
+        busy = night.blocked(request.name)
+        if busy:
+            _release_lock(request.name)
+            return _wait(request, busy, turn=True)
+        try:
+            reference = press.deploy_and_update(request.release_group, apps, sites)
+        except PressError as e:
+            from helpdesk.copilot.press_tools import submission_unsure
+
+            if submission_unsure(e):
+                night.hold_slot(request.name, night.SLOT_SECONDS)
+            else:
+                night.free_slot(request.name)
+            raise
+        except Exception:
+            night.free_slot(request.name)
+            raise
+        night.hold_slot(request.name)
     except PressError as e:
         _release_lock(request.name)
         return _wait(request, _("Press: {0}").format(e.message))
@@ -727,12 +853,14 @@ def _start(request):
     )
 
 
-def _wait(request, reason: str):
-    """Press cannot take it yet: wait, and after the allowed wait move it to the next window."""
+def _wait(request, reason: str, turn: bool = False):
+    """Press cannot take it yet: wait, and after the allowed wait move it to the next night.
+    `turn`: it waits its turn behind another build or deploy (Phase 40), which in the night window
+    has no limit: it waits until the night's end (step)."""
     now = now_datetime()
     since = get_datetime(request.waiting_since) if request.waiting_since else now
     limit = copilot_settings.get_settings().get("deploy_start_wait_minutes") or 60
-    if (now - since).total_seconds() / 60 > limit:
+    if not (turn and in_window(now)) and (now - since).total_seconds() / 60 > limit:
         request.db_set(
             {
                 "status": "Scheduled",

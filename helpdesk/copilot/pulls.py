@@ -1131,6 +1131,9 @@ def approved_release(release, assessed: dict) -> bool:
         and not release.needs_senior
     )
     now = low and all(r.when == "Now" for r in recs)
+    if now and not deploy.in_window():
+        # in the day a deploy now needs DevOps' own OK (Phase 40): else the night start
+        now = all(deploy.may_deploy_now(r.decided_by) for r in recs)
     at = now_datetime() if now else deploy.next_opening()
     first = recs[0]
     release.db_set(

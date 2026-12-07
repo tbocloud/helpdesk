@@ -57,6 +57,7 @@
   "deploy_window_start",
   "deploy_window_end",
   "deploy_timezone",
+  "deploy_night_start",
   "column_break_deploy",
   "deploy_start_wait_minutes",
   "deploy_check_minutes",
@@ -437,23 +438,31 @@
    "label": "Deploys"
   },
   {
-   "default": "21:00",
-   "description": "Deploy Tonight goes out from this time (HH:MM, in the timezone below).",
+   "default": "23:00",
+   "description": "Copilot builds on Press only in the night window (HH:MM, in the time zone below): every deploy it starts, from the Press deploy action, a customer's fix or a release. In the day only DevOps may approve a deploy now (Phase 40).",
    "fieldname": "deploy_window_start",
    "fieldtype": "Data",
-   "label": "Deploy window starts"
+   "label": "Night window starts"
   },
   {
    "default": "06:00",
    "fieldname": "deploy_window_end",
    "fieldtype": "Data",
-   "label": "Deploy window ends"
+   "label": "Night window ends",
+   "description": "A deploy not started by then waits for the next night."
   },
   {
-   "default": "Asia/Riyadh",
+   "default": "Asia/Kolkata",
    "fieldname": "deploy_timezone",
    "fieldtype": "Data",
-   "label": "Deploy window timezone"
+   "label": "Night window time zone"
+  },
+  {
+   "fieldname": "deploy_night_start",
+   "fieldtype": "Data",
+   "label": "Night deploys start at",
+   "default": "23:30",
+   "description": "A deploy asked for in the day is scheduled for this time (HH:MM, inside the night window)."
   },
   {
    "fieldname": "column_break_deploy",
@@ -461,7 +470,7 @@
   },
   {
    "default": "60",
-   "description": "How long a deploy waits for Press (another deploy running, the merged commit not yet on the bench) before it moves to the next window.",
+   "description": "How long a customer's fix or a release waits for Press (another build or deploy running, the merged commit not yet on the bench) before it moves to the next night.",
    "fieldname": "deploy_start_wait_minutes",
    "fieldtype": "Int",
    "label": "Wait for Press (minutes)",
@@ -806,7 +815,7 @@
    "fieldtype": "Check",
    "label": "Deploy Needs a Press",
    "default": "0",
-   "description": "Off: an approved fix deploys by itself, a low-risk one at once, the rest in the night window. On: a person presses Deploy, as before."
+   "description": "Off: an approved fix deploys by itself, a low-risk one at once in the night window (else at the night start), the rest at the night start. On: a person presses Deploy, as before."
   },
   {
    "fieldname": "press_domains_seen",
@@ -862,7 +871,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-07 16:00:00.000000",
+ "modified": "2026-12-07 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HDS Copilot Settings",

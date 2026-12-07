@@ -32,6 +32,7 @@
 		"note",
 		"section_execution",
 		"waiting_since",
+		"scheduled_for",
 		"executed_at",
 		"execution_log",
 		"deploy_end",
@@ -73,7 +74,7 @@
 			"fieldname": "risk",
 			"fieldtype": "Select",
 			"label": "Risk",
-			"options": "normal\nsenior",
+			"options": "normal\nsenior\ndevops",
 			"read_only": 1
 		},
 		{
@@ -223,6 +224,13 @@
 			"read_only": 1
 		},
 		{
+			"fieldname": "scheduled_for",
+			"fieldtype": "Datetime",
+			"label": "Runs at",
+			"read_only": 1,
+			"description": "An approved deploy waits for the night: it starts at this time, when nothing else is building on Press (Phase 40)."
+		},
+		{
 			"fieldname": "executed_at",
 			"fieldtype": "Datetime",
 			"label": "Executed at",
@@ -264,7 +272,7 @@
 		}
 	],
 	"links": [],
-	"modified": "2026-12-05 17:30:00.000000",
+	"modified": "2026-12-07 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Action Approval",

@@ -661,8 +661,9 @@ def ask_approval(release):
     announce(release, approver)
 
 
-def may_decide(release, user: str) -> str | None:
-    """Why `user` may not decide the release, or None when they may."""
+def may_decide(release, user: str, devops_now: bool = False) -> str | None:
+    """Why `user` may not decide the release, or None when they may. `devops_now`: a deploy now in
+    the day, which DevOps (the Infrastructure people in Copilot People) may approve too (Phase 40)."""
     if user in authors(release):
         return _("You wrote part of this release, so someone else must approve it.")
     if release.needs_senior and user not in approvals.seniors():
@@ -672,6 +673,10 @@ def may_decide(release, user: str) -> str | None:
             ).splitlines()[0]
         )
     if user not in deciders():
+        from helpdesk.copilot import people
+
+        if devops_now and user in people.infra_people():
+            return None
         return _(
             "Only the Fix Approvers for every customer, the Seniors, the Leaders and the Agent Managers may decide releases."
         )
@@ -706,7 +711,10 @@ def decide(
         )
     if expected_hash and expected_hash != release.approval_hash:
         frappe.throw(_("The release changed after you saw it; look at it again."))
-    if reason := may_decide(release, user):
+    now = str(when).strip().lower() == "now"
+    if reason := may_decide(
+        release, user, devops_now=approve and now and deploy.daytime_now()
+    ):
         frappe.throw(reason, frappe.PermissionError)
     note = (note or "").strip()
     decided = {
@@ -731,14 +739,9 @@ def decide(
         )
         refresh_cards(release.name)
         return {"status": "Rejected"}
-    now = str(when).strip().lower() == "now"
     if now and not deploy.may_deploy_now(user):
-        frappe.throw(
-            _(
-                "Only the Seniors, the Leaders and the Agent Managers may deploy now; approve it for tonight."
-            ),
-            frappe.PermissionError,
-        )
+        # in the day only DevOps, for an emergency (Phase 40)
+        frappe.throw(deploy.now_refusal(), frappe.PermissionError)
     at = now_datetime() if now else deploy.next_opening()
     release.db_set(
         {

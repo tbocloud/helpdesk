@@ -13,8 +13,9 @@ person who wrote none of it approves, and Press deploys it tonight or now (deplo
   approves their own change.
 - `alert_deploy`: when Press starts a deploy, it goes live, or it fails, Copilot People's Deploy
   Notices (else the Infrastructure people, else Infrastructure Senior, else a Leader) hear it in
-  Teams and TBO Support. Every Press deploy: releases, Copilot's own fixes and Deploy Now. Nobody
-  is named in the code.
+  Teams and TBO Support. Every Press deploy: releases, Copilot's own fixes and Deploy Now. A deploy
+  not started by the night's end moves to the next night, and the person who asked hears it too
+  (Phase 40). Nobody is named in the code.
 """
 
 import frappe
@@ -183,7 +184,7 @@ def alert_deploy(request: str, stage: str, detail: str = "", also=()):
     `also`: the other requests that went out in the same Press deploy. Never slows or stops the
     deploy."""
     try:
-        if not deploy_people():
+        if not deploy_people() and stage != "next_night":
             return
         frappe.enqueue(
             "helpdesk.copilot.go_live.send_deploy_notice",
@@ -205,6 +206,7 @@ STAGES = {
     "started": "Press is deploying {what} on {group}",
     "live": "Live: {what} on {group}",
     "failed": "Deploy failed: {what} on {group}",
+    "next_night": "Moved to the next night: {what} on {group}",
 }
 
 
@@ -248,7 +250,15 @@ def send_deploy_notice(
             ],
             tone={"live": "good", "failed": "warning"}.get(stage, "default"),
         )
-        return people.deliver(deploy_people(), reply, title, doc.ticket)
+        to = deploy_people()
+        if stage == "next_night":
+            # the person who asked hears it too (Phase 40, decision 4)
+            to = list(
+                dict.fromkeys(
+                    [*to, *(p for p in (doc.requested_by, doc.decided_by) if p)]
+                )
+            )
+        return people.deliver(to, reply, title, doc.ticket)
     except Exception:
         frappe.log_error(title=f"Copilot could not send the deploy notice of {request}")
         return []

@@ -18,6 +18,7 @@ from helpdesk.test_utils import (
     FakePress,
     create_agent,
     create_customer,
+    deploys_at_night,
     hold_commits,
     make_copilot_run,
     make_copilot_settings,
@@ -46,6 +47,7 @@ class ReleaseCase(FrappeTestCase):
         hold_commits(self)
         self.addCleanup(frappe.set_user, "Administrator")
         frappe.cache().delete_value(releases.SEEN_KEY)
+        deploys_at_night(self)  # Copilot builds at night (Phase 40)
         self.addCleanup(frappe.cache().delete_value, releases.SEEN_KEY)
         self.approver = create_agent("release.approver@example.com").name
         self.senior = create_agent("release.senior@example.com").name
@@ -494,6 +496,24 @@ class TestDecision(GateCase):
         self.assertEqual(
             frappe.db.get_value(deploy.DEPLOY, release.name, "when"), "Tonight"
         )
+
+    def test_deploy_now_in_the_day_is_for_devops_only(self):
+        """Phase 40: in the day a Senior may not deploy a release now; DevOps may, even when not
+        among the release's approvers."""
+        devops = create_agent("release.devops@example.com").name
+        self.settings(
+            infrastructure_people=[{"user": devops, "senior": 0, "active": 1}]
+        )
+        release = self.waiting()
+        with patch("helpdesk.copilot.deploy.in_window", return_value=False):
+            with self.assertRaisesRegex(frappe.PermissionError, "only DevOps"):
+                releases.decide(release.name, self.senior, True, when="now")
+            # approving it for tonight is not DevOps' to do
+            with self.assertRaises(frappe.PermissionError):
+                releases.decide(release.name, devops, True)
+            releases.decide(release.name, devops, True, when="now")
+        release.reload()
+        self.assertEqual((release.when, release.decided_by), ("Now", devops))
 
     def test_a_card_seen_before_the_release_changed_is_refused(self):
         release = self.waiting()

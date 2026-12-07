@@ -16,6 +16,7 @@ from helpdesk.test_utils import (
     FakeGitHub,
     create_agent,
     create_customer,
+    deploys_at_night,
     fake_investigation,
     hold_commits,
     make_copilot_settings,
@@ -34,6 +35,7 @@ NEW_SHA = "b" * 40
 class FixCase(FrappeTestCase):
     def setUp(self):
         hold_commits(self)
+        self.night = deploys_at_night(self)  # Copilot builds at night (Phase 40)
         self.addCleanup(frappe.set_user, "Administrator")
         self.developer = create_agent("fix.developer@example.com").name
         self.approver = create_agent("fix.approver@example.com").name

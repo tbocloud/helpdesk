@@ -17,10 +17,11 @@ from frappe.utils import get_datetime, get_fullname, now_datetime
 from frappe.utils.synchronization import filelock
 
 from helpdesk.api import copilot_press as api
-from helpdesk.copilot import actions, assistant, press_tools
+from helpdesk.copilot import actions, assistant, deploy, night, people, press_tools
 from helpdesk.copilot.press import PressError
 from helpdesk.test_utils import (
     create_agent,
+    deploys_at_night,
     hold_commits,
     make_copilot_settings,
     make_site_registry,
@@ -317,6 +318,7 @@ class FakePress:
 class PressCase(FrappeTestCase):
     def setUp(self):
         hold_commits(self)
+        deploys_at_night(self)  # Copilot builds at night (Phase 40)
         self.one = create_agent("press.one@example.com").name
         self.two = create_agent("press.two@example.com").name
         self.senior = create_agent("press.senior@example.com").name
@@ -371,6 +373,7 @@ class PressCase(FrappeTestCase):
         )
         # a deploy's lock from another test (it is kept a little after a start)
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        frappe.cache().delete(night._key())  # the build slot lapsed too
         self.addCleanup(
             frappe.cache().delete, press_tools._deploy_lock_key("bench-group-1")
         )
@@ -1035,7 +1038,7 @@ class TestOneDeployAtATime(PressCase):
         (sent,) = self.calls("press.api.bench.deploy_and_update")
         self.assertEqual([a["app"] for a in sent["apps"]], ["helpdesk"])
         self.assertIn(
-            "Waited 0 min for the earlier deploy of bench-group-1.",
+            "Waited 0 min for its turn on Press.",
             approval.execution_log,
         )
 
@@ -1053,6 +1056,7 @@ class TestOneDeployAtATime(PressCase):
         third = self.ask(self.one, "demoerp.tbo365.cloud", ["helpdesk"])
         self.press.deploying = False
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        frappe.cache().delete(night._key())  # the build slot lapsed too
         self.assertTrue(press_tools._take_deploy_lock("bench-group-1", "someone-else"))
         # never taken twice, not even by the same request
         self.assertFalse(press_tools._take_deploy_lock("bench-group-1", "someone-else"))
@@ -1074,6 +1078,7 @@ class TestOneDeployAtATime(PressCase):
         # lock kept for a moment after its start has lapsed
         self.press.deploying = False
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        frappe.cache().delete(night._key())  # the build slot lapsed too
         brought = {
             **DEPLOY_INFO,
             "apps": [DEPLOY_INFO["apps"][0], DEPLOY_INFO["apps"][1]],
@@ -1093,6 +1098,7 @@ class TestOneDeployAtATime(PressCase):
         )
         self.press.deploying = False
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        frappe.cache().delete(night._key())  # the build slot lapsed too
         # the first deploy moved only galom: galom-test still runs the older bench (CodeRabbit,
         # PR #410), so the request is never called deployed; moving it is its own action
         self.press.behind = {"galom-test.tbo365.cloud": ["helpdesk"]}
@@ -1119,6 +1125,7 @@ class TestOneDeployAtATime(PressCase):
         actions.decide(again["approval"], self.senior, True)
         self.press.deploying = False
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        frappe.cache().delete(night._key())  # the build slot lapsed too
         brought = {**DEPLOY_INFO, "apps": DEPLOY_INFO["apps"][:2]}
         with patch(f"{__name__}.DEPLOY_INFO", brought):
             press_tools.start_waiting_deploys()
@@ -1335,27 +1342,32 @@ class TestOneDeployAtATime(PressCase):
         self.assertEqual(second["approval"], first["approval"])
         self.assertTrue(second["joined"])
 
-    def test_a_deploy_that_waits_too_long_is_not_run(self):
+    def test_a_deploy_still_waiting_when_the_night_ends_moves_to_the_next_night(self):
+        """Phase 40, decision 4: at night it waits its turn with no limit; at the night's end it
+        moves to the next night, and the people who asked and the Infrastructure people hear it."""
         self.press.deploying = True
         asked = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
         self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
         actions.decide(asked["approval"], self.senior, True)
-        press_tools.start_waiting_deploys(
-            now=frappe.utils.now_datetime()
-            + timedelta(minutes=press_tools.DEPLOY_WAIT_MINUTES)
+        later = frappe.utils.now_datetime() + timedelta(
+            minutes=press_tools.DEPLOY_WAIT_MINUTES
         )
-        status, log = frappe.db.get_value(
-            actions.ACTION, asked["approval"], ["status", "execution_log"]
-        )
-        self.assertEqual(status, "Failed")
-        self.assertEqual(
-            log,
-            "Not run: bench-group-1 stayed busy with another deploy for 2 hours. Ask again when it is free.",
-        )
+        press_tools.start_waiting_deploys(now=later)
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        self.assertEqual(approval.status, "Approved")
+        self.assertTrue(approval.waiting_since)
+        with patch("helpdesk.copilot.deploy.in_window", return_value=False):
+            press_tools.start_waiting_deploys(now=later)
+        approval.reload()
+        self.assertEqual(approval.status, "Approved")
+        self.assertFalse(approval.waiting_since)
+        self.assertGreater(approval.scheduled_for, frappe.utils.now_datetime())
+        self.assertGreater(approval.expires_at, approval.scheduled_for)
+        self.assertIn("Not started by the night's end", approval.execution_log)
         self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
         for person in (self.one, self.two):
-            self.assertIn("Not run:", self.told(person)[-1])
-        self.assertIn("was not run after waiting 2 hours", self.infra_told[-1])
+            self.assertIn("Not started by the night's end", self.told(person)[-1])
+        self.assertIn("A deploy moved to the next night", self.infra_told[-1])
 
     def test_a_second_person_in_chat_hears_it_is_asked_already(self):
         first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
@@ -1388,6 +1400,197 @@ class TestOneDeployAtATime(PressCase):
         self.assertTrue(got["joined"])
         self.assertEqual(got["name"], first["approval"])
         self.assertEqual(got["also_asked_by"], [self.two])
+
+
+class TestDeploysAtNight(PressCase):
+    """Phase 40 (Arun, 7 Dec 2026): a build in the day slowed live customer sites. Copilot builds
+    on Press at night, one at a time; a deploy now in the day is for DevOps to approve."""
+
+    def setUp(self):
+        super().setUp()
+        self.leader = create_agent("press.leader@example.com").name
+        self.infra_told = []
+        patcher = patch(
+            "helpdesk.copilot.people.tell_infra",
+            side_effect=lambda subject, *a, **k: self.infra_told.append(subject),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def day(self):
+        return patch("helpdesk.copilot.deploy.in_window", return_value=False)
+
+    def ask(self, user, extra=None):
+        return press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            user,
+            "Teams",
+            extra={"apps": ["helpdesk"], **(extra or {})},
+        )
+
+    def told(self, user):
+        return [
+            " ".join(sent[1])
+            for sent in self.sent
+            if isinstance(sent, tuple) and sent[0] == user
+        ]
+
+    def test_a_deploy_approved_in_the_day_runs_at_the_night_start(self):
+        with self.day():
+            asked = self.ask(self.one)
+            self.assertTrue(asked["runs_at"])
+            self.assertFalse(asked["devops"])
+            approval = frappe.get_doc(actions.ACTION, asked["approval"])
+            self.assertEqual(approval.risk, "senior")
+            self.assertIn(f"Runs tonight at {asked['runs_at']}", approval.details)
+            actions.decide(asked["approval"], self.senior, True)
+            self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+            approval.reload()
+            self.assertEqual(approval.status, "Approved")
+            self.assertFalse(approval.waiting_since)
+            self.assertEqual(
+                approval.scheduled_for, deploy.next_opening(now_counts=False)
+            )
+            (said,) = self.told(self.one)
+            self.assertIn(
+                f"Approved by {get_fullname(self.senior)}. Scheduled for tonight", said
+            )
+            # the hourly expiry leaves it alone
+            actions.remind_and_escalate(now=frappe.utils.add_to_date(None, hours=2))
+            approval.reload()
+            self.assertEqual(approval.status, "Approved")
+            # someone asking for the same joins it and hears when it runs
+            again = self.ask(self.two)
+            self.assertTrue(again["joined"])
+            self.assertEqual(
+                again["scheduled_for"], deploy.local_time(approval.scheduled_for)
+            )
+        # before its time nothing starts; at its time it does
+        at = get_datetime(approval.scheduled_for)
+        press_tools.start_waiting_deploys(now=at - timedelta(minutes=1))
+        self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        press_tools.start_waiting_deploys(now=at + timedelta(minutes=1))
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
+        approval.reload()
+        self.assertEqual(approval.status, "Executed")
+
+    def test_asked_at_night_it_starts_once_approved(self):
+        asked = self.ask(self.one)
+        self.assertEqual(asked["runs_at"], "")
+        actions.decide(asked["approval"], self.senior, True)
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
+
+    def test_it_waits_its_turn_while_anything_builds_on_press(self):
+        building = {
+            "name": "DCB-9",
+            "group": "bench-group-2",
+            "status": "Running",
+            "creation": str(now_datetime()),
+        }
+        self.press.builds.append(building)
+        asked = self.ask(self.one)
+        actions.decide(asked["approval"], self.senior, True)
+        self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        self.assertTrue(approval.waiting_since)
+        self.assertIn(
+            "Press is building bench-group-2 (Running)", approval.execution_log
+        )
+        # at night it waits as long as that builds, past the old two hours
+        press_tools.start_waiting_deploys(now=now_datetime() + timedelta(hours=3))
+        self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        building["status"] = "Success"
+        press_tools.start_waiting_deploys()
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
+
+    def test_one_copilot_deploy_asks_press_at_a_time(self):
+        self.assertTrue(night.take_slot("HDS-AA-other"))
+        asked = self.ask(self.one)
+        actions.decide(asked["approval"], self.senior, True)
+        self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        self.assertIn(
+            "another Copilot deploy is starting on Press",
+            frappe.db.get_value(actions.ACTION, asked["approval"], "execution_log"),
+        )
+        # its own bench lock is let go, and the slot stays the other's
+        self.assertEqual(night.holder(), "HDS-AA-other")
+        night.free_slot("HDS-AA-other")
+        press_tools.start_waiting_deploys()
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
+        # kept a little after the start, until Press shows the build
+        self.assertEqual(night.holder(), asked["approval"])
+
+    def test_deploy_now_in_the_day_needs_a_reason_and_devops(self):
+        with self.day():
+            with self.assertRaises(frappe.ValidationError) as refused:
+                self.ask(self.one, {"now": True})
+            self.assertIn("say why it can't wait for tonight", str(refused.exception))
+            asked = self.ask(
+                self.one, {"now": True, "reason": "invoices fail for every customer"}
+            )
+            self.assertTrue(asked["devops"])
+            approval = frappe.get_doc(actions.ACTION, asked["approval"])
+            self.assertEqual(approval.risk, "devops")
+            self.assertIn("only DevOps may approve it", approval.details)
+            self.assertIn("invoices fail for every customer", approval.details)
+            # never a Leader: DevOps only (Infrastructure, then Infrastructure Senior)
+            self.assertNotIn(
+                people.LEADER, [role for role, _where in actions._steps("devops")]
+            )
+            self.assertIn("needs DevOps", actions.may_decide(approval, self.leader))
+            self.assertIsNone(actions.may_decide(approval, self.senior))
+            # a deploy for tonight of the same app is its own request
+            tonight = self.ask(self.two)
+            self.assertNotEqual(tonight["approval"], asked["approval"])
+            actions.decide(asked["approval"], self.senior, True)
+            (sent,) = self.calls("press.api.bench.deploy_and_update")
+        self.assertEqual([a["app"] for a in sent["apps"]], ["helpdesk"])
+        approval.reload()
+        self.assertEqual(approval.status, "Executed")
+        self.assertIn(
+            f"Deploy now approved by {get_fullname(self.senior)} (DevOps) for an emergency: invoices fail for every customer.",
+            approval.execution_log,
+        )
+
+    def test_a_deploy_now_payload_without_its_reason_never_runs(self):
+        with self.day():
+            asked = self.ask(self.one, {"now": True, "reason": "site down"})
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        payload = frappe.parse_json(approval.payload)
+        self.assertTrue(press_tools.as_copilot_asks(approval, payload))
+        self.assertFalse(
+            press_tools.as_copilot_asks(approval, {**payload, "reason": ""})
+        )
+        # a deploy for the night at the DevOps risk is not what Copilot asks either
+        self.assertFalse(
+            press_tools.as_copilot_asks(approval, {**payload, "when": None})
+        )
+
+    def test_nobody_else_in_devops_refuses_a_deploy_now(self):
+        make_copilot_settings(
+            infrastructure_people=[{"user": self.one, "senior": 0, "active": 1}]
+        )
+        with self.day(), self.assertRaises(frappe.ValidationError) as refused:
+            self.ask(self.one, {"now": True, "reason": "site down"})
+        self.assertIn("Nobody else is set as DevOps", str(refused.exception))
+
+    def test_a_deploy_now_in_the_day_asked_in_chat(self):
+        text = "deploy helpdesk on galom now, invoices fail"
+        self.intents[text] = {
+            "intent": "press_action",
+            "press_action": "deploy",
+            "site": "galom.tbo365.cloud",
+            "apps": "helpdesk",
+            "now": True,
+            "reason": "invoices fail",
+        }
+        with self.day():
+            (reply,) = assistant.receive(self.one, "Web", text)
+        self.assertIn("(DevOps) to approve", reply["title"])
+        self.assertIn("only DevOps may approve it", " ".join(reply["lines"]))
+        approval = frappe.get_doc(actions.ACTION, reply["facts"][0][1])
+        self.assertEqual(approval.risk, "devops")
 
 
 class TestADeployFollowedToItsEnd(PressCase):
@@ -1981,7 +2184,7 @@ class TestADeployFollowedToItsEnd(PressCase):
         reads = [
             a["filters"]["site"][1]
             for a in self.calls("press.api.client.get_list")
-            if a["doctype"] == "Site Update"
+            if a["doctype"] == "Site Update" and "site" in a["filters"]
         ]
         self.assertEqual(reads, [sites[:2], sites[2:]])
         self.assertEqual(self.deploy_end(approval), "Finished")
@@ -2015,7 +2218,8 @@ class TestADeployFollowedToItsEnd(PressCase):
         alone = [
             a["filters"]["site"]
             for a in self.calls("press.api.client.get_list")
-            if a["doctype"] == "Site Update" and isinstance(a["filters"]["site"], str)
+            if a["doctype"] == "Site Update"
+            and isinstance(a["filters"].get("site"), str)
         ]
         self.assertEqual(alone, [sites[1]], "read alone only when the batch was cut")
 
@@ -2057,7 +2261,7 @@ class TestADeployFollowedToItsEnd(PressCase):
         (args,) = [
             a
             for a in self.calls("press.api.client.get_list")
-            if a["doctype"] == "Site Update"
+            if a["doctype"] == "Site Update" and "site" in a["filters"]
         ]
         self.assertEqual(
             args["filters"]["creation"], [">=", self.press.builds[0]["build_end"]]

@@ -85,7 +85,7 @@ engineer, in a chat. You decide what they want; you never act yourself. Answer w
 {"intent": "question" | "approve" | "reject" | "change_request" | "new_work" | "waiting" | "snooze" | "build" | "fix" | "press_status" | "press_backup" | "press_action" | "press_download" | "press_job" | "repair_pause" | "repair_resume" | "report_problem" | "help" | "unclear",
  "ticket": a ticket number they name, like "0312", or "",
  "task": a task they name, like "TASK-2026-00123", or "",
- "reason": for reject, change_request or repair_pause, their reason or the change they want, in their own words, or "",
+ "reason": for reject, change_request or repair_pause, their reason or the change they want; for a deploy they want now, why it can't wait for tonight; in their own words, or "",
  "customer": for new_work, the customer or site they name, or "",
  "summary": for new_work, a short title of the problem (at most 12 words), or "",
  "question": for question, their question, or "",
@@ -95,7 +95,8 @@ engineer, in a chat. You decide what they want; you never act yourself. Answer w
  "job": for press_job, the Press job they name, like "m39c6j6bbn", or "",
  "press_action": for press_action, one of "restart_bench" | "update_site" | "migrate_site" | "change_plan" | "deploy" | "restore" | "new_site", or "",
  "plan": for change_plan, the plan they name, or "",
- "apps": for deploy, the app or apps they want deployed, comma-separated as they name them, like "helpdesk" or "helpdesk, helpdesk_client"; "all" when they say all apps; else ""}
+ "apps": for deploy, the app or apps they want deployed, comma-separated as they name them, like "helpdesk" or "helpdesk, helpdesk_client"; "all" when they say all apps; else "",
+ "now": for deploy, true when they ask for it now, at once or as an emergency; else false}
 
 question: they ask about a ticket, a task, a fix or Copilot's work ("what did Copilot change?", "why this way?").
 approve: they want to approve a fix that waits for approval. reject: they refuse a fix (say why).
@@ -1191,6 +1192,9 @@ def press_reply(
                 # a site: only it moves, so ask which app goes to it (the owner, 3 Dec 2026)
                 return [deploy_which_app(target)]
             extra["apps"] = apps
+            # Copilot builds at night; a deploy now in the day goes to DevOps (Phase 40)
+            extra["now"] = str(intent.get("now")).strip().lower() == "true"
+            extra["reason"] = intent.get("reason") or ""
         with as_user(user):
             asked = press_tools.run(action, target, user, channel, extra=extra)
     except (PressError, frappe.ValidationError, frappe.PermissionError) as e:
@@ -1203,9 +1207,28 @@ def press_reply(
     )
     if asked.get("joined"):
         return [already_asked_card(user, asked, who)]
+    if asked.get("devops"):
+        runs = _(
+            "Copilot builds on Press at night. This is a deploy now in working hours, so only DevOps may approve it, for an emergency; approved, it starts as soon as nothing else is building on Press, and I will tell you how it went. The request expires in an hour."
+        )
+    elif asked.get("runs_at"):
+        runs = _(
+            'Once approved, it runs tonight at {0}, when nothing else is building on Press, and I will tell you how it went. Need it sooner for an emergency? Say "deploy now" with the reason; DevOps decides.'
+        ).format(asked["runs_at"])
+    elif action == "deploy":
+        runs = _(
+            "It runs as soon as they press Approve and nothing else is building on Press, and I will tell you how it went. The request expires in an hour."
+        )
+    else:
+        runs = _(
+            "It runs as soon as they press Approve, and I will tell you how it went. The request expires in an hour."
+        )
     return [
         card(
-            _("Asked {0} to approve: {1}").format(who, asked["title"]),
+            _("Asked {0} to approve: {1}").format(
+                _("{0} (DevOps)").format(who) if asked.get("devops") else who,
+                asked["title"],
+            ),
             [
                 *(
                     [
@@ -1222,9 +1245,7 @@ def press_reply(
                     else []
                 ),
                 *(asked.get("overlap") or []),
-                _(
-                    "It runs as soon as they press Approve, and I will tell you how it went. The request expires in an hour."
-                ),
+                runs,
             ],
             facts=[(_("Approval"), asked["approval"])],
         )
@@ -1245,9 +1266,11 @@ def already_asked_card(user: str, asked: dict, approver: str) -> dict:
     if asked["status"] == "Pending":
         state = _("It is waiting for {0} to approve.").format(approver)
     elif asked.get("waiting"):
+        state = _("It is approved and waits for its turn on Press.")
+    elif asked.get("scheduled_for"):
         state = _(
-            "It is approved and waits for Press to finish the deploy running on {0}."
-        ).format(asked["target"])
+            "It is approved and scheduled for {0}, when nothing else is building on Press."
+        ).format(asked["scheduled_for"])
     else:
         state = _("It is approved and starting.")
     return card(

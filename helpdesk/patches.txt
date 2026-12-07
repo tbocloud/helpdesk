@@ -107,3 +107,4 @@ helpdesk.patches.v16_0_3.copilot_level_fix_and_data
 helpdesk.patches.v16_0_3.model_alert_limits
 helpdesk.patches.v16_0_3.ai_model_list_from_sections
 helpdesk.patches.v16_0_3.remove_teams_workflow_links
+helpdesk.patches.v16_0_3.night_deploy_window

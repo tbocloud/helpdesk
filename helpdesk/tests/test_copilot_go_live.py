@@ -7,6 +7,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.copilot import deploy, go_live
 from helpdesk.test_utils import (
+    deploys_at_night,
     hold_commits,
     make_copilot_settings,
     make_project,
@@ -23,6 +24,7 @@ SENIOR = ("senior.golive@people.example", "Jaya Senior")
 class TestGoLive(FrappeTestCase):
     def setUp(self):
         hold_commits(self)
+        deploys_at_night(self)  # Copilot builds at night (Phase 40)
         self.addCleanup(frappe.set_user, "Administrator")
         mail = patch("frappe.sendmail")
         mail.start()

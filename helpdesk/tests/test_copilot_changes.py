@@ -20,6 +20,7 @@ from helpdesk.test_utils import (
     FakeCustomerSite,
     create_agent,
     create_customer,
+    deploys_at_night,
     fake_investigation,
     hold_commits,
     make_copilot_settings,
@@ -48,6 +49,7 @@ class ChangeCase(FrappeTestCase):
 
     def setUp(self):
         hold_commits(self)
+        deploys_at_night(self)  # Copilot builds at night (Phase 40)
         self.addCleanup(frappe.set_user, "Administrator")
         self.approver = create_agent("change.approver@example.com").name
         self.senior = create_agent("change.senior@example.com").name
