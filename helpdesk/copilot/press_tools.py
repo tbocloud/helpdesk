@@ -26,6 +26,8 @@ from frappe.utils import (
     get_fullname,
     now_datetime,
 )
+from frappe.utils.file_lock import LockTimeoutError
+from frappe.utils.synchronization import filelock
 
 from helpdesk.copilot import actions, press
 from helpdesk.copilot.press import PressError
@@ -51,6 +53,17 @@ FOLLOWING, FINISHED, FAILED, NOT_KNOWN = "Following", "Finished", "Failed", "Not
 DOMAINS_KEY = "copilot:press-domains"
 DOMAINS_KEEP_SECONDS = 2 * 24 * 3600
 DOMAINS_RETRY_MINUTES = 10
+# what the last address book saw and the domains each site lost, in the database (HDS Copilot
+# Settings' hidden Press domains seen), so a cache emptied by a restart forgets no removed domain
+# (a fresh-eyes review of PR #416)
+DOMAINS_SEEN = "press_domains_seen"
+# a site's Site Domain rows read in one call: an answer this long may be cut at the limit, so it
+# removes none of the site's domains (CodeRabbit, PR #420)
+SITE_DOMAINS_LIMIT = 100
+# one rebuild of the address book at a time, so a slower one that read Press earlier never writes
+# its book over a newer one's (CodeRabbit, PR #420); a second one waits this long, then gives up
+DOMAINS_LOCK = "copilot_press_domains"
+DOMAINS_LOCK_WAIT_SECONDS = 600
 # what Press answers when it does not let Copilot read a doctype at all (not permitted, not allowed,
 # no such doctype), as against a busy or unreachable Press, which is asked again (CodeRabbit,
 # PR #416): without Site Domain the main domains alone are the book; without Release Pipeline a
@@ -220,10 +233,12 @@ def site_named(text: str) -> str | None:
 
 
 def site_address(text: str) -> str:
-    """What a person typed, as an address: no https://, path, query, fragment, port or trailing
-    dot, lower case."""
+    """What a person typed, as an address: the host alone, with no https://, user and password,
+    port, path, query, fragment or trailing dot, lower case. The host comes after any @
+    (CodeRabbit, PR #416)."""
     text = re.sub(r"^[a-z][a-z0-9+.-]*://", "", (text or "").strip().lower())
-    return re.split(r"[/?#]", text, maxsplit=1)[0].split(":", 1)[0].rstrip(".")
+    authority = re.split(r"[/?#]", text, maxsplit=1)[0]
+    return authority.rsplit("@", 1)[-1].split(":", 1)[0].rstrip(".")
 
 
 def _whole_domain(address: str) -> bool:
@@ -237,8 +252,12 @@ def _whole_domain(address: str) -> bool:
 def _domain_owner(address: str, sites: list[dict]) -> str | None:
     """The site whose domain `address` is: its main domain (Press's `host_name`, in the list
     already read), any other of its domains (the address book, once Press confirms the site still
-    has it), or a site card's Site URL. A card never gives back the site Press just said no
-    longer has the domain: a card not updated since the domain moved (CodeRabbit, PR #416)."""
+    has it), or a site card's Site URL, in Press's spelling. A card never gives back a site Press
+    took the domain from: the one Press just said no longer has it, or one an address book saw
+    lose it (domains_seen, in the database), so a card not updated since the domain moved or was
+    removed sends nothing there, also after the book is rebuilt or the cache emptied (CodeRabbit
+    and a fresh-eyes review, PR #416). Names are compared without case, as Press compares
+    them."""
     owner = next(
         (s["name"] for s in sites if (s.get("host_name") or "").lower() == address),
         None,
@@ -248,13 +267,20 @@ def _domain_owner(address: str, sites: list[dict]) -> str | None:
     owner = (domain_book().get("domains") or {}).get(address)
     if owner and _still_its_domain(owner, address):
         return owner
+    not_its = {
+        s.lower() for s in (domains_seen().get("removed") or {}).get(address) or []
+    }
+    if owner:
+        not_its.add(owner.lower())
+    spelt = {s["name"].lower(): s["name"] for s in sites}
     for card in frappe.get_all(
         "HDS Site Registry",
         filters={"press_site": ["is", "set"], "site_url": ["is", "set"]},
         fields=["site_url", "press_site"],
     ):
-        if site_address(card.site_url) == address and card.press_site != owner:
-            return card.press_site
+        site = (card.press_site or "").lower()
+        if site_address(card.site_url) == address and site not in not_its:
+            return spelt.get(site, card.press_site)
     return None
 
 
@@ -287,14 +313,33 @@ def refresh_site_domains() -> dict:
     from Press, into the address book. A site's main domain comes with the site list
     (`host_name`); Press lists a site's other domains (Site Domain) only one site at a time, hence
     one call per site. A Press that refuses those leaves the main domains; a Press that can't be
-    read keeps the book as it was."""
+    read keeps the book as it was. One rebuild runs at a time; one that waited too long for
+    another keeps the book as it was."""
     if not press.configured():
         return {}
+    try:
+        with filelock(DOMAINS_LOCK, timeout=DOMAINS_LOCK_WAIT_SECONDS):
+            return _rebuild_site_domains()
+    except LockTimeoutError:
+        return domain_book()
+
+
+def _rebuild_site_domains() -> dict:
+    """refresh_site_domains, under its lock. Only a site whose whole domain list Press gave counts
+    as reached; the others keep, in what is stored, the domains already known for them, so a
+    refused or cut-off list never loses who had a domain, and a later list without it still
+    records the removal (CodeRabbit, PR #420)."""
+    # read what the rebuild before this one wrote: this job's earlier reads (before the lock) would
+    # otherwise show the database as it was then (a fresh-eyes review of PR #420)
+    frappe.db.commit()  # only reads so far; runs in the daily job or its queue - nosemgrep
     try:
         sites = list_sites(status=None)
     except PressError:
         return domain_book()
-    domains, main, reached = {}, {}, set()
+    before = domains_seen() or domain_book()
+    known = before.get("domains") or {}
+    domains, main, reached, cut = {}, {}, set(), []
+    refused = False
     for site in sites:
         host = (site.get("host_name") or "").lower()
         if host and host != site["name"].lower():
@@ -302,25 +347,90 @@ def refresh_site_domains() -> dict:
     for site in sites:
         try:
             rows = press.get_list(
-                "Site Domain", {"site": site["name"]}, ["domain", "site"], limit=50
+                "Site Domain",
+                {"site": site["name"]},
+                ["domain", "site"],
+                limit=SITE_DOMAINS_LIMIT,
             )
         except PressError as e:
-            if e.status not in NOT_READABLE:
+            if e.status in NOT_READABLE:
+                # this Press does not list a site's domains: the book keeps the main ones
+                refused = True
+            else:
                 # Press busy or unreachable part way: the sites not reached keep the domains
                 # already known for them (CodeRabbit, PR #416)
-                for domain, owner in (domain_book().get("domains") or {}).items():
-                    if owner not in reached:
-                        domains.setdefault(domain, owner)
-            # else this Press does not list a site's domains: the main ones stay
+                _keep_known(domains, known, reached)
             break
-        reached.add(site["name"])
         for row in rows or []:
             domain = (row.get("domain") or "").lower()
             if domain and domain != site["name"].lower():
                 domains.setdefault(domain, site["name"])
-    book = {"domains": domains, "main": main, "built_at": str(now_datetime())}
+        if len(rows or []) >= SITE_DOMAINS_LIMIT:
+            # perhaps cut at the limit: the domains not in it are not known to be gone; kept
+            # after every site is read, so a domain Press now lists under another site goes there
+            cut.append(site["name"])
+            continue
+        reached.add(site["name"])
+    for name in cut:
+        _keep_known(domains, known, reached, only=name)
+    seen = dict(domains)
+    if refused:
+        _keep_known(seen, known, reached)
+    removed = _removed_domains(before, domains, reached)
+    # written only here, in the daily job (or its rebuild soon after a new domain)
+    frappe.db.set_single_value(
+        "HDS Copilot Settings",
+        DOMAINS_SEEN,
+        json.dumps({"domains": seen, "removed": removed}, sort_keys=True),
+    )
+    frappe.db.commit()  # written before the lock is let go, for the next rebuild - nosemgrep
+    book = {
+        "domains": domains,
+        "main": main,
+        "removed": removed,
+        "built_at": str(now_datetime()),
+    }
     frappe.cache().set_value(DOMAINS_KEY, book, expires_in_sec=DOMAINS_KEEP_SECONDS)
     return book
+
+
+def _keep_known(domains: dict, known: dict, reached: set, only: str | None = None):
+    """Into `domains`, each domain `known` gave a site Press did not list in full this time (or
+    only `only`), unless another site has it now."""
+    for domain, owner in known.items():
+        if owner not in reached and (only is None or owner == only):
+            domains.setdefault(domain, owner)
+
+
+def domains_seen() -> dict:
+    """What the last address book saw, from the database: {"domains": {domain: site},
+    "removed": {domain: [sites that lost it]}}, or {} before the first one."""
+    try:
+        seen = json.loads(
+            frappe.db.get_single_value("HDS Copilot Settings", DOMAINS_SEEN) or "{}"
+        )
+    except ValueError:
+        return {}
+    return seen if isinstance(seen, dict) else {}
+
+
+def _removed_domains(before: dict, domains: dict, reached: set) -> dict:
+    """{domain: [sites that lost it]}, carried from book to book: a site whose domains Press
+    listed in full this time and no longer has one it had, or one whose domain Press now lists
+    under another site (a domain is one site's), and what earlier books kept, less a site that has
+    the domain again. Otherwise a site Press did not list in full loses nothing. A site card never
+    gives such a site back (_domain_owner)."""
+    removed = {}
+    for domain, sites in (before.get("removed") or {}).items():
+        now = (domains.get(domain) or "").lower()
+        kept = [s for s in sites if s != now]
+        if kept:
+            removed[domain] = kept
+    for domain, site in (before.get("domains") or {}).items():
+        now = domains.get(domain)
+        if now != site and (site in reached or now is not None):
+            removed[domain] = sorted({*removed.get(domain, []), site.lower()})
+    return removed
 
 
 def _book_is_fresh() -> bool:
@@ -463,16 +573,17 @@ def group_for_deploy(name: str) -> tuple[str, str | None]:
     if group:
         return group, None
     rows = press.get_list("Site", {"name": name}, ["name", "group"], limit=1)
-    if rows:
-        # Press compares names without case: its own spelling is the one the deploy moves
-        name = str(rows[0].get("name") or name)
-    else:
+    if not rows:
         # a site's custom domain names it too (the owner, 5 Dec 2026); asked only when no site has
         # that name, so a deploy by the site's name needs no list of every site (CodeRabbit, PR #416)
         site = site_named(name)
         if site:
             name = site
             rows = press.get_list("Site", {"name": name}, ["name", "group"], limit=1)
+    if rows:
+        # Press compares names without case: its own spelling is the one the deploy moves, also
+        # when a site card spelt it otherwise (CodeRabbit, PR #416)
+        name = str(rows[0].get("name") or name)
     group = rows[0].get("group") if rows else None
     if not group:
         frappe.throw(
@@ -1454,7 +1565,7 @@ def follow_deploy(approval, now=None):
     started = get_datetime(approval.executed_at)
     sites = [s for s in (approval.deploy_sites or "").split("\n") if s.strip()]
     try:
-        ended = deploy_ended(group, sites, started, approval.get("deploy_reference"))
+        ended = deploy_ended(group, sites, approval.get("deploy_reference"))
     except PressError:
         ended = None  # Press could not be asked this time; the next minute tries again
     if ended:
@@ -1470,7 +1581,7 @@ def follow_deploy(approval, now=None):
 
 
 def deploy_ended(
-    group: str, sites: list[str], started, reference: str | None = None
+    group: str, sites: list[str], reference: str | None = None
 ) -> tuple | None:
     """How the deploy ended, from Press's builds of the group and updates of its sites: (FINISHED
     or FAILED, the words), or None while it runs. Read as the release train reads it
@@ -1481,7 +1592,7 @@ def deploy_ended(
     made in Press while it built, comes before that, and a later deploy's after it."""
     from helpdesk.copilot.deploy import SITE_DONE, SITE_FAILED
 
-    build, pipeline, until = _its_build(group, reference, started)
+    build, pipeline, until = _its_build(group, reference)
     if pipeline.get("status") == "Failure":
         # Press's new deploy flow stopped: its checks, its build or the benches. Told before any
         # build: one that failed before building has none, and the group's next build is a later
@@ -1563,60 +1674,73 @@ def _first_updates(batch: list[str], since, first: dict, until=None):
                 first[site] = update
 
 
-def _its_build(group: str, reference: str | None, started) -> tuple[dict, dict, object]:
+BUILD_FIELDS = ["name", "status", "creation", "deploy_candidate", "build_end"]
+
+
+def _its_build(group: str, reference: str | None) -> tuple[dict, dict, object]:
     """The deploy's own build, its Release Pipeline when Press's answer named one, and when the
     group's next build ended (None: not yet), after which a site update may be that deploy's. The
     build is {} while Press can't say which is its own yet: never the build made nearest the
     start, which may be another deploy's, failed (CodeRabbit, PR #416).
 
-    Press's old deploy flow answers with the build (or the deploy candidate it builds). Its new
-    one (Release Pipelines, as on TBO's Press) answers with the pipeline, whose build is the
-    group's first made after it, as Press itself tells a pipeline's build; Press refuses a second
-    deploy of a group while a pipeline runs. The group's builds are read oldest first, so a busy
-    group's later builds never push this one out of the read."""
+    Press's old deploy flow answers with the build (or the deploy candidate it builds), and that
+    build is read by its name. Its new one (Release Pipelines, as on TBO's Press) answers with the
+    pipeline, whose build is the group's first made after the pipeline, as Press itself tells a
+    pipeline's build; Press refuses a second deploy of a group while a pipeline runs. Nothing is
+    read from a window of the group's builds, so neither a start written down late nor a busy
+    group's later builds can hide this one (CodeRabbit, PR #416)."""
     if not reference:
         return {}, {}, None
-    builds = press.get_list(
-        "Deploy Candidate Build",
-        filters={
-            "group": group,
-            "creation": [">=", str(started - timedelta(minutes=5))],
-        },
-        fields=["name", "status", "creation", "deploy_candidate", "build_end"],
-        limit=20,
-        order_by="creation asc",
+    build = _first_build(group, {"name": reference}) or _first_build(
+        group, {"deploy_candidate": reference}
     )
-    builds = [b for b in builds or [] if b]
-    for build in builds:
-        if reference in (build.get("name"), build.get("deploy_candidate")):
-            return build, {}, _next_build_end(builds, build)
+    if build:
+        return build, {}, _next_build_end(group, build)
     pipeline = _release_pipeline(reference)
     if not pipeline.get("creation"):
         return {}, pipeline, None
     made = get_datetime(pipeline["creation"])
-    after = [
-        b for b in builds if b.get("creation") and get_datetime(b["creation"]) >= made
-    ]
-    first = min(after, key=lambda b: get_datetime(b["creation"])) if after else {}
-    return first, pipeline, _next_build_end(builds, first)
+    first = _first_build(group, {"creation": [">=", str(made)]})
+    return first, pipeline, _next_build_end(group, first)
 
 
-def _next_build_end(builds: list[dict], build: dict):
+def _first_build(group: str, filters: dict) -> dict:
+    """The group's first build (oldest) that matches, or {}."""
+    rows = press.get_list(
+        "Deploy Candidate Build",
+        filters={"group": group, **filters},
+        fields=BUILD_FIELDS,
+        limit=1,
+        order_by="creation asc",
+    )
+    return next((b for b in rows or [] if b), {})
+
+
+def _next_build_end(group: str, build: dict):
     """When the group's next deploy's build ended (None: none has): a build made after this one,
     of another deploy candidate (both builds of one candidate are one deploy), that succeeded. A
     failed build changes no site, so it never cuts this deploy's own updates off (a fresh-eyes
-    review of PR #416)."""
+    review of PR #416). Asked of Press on its own, the earliest end first, so any number of
+    builds between them never hides it (CodeRabbit, PR #416)."""
     if not build.get("creation"):
         return None
-    made = get_datetime(build["creation"])
+    filters = {
+        "group": group,
+        "status": "Success",
+        "creation": [">", str(get_datetime(build["creation"]))],
+        "build_end": ["is", "set"],
+    }
+    if build.get("deploy_candidate"):
+        filters["deploy_candidate"] = ["!=", build["deploy_candidate"]]
+    rows = press.get_list(
+        "Deploy Candidate Build",
+        filters=filters,
+        fields=["name", "build_end"],
+        limit=1,
+        order_by="build_end asc",
+    )
     ends = [
-        get_datetime(b["build_end"])
-        for b in builds
-        if b.get("creation")
-        and b.get("build_end")
-        and b.get("status") == "Success"
-        and get_datetime(b["creation"]) > made
-        and b.get("deploy_candidate") != build.get("deploy_candidate")
+        get_datetime(b["build_end"]) for b in rows or [] if b and b.get("build_end")
     ]
     return min(ends) if ends else None
 
