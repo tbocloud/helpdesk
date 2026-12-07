@@ -63,12 +63,18 @@
 </template>
 
 <script setup lang="ts">
+import { lookOf } from "@/components/channel-chat/channelLooks";
+import {
+  makeTicketChat,
+  TicketChatSymbol,
+} from "@/components/channel-chat/ticketChat";
 import { ActivityIcon, EmailIcon } from "@/components/icons";
 import { useTicketActivities } from "@/composables/useTicketActivities";
 import { ticketView, type TicketView } from "@/pages/ticket/modalStates";
 import { ActivitiesSymbol, TicketSymbol } from "@/types";
 import { __ } from "@/translation";
-import { computed, inject, nextTick, ref } from "vue";
+import { computed, inject, nextTick, provide, ref, watch } from "vue";
+import LucideMessageCircle from "~icons/lucide/message-circle";
 import LucideMessagesSquare from "~icons/lucide/messages-square";
 import CopilotThread from "./CopilotThread.vue";
 import TicketActivityPanel from "./TicketActivityPanel.vue";
@@ -81,19 +87,58 @@ const { filterConversation } = useTicketActivities(
   computed(() => ticket.value?.doc)
 );
 
+// the chat the ticket came from (phase 39): the Customer tab is named after its channel
+const ticketName = computed(() => String(ticket.value?.doc?.name || ""));
+const ticketChat = makeTicketChat(() => ticketName.value);
+provide(TicketChatSymbol, ticketChat);
+const chat = computed(() =>
+  ticketChat.answer.value?.for === ticketName.value
+    ? ticketChat.answer.value.chat
+    : null
+);
+
+// decision 1: a Messages ticket opens on its chat; a Support ticket keeps Copilot's chat first.
+// Only when it has just opened: a tab the person chose stays.
+let opening = "";
+watch(
+  ticketName,
+  (name) => {
+    opening = name;
+    ticketChat.reload();
+  },
+  { immediate: true }
+);
+watch(chat, (now) => {
+  if (!now || opening !== now.ticket) return;
+  opening = "";
+  if (now.messages_ticket && ticketView.value === "chat")
+    ticketView.value = "customer";
+});
+watch(ticketView, (now, before) => {
+  // the person moved off the opening tab themselves
+  if (before && now !== before && opening) opening = "";
+});
+
 const views = computed(() => [
   {
     value: "chat" as TicketView,
     label: __("Chat"),
     icon: LucideMessagesSquare,
   },
-  {
-    value: "customer" as TicketView,
-    label: __("Customer"),
-    icon: EmailIcon,
-    count: filterConversation("all").filter((a) => a.type !== "feedback")
-      .length,
-  },
+  chat.value
+    ? {
+        value: "customer" as TicketView,
+        label: lookOf(chat.value.conversation.channel_key).label,
+        icon: LucideMessageCircle,
+        count: 0,
+      }
+    : {
+        value: "customer" as TicketView,
+        label: __("Customer"),
+        icon: EmailIcon,
+        count: filterConversation("all").filter((a) => a.type !== "feedback")
+          .length,
+      },
   {
     value: "activity" as TicketView,
     label: __("Activity"),

@@ -7,6 +7,7 @@
 </template>
 
 <script setup lang="ts">
+import { __ } from "@/translation";
 import { dataTheme, getFontFamily, stripEmailColors } from "@/utils";
 import { computed, ref, watch } from "vue";
 
@@ -85,7 +86,8 @@ function replaceReplyToContent(
   const collapseLabel = doc.createElement("label");
   collapseLabel.classList.add("collapse");
   collapseLabel.setAttribute("for", randomId);
-  collapseLabel.innerHTML = "...";
+  // the quoted text stays folded behind this (phase 39)
+  collapseLabel.textContent = `··· ${__("Show quoted text")}`;
   wrapper.appendChild(collapseLabel);
 
   const collapseInput = doc.createElement("input");
