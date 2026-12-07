@@ -53,7 +53,7 @@ T for today) and a date picker. The Calendar view has its own navigation.
 | --- | --- |
 | **Board** (default) | Stat tiles, a progress bar and a day-grouped list of entry cards for the period. Follows the owner's mockup in the TBO light theme. |
 | **Calendar** | frappe-ui month/week calendar. Drag a post to reschedule it; click an empty cell to add an entry. |
-| **Sheet** | A table of the period's posts. **Download PDF** prints it ([Sheet: PDF](#sheet-pdf)). |
+| **Sheet** | A table of the period's posts in the content plan's format ([Sheet columns](#sheet-columns)). **Download PDF** prints it ([Sheet: PDF](#sheet-pdf)). |
 | **Tasks** | The period's role tasks as a work queue by stage, worked in place. See [Tasks view](#tasks-view). |
 
 The chosen view and period are remembered per browser.
@@ -199,6 +199,28 @@ same thing:
 | Neutral gray | Cancelled |
 | Blue (info) | Anything else still upcoming |
 
+## Sheet columns
+
+The owner's request of 2026-12-07: the Sheet in the format of the content plan they share
+(a spreadsheet with No, Date, Content Type, Status, the idea and the copy). The Sheet
+(`components/ContentSheet.vue`) and its PDF have the same columns:
+
+- **No:** the row's number in the period, oldest first.
+- **Date:** `DD/MM/YY`, the weekday and time under it, and the special day if any.
+- **Customer:** the branch, else the customer; the column goes when a customer is picked.
+- **Content type:** the post type, with its icon on screen.
+- **Status:** the stage, with **Missed** before it when the post is past its time.
+- **Concept:** the post's `concept` field (2026-12-07): the idea of the post, what it says and
+  how ("Mother and daughter, a scripted emotional reel"), the idea column of the shared plan.
+  It is entered in the New entry and post dialogs just above the Copy.
+- **Copy:** the copy's points one per line, then the **Sub copy** (the caption, its line
+  breaks kept) under it. On screen long text is clamped; the PDF prints all of it.
+- The PDF's table is set a size up (12px body) so it reads when printed.
+
+The Platform, the client-approval chip and the people on each role are no longer columns (the
+shared plan doesn't have them); the Board shows them. The Description (`brief`) stays
+internal and is not printed.
+
 ## Sheet: PDF
 
 The owner's request of 2026-11-30: the Sheet as a PDF to share or print. **Download PDF** sits in
@@ -212,11 +234,9 @@ file (`content-calendar-<start>-to-<end>.pdf`; one date for a day).
   them, oldest first, at most 1,000 (the Sheet's cap; the PDF says so when it stops there). It
   reads through `frappe.get_list`, so only posts the person may read are printed
   (`helpdesk/content_sheet_report.py`, mirroring `ContentCalendar.vue`'s `monthPosts`).
-- **The same columns:** date and time, the copy on one line (else its post type, then its ID)
-  with its special day, the customer (or branch; the column goes when a customer is picked), the
-  platforms, the type, the status with **Missed** (past its posting time and not Published or
-  Cancelled) and the client's side (**Awaiting client** / **Client approved**), then everyone on
-  each role (Writer, Designer, Video editor, Digital marketer).
+- **The same columns:** the [Sheet columns](#sheet-columns); **Missed** is past its posting
+  time and not Published or Cancelled. The concept, copy and sub copy print in full, their line
+  breaks as `<br />` (the caption's HTML read as text by `text_of`).
 - **The page:** A4 landscape, the site's default Letter Head (else the brand's logo and name),
   "Content Calendar", the period in words ("November 2026", "23 – 29 Nov 2026", "Mon 30 Nov
   2026") and the filters in words, four counts (posts, published, missed, awaiting client), then
@@ -224,7 +244,7 @@ file (`content-calendar-<start>-to-<end>.pdf`; one date for a day).
   number (`helpdesk/templates/content_sheet_pdf.html`, the timesheet report's layout).
 - Where wkhtmltopdf isn't installed the same page opens ready to print
   (`helpdesk.utils.send_report_pdf`).
-- **Jinja note:** a row's copy is `text`, not `copy`: in the template `row.copy` is the
+- **Jinja note:** a row's copy is `copy_text`, not `copy`: in the template `row.copy` is the
   dictionary's own `copy` method, and the PDF printed "<built-in method copy…>".
 
 ## Tasks view
@@ -417,6 +437,7 @@ same labels and fields:
 
 | Label | Field | Notes |
 | --- | --- | --- |
+| Concept | `concept` | The idea of the post (owner's request, 2026-12-07), just above the Copy in both dialogs. The Sheet and its PDF show it as the Concept column. |
 | Copy | `title` | Optional (owner's request, 2026-10-24). Without it the post is named by its post type, then its ID: `label` on the controller, `copyOf()` in `pages/content/constants.ts`, also in task names, reminders and the client approval. It holds one point per line (a Small Text field, so there's no 140-character cap): in both dialogs Enter starts the next point and the box grows with the points (up to 16rem, then it scrolls). Windows line ends, blank lines and spaces around a break are dropped (`copyPoints()`) when the box loses focus and on save, never per keystroke: rewriting the value on each input moved the cursor to the end, so an Enter between two points was swallowed. Three points read as three left-aligned lines. The client portal shows it the same way (`white-space: pre-line`), and the task description gives each point its own line. Anywhere one line is needed (the board card, the sheet, the calendar, task cards, the dialog title, task subjects, notifications and alert emails) the points are joined by " · ": `copyLine()` / `copyOf()` in the desk, `HDContentPost.label_of()` on the server. |
 | Campaign (optional) | `campaign` | Free text (Data), e.g. "Diwali 2026". |
 | Special day (optional) | `special_day` | Free text, e.g. "Diwali". Highlights the post on the calendar (see below). |

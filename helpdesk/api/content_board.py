@@ -37,6 +37,7 @@ ENTRY_FIELDS = (
     "reference_link",
     "hashtags",
     "brief",
+    "concept",
     "task_mode",
     *TEAM_FIELDS,
     *HOURS_FIELDS,

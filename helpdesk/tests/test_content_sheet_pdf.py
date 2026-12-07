@@ -50,6 +50,8 @@ class TestContentSheetPdf(FrappeTestCase):
             platforms="Instagram, Facebook",
             writer=WRITER[0],
             designer=DESIGNER[0],
+            concept="Team at their desks, laughing",
+            caption="<p>Line one<br>Line two</p><p>Tom &amp; Jerry</p>",
         ).name
         self.awaiting = make_content_post(
             "Revenue and profit",
@@ -81,14 +83,17 @@ class TestContentSheetPdf(FrappeTestCase):
         self.assertNotIn(self.cancelled, rows)
         self.assertNotIn(self.later, rows)
         missed = rows[self.missed]
-        self.assertEqual(missed["text"], "Funny video · employee working")
-        self.assertEqual(missed["platforms"], "Instagram, Facebook")
+        # the content plan's columns: number, date, type, status, concept, copy
+        self.assertEqual(missed["number"], 1)
+        self.assertEqual(
+            missed["date"], add_days(getdate(nowdate()), -1).strftime("%d/%m/%y")
+        )
+        self.assertTrue(missed["time"].endswith("5:30 PM"))
         self.assertEqual((missed["format"], missed["client"]), ("Video", CUSTOMER))
         self.assertTrue(missed["missed"])
-        self.assertTrue(missed["when"].endswith("5:30 PM"))
-        self.assertEqual(missed["people"]["writer"], [WRITER[1]])
-        self.assertEqual(missed["people"]["designer"], [DESIGNER[1]])
-        self.assertEqual(missed["people"]["marketer"], [])
+        self.assertEqual(missed["concept"], "Team at their desks, laughing")
+        self.assertEqual(missed["copy_text"], "Funny video\nemployee working")
+        self.assertEqual(missed["sub_copy"], "Line one\nLine two\nTom & Jerry")
         awaiting = rows[self.awaiting]
         self.assertFalse(awaiting["missed"])
         self.assertEqual(awaiting["approval"], "awaiting")
@@ -153,10 +158,11 @@ class TestContentSheetPdf(FrappeTestCase):
             export_sheet_pdf(str(self.start), str(self.end))
         html = frappe.response.filecontent
         self.assertIn("Content Calendar", html)
-        self.assertIn("Funny video · employee working", html)
+        self.assertIn("Funny video<br />employee working", html)
+        self.assertIn("Team at their desks, laughing", html)
+        self.assertIn("Tom &amp; Jerry", html)
         self.assertIn("Missed", html)
         self.assertIn("Awaiting client", html)
-        self.assertIn(WRITER[1], html)
         self.assertNotIn("Dropped idea", html)
         self.assertTrue(
             frappe.response.filename.startswith(f"content-calendar-{self.start}")

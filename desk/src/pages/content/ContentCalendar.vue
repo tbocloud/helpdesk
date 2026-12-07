@@ -1022,6 +1022,7 @@ const BOARD_FIELDS = [
   ...FIELDS,
   "caption",
   "brief",
+  "concept",
   "writer",
   "designer",
   "marketer",
