@@ -178,7 +178,7 @@
           </template>
         </div>
 
-        <!-- Yes / No questions, a Yes asking for its detail (a link, say) -->
+        <!-- Yes / No questions, a Yes asking for its detail (a link, say) or a file -->
         <ul v-else-if="part.kind === 'yesno'" class="flex flex-col gap-2">
           <li
             v-for="item in part.items"
@@ -213,6 +213,52 @@
               size="sm"
               :label="item.detail"
             />
+            <div
+              v-if="item.attach && yesNo(item.id).answer === 'Yes'"
+              class="flex flex-wrap items-center gap-2"
+            >
+              <template v-if="yesNo(item.id).file">
+                <LucidePaperclip
+                  class="size-4 shrink-0 text-ink-gray-5"
+                  aria-hidden="true"
+                />
+                <a
+                  v-if="yesNo(item.id).file_url"
+                  :href="yesNo(item.id).file_url"
+                  target="_blank"
+                  rel="noopener"
+                  class="min-w-0 truncate text-sm text-brand-ink underline-offset-2 hover:underline"
+                  >{{ yesNo(item.id).file_name }}</a
+                >
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  :label="__('Remove')"
+                  :aria-label="__('Remove the file: {0}', item.label)"
+                  @click="removeFile(item.id)"
+                />
+              </template>
+              <template v-else>
+                <Button
+                  size="sm"
+                  :label="item.attach"
+                  :loading="uploading === item.id"
+                  @click="fileInputs[item.id]?.click()"
+                >
+                  <template #prefix
+                    ><LucidePaperclip class="size-4" aria-hidden="true"
+                  /></template>
+                </Button>
+                <input
+                  :ref="(el) => (fileInputs[item.id] = el as HTMLInputElement)"
+                  type="file"
+                  class="sr-only"
+                  tabindex="-1"
+                  :aria-label="item.attach"
+                  @change="attachFile(item.id, $event)"
+                />
+              </template>
+            </div>
           </li>
         </ul>
 
@@ -355,9 +401,17 @@
 
 <script setup lang="ts">
 import { __ } from "@/translation";
-import { Button, Checkbox, FormControl, TabButtons } from "frappe-ui";
+import {
+  Button,
+  Checkbox,
+  FileUploadHandler,
+  FormControl,
+  TabButtons,
+  toast,
+} from "frappe-ui";
 import { computed, ref, useId } from "vue";
 import LucideChevronRight from "~icons/lucide/chevron-right";
+import LucidePaperclip from "~icons/lucide/paperclip";
 import LucidePlus from "~icons/lucide/plus";
 import LucideShieldAlert from "~icons/lucide/shield-alert";
 import LucideX from "~icons/lucide/x";
@@ -448,6 +502,37 @@ function wideColumns(part: TablePart) {
 
 function yesNo(id: string) {
   return answers.value[id] as YesNo;
+}
+
+// the yes / no item whose file is uploading, and each item's hidden file picker
+const uploading = ref("");
+const fileInputs: Record<string, HTMLInputElement | null> = {};
+
+/** Uploaded private and unattached; saving the checklist attaches it to the checklist. */
+async function attachFile(id: string, event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  uploading.value = id;
+  try {
+    const uploaded = await new FileUploadHandler().upload(file, {
+      private: true,
+    });
+    Object.assign(yesNo(id), {
+      file: uploaded.name,
+      file_url: uploaded.file_url,
+      file_name: uploaded.file_name,
+    });
+  } catch {
+    toast.error(__("Couldn't upload {0}", file.name));
+  } finally {
+    uploading.value = "";
+  }
+}
+
+function removeFile(id: string) {
+  Object.assign(yesNo(id), { file: "", file_url: "", file_name: "" });
 }
 
 /** A table's rows, or the rows added to a list of checks. */
