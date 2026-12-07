@@ -1117,27 +1117,31 @@ Never paste a token or secret into chat, a ticket or a document: only into the H
    **Enabled** → Save. Note its **Webhook URL** and **Channels Row**.
 6. **Channels.** HD Chatwoot Settings → Channels → the account's row: tick **In Messages**, and **AI replies** if the
    AI should answer.
-7. **Point the test number at demo-tbo, and only it.** The app's own callback URL is Chatwoot's and carries the live
-   number: don't change it. Instead, override the callback for the test WhatsApp Business Account (a terminal, or
-   Graph API Explorer with the token):
-   First check the app is subscribed to that account: `GET
-   https://graph.facebook.com/v27.0/<TEST_WABA_ID>/subscribed_apps` lists it (if not, the same address with a `POST`
-   and no body subscribes it; Meta requires this before an override). Then:
+7. **Point the test number at demo-tbo, and only it**, once its account is saved and *Enabled*. Meta sends a number's
+   messages to the first callback it finds: the **number's own**, then the WhatsApp Business Account's override, then
+   the app's own callback. Chatwoot sets a callback on each number it connects, so the number's own wins, and an
+   override on the account (`/<WABA_ID>/subscribed_apps`) moves nothing (Arun, 7 Dec 2026). The app's own callback
+   is Chatwoot's and carries the live number: don't change it. Change the number's (a terminal, or Graph API
+   Explorer with the token). The app must be subscribed to the account (`GET .../<TEST_WABA_ID>/subscribed_apps`
+   lists it); a Chatwoot number already is. First note the number's callback now, for the way back: it is under
+   `phone_number` in the answer.
    ```
-   curl -X POST "https://graph.facebook.com/v27.0/<TEST_WABA_ID>/subscribed_apps" \
+   curl "https://graph.facebook.com/v27.0/<PHONE_NUMBER_ID>?fields=webhook_configuration" \
+     -H "Authorization: Bearer <PERMANENT_TOKEN>"
+   curl -X POST "https://graph.facebook.com/v27.0/<PHONE_NUMBER_ID>" \
      -H "Authorization: Bearer <PERMANENT_TOKEN>" -H "Content-Type: application/json" \
-     -d '{"override_callback_uri": "<Webhook URL>", "verify_token": "<the verify token>"}'
+     -d '{"webhook_configuration": {"override_callback_uri": "<Webhook URL>", "verify_token": "<the verify token>"}}'
    ```
-   The answer is `{"success": true}` (Meta may check the address with the GET above; TBO Support answers it). The
-   same `GET` then lists the app with `override_callback_uri`. Checked against Meta's page "Override callback URL"
-   (developers.facebook.com/docs/whatsapp/embedded-signup/webhooks/override, 3 Dec 2026). Only message webhooks
-   (`messages` and the like) follow the override; template status and account webhooks always go to the app's own
-   callback, which is fine: TBO Support reads the approved templates from Meta itself. (Only when the test number is
-   in an app of its own: set that app's webhook instead, WhatsApp → Configuration → Webhook → Edit: Callback URL and
-   Verify token → *Verify and save*.)
-   **Back to Chatwoot:** `POST .../<TEST_WABA_ID>/subscribed_apps` with **no body** removes the override, and Meta
-   sends to the app's own callback (Chatwoot) again. **Never `DELETE`** that address: it unsubscribes the app from the
-   account entirely.
+   The answer is `{"success": true}`, and the first command then shows the Webhook URL under `phone_number`.
+   Checked against Meta's page "Override callback URL"
+   (developers.facebook.com/docs/whatsapp/embedded-signup/webhooks/override, 7 Dec 2026). Only message webhooks
+   (`messages` and the like, with their ticks) follow it; template status and account webhooks always go to the
+   app's own callback, which is fine: TBO Support reads the approved templates from Meta itself.
+   **Back to Chatwoot:** the same `POST` with the callback noted and Chatwoot's verify token for that inbox, typed
+   straight into the command. Or `{"webhook_configuration": {"override_callback_uri": ""}}` removes the number's own
+   callback, and Meta falls back to the account's override, if any, then the app's callback: only when the first
+   command showed Chatwoot's address there too. **Never `DELETE`** `/<WABA_ID>/subscribed_apps`: it unsubscribes the
+   app from the account entirely.
 8. **The `messages` field.** The app → WhatsApp → Configuration → Webhook fields → **messages → Subscribe** (on
    already for Chatwoot's app: check it).
 9. **Try it** from one of the added phones: a text, a picture, a voice note, a location, a reply to our message, a
@@ -1152,14 +1156,14 @@ Never paste a token or secret into chat, a ticket or a document: only into the H
 1. A second HD Messaging Account for the live number: its Phone number ID and WhatsApp Business Account ID, the same
    app's secret, the system user's permanent token (assigned the live WhatsApp account), a new verify token;
    Enabled; its Channels row ticked. On the live hub this is the owner's step (guidance only).
-2. Move **only that WhatsApp Business Account's** webhook, as in step 7, with the live hub's Webhook URL:
-   `POST /v27.0/<LIVE_WABA_ID>/subscribed_apps` with `override_callback_uri` and `verify_token`. Meta then sends the
-   number's messages to TBO Support; the app's own callback stays Chatwoot's, so nothing else moves.
+2. Move **only the live number's own callback**, as in step 7, with the live hub's Webhook URL: note it with the
+   `GET`, then `POST /v27.0/<LIVE_PHONE_NUMBER_ID>` with `webhook_configuration`. Meta then sends the number's messages
+   to TBO Support; the app's own callback stays Chatwoot's, so nothing else moves.
 3. Check a message from a phone arrives, in the customer's old chat (the takeover).
 4. Outreach: *WhatsApp inbox ID* = the new account's Channels Row, then *Read from TBO Chat*.
-5. **The way back:** `POST /v27.0/<LIVE_WABA_ID>/subscribed_apps` with **no body** removes the override, so Meta sends
-   to the app's own callback (Chatwoot) again; **never `DELETE`** it (that unsubscribes the app from the account). Then
-   switch the account off and set *WhatsApp inbox ID* back to Chatwoot's inbox. What came in meanwhile stays in TBO
+5. **The way back:** as in step 7, put the live number's noted callback back (Chatwoot's verify token typed straight
+   into the command); **never `DELETE`** `/<LIVE_WABA_ID>/subscribed_apps` (that unsubscribes the app from the
+   account). Then switch the account off and set *WhatsApp inbox ID* back to Chatwoot's inbox. What came in meanwhile stays in TBO
    Support.
 
 ### 36.4 Facebook Messenger and Instagram straight from Meta (built)
