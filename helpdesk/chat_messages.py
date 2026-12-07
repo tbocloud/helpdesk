@@ -497,9 +497,15 @@ def sender_of(message: dict) -> str:
     """Customer, AI, Staff or System."""
     from helpdesk.chatwoot_bridge import sender_type_of
 
-    if message_type(message) == "activity":
+    kind = message_type(message)
+    if kind == "activity":
         return "System"
-    return SENDERS.get(sender_type_of(message), "Staff")
+    sender = sender_type_of(message)
+    if not sender and kind == "incoming":
+        # Chatwoot's webhook leaves "type" out of a contact's sender (a WhatsApp message on
+        # demo-tbo, 4 Dec 2026): an incoming message is the customer's, as is_customer_message reads
+        return "Customer"
+    return SENDERS.get(sender, "Staff")
 
 
 def kind_of(message: dict) -> str:

@@ -110,6 +110,39 @@ class TestOffByDefault(ChatwootCase):
 
 
 class TestKeepingMessages(MessagesCase):
+    def test_a_customers_message_without_a_sender_type_is_the_customers(self):
+        # Chatwoot's webhook leaves "type" out of a contact's sender (demo-tbo, 4 Dec 2026)
+        payload = make_chatwoot_payload(
+            "message_created",
+            conversation_id=self.cid,
+            message_id=self.mid,
+            content="Job vacancy?",
+            channel="Channel::Whatsapp",
+        )
+        del payload["sender"]["type"]
+        with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
+            send_chatwoot_webhook("account", payload)
+        message = kept(self.mid)
+        self.assertEqual((message.direction, message.sender_type), ("In", "Customer"))
+        self.assertEqual(self.row().waiting_on, "Us")
+
+    def test_the_patch_gives_customers_back_their_messages(self):
+        from helpdesk.patches.v16_0_3 import chat_customer_messages_not_staff
+
+        with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
+            self.send(content="Hi")
+            self.send(
+                message_id=self.mid + 1,
+                message_type="outgoing",
+                sender_type="user",
+                content="Hello",
+            )
+        frappe.db.set_value(MESSAGE, kept(self.mid).name, "sender_type", "Staff")
+        chat_customer_messages_not_staff.execute()
+        chat_customer_messages_not_staff.execute()  # again: nothing changes
+        self.assertEqual(kept(self.mid).sender_type, "Customer")
+        self.assertEqual(kept(self.mid + 1).sender_type, "Staff")  # ours stay ours
+
     def test_a_customers_whatsapp_message_is_kept_and_opens_the_window(self):
         with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
             self.send(content="Hi, do you do ERPNext?", channel="Channel::Whatsapp")
