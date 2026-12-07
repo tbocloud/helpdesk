@@ -63,7 +63,9 @@
       type="textarea"
       :rows="3"
       :label="__('Notes')"
-      :placeholder="__('What was discussed, what they asked for, what comes next…')"
+      :placeholder="
+        __('What was discussed, what they asked for, what comes next…')
+      "
     />
 
     <!-- 4. the next follow-up, or none: the lead needs no more follow-ups -->
@@ -76,7 +78,9 @@
         :min="today"
       />
       <p v-else class="text-p-sm text-ink-gray-7">
-        {{ __("No next follow-up: the date is cleared and its reminders stop.") }}
+        {{
+          __("No next follow-up: the date is cleared and its reminders stop.")
+        }}
       </p>
       <div class="flex flex-wrap gap-1.5">
         <Button
@@ -84,7 +88,11 @@
           :key="quick.days"
           size="sm"
           :label="quick.label"
-          :variant="!noFollowUp && nextDate === quickDate(quick.days) ? 'solid' : 'outline'"
+          :variant="
+            !noFollowUp && nextDate === quickDate(quick.days)
+              ? 'solid'
+              : 'outline'
+          "
           @click="pickDate(quickDate(quick.days))"
         />
         <Button
@@ -166,7 +174,8 @@ const noFollowUp = ref(false);
 const errorMessage = ref("");
 const today = dayjs().format("YYYY-MM-DD");
 
-const quickDate = (days: number) => dayjs().add(days, "day").format("YYYY-MM-DD");
+const quickDate = (days: number) =>
+  dayjs().add(days, "day").format("YYYY-MM-DD");
 
 function pickDate(day: string) {
   noFollowUp.value = false;
@@ -215,7 +224,10 @@ function activityNote() {
   if (notes.value.trim()) parts.push(`— ${notes.value.trim()}`);
   if (dateChange.value === "set")
     parts.push(
-      `(${__("next follow-up: {0}", dayjs(nextDate.value).format("D MMM YYYY"))})`
+      `(${__(
+        "next follow-up: {0}",
+        dayjs(nextDate.value).format("D MMM YYYY")
+      )})`
     );
   else if (noFollowUp.value) parts.push(`(${__("no further follow-up")})`);
   return parts.join(" ");
@@ -223,7 +235,11 @@ function activityNote() {
 
 async function save() {
   if (!canSave.value) return;
-  if ((activity.value || notes.value.trim()) && !nextDate.value && !noFollowUp.value) {
+  if (
+    (activity.value || notes.value.trim()) &&
+    !nextDate.value &&
+    !noFollowUp.value
+  ) {
     errorMessage.value = __(
       "Pick the next follow-up date, or No follow-up if the lead needs none."
     );
@@ -254,8 +270,8 @@ async function save() {
             dayjs(nextDate.value).format("D MMM YYYY")
           )
         : change === "clear"
-          ? __("Follow-up logged. No next follow-up.")
-          : __("Follow-up logged.")
+        ? __("Follow-up logged. No next follow-up.")
+        : __("Follow-up logged.")
     );
     open.value = false;
     emit("saved", change === "clear" ? "" : nextDate.value);
