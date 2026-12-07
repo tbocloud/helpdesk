@@ -572,7 +572,7 @@
    "fieldname": "teams_bot_enabled",
    "fieldtype": "Check",
    "label": "Teams bot enabled",
-   "description": "Off: Teams messages go through the Workflows webhooks of HD Chat Settings, as before."
+   "description": "Off: no Teams messages are sent. People get an email instead when Chat & Teams allows it, and nothing is posted in Teams channels."
   },
   {
    "fieldname": "teams_bot_app_id",
@@ -862,7 +862,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-06 10:00:00.000000",
+ "modified": "2026-12-07 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HDS Copilot Settings",

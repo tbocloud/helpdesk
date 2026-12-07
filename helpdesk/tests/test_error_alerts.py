@@ -10,14 +10,12 @@ from helpdesk.helpdesk.doctype.hds_support_connection.hds_support_connection imp
     OUTAGE_TITLE,
 )
 from helpdesk.test_utils import (
-    TEST_TEAMS_CHANNEL_URL,
     enable_chat_notifications,
     hold_commits,
     make_error_log,
     make_tasky_user,
+    make_teams_channel,
 )
-
-CHANNEL = TEST_TEAMS_CHANNEL_URL
 
 
 class TestErrorAlerts(FrappeTestCase):
@@ -30,8 +28,10 @@ class TestErrorAlerts(FrappeTestCase):
             frappe.clear_document_cache, "HD Chat Settings", "HD Chat Settings"
         )
         self.now = now_datetime()
+        # the TBO Copilot bot's escalation channel; the posts themselves are faked
+        self.channel = make_teams_channel("Error alerts").name
         enable_chat_notifications(
-            teams_channel_webhook=CHANNEL,
+            teams_bot_channel=self.channel,
             post_error_alerts=1,
             ignored_error_titles="",
             errors_checked_until=self.now,
@@ -69,7 +69,7 @@ class TestErrorAlerts(FrappeTestCase):
 
     def test_ignored_and_chat_errors_are_left_out(self):
         enable_chat_notifications(
-            teams_channel_webhook=CHANNEL,
+            teams_bot_channel=self.channel,
             post_error_alerts=1,
             ignored_error_titles="Noisy Import\n",
             errors_checked_until=self.now,

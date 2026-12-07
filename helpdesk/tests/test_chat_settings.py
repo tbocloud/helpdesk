@@ -5,21 +5,23 @@ import requests
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.test_utils import (
-    TEST_TEAMS_CHANNEL_URL,
-    TEST_TEAMS_DIRECT_URL,
+    bot_cards,
     call_as_user,
     enable_chat_notifications,
+    enable_teams_bot,
     get_chat_secret,
+    give_teams_chat,
     hold_commits,
     make_error_log,
     make_tasky_user,
+    make_teams_channel,
 )
 
 API = "helpdesk.api.chat_settings."
 POST = "helpdesk.chat_notifications.requests.post"
 MANAGER = ("manager.chat@chat-settings.example", "Divya Nair")
 AGENT = ("agent.chat@chat-settings.example", "Rahul Das")
-NEW_CHANNEL_URL = TEST_TEAMS_CHANNEL_URL.replace("sig=test-channel", "sig=new-channel")
+SLACK_TOKEN = "xoxb-test-token"
 
 
 class ChatSettingsCase(FrappeTestCase):
@@ -31,9 +33,7 @@ class ChatSettingsCase(FrappeTestCase):
         )
         make_tasky_user(*MANAGER, roles=("Agent Manager",))
         make_tasky_user(*AGENT)
-        enable_chat_notifications(
-            "Microsoft Teams", teams_channel_webhook=TEST_TEAMS_CHANNEL_URL
-        )
+        enable_chat_notifications("Microsoft Teams")
 
 
 class TestPermissions(ChatSettingsCase):
@@ -61,26 +61,24 @@ class TestPermissions(ChatSettingsCase):
 
 
 class TestMaskedRead(ChatSettingsCase):
-    def test_secrets_come_back_masked_with_whether_they_are_set(self):
+    def test_the_slack_token_comes_back_masked_with_whether_it_is_set(self):
         result = call_as_user(MANAGER[0], API + "get_settings")
 
-        secrets = result["secrets"]
+        # the Teams Workflow URLs are gone (Phase 38, release B): the token is the one secret
         self.assertEqual(
-            secrets["teams_direct_webhook"],
-            {"set": True, "masked": "https://prod-01.westeurope.logic.azure.com/…"},
+            result["secrets"], {"slack_bot_token": {"set": True, "masked": "xoxb-…"}}
         )
-        self.assertTrue(secrets["teams_channel_webhook"]["set"])
-        self.assertEqual(secrets["slack_bot_token"], {"set": True, "masked": "xoxb-…"})
         self.assertEqual(result["settings"]["platform"], "Microsoft Teams")
+        self.assertNotIn("teams_direct_webhook", result["settings"])
         body = frappe.as_json(result)
-        for secret in ("sig=", "xoxb-test-token", "*****"):
+        for secret in (SLACK_TOKEN, "*****"):
             self.assertNotIn(secret, body)
 
     def test_an_empty_secret_is_not_set(self):
-        enable_chat_notifications("Microsoft Teams", teams_channel_webhook="")
+        enable_chat_notifications("Microsoft Teams", slack_bot_token="")
         result = call_as_user(MANAGER[0], API + "get_settings")
         self.assertEqual(
-            result["secrets"]["teams_channel_webhook"], {"set": False, "masked": ""}
+            result["secrets"]["slack_bot_token"], {"set": False, "masked": ""}
         )
 
     def test_the_last_delivery_problem_is_its_title_and_time_only(self):
@@ -98,92 +96,111 @@ class TestReplace(ChatSettingsCase):
         result = call_as_user(
             MANAGER[0],
             API + "save_settings",
-            values={"email_when_unreachable": 0, "teams_channel_webhook": None},
+            values={"email_when_unreachable": 0, "slack_bot_token": None},
         )
-        self.assertEqual(get_chat_secret("teams_direct_webhook"), TEST_TEAMS_DIRECT_URL)
-        self.assertEqual(
-            get_chat_secret("teams_channel_webhook"), TEST_TEAMS_CHANNEL_URL
-        )
-        self.assertNotIn("sig=", frappe.as_json(result))
+        self.assertEqual(get_chat_secret("slack_bot_token"), SLACK_TOKEN)
+        self.assertNotIn(SLACK_TOKEN, frappe.as_json(result))
 
     def test_a_new_value_replaces_it(self):
         call_as_user(
             MANAGER[0],
             API + "save_settings",
-            values={"teams_channel_webhook": f"  {NEW_CHANNEL_URL} "},
+            values={"slack_bot_token": "  xoxb-new-token "},
         )
-        self.assertEqual(get_chat_secret("teams_channel_webhook"), NEW_CHANNEL_URL)
-        self.assertEqual(get_chat_secret("teams_direct_webhook"), TEST_TEAMS_DIRECT_URL)
+        self.assertEqual(get_chat_secret("slack_bot_token"), "xoxb-new-token")
 
     def test_an_empty_value_removes_it(self):
         result = call_as_user(
-            MANAGER[0], API + "save_settings", values={"teams_channel_webhook": ""}
+            MANAGER[0], API + "save_settings", values={"slack_bot_token": ""}
         )
-        self.assertIsNone(get_chat_secret("teams_channel_webhook"))
-        self.assertFalse(result["secrets"]["teams_channel_webhook"]["set"])
+        self.assertIsNone(get_chat_secret("slack_bot_token"))
+        self.assertFalse(result["secrets"]["slack_bot_token"]["set"])
 
-    def test_an_invalid_url_is_refused_and_the_saved_one_kept(self):
-        link = (
-            "https://teams.microsoft.com/l/message/19:abc@unq.gbl.spaces/1790916392311"
+    def test_a_workflow_url_sent_by_an_old_page_is_not_kept(self):
+        url = "https://prod-01.westeurope.logic.azure.com/workflows/x/triggers/manual/paths/invoke?sig=old"
+        call_as_user(
+            MANAGER[0],
+            API + "save_settings",
+            values={"teams_direct_webhook": url, "teams_channel_webhook": url},
         )
-        with self.assertRaises(frappe.ValidationError) as caught:
-            call_as_user(
-                MANAGER[0],
-                API + "save_settings",
-                values={"teams_direct_webhook": link},
-            )
-        self.assertIn("Direct Message Workflow URL", str(caught.exception))
-        self.assertIn("link to a Teams message", str(caught.exception))
-        self.assertEqual(get_chat_secret("teams_direct_webhook"), TEST_TEAMS_DIRECT_URL)
+        Auth = frappe.qb.Table("__Auth")
+        stored = (
+            frappe.qb.from_(Auth)
+            .select(Auth.fieldname)
+            .where(Auth.doctype == "HD Chat Settings")
+            .run(pluck=True)
+        )
+        self.assertNotIn("teams_direct_webhook", stored)
+        self.assertNotIn("teams_channel_webhook", stored)
+        meta = frappe.get_meta("HD Chat Settings")
+        for field in ("teams_direct_webhook", "teams_channel_webhook"):
+            self.assertFalse(meta.has_field(field))
 
 
 class TestSendTest(ChatSettingsCase):
-    def test_a_direct_test_reaches_the_caller(self):
-        with patch(POST, return_value=MagicMock(status_code=202)) as post:
+    def test_a_direct_test_reaches_the_caller_by_the_bot(self):
+        enable_teams_bot(self)
+        chat = give_teams_chat(MANAGER[0])
+        with patch(POST) as post:
             result = call_as_user(MANAGER[0], API + "send_test", target="direct")
 
         self.assertTrue(result["ok"])
-        self.assertEqual(post.call_count, 1)
-        self.assertEqual(post.call_args.args[0], TEST_TEAMS_DIRECT_URL)
-        self.assertEqual(post.call_args.kwargs["json"]["recipient"], MANAGER[0])
+        self.assertFalse(post.called)
+        (card,) = bot_cards(self, chat)
+        self.assertIn("Chat notifications are working", card["text"])
 
-    def test_a_channel_test_posts_to_the_channel_only(self):
-        with patch(POST, return_value=MagicMock(status_code=202)) as post:
-            result = call_as_user(MANAGER[0], API + "send_test", target="channel")
+    def test_a_channel_test_posts_to_the_bots_channel_only(self):
+        enable_teams_bot(self)
+        channel = make_teams_channel("Escalations")
+        give_teams_chat(MANAGER[0])
+        enable_chat_notifications("Microsoft Teams", teams_bot_channel=channel.name)
+        result = call_as_user(MANAGER[0], API + "send_test", target="channel")
 
         self.assertTrue(result["ok"])
         self.assertEqual(
-            [c.args[0] for c in post.call_args_list], [TEST_TEAMS_CHANNEL_URL]
+            {path for _m, _u, path, _b in self.bot_calls},
+            {f"/v3/conversations/{channel.channel_id}/activities"},
         )
-        self.assertNotIn("recipient", post.call_args.kwargs["json"])
 
-    def test_a_refusal_gives_the_error_and_what_to_do(self):
-        with patch(POST, return_value=MagicMock(status_code=404)):
+    def test_a_direct_test_the_bot_cant_carry_says_why(self):
+        enable_teams_bot(self)  # but the manager has no personal chat with it
+        result = call_as_user(MANAGER[0], API + "send_test", target="direct")
+
+        self.assertFalse(result["ok"])
+        self.assertIn("can't reach you", result["message"])
+        self.assertEqual(self.bot_calls, [])
+
+    def test_a_missing_channel_says_to_pick_the_bots_channel(self):
+        with patch(POST) as post:
+            result = call_as_user(MANAGER[0], API + "send_test", target="channel")
+
+        self.assertFalse(post.called)
+        self.assertFalse(result["ok"])
+        self.assertIn("pick the TBO Copilot bot's channel", result["message"])
+        self.assertNotIn("Workflow", result["message"])
+
+    def test_a_slack_refusal_gives_the_error_and_what_to_do(self):
+        enable_chat_notifications("Slack")
+        refused = MagicMock(status_code=200)
+        refused.json.return_value = {"ok": False, "error": "invalid_auth"}
+        with patch(POST, return_value=refused):
             result = call_as_user(MANAGER[0], API + "send_test", target="direct")
 
         self.assertFalse(result["ok"])
-        self.assertIn("http_404", result["message"])
-        self.assertIn("the flow was deleted", result["message"])
+        self.assertIn("invalid_auth", result["message"])
+        self.assertIn("copy it again", result["message"])
 
     def test_a_network_error_never_shows_the_url(self):
+        enable_chat_notifications("Slack")
         error = requests.ConnectionError(
-            f"Max retries exceeded with url: {TEST_TEAMS_DIRECT_URL}"
+            "Max retries exceeded with url: https://slack.com/api/users.lookupByEmail?secret=x"
         )
         with patch(POST, side_effect=error):
             result = call_as_user(MANAGER[0], API + "send_test", target="direct")
 
         self.assertFalse(result["ok"])
         self.assertIn("ConnectionError", result["message"])
-        self.assertNotIn("sig=", result["message"])
-
-    def test_a_missing_workflow_says_to_add_it(self):
-        enable_chat_notifications("Microsoft Teams", teams_channel_webhook="")
-        with patch(POST) as post:
-            result = call_as_user(MANAGER[0], API + "send_test", target="channel")
-
-        self.assertFalse(post.called)
-        self.assertFalse(result["ok"])
-        self.assertIn("Escalation Channel Workflow URL", result["message"])
+        self.assertNotIn("secret=", result["message"])
 
     def test_an_unknown_target_is_refused(self):
         with self.assertRaises(frappe.ValidationError):

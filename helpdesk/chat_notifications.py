@@ -6,13 +6,11 @@ the person directly; escalations are also posted once to a team channel.
 - Slack: a Slack app bot token; people are matched by email
   (users.lookupByEmail), so the app needs chat:write, users:read and
   users:read.email.
-- Microsoft Teams: the TBO Copilot bot (helpdesk.copilot.teams) first: it messages a
-  person in their personal chat, and posts in the channels picked in the settings
-  (escalation and infrastructure; Phase 38). Teams Workflows webhooks stay as the fallback
-  until release B removes them: the direct-message workflow receives `recipient` (the
-  person's email) plus an Adaptive Card and posts it to them as the Flow bot; the channel
-  workflow is Teams' standard "Post to a channel when a webhook request is received"
-  template.
+- Microsoft Teams: only the TBO Copilot bot (helpdesk.copilot.teams; Phase 38). It
+  messages a person in their personal chat, and posts in the channels picked in the
+  settings (escalation and infrastructure). Someone it can't reach gets an email when the
+  settings allow it; with no channel picked (or the bot no longer in it), nothing is
+  posted. Teams Workflows (Power Automate) were removed in release B.
 - Infrastructure lines (alert opened or closed, repairs) go only to the infrastructure
   channel, never to the shared escalation channel (`post_to_infra_channel`).
 """
@@ -30,7 +28,6 @@ TIMEOUT = 10
 SLACK_USER_CACHE_SECONDS = 24 * 60 * 60
 # how a message went (the settings' "Send a test of each kind" shows it)
 BOT = "bot"
-WORKFLOWS = "workflows"
 SLACK_ROUTE = "slack"
 EMAIL = "email"
 # which channel a notify_users(…, escalate=True) copy goes to
@@ -127,67 +124,21 @@ def slack_post(channel: str, text: str, url: str | None):
     )
 
 
-# --- Microsoft Teams ---
-
-
-def teams_message(text: str, url: str | None) -> dict:
-    """A Teams message with one Adaptive Card, the shape Workflows webhooks accept."""
-    card = {
-        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-        "type": "AdaptiveCard",
-        "version": "1.4",
-        # Teams only breaks lines on blank lines
-        "body": [
-            {"type": "TextBlock", "text": text.replace("\n", "\n\n"), "wrap": True}
-        ],
-    }
-    if url:
-        card["actions"] = [
-            {"type": "Action.OpenUrl", "title": _("Open in TBO Support"), "url": url}
-        ]
-    return {
-        "type": "message",
-        "attachments": [
-            {
-                "contentType": "application/vnd.microsoft.card.adaptive",
-                "contentUrl": None,
-                "content": card,
-            }
-        ],
-    }
-
-
-def teams_post(webhook_field: str, payload: dict):
-    teams_post_url(
-        get_settings().get_password(webhook_field, raise_exception=False), payload
-    )
-
-
-def teams_post_url(url: str | None, payload: dict):
-    """Post to a Teams Workflows URL: the settings' own, or another channel's (the
-    stand-up's department channels)."""
-    if not url:
-        raise ChatError("no_webhook")
-    response = requests.post(url, json=payload, timeout=TIMEOUT)
-    if response.status_code >= 300:
-        raise ChatError(f"http_{response.status_code}")
-
-
 # --- delivery ---
 
 
 def send_direct(email: str, text: str, url: str | None = None) -> bool:
     """Message one person; False when chat can't reach them, so they get an email.
 
-    That is someone missing from Slack, or on Teams someone the bot can't reach
-    without the direct-message workflow.
+    That is someone missing from Slack, or on Teams someone the TBO Copilot bot can't
+    reach.
     """
     return bool(direct_route(email, text, url))
 
 
 def direct_route(email: str, text: str, url: str | None = None) -> str | None:
-    """`send_direct`, saying how it went: SLACK_ROUTE, BOT or WORKFLOWS; None when chat
-    can't reach the person."""
+    """`send_direct`, saying how it went: SLACK_ROUTE or BOT; None when chat can't reach
+    the person."""
     settings = get_settings()
     if settings.platform == SLACK:
         user_id = slack_user_id(email)
@@ -197,15 +148,12 @@ def direct_route(email: str, text: str, url: str | None = None) -> str | None:
         return SLACK_ROUTE
     if send_by_copilot_bot(email, text, url):
         return BOT
-    if not settings.get_password("teams_direct_webhook", raise_exception=False):
-        return None
-    teams_post("teams_direct_webhook", {"recipient": email, **teams_message(text, url)})
-    return WORKFLOWS
+    return None
 
 
 def send_by_copilot_bot(email: str, text: str, url: str | None) -> bool:
-    """With the TBO Copilot bot set up and able to reach the person, it carries the message
-    instead of the Workflows webhook (helpdesk.copilot.teams)."""
+    """The TBO Copilot bot carries the message when it is set up and can reach the person
+    (helpdesk.copilot.teams); False otherwise, and the caller emails them when allowed."""
     from helpdesk.copilot import assistant, teams
 
     user = frappe.db.get_value("User", {"email": email, "enabled": 1})
@@ -217,8 +165,8 @@ def send_by_copilot_bot(email: str, text: str, url: str | None) -> bool:
     try:
         teams.send_card(user, reply)
     except teams.Unreachable:
-        # Teams refused this person (the admin blocked the app for them, ...): no error, the
-        # Workflow carries it
+        # Teams refused this person (the admin blocked the app for them, ...): no error, they
+        # get an email when the settings allow it
         return False
     except Exception:
         frappe.log_error(title=BOT_DIRECT_ERROR)
@@ -233,7 +181,7 @@ def post_by_copilot_bot(channel: str | None, text: str, url: str | None) -> bool
 
     if not teams.can_post(channel):
         return False
-    # Teams only breaks lines on blank lines, as in teams_message
+    # Teams only breaks lines on blank lines
     reply = assistant.card(
         "",
         [text.replace("\n", "\n\n")],
@@ -254,16 +202,13 @@ def post_to_channel(text: str, url: str | None = None) -> bool:
 
 def channel_route(text: str, url: str | None = None) -> str | None:
     """`post_to_channel`, saying how it went. On Teams the bot posts in its escalation
-    channel first; the Workflows URL is the fallback (until release B)."""
+    channel; nothing when none is picked, the bot is no longer in it or the post failed."""
     settings = get_settings()
     if settings.platform == SLACK:
         return slack_channel_post(settings, text, url)
     if post_by_copilot_bot(settings.get("teams_bot_channel"), text, url):
         return BOT
-    if not settings.get_password("teams_channel_webhook", raise_exception=False):
-        return None
-    teams_post("teams_channel_webhook", teams_message(text, url))
-    return WORKFLOWS
+    return None
 
 
 def post_to_infra_channel(text: str, url: str | None = None) -> str | None:
@@ -370,9 +315,7 @@ def send_test_message() -> dict:
     except (ChatError, requests.RequestException) as e:
         frappe.throw(describe_error(e))
     if not direct and not channel:
-        frappe.throw(
-            _("Nothing was sent: add a Direct Message or Escalation Channel URL first.")
-        )
+        frappe.throw(nothing_sent_message())
     if not direct:
         frappe.msgprint(direct_not_sent_message())
     return {"direct": direct, "channel": channel}
@@ -385,8 +328,8 @@ def setup_check_text() -> str:
 def describe_error(e: Exception) -> str:
     """A failed send, in words the person setting up chat can act on.
 
-    A requests error's text can carry the workflow URL with its &sig= secret,
-    so only its kind is shown.
+    A requests error's text can carry the URL it called, so only its kind is
+    shown.
     """
     if isinstance(e, requests.RequestException):
         return _(
@@ -399,10 +342,9 @@ def describe_error(e: Exception) -> str:
 
 
 def error_hint(error: str) -> str:
-    """What a Teams Workflows or Slack refusal usually means, for the person setting it up."""
+    """What a Slack refusal usually means, for the person setting it up."""
     return {
         "no_token": _("Add the Slack bot token and save first."),
-        "no_webhook": _("Add the workflow URL and save first."),
         "invalid_auth": _(
             "Slack doesn't accept the bot token: copy it again from your Slack app (OAuth & Permissions)."
         ),
@@ -419,18 +361,6 @@ def error_hint(error: str) -> str:
             "Invite the Slack app to the channel (/invite @your-app), then test again."
         ),
         "ratelimited": _("Slack is limiting requests: wait a minute and try again."),
-        "http_401": _(
-            "The workflow refused the caller: its URL has no &sig= part, or the trigger's 'Who can trigger the flow' isn't Anyone."
-        ),
-        "http_403": _(
-            "The workflow refused the caller: check that the trigger's 'Who can trigger the flow' is Anyone."
-        ),
-        "http_404": _(
-            "No workflow at that URL: the flow was deleted, or the URL was copied before the flow was saved."
-        ),
-        "http_405": _(
-            "That URL isn't a workflow's HTTP URL (for example a link to a Teams message). Copy the HTTP URL from the flow's trigger."
-        ),
     }.get(error, "")
 
 
@@ -439,6 +369,37 @@ def direct_not_sent_message() -> str:
         return _(
             "{0} wasn't found in Slack. Use the same email in Slack and here."
         ).format(frappe.session.user)
+    if get_settings().email_when_unreachable:
+        return _(
+            "Only the escalation channel was tested. The TBO Copilot bot can't reach you yet (no personal chat with it, or it is off in HDS Copilot Settings): people it can't reach get their reminders by email."
+        )
     return _(
-        "Only the escalation channel was tested. Without a Direct Message Workflow URL, people get their reminders by email."
+        "Only the escalation channel was tested. The TBO Copilot bot can't reach you yet (no personal chat with it, or it is off in HDS Copilot Settings), and people it can't reach get no reminder in chat or by email: turn on 'Email people who can't be reached in chat' to email them."
+    )
+
+
+def nothing_sent_message() -> str:
+    from helpdesk.copilot import teams
+
+    settings = get_settings()
+    if settings.platform == SLACK:
+        return _(
+            "Nothing was sent: you weren't found in Slack, and there is no escalation channel ID."
+        )
+    channel = settings.get("teams_bot_channel")
+    if not channel:
+        return _(
+            "Nothing was sent: the TBO Copilot bot can't reach you and has no escalation channel. Turn the bot on (HDS Copilot Settings → Teams bot), open a personal chat with it, or pick its escalation channel."
+        )
+    # a channel is picked, but the bot couldn't post there (CodeRabbit, PR #423)
+    if not teams.enabled():
+        return _(
+            "Nothing was sent: the TBO Copilot bot is off. Turn it on in HDS Copilot Settings → Teams bot."
+        )
+    if not teams.can_post(channel):
+        return _(
+            "Nothing was sent: the TBO Copilot bot can't reach you, and it is no longer in its escalation channel. Add the bot back to that channel or pick another, and open a personal chat with it."
+        )
+    return _(
+        "Nothing was sent: the TBO Copilot bot can't reach you, and its post in the escalation channel failed (see the Error Log). Open a personal chat with the bot."
     )
