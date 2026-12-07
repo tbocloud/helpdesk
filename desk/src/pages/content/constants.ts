@@ -86,6 +86,8 @@ export interface ContentPost {
   /** for the team: an example or source to follow */
   reference_link?: string;
   brief?: string;
+  /** the idea of the post, the Sheet's Concept column */
+  concept?: string;
   writer?: string;
   designer?: string;
   marketer?: string;

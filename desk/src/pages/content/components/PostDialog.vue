@@ -142,6 +142,16 @@
               maxlength="140"
             />
           </div>
+          <FormControl
+            :model-value="form.concept"
+            type="textarea"
+            :rows="2"
+            :label="__('Concept')"
+            :placeholder="
+              __('e.g. Mother and daughter, a scripted emotional reel')
+            "
+            @update:model-value="(v: string) => (form.concept = joinMalayalamSigns(v))"
+          />
           <!-- one point per line: Enter starts the next point, so three points read as
                three lines, each at the left edge, and the box grows with them. Tidied on
                blur and save, not per keystroke: rewriting the value moved the cursor to
@@ -518,6 +528,7 @@ const open = defineModel<boolean>("open", { default: false });
 const emit = defineEmits<{ (e: "saved"): void }>();
 
 const EMPTY = {
+  concept: "",
   title: "",
   customer: "",
   branch: "",
