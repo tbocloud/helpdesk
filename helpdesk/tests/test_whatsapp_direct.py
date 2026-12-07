@@ -1088,6 +1088,20 @@ class TestTheAccountsSettings(WhatsAppCase):
             self.assertNotIn(value, frappe.as_json(doc.as_dict()))
             self.assertEqual(doc.get_password(field), value)
 
+    def test_a_system_users_token_is_kept_whole(self):
+        # Arun, 7 Dec 2026: Meta's system-user token is 204 characters, and the form cut it at
+        # Frappe's default length of 140
+        self.assertEqual(
+            frappe.get_meta(ACCOUNT).get_field("access_token").length, 1000
+        )
+        token = "EAA" + "x" * 201
+        doc = frappe.get_doc(ACCOUNT, self.account.name)
+        doc.access_token = token
+        doc.save(ignore_permissions=True)
+        self.assertEqual(
+            frappe.get_doc(ACCOUNT, doc.name).get_password("access_token"), token
+        )
+
 
 class TestOneMessageAllTheWay(WhatsAppFakes, PurposesCase):
     """A customer's WhatsApp message straight from Meta: kept, a Messages ticket, its purpose
