@@ -75,7 +75,8 @@
         <LucideInfo class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         {{
           __(
-            "No GST on this price. Pick a tax template in Change pricing, or set the company's default one on the ERP site."
+            "No {0} on this price. Pick a tax template in Change pricing, or set the company's default one on the ERP site.",
+            taxName
           )
         }}
       </p>
@@ -188,9 +189,10 @@ import LucideExternalLink from "~icons/lucide/external-link";
 import LucideInfo from "~icons/lucide/info";
 import LucideReceipt from "~icons/lucide/receipt";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
-import type { Proposal } from "./proposals";
+import { useTaxName, type Proposal } from "./proposals";
 
 const props = defineProps<{ proposal: Proposal; editable: boolean }>();
+const taxName = useTaxName();
 const emit = defineEmits<{
   (e: "price"): void;
   (e: "changed", proposal: Proposal): void;
