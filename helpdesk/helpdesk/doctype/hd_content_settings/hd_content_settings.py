@@ -20,7 +20,15 @@ DEFAULT_PORTAL_CODE_SUBJECT = "Your content portal sign-in code"
 DEFAULT_PORTAL_CODE_MESSAGE = """<p>Hi {customer},</p>
 <p>Your one-time code to open your content calendar is:</p>
 <p style="font-size:28px;font-weight:700;letter-spacing:4px;">{otp}</p>
-<p>It expires in {otp_expiry_minutes} minutes. If you didn't ask for it, you can ignore this email.</p>
+<p>The code works for {otp_expiry_hours} hours. If you didn't ask for it, you can ignore this email.</p>
+<p><a href="{portal_link}">{portal_link}</a></p>"""
+
+DEFAULT_MANAGER_REVIEW_SUBJECT = "{posts} posts are waiting for your approval"
+DEFAULT_MANAGER_REVIEW_MESSAGE = """<p>Hi,</p>
+<p>{sent_by} sent you {posts} posts to approve before they go to the client.</p>
+<p>Open the content portal and sign in with this one-time code:</p>
+<p style="font-size:28px;font-weight:700;letter-spacing:4px;">{otp}</p>
+<p>The code works for {otp_expiry_hours} hours.</p>
 <p><a href="{portal_link}">{portal_link}</a></p>"""
 
 # kind -> (subject field, message field, default subject, default message, placeholders)
@@ -37,7 +45,14 @@ TEMPLATES = {
         "portal_code_message",
         DEFAULT_PORTAL_CODE_SUBJECT,
         DEFAULT_PORTAL_CODE_MESSAGE,
-        ("customer", "otp", "otp_expiry_minutes", "portal_link"),
+        ("customer", "otp", "otp_expiry_minutes", "otp_expiry_hours", "portal_link"),
+    ),
+    "manager_review": (
+        "manager_review_subject",
+        "manager_review_message",
+        DEFAULT_MANAGER_REVIEW_SUBJECT,
+        DEFAULT_MANAGER_REVIEW_MESSAGE,
+        ("posts", "sent_by", "otp", "otp_expiry_hours", "portal_link"),
     ),
 }
 

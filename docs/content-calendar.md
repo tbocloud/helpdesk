@@ -754,8 +754,9 @@ How it's enforced:
 
 ## Approval: the client, then the Digital Marketing Head
 
-Statuses run Idea → Drafting → Design → Internal Review → Client Review → **Head Review** →
-Approved → Scheduled → Published (Changes Requested and Cancelled on the side). Head Review
+Statuses run Idea → Drafting → Design → Internal Review → (**Manager Approved**, see below) →
+Client Review → **Head Review** → Approved → Scheduled → Published (Changes Requested and
+Cancelled on the side). Head Review
 means the client approved and the **Digital Marketing Head** (role `Digital Marketing Head`,
 created on install and migrate by `content_team.ensure_role()`) hasn't yet.
 
@@ -812,6 +813,78 @@ frontend as `authStore.isDmHead`.
 delivery report counts it under In review; the client portal shows it to the client as
 "Approved · final check" and counts it with their approved posts. The legacy calendar import
 still maps "Client Approved" straight to Approved (old calendars, already past both approvals).
+
+## Manager approval, before the client (owner's request, 2026-12-07)
+
+A manager can approve posts in the content portal before they go to the client.
+
+1. **Board:** editors (`canEditContent`) get a checkbox on every card in Idea, Drafting,
+   Design, Internal Review, Manager Approved or Changes Requested (`MANAGER_SENDABLE`, the
+   same list in `constants.ts` and `hd_content_post.py`). Picking any shows a sticky bar at
+   the bottom: "N entries selected", Clear and **Send for manager approval**. A **Select all**
+   checkbox at the end of the filter row picks every listed entry that can be sent (ticked,
+   half-ticked or empty; folded earlier days aren't included). The same row has a chip per
+   approval stage (Internal Review, Manager Approved, Client Review, Changes Requested, Head
+   Review; `STATUS_CHIPS`, shown when the period has any), so picking a stage and then Select
+   all picks just that stage's entries. The selection lives in `ContentCalendar.vue` (`v-model:selected` on `ContentBoard`), so
+   cancelling the dialog keeps it and a successful send clears it; a reload drops picks
+   that are gone or can no longer be sent.
+2. **Dialog** (`ManagerApprovalDialog.vue`): lists the picked posts and takes **several
+   emails** (`EmailMultiSelect`, agents or any typed address), with the managers asked
+   lately as one-click chips (`content_portal.get_manager_access`, the last 8 distinct).
+3. **Send** (`content_portal.send_for_manager_approval(posts, emails)`, all posts or none):
+   each post's `manager_approvers` table is replaced with the emails, `manager_requested_by`
+   is set, an earlier manager decision is cleared and the post moves to **Internal Review**
+   (`HDContentPost.send_to_manager`, which refuses other statuses). Each manager gets the
+   **Manager approval email** (Settings → Content, placeholders `{posts}`, `{sent_by}`,
+   `{otp}`, `{otp_expiry_hours}`, `{portal_link}`) with a sign-in code. Every portal code,
+   the client's too, works for **24 hours** (`OTP_TTL_SECONDS`; people open the email hours
+   later). The link carries the account it is about (`&customer=`, kept after the code is
+   entered), so an address that is both a manager and a client contact lands on the right
+   list: the manager email on Manager approval, the client email on that customer or branch. A manager who got
+   a code under a minute ago gets no second email (the shared resend wait); the desk says
+   so, and they still see the new posts when they sign in.
+4. **Portal:** a manager signs in at `/content-portal` with that email and the code like a
+   client (`request_code`/`verify_code` accept an email with posts waiting on it). The
+   account picker's first entry is **Manager approval** (`MANAGER_ACCOUNT`), listing the
+   posts sent to them in Internal Review or Manager Approved, each with its client. The page
+   is the client's page in a manager mode (`DATA.manager`): the same cards, filters, select
+   all and **Approve** / **Approve selected**, and Comment; there is no Request changes
+   (a manager's notes go in a comment, which lands on the post's timeline as
+   "email (manager)"). With posts waiting on them, the manager's page opens on **All
+   months · Awaiting review** (the client's still opens on the current month): posts sent
+   for approval can be dated in any month. A post without copy is named by its post type,
+   then its ID, on both pages. A **Customer** picker beside the month ("All customers" or one
+   client or branch, each with its count) narrows the list, tiles, filter counts and select
+   all to that client; it filters in the page, since each post already carries its client. On both
+   pages, once the last post in the chosen filter is decided (say Approve selected empties
+   "Awaiting review"), the list falls back to All instead of showing an empty view.
+5. **Approve** (`approve`/`approve_many` dispatch on status: Internal Review is the
+   manager's, Client Review the client's) → **Manager Approved**, with `manager_decided_by`
+   and `manager_decided_on`, an Info comment, and a bell/Teams note to whoever sent it.
+6. **Then the client:** **Send portal email** (the header button) picks the customer, branch
+   and address as before, and lists that client's **Manager Approved entries publishing in
+   the period the calendar shows** (`get_portal_access(customer, branch, start, end)` →
+   `ready`, from the server so the board's filters can't hide any), all ticked, with Select
+   all. Sending moves the ticked ones to Client Review (`send_portal_access(..., posts)`) and
+   the client sees them; with none ticked, or none in the period, it only sends the link.
+   Only editors move posts (others get an empty list). The manager stops seeing a post once
+   it reaches the client. (The board's selection bar has no portal email button: the dialog
+   is the one place to send entries to the client.)
+
+**Storage:** the managers' emails reuse the `HD Customer Branch Approver` row (email, name)
+as `HD Content Post.manager_approvers`; its readers for branches filter on the parent type, so
+posts never count as branches.
+
+**Not enforced:** sending to a manager is optional. A post can still go from Internal Review
+straight to Client Review, and an editor can set Manager Approved in the status select (no
+`manager_decided_by` then). Tasks never move a Manager Approved post (it isn't one of the
+early `STAGES`).
+
+**Elsewhere:** Manager Approved is amber "in review" on the board, calendar and status pill,
+under In review in the delivery report, in production on the In progress page ("Sending to
+the client"), and the Tasks view says parts wait on "sending to the client". It shows no
+client approval chip.
 
 ## Client approval colour
 

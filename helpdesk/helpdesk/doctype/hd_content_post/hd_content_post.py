@@ -39,6 +39,9 @@ READY_STATUSES = ("Approved", "Scheduled", "Published")
 CLIENT_REVIEW = "Client Review"
 # the client said yes; the Digital Marketing Head approves it before it can go out
 HEAD_REVIEW = "Head Review"
+# a manager approved it in the content portal; it waits to be sent to the client
+INTERNAL_REVIEW = "Internal Review"
+MANAGER_APPROVED = "Manager Approved"
 # Posts in these statuses are done with, so they never need a reminder or a missed alert
 CLOSED_STATUSES = ("Published", "Cancelled")
 REMINDER_WINDOW_HOURS = 48
@@ -63,7 +66,9 @@ DONE_TASK_STATUSES = ("Completed", "Cancelled")
 # publishing ends the post's open work; cancelling the post cancels it
 CLOSE_TASKS_AS = {"Published": "Completed", "Cancelled": "Cancelled"}
 # a finished task moves an early post forward (never back)
-STAGES = ("Idea", "Drafting", "Design", "Internal Review")
+STAGES = ("Idea", "Drafting", "Design", INTERNAL_REVIEW)
+# a post can go to a manager while it's being made, or after someone asked for changes
+MANAGER_SENDABLE = (*STAGES, MANAGER_APPROVED, "Changes Requested")
 NEXT_STATUS_AFTER = {
     "Writer": "Design",
     "Designer": "Internal Review",
@@ -616,9 +621,12 @@ class HDContentPost(Document):
         users = [
             u for field in NEXT_PERSON.get(self.status, ()) for u in self.people(field)
         ]
-        if self.status == "Internal Review":
+        if self.status == INTERNAL_REVIEW:
             users.append(self.owner)
         message = _("{0} ({1}) is now {2}: your turn.")
+        if self.status == MANAGER_APPROVED:
+            users.append(self.manager_requested_by or self.owner)
+            message = _("{0} ({1}) was approved by the manager: send it to the client.")
         if self.status == HEAD_REVIEW:
             users.extend(head_approvers())
             message = _("{0} ({1}) was approved by the client and needs your approval.")
@@ -904,12 +912,14 @@ class HDContentPost(Document):
             ),
         )
 
-    def comment_from_portal(self, email: str, text: str):
+    def comment_from_portal(self, email: str, text: str, as_manager: bool = False):
         self.add_comment(
             "Comment",
             escape_html(text),
             comment_email=email,
-            comment_by=_("{0} (client)").format(email),
+            comment_by=(_("{0} (manager)") if as_manager else _("{0} (client)")).format(
+                email
+            ),
         )
 
     def ensure_awaiting_client(self):
@@ -917,6 +927,44 @@ class HDContentPost(Document):
             frappe.throw(
                 _("{0} is no longer waiting for your review").format(self.label)
             )
+
+    # --- the manager's approval in the content portal, before the client's ---
+
+    def send_to_manager(self, emails: list[str]):
+        """Ask these managers to approve the post in the portal; it waits in Internal Review.
+
+        A new request replaces the last one, so an earlier approval no longer counts.
+        """
+        if self.status not in MANAGER_SENDABLE:
+            frappe.throw(
+                _("{0} is {1}, so it can't go to a manager for approval.").format(
+                    self.label, _(self.status)
+                )
+            )
+        self.set("manager_approvers", [{"email": email} for email in emails])
+        self.manager_requested_by = frappe.session.user
+        self.manager_decided_by = None
+        self.manager_decided_on = None
+        self.status = INTERNAL_REVIEW
+        self.save()
+
+    def is_manager(self, email: str) -> bool:
+        return email in {
+            (row.email or "").strip().lower() for row in self.manager_approvers
+        }
+
+    def approve_as_manager(self, email: str):
+        if self.status != INTERNAL_REVIEW:
+            frappe.throw(
+                _("{0} is no longer waiting for your approval").format(self.label)
+            )
+        self.status = MANAGER_APPROVED
+        self.manager_decided_by = email
+        self.manager_decided_on = now_datetime()
+        self.save(ignore_permissions=True)
+        self.add_comment(
+            "Info", _("Manager approved in the content portal ({0})").format(email)
+        )
 
 
 def project_customer_fields() -> list[str]:

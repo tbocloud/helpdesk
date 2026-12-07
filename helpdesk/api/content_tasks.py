@@ -335,6 +335,7 @@ def waiting_review(post_status: str) -> str | None:
     """Who a post in a review stage waits on, worded to follow "Waiting on"."""
     return {
         "Internal Review": _("internal review"),
+        "Manager Approved": _("sending to the client"),
         "Client Review": _("the client's approval"),
         "Head Review": _("the Digital Marketing Head's approval"),
     }.get(post_status)
