@@ -431,6 +431,15 @@ def channel_tests() -> list[dict]:
         ),
     ]
     day = frappe.utils.getdate()
+    # where a department's summary goes when its own channel can't take it: the escalation
+    # channel, and nowhere when none is picked (CodeRabbit, PR #423)
+    fallback = (
+        _("its summaries go to the escalation channel until then")
+        if settings.get("teams_bot_channel")
+        else _(
+            "its summaries are not posted until then: there is no escalation channel either"
+        )
+    )
     with_channel = [
         (row.department, row.get("bot_channel"))
         for row in frappe.get_doc(standup.SETTINGS).get("departments") or []
@@ -455,7 +464,7 @@ def channel_tests() -> list[dict]:
                 ),
                 bot_channel,
                 _("no channel"),
-                _("its summaries go to the escalation channel until then"),
+                fallback,
             )
         )
     if not slack and not with_channel:
@@ -466,6 +475,10 @@ def channel_tests() -> list[dict]:
                 None,
                 _(
                     "no department has its own channel (Settings → Stand-up); their summaries go to the escalation channel"
+                )
+                if settings.get("teams_bot_channel")
+                else _(
+                    "no department has its own channel (Settings → Stand-up), and there is no escalation channel: summaries are not posted"
                 ),
             )
         )

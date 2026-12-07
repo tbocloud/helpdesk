@@ -379,10 +379,27 @@ def direct_not_sent_message() -> str:
 
 
 def nothing_sent_message() -> str:
-    if get_settings().platform == SLACK:
+    from helpdesk.copilot import teams
+
+    settings = get_settings()
+    if settings.platform == SLACK:
         return _(
             "Nothing was sent: you weren't found in Slack, and there is no escalation channel ID."
         )
+    channel = settings.get("teams_bot_channel")
+    if not channel:
+        return _(
+            "Nothing was sent: the TBO Copilot bot can't reach you and has no escalation channel. Turn the bot on (HDS Copilot Settings → Teams bot), open a personal chat with it, or pick its escalation channel."
+        )
+    # a channel is picked, but the bot couldn't post there (CodeRabbit, PR #423)
+    if not teams.enabled():
+        return _(
+            "Nothing was sent: the TBO Copilot bot is off. Turn it on in HDS Copilot Settings → Teams bot."
+        )
+    if not teams.can_post(channel):
+        return _(
+            "Nothing was sent: the TBO Copilot bot can't reach you, and it is no longer in its escalation channel. Add the bot back to that channel or pick another, and open a personal chat with it."
+        )
     return _(
-        "Nothing was sent: the TBO Copilot bot can't reach you and has no escalation channel. Turn the bot on (HDS Copilot Settings → Teams bot), open a personal chat with it, or pick its escalation channel."
+        "Nothing was sent: the TBO Copilot bot can't reach you, and its post in the escalation channel failed (see the Error Log). Open a personal chat with the bot."
     )

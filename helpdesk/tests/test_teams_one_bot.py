@@ -821,6 +821,55 @@ class TestATestOfEachKind(SendersCase):
         self.assertEqual(len(self.posts_to(TEAM)), 2)  # escalation + error digest only
         self.assertEqual(self.posts_to(INFRA), [])
 
+    def test_without_an_escalation_channel_a_dead_department_channel_says_nothing_goes(
+        self,
+    ):
+        # CodeRabbit, PR #423: no escalation channel, so its summaries are not posted anywhere
+        self.chat(teams_infra_channel=self.infra)
+        set_standup_settings(
+            departments=[{"department": self.with_bot, "bot_channel": self.infra}]
+        )
+        self.channel(INFRA).db_set("active", 0)  # the bot left the channel
+        self.addCleanup(self.channel(INFRA).db_set, "active", 1)
+        result = call_as_user(MANAGER[0], API + "send_test_of_each_kind")
+        rows = {row["kind"]: row for row in result["results"]}
+        summary = rows[f"Stand-up summary: {self.with_bot}"]
+        self.assertIn("no longer in its channel", summary["outcome"])
+        self.assertIn("not posted until then", summary["outcome"])
+        self.assertNotIn("go to the escalation channel", summary["outcome"])
+
+    def test_no_department_channel_and_no_escalation_channel_says_nothing_goes(self):
+        set_standup_settings(departments=[])
+        self.chat()
+        result = call_as_user(MANAGER[0], API + "send_test_of_each_kind")
+        outcomes = {row["kind"]: row["outcome"] for row in result["results"]}
+        self.assertIn("summaries are not posted", outcomes["Stand-up summary"])
+        self.chat(teams_bot_channel=self.general)
+        result = call_as_user(MANAGER[0], API + "send_test_of_each_kind")
+        outcomes = {row["kind"]: row["outcome"] for row in result["results"]}
+        self.assertIn(
+            "their summaries go to the escalation channel", outcomes["Stand-up summary"]
+        )
+
+    def test_the_desk_test_says_why_a_picked_escalation_channel_got_nothing(self):
+        # CodeRabbit, PR #423: a picked channel is never called missing
+        self.chat()
+        self.assertIn(
+            "has no escalation channel", chat_notifications.nothing_sent_message()
+        )
+        self.chat(teams_bot_channel=self.general)
+        said = chat_notifications.nothing_sent_message()
+        self.assertIn("its post in the escalation channel failed", said)
+        self.assertNotIn("has no escalation channel", said)
+        self.channel(TEAM).db_set("active", 0)  # the bot left the channel
+        self.addCleanup(self.channel(TEAM).db_set, "active", 1)
+        said = chat_notifications.nothing_sent_message()
+        self.assertIn("no longer in its escalation channel", said)
+        make_copilot_settings(teams_bot_enabled=0)
+        self.assertIn(
+            "the TBO Copilot bot is off", chat_notifications.nothing_sent_message()
+        )
+
     def test_a_picked_channel_the_bot_cant_post_in_is_not_called_missing(self):
         self.chat(teams_bot_channel=self.general)
         make_copilot_settings(teams_bot_enabled=0)
