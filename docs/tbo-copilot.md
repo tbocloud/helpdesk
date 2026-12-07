@@ -816,15 +816,24 @@ is the guard**:
     "galom") is never matched to a site by part of its name, even when the book was rebuilt a minute ago: the domain may have been added in Press
     since, and the book is rebuilt for it. Part of a Press name ("galom", "galom.tbo365") is
     matched at once, as before;
-  - a Press that refuses Site Domain (401, 403, 404, 417) leaves the main domains; one that is busy
-    or unreachable part way keeps the domains already known for the sites it did not reach, and
-    one that can't be read at all keeps the book as it was;
+  - a Press that refuses Site Domain (401, 403, 404, 417) leaves the main domains in the book (what
+    is stored in the database keeps the domains already known for the sites it did not list); one
+    that is busy or unreachable part way keeps the domains already known for the sites it did not
+    reach, and one that can't be read at all keeps the book as it was. Only the first 100 of a
+    site's domains are read (`SITE_DOMAINS_LIMIT`); an answer that long may be cut, so the site
+    keeps the domains already known for it, unless Press now lists one under another site. One
+    rebuild runs at a time (a lock on the site; a second waits up to 10 minutes, then keeps the
+    book as it was, and Frappe leaves a "Filelock: Failed to aquire" Error Log). Each reads what
+    the one before it wrote and commits its own before letting the lock go, so a slower one never
+    writes an older book over a newer one;
   - a **site card's Site URL** (HDS Site Registry with a Press Site) finds its Press site too, in
     Press's spelling, except a site Press took that domain from (a card not updated since the
     domain moved or was removed): the one Press has just said no longer has it, or one the address
     book saw lose it. Each rebuild keeps, in `removed`, the domains a site whose domains Press
-    listed no longer has, carried from book to book until Press gives the domain back to that
-    site; a Press that could not list a site's domains removes nothing. What the last book saw
+    listed in full no longer has, or whose domain Press now lists under another site (a domain is
+    one site's), carried from book to book until Press gives the domain back to that site;
+    otherwise a Press that refused, failed or cut a site's list removes none of its domains, and a
+    later full list without one still records the removal. What the last book saw
     and `removed` are kept in the database (HDS Copilot Settings' hidden *Press domains seen*,
     written only by the rebuild), so a cache emptied by a restart forgets no removed domain. Site names are compared
     without case, as Press compares them.
@@ -919,9 +928,11 @@ is the guard**:
       failed (**Failed**: "Press could not update … (Recovered)"). Press lists no field that ties
       an update to its build, but an earlier deploy's update of the site, or one made in Press
       while this one built, comes before the build ended, and a later deploy's after this one's:
-      neither is taken for this one's. Only updates made before the group's next successful
-      build ended count (a failed one changes no site; Press is asked for that build on its own,
-      the earliest end first, so any number of builds between them never hides it): a site this deploy never updated is not
+      neither is taken for this one's. Only updates made before the group's next deploy's build
+      ended count: the earliest-ending successful build made after this one, of another deploy
+      candidate (a second build of this deploy's own candidate is still this deploy; a failed
+      build changes no site). Press is asked for that build on its own, so any number of builds
+      between them never hides it: a site this deploy never updated is not
       decided by the later deploy's update; it stays followed (Not known after two hours). The
       sites are read 20 at a time (`UPDATE_BATCH`), oldest update first, so a deploy of many sites
       still ends; when Press's answer for a batch is cut at its limit, each site still without an

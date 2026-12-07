@@ -4631,13 +4631,15 @@ def make_copilot_settings(templates: dict[str, str] | None = None, **values):
 
 
 def make_site_registry(
-    customer: str,
+    customer: str | None,
     connection: str | None = None,
     environment: str = "Production",
     apps: list[dict] | None = None,
+    ignore_mandatory: bool = False,
     **kwargs,
 ):
-    """Creates an HDS Site Registry row for `customer`; `apps` rows are `{app, repository, branch, deployed_commit}`."""
+    """Creates an HDS Site Registry row for `customer`; `apps` rows are `{app, repository, branch, deployed_commit}`.
+    With `ignore_mandatory`, a bare site card (e.g. only `site_url` and `press_site`) for tests that need no customer."""
     return frappe.get_doc(
         {
             "doctype": "HDS Site Registry",
@@ -4647,7 +4649,36 @@ def make_site_registry(
             "apps": apps or [],
             **kwargs,
         }
-    ).insert(ignore_permissions=True)
+    ).insert(ignore_permissions=True, ignore_mandatory=ignore_mandatory)
+
+
+def press_filters_keep(row: dict, filters: dict, skip: tuple = ()) -> bool:
+    """Whether a fake Press keeps `row` for a get_list's `filters` (fields in `skip` are not
+    compared): a plain value is equality; ["is", "set"|"not set"], ["!=", x], [">", x] and
+    [">=", x] as Frappe reads them, times compared as text. A row without the field passes ">=",
+    as the tests' builds without a time do."""
+    for key, value in filters.items():
+        if key in skip:
+            continue
+        have = row.get(key)
+        if not isinstance(value, list):
+            if have != value:
+                return False
+            continue
+        op, want = value
+        if op == "is":
+            ok = bool(have) == (want == "set")
+        elif op == "!=":
+            ok = have != want
+        elif op == ">":
+            ok = bool(have) and str(have) > want
+        elif op == ">=":
+            ok = str(have or want) >= want
+        else:
+            raise AssertionError(f"filter {op} not faked")
+        if not ok:
+            return False
+    return True
 
 
 def make_copilot_run(ticket: str, state: str = "Queued", **values):

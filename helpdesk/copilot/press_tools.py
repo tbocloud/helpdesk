@@ -26,6 +26,8 @@ from frappe.utils import (
     get_fullname,
     now_datetime,
 )
+from frappe.utils.file_lock import LockTimeoutError
+from frappe.utils.synchronization import filelock
 
 from helpdesk.copilot import actions, press
 from helpdesk.copilot.press import PressError
@@ -55,6 +57,13 @@ DOMAINS_RETRY_MINUTES = 10
 # Settings' hidden Press domains seen), so a cache emptied by a restart forgets no removed domain
 # (a fresh-eyes review of PR #416)
 DOMAINS_SEEN = "press_domains_seen"
+# a site's Site Domain rows read in one call: an answer this long may be cut at the limit, so it
+# removes none of the site's domains (CodeRabbit, PR #420)
+SITE_DOMAINS_LIMIT = 100
+# one rebuild of the address book at a time, so a slower one that read Press earlier never writes
+# its book over a newer one's (CodeRabbit, PR #420); a second one waits this long, then gives up
+DOMAINS_LOCK = "copilot_press_domains"
+DOMAINS_LOCK_WAIT_SECONDS = 600
 # what Press answers when it does not let Copilot read a doctype at all (not permitted, not allowed,
 # no such doctype), as against a busy or unreachable Press, which is asked again (CodeRabbit,
 # PR #416): without Site Domain the main domains alone are the book; without Release Pipeline a
@@ -304,15 +313,33 @@ def refresh_site_domains() -> dict:
     from Press, into the address book. A site's main domain comes with the site list
     (`host_name`); Press lists a site's other domains (Site Domain) only one site at a time, hence
     one call per site. A Press that refuses those leaves the main domains; a Press that can't be
-    read keeps the book as it was."""
+    read keeps the book as it was. One rebuild runs at a time; one that waited too long for
+    another keeps the book as it was."""
     if not press.configured():
         return {}
+    try:
+        with filelock(DOMAINS_LOCK, timeout=DOMAINS_LOCK_WAIT_SECONDS):
+            return _rebuild_site_domains()
+    except LockTimeoutError:
+        return domain_book()
+
+
+def _rebuild_site_domains() -> dict:
+    """refresh_site_domains, under its lock. Only a site whose whole domain list Press gave counts
+    as reached; the others keep, in what is stored, the domains already known for them, so a
+    refused or cut-off list never loses who had a domain, and a later list without it still
+    records the removal (CodeRabbit, PR #420)."""
+    # read what the rebuild before this one wrote: this job's earlier reads (before the lock) would
+    # otherwise show the database as it was then (a fresh-eyes review of PR #420)
+    frappe.db.commit()  # only reads so far; runs in the daily job or its queue - nosemgrep
     try:
         sites = list_sites(status=None)
     except PressError:
         return domain_book()
     before = domains_seen() or domain_book()
-    domains, main, reached = {}, {}, set()
+    known = before.get("domains") or {}
+    domains, main, reached, cut = {}, {}, set(), []
+    refused = False
     for site in sites:
         host = (site.get("host_name") or "").lower()
         if host and host != site["name"].lower():
@@ -320,29 +347,43 @@ def refresh_site_domains() -> dict:
     for site in sites:
         try:
             rows = press.get_list(
-                "Site Domain", {"site": site["name"]}, ["domain", "site"], limit=50
+                "Site Domain",
+                {"site": site["name"]},
+                ["domain", "site"],
+                limit=SITE_DOMAINS_LIMIT,
             )
         except PressError as e:
-            if e.status not in NOT_READABLE:
+            if e.status in NOT_READABLE:
+                # this Press does not list a site's domains: the book keeps the main ones
+                refused = True
+            else:
                 # Press busy or unreachable part way: the sites not reached keep the domains
                 # already known for them (CodeRabbit, PR #416)
-                for domain, owner in (before.get("domains") or {}).items():
-                    if owner not in reached:
-                        domains.setdefault(domain, owner)
-            # else this Press does not list a site's domains: the main ones stay
+                _keep_known(domains, known, reached)
             break
-        reached.add(site["name"])
         for row in rows or []:
             domain = (row.get("domain") or "").lower()
             if domain and domain != site["name"].lower():
                 domains.setdefault(domain, site["name"])
+        if len(rows or []) >= SITE_DOMAINS_LIMIT:
+            # perhaps cut at the limit: the domains not in it are not known to be gone; kept
+            # after every site is read, so a domain Press now lists under another site goes there
+            cut.append(site["name"])
+            continue
+        reached.add(site["name"])
+    for name in cut:
+        _keep_known(domains, known, reached, only=name)
+    seen = dict(domains)
+    if refused:
+        _keep_known(seen, known, reached)
     removed = _removed_domains(before, domains, reached)
     # written only here, in the daily job (or its rebuild soon after a new domain)
     frappe.db.set_single_value(
         "HDS Copilot Settings",
         DOMAINS_SEEN,
-        json.dumps({"domains": domains, "removed": removed}, sort_keys=True),
+        json.dumps({"domains": seen, "removed": removed}, sort_keys=True),
     )
+    frappe.db.commit()  # written before the lock is let go, for the next rebuild - nosemgrep
     book = {
         "domains": domains,
         "main": main,
@@ -351,6 +392,14 @@ def refresh_site_domains() -> dict:
     }
     frappe.cache().set_value(DOMAINS_KEY, book, expires_in_sec=DOMAINS_KEEP_SECONDS)
     return book
+
+
+def _keep_known(domains: dict, known: dict, reached: set, only: str | None = None):
+    """Into `domains`, each domain `known` gave a site Press did not list in full this time (or
+    only `only`), unless another site has it now."""
+    for domain, owner in known.items():
+        if owner not in reached and (only is None or owner == only):
+            domains.setdefault(domain, owner)
 
 
 def domains_seen() -> dict:
@@ -367,9 +416,10 @@ def domains_seen() -> dict:
 
 def _removed_domains(before: dict, domains: dict, reached: set) -> dict:
     """{domain: [sites that lost it]}, carried from book to book: a site whose domains Press
-    listed this time and no longer has one it had, and what earlier books kept, less a site that
-    has the domain again. Only sites Press listed count, so a Press that could not list them
-    removes nothing. A site card never gives such a site back (_domain_owner)."""
+    listed in full this time and no longer has one it had, or one whose domain Press now lists
+    under another site (a domain is one site's), and what earlier books kept, less a site that has
+    the domain again. Otherwise a site Press did not list in full loses nothing. A site card never
+    gives such a site back (_domain_owner)."""
     removed = {}
     for domain, sites in (before.get("removed") or {}).items():
         now = (domains.get(domain) or "").lower()
@@ -377,7 +427,8 @@ def _removed_domains(before: dict, domains: dict, reached: set) -> dict:
         if kept:
             removed[domain] = kept
     for domain, site in (before.get("domains") or {}).items():
-        if site in reached and domains.get(domain) != site:
+        now = domains.get(domain)
+        if now != site and (site in reached or now is not None):
             removed[domain] = sorted({*removed.get(domain, []), site.lower()})
     return removed
 
