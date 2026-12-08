@@ -3,8 +3,10 @@
 // hub-proposals-api.md).
 import type { Tone } from "@/components/tone";
 import { PROPOSAL_OPTIONS_CACHE } from "@/pages/divisions/divisions";
+import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { createResource, toast } from "frappe-ui";
+import { computed } from "vue";
 
 export type ProposalStatus =
   | "Draft"
@@ -125,6 +127,18 @@ export interface Questionnaire {
 
 /** Skipped: this client doesn't need the step. Not used: the chain started after it. */
 export type StepSkipStatus = "Skipped" | "Not used";
+/** The sales tax's name in the active division's country: GST in India, VAT in the Gulf
+ * divisions (KSA, UAE). Without a division the hub is India's, so GST. */
+export function useTaxName() {
+  const auth = useAuthStore();
+  return computed(() => {
+    const country = auth.divisions.find(
+      (d) => d.name === auth.activeDivision
+    )?.country;
+    return !country || country === "India" ? "GST" : "VAT";
+  });
+}
+
 /** a proposal made and sent by hand, recorded with the file that went */
 export const SENT_OUTSIDE = "Sent outside";
 /** that proposal accepted by the client, as a person recorded: done, and not undone */
@@ -714,6 +728,34 @@ export interface ProposalOptions {
   proposal_letter_head?: string | null;
   /** the switched-on client document types, in the chain's order */
   document_types?: DocumentType[];
+  /** send_proposal takes a subject; absent on a site before it */
+  email_subject?: boolean;
+  /** the team's wording a proposal's Send starts with, placeholders unfilled ("": blank) */
+  email_template?: EmailTemplate;
+}
+
+export interface EmailTemplate {
+  subject: string;
+  message: string;
+}
+
+/** What a proposal email template may say; the Send dialog fills them in. */
+export const EMAIL_PLACEHOLDERS = [
+  "client",
+  "contact",
+  "title",
+  "my_name",
+] as const;
+export type EmailPlaceholder = (typeof EMAIL_PLACEHOLDERS)[number];
+
+/** `{client}` and the rest replaced; anything else in braces stays as typed. */
+export function fillEmailTemplate(
+  text: string,
+  values: Record<EmailPlaceholder, string>
+): string {
+  return text.replace(/\{(\w+)\}/g, (whole, key: string) =>
+    key in values ? values[key as EmailPlaceholder] : whole
+  );
 }
 
 /** A row of the lead's proposals (get_lead's `proposals`). */

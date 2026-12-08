@@ -54,8 +54,9 @@ reminder), and parts:
   customization & integration requirements) each box ticked is listed below the boxes with
   a notes field, kept only while it is ticked;
 - `yesno`: Yes / No questions; one with a `detail` label asks for it on a Yes (the website's
-  URL, the LinkedIn page, the social media links) and keeps it only then. Covered once
-  answered;
+  URL, the LinkedIn page, the social media links) and keeps it only then; one with an
+  `attach` label (the brochure, "Attach the brochure or company profile") offers a file on a
+  Yes and keeps it only then. Covered once answered;
 - `table`: rows of columns. Fixed `rows` (platforms, accounts) have their label as the
   first column; an open table (branches, stakeholders, action tracker) keeps the rows written
   in, up to 30, and starts in the dialog with one empty row; `blank_rows` is how many empty
@@ -65,10 +66,12 @@ reminder), and parts:
 
 Changes from the printed forms (2026-12-05, asked by the sales team): ERPNext drops
 "Registered company name"; **Website, online presence & company materials** is four Yes / No
-questions (website + URL, LinkedIn page + link, social media + links, brochure); **Primary
+questions (website + URL, LinkedIn page + link, social media + links, brochure + its file,
+added 2026-12-07); **Primary
 contact & key stakeholders** is an open table with a **Contact role** column; **Existing
 system & business challenges** is four fields: current operations, existing software,
-business challenges and notes; **ERP modules required** and **Customization & integration requirements** are tick boxes
+business challenges and notes; **ERP modules required** (Point of Sale (POS) added
+2026-12-07, before "Other modules") and **Customization & integration requirements** are tick boxes
 side by side, each option ticked getting notes;
 **Department-wise requirements** and **Documents / information to request** are gone, and
 so are "Top priority 1–3" and "Budget discussed"; stakeholders and the action trackers have
@@ -130,6 +133,16 @@ checklist may start at a later one, e.g. the Digital Marketing one after the lea
 changed). The controller keeps only the checklist's own items, each in its shape, text trimmed
 and capped at 5,000 characters; a save without notes keeps that meeting's notes.
 
+**An attached file** (the brochure): the dialog uploads it private and unattached
+(`FileUploadHandler`, as the checklist may not be saved yet) and the answer carries its File
+`file`. The controller keeps it only with a Yes, and only a File this person uploaded that is
+not attached elsewhere, or the one already kept; `file_url` and `file_name` are read from the
+File, never taken from the request. After each save (`on_update` → `attach_files`) the File is
+attached to the checklist (`attached_to_field` the item id). As the checklist has no desk role
+for salespeople, `HelpdeskFile.is_downloadable` (`overrides/file.py`) also opens a checklist's
+file for whoever may open its lead (`read_lead`); a refused or unreadable lead doesn't open it.
+A removed or replaced file stays as a File on the checklist.
+
 ## API (`helpdesk/api/lead_checklists.py`)
 
 Every call needs Leads (`require_leads`). Reading or writing a lead's checklist first reads the
@@ -153,7 +166,8 @@ who filled it in, progress) and teal table headings with thin rules:
 - **A meeting's summary** (`meeting_no`), `Checklist_<checklist>_<lead>_2nd_meeting`: that
   meeting's notes, then per section what it **covered** (item and notes), what is **still
   pending**, how many earlier meetings covered, the answered details and the filled table
-  rows. A section with nothing to show is left out. A meeting it wasn't saved at is refused.
+  rows. A section with nothing to show is left out. A Yes with a file prints
+  "Yes: <file name> attached". A meeting it wasn't saved at is refused.
 - **The full checklist** (a lead, no meeting): every meeting with who filled it in, when and
   its notes, then every section with each item's box, notes and the meeting that covered it;
   an empty answer prints "—".
@@ -175,5 +189,7 @@ gives either printed form.
 after the type changes, answers cleaned to their shapes, fixed and open tables, one checklist
 per lead, each item keeping the meeting it was covered in and each meeting its notes, at most
 ten meetings, tables without boxes, an unknown checklist refused, no access without the lead,
-the status, a meeting's number with its lead, the list's scope, search and meetings, and the
-full, meeting and blank PDFs.
+the status, a meeting's number with its lead, the list's scope, search and meetings, the
+brochure file (kept on a Yes and attached, someone else's upload dropped, opened by whoever
+may open the lead, named in the PDF; `test_utils.make_unattached_file`), and the full,
+meeting and blank PDFs.

@@ -80,7 +80,7 @@ sending `acting_user`; each maps 1:1 to `tbo_smart.api.hub_proposals.<same name>
 | `regenerate_section(name, index, force)`, `regenerate_proposal(name, force)`, `chat_edit(name, message)` | `chat_edit` refuses a blank message and caps it at 1,000 characters |
 | `get_pricing_form(name)`, `save_pricing(name, values)`, `request_approval(name, reason)` | A reason is required here too |
 | `delete_proposal(name)` | A draft only (the ERP site refuses one that went out); its draft quotation goes with it |
-| `share_proposal(name)`, `send_proposal(name, recipients, message, attach_pdf, cc)`, `create_revision(name)` | |
+| `share_proposal(name)`, `send_proposal(name, recipients, message, attach_pdf, cc, subject)`, `create_revision(name)` | A blank subject goes as none: the ERP site's own |
 | `save_questions(name, questions)`, `share_questionnaire(name)`, `send_questionnaire(name, recipients, message)`, `apply_answers(name)` | A BRD's client questionnaire (the questions as a list; blank recipients and message trimmed) |
 | `create_project_from_plan(plan)` | The hub project from an approved plan, once (see below) |
 | `create_project_from_proposal(proposal)` | The hub project from an accepted strategy proposal (Content / Digital Marketing leads), once; see [leads.md](leads.md#content-and-digital-marketing-leads) |
@@ -91,6 +91,7 @@ sending `acting_user`; each maps 1:1 to `tbo_smart.api.hub_proposals.<same name>
 | `create_project_from_lead(lead)` | The hub project straight from the lead, once, when no plan makes it (below) |
 | `upload_proposal_image(name, filename, content)`, `use_library_image(name, image)` | Images over 5 MB or not base64 are refused here before anything is sent |
 | `save_template(data)`, `set_default_letter_head(letter_head)` | |
+| `save_email_template(subject, message)` | The team's proposal email (below, The team's proposal email); anyone who uses Leads, the ERP site checks write on Lead and the lengths. Returns the options |
 | `get_proposal_library()`, `save_library_record(kind, data)`, `delete_library_record(kind, name)`, `upload_library_image(filename, content, data)`, `draft_library_module(module)` | Editors only (checked on the ERP site) |
 | `get_rate_card`, `save_rate_card(rows)`, `set_segment_rate(item_code, rate, segment)` | `hub_leads.*` of the same names |
 
@@ -259,7 +260,7 @@ choice never disappears silently.
 Then **ERPNext customisation** (each customisation's own
 price, or its days at the day rate), **Branch rollout** (the additional branches × the price per
 branch, or the ERP site's branch rate, `options.branch_rate`; with neither it says to set one and
-adds nothing), and the **Total before GST** in the ERP site's currency
+adds nothing), and the **Total before GST** (VAT for a Gulf division; `useTaxName` in `proposals.ts` names the tax from the active division's country: GST in India or with no division, VAT elsewhere) in the ERP site's currency
 (`options.currency`, INR when the site doesn't send it). A note says a module linked to an Item
 takes the segment's rate and that the quotation has the final figures. On **Generate** the basis and its
 prices go with the scoping; by Module the prices typed are set on the new proposal's modules by
@@ -300,7 +301,7 @@ points. In order:
    can't, its reason is shown in words. **No website** skips the read. Then what the client does
    and the industry, if still missing.
 2. **Pain points**, asked outright with multi-select chips (Manual payroll, No real-time stock,
-   GST filing is slow, Data in Excel; stored in English) plus a box for their own words or voice;
+   GST filing is slow (VAT … in a Gulf division), Data in Excel; stored in English) plus a box for their own words or voice;
    **Send** takes the picks and the text together, one a line in the profile.
 3. **What the client needs** (skipped when the requirements are filled) (typed, pasted or "Use the lead's notes"): kept as the requirements
    and, with the AI on, read into the form by the one extraction call (template, modules,
@@ -408,7 +409,7 @@ shows inline and stays on the page.
   **Edit proposal** below, asking first when there are unsaved edits; otherwise to the page
   before, or to the lead when the page was opened from a link; the New proposal page has the
   same), breadcrumb, status, **Share** (Copy link,
-  Download PDF, Print, Preview link), **Save changes** ("Saved" and off until something changes)
+  Download PDF, Preview link), **Save changes** ("Saved" and off until something changes)
   or **Create revision** once sent, and **Send** as the one primary action (**Send again** once
   sent). On a draft **Mark ready** sits beside it as a secondary button; once marked, **Reopen**.
   Send is off with unsaved edits and while the ERP site gives reasons (a draft's share blockers,
@@ -416,7 +417,12 @@ shows inline and stays on the page.
 - **Send dialog:** **To** typed by hand (the lead's email, or whom it was last sent to, filled
   in; several addresses separated by commas), an optional **Cc** (comma-separated, copied on the
   email; added 2026-12-03, needs TBO Smart's `cc` on `send_proposal`, which an older ERP site
-  ignores), a message and *Attach the PDF too*. On a draft it
+  ignores), a **Subject** (only when the options say `email_subject`, i.e. TBO Smart takes one;
+  blank: the ERP site's own, "{company}: our proposal"), a message and *Attach the PDF too*. For a
+  proposal (not the other documents) the subject and message start from the team's template
+  with its placeholders filled in, and a line under the message says so, with **Edit the
+  template** (or **Write one** while there is none) opening Settings → Rates and proposals; that
+  link is left out on a phone, where Settings doesn't open. On a draft it
   says that sending marks it ready first, and Send marks it ready (`finalise_proposal`) and then
   sends; if marking fails nothing is sent and the reason shows in the dialog. If the send itself
   fails, a draft this Send marked ready is reopened, so it is a draft again; should that reopen
@@ -432,8 +438,8 @@ shows inline and stays on the page.
   **"Share this draft?"**: it goes out as Send does but without an email (blocked the same way,
   e.g. pricing waiting for approval), then its link is copied. A draft's link shows the client
   nothing.
-- **Download PDF** (the ERP site's A4 PDF, a draft's through its preview) and **Print** (the
-  client's page with the print dialog).
+- **Download PDF** (the ERP site's A4 PDF, a draft's through its preview). Print was taken out
+  of the Share menu on 2026-12-07; the PDF covers printing.
 - **Can't send yet:** every reason in the ERP site's words; while a draft has no quotation (and
   the person may price it), a **Price the proposal** button there opens the pricing dialog, the
   same as the Investment section's. **With the client**
@@ -469,7 +475,7 @@ shows inline and stays on the page.
   the Acceptance. The Investment shows the pricing summary (`ProposalPricingSummary.vue`): the
   Quotation's number as a small staff-only reference linking to its desk form, its status, lines
   and discount, then the **net total, each tax line ("GST 18%") and the grand total**, the same
-  figures as the client's Investment section; "No GST on this price…" when it has no taxes.
+  figures as the client's Investment section; "No GST on this price…" (VAT for a Gulf division) when it has no taxes.
 - **Changes asked:** a revision the ERP site made because the client asked for changes shows who
   asked, when and their words at the top ("No reason given. Ask the client what to change." when
   they gave none).
@@ -576,6 +582,9 @@ division, so each division keeps its own templates and libraries
 ([divisions.md](divisions.md), The active division and the workspace URL).
 
 - **Segment rate card**, **Service rates**, **Proposal letter head** (as before).
+- **Proposal email**: the team's proposal email template (below), saved with the page's Save.
+  Unlike the rest of the page anyone who sees Leads may change it, and the read-only notice
+  says so. Shown once the ERP site sends `email_template`.
 - **Proposal templates** (`ProposalTemplateEditor.vue`): name, solution type, description, **Price**
   (With price / Without price, above), length
   guide, the **scoping questions** it asks, its **default modules**, the default packages and the
@@ -600,11 +609,34 @@ division, so each division keeps its own templates and libraries
   condition, order, solution types, enabled. An image: upload (PNG, JPEG, WebP up to 5 MB),
   title, alt text, the sections and modules it suits.
 
+### The team's proposal email
+
+The owner's request of 2026-12-08: salespeople edit the email a proposal goes out with, as a
+template. One template for the whole sales team, which anyone in sales may change (not only the
+preset editors): its **subject** (up to 140 characters) and **message** (up to 2,000). It lives
+on the ERP site (TBO Smart Settings → Proposal email subject / message), like the proposal
+templates, so each division has its own wording; a single hub-wide template would have given
+India and KSA one text. The options carry it as `email_template: {subject, message}`.
+
+The text is stored with its placeholders and the Send dialog fills them in
+(`fillEmailTemplate` in `proposals.ts`), so the salesperson sees the final words and can change
+them for this one client before sending: `{client}` (the lead's company, else its name),
+`{contact}` (the person on the lead), `{title}` (the proposal's title) and `{my_name}` (the
+sender's full name). Anything else in braces stays as typed. The link to the proposal always
+follows the message (the ERP site adds it). Blank subject or message: the ERP site's standard
+wording, as before. Only proposals use it; the other documents (quotation, BRD, agreement…) keep
+the ERP site's own wording, which names their type.
+
+Needs TBO Smart with `save_email_template`, `email_template` and `subject` on `send_proposal`
+(the `feat/proposal-email-subject` change). On an older ERP site the options carry neither, so
+Settings shows no Proposal email section and Send no Subject box: nothing changes.
+
 ## Tests
 
 `helpdesk/tests/test_proposals.py` with `test_utils.FakeCRM`: only people who use Leads; reads GET
 and writes POST to the proposals API as the signed-in person, with the arguments trimmed and
-typed; the rate card on the leads API; a reason required for an approval request; the ERP site's
+typed (the email subject and the team's email template among them, its placeholders sent as
+typed); the rate card on the leads API; a reason required for an approval request; the ERP site's
 reason reaching the page; an image upload checked here and then posted on; the default letter
 head; the letter head's HTML sanitised for the preview; the start flow (profile, website read,
 lead notes, extraction, create with scoping, requirements, profile and chat; a blank text

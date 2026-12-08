@@ -745,8 +745,8 @@ def make_tasky_user(email: str, full_name: str, roles: tuple[str, ...] = ()):
 
 
 def make_dm_head(email: str, full_name: str, *roles: str):
-    """Creates an agent with the Digital Marketing Head role, who approves posts after the
-    client, plus any other `roles` (e.g. "DM Coordinator")."""
+    """Creates an agent with the Digital Marketing Head role, who approves boosts and
+    leads the content team, plus any other `roles` (e.g. "DM Coordinator")."""
     from helpdesk.content_team import DM_HEAD_ROLE, ensure_role
 
     ensure_role()
@@ -4087,7 +4087,7 @@ def make_content_post_at(
     """Creates a Drafting HD Content Post going live at `publish_on` with `team` (e.g.
     {"writer": user, "designer": user}), so its role tasks are made and given out, then
     sets `values` (a later status such as Client Review or Changes Requested,
-    client_review_since, head_feedback …) straight in the database, past the post's
+    client_review_since, manager_feedback …) straight in the database, past the post's
     approval guards. Returns the post's name."""
     post = make_content_post(
         title,
@@ -4226,6 +4226,19 @@ def make_attachment(doctype: str, name: str, file_name: str, content: bytes, pri
             "file_name": file_name,
             "attached_to_doctype": doctype,
             "attached_to_name": name,
+            "is_private": private,
+            "content": content,
+        }
+    ).insert(ignore_permissions=True)
+
+
+def make_unattached_file(file_name: str, content: bytes = b"brochure", private=1):
+    """A File uploaded by the current user and not attached to anything yet, as the lead
+    checklist's brochure is before the checklist is saved."""
+    return frappe.get_doc(
+        {
+            "doctype": "File",
+            "file_name": file_name,
             "is_private": private,
             "content": content,
         }
