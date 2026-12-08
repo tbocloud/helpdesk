@@ -77,6 +77,52 @@ export function clientApproval(status: string): ClientApproval | null {
   return null;
 }
 
+export type ManagerApproval = "waiting" | "approved" | "changes" | "rejected";
+
+export type ApprovalFields = Pick<
+  ContentPost,
+  | "status"
+  | "manager_decision"
+  | "manager_feedback"
+  | "manager_requested_by"
+  | "head_feedback"
+>;
+
+// What the manager's approval looks like on a post, from `manager_decision` (reset each
+// time the post goes to a manager): waiting in Internal Review while a request is open
+// (sent, not decided); sent back with changes or rejected while the post is Changes
+// Requested and their notes stand (going to the client clears them); approved from
+// Manager Approved on. Nothing for posts never sent to a manager, back in the team's
+// hands, or cancelled.
+export function managerApproval(post: ApprovalFields): ManagerApproval | null {
+  if (post.status === "Internal Review")
+    return post.manager_requested_by && !post.manager_decision
+      ? "waiting"
+      : null;
+  if (post.status === "Changes Requested") {
+    if (!post.manager_feedback) return null;
+    if (post.manager_decision === "Rejected") return "rejected";
+    if (post.manager_decision === "Changes Requested") return "changes";
+    return null;
+  }
+  if (
+    post.manager_decision === "Approved" &&
+    !["Idea", "Drafting", "Design", "Cancelled"].includes(post.status)
+  )
+    return "approved";
+  return null;
+}
+
+// The client sent it back: Changes Requested that neither the manager nor the
+// Digital Marketing Head asked for.
+export function clientAskedForChanges(post: ApprovalFields): boolean {
+  return (
+    post.status === "Changes Requested" &&
+    !managerApproval(post) &&
+    !post.head_feedback
+  );
+}
+
 export interface ContentPost {
   name: string;
   title: string;
@@ -96,6 +142,13 @@ export interface ContentPost {
   meta_publish_on?: string;
   // a paid boost is or was running (Boost this post)
   meta_boosted?: number;
+  // the manager's decision in the content portal this round
+  manager_decision?: "" | "Approved" | "Changes Requested" | "Rejected" | null;
+  manager_feedback?: string | null;
+  // who sent it for manager approval (the latest round)
+  manager_requested_by?: string | null;
+  // set when the Digital Marketing Head sent it back this round
+  head_feedback?: string | null;
   caption?: string;
   /** for the team: an example or source to follow */
   reference_link?: string;
@@ -129,7 +182,7 @@ export interface RolePerson {
   due?: string | null;
 }
 
-export type TeamRole = (typeof TEAM_ROLES)[number]["field"];
+export type TeamRole = typeof TEAM_ROLES[number]["field"];
 
 // each role keeps its colour across the board's role boxes and the Tasks view's cards;
 // full class strings so Tailwind's scanner keeps them
