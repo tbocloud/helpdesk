@@ -36,6 +36,8 @@ from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     CLIENT_REVIEW,
     INTERNAL_REVIEW,
     MANAGER_APPROVED,
+    MANAGER_CHANGES_DECISION,
+    MANAGER_REJECTED_DECISION,
 )
 from helpdesk.helpdesk.doctype.hd_customer.hd_customer import add_customer_contact
 from helpdesk.helpdesk.doctype.hd_customer_branch.hd_customer_branch import (
@@ -425,6 +427,7 @@ def get_portal_posts(account: str, session: dict) -> list[dict]:
     """What the client sees for one of their accounts (a customer, or a branch they
     approve for): client-stage posts with their images. The manager account holds the
     posts sent to the signed-in email for manager approval."""
+    or_filters = None
     if account == MANAGER_ACCOUNT:
         filters = {"name": ("in", manager_posts(session["email"]) or [""])}
         fields = MANAGER_FIELDS
@@ -441,6 +444,7 @@ def get_portal_posts(account: str, session: dict) -> list[dict]:
     posts = frappe.get_all(
         "HD Content Post",
         filters=filters,
+        or_filters=or_filters,
         fields=list(fields),
         order_by="publish_on asc",
         limit=MAX_POSTS,
@@ -484,7 +488,11 @@ def approve_many(posts: str | list):
     approved = []
     statuses = {}
     for post in posts:
-        session, doc = require_post(post)
+        # one another manager already sent back is out of sight now: skip it, not fail all
+        exists = frappe.db.exists("HD Content Post", cstr(post))
+        doc = frappe.get_doc("HD Content Post", exists) if exists else None
+        if not doc or not session_sees(session, doc):
+            continue
         if doc.status not in (CLIENT_REVIEW, INTERNAL_REVIEW):
             continue
         approve_post(session, doc)
