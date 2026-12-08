@@ -7,7 +7,7 @@
           'Messages to TBO Copilot in Teams or the panel in the last 30 days that it did not understand, or answered only by asking which one was meant. The most common are the next requests to teach it.'
         )
       "
-      :count="missed.data ? rows.length : undefined"
+      :count="data ? data.total : undefined"
     >
       <p
         v-if="rows.length"
@@ -17,10 +17,20 @@
         {{
           __(
             "{0} not understood · {1} asked which one",
-            String(counts.notUnderstood),
-            String(counts.askedWhich)
+            String(data?.not_understood ?? 0),
+            String(data?.asked_which ?? 0)
           )
         }}
+        <template v-if="data && data.total > rows.length">
+          ·
+          {{
+            __(
+              "showing the newest {0} of {1}",
+              String(rows.length),
+              String(data.total)
+            )
+          }}
+        </template>
       </p>
       <ul v-if="rows.length" class="border-t border-outline-gray-1">
         <li
@@ -55,7 +65,7 @@
           </p>
         </li>
       </ul>
-      <p v-else-if="missed.data" class="px-4 pb-4 text-sm text-ink-gray-5">
+      <p v-else-if="data" class="px-4 pb-4 text-sm text-ink-gray-5">
         {{ __("Copilot understood every message in the last 30 days.") }}
       </p>
       <div
@@ -65,7 +75,7 @@
       <ErrorMessage
         v-else-if="missed.error"
         class="px-4 pb-4"
-        :message="errorText(missed.error)"
+        :message="errorText(missed.error, __('Couldn\'t read the list'))"
       />
     </SectionCard>
   </div>
@@ -90,15 +100,21 @@ type Missed = {
   answer: string;
 };
 
+// the newest 300 of the window, with the counts of all of it
+type MissedList = {
+  days: number;
+  rows: Missed[];
+  total: number;
+  not_understood: number;
+  asked_which: number;
+};
+
 const missed = createResource({
   url: `${BOARD_API}.not_understood`,
   params: { days: 30 },
   auto: true,
 });
 useBoardRefresh(missed);
-const rows = computed(() => (missed.data as Missed[] | undefined) || []);
-const counts = computed(() => ({
-  notUnderstood: rows.value.filter((r) => r.missed === "Not understood").length,
-  askedWhich: rows.value.filter((r) => r.missed === "Asked which").length,
-}));
+const data = computed(() => missed.data as MissedList | undefined);
+const rows = computed(() => data.value?.rows || []);
 </script>

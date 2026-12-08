@@ -948,8 +948,9 @@ def handle_activity(activity: dict) -> dict | None:
     return None
 
 
+# the address ends at the quote it started with: "…/O'Brien/report.pdf" keeps its apostrophe
 LINK_RE = re.compile(
-    r"""<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", re.I | re.S
+    r"""<a\b[^>]*?\bhref\s*=\s*(["'])(.+?)\1[^>]*>(.*?)</a>""", re.I | re.S
 )
 
 
@@ -960,11 +961,11 @@ def message_text(html: str) -> str:
     from html import unescape
 
     def keep(found):
-        url = unescape(found.group(1)).strip()
-        label = frappe.utils.strip_html_tags(found.group(2)).strip()
+        url = unescape(found.group(2)).strip()
+        label = frappe.utils.strip_html_tags(found.group(3)).strip()
         if not url.lower().startswith(("http://", "https://")) or url in label:
-            return found.group(2)
-        return f"{found.group(2)} ({url})"
+            return found.group(3)
+        return f"{found.group(3)} ({url})"
 
     return frappe.utils.strip_html_tags(LINK_RE.sub(keep, html or "")).strip()
 

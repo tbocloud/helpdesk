@@ -57,9 +57,10 @@ def known_issues(status: str | None = None) -> list[dict]:
 
 @frappe.whitelist()
 @agent_only
-def not_understood(days: int = 30) -> list[dict]:
+def not_understood(days: int = 30) -> dict:
     """What people asked TBO Copilot in its chat that it didn't understand, or answered only by
-    asking which one they meant (Phase 41): for the Agent Managers."""
+    asking which one they meant (Phase 41), with the counts of the whole window: for the Agent
+    Managers."""
     from helpdesk.copilot import colleague
 
     return colleague.not_understood(int(days or 30))

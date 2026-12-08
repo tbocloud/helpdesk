@@ -27,6 +27,7 @@ MEMORY = "HDS Copilot Memory"
 RECENT_KEEP = 20
 PREFERENCES_KEEP = 20
 SUMMARY_EVERY = 20
+SUMMARY_BUDGET = 16000  # characters of newer messages the summary is written from
 KEEP_DAYS = 90
 KINDS = ("ticket", "task", "pull", "site", "app")
 
@@ -224,19 +225,51 @@ def shown(user: str) -> dict:
 OPEN_TASK_STATES = ("Completed", "Cancelled", "Template")
 
 
+WORK_SHOWN = 10
+
+
+def assigned_to(user: str, doctype: str) -> list[str]:
+    """The documents of `doctype` assigned to exactly this person (their open ToDos)."""
+    return frappe.get_all(
+        "ToDo",
+        filters={"allocated_to": user, "reference_type": doctype, "status": "Open"},
+        pluck="reference_name",
+        distinct=True,
+    )
+
+
+def _readable(user: str, doctype: str, rows: list) -> list:
+    """The first WORK_SHOWN rows the person may read (in Teams the session is the bot's, so each
+    row is checked for them)."""
+    out = []
+    for row in rows:
+        if frappe.has_permission(doctype, "read", doc=row.name, user=user):
+            out.append(row)
+            if len(out) == WORK_SHOWN:
+                break
+    return out
+
+
 def working_set(user: str) -> dict:
     """Their open tasks, the open pull requests of those tasks, their open tickets and what waits
-    for their decision, as they are now (never stored)."""
+    for their decision, as they are now (never stored). Only what is assigned to them and they
+    may still read."""
     from helpdesk.copilot import assistant
 
-    assigned = f'%"{user}"%'
-    tasks = frappe.get_all(
-        "Task",
-        filters={"_assign": ["like", assigned], "status": ["not in", OPEN_TASK_STATES]},
-        fields=["name", "subject", "status", "exp_end_date"],
-        order_by="exp_end_date asc",
-        limit=10,
-    )
+    tasks = []
+    names = assigned_to(user, "Task")
+    if names:
+        tasks = _readable(
+            user,
+            "Task",
+            frappe.get_all(
+                "Task",
+                filters={"name": ["in", names], "status": ["not in", OPEN_TASK_STATES]},
+                fields=["name", "subject", "status", "exp_end_date"],
+                order_by="exp_end_date asc",
+                limit=WORK_SHOWN * 3,
+            ),
+        )
     pulls = []
     if tasks:
         pulls = frappe.get_all(
@@ -257,16 +290,23 @@ def working_set(user: str) -> dict:
             order_by="modified desc",
             limit=10,
         )
-    tickets = frappe.get_all(
-        "HD Ticket",
-        filters={
-            "_assign": ["like", assigned],
-            "status_category": ["in", ("Open", "Paused")],
-        },
-        fields=["name", "subject", "status"],
-        order_by="modified desc",
-        limit=10,
-    )
+    tickets = []
+    names = assigned_to(user, "HD Ticket")
+    if names:
+        tickets = _readable(
+            user,
+            "HD Ticket",
+            frappe.get_all(
+                "HD Ticket",
+                filters={
+                    "name": ["in", names],
+                    "status_category": ["in", ("Open", "Paused")],
+                },
+                fields=["name", "subject", "status"],
+                order_by="modified desc",
+                limit=WORK_SHOWN * 3,
+            ),
+        )
     return {
         "tasks": [dict(t) for t in tasks],
         "pulls": [dict(p) for p in pulls],
@@ -381,11 +421,12 @@ def summarise(user: str):
     chats = _chats(user)
     if not chats:
         return
+    before = doc.summary_through
     rows = frappe.get_all(
         MESSAGE,
         filters={
             "chat": ["in", chats],
-            **({"creation": [">", doc.summary_through]} if doc.summary_through else {}),
+            **({"creation": [">", before]} if before else {}),
         },
         fields=["direction", "text", "card", "creation"],
         order_by="creation asc",
@@ -393,19 +434,26 @@ def summarise(user: str):
     )
     if not rows:
         return
-    lines = []
+    # whole messages up to the budget: the summary is through the last one the model read, and
+    # the rest wait for the next summary
+    lines, size, through = [], 0, None
     for m in rows:
         card = frappe.parse_json(m.card) if m.card else {}
         said = (m.text or "") + (
             " " + " ".join(card.get("lines") or []) if card else ""
         )
         who = "Engineer" if m.direction == "In" else "Copilot"
-        lines.append(f"{who}: {' '.join(cut_secrets(said).split())[:500]}")
+        line = f"{who}: {' '.join(cut_secrets(said).split())[:500]}"
+        if lines and size + len(line) + 1 > SUMMARY_BUDGET:
+            break
+        lines.append(line)
+        size += len(line) + 1
+        through = m.creation
     try:
         result = call_haiku(
             SUMMARY_PROMPT,
             "Summary so far:\n<<<\n{0}\n>>>\n\nNewer messages:\n<<<\n{1}\n>>>".format(
-                doc.summary or "(none)", "\n".join(lines)[:16000]
+                doc.summary or "(none)", "\n".join(lines)
             ),
             job="assistant",
         )
@@ -418,13 +466,19 @@ def summarise(user: str):
     if not summary:
         frappe.cache.set_value(_failed_key(user), 1, expires_in_sec=3600)
         return
-    doc.db_set(
-        {
-            "summary": cut_secrets(str(summary))[:4000],
-            "summary_through": rows[-1].creation,
-        },
-        update_modified=False,
+    # saved only while the memory is as the model read it: a "forget everything" meanwhile moved
+    # summary_through, and the old summary must not come back (one statement, so no race)
+    t = frappe.qb.DocType(MEMORY)
+    query = (
+        frappe.qb.update(t)
+        .set(t.summary, cut_secrets(str(summary))[:4000])
+        .set(t.summary_through, through)
+        .where(t.name == user)
     )
+    query = query.where(
+        t.summary_through.isnull() if before is None else t.summary_through == before
+    )
+    query.run()
 
 
 def prune(days: int = KEEP_DAYS):

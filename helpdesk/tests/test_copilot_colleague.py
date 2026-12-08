@@ -161,6 +161,35 @@ class TestMemory(ColleagueCase):
         job = self.ai.jobs(person_memory.SUMMARY_PROMPT)[0]
         self.assertIn("hello 0", job[2])
 
+    def test_the_summary_is_through_the_messages_the_model_read(self):
+        for i in range(3):
+            self.say(f"hello {i} " + "x" * 600)
+        self.ai.summary = "They said hello."
+        # room for one long message and its short answer
+        with patch.object(person_memory, "SUMMARY_BUDGET", 1100):
+            person_memory.summarise(self.dev)
+            first = self.ai.jobs(person_memory.SUMMARY_PROMPT)[-1][2]
+            self.assertIn("hello 0", first)
+            self.assertNotIn("hello 1", first)
+            # the ones left out are read by the next summary, not skipped
+            person_memory.summarise(self.dev)
+            second = self.ai.jobs(person_memory.SUMMARY_PROMPT)[-1][2]
+        self.assertNotIn("hello 0", second)
+        self.assertIn("hello 1", second)
+
+    def test_a_summary_finished_after_forget_everything_is_not_kept(self):
+        self.say("what about ticket 0312?")
+
+        def forgotten_meanwhile(
+            system_prompt, user_message, ticket_name=None, job=None
+        ):
+            person_memory.forget(self.dev, "everything")
+            return {"response": {"summary": "They asked about ticket 0312."}, "cost": 0}
+
+        with patch("helpdesk.ai_engine.call_haiku", side_effect=forgotten_meanwhile):
+            person_memory.summarise(self.dev)
+        self.assertFalse(frappe.db.get_value(person_memory.MEMORY, self.dev, "summary"))
+
     def test_a_failed_summary_is_not_tried_at_every_message(self):
         for i in range(12):
             self.say(f"hello {i}")
@@ -225,10 +254,18 @@ class TestNotUnderstood(ColleagueCase):
         self.assertEqual(self.incoming("fix it").missed, "Asked which")
         self.assertFalse(self.incoming("what is waiting for me?").missed)
 
-        rows = colleague.not_understood()
-        mine = {r["text"]: r for r in rows if r["user"] == self.dev}
+        listed = colleague.not_understood()
+        mine = {r["text"]: r for r in listed["rows"] if r["user"] == self.dev}
         self.assertEqual(set(mine), {"can you summarise my week?", "fix it"})
         self.assertIn("Which ticket should Copilot fix?", mine["fix it"]["answer"])
+
+        # the counts are of the whole window, also past the rows shown
+        with patch.object(colleague, "MISSED_SHOWN", 1):
+            newest = colleague.not_understood()
+        self.assertEqual(len(newest["rows"]), 1)
+        self.assertEqual(newest["total"], listed["total"])
+        self.assertGreaterEqual(newest["not_understood"], 1)
+        self.assertGreaterEqual(newest["asked_which"], 1)
 
         frappe.set_user(self.dev)
         with self.assertRaises(frappe.PermissionError):
@@ -270,6 +307,21 @@ class TestWrittenReplies(ColleagueCase):
             self.assertEqual(
                 reply[0]["title"], "I am not sure what you need.", invented
             )
+
+    def test_references_are_compared_whole(self):
+        facts = "helpdesk #312, commit a1b2c3d4e5f6, https://github.com/x/y/pull/312"
+        self.assertEqual(colleague.unknown_refs("See helpdesk #312.", facts), [])
+        self.assertEqual(colleague.unknown_refs("See helpdesk #31.", facts), ["31"])
+        self.assertEqual(colleague.unknown_refs("It is a1b2c3d.", facts), [])
+        self.assertIn(
+            "https://github.com/x/y/pull/31",
+            colleague.unknown_refs("Open https://github.com/x/y/pull/31", facts),
+        )
+
+    def test_the_help_examples_are_not_facts(self):
+        self.ai.written = "TASK-2026-00123 is done."
+        reply = self.say("is my task done?")
+        self.assertEqual(reply[0]["title"], "I am not sure what you need.")
 
     def test_a_failing_writer_leaves_the_code_sentences(self):
         self.ai.written = RuntimeError("the AI is down")
@@ -367,6 +419,33 @@ class TestDeployUpdates(ColleagueCase):
         self.assertIn(("site", "demo-tbo"), remembered)
         self.assertIn(("app", "tbo_desktop"), remembered)
 
+    def test_the_deploys_waiting_are_this_bench_groups(self):
+        from helpdesk.copilot import actions
+
+        for title, action, group in (
+            ("Deploy tbo_desktop on bench-0015", "deploy", "bench-0015"),
+            ("Deploy on bench-00150", "deploy", "bench-00150"),
+            ("Restart bench-0015", "restart", "bench-0015"),
+        ):
+            frappe.get_doc(
+                {
+                    "doctype": actions.ACTION,
+                    "kind": "Press",
+                    "title": title,
+                    "status": actions.PENDING,
+                    "requested_by": self.dev,
+                    "expires_at": add_to_date(now_datetime(), hours=2),
+                    "payload": json.dumps({"action": action, "args": {"name": group}}),
+                }
+            ).insert(ignore_permissions=True)
+        reply = self.say(
+            "any updates on demo-tbo?", {"intent": "deploy_updates", "site": "demo-tbo"}
+        )[0]
+        waiting = [ln for ln in reply["lines"] if ln.startswith("Already waiting")]
+        self.assertEqual(
+            waiting, ["Already waiting for approval: Deploy tbo_desktop on bench-0015"]
+        )
+
     def test_an_app_with_nothing_new_says_so(self):
         reply = self.say(
             "anything new for helpdesk on demo-tbo?",
@@ -404,7 +483,7 @@ class TestMyWork(ColleagueCase):
             }
         ).insert(ignore_permissions=True)
         ticket = make_ticket(subject="Invoice totals wrong").name
-        frappe.db.set_value("HD Ticket", ticket, "_assign", json.dumps([self.dev]))
+        make_assignment("HD Ticket", ticket, self.dev)
 
         reply = self.say("what am I working on?", {"intent": "my_work"})[0]
         words = self.words(reply)
@@ -412,6 +491,23 @@ class TestMyWork(ColleagueCase):
         self.assertNotIn(done, words)
         self.assertIn("Pull request helpdesk_client #6: The go-live connector", words)
         self.assertIn(f"Ticket {ticket}: Invoice totals wrong", words)
+
+    def test_only_their_own_assignments_are_their_work(self):
+        from helpdesk.test_utils import make_assignment, make_project, make_task
+
+        # "_" is a wildcard in LIKE: sam_dev must not see samXdev's work
+        sam = create_agent("sam_dev@example.com").name
+        other = create_agent("samXdev@example.com").name
+        project = make_project("Colleague work").name
+        task = make_task(project, "Someone else's work").name
+        make_assignment("Task", task, other)
+        ticket = make_ticket(subject="Someone else's ticket").name
+        make_assignment("HD Ticket", ticket, other)
+        work = person_memory.working_set(sam)
+        self.assertEqual((work["tasks"], work["tickets"]), ([], []))
+        self.assertEqual(
+            [t["name"] for t in person_memory.working_set(other)["tasks"]], [task]
+        )
 
 
 class TestPullRequests(PullCase):
@@ -517,6 +613,54 @@ class TestPullRequests(PullCase):
             "Asked which",
         )
 
+    def test_someone_off_its_task_is_not_shown_the_pull_request(self):
+        outsider = create_agent("pulls.outsider@example.com").name
+        self.assertFalse(
+            frappe.has_permission("Task", "read", self.task, user=outsider)
+        )
+        reply = self.say(f"github.com/{REPO}/pull/7 how is it?", user=outsider)
+        self.assertEqual(len(reply), 1)
+        self.assertIn("I can't show you demo-alpha-app #7", reply[0]["lines"][0])
+        self.assertNotIn("Cap the discount", json.dumps(reply))
+        self.assertFalse(
+            [i for i in person_memory.recent(outsider) if i["kind"] == "pull"]
+        )
+
+    def test_an_unknown_repository_is_asked_for_not_guessed(self):
+        frappe.get_doc(
+            {
+                "doctype": "HD Pull Request",
+                "repo": REPO,
+                "number": 7,
+                "title": "Something",
+                "task": self.task,
+                "state": "Open",
+            }
+        ).insert(ignore_permissions=True)
+        text = "how is unindexed_repo #7?"
+        reply = self.say(
+            text, {"intent": "pull_request", "repo": "unindexed_repo", "pr": "7"}
+        )
+        self.assertEqual(reply[0]["title"], "Which repository is unindexed_repo?")
+        self.assertEqual(
+            frappe.db.get_value(MESSAGE, {"text": text}, "missed"), "Asked which"
+        )
+        # when the AI's reading names no repository, the name in the message is enough
+        self.assertEqual(
+            self.say(
+                "and unindexed_repo #7 merge it",
+                {"intent": "pull_request", "pr_action": "merge"},
+            )[0]["title"],
+            "Which repository is unindexed_repo?",
+        )
+
+    def test_a_task_named_only_in_its_branch_is_found(self):
+        pull = self.gh.pulls[7]
+        pull["title"], pull["body"] = "Cap the discount", ""
+        pull["head"]["ref"] = f"feature/{self.task}-cap"
+        _status, offer = self.say(f"github.com/{REPO}/pull/7 merge it")
+        self.assertEqual(offer["title"], "Hand demo-alpha-app #7 to Copilot?")
+
     def test_ready_for_approval_shows_copilot_card_to_who_may_decide(self):
         self.take()
         frappe.db.set_value(pulls.PR, self.rec().name, "state", "Ready for approval")
@@ -565,6 +709,13 @@ class TestTeamsText(FrappeTestCase):
                 '<a href="https://github.com/x/y/pull/6">https://github.com/x/y/pull/6</a> merge it'
             ),
             "https://github.com/x/y/pull/6 merge it",
+        )
+        # the address ends at its own quote
+        self.assertEqual(
+            message_text(
+                '<a href="https://example.com/O\'Brien/report.pdf">report</a>'
+            ),
+            "report (https://example.com/O'Brien/report.pdf)",
         )
 
 

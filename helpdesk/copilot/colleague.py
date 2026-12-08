@@ -91,58 +91,144 @@ def known_repos() -> list[str]:
     return sorted(found)
 
 
-def full_repo(named: str) -> str | None:
-    """`owner/name` for a repository named in full or by its name alone (when only one has it)."""
+def repos_named(named: str) -> list[str]:
+    """`owner/name` of the repositories a name means: itself when written in full, else every
+    known one with that name."""
     named = (named or "").strip().strip("/").lower()
     if not named:
-        return None
-    repos = known_repos()
+        return []
     if "/" in named:
-        return named
-    matches = [r for r in repos if r.split("/", 1)[1] == named]
-    return matches[0] if len(matches) == 1 else None
+        return [named]
+    return [r for r in known_repos() if r.split("/", 1)[1] == named]
+
+
+def full_repo(named: str) -> str | None:
+    """`owner/name` for a repository named in full or by its name alone (when only one has it)."""
+    found = repos_named(named)
+    return found[0] if len(found) == 1 else None
+
+
+class RepoNotKnown(Exception):
+    """The message names a repository that is not one known one: never another's pull request."""
+
+    def __init__(self, named: str, choices: list[str]):
+        super().__init__(named)
+        self.named, self.choices = named, choices
+
+
+def _repo_like(word: str) -> bool:
+    """ "helpdesk_client" in "helpdesk_client #6" names a repository; "PR" in "PR #6" doesn't."""
+    return bool(re.search(r"[_.-]", word)) or bool(repos_named(word))
 
 
 def pulls_named(
     user: str, intent: dict, text: str
 ) -> tuple[list[tuple[str, int]], bool]:
     """([(repo, number)], from the memory): the pull request(s) the message means. One when it is
-    clear; several to ask which; none when nothing points at one."""
+    clear; several to ask which; none when nothing points at one. Only ones the person may see
+    are offered from the hub's list (`may_see_row`). RepoNotKnown when the repository it names
+    is unknown, or several have that name."""
     text = text or ""
     url = PR_URL_RE.search(text)
     if url:
         return [(f"{url.group(1)}/{url.group(2)}".lower(), int(url.group(3)))], False
-    number = intent.get("pr") or ""
-    repo = full_repo(intent.get("repo") or "")
+    number = str(intent.get("pr") or "").strip().lstrip("#")
+    named = (intent.get("repo") or "").strip()
     ref = PR_REF_RE.search(text)
-    if ref and not (repo and number):
-        repo = repo or full_repo(ref.group(1))
+    if ref:
+        word = ref.group(1).rstrip(".-")
+        if not named and _repo_like(word):
+            named = word
         number = number or ref.group(2)
     if not number and (found := PR_NUMBER_RE.search(text)):
         number = found.group(1)
-    number = int(number) if str(number).isdigit() else 0
+    number = int(number) if number.isdigit() else 0
+    repo = None
+    if named:
+        choices = repos_named(named)
+        if len(choices) != 1:
+            raise RepoNotKnown(named, choices)
+        repo = choices[0]
     if repo and number:
         return [(repo, number)], False
     if number:
         rows = frappe.get_all(
             "HD Pull Request",
             filters={"number": number, "state": ["in", ("Open", "Draft")]},
-            fields=["repo", "number"],
+            fields=["name", "repo", "number"],
         )
-        candidates = {(r.repo.lower(), int(r.number)) for r in rows}
+        candidates = {
+            (r.repo.lower(), int(r.number)) for r in rows if may_see_row(user, r.name)
+        }
         for item in person_memory.recent(user):
             if item["kind"] == "pull" and item["ref"].endswith(f"#{number}"):
                 candidates.add(_split_ref(item["ref"]))
         return sorted(candidates), False
-    title = _title_in(text)
+    title = _title_in(user, text)
     if title:
         return title, False
-    # "merge it": the pull request they talked about last, then their own open ones
+    # "merge it": the pull request they talked about last, then their own open ones (of the
+    # repository they named, when they named one)
     latest = person_memory.latest(user, "pull", hours=24)
-    if latest:
+    if latest and (not repo or _split_ref(latest[0]["ref"])[0] == repo):
         return [_split_ref(latest[0]["ref"])], True
     work = person_memory.working_set(user)
-    return [(p["repo"].lower(), int(p["number"])) for p in work["pulls"]], False
+    return [
+        (p["repo"].lower(), int(p["number"]))
+        for p in work["pulls"]
+        if not repo or p["repo"].lower() == repo
+    ], False
+
+
+def may_see_row(user: str, name: str) -> bool:
+    """The hub's rule for an HD Pull Request (`tasky.permissions.pull_request_has_permission`)."""
+    return bool(frappe.has_permission("HD Pull Request", "read", doc=name, user=user))
+
+
+def pull_text(pull: dict) -> str:
+    """Where a pull request names its task: its title, its description and its branch."""
+    return "\n".join(
+        [
+            pull.get("title") or "",
+            pull.get("body") or "",
+            (pull.get("head") or {}).get("ref") or "",
+        ]
+    )
+
+
+def may_see_pull(user: str, repo: str, number: int, pull: dict) -> bool:
+    """Whether the person may see the pull request (what GitHub said with the hub's token): as
+    the hub shows an HD Pull Request, to a Tasky admin or whoever may read its task (the linked
+    one, or one its title, description or branch names); and to whoever may approve it when
+    Copilot follows it."""
+    from helpdesk.copilot import pulls
+    from helpdesk.github_sync import TASK_REF
+    from helpdesk.tasky.permissions import is_tasky_admin
+
+    if is_tasky_admin(user):
+        return True
+    rows = frappe.get_all(
+        "HD Pull Request", filters={"repo": repo, "number": number}, pluck="name"
+    )
+    if any(may_see_row(user, name) for name in rows):
+        return True
+    followed = frappe.get_all(
+        pulls.PR,
+        filters={"repo": repo, "number": number, "state": ["in", pulls.OPEN_STATES]},
+        pluck="name",
+    )
+    tasks = {t.upper() for t in TASK_REF.findall(pull_text(pull))}
+    tasks |= {frappe.db.get_value(pulls.PR, name, "task") or "" for name in followed}
+    if any(
+        task
+        and frappe.db.exists("Task", task)
+        and frappe.has_permission("Task", "read", task, user=user)
+        for task in tasks
+    ):
+        return True
+    return any(
+        not pulls.may_decide(frappe.get_doc(pulls.PR, name), user) for name in followed
+    )
 
 
 def _split_ref(ref: str) -> tuple[str, int]:
@@ -150,9 +236,9 @@ def _split_ref(ref: str) -> tuple[str, int]:
     return repo, int(number) if number.isdigit() else 0
 
 
-def _title_in(text: str) -> list[tuple[str, int]]:
+def _title_in(user: str, text: str) -> list[tuple[str, int]]:
     """A pull request named by its title ("can you merge fix(copilot): Infrastructure Senior…"):
-    an open one whose title's first words are in the message."""
+    an open one the person may see whose title's first words are in the message."""
     words = " ".join(text.split()).lower()
     if len(words) < 12:
         return []
@@ -160,14 +246,16 @@ def _title_in(text: str) -> list[tuple[str, int]]:
     for row in frappe.get_all(
         "HD Pull Request",
         filters={"state": ["in", ("Open", "Draft")]},
-        fields=["repo", "number", "title"],
+        fields=["name", "repo", "number", "title"],
         order_by="modified desc",
         limit=200,
     ):
         title = " ".join((row.title or "").split()).lower()
-        if len(title) >= 12 and title[:40] in words:
+        if len(title) >= 12 and title[:40] in words and may_see_row(user, row.name):
             found.append((row.repo.lower(), int(row.number)))
-    return found[:5]
+            if len(found) == 5:
+                break
+    return found
 
 
 def items_of(intent: dict, user: str) -> list[dict]:
@@ -239,7 +327,28 @@ def pull_reply(user: str, chat, intent: dict, text: str) -> list[dict]:
     from helpdesk.copilot import assistant, github
     from helpdesk.copilot.github import GitHubError
 
-    found, from_memory = pulls_named(user, intent, text)
+    try:
+        found, from_memory = pulls_named(user, intent, text)
+    except RepoNotKnown as e:
+        reply = assistant.card(
+            _("Which repository is {0}?").format(e.named),
+            [
+                _(
+                    'Name it in full, like "tbocloud/helpdesk_client #6", or paste its link.'
+                ),
+                *(
+                    [
+                        _("Repositories with that name: {0}.").format(
+                            ", ".join(e.choices)
+                        )
+                    ]
+                    if e.choices
+                    else []
+                ),
+            ],
+        )
+        reply["asked"] = True
+        return [reply]
     if len(found) != 1 or not found[0][1]:
         lines = [f"{person_memory.short_repo(r)} #{n}" for r, n in found[:6] if n]
         reply = assistant.card(
@@ -264,6 +373,16 @@ def pull_reply(user: str, chat, intent: dict, text: str) -> list[dict]:
                 _("GitHub can't be asked about {0} #{1} just now: {2}").format(
                     person_memory.short_repo(repo), number, str(e)[:200]
                 ),
+                "warning",
+            )
+        ]
+    if not may_see_pull(user, repo, number, pull):
+        # GitHub answered the hub, not them: nothing of it is shown or remembered
+        return [
+            assistant.text_card(
+                _(
+                    "I can't show you {0} #{1}: only people who work on its task see it. Ask someone on that task, or a Tasky admin."
+                ).format(person_memory.short_repo(repo), number),
                 "warning",
             )
         ]
@@ -428,7 +547,7 @@ def _merge_cards(user: str, chat, repo: str, number: int, pull: dict) -> list[di
         ]
     task = frappe.db.get_value(
         "HD Pull Request", {"repo": repo, "number": number}, "task"
-    ) or pulls._task_ref(f"{pull.get('title') or ''}\n{pull.get('body') or ''}")
+    ) or pulls._task_ref(pull_text(pull))
     if not task or not frappe.db.exists("Task", task):
         return [
             assistant.text_card(
@@ -555,18 +674,8 @@ def updates_reply(user: str, intent: dict, text: str) -> list[dict]:
         )
     elif not newer:
         lines.append(_("Nothing new to deploy on the bench group {0}.").format(group))
-    waiting = frappe.get_all(
-        actions.ACTION,
-        filters={
-            "kind": "Press",
-            "status": ["in", (actions.PENDING, actions.APPROVED)],
-            "title": ["like", f"%{group}%"],
-        },
-        fields=["title", "status"],
-        order_by="creation desc",
-        limit=5,
-    )
-    for row in waiting:
+    # the deploy requests of this bench group (press_tools.run keeps the group in their arguments)
+    for row, _args in press_tools.open_deploys(group)[:5]:
         lines.append(
             _("Already waiting for approval: {0}").format(row.title)
             if row.status == actions.PENDING
@@ -702,27 +811,38 @@ def memory_reply(user: str, intent: dict) -> list[dict]:
 
 # --- 41.1: the reply written for the person ------------------------------------------------------
 
-# a ticket, task, pull request, commit, site or number the AI names must be in the facts
-REF_RES = (
-    re.compile(r"\bTASK-\d{4}-\d{3,6}\b", re.I),
-    re.compile(r"#\s?(\d{1,6})\b"),
-    re.compile(r"\b\d{2,}\b"),
-    re.compile(r"\b[0-9a-f]{7,40}\b"),
-    re.compile(r"https?://\S+"),
-    re.compile(r"\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+\.[a-z]{2,}\b", re.I),
-)
+# a ticket, task, pull request, commit, site or number the AI names must be in the facts, whole:
+# "#31" is not "#312", and a commit is a hash the facts hold or the start of one
+TASK_RE = re.compile(r"\bTASK-\d{4}-\d{3,6}\b", re.I)
+NUMBER_RES = (re.compile(r"#\s?(\d{1,6})\b"), re.compile(r"\b(\d{2,})\b"))
+ANY_NUMBER_RE = re.compile(r"\b\d+\b")
+HASH_RE = re.compile(r"\b[0-9a-f]{7,40}\b", re.I)
+URL_RE = re.compile(r"https?://\S+")
+DOMAIN_RE = re.compile(r"\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+\.[a-z]{2,}\b", re.I)
+
+
+def _url(found: str) -> str:
+    return found.rstrip(".,;:)!?'\">]").rstrip("/").lower()
 
 
 def unknown_refs(reply: str, allowed: str) -> list[str]:
-    allowed_lower = allowed.lower()
-    unknown = []
-    for pattern in REF_RES:
-        for found in pattern.finditer(reply or ""):
-            token = (found.group(1) if found.groups() else found.group(0)).lower()
-            token = token.rstrip(".,;:)!?")
-            if token and token not in allowed_lower:
-                unknown.append(token)
-    return unknown
+    reply, allowed = reply or "", allowed or ""
+    tasks = {t.upper() for t in TASK_RE.findall(allowed)}
+    numbers = {str(int(n)) for n in ANY_NUMBER_RE.findall(allowed)}
+    hashes = {h.lower() for h in HASH_RE.findall(allowed)}
+    urls = {_url(u) for u in URL_RE.findall(allowed)}
+    domains = {d.lower() for d in DOMAIN_RE.findall(allowed)}
+    unknown = [t for t in TASK_RE.findall(reply) if t.upper() not in tasks]
+    for pattern in NUMBER_RES:
+        unknown += [n for n in pattern.findall(reply) if str(int(n)) not in numbers]
+    unknown += [
+        h
+        for h in HASH_RE.findall(reply)
+        if not h.isdigit() and not any(k.startswith(h.lower()) for k in hashes)
+    ]
+    unknown += [u for u in URL_RE.findall(reply) if _url(u) not in urls]
+    unknown += [d for d in DOMAIN_RE.findall(reply) if d.lower() not in domains]
+    return list(dict.fromkeys(unknown))
 
 
 def cards_text(replies: list[dict]) -> str:
@@ -769,7 +889,9 @@ def write(
     reply = str(answer.get("reply") or "").strip()
     if not reply:
         return None, cost
-    unknown = unknown_refs(reply, f"{text}\n{facts}\n{memory}\n{capabilities()}")
+    # the help's examples ("TASK-2026-00123") are no facts: only the message, the cards and the
+    # memory are
+    unknown = unknown_refs(reply, f"{text}\n{facts}\n{memory}")
     if unknown:
         frappe.logger("copilot").info(
             {"event": "assistant reply not used", "user": user, "unknown": unknown[:5]}
@@ -809,9 +931,13 @@ def personalize(
 # --- 41.5: what Copilot didn't understand --------------------------------------------------------
 
 
-def not_understood(days: int = 30) -> list[dict]:
+MISSED_SHOWN = 300
+
+
+def not_understood(days: int = 30) -> dict:
     """The board's list: people's messages Copilot read as unclear, or answered only by asking
-    which one they meant, newest first. For the owner and the Agent Managers."""
+    which one they meant, newest first (at most MISSED_SHOWN), with the counts of the whole
+    window. For the owner and the Agent Managers."""
     from helpdesk.copilot import board
     from helpdesk.copilot.assistant import MESSAGE
 
@@ -821,12 +947,17 @@ def not_understood(days: int = 30) -> list[dict]:
         )
     days = min(max(int(days or 30), 1), 90)
     since = frappe.utils.add_to_date(frappe.utils.now_datetime(), days=-days)
+    window = {"direction": "In", "creation": [">", since]}
+    counts = {
+        kind: frappe.db.count(MESSAGE, {**window, "missed": kind})
+        for kind in ("Not understood", "Asked which")
+    }
     rows = frappe.get_all(
         MESSAGE,
-        filters={"missed": ["is", "set"], "direction": "In", "creation": [">", since]},
+        filters={**window, "missed": ["is", "set"]},
         fields=["name", "user", "text", "missed", "intent", "chat", "creation"],
         order_by="creation desc",
-        limit=300,
+        limit=MISSED_SHOWN,
     )
     out = []
     for row in rows:
@@ -860,4 +991,10 @@ def not_understood(days: int = 30) -> list[dict]:
                 "answer": said[:300],
             }
         )
-    return out
+    return {
+        "days": days,
+        "rows": out,
+        "total": sum(counts.values()),
+        "not_understood": counts["Not understood"],
+        "asked_which": counts["Asked which"],
+    }
