@@ -162,6 +162,7 @@ import {
   suggestTimeline,
   suits,
   withAddon,
+  useTaxName,
   withImplementation,
   type ClientProfile,
   type Implementation,
@@ -336,7 +337,7 @@ const STEPS: Step[] = [
     multi: true,
     input: "textarea",
     placeholder: __("Their problems, in their words"),
-    chips: () => PAINS.map((p) => ({ label: __(p), value: p })),
+    chips: () => PAINS.value.map((p) => ({ label: __(p), value: p })),
     when: () => !props.state.profile.pain_points.trim(),
     onDone: (values, typed) => addPains([...values, typed]),
   },
@@ -596,12 +597,13 @@ const STEPS: Step[] = [
   },
 ];
 // the usual problems, offered as chips (kept in English)
-const PAINS = [
+const taxName = useTaxName();
+const PAINS = computed(() => [
   "Manual payroll",
   "No real-time stock",
-  "GST filing is slow",
+  `${taxName.value} filing is slow`,
   "Data in Excel",
-];
+]);
 // what a person typing an address types: no spaces, and a dot or http(s):// or www.
 const URLISH = /^(https?:\/\/|www\.)\S*$|^\S+\.\S+$/i;
 // Malayalam script: such an answer is read by the AI so the form is kept in English

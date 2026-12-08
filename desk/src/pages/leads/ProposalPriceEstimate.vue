@@ -137,7 +137,7 @@
       class="flex items-baseline justify-between gap-3 border-t border-outline-gray-2 pt-3"
     >
       <span class="text-base font-semibold text-ink-gray-9">
-        {{ __("Total before GST") }}
+        {{ __("Total before {0}", taxName) }}
       </span>
       <span
         class="font-mono text-base font-semibold tabular-nums text-ink-gray-9"
@@ -164,6 +164,7 @@ import {
   type PriceBasis,
   type PriceGroup,
   type Scoping,
+  useTaxName,
 } from "./proposals";
 
 const props = defineProps<{
@@ -178,6 +179,8 @@ const props = defineProps<{
   /** the ERP site's branch rate, for branches without a price of their own */
   branchRate?: number | null;
 }>();
+const taxName = useTaxName();
+
 const emit = defineEmits<{
   (e: "update:scoping", value: Scoping): void;
   (e: "update:prices", value: Record<string, number>): void;
@@ -271,7 +274,8 @@ const footnote = computed(() =>
         )
       : "",
     __(
-      "List prices are the module catalogue's; a module linked to an Item takes the client segment's rate. The proposal's quotation has the final figures with GST."
+      "List prices are the module catalogue's; a module linked to an Item takes the client segment's rate. The proposal's quotation has the final figures with {0}.",
+      taxName.value
     ),
   ]
     .filter(Boolean)
