@@ -218,3 +218,118 @@ class TestCompleteTask(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             self.complete(user=OTHER_DEV)
         self.assert_not_completed()
+
+
+class TestLogPartialWork(FrappeTestCase):
+    def setUp(self):
+        hold_commits(self)
+        self.now = freeze_work_day(self)
+        self.addCleanup(frappe.set_user, "Administrator")
+
+        for user in (LEAD, DEV):
+            make_tasky_user(*user)
+        self.project = make_project(
+            "Partial Work - ERP Rollout", members=[(DEV[0], "Developer")]
+        ).name
+        self.task = make_task(self.project, "Import item master").name
+        make_assignment("Task", self.task, DEV[0])
+        frappe.db.set_value("Task", self.task, "status", "Working")
+
+    def log(self, hours=2, user=DEV, **kwargs):
+        params = {
+            "task": self.task,
+            "days": [{"date": str(frappe.utils.getdate()), "hours": hours}],
+            "notes": "Half the items imported",
+        }
+        params.update(kwargs)
+        return run_as_user(user[0], lambda: tasky.log_partial_work(**params))
+
+    def test_logs_the_hours_and_keeps_the_task_in_progress(self):
+        result = self.log()
+
+        self.assertEqual(result["status"], "Working")
+        self.assertEqual(result["hours_logged"], 2)
+        self.assertEqual(get_task_timesheets(self.task), [result["timesheet"]])
+        ts = frappe.get_doc("Timesheet", result["timesheet"])
+        self.assertEqual(ts.owner, DEV[0])
+        [log] = ts.time_logs
+        self.assertEqual(log.hours, 2)
+        self.assertEqual(log.description, "Half the items imported")
+        self.assertFalse(log.completed)
+
+    def test_the_timer_stops_and_its_time_is_not_counted_twice(self):
+        # a paused timer already added its 1.5h to actual hours
+        frappe.db.set_value(
+            "Task",
+            self.task,
+            {"custom_actual_hours": 1.5, "custom_timer_elapsed": 1.5},
+        )
+        self.log(hours=2)
+        actual, elapsed, start = frappe.db.get_value(
+            "Task",
+            self.task,
+            ["custom_actual_hours", "custom_timer_elapsed", "custom_timer_start"],
+        )
+        self.assertEqual(actual, 2)
+        self.assertEqual(elapsed, 0)
+        self.assertIsNone(start)
+
+    def test_completing_later_logs_only_the_rest(self):
+        self.log(hours=2)
+        result = run_as_user(
+            DEV[0],
+            lambda: tasky.complete_task(
+                task=self.task, hours_worked=1, notes="Rest imported"
+            ),
+        )
+        self.assertEqual(result["status"], "Completed")
+        self.assertEqual(len(get_task_timesheets(self.task)), 2)
+        self.assertEqual(
+            frappe.db.get_value("Task", self.task, "custom_actual_hours"), 3
+        )
+
+    def test_hours_over_the_estimate_are_refused(self):
+        frappe.db.set_value("Task", self.task, "custom_estimated_hours", 1)
+        with self.assertRaises(frappe.ValidationError):
+            self.log(hours=2)
+        self.assertEqual(get_task_timesheets(self.task), [])
+
+    def test_notes_and_hours_are_required(self):
+        with self.assertRaises(frappe.ValidationError):
+            self.log(notes="  ")
+        with self.assertRaises(frappe.ValidationError):
+            self.log(hours=0)
+        self.assertEqual(get_task_timesheets(self.task), [])
+
+    def test_a_closed_task_takes_no_more_hours(self):
+        frappe.db.set_value("Task", self.task, "status", "Completed")
+        with self.assertRaises(frappe.ValidationError):
+            self.log()
+
+    def test_someone_without_access_cannot_log(self):
+        with self.assertRaises(frappe.PermissionError):
+            self.log(user=LEAD)
+
+    def test_a_running_timer_is_logged_once(self):
+        frappe.db.set_value(
+            "Task",
+            self.task,
+            {
+                "custom_timer_start": frappe.utils.add_to_date(self.now, hours=-1),
+                "custom_timer_user": DEV[0],
+            },
+        )
+        self.log(hours=1)
+
+        start = frappe.db.get_value("Task", self.task, "custom_timer_start")
+        self.assertIsNone(start)
+        # its stretch is in the timesheet, so completing doesn't offer it again
+        days = run_as_user(
+            DEV[0], lambda: tasky.get_completion_days(task=self.task)
+        )["days"]
+        self.assertEqual(days, [])
+        self.assertFalse(
+            frappe.db.exists(
+                "HD Task Time Session", {"task": self.task, "logged": 0}
+            )
+        )

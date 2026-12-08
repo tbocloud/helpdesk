@@ -328,6 +328,59 @@ def complete_task(
     }
 
 
+@frappe.whitelist()
+def log_partial_work(task: str, days: str | list, notes: str | None = None) -> dict:
+    """Log the hours worked so far on a task that isn't finished, as complete_task does
+    (one timesheet per day, the same checks), and leave its status as it is.
+
+    The timer stops: its time is in the timesheets now, so the next completion offers
+    only what is tracked after this. Hours over the estimate are refused here: going over it
+    needs the project manager's approval, which only completing asks for
+    (helpdesk.tasky.extra_hours).
+    """
+    doc = frappe.get_doc("Task", str(task))
+    doc.check_permission("write")
+    if doc.status in TASK_DONE:
+        frappe.throw(_("This task is closed, so no more hours can be logged on it."))
+    worked = _completion_days(doc, days)
+    check_hand_entered(doc, frappe.session.user, worked, None)
+    notes = _completion_notes(notes)
+    now, waiting = extra_hours.split(doc, worked)
+    if waiting:
+        frappe.throw(
+            _(
+                "That goes {0} h over the {1} h estimate. Log the hours within it, or complete the task to send the extra hours to the project manager."
+            ).format(
+                f"{round(sum(h for _day, h in waiting), 2):g}",
+                f"{frappe.utils.flt(doc.custom_estimated_hours):g}",
+            )
+        )
+    hours = round(sum(h for _day, h in now), 2)
+    today = frappe.utils.getdate()
+
+    frappe.db.savepoint("log_partial_work")
+    try:
+        if doc.custom_timer_start:
+            record_session(doc.name, doc.custom_timer_start)
+        starts = {day: _day_start(doc.name, day, h, today) for day, h in now}
+        _settle_timer(doc, hours)
+        doc.save()
+        timesheets = _log_completion_time(doc, now, notes, starts, completed=False)
+    except Exception:
+        frappe.db.rollback(save_point="log_partial_work")
+        raise
+    return {
+        **_format_task(_task_dict(doc)),
+        "timesheets": [ts.name for ts in timesheets],
+        "timesheet": timesheets[0].name,
+        "timesheet_status": (
+            "Draft" if any(ts.status == "Draft" for ts in timesheets) else "Submitted"
+        ),
+        "draft_timesheets": [ts.name for ts in timesheets if ts.status == "Draft"],
+        "hours_logged": hours,
+    }
+
+
 def _completion_hours(value: float | str | None) -> float:
     try:
         hours = float(value)
@@ -423,28 +476,32 @@ def _completion_notes(value: str | None) -> str:
 
 def _mark_completed(doc, hours: float, for_review: bool = False):
     """Set Completed (the controller may route it to review), or Pending Review
-    when asked, and stop the timer (the caller recorded its running stretch).
-
-    Pausing the timer already added its time to actual hours, and the hours
-    logged now cover that time, so it is swapped out rather than counted twice.
-    """
-    counted = frappe.utils.flt(doc.custom_timer_elapsed)
+    when asked, and stop the timer (`_settle_timer`)."""
     if for_review:
         doc.status = PENDING_REVIEW_STATUS
         doc.flags.review_requested = True
     else:
         doc.status = "Completed"
+    _settle_timer(doc, hours)
+    doc.save()
+
+
+def _settle_timer(doc, hours: float):
+    """Stop the timer and count the `hours` being logged in actual hours (the caller
+    recorded its running stretch). Pausing the timer already added its time to actual
+    hours, and the hours logged now cover that time, so it is swapped out rather than
+    counted twice."""
+    counted = frappe.utils.flt(doc.custom_timer_elapsed)
     doc.custom_actual_hours = (
         max(frappe.utils.flt(doc.custom_actual_hours) - counted, 0) + hours
     )
     doc.custom_timer_start = None
     doc.custom_timer_user = None
     doc.custom_timer_elapsed = 0
-    doc.save()
 
 
 def _log_completion_time(
-    task_doc, worked: list[tuple], notes: str, starts: dict
+    task_doc, worked: list[tuple], notes: str, starts: dict, completed: bool = True
 ) -> list:
     """Insert and submit the user's timesheets for the completed task: one timesheet per day
     worked ([(date, hours)]), so each shows only that day's hours, starting at `starts`.
@@ -456,7 +513,15 @@ def _log_completion_time(
     """
     today = frappe.utils.getdate()
     timesheets = [
-        _log_day(task_doc, day, hours, notes, today, from_time=starts.get(day))
+        _log_day(
+            task_doc,
+            day,
+            hours,
+            notes,
+            today,
+            from_time=starts.get(day),
+            completed=completed,
+        )
         for day, hours in worked
     ]
     # a timer day taken out in the dialog is settled too, so it isn't offered again
@@ -480,9 +545,20 @@ def _day_start(task: str, day, hours: float, today):
     return max(min(start, latest), day_begins)
 
 
-def _log_day(task_doc, day, hours: float, notes: str, today, user=None, from_time=None):
+def _log_day(
+    task_doc,
+    day,
+    hours: float,
+    notes: str,
+    today,
+    user=None,
+    from_time=None,
+    completed: bool = True,
+):
     """One day's timesheet for `user` (the signed-in person; for approved extra hours,
-    whoever worked them), starting at `from_time` or the day's start (`_day_start`)."""
+    whoever worked them), starting at `from_time` or the day's start (`_day_start`).
+    `completed` marks the time log as the task's finishing work (not for hours logged
+    while it goes on: log_partial_work)."""
     user = user or frappe.session.user
     from_time = from_time or _day_start(task_doc.name, day, hours, today)
     ts = frappe.get_doc(
@@ -498,7 +574,7 @@ def _log_day(task_doc, day, hours: float, notes: str, today, user=None, from_tim
                     "from_time": from_time,
                     "hours": hours,
                     "description": notes,
-                    "completed": 1,
+                    "completed": 1 if completed else 0,
                 }
             ],
         }
