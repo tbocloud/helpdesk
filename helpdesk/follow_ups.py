@@ -1142,10 +1142,17 @@ class LeadRules:
 
         for user in recipients():
             try:
+                # the CRM connection's site (docs/divisions.md, "Not divided (yet)"),
+                # not the division Administrator, whom the scheduler runs as, last picked
                 departments = (
-                    call_if_deployed("get_lead_departments", acting_user=user) or []
+                    call_if_deployed(
+                        "get_lead_departments", acting_user=user, site_division=None
+                    )
+                    or []
                 )
-                leads = read_stale_leads(departments, acting_user=user)
+                leads = read_stale_leads(
+                    departments, acting_user=user, site_division=None
+                )
             except LeadsError:
                 frappe.clear_last_message()
                 continue

@@ -1481,7 +1481,7 @@ def _lead_checklist_state(doc) -> dict:
     whether the lead's checklists are complete."""
     if not doc.lead:
         return {"lead_meeting_no": None, "lead_checklist_complete": False}
-    from helpdesk.api.lead_checklists import is_complete
+    from helpdesk.api.lead_checklists import is_complete, site_filters
 
     meeting = frappe.qb.DocType("HD Meeting")
     number = (
@@ -1496,7 +1496,7 @@ def _lead_checklist_state(doc) -> dict:
     )
     rows = frappe.get_all(
         "HD Lead Checklist",
-        filters={"lead": doc.lead},
+        filters=site_filters(doc.lead),
         fields=["checklist", "lead_type", "ticked", "total"],
     )
     return {

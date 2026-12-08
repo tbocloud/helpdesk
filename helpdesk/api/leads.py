@@ -4,6 +4,7 @@ site decides what each person may see and do, and the API key never leaves the h
 
 import json
 import re
+from datetime import datetime
 
 import frappe
 from frappe import _
@@ -11,7 +12,10 @@ from frappe.utils import (
     add_days,
     add_months,
     cint,
+    convert_utc_to_timezone,
     flt,
+    get_datetime,
+    get_datetime_in_timezone,
     get_first_day,
     get_last_day,
     getdate,
@@ -23,10 +27,12 @@ from helpdesk.api import pending_calls
 from helpdesk.content_team import is_sales_bd_role, only_sales_team
 from helpdesk.divisions import (
     active_division,
+    erp_time_zone,
     is_division_sales_user,
     on_crm_connection,
 )
 from helpdesk.integrations.crm.leads import (
+    ACTIVE_DIVISION,
     LeadsError,
     LeadsNotDeployedError,
     LeadsUnavailableError,
@@ -746,6 +752,26 @@ def report_deployed() -> bool:
         return False
 
 
+def erp_wall_time(value: str) -> str:
+    """A call back time as the ERP site takes it: its own clock time, in the time zone of
+    the person's division (`erp_time_zone`). The browser sends the moment with its offset
+    (a salesperson in Riyadh and the hub in India are hours apart); a time without one is
+    already the ERP's clock time. It must be in the future there."""
+    zone = erp_time_zone()
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        moment = get_datetime(value)
+    if moment.tzinfo:
+        moment = convert_utc_to_timezone(moment, zone)
+    wall = moment.replace(tzinfo=None, second=0, microsecond=0)
+    if wall < get_datetime_in_timezone(zone).replace(
+        tzinfo=None, second=0, microsecond=0
+    ):
+        frappe.throw(_("The call back time has to be in the future."))
+    return wall.strftime("%Y-%m-%d %H:%M:%S")
+
+
 @frappe.whitelist(methods=["POST"])
 def log_call(
     lead: str,
@@ -767,15 +793,18 @@ def log_call(
                 "Pick Connected, Not answered, Busy, Call back, Not interested or Wrong number."
             )
         )
-    if outcome == "Call back" and not (callback_at or "").strip():
-        frappe.throw(_("Say when to call back."))
+    callback_at = (callback_at or "").strip() or None
+    if outcome == "Call back":
+        if not callback_at:
+            frappe.throw(_("Say when to call back."))
+        callback_at = erp_wall_time(callback_at)
     logged = call_if_deployed(
         "log_call",
         post=True,
         lead=lead,
         outcome=outcome,
         note=(note or "").strip() or None,
-        callback_at=(callback_at or "").strip() or None,
+        callback_at=callback_at,
         number=(number or "").strip() or None,
     )
     if logged is None:
@@ -1164,7 +1193,11 @@ def stale_days(department: str | None, departments: list[dict]) -> int:
     return DEFAULT_STALE_DAYS
 
 
-def read_stale_leads(departments: list[dict], acting_user: str | None = None):
+def read_stale_leads(
+    departments: list[dict],
+    acting_user: str | None = None,
+    site_division=ACTIVE_DIVISION,
+):
     """The stale leads the acting user (default: the signed-in person) may see, each kept
     only once idle for its own department's days; None while the ERP site's TBO Smart is
     older than `get_stale_leads`. The ERP site is asked for the shortest of the
@@ -1177,7 +1210,12 @@ def read_stale_leads(departments: list[dict], acting_user: str | None = None):
             if cint(d.get("stale_after_days")) > 0
         ]
     )
-    rows = call_if_deployed("get_stale_leads", acting_user=acting_user, days=days)
+    rows = call_if_deployed(
+        "get_stale_leads",
+        acting_user=acting_user,
+        site_division=site_division,
+        days=days,
+    )
     if rows is None:
         return None
     return [

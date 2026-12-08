@@ -284,14 +284,14 @@ class TestDailySalesReport(FrappeTestCase):
             leads_api.log_call("CRM-LEAD-0001", outcome)
         with self.assertRaises(frappe.ValidationError):
             leads_api.log_call("CRM-LEAD-0001", "Call back")
+        later = f"{frappe.utils.add_days(frappe.utils.today(), 1)} 10:00:00"
         result = leads_api.log_call(
-            "CRM-LEAD-0001", "Call back", callback_at=" 2026-11-02 10:00:00 "
+            "CRM-LEAD-0001", "Call back", callback_at=f" {later} "
         )
         self.assertEqual(result["stage"], "Contacted")
         params = self.crm.lead_calls[-1][2]
         self.assertEqual(
-            (params["outcome"], params["callback_at"]),
-            ("Call back", "2026-11-02 10:00:00"),
+            (params["outcome"], params["callback_at"]), ("Call back", later)
         )
         self.assertEqual(self.crm.lead_calls[0][2]["callback_at"], None)
 

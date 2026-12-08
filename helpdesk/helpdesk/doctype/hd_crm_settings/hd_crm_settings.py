@@ -6,7 +6,11 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
-from helpdesk.integrations.crm.client import CRMClient, CRMError
+from helpdesk.integrations.crm.client import (
+    CRMClient,
+    CRMError,
+    check_secret_destination,
+)
 
 INVOICING_FIELDS = (
     "invoice_company",
@@ -29,6 +33,7 @@ COMPANY_FIELDS = (
 class HDCRMSettings(Document):
     def validate(self):
         self.normalize_site_url()
+        check_secret_destination(self)
         self.validate_credentials()
         self.validate_invoicing()
 

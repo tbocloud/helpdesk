@@ -131,10 +131,11 @@ export function callBackTomorrow() {
   return erpTime(day);
 }
 
-/** A date as the ERP site takes it: local time, to the minute. */
+/** A call back time for the hub: the moment itself (UTC), to the minute. The hub turns it
+ * into the ERP site's own clock time, in the division's time zone: the browser's may be
+ * another (a salesperson in Riyadh, the hub in India). */
 export function erpTime(date: Date) {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
-    date.getDate()
-  )} ${pad(date.getHours())}:${pad(date.getMinutes())}:00`;
+  const minute = new Date(date);
+  minute.setSeconds(0, 0);
+  return minute.toISOString();
 }

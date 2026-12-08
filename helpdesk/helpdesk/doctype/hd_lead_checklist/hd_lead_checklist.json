@@ -5,6 +5,7 @@
 	"engine": "InnoDB",
 	"field_order": [
 		"lead",
+		"crm_source",
 		"lead_name",
 		"lead_type",
 		"column_break_lead",
@@ -25,6 +26,14 @@
 			"in_list_view": 1,
 			"in_standard_filter": 1,
 			"description": "The lead's name on the ERP site (docs/lead-checklists.md)."
+		},
+		{
+			"fieldname": "crm_source",
+			"fieldtype": "Link",
+			"label": "ERP Site",
+			"options": "HD CRM Source",
+			"read_only": 1,
+			"description": "The ERP site the lead is on; empty for the CRM connection. Each site numbers its leads on its own (docs/lead-checklists.md)."
 		},
 		{
 			"fieldname": "lead_name",
@@ -83,7 +92,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-03 16:00:00.000000",
+	"modified": "2026-12-08 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Lead Checklist",
