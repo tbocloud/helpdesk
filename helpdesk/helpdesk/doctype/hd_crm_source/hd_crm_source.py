@@ -14,7 +14,11 @@ from helpdesk.crm_dashboard.registry import (
     REQUIRED_FIELDS,
     mapped_fields,
 )
-from helpdesk.integrations.crm.client import CRMClient, CRMError
+from helpdesk.integrations.crm.client import (
+    CRMClient,
+    CRMError,
+    check_secret_destination,
+)
 
 DOCTYPE = "HD CRM Source"
 FIELDNAME = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -86,6 +90,7 @@ class HDCRMSource(Document):
             frappe.throw(_("Add the API key of a user on {0}.").format(self.site_url))
         if not (self.api_secret or self.stored_secret()):
             frappe.throw(_("Add the API secret that goes with the key."))
+        check_secret_destination(self)
         self.validate_site_is_new()
 
     def validate_site_is_new(self):

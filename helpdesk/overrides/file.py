@@ -33,10 +33,17 @@ class HelpdeskFile(File):
         checklist itself has no desk role for them (docs/lead-checklists.md)."""
         if self.attached_to_doctype != "HD Lead Checklist" or not self.attached_to_name:
             return False
-        lead = frappe.db.get_value("HD Lead Checklist", self.attached_to_name, "lead")
+        lead, site = frappe.db.get_value(
+            "HD Lead Checklist", self.attached_to_name, ["lead", "crm_source"]
+        ) or (None, None)
         if not lead:
             return False
         from helpdesk.api.lead_checklists import read_lead
+        from helpdesk.divisions import leads_site
+
+        # the same lead name on the person's own ERP site is another lead
+        if (site or "") != leads_site():
+            return False
 
         try:
             read_lead(lead)

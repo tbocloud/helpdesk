@@ -6,10 +6,10 @@ rules and the outcomes."""
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime, getdate, now_datetime, today
+from frappe.utils import cint, getdate, today
 
 from helpdesk.api import pending_calls
-from helpdesk.api.leads import clear_cached_reads
+from helpdesk.api.leads import clear_cached_reads, erp_wall_time
 from helpdesk.integrations.crm.leads import (
     LeadsUnavailableError,
     call_if_deployed,
@@ -118,8 +118,7 @@ def record_call_outcome(
     if outcome == "Call back":
         if not callback_at:
             frappe.throw(_("Pick when to call back."))
-        if get_datetime(callback_at) < now_datetime():
-            frappe.throw(_("The call back time has to be in the future."))
+        callback_at = erp_wall_time(callback_at)
     result = call_if_deployed(
         "record_call_outcome",
         post=True,

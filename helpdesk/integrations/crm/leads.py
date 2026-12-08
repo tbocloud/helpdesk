@@ -15,6 +15,7 @@ from frappe import _
 from helpdesk.divisions import (
     NoDivisionSiteError,
     crm_client,
+    division_client,
     division_without_site,
     leads_closed_by_site,
     leads_role,
@@ -151,21 +152,34 @@ def require_leads():
         )
 
 
+# `call`'s default site: the signed-in person's active division
+ACTIVE_DIVISION = object()
+
+
 def call(
     method: str,
     post: bool = False,
     api: str = API,
     acting_user: str | None = None,
     permission_message: str | None = None,
+    site_division=ACTIVE_DIVISION,
     **params,
 ):
     """`<api>.<method>` on the CRM site (TBO Smart's hub leads API by default, or its hub
     proposals API) as the signed-in person (or `acting_user`, for a call the hub makes on
     someone's behalf); any failure becomes a LeadsError the person can act on.
     `permission_message` is what a 403 means for a call that needs more than a sales
-    account (e.g. managing departments), instead of "no sales account"."""
+    account (e.g. managing departments), instead of "no sales account".
+
+    The site asked is the signed-in person's active division's, or `site_division`'s (None:
+    the CRM connection's). A job runs as Administrator (scheduled) or Guest (the portal),
+    whose division says nothing about the work: it names the site (docs/divisions.md)."""
     try:
-        client = crm_client()
+        client = (
+            crm_client()
+            if site_division is ACTIVE_DIVISION
+            else division_client(site_division)
+        )
     except NoDivisionSiteError as e:
         fail(LeadsUnavailableError(str(e)))
     except CRMError:

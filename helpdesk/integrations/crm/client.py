@@ -2,13 +2,42 @@
 
 import json
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import frappe
 import requests
 from frappe import _
 
 TIMEOUT = 20
+
+
+# an ERP site on this machine (the local fake ERP) may answer over plain http
+LOCAL_HOSTS = ("localhost", "127.0.0.1")
+
+
+def check_secret_destination(doc, secret_field: str = "api_secret"):
+    """Where a saved API secret is sent (`doc.site_url`): over https only (http for a site
+    on this machine), and a new address needs the secret typed in again. Agent Managers
+    may edit the CRM settings; without this, one could point a saved secret, likely an
+    ERP admin's, at a server of their own and press Test connection."""
+    url = doc.site_url or ""
+    if url:
+        parts = urlparse(url)
+        host = parts.hostname or ""
+        local = host in LOCAL_HOSTS or host.endswith(".localhost")
+        if parts.scheme != "https" and not (parts.scheme == "http" and local):
+            frappe.throw(_("The ERP site's address must start with https://."))
+    if doc.is_new():
+        return
+    before = doc.get_doc_before_save()
+    moved = before and before.site_url and url and before.site_url != url
+    typed = doc.get(secret_field) and set(doc.get(secret_field)) != {"*"}
+    if moved and not typed and doc.get_password(secret_field, raise_exception=False):
+        frappe.throw(
+            _(
+                "Type the API secret again for {0}: a saved secret is only sent to the address it was given for."
+            ).format(url)
+        )
 
 
 class CRMError(Exception):

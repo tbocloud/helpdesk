@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # For license information, please see license.txt
 
+import contextlib
+
 import frappe
 import requests
 from frappe import _
@@ -73,8 +75,10 @@ class HDMeeting(Document):
             frappe.throw(_("The meeting must end after it starts."))
 
     def validate_parent(self):
-        """A meeting can follow up an earlier one that was not cancelled."""
-        if not self.parent_meeting:
+        """A meeting can follow up an earlier one that was not cancelled. Checked only
+        when it is picked: the earlier meeting cancelled since must not stop this one
+        being started, stopped, moved or cancelled."""
+        if not self.parent_meeting or not self.has_value_changed("parent_meeting"):
             return
         if self.parent_meeting == self.name:
             frappe.throw(_("A meeting can't follow itself."))
@@ -270,8 +274,9 @@ class HDMeeting(Document):
                 changed = True
                 continue
             reply = replies.pop(row.email, None)
-            # no reply yet and Outlook's "none" are the same thing
-            if reply and reply != (row.response or "No reply"):
+            # Outlook's "none" never undoes an answer: one given in TBO Support (a
+            # requested person accepting there) is not sent to Outlook
+            if reply and reply != NO_REPLY and reply != row.response:
                 row.response = reply
                 changed = True
             kept.append(row)
@@ -620,46 +625,59 @@ def send_reminders():
         # the scheduler runs every few minutes (4 on Frappe Cloud), so a meeting is
         # reminded of on the last run before it is `minutes` away: never later
         ahead = add_to_date(now, minutes=minutes, seconds=get_scheduler_tick())
-        for meeting in _due(
+        _remind(
+            {"status": SCHEDULED, "starts_on": ("between", [now, ahead])},
             {
-                "status": SCHEDULED,
-                "starts_on": ("between", [now, ahead]),
+                "reminder_sent": "send_reminder",
+                "organizer_reminder_sent": "remind_organizer_before",
             },
-            ("reminder_sent", "organizer_reminder_sent"),
-        ):
-            if not meeting.reminder_sent:
-                meeting.send_reminder()
-            if not meeting.organizer_reminder_sent:
-                meeting.remind_organizer_before()
-            meeting.save(ignore_permissions=True)
-    for meeting in _due(
+        )
+    _remind(
         {"status": SCHEDULED, "starts_on": ("<=", now), "ends_on": (">", now)},
-        ("start_reminder_sent",),
-    ):
-        meeting.remind_organizer_at_start()
-        meeting.save(ignore_permissions=True)
-    for meeting in _due(
+        {"start_reminder_sent": "remind_organizer_at_start"},
+    )
+    _remind(
         {
             "status": ("in", [SCHEDULED, IN_PROGRESS]),
             # a day back at most: an old meeting nobody closed is not worth an email now
             "ends_on": ("between", [add_to_date(now, days=-1), now]),
         },
-        ("overrun_reminder_sent",),
-    ):
-        meeting.remind_organizer_overrun()
-        meeting.save(ignore_permissions=True)
+        {"overrun_reminder_sent": "remind_organizer_overrun"},
+    )
 
 
-def _due(filters: dict, flags: tuple[str, ...]):
-    """The meetings matching `filters` with any of the `flags` still unset."""
+def _remind(filters: dict, reminders: dict[str, str]):
+    """Sends the `reminders` ({flag: method}) whose flag is still unset to the
+    meetings matching `filters`.
+
+    Each flag is written before its reminder goes out, straight to the database: the
+    meeting isn't saved, so its checks (an earlier meeting it follows that has since
+    been cancelled, a client since deleted) can't stop a reminder. Each reminder is
+    sent on its own: one that fails is logged and not tried again, so nobody gets
+    the same email every run, and the other meetings are still reminded.
+    """
     names = frappe.get_all(
         "HD Meeting",
         filters=filters,
-        or_filters=dict.fromkeys(flags, 0),
+        or_filters=dict.fromkeys(reminders, 0),
         pluck="name",
     )
     for name in names:
-        yield frappe.get_doc("HD Meeting", name)
+        meeting = frappe.get_doc("HD Meeting", name)
+        for flag, method in reminders.items():
+            if meeting.get(flag):
+                continue
+            frappe.db.set_value("HD Meeting", name, flag, 1, update_modified=False)
+            savepoint = f"meeting_reminder_{frappe.generate_hash(length=8)}"
+            frappe.db.savepoint(savepoint)
+            try:
+                getattr(meeting, method)()
+            except Exception:  # noqa: BLE001 - one meeting must not block the others
+                # an email sent at once (`now`) has committed, and with it dropped the
+                # savepoint: there is nothing left to undo then
+                with contextlib.suppress(Exception):
+                    frappe.db.rollback(save_point=savepoint)
+                meeting.log_error("Meeting reminder failed")
 
 
 def sync_with_outlook():
@@ -716,3 +734,50 @@ def sync_meeting(name: str):
                 meeting.subject, ", ".join(changes)
             )
         )
+
+
+# who reads a meeting outside the Meetings page (the REST API, reports, Link fields)
+READ_PERMISSIONS = ("read", "print", "email", "report", "export")
+
+
+def has_permission(doc, ptype: str | None = None, user: str | None = None) -> bool:
+    """Reading a meeting follows the Meetings page (`can_view_meeting`): its
+    organizer, the people in it, whoever may read its ticket or task, managers and
+    project leads. Anything else is left to role permissions (True defers to them: on
+    Frappe v16 None refuses)."""
+    from helpdesk.api.meetings import can_view_meeting
+
+    if ptype and ptype not in READ_PERMISSIONS:
+        return True
+    return can_view_meeting(doc, user or frappe.session.user)
+
+
+def permission_query(user: str | None = None) -> str | None:
+    """The meetings `has_permission` lets `user` read, for lists and reports. A ticket
+    or task only shared with them (not visible by its own rules) doesn't count here."""
+    from helpdesk.api.meetings import sees_every_meeting
+    from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import (
+        permission_query as ticket_query,
+    )
+    from helpdesk.tasky.permissions import task_query
+
+    user = user or frappe.session.user
+    if sees_every_meeting(user):
+        return None
+    email = (frappe.db.get_value("User", user, "email") or "").lower()
+    meeting = "`tabHD Meeting`"
+    conditions = [
+        f"{meeting}.`scheduled_by` = {frappe.db.escape(user)}",
+        f"{meeting}.`name` in (select `parent` from `tabHD Meeting Attendee` "
+        f"where `parenttype` = 'HD Meeting' and `email` = {frappe.db.escape(email)})",
+    ]
+    for doctype, readable in (
+        ("HD Ticket", ticket_query(user)),
+        ("Task", task_query(user)),
+    ):
+        where = f" where {readable}" if readable else ""
+        conditions.append(
+            f"({meeting}.`reference_doctype` = {frappe.db.escape(doctype)} "
+            f"and {meeting}.`reference_name` in (select `name` from `tab{doctype}`{where}))"
+        )
+    return "(" + " or ".join(conditions) + ")"

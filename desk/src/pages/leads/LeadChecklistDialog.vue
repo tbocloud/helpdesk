@@ -195,6 +195,7 @@
 
 <script setup lang="ts">
 import TaskyState from "@/components/TaskyState.vue";
+import { CHECKLIST_DRAFTS_PREFIX, useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { useLocalStorage } from "@vueuse/core";
@@ -256,9 +257,11 @@ const savedAs = reactive<Record<string, string>>({});
 // by checklist: the meeting each item was saved as covered in, fixed while it is edited so
 // an item doesn't move as it is ticked
 const rounds = reactive<Record<string, Record<string, number>>>({});
-// unsaved answers survive closing the dialog or the tab, per lead and checklist
+// unsaved answers survive closing the dialog or the tab, per lead and checklist; kept per
+// person and division (whose ERP site numbers its own leads) and cleared at log out
+const auth = useAuthStore();
 const drafts = useLocalStorage<Record<string, Draft>>(
-  "lead-checklist-drafts",
+  `${CHECKLIST_DRAFTS_PREFIX}${auth.userId}:${auth.activeDivision || ""}`,
   {}
 );
 const restored = reactive(new Set<string>());

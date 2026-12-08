@@ -164,7 +164,8 @@ function submit() {
       number: number.value || null,
       callback_at:
         outcome.value === "Call back"
-          ? dayjs(callbackAt.value).format("YYYY-MM-DD HH:mm:ss")
+          ? // the moment itself: the hub turns it into the ERP site's clock time
+            dayjs(callbackAt.value).toISOString()
           : null,
     },
     {
