@@ -18,6 +18,9 @@ TIMEOUT = 60
 
 # Graph error codes worth another try: temporary failure, rate limits, unknown error
 TRANSIENT_CODES = {1, 2, 4, 17, 32, 341, 368, 613}
+# of those, the refusals for going over a limit: Meta did nothing, so even the call that
+# makes something public can be tried again (codes 1 and 2 and a 5xx may come after it posted)
+LIMIT_CODES = {4, 17, 32, 341, 368, 613}
 # the token is no longer valid (expired, revoked, password changed)
 TOKEN_CODES = {190}
 
@@ -96,7 +99,15 @@ class GraphClient:
             body = {}
         if response.ok and "error" not in body:
             return body
-        raise self.error_from(response.status_code, body.get("error") or {})
+        error = self.error_from(response.status_code, body.get("error") or {})
+        if error.transient and not safe_to_retry and error.code not in LIMIT_CODES:
+            raise MetaError(
+                _(
+                    "{0}. The post may or may not have gone out. Check the page before trying again."
+                ).format(error.user_message.rstrip(".")),
+                code=error.code,
+            )
+        raise error
 
     @staticmethod
     def error_from(status: int, error: dict) -> MetaError:

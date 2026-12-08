@@ -89,13 +89,19 @@ class TestContentApprovalSync(FrappeTestCase):
         self.assertEqual(args["name"], "CA-2026-00001")
         self.assertEqual(args["values"]["status"], "Pending")
 
-    def test_client_decisions_update_the_post(self):
-        self.post.db_set(
+    def pushed(self):
+        """The post as the push leaves it: on the client's ERP, sent now."""
+        frappe.get_doc("HD Content Post", self.post.name).db_set(
             {
                 "client_approval_ref": "CA-2026-00001",
                 "client_connection": self.connection,
-            }
+                "sent_for_approval_on": now_datetime(),
+            },
+            update_modified=False,
         )
+
+    def test_client_decisions_update_the_post(self):
+        self.pushed()
 
         self.mcp.call_tool.return_value = mcp_result(
             [
@@ -114,6 +120,7 @@ class TestContentApprovalSync(FrappeTestCase):
 
         post.status = "Client Review"
         post.save()
+        self.pushed()
         self.mcp.call_tool.return_value = mcp_result(
             [
                 {
@@ -127,6 +134,63 @@ class TestContentApprovalSync(FrappeTestCase):
         content_sync.pull_approval_decisions()
         # the client's yes goes to the Digital Marketing Head first
         self.assertEqual(self.reload().status, "Head Review")
+
+    def test_the_erps_decision_on_the_last_version_is_not_applied_to_the_next(self):
+        self.pushed()
+        approved = mcp_result(
+            [
+                {
+                    "name": "CA-2026-00001",
+                    "status": "Approved",
+                    "client_comment": "",
+                    "decided_by": "fatima@alnoor.example",
+                }
+            ]
+        )
+        self.mcp.call_tool.return_value = approved
+        content_sync.pull_approval_decisions()
+        self.assertEqual(self.reload().status, "Head Review")
+
+        # the head sends it back, the team revises it and sends it to the client again
+        frappe.db.set_value(
+            "HD Content Post", self.post.name, "status", "Changes Requested"
+        )
+        post = self.reload()
+        post.caption = "Version two"
+        post.status = "Client Review"
+        post.save()
+
+        # the ERP record still says Approved: that was version one, so it isn't applied
+        self.assertEqual(content_sync.pull_approval_decisions(), 0)
+        self.assertEqual(self.reload().status, "Client Review")
+        self.mcp.call_tool.assert_called_once()
+
+        # once pushed again (the ERP record goes back to Pending), its decisions count
+        self.pushed()
+        self.mcp.call_tool.return_value = approved
+        self.assertEqual(content_sync.pull_approval_decisions(), 1)
+        self.assertEqual(self.reload().status, "Head Review")
+
+    def test_an_old_changes_requested_doesnt_bounce_the_resent_post(self):
+        self.pushed()
+        self.mcp.call_tool.return_value = mcp_result(
+            [
+                {
+                    "name": "CA-2026-00001",
+                    "status": "Changes Requested",
+                    "client_comment": "Use the new logo",
+                    "decided_by": "fatima@alnoor.example",
+                }
+            ]
+        )
+        content_sync.pull_approval_decisions()
+        post = self.reload()
+        self.assertEqual(post.status, "Changes Requested")
+        post.status = "Client Review"
+        post.save()
+
+        content_sync.pull_approval_decisions()
+        self.assertEqual(self.reload().status, "Client Review")
 
     def test_images_go_with_the_approval_once(self):
         frappe.get_doc(

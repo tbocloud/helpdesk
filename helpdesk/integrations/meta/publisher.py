@@ -23,6 +23,7 @@ from helpdesk.helpdesk.doctype.hd_content_publish.hd_content_publish import (
     PUBLISHED,
     PUBLISHING,
     QUEUED,
+    next_auto_publish,
 )
 from helpdesk.helpdesk.doctype.hd_meta_connection.hd_meta_connection import (
     CONNECTED,
@@ -230,7 +231,8 @@ def queue(
     post_name: str, targets: list[str], requested_kind=None, publish_at=None, link=None
 ):
     """Queue the post for these targets: now, or at `publish_at`. Returns the post."""
-    post = frappe.get_doc(POST, post_name)
+    # locked with its rows, so a row a worker has just claimed is seen as Publishing
+    post = frappe.get_doc(POST, post_name, for_update=True)
     connection = connection_for(post)
     require_publisher(post, connection)
     if reason := blocked_reason(post, connection):
@@ -292,7 +294,7 @@ def queue(
 
 def cancel_queued(post_name: str, target: str | None = None):
     """Take queued targets off the schedule (a post already being sent can't be stopped)."""
-    post = frappe.get_doc(POST, post_name)
+    post = frappe.get_doc(POST, post_name, for_update=True)
     require_publisher(post, connection_for(post))
     keep = [
         r
@@ -362,7 +364,12 @@ def free_stale_rows():
 
 
 def claim(row_name: str) -> bool:
-    """Take a queued row for publishing, once: whoever flips it to Publishing owns it."""
+    """Take a queued row for publishing, once: whoever flips it to Publishing owns it.
+    The post is locked first, as queue() and cancel_queued() do, so a row can't be claimed
+    while they replace or remove it."""
+    parent = frappe.db.get_value(PUBLISH, row_name, "parent")
+    if not parent or not frappe.db.get_value(POST, parent, "name", for_update=True):
+        return False
     status = frappe.db.get_value(PUBLISH, row_name, "status", for_update=True)
     if status != QUEUED:
         return False
@@ -464,10 +471,7 @@ def refresh_post(post_name: str):
     rows = post.meta_publishes
     queued = [r for r in rows if r.status == QUEUED]
     pending = queued + [r for r in rows if r.status == PUBLISHING]
-    upcoming = min(
-        (get_datetime(r.next_try_on or r.publish_at) for r in queued if r.publish_at),
-        default=None,
-    )
+    upcoming = next_auto_publish(queued)
     if rows and not pending and all(r.status == PUBLISHED for r in rows):
         links = {r.target: r.permalink for r in rows if r.permalink}
         facebook = next((r for r in rows if r.target == FACEBOOK), None)

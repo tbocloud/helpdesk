@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, get_datetime, now_datetime
 from frappe.utils.password import get_decrypted_password
 
 from helpdesk.api import meta as meta_api
@@ -512,10 +512,11 @@ class TestMetaPublishing(MetaCase):
     def test_a_transient_error_retries_with_a_wait_then_fails_and_tells_people(self):
         self.connect()
         publisher.queue(self.post.name, ["Facebook"])
+        # a limit refusal: Meta did nothing, so even the publishing call is tried again
         busy = {
             "POST page-1/feed": {
-                "_status": 500,
-                "error": {"code": 2, "message": "Service temporarily unavailable"},
+                "_status": 400,
+                "error": {"code": 613, "message": "Calls exceeded the rate limit"},
             }
         }
         with patch(NOTIFY) as notify, FakeGraph(busy).patch():
@@ -540,6 +541,61 @@ class TestMetaPublishing(MetaCase):
             users = notify.call_args.args[0]
             self.assertIn(HEAD, users)
             self.assertIn(self.post.owner, users)
+
+    def test_a_server_error_on_the_publishing_call_is_not_tried_again(self):
+        # Meta may have made the post before answering 500, so a retry could post it twice
+        self.connect()
+        publisher.queue(self.post.name, ["Facebook"])
+        graph = FakeGraph(
+            {
+                "POST page-1/feed": {
+                    "_status": 500,
+                    "error": {"code": 2, "message": "Service temporarily unavailable"},
+                }
+            }
+        )
+        with patch(NOTIFY) as notify, graph.patch():
+            publisher.process_post(self.post.name)
+            publisher.publish_due()
+        row = self.rows()["Facebook"]
+        self.assertEqual((row.status, row.attempts), ("Failed", 1))
+        self.assertIn("Check the page before trying again", row.error)
+        self.assertEqual(graph.paths("POST"), ["page-1/feed"])
+        notify.assert_called_once()
+
+    def test_postponing_the_post_moves_its_scheduled_meta_post(self):
+        self.connect()
+        when = add_to_date(now_datetime(), hours=3).replace(microsecond=0)
+        publisher.queue(self.post.name, ["Facebook"], publish_at=when)
+        post = frappe.get_doc("HD Content Post", self.post.name)
+        planned = get_datetime(post.publish_on)
+
+        post.postpone(add_to_date(planned, days=2), "The client asked us to hold it")
+
+        row = self.rows()["Facebook"]
+        self.assertEqual(get_datetime(row.publish_at), add_to_date(when, days=2))
+        self.assertEqual(
+            get_datetime(
+                frappe.db.get_value(
+                    "HD Content Post", self.post.name, "meta_publish_on"
+                )
+            ),
+            add_to_date(when, days=2),
+        )
+        # the old time comes and goes: nothing is due
+        with patch.object(
+            publisher, "now_datetime", return_value=add_to_date(when, hours=1)
+        ):
+            self.assertEqual(publisher.due_rows(), [])
+
+    def test_editing_other_fields_leaves_the_schedule_alone(self):
+        self.connect()
+        when = add_to_date(now_datetime(), hours=3).replace(microsecond=0)
+        publisher.queue(self.post.name, ["Facebook"], publish_at=when)
+        post = frappe.get_doc("HD Content Post", self.post.name)
+        post.hashtags = "#offer"
+        post.save(ignore_permissions=True)
+        self.assertEqual(get_datetime(self.rows()["Facebook"].publish_at), when)
 
     def test_a_permanent_error_fails_at_once_and_an_expired_token_marks_the_connection(
         self,

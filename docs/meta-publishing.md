@@ -103,13 +103,22 @@ Graph calls).
 - **When**: **Publish now** queues and runs a background job at once. **Schedule** picks a
   date and time (default: the post's planned time) and sets the post to **Scheduled**;
   the scheduler (`publish_due`, every 5 minutes) sends what is due. A row is claimed under a
-  row lock (Queued to Publishing), so nothing is sent twice. **Cancel scheduled posts** takes
-  queued targets off (a post already being sent can't be stopped).
+  row lock (Queued to Publishing), so nothing is sent twice. `claim`, `queue` and
+  `cancel_queued` all lock the post first (`get_doc(..., for_update=True)` also locks its rows),
+  so a double-click on Publish now, or a Cancel, can't replace or delete a row a worker has just
+  claimed. **Cancel scheduled posts** takes queued targets off (a post already being sent can't
+  be stopped).
+- **Moving the post moves its schedule**: when `publish_on` changes (Postpone, a calendar drag,
+  an edit), every Queued row's `publish_at` moves by the same amount and `meta_publish_on` is
+  recalculated (`HDContentPost.move_scheduled_publishing`, `next_auto_publish`). A post held
+  back isn't sent at its old time. Brought earlier into the past, it goes out on the next run.
 - **Retries**: a temporary error (network, Graph 5xx, codes 1, 2, 4, 17, 32, 341, 368, 613)
   waits 5 minutes, then 15, with three tries in all. Anything else fails at once. The call
-  that makes something public is never retried after a network timeout, because Meta may
-  have posted: the row fails with "Check the page before trying again". A row left
-  Publishing for 30 minutes (a dead worker) is freed as Failed the same way.
+  that makes something public is never retried after a network timeout, a 5xx or codes 1 / 2,
+  because Meta may have posted before it failed: the row fails with "Check the page before
+  trying again". Only the limit refusals (4, 17, 32, 341, 368, 613: Meta did nothing) are retried
+  on that call. A row left Publishing for 30 minutes (a dead worker) is freed as Failed the
+  same way.
 - **On the final failure** the post's owner, its digital marketer and the Digital Marketing
   Head(s) get a notification (`notify_users`) with the target and Meta's reason.
 - **Done**: when every target is Published the post becomes **Published**, with

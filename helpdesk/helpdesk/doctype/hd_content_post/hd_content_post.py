@@ -29,6 +29,10 @@ from helpdesk.content_team import (
     is_erp_only,
     is_sales_employee,
 )
+from helpdesk.helpdesk.doctype.hd_content_publish.hd_content_publish import (
+    QUEUED,
+    next_auto_publish,
+)
 from helpdesk.tasky.new_assignments import told_by_caller
 from helpdesk.utils import add_assignment, join_malayalam_signs, remove_assignment
 from helpdesk.work_calendar import overdue_cutoff
@@ -94,6 +98,7 @@ class HDContentPost(Document):
         self.clean_team()
         self.sync_platforms()
         self.validate_publish_on()
+        self.move_scheduled_publishing()
         self.validate_published()
         self.set_published_on()
         self.reset_missed_alert()
@@ -822,6 +827,24 @@ class HDContentPost(Document):
         # a post without a date has no slot on the calendar, so nobody would see it
         if self.status != "Cancelled" and not self.publish_on:
             frappe.throw(_("Set the posting date and time"))
+
+    def move_scheduled_publishing(self):
+        """A post moved to another time (postponed, dragged, edited) takes its scheduled Meta
+        posts with it, by the same amount, so a post held back isn't sent at its old time."""
+        before = self.get_doc_before_save()
+        if not (before and before.publish_on and self.publish_on):
+            return
+        shift = get_datetime(self.publish_on) - get_datetime(before.publish_on)
+        queued = [
+            r
+            for r in self.get("meta_publishes") or []
+            if r.status == QUEUED and r.publish_at
+        ]
+        if not shift or not queued:
+            return
+        for row in queued:
+            row.publish_at = get_datetime(row.publish_at) + shift
+        self.meta_publish_on = next_auto_publish(queued)
 
     def validate_published(self):
         if self.status == "Published" and not self.published_url:

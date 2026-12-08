@@ -52,7 +52,7 @@ T for today) and a date picker. The Calendar view has its own navigation.
 | View | What it is |
 | --- | --- |
 | **Board** (default) | Stat tiles, a progress bar and a day-grouped list of entry cards for the period. Follows the owner's mockup in the TBO light theme. |
-| **Calendar** | frappe-ui month/week calendar. Drag a post to reschedule it; click an empty cell to add an entry. |
+| **Calendar** | frappe-ui month/week calendar. Dragging a post to another day or time is a **Postpone**: the post snaps back and the Postpone dialog opens on the new time, so a reason is asked and `times_postponed` counts it (`content_board.postpone`). A Published or Cancelled post can't be dragged ("A Published post can't be postponed"). Click an empty cell to add an entry. |
 | **Sheet** | A table of the period's posts in the content plan's format ([Sheet columns](#sheet-columns)). **Download PDF** prints it ([Sheet: PDF](#sheet-pdf)). |
 | **Tasks** | The period's role tasks as a work queue by stage, worked in place. See [Tasks view](#tasks-view). |
 
@@ -440,7 +440,13 @@ the content team (`helpdesk/standup_content.py`), read as each person so these w
 
 **Add entry** (`AddEntryDialog.vue`) creates posts through
 `helpdesk.api.content_board.add_entries`; clicking a post opens `PostDialog.vue`. Both use the
-same labels and fields:
+same labels and fields.
+
+Saving an existing post sends **only the fields changed since the dialog loaded it**. Sending the
+whole form put back a status or published link that moved while the dialog was open (Meta
+publishing the post, the client asking for changes in the portal), so the post could show as
+missed or go back to the client. A load that answers after the dialog closed or moved to another
+post is ignored.
 
 | Label | Field | Notes |
 | --- | --- | --- |
@@ -772,7 +778,7 @@ created on install and migrate by `content_team.ensure_role()`) hasn't yet.
 | Route | Where |
 | --- | --- |
 | Client portal, one post or several | `approve_from_portal` (`content_portal.approve` / `approve_many`, which returns each post's new status for the page) |
-| Client's ERP | `content_sync.DECISION_TO_STATUS` maps the ERP's "Approved" to Head Review |
+| Client's ERP | `content_sync.DECISION_TO_STATUS` maps the ERP's "Approved" to Head Review. A decision is only pulled once the post has been pushed again in its current round (`pushed_this_round`: `sent_for_approval_on` ≥ `client_review_since`). Until then the ERP record still holds the decision on the earlier version: an old Approved would skip the client, an old Changes Requested would bounce the post back on every resend. Both times are the hub's, so the two sites' clocks don't matter. |
 | Staff setting the status | `HDContentPost.guard_head_review()`: setting Approved while the post is in Client Review lands in Head Review instead |
 
 **No way around either approval** (`guard_head_review`, run first in `validate`):
