@@ -498,10 +498,9 @@ def _team_meeting_values(
         frappe.throw(_("Pick the meeting type."))
     if frappe.db.get_value("HD Meeting Type", meeting_type, "disabled") in (None, 1):
         frappe.throw(_("Pick a meeting type that is in use."))
-    if parent_meeting:
-        _viewable(parent_meeting)
+    parent = _viewable(parent_meeting) if parent_meeting else None
     agenda = (agenda or "").strip() or (
-        parent_agenda(parent_meeting) if parent_meeting else ""
+        parent_agenda(parent.name) if parent and can_see_minutes(parent) else ""
     )
     if not agenda:
         frappe.throw(_("Write the agenda: what the meeting will go through."))
@@ -796,7 +795,11 @@ def _project_team(task) -> list[dict]:
 
 
 def _my_email() -> str:
-    return (frappe.db.get_value("User", frappe.session.user, "email") or "").lower()
+    return _email_of(frappe.session.user)
+
+
+def _email_of(user: str) -> str:
+    return (frappe.db.get_value("User", user, "email") or "").lower()
 
 
 def _customer_contacts(reference) -> list[dict]:
@@ -1102,21 +1105,29 @@ def _can_start(meeting) -> bool:
     )
 
 
-def can_view_meeting(meeting) -> bool:
+def can_view_meeting(meeting, user: str | None = None) -> bool:
     """Its organizer, the people invited, whoever may read its ticket or task, and
-    project leads and managers (who see the team's meetings)."""
+    project leads and managers (who see the team's meetings). The same rule guards
+    the meeting itself (HD Meeting's permission hooks)."""
+    user = user or frappe.session.user
+    if meeting.scheduled_by == user or sees_every_meeting(user):
+        return True
+    if _email_of(user) in {a.email for a in meeting.attendees}:
+        return True
+    return bool(
+        meeting.reference_doctype
+        and meeting.reference_name
+        and frappe.has_permission(
+            meeting.reference_doctype, doc=meeting.reference_name, user=user
+        )
+    )
+
+
+def sees_every_meeting(user: str) -> bool:
+    """Managers, and project leads (who see the team's meetings)."""
     from helpdesk.api.work import can_see_overview
 
-    user = frappe.session.user
-    if meeting.scheduled_by == user or MANAGER_ROLES & set(frappe.get_roles(user)):
-        return True
-    if _my_email() in {a.email for a in meeting.attendees}:
-        return True
-    if meeting.reference_doctype and frappe.has_permission(
-        meeting.reference_doctype, doc=meeting.reference_name
-    ):
-        return True
-    return can_see_overview()
+    return bool(MANAGER_ROLES & set(frappe.get_roles(user))) or can_see_overview(user)
 
 
 def _viewable(name: str):
@@ -1377,17 +1388,23 @@ def save_minutes(meeting: str, minutes: str | dict) -> dict:
         "discussion_points",
         _rows(data.get("discussion_points"), ("discussion", "outcome")),
     )
+    # blank rows (the form starts with one) are dropped here, before each row takes
+    # its own deadline: dropped later, they would shift the deadlines up a row
+    actions = [
+        r
+        for r in data.get("action_items") or []
+        if isinstance(r, dict) and _text(r.get("action"))
+    ]
     record.set(
-        "action_items", _rows(data.get("action_items"), ("action", "responsible"))
+        "action_items",
+        [
+            {**row, "deadline": getdate(r["deadline"]) if r.get("deadline") else None}
+            for row, r in zip(_rows(actions, ("action", "responsible")), actions)
+        ],
     )
-    for row, given in zip(
-        record.action_items,
-        [r for r in data.get("action_items") or [] if _text(r.get("action"))],
-    ):
-        row.deadline = getdate(given.get("deadline")) if given.get("deadline") else None
     meeting_tasks.link_tasks(doc, record, earlier)
     record.save(ignore_permissions=True)
-    given = meeting_tasks.give_tasks(doc, record)
+    given, refused = meeting_tasks.give_tasks(doc, record)
     return {
         "name": record.name,
         "tasks": [
@@ -1396,6 +1413,8 @@ def save_minutes(meeting: str, minutes: str | dict) -> dict:
             for item in items
             if item.task
         ],
+        # saved in the minutes, but no task: ERPNext refused it (see give_tasks)
+        "not_given": refused,
     }
 
 
@@ -1539,9 +1558,10 @@ def parent_agenda(meeting: str) -> str:
 @frappe.whitelist()
 @agent_only
 def get_parent_agenda(meeting: str) -> str:
-    """The agenda a follow-up of `meeting` starts with."""
-    _viewable(meeting)
-    return parent_agenda(meeting)
+    """The agenda a follow-up of `meeting` starts with: its action items, for its
+    organizer alone (the minutes are theirs); anyone else starts with none."""
+    doc = _viewable(meeting)
+    return parent_agenda(meeting) if can_see_minutes(doc) else ""
 
 
 @frappe.whitelist()

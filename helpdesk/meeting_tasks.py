@@ -10,9 +10,18 @@ date. Client-side people, and names that match nobody (or more than one person),
 no task.
 """
 
+import contextlib
+
 import frappe
 from frappe import _
-from frappe.utils import escape_html, format_date, get_fullname, getdate, nowdate
+from frappe.utils import (
+    escape_html,
+    format_date,
+    get_fullname,
+    getdate,
+    nowdate,
+    strip_html,
+)
 
 from helpdesk.chat_notifications import helpdesk_url
 from helpdesk.content_team import is_sales_employee
@@ -91,12 +100,16 @@ def link_tasks(meeting, minutes, earlier: list[dict]):
             item.task = None
 
 
-def give_tasks(meeting, minutes) -> dict[str, list]:
+def give_tasks(meeting, minutes) -> tuple[dict[str, list], list[dict]]:
     """After the minutes are saved: a task for each action item that names someone and
     has none yet, and a moved deadline for those that do. The people given new tasks
-    are told (an email at once, a note in TBO Support and on their phones). Returns
-    {user: [action items given]}."""
+    are told (an email at once, a note in TBO Support and on their phones).
+
+    A task ERPNext refuses (a deadline after its project's end, say) is left out: the
+    minutes stay saved, and the next save tries again. Returns ({user: [action items
+    given]}, [{action, responsible, reason} for each refused], for the organizer)."""
     given: dict[str, list] = {}
+    refused: list[dict] = []
     for item in minutes.action_items:
         if not item.responsible_user:
             continue
@@ -107,12 +120,35 @@ def give_tasks(meeting, minutes) -> dict[str, list]:
             # no task (a Sales Employee takes none), but they still hear about it
             given.setdefault(item.responsible_user, []).append(item)
             continue
-        task = _new_task(meeting, item)
+        savepoint = f"meeting_task_{frappe.generate_hash(length=8)}"
+        frappe.db.savepoint(savepoint)
+        try:
+            task = _new_task(meeting, item)
+        except frappe.ValidationError as e:
+            # a commit on the way (an email sent at once) drops the savepoint
+            with contextlib.suppress(Exception):
+                frappe.db.rollback(save_point=savepoint)
+            # the organizer is told in the reply, not by the error's own message
+            frappe.clear_last_message()
+            refused.append(
+                {
+                    "action": item.action,
+                    "responsible": item.responsible,
+                    "reason": _refusal(e),
+                }
+            )
+            continue
         item.db_set("task", task, update_modified=False)
         given.setdefault(item.responsible_user, []).append(item)
     for user, items in given.items():
         _tell(meeting, user, items)
-    return given
+    return given, refused
+
+
+def _refusal(error: Exception) -> str:
+    if isinstance(error, frappe.exceptions.InvalidDates):
+        return _("The deadline is outside the project's dates.")
+    return strip_html(str(error)) or _("The task could not be made.")
 
 
 def task_project(meeting) -> str | None:

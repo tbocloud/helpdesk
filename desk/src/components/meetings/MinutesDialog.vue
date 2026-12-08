@@ -393,13 +393,25 @@ function problem(): string {
 
 const save = createResource({
   url: "helpdesk.api.meetings.save_minutes",
-  onSuccess(data: { tasks?: { task: string }[] }) {
+  onSuccess(data: {
+    tasks?: { task: string }[];
+    not_given?: { action: string; reason: string }[];
+  }) {
     const given = data?.tasks?.length || 0;
     toast.success(
       given
         ? __("Minutes saved. {0} action items given as tasks.", String(given))
         : __("Minutes saved.")
     );
+    // saved in the minutes, but ERPNext refused the task (a deadline after its
+    // project's end, say); the next save tries again
+    for (const item of data?.not_given || [])
+      toast.warning(
+        __("No task for “{0}”: {1} Change it and save again.", [
+          item.action,
+          item.reason,
+        ])
+      );
     if (props.inProgress) askComplete.value = true;
     else finish(false);
   },

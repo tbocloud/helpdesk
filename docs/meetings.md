@@ -227,6 +227,15 @@ Support and pushed to phones too.
 Each is sent once (`reminder_sent`, `organizer_reminder_sent`, `start_reminder_sent`,
 `overrun_reminder_sent`); a meeting moved in Outlook is reminded of again.
 
+Each flag is written straight to the database **before** its reminder goes out (`_remind`), and
+the meeting is not saved, so its own checks (a meeting it follows that was cancelled since, a
+client deleted since) can't stop a reminder. Each reminder is sent on its own savepoint: one that
+fails is logged as "Meeting reminder failed" against the meeting and is not tried again, so nobody
+gets the same email every run and the other meetings are still reminded.
+
+"Follows meeting" (`validate_parent`) is checked only when it is picked or changed: a follow-up
+whose earlier meeting was cancelled afterwards can still be started, stopped, moved or cancelled.
+
 ## Tests
 
 `helpdesk/tests/test_meeting_board.py` (assign or request, client, follow-ups, start and stop,
