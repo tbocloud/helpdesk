@@ -23,14 +23,33 @@ from frappe.utils import add_days, date_diff, getdate
 from helpdesk.api.performance import check_range, resolve_scope, sees_everyone
 from helpdesk.content_team import in_content_team
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
+    CLIENT_REVIEW,
+    DONE_TASK_STATUSES,
+    HEAD_REVIEW,
     TASK_ROLES,
     team_of,
 )
+from helpdesk.work_calendar import overdue_cutoff
 
 ROLES = tuple(TASK_ROLES)
 ON_TIME, LATE, MISSED = 100, 60, 0
 CHANGE_PENALTY = 10
 CHANGES_REQUESTED = "Changes Requested"
+# where each post is on its way to the client, for the Client report
+APPROVAL_STAGES = {
+    "in_production": (
+        "Idea",
+        "Drafting",
+        "Design",
+        "Internal Review",
+        "Manager Approved",
+    ),
+    "with_client": (CLIENT_REVIEW,),
+    "changes_requested": (CHANGES_REQUESTED,),
+    "with_head": (HEAD_REVIEW,),
+    "approved": ("Approved", "Scheduled"),
+    "published": ("Published",),
+}
 
 
 def period_posts(start, end, customer: str | None = None) -> list[dict]:
@@ -458,4 +477,45 @@ def trend(posts: list[dict], start, end) -> dict:
         "bucket": "week" if weekly else "day",
         "dates": [str(b) for b in buckets],
         "series": {t: [counts[b][t] for b in buckets] for t in timings},
+    }
+
+
+# ------------------------------------------------------------ for one client --
+
+
+def client_delivery(customer: str, start, end) -> dict:
+    """What the calendar delivered for one client in the period, for the Client report
+    (docs/client-report.md): the delivery summary, where the posts are in approval, and
+    the open and overdue tasks of those posts."""
+    posts = scored_posts(start, end, customer)
+    stages = {
+        stage: sum(p["status"] in statuses for p in posts)
+        for stage, statuses in APPROVAL_STAGES.items()
+    }
+    return {
+        "summary": summarise(posts),
+        "approvals": stages,
+        "tasks": open_tasks([p["name"] for p in posts]),
+    }
+
+
+def open_tasks(post_names: list[str]) -> dict:
+    """The posts' tasks not done yet, and how many of them are overdue (by the work
+    calendar, so a task due on a day off isn't overdue before the next working day)."""
+    if not post_names:
+        return {"pending": 0, "overdue": 0}
+    Task = frappe.qb.DocType("Task")
+    rows = (
+        frappe.qb.from_(Task)
+        .select(Task.exp_end_date)
+        .where(Task.content_post.isin(post_names))
+        .where(Task.status.notin(DONE_TASK_STATUSES))
+        .run(as_dict=True)
+    )
+    cutoff = overdue_cutoff()
+    return {
+        "pending": len(rows),
+        "overdue": sum(
+            1 for r in rows if r.exp_end_date and getdate(r.exp_end_date) < cutoff
+        ),
     }

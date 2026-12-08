@@ -158,12 +158,14 @@ const portalRoutes = [
     name: "ContentReport",
     component: () => import("@/pages/content/ContentReport.vue"),
   },
-  // how far each client's Facebook and Instagram reached (docs/meta-insights.md)
+  // a client's social numbers and calendar delivery (docs/client-report.md)
   {
-    path: "/content/reach",
-    name: "ContentReach",
-    component: () => import("@/pages/content/ContentReach.vue"),
+    path: "/content/client-report",
+    name: "ContentClientReport",
+    component: () => import("@/pages/content/ContentClientReport.vue"),
   },
+  // the Reach report's old address
+  { path: "/content/reach", redirect: { name: "ContentClientReport" } },
   {
     path: "/content/plans",
     name: "ContentPlans",

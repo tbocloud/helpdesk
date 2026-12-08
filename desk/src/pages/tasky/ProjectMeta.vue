@@ -222,17 +222,17 @@
                 </template>
               </dd>
               <template v-if="data.insights_enabled">
-                <dt class="text-ink-gray-6">{{ __("Reach report") }}</dt>
+                <dt class="text-ink-gray-6">{{ __("Client report") }}</dt>
                 <dd class="text-ink-gray-8">
                   <router-link
                     v-if="conn.insights_allowed"
                     :to="{
-                      name: 'ContentReach',
-                      query: { project: projectId },
+                      name: 'ContentClientReport',
+                      query: conn.customer ? { customer: conn.customer } : {},
                     }"
                     class="rounded text-brand-ink underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
                   >
-                    {{ __("Open the Reach report") }}
+                    {{ __("Open the Client report") }}
                   </router-link>
                   <template v-else>
                     {{
@@ -332,6 +332,7 @@ import ProjectNav from "./components/ProjectNav.vue";
 
 interface Connection {
   status: "Pending" | "Connected" | "Expired" | "Error";
+  customer?: string | null;
   last_error?: string | null;
   facebook_page_name?: string | null;
   instagram_username?: string | null;

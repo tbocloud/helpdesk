@@ -580,6 +580,8 @@ const approval = reactive({
   sent_for_approval_on: "",
   // cleared each time the post goes back to the client, so set means this round
   head_feedback: "",
+  // cleared on every new manager round or client round, so set means it is the latest
+  manager_feedback: "",
 });
 const loading = ref(false);
 const saving = ref(false);
@@ -611,6 +613,7 @@ watch(open, async (isOpen) => {
     client_approval_ref: "",
     sent_for_approval_on: "",
     head_feedback: "",
+    manager_feedback: "",
   });
   aiBrief.value = "";
   aiError.value = "";
@@ -804,6 +807,14 @@ function revertAi() {
 
 const approvalNote = computed(() => {
   if (isNew.value) return null;
+  if (form.status === "Changes Requested" && approval.manager_feedback) {
+    return {
+      icon: LucideMessageSquareWarning,
+      tone: "bg-warning-soft text-warning",
+      title: __("The manager asked for changes"),
+      body: approval.manager_feedback,
+    };
+  }
   if (form.status === "Changes Requested" && approval.head_feedback) {
     return {
       icon: LucideMessageSquareWarning,

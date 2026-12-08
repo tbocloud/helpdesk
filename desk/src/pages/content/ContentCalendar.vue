@@ -42,13 +42,13 @@
         </Button>
         <Button
           size="md"
-          :route="{ name: 'ContentReach' }"
-          :title="__('Reach report')"
+          :route="{ name: 'ContentClientReport' }"
+          :title="__('Client report')"
         >
           <template #prefix>
             <LucideRadio class="size-[18px]" aria-hidden="true" />
           </template>
-          <span class="sr-only lg:not-sr-only">{{ __("Reach report") }}</span>
+          <span class="sr-only lg:not-sr-only">{{ __("Client report") }}</span>
         </Button>
         <Button
           v-if="auth.canEditContent"
@@ -1014,6 +1014,10 @@ const FIELDS = [
   "publish_on",
   "meta_publish_on",
   "meta_boosted",
+  "manager_decision",
+  "manager_feedback",
+  "manager_requested_by",
+  "head_feedback",
 ];
 
 const posts = createResource({

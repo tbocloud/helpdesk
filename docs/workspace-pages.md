@@ -896,6 +896,21 @@ Pending Review on any project, not only those with review before done, and the l
 get the "Ready for review" notice (`flags.review_requested`). A lead dropping a reviewed card on
 Completed approves it (`approve_task`).
 
+### Partly completed
+
+The card menu's **Move to** has **Partly completed** under Completed, for a task with some
+of its work done (owner's request, 2026-12-08): the hours worked so far go to the timesheet
+and the task keeps its column. It opens the same Complete dialog as **Log work so far**:
+the same day rows, notes, attachments and checks, saved by
+`log_partial_work(task, days, notes)`. That logs one timesheet per day with the time logs not
+marked `completed`, records and stops the timer and marks its sessions `logged` (so the
+next completion offers only the time after this), and adds the hours to actual hours
+(`_settle_timer`, shared with `_mark_completed`). Hours over the estimate are refused, with
+the dialog saying so under the hours: only completing sends extra hours to the project
+manager (docs/extra-hours.md); hours still held from a completion that was sent back are
+left for the next completion and not counted here. A Completed or Cancelled task takes no more hours. Tests:
+`helpdesk/tests/test_complete_task.py`, `TestLogPartialWork`.
+
 ### Hours by day
 
 The timer remembers the day it ran (owner's request, 2026-10-16: "yesterday's hours went on

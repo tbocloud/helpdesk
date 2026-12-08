@@ -566,7 +566,9 @@
       v-model:task="completingTask"
       :tracked-hours="completingTrackedHours"
       :for-review="completingForReview"
+      :partial="completingPartly"
       @completed="onCompleted"
+      @logged="onCompleted"
       @attachments-changed="kanban.reload()"
     />
   </div>
@@ -587,6 +589,7 @@ import LucideCalendarClock from "~icons/lucide/calendar-clock";
 import LucideCheckCheck from "~icons/lucide/check-check";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideCircleCheck from "~icons/lucide/circle-check";
+import LucideCircleDashed from "~icons/lucide/circle-dashed";
 import LucideCirclePause from "~icons/lucide/circle-pause";
 import LucideFolderInput from "~icons/lucide/folder-input";
 import LucideGripHorizontal from "~icons/lucide/grip-horizontal";
@@ -806,11 +809,23 @@ function cardActions(task: Task) {
       icon: LucideArrowRightLeft,
       submenu: orderedColumns.value
         .filter((key) => key !== task.status)
-        .map((key) => ({
-          label: __(taskStatusMeta(key).label),
-          icon: taskStatusMeta(key).icon,
-          onClick: () => changeStatus(task, key),
-        })),
+        .flatMap((key) => {
+          const move = {
+            label: __(taskStatusMeta(key).label),
+            icon: taskStatusMeta(key).icon,
+            onClick: () => changeStatus(task, key),
+          };
+          // part of the work done: its hours go to the timesheet, the card stays put
+          if (key !== "Completed" || task.status === "Cancelled") return [move];
+          return [
+            move,
+            {
+              label: __("Partly completed"),
+              icon: LucideCircleDashed,
+              onClick: () => logPartialWork(task),
+            },
+          ];
+        }),
     });
   if (canEdit(task) && !isClosed(task)) {
     // a task waits on one other task, so asking for help needs it free
@@ -894,6 +909,14 @@ const showNewTask = ref(false);
 const completingTask = ref<Task | null>(null);
 // dropped on In review, so it waits there for the lead whatever the project's setting
 const completingForReview = ref(false);
+// "Partly completed": only the hours so far are logged, and the task keeps its column
+const completingPartly = ref(false);
+
+function logPartialWork(task: Task) {
+  completingForReview.value = false;
+  completingPartly.value = true;
+  completingTask.value = task;
+}
 // what the card's timer shows, so the dialog offers the same hours
 const completingTrackedHours = computed(() => {
   const timer = completingTask.value && timers.value[completingTask.value.name];
@@ -1175,6 +1198,7 @@ function changeStatus(task: Task, newStatus: string) {
   if (newStatus === "Pending Review") {
     dropTarget.value = null;
     completingForReview.value = true;
+    completingPartly.value = false;
     completingTask.value = task;
     return;
   }
@@ -1183,6 +1207,7 @@ function changeStatus(task: Task, newStatus: string) {
     if (isPendingReview(task) && canCoordinate.value) approve(task);
     else {
       completingForReview.value = false;
+      completingPartly.value = false;
       completingTask.value = task;
     }
     return;

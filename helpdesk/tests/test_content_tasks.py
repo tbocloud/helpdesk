@@ -197,10 +197,9 @@ class TestTasksFromPosts(ContentTaskCase):
 
         tasks = self.tasks(post)
         self.assertEqual(self.assignees(tasks["Designer"]), [OTHER[0]])
-        # due on the new day, moved back off a day off like every task
         self.assertEqual(
             getdate(tasks["Marketer"].exp_end_date),
-            previous_working_day(add_days(getdate(self.publish), 2)),
+            saved_due(add_days(getdate(self.publish), 2), True),
         )
 
     def at(self, days):

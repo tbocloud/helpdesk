@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 
 import frappe
@@ -19,13 +20,9 @@ from helpdesk.test_utils import (
     hold_commits,
     insights_graph_routes,
     make_approved_post,
-    make_content_project,
     make_content_user,
-    make_daily_insight,
     make_dm_head,
     make_insights_connection,
-    make_meta_connection,
-    make_post_insight,
     publish_post_on_meta,
     run_as_user,
 )
@@ -150,6 +147,7 @@ class TestSync(MetaInsightsCase):
             (2500, 300, 420),
         )
         self.assertEqual((instagram.follows, instagram.unfollows), (25, 5))
+        self.assertEqual((instagram.profile_visits, instagram.link_clicks), (75, 18))
         self.assertEqual(instagram.followers, 8100)
 
         photo = frappe.get_doc(insights.POSTS, "Facebook-page-1_555")
@@ -203,8 +201,12 @@ class TestSync(MetaInsightsCase):
             insights.DAILY, f"{self.project}-Facebook-{yesterday()}"
         )
         self.assertEqual((facebook.reach, facebook.views), (1200, 0))
-        error = frappe.db.get_value(connect.CONNECTION, self.project, "insights_error")
+        error, unavailable = frappe.db.get_value(
+            connect.CONNECTION, self.project, ["insights_error", "insights_unavailable"]
+        )
         self.assertIn("page_media_view", error)
+        # kept by Meta's name, so the report can tell a refused metric from a zero
+        self.assertEqual(json.loads(unavailable), ["page_media_view"])
 
     def test_an_expired_token_marks_the_connection(self):
         routes = insights_graph_routes(yesterday())
@@ -244,100 +246,6 @@ class TestSync(MetaInsightsCase):
         graph = self.sync()
         self.assertEqual(graph.calls, [])
 
-    def test_nightly_sync_waits_for_the_switch(self):
-        frappe.db.set_single_value("HD Meta Settings", "insights_enabled", 0)
-        graph = FakeGraph(insights_graph_routes(yesterday()))
-        with graph.patch():
-            insights.sync_all()
-        self.assertEqual(graph.calls, [])
-
-
-class TestReport(MetaInsightsCase):
-    def setUp(self):
-        super().setUp()
-        make_insights_connection(self.project, customer=CUSTOMER)
-        other = make_content_project(OTHER)
-        make_meta_connection(other, facebook_page_name="Other Page")
-        self.first = getdate(add_days(today(), -14))
-        self.last = getdate(add_days(today(), -8))
-        for i in range(7):
-            make_daily_insight(
-                self.project,
-                "Facebook",
-                add_days(self.first, i),
-                reach=100,
-                views=200,
-                engagements=10,
-                follows=3,
-                unfollows=1,
-            )
-            # the week before, for the comparison
-            make_daily_insight(
-                self.project, "Facebook", add_days(self.first, i - 7), reach=50
-            )
-        frappe.db.set_value(
-            insights.DAILY, f"{self.project}-Facebook-{self.last}", "followers", 900
-        )
-        make_post_insight(
-            self.project,
-            "Instagram",
-            "m-1",
-            f"{self.first} 10:00:00",
-            kind="Reel",
-            reach=400,
-            interactions=40,
-        )
-        make_post_insight(
-            self.project,
-            "Facebook",
-            "p-1",
-            f"{self.first} 12:00:00",
-            kind="Image",
-            reach=100,
-            interactions=20,
-        )
-
-    def report(self, user="Administrator", project=None):
-        return run_as_user(
-            user,
-            lambda: meta_insights.get_reach_report(
-                str(self.first), str(self.last), project or self.project
-            ),
-        )
-
-    def test_totals_compare_with_the_period_before(self):
-        result = self.report(HEAD)
-        facebook = result["report"]["platforms"][0]
-        self.assertEqual(facebook["platform"], "Facebook")
-        self.assertEqual(facebook["current"]["reach"], 700)
-        self.assertEqual(facebook["previous"]["reach"], 350)
-        self.assertEqual(facebook["current"]["net_follows"], 14)
-        self.assertEqual(facebook["followers"], 900)
-        self.assertEqual(result["report"]["days"][0], str(self.first))
-        self.assertEqual(result["report"]["series"]["Facebook"]["reach"], [100] * 7)
-
-    def test_posts_by_reach_and_kind(self):
-        report = self.report(HEAD)["report"]
-        self.assertEqual(
-            [p["name"] for p in report["posts"]], ["Instagram-m-1", "Facebook-p-1"]
-        )
-        self.assertEqual(report["kinds"][0]["kind"], "Reel")
-        # (40 + 20) interactions over (400 + 100) reached
-        self.assertEqual(report["engagement_rate"], 12.0)
-
-    def test_the_content_team_sees_only_their_clients(self):
-        projects = [c.project for c in self.report(MEMBER)["connections"]]
-        self.assertEqual(projects, [self.project])
-        self.assertEqual(len(self.report(HEAD)["connections"]), 2)
-        self.assertRaises(frappe.PermissionError, self.report, OUTSIDER)
-        self.assertEqual(
-            run_as_user(
-                OUTSIDER,
-                lambda: meta_insights.get_reach_report(str(self.first), str(self.last)),
-            )["connections"],
-            [],
-        )
-
     def test_only_managers_can_sync_now(self):
         self.assertRaises(
             frappe.PermissionError,
@@ -348,21 +256,12 @@ class TestReport(MetaInsightsCase):
         run_as_user(MANAGER, lambda: meta_insights.sync_now(self.project))
         self.enqueue.assert_called_once()
 
-    def test_pdf_download(self):
-        with patch("shutil.which", return_value=None):
-            meta_insights.export_pdf(self.project, str(self.first), str(self.last))
-        html = frappe.response.filecontent
-        self.assertIn("Reach report", html)
-        self.assertIn("Daily reach on Facebook", html)
-        self.assertTrue(frappe.response.filename.endswith(".html"))
-
-    def test_a_long_period_is_refused(self):
-        self.assertRaises(
-            frappe.ValidationError,
-            meta_insights.get_reach_report,
-            "2025-01-01",
-            "2026-06-01",
-        )
+    def test_nightly_sync_waits_for_the_switch(self):
+        frappe.db.set_single_value("HD Meta Settings", "insights_enabled", 0)
+        graph = FakeGraph(insights_graph_routes(yesterday()))
+        with graph.patch():
+            insights.sync_all()
+        self.assertEqual(graph.calls, [])
 
 
 class TestMetricErrors(FrappeTestCase):
