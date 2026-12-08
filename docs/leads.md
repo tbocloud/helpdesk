@@ -444,6 +444,15 @@ a call is still on the box first says *This call is still on. Hang up on your ph
 to confirm; it never ends a call itself. An answered call must have its result before another
 number is called. When the call didn't connect the list says *Not reached? Try another number.*
 
+**Call on another lead while the box is open.** If the box's call is over and didn't connect
+(not answered, stopped, lost), **Call** on another lead replaces the box with the new lead's
+call; the earlier call keeps waiting in *You have N calls without a result* (one entry per lead
+on the server), so its result can still be added. While the box's call is still on, or it was
+answered and has no result yet, the box comes back up and a toast names that lead (*Add the
+result of the call to <lead> first.* / *The call to <lead> is still on…*). Before 2026-12-08
+the box came back up silently, so the person on the new lead saw the previous lead's box and
+its **Call again** rang the previous lead's number.
+
 **This lead's recent calls** (collapsed): the last three calls from the lead's timeline with status,
 talk time, when, and **Play recording** (the file loads only when tapped).
 
