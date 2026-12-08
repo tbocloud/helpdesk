@@ -1009,6 +1009,14 @@ def hold_commits(test_case):
     test_case.addCleanup(commit.stop)
 
 
+def mark_missed_posts_alerted():
+    """Marks every post already on the site as alerted, so the hourly missed-post alert
+    finds only the posts a test makes (a shared test site keeps old overdue posts). Use
+    with `hold_commits`, which rolls it back."""
+    Post = frappe.qb.DocType("HD Content Post")
+    frappe.qb.update(Post).set(Post.missed_alert_sent, 1).run()
+
+
 def make_content_project(customer: str) -> str:
     """Returns the project the customer's post tasks go to, creating an open Content
     Calendar project for them if they have no open project.

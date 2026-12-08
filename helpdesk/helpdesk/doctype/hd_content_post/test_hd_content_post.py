@@ -23,6 +23,7 @@ from helpdesk.test_utils import (
     make_project,
     make_task,
     make_tasky_user,
+    mark_missed_posts_alerted,
     run_as_user,
     set_content_settings,
 )
@@ -399,6 +400,8 @@ class TestMissedPostAlerts(FrappeTestCase):
         frappe.db.delete(
             "HD Content Alert Recipient", {"parent": "HD Content Settings"}
         )
+        # only the posts each test makes, not the site's old overdue ones
+        mark_missed_posts_alerted()
 
     def alerts_for(self, post) -> list[str]:
         return frappe.get_all(
