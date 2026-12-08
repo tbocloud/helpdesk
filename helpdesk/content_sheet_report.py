@@ -4,6 +4,7 @@ docs/content-calendar.md, Sheet: PDF."""
 
 import re
 from html import unescape
+from itertools import zip_longest
 
 import frappe
 from frappe import _
@@ -41,6 +42,9 @@ FIELDS = [
 # the client's side of the status, as the Sheet's chip shows it (constants.ts clientApproval)
 AWAITING_CLIENT = ("Client Review", "Changes Requested")
 CLIENT_APPROVED = ("Head Review", "Approved", "Scheduled", "Published")
+# wkhtmltopdf prints a table row taller than the page under the repeated header, so long text
+# goes on in rows of its own, each a few lines long
+PIECE_CHARS = 600
 
 
 def send(
@@ -141,7 +145,7 @@ def posts_between(start, end, customer, branch, channel, status, person) -> list
 def row_of(number: int, post, now) -> dict:
     """One post as the Sheet shows it, in the content plan's columns."""
     publish_on = get_datetime(post.publish_on)
-    return {
+    row = {
         "name": post.name,
         "number": number,
         "date": publish_on.strftime("%d/%m/%y"),
@@ -157,6 +161,43 @@ def row_of(number: int, post, now) -> dict:
         "copy_text": copy_lines(post.title),
         "sub_copy": text_of(post.caption),
     }
+    row["lines"] = lines_of(row)
+    return row
+
+
+def lines_of(row: dict) -> list[dict]:
+    """The post's concept, copy and sub copy cut into page-sized pieces, as the rows it prints
+    in: the first with the post's other columns, the rest holding only what goes on."""
+    copy = [{"text": t} for t in pieces(row["copy_text"])]
+    sub = [{"text": t, "sub": True} for t in pieces(row["sub_copy"])]
+    if sub:
+        sub[0]["label"] = True
+    lines = zip_longest(pieces(row["concept"]), copy + sub)
+    return [{"concept": c, "piece": p} for c, p in lines] or [{}]
+
+
+def pieces(text: str) -> list[str]:
+    """`text` in pieces of about PIECE_CHARS, cut between lines, else between words."""
+    out, current = [], ""
+    for line in text.split("\n") if text else []:
+        while len(line) > PIECE_CHARS:
+            # at a sentence's end when one is near, so the piece's last line reads whole
+            cut = line.rfind(". ", PIECE_CHARS // 2, PIECE_CHARS) + 1
+            cut = cut or line.rfind(" ", 0, PIECE_CHARS)
+            cut = cut if cut > 0 else PIECE_CHARS
+            if current:
+                out.append(current)
+                current = ""
+            out.append(line[:cut])
+            line = line[cut:].lstrip()
+        if current and len(current) + len(line) + 1 > PIECE_CHARS:
+            out.append(current)
+            current = line
+        else:
+            current = f"{current}\n{line}" if current else line
+    if current:
+        out.append(current)
+    return out
 
 
 def copy_lines(title: str | None) -> str:
