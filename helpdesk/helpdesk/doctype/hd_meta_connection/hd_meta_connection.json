@@ -198,6 +198,13 @@
 			"fieldtype": "Small Text",
 			"label": "Insights Error",
 			"read_only": 1
+		},
+		{
+			"description": "Meta's names of the metrics it refused in the last sync (JSON list)",
+			"fieldname": "insights_unavailable",
+			"fieldtype": "Small Text",
+			"label": "Insights Unavailable",
+			"read_only": 1
 		}
 	],
 	"actions": [],
@@ -206,7 +213,7 @@
 	"engine": "InnoDB",
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-22 12:00:00.000000",
+	"modified": "2026-12-08 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meta Connection",
@@ -244,6 +251,7 @@
 		"insights_allowed",
 		"insights_synced_on",
 		"column_break_insights",
-		"insights_error"
+		"insights_error",
+		"insights_unavailable"
 	]
 }

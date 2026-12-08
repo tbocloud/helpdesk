@@ -678,7 +678,7 @@ Instagram/Facebook page, its own monthly quota and plan, and its own approver.
 - **Reminders:** the client reminder is sent per customer and branch, to the branch's approvers
   (`portal_emails(customer, branch)`), so Kochi's manager hears only about Kochi's posts.
 - **Not per branch (yet):** the ERP approval sync (`content_sync`) is per customer, and the
-  Delivery, Performance and Reach reports group by customer.
+  Delivery, Performance and Client reports group by customer.
 
 ## Who sees the content calendar
 
