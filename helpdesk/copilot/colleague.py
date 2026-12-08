@@ -116,9 +116,59 @@ class RepoNotKnown(Exception):
         self.named, self.choices = named, choices
 
 
+# words before "#7" that name no repository: "PR #7", "merge #7", "ticket #7"
+NOT_REPOS = frozenset(
+    {
+        "pr",
+        "prs",
+        "pull",
+        "pulls",
+        "request",
+        "requests",
+        "mr",
+        "issue",
+        "issues",
+        "ticket",
+        "tickets",
+        "task",
+        "tasks",
+        "number",
+        "num",
+        "nr",
+        "item",
+        "bug",
+        "fix",
+        "merge",
+        "check",
+        "see",
+        "review",
+        "approve",
+        "close",
+        "reopen",
+        "open",
+        "deploy",
+        "build",
+        "ship",
+        "status",
+        "about",
+        "and",
+        "the",
+        "this",
+        "that",
+        "its",
+        "for",
+        "with",
+        "from",
+        "github",
+    }
+)
+
+
 def _repo_like(word: str) -> bool:
-    """ "helpdesk_client" in "helpdesk_client #6" names a repository; "PR" in "PR #6" doesn't."""
-    return bool(re.search(r"[_.-]", word)) or bool(repos_named(word))
+    """ "helpdesk_client" or "frobnitz" in "frobnitz #6" names a repository, known or not (an
+    unknown one is asked for, never guessed); "PR" in "PR #6" doesn't."""
+    word = word.lower()
+    return bool(repos_named(word)) or (len(word) >= 3 and word not in NOT_REPOS)
 
 
 def pulls_named(

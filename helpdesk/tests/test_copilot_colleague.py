@@ -654,6 +654,24 @@ class TestPullRequests(PullCase):
             "Which repository is unindexed_repo?",
         )
 
+    def test_a_name_before_the_number_is_a_repository_but_pr_is_not(self):
+        frappe.get_doc(
+            {
+                "doctype": "HD Pull Request",
+                "repo": REPO,
+                "number": 7,
+                "title": "Something",
+                "task": self.task,
+                "state": "Open",
+            }
+        ).insert(ignore_permissions=True)
+        # the AI named no repository: "frobnitz" is one, unknown, so it is asked for
+        reply = self.say("how is frobnitz #7?", {"intent": "pull_request"})
+        self.assertEqual(reply[0]["title"], "Which repository is frobnitz?")
+        # "PR #7" names none: the one open #7 is it
+        reply = self.say("how is PR #7 doing?", {"intent": "pull_request"})
+        self.assertEqual(reply[0]["title"], "demo-alpha-app #7")
+
     def test_a_task_named_only_in_its_branch_is_found(self):
         pull = self.gh.pulls[7]
         pull["title"], pull["body"] = "Cap the discount", ""
