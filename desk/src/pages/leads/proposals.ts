@@ -728,6 +728,34 @@ export interface ProposalOptions {
   proposal_letter_head?: string | null;
   /** the switched-on client document types, in the chain's order */
   document_types?: DocumentType[];
+  /** send_proposal takes a subject; absent on a site before it */
+  email_subject?: boolean;
+  /** the team's wording a proposal's Send starts with, placeholders unfilled ("": blank) */
+  email_template?: EmailTemplate;
+}
+
+export interface EmailTemplate {
+  subject: string;
+  message: string;
+}
+
+/** What a proposal email template may say; the Send dialog fills them in. */
+export const EMAIL_PLACEHOLDERS = [
+  "client",
+  "contact",
+  "title",
+  "my_name",
+] as const;
+export type EmailPlaceholder = (typeof EMAIL_PLACEHOLDERS)[number];
+
+/** `{client}` and the rest replaced; anything else in braces stays as typed. */
+export function fillEmailTemplate(
+  text: string,
+  values: Record<EmailPlaceholder, string>
+): string {
+  return text.replace(/\{(\w+)\}/g, (whole, key: string) =>
+    key in values ? values[key as EmailPlaceholder] : whole
+  );
 }
 
 /** A row of the lead's proposals (get_lead's `proposals`). */

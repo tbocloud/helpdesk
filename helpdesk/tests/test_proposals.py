@@ -44,6 +44,7 @@ class TestProposals(FrappeTestCase):
             lambda: proposals_api.get_proposal("PROP-2026-00001"),
             lambda: proposals_api.get_rate_card(),
             lambda: proposals_api.save_template({"template_name": "x"}),
+            lambda: proposals_api.save_email_template("Hi", "Hello"),
         ):
             with self.assertRaises(frappe.PermissionError):
                 call()
@@ -64,7 +65,9 @@ class TestProposals(FrappeTestCase):
             message=" Hi ",
             attach_pdf="1",
             cc=" accounts@client.example ",
+            subject=" Our proposal for Spice ",
         )
+        proposals_api.save_email_template("Our proposal for {client}", "")
 
         self.assertTrue(all(path.startswith(PROPOSALS) for path in self.crm.lead_paths))
         calls = {name: (post, params) for name, post, params in self.crm.lead_calls}
@@ -86,6 +89,16 @@ class TestProposals(FrappeTestCase):
                 "message": "Hi",
                 "attach_pdf": 1,
                 "cc": "accounts@client.example",
+                "subject": "Our proposal for Spice",
+                "acting_user": BDE,
+            },
+        )
+        # the placeholders go as typed; the page fills them in when it opens Send
+        self.assertEqual(
+            calls["save_email_template"][1],
+            {
+                "subject": "Our proposal for {client}",
+                "message": None,
                 "acting_user": BDE,
             },
         )

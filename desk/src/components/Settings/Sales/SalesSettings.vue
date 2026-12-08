@@ -28,7 +28,7 @@
         >
           {{
             __(
-              "You can see these. Only the people who edit quotation presets and prices on the ERP site can change them."
+              "You can see these. Only the people who edit quotation presets and prices on the ERP site can change them; anyone in sales can change the proposal email."
             )
           }}
         </p>
@@ -164,6 +164,53 @@
         </SettingsSection>
 
         <SettingsSection
+          v-if="options?.enabled && options.email_template"
+          :title="__('Proposal email')"
+          :description="
+            __(
+              'What a proposal\'s Send starts with, for everyone in sales. The salesperson can still change it before sending. Blank: the standard wording.'
+            )
+          "
+        >
+          <div class="flex flex-col gap-4">
+            <FormControl
+              v-model="emailForm.subject"
+              type="text"
+              maxlength="140"
+              :label="__('Subject')"
+              :placeholder="__('Our proposal for {client}')"
+            />
+            <FormControl
+              v-model="emailForm.message"
+              type="textarea"
+              :rows="8"
+              maxlength="2000"
+              :label="__('Message')"
+              :placeholder="
+                __(
+                  'Dear {contact},\n\nThank you for your time. Here is our proposal for {client}.\n\nRegards,\n{my_name}'
+                )
+              "
+            />
+            <div class="text-p-sm text-ink-gray-6">
+              <p>
+                {{
+                  __(
+                    "Placeholders, filled in when you send. The link to the proposal always follows the message."
+                  )
+                }}
+              </p>
+              <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+                <template v-for="p in placeholders" :key="p.key">
+                  <dt class="font-mono text-ink-gray-8">{{ p.token }}</dt>
+                  <dd>{{ p.label }}</dd>
+                </template>
+              </dl>
+            </div>
+          </div>
+        </SettingsSection>
+
+        <SettingsSection
           :title="__('Proposal templates')"
           :description="
             __(
@@ -223,6 +270,7 @@ import TaskyBadge from "@/components/TaskyBadge.vue";
 import {
   loadProposalOptions,
   proposalOptions,
+  type EmailPlaceholder,
   type ProposalOptions,
   type ProposalTemplate,
 } from "@/pages/leads/proposals";
@@ -237,7 +285,7 @@ import {
   TabButtons,
   toast,
 } from "frappe-ui";
-import { computed, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import LucidePlus from "~icons/lucide/plus";
 import LucideScrollText from "~icons/lucide/scroll-text";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
@@ -275,7 +323,7 @@ const activeDivisionName = computed(
 );
 const description = computed(() => {
   const what = __(
-    "Each lead segment's price list and discount band, the templates new proposals start from and their letter head."
+    "Each lead segment's price list and discount band, the templates new proposals start from, their letter head and the email they go out with."
   );
   return activeDivisionName.value
     ? `${what} ${__(
@@ -339,6 +387,32 @@ const letterHeadDirty = computed(
   () => canEditTemplates.value && letterHead.value !== savedLetterHead.value
 );
 
+/** the team's Send wording; anyone who uses leads may change it (the ERP site checks) */
+const emailForm = reactive({ subject: "", message: "" });
+const savedEmail = computed(() => options.value?.email_template);
+watch(
+  savedEmail,
+  (t) => {
+    emailForm.subject = t?.subject || "";
+    emailForm.message = t?.message || "";
+  },
+  { immediate: true }
+);
+const emailDirty = computed(
+  () =>
+    !!savedEmail.value &&
+    (emailForm.subject.trim() !== savedEmail.value.subject ||
+      emailForm.message.trim() !== savedEmail.value.message)
+);
+const placeholders = (
+  [
+    ["client", __("The client: the lead's company, else its name")],
+    ["contact", __("The person on the lead")],
+    ["title", __("The proposal's title")],
+    ["my_name", __("Your name, as the sender")],
+  ] as [EmailPlaceholder, string][]
+).map(([key, label]) => ({ key, token: `{${key}}`, label }));
+
 const priceListOptions = computed(() => [
   { label: __("Selling price list"), value: "" },
   ...(cardData.value?.price_lists ?? []).map((p) => ({ label: p, value: p })),
@@ -373,7 +447,9 @@ const ratesDirty = computed(
     (JSON.stringify(rows.value) !== savedRows.value ||
       Object.keys(rateEdits.value).length > 0)
 );
-const dirty = computed(() => ratesDirty.value || letterHeadDirty.value);
+const dirty = computed(
+  () => ratesDirty.value || letterHeadDirty.value || emailDirty.value
+);
 
 async function save() {
   if (saving.value || !dirty.value) return;
@@ -395,6 +471,14 @@ async function save() {
         rate,
         segment: segment || null,
       });
+    }
+    if (emailDirty.value) {
+      proposalOptions.setData(
+        await call("helpdesk.api.proposals.save_email_template", {
+          subject: emailForm.subject,
+          message: emailForm.message,
+        })
+      );
     }
     if (letterHeadDirty.value) {
       proposalOptions.setData(
