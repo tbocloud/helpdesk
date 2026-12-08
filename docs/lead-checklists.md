@@ -123,8 +123,10 @@ names over the first) with a remove button and **Add row**.
 
 ## Data (`HD Lead Checklist`)
 
-One per lead and checklist, named `<lead>-erpnext` / `<lead>-digital-marketing`: `lead` (the
-ERP site's lead name; the hub keeps no copy of the lead), `lead_name`, `lead_type` (when last
+One per lead and checklist on an ERP site, named `<lead>-erpnext` / `<lead>-digital-marketing`
+(another division's site adds its source: `<lead>-erpnext-ksa-erp`): `lead` (the ERP site's lead
+name; the hub keeps no copy of the lead), `crm_source` (the site's `HD CRM Source`; empty for the
+CRM connection, which every checklist saved before 2026-12-08 belongs to), `lead_name`, `lead_type` (when last
 saved), `checklist`, `answers` (JSON; a covered item or row carries `done` and `round`, the
 meeting it was first covered in), `meetings` (JSON text, as a JSON field takes no list: `[{no, meeting, notes,
 saved_on, saved_by}]`, one per meeting it was saved at) and `ticked` / `total` (covered items
@@ -142,6 +144,14 @@ attached to the checklist (`attached_to_field` the item id). As the checklist ha
 for salespeople, `HelpdeskFile.is_downloadable` (`overrides/file.py`) also opens a checklist's
 file for whoever may open its lead (`read_lead`); a refused or unreadable lead doesn't open it.
 A removed or replaced file stays as a File on the checklist.
+
+**Per ERP site** (fixed 2026-12-08): each division's ERP site numbers its leads on its own
+(`CRM-LEAD-2026-00012` is on the India site and the KSA one), so every read and save filters by
+the person's site (`site_filters`, `divisions.leads_site`): the active division's source, or the
+CRM connection for no division or a division reading it. Leads → Checklists lists the site's
+own, and a checklist's file opens only on its own site. The dialog keeps unsaved answers per
+person and division (`hd-lead-checklist-drafts:<user>:<division>` in the browser), cleared at
+log out with the old shared key.
 
 ## API (`helpdesk/api/lead_checklists.py`)
 

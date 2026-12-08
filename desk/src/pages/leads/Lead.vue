@@ -276,6 +276,13 @@
               <p v-else class="text-p-sm text-ink-gray-6">
                 {{ __("No follow-up set. Edit the lead to add one.") }}
               </p>
+              <FollowUpDateEdit
+                v-if="lead && !data?.from_copy"
+                :lead-id="leadId"
+                :date="lead.next_follow_up"
+                :can-write="!!lead.can_write"
+                @saved="detail.reload()"
+              />
               <p
                 v-if="lead?.owner_name || lead?.lead_owner"
                 class="mt-0.5 text-sm text-ink-gray-6"
@@ -711,6 +718,7 @@ import LeadSheetCard from "@/pages/weekly-lead-report/LeadSheetCard.vue";
 import { useAuthStore } from "@/stores/auth";
 import LeadChecklistDialog from "./LeadChecklistDialog.vue";
 import LeadFormDialog from "./LeadFormDialog.vue";
+import FollowUpDateEdit from "./FollowUpDateEdit.vue";
 import { MEETING_STAGES } from "./leadChecklists";
 import LeadPhotos from "./LeadPhotos.vue";
 import LeadPlace from "./LeadPlace.vue";

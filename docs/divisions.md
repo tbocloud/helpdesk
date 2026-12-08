@@ -196,6 +196,17 @@ shown when `can_switch_division`: a menu of the divisions they may switch to ("A
 first, for a Super Admin), and *Open … workspace* when the division has a URL. Hidden for
 everyone else and when there are no divisions.
 
+**Which ERP site a call asks** (`integrations/crm/leads.call`, fixed 2026-12-08): the signed-in
+person's active division's, or the division named in `site_division` (None: the CRM
+connection). A scheduled job runs as Administrator and a portal job as Guest, so their own
+division says nothing about the work, and they name the site: the 18:00 daily sales report and
+the stale-lead follow-ups ask the CRM connection (as "Not divided (yet)" says; before, they
+followed whichever division Administrator last switched to), the sign-off portal's UAT record
+and lead note ask the project's division's site, and Sales targets the site of the division
+the page shows.
+Call back times are the ERP site's clock time in its division's `time_zone` (`erp_time_zone`):
+the browser sends the moment and `leads.erp_wall_time` turns it into that site's time.
+
 `get_user` sends `divisions` (each with the person's `role` and `can_switch`),
 `active_division`, `overview_division`, `is_super_admin`, `can_switch_division`,
 `can_manage_divisions` and `can_view_division_overview` (`divisions.division_info`).
@@ -364,6 +375,12 @@ The CRM dashboards that first used these sources were removed on 2026-11-17 (own
 CRM dashboard, just need the division-wise data source working"), with their organisation
 units. Patch `v16_0_2.remove_crm_dashboards` deletes their doctypes and tables. The sources,
 their sync and the reporting currency stayed.
+
+**A saved secret goes only where it was given** (fixed 2026-12-08): Agent Managers may edit the
+CRM settings and the sources, so a source or Settings → CRM whose address changes needs its API
+secret typed again, and the address must be https (http only for a site on this machine, the
+local fake ERP) (`client.check_secret_destination`). Otherwise one could point a saved secret,
+likely an ERP admin's, at a server of their own and press Test connection.
 
 ### Data model
 

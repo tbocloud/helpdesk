@@ -19,12 +19,14 @@ FOLLOW_UP_ROWS = 3
 
 
 @frappe.whitelist()
-def get_my_dashboard(fresh: int | str = 0) -> dict:
+def get_my_dashboard(fresh: int | str = 0, month: str | None = None) -> dict:
     """The signed-in person's own figures: `calls` (Today's calls, never cached), `month`
     (their own leads this month: totals, pipeline, the AI's plan), `week` (called and
     contacted each day since Monday) and `follow_ups` (counts and the first few due). Each
-    part is optional: one that fails is null with its message in `errors`."""
+    part is optional: one that fails is null with its message in `errors`. `month` ("YYYY-MM",
+    a month before this one) reads `month` for that month instead; the rest stay today's."""
     require_leads()
+    month = past_month(month)
     if manages_sales():
         frappe.throw(
             _(
@@ -38,11 +40,12 @@ def get_my_dashboard(fresh: int | str = 0) -> dict:
         page,
         (
             ("calls", call_batches.get_my_calls),
-            ("month", lambda: own_month(user, fresh)),
+            ("month", lambda: own_month(user, fresh, month)),
             ("week", lambda: week_calls(user, fresh, own=True)),
             ("follow_ups", lambda: own_follow_ups(user, fresh)),
         ),
     )
+    page["picked_month"] = month
     return page
 
 
@@ -116,9 +119,10 @@ def read_parts(page: dict, parts) -> dict:
     return errors
 
 
-def own_month(user: str, fresh) -> dict:
-    """The person's own leads this month, as the ERP site's overview counts them."""
-    overview = leads.read_overview("month", None, None, user, fresh)
+def own_month(user: str, fresh, month: str | None = None) -> dict:
+    """The person's own leads this month (or `month`, a past one), as the ERP site's overview
+    counts them."""
+    overview = leads.read_overview(*team_when("month", month), user, fresh)
     ai = overview.get("ai") or {}
     return {
         "from_date": overview.get("from_date"),

@@ -13,6 +13,7 @@ from frappe.utils import add_days, cint, formatdate, getdate, today
 
 from helpdesk.integrations.crm.leads import (
     LeadsError,
+    LeadsUnavailableError,
     call_if_deployed,
     can_use_leads,
     leads_on,
@@ -195,19 +196,34 @@ def run():
     day = getdate(today())
     if not working_day_checker(day, day)(day):
         return
+    away = []
     for user in recipients():
         try:
             report = call_if_deployed(
-                "get_daily_report", acting_user=user, date=str(day)
+                "get_daily_report",
+                acting_user=user,
+                # the CRM connection's site (docs/divisions.md, "Not divided (yet)"), not
+                # the division Administrator, whom the scheduler runs as, last picked
+                site_division=None,
+                date=str(day),
             )
             if report is None:
                 return
             send_report(user, report)
+        except LeadsUnavailableError as e:
+            # the ERP site is down or not set up: nobody gets a report, so say so once
+            frappe.clear_last_message()
+            away.append(f"{user}: {e}")
         except LeadsError:
             # not a salesperson on the ERP site: nothing to tell them
             frappe.clear_last_message()
         except Exception:  # noqa: BLE001 - one person's message must not stop the rest
             frappe.log_error(title=f"Daily sales report failed for {user}")
+    if away:
+        frappe.log_error(
+            title="Daily sales report not sent: ERP site unavailable",
+            message="\n".join(away),
+        )
 
 
 def send_report(user: str, report: dict):
@@ -242,7 +258,10 @@ def batch_section(user: str, day):
 
     try:
         report = call_if_deployed(
-            "get_call_batches_report", acting_user=user, date=str(day)
+            "get_call_batches_report",
+            acting_user=user,
+            site_division=None,
+            date=str(day),
         )
     except LeadsError:
         frappe.clear_last_message()

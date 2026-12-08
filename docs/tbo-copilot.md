@@ -350,7 +350,7 @@ The Support button in a customer's ERP opens a chat with TBO Copilot instead of 
 
 One engine for the **TBO Copilot bot in Teams** (personal chat) and the **TBO Copilot panel** in the agent app (sidebar → TBO Copilot). Chats and messages: **HDS Copilot Chat** and **HDS Copilot Chat Message** (kept 90 days, `assistant.prune` daily).
 
-**How it works.** The model only reads what the person wants: `call_haiku(job="chat")` returns one intent as JSON (`question`, `approve`, `reject`, `change_request`, `new_work`, `waiting`, `snooze`, `build`, `fix`, `help`, `report_problem`, `unclear`) with the ticket, task, reason, customer or summary it names. The code then:
+**How it works.** The model reads what the person wants: `call_haiku(job="chat")` returns one intent as JSON (`question`, `approve`, `reject`, `change_request`, `new_work`, `waiting`, `snooze`, `build`, `fix`, the Press ones, `pull_request`, `deploy_updates`, `my_work`, `memory`, `help`, `report_problem`, `unclear`) with the ticket, task, pull request, site, app, reason, customer or summary it names. It reads the message with the chat's last 6 messages, what waits for the person's decision, and (Phase 41) the person's memory and current work. The code then gathers the facts and makes the cards:
 
 | Intent | What happens |
 |---|---|
@@ -362,26 +362,38 @@ One engine for the **TBO Copilot bot in Teams** (personal chat) and the **TBO Co
 | fix | "fix ticket 0009", or "fix it" (the newest run sent to the person that still waits for its fix): a confirmation card; Yes asks Copilot for the fix as on the ticket page, or says why it can't (level, a fix already running, an open pull request, attempts used). The diagnosis card has its own **Let Copilot fix it** button while Copilot may start the fix; pressing it asks at once and shows in the chat as the person's line. Whoever asked hears in the chat when the fix waits for approval (the approver gets the fix card) or when it failed |
 | waiting, snooze, help | What waits for the person; snooze an approval's reminders (hours, or until 09:00 Riyadh; logged as `snooze`); what it can do |
 | report_problem | "report a problem: …" (or "feedback: …") is read without the model and files a task for the TBO Copilot team (see **Pilot readiness**); a complaint worded otherwise only gets the card that says how to report |
+| pull_request | A pull request named by its link, "helpdesk_client #6", its number alone (when only one open pull request they may see has it; else Copilot asks which), its title, or "it" (the one they talked about in the last 24 hours, else their own open ones). A repository Copilot doesn't know, or a name two repositories share, is asked for in full, never guessed. GitHub answers the hub, so the card goes only to who may see the pull request as the hub shows it (`colleague.may_see_pull`): a Tasky admin, whoever may read its task (the linked one, or one its title, description or branch names), or its approver while Copilot follows it; anyone else hears they can't see it, and nothing of it is remembered. The card: open, draft, merged or closed; checks; open review threads (CodeRabbit's); GitHub's merge state; the task (if they may read it); Copilot's step if it follows it. **"Merge it"**: Copilot's card if it follows it (Approve for those who may decide); else, if the person may write the task the pull request names (linked, or in its title, description or branch), a confirmation card **Hand … to Copilot?**, the desktop's *Ask to go live* (`pulls.take`, at night); else why not (`pulls.refusal`: a draft, a fork, not in the release pipeline; Copilot taking pull requests switched off; no task named). Copilot never merges without its approval. A link pasted in Teams keeps its address (`teams.message_text`), and a message the model left unclear that holds a pull request link is read as `pull_request` |
+| deploy_updates | "demo-tbo, app tbo desktop: any updates for deploy?": the site's (or bench group's) apps with new code (`press.deploy_information`), with their newest commit titles, and the bench group's own deploy requests still waiting or approved (`press_tools.open_deploys`). Nothing is asked of anyone; it says how to ask for the deploy. With no site named, the one they talked about last |
+| my_work | Their open tasks, the open pull requests of those tasks, their open tickets and what waits for their decision, in one card: what is assigned to them (their open ToDos, matched exactly) that they may still read |
+| memory | "remember: keep it short", "remember that I look after the helpdesk_client releases", "what do you remember about me?", "forget that" (the last thing), "forget about …", "forget everything"; read without the model when said in so many words |
+
+**Replies written for the person (Phase 41, `colleague.py`).** After the code gathered the facts, the AI writes the reply (`call_haiku(job="assistant")`, purpose *Copilot assistant* on the AI models page; it started on the chat purpose's model): from the cards only, to what they asked, in their language, short, following what they asked Copilot to remember. It goes first; the code's cards with buttons, inputs, tables or links follow it, and its plain sentences are left out. The AI's words never act. The code's own sentences stay when the writing fails, when it names a ticket, task, pull request, commit, site or number the message, the cards and the memory don't hold (`unknown_refs`: whole references, so "#31" is not "#312"; the help's examples are no facts), and when HDS Copilot Settings → **Copilot writes its replies** is off. Both AI calls are on the message's `cost_usd`. Not in the ticket's chat (Phase 11), which keeps the code's sentences.
+
+**A memory for each person (Phase 41, `person_memory.py`, **HDS Copilot Memory**, one per person for Teams and the panel).** The summary of their chat (the AI writes it again every 20 messages, in the background, from whole messages up to 16,000 characters, and the rest wait for the next one; after a failure it waits an hour; one that finishes after "forget everything" is dropped), the last 20 things they talked about (tickets, tasks, pull requests, sites, apps, newest first; how "it" finds the right one: a reply without a ticket number goes to the ticket they were just on, else to the one ticket they talked about in the last 24 hours, and with two Copilot asks which), and what they asked it to remember (how it answers, never who may do what: "always approve my fixes" is refused). Their current work (tasks, pull requests, tickets, decisions) is looked up at each message and never stored. Keys, tokens and passwords are cut before anything is saved. System Managers only can open the DocType; a person sees theirs by asking. Removed with `assistant.prune` after 90 days without a message; "forget everything" empties it and the summary starts again from then.
+
+**What Copilot didn't understand (Phase 41).** Each incoming message keeps `missed`: *Not understood* (read as unclear) or *Asked which* (answered only by asking which ticket, task, fix, site or pull request). The Copilot board's **Not understood** tab (Agent Managers; `copilot_board.not_understood`) lists the newest 300 of the last 30 days with what Copilot answered, and the counts of all of them, so the common requests are taught next.
 
 Every action runs **as the person** (their permissions), only after **Yes** or a card's own button (Approve, Reject, Let Copilot fix it; a proposal older than 24 hours expires), and is logged in HDS Copilot Call Log with kind `Teams` or `Web`. Approve and Reject call the same `approvals.decide` as the ticket page (`decided_via` Teams or Web). Messages with text that tries to instruct the AI get the warning card first. 30 messages a minute per person.
 
 **In Teams** (`helpdesk.api.copilot_teams.messages`, guest by design): Bot Framework sends its token as `Authorization: Bearer …`, which Frappe takes for its own credentials and refuses before any endpoint runs. So the auth hook `teams.authenticate` checks it first, for a POST to this endpoint only, and lets a valid one through as the bot's own user `teams.bot@tbo-copilot.internal` (a website user without roles, made on migrate); any other Bearer request is left to Frappe as before. The endpoint then checks the Bot Framework token again (signature from the published keys, issuer, audience = our bot's app ID, the service URL), then the tenant. People are **HDS Teams User** rows (Microsoft user ID, email, the agent with that email, their personal chat); the agent is found by the Microsoft email Bot Framework gives, and when it gives none (its member lookup can be refused) or nobody has that email, the bot answers with a **Link my Teams account** card: a one-time link (30 minutes, single use) that the person opens signed in to TBO Support as themselves (`helpdesk.api.copilot_teams.link`), and joins their Teams account with **Link** (`confirm_link`, a POST with their CSRF token). It refuses a non-agent, a Teams account already linked to someone else, an agent already linked to another Teams account, and a Microsoft email that is not the agent's; after linking, the bot sends its help card. Messages are answered in the background; card buttons are Adaptive Card Universal Actions (`Action.Execute`) answered with the updated card. Pictures and files sent to the bot are saved privately on the chat and go to the ticket on new work. Settings: HDS Copilot Settings → **Teams bot** (enabled, app ID, client secret, tenant; blank tenant = HD Settings').
 
-**The fix's card, news and the digest.** When an approval opens (and at every reminder), `approvals.announce` sends the fix's card to the approver: by the bot when it can reach them (then only the panel notice, no second message), else into their panel chat plus the usual chat message or email. **Remind me later** sets `snoozed_until` on the approval: reminders wait, escalation does not. After any decision every copy of the card shows who decided (`refresh_cards`). A run reaching Merged, Resolved, Closed, Escalated or Failed is news for the approver, the ticket's assignees and whoever started it from a chat (`tell_news`). At 09:00 Riyadh time each person with a pending approval or a fix task gets one digest (`send_digest`). With the bot set up, helpdesk reminders (HD Notification) reach people through the bot instead of the Workflows webhook.
+**The fix's card, news and the digest.** When an approval opens (and at every reminder), `approvals.announce` sends the fix's card to the approver: by the bot when it can reach them (then only the panel notice, no second message), else into their panel chat plus the usual chat message or email. **Remind me later** sets `snoozed_until` on the approval: reminders wait, escalation does not. After any decision every copy of the card shows who decided (`refresh_cards`). A run reaching Merged, Resolved, Closed, Escalated or Failed is news for the approver, the ticket's assignees and whoever started it from a chat (`tell_news`). At 09:00 Riyadh time each person with a pending approval or a fix task gets one digest (`send_digest`). Helpdesk reminders (HD Notification) reach people on Teams only through the bot; someone it can't reach gets an email when Chat & Teams allows it.
 
-**In channels: one bot for every Teams notification** (Phase 38, release A: `teams.py`, `chat_notifications.py`, record **HDS Teams Channel**). The app has the `team` scope beside `personal` (its commands stay personal). When the bot is added to a team (a `conversationUpdate` naming the bot, with `channelData.team`), the hub reads the team's channels (`GET /v3/teams/{id}/conversations`) and keeps one **HDS Teams Channel** each: the team and channel names (title "Team › Channel"; the General channel has the team's ID and no name of its own), the channel's ID, the service URL and the tenant. A channel created, renamed, restored or deleted, the team renamed, and the bot removed from the team (or the team deleted) update them; removed or deleted channels go inactive and nothing is posted there. Read by System and Agent Managers, written only by the bot's code. A personal install keeps the person's chat exactly as before. `teams.post_to_channel(channel, reply)` posts a new message in a channel (`POST /v3/conversations/{channel id}/activities`, the same card as a direct message), only while the bot is on and still in the channel. **The bot stays quiet in channels:** a message to it in a channel or a group chat gets one line, "Message me in a personal chat: I don't answer in channels.", and Copilot is never run for it, so nothing private shows to a channel; a card's button pressed outside a personal chat answers "Open this in your personal chat with TBO Copilot." and does nothing. Who sends what:
-- **Direct messages** (mentions, reminders, new tickets, task assignments, the follow-up digest, stand-up drafts): the bot first, then the Direct Message Workflow URL, then email, as before.
-- **The escalation channel** (`chat_notifications.post_to_channel`: every `notify_users(…, escalate=True)`, the error digest, stand-up summaries of departments without a channel): the bot in *Escalation channel (TBO Copilot bot)*, else the Escalation Channel Workflow URL.
-- **A department's stand-up summary** (`standup.post_summary`): the bot in the department's *Teams channel (TBO Copilot bot)*, else its workflow URL, else the escalation channel.
+**In channels: one bot for every Teams notification** (Phase 38: `teams.py`, `chat_notifications.py`, record **HDS Teams Channel**; release B removed Microsoft Teams Workflows, so every Teams message comes from the TBO Copilot bot). The app has the `team` scope beside `personal` (its commands stay personal). When the bot is added to a team (a `conversationUpdate` naming the bot, with `channelData.team`), the hub reads the team's channels (`GET /v3/teams/{id}/conversations`) and keeps one **HDS Teams Channel** each: the team and channel names (title "Team › Channel"; the General channel has the team's ID and no name of its own), the channel's ID, the service URL and the tenant. A channel created, renamed, restored or deleted, the team renamed, and the bot removed from the team (or the team deleted) update them; removed or deleted channels go inactive and nothing is posted there. Read by System and Agent Managers, written only by the bot's code. A personal install keeps the person's chat exactly as before. `teams.post_to_channel(channel, reply)` posts a new message in a channel (`POST /v3/conversations/{channel id}/activities`, the same card as a direct message), only while the bot is on and still in the channel. **The bot stays quiet in channels:** a message to it in a channel or a group chat gets one line, "Message me in a personal chat: I don't answer in channels.", and Copilot is never run for it, so nothing private shows to a channel; a card's button pressed outside a personal chat answers "Open this in your personal chat with TBO Copilot." and does nothing. Who sends what:
+- **Direct messages** (mentions, reminders, new tickets, task assignments, the follow-up digest, stand-up drafts): the bot, in the person's personal chat. When it can't reach them (no personal chat with it, Teams refused it within the last day, the bot is off, or the send failed), they get an email if *Email people who can't be reached in chat* is on, else nothing.
+- **The escalation channel** (`chat_notifications.post_to_channel`: every `notify_users(…, escalate=True)`, the error digest, stand-up summaries of departments without a channel): the bot in *Escalation channel (TBO Copilot bot)*. With none picked, the bot no longer in it, or its post failed, nothing is posted.
+- **A department's stand-up summary** (`standup.post_summary`): the bot in the department's *Teams channel (TBO Copilot bot)*, else the escalation channel as above.
 - **Infrastructure lines go only to their people.** `people.tell_infra` no longer posts to the escalation channel; a quiet monitor nobody is set for (`monitor.watch_heartbeats` → `pilot._tell_managers(channel="infra")`) and an action approval that keeps waiting (`actions.announce(escalate=True)`; Press, AWS and repairs are all infrastructure work) still reach their people directly, and their channel copy goes to the infrastructure channel (`notify_users(…, escalate=True, channel="infra")` → `chat_notifications.post_infra_notice`, once per text); alert notices (`intake.announce`, opened and resolved) and repair lines (`repairs.tell_channel`) go only to *Infrastructure channel (TBO Copilot bot)*, by the bot, and nowhere when none is picked (Slack keeps its escalation channel). The owner, 30 Nov 2026: only Infrastructure, Infrastructure Senior, Project Coordinators and Leaders see alerts.
-- The Workflows URLs stay as the fallback until release B removes them (phase 38.5). A failed bot post is logged as "TBO Copilot bot could not post to a channel" (left out of the error digest, shown as Chat & Teams' last delivery problem) and the Workflows URL takes it.
+- A failed bot post is logged as "TBO Copilot bot could not post to a channel" (left out of the error digest, shown as Chat & Teams' last delivery problem). Slack is unchanged.
+- **Release B (phase 38.5)** removed the Workflow URL fields (HD Chat Settings' *Direct Message Workflow URL* and *Escalation Channel Workflow URL*, HD Standup Department's *Teams Channel Workflow URL*) and their code; the migrate patch `helpdesk.patches.v16_0_3.remove_teams_workflow_links` clears the saved links. The owner then switches off the flows in Power Automate and removes "Workflows" from the channels and chats, except the direct-message flow while TBO Smart still sends its lead digests through it (TBO Smart Settings → *Teams DM workflow URL*, `tbo_smart/smart_leads/notify.py`). Before release B, *Email people who can't be reached in chat* only covered a failed webhook; check it is on, or people the bot can't reach get no message at all.
 
 **Moving to the one bot (the Teams admin and the owner):**
 1. HDS Copilot Settings → Teams bot: raise *Teams app version* (Teams refuses a package with a version it already has), download the package (step 5 below) and, in the Teams admin center → Teams apps → Manage apps → TBO Copilot, **upload the new version**.
 2. In Teams, add **TBO Copilot** to each team whose channels get notifications (the team → ⋯ → Manage team → Apps, or Apps → TBO Copilot → Add to a team). Its channels appear in HDS Teams Channel.
 3. Settings → Chat & Teams → TBO Copilot bot: pick the *Escalation channel* and the *Infrastructure channel* (a standard channel in a team whose members are only the infrastructure people: a bot can't be added to a private channel, and Bot Framework doesn't list them); Settings → Stand-up: each department's *Teams channel (TBO Copilot bot)*.
-4. Press **Send a test of each kind**: each kind says whether the bot, Workflows or email carried it, or why it wasn't sent.
+4. Press **Send a test of each kind**: each kind says whether the bot or email carried it, or why it wasn't sent.
 5. Check **Who the bot can't reach** on the same page is empty: the Teams admin installs the app for the staff (Teams admin center → Teams apps → Manage apps → TBO Copilot → Users and groups → Install for).
+6. Check **Email people who can't be reached in chat** is on (Chat & Teams), so someone the bot can't reach still gets an email.
 
 **The worker sees the pictures** (W9): `copilot_worker.ticket_file(run, lease_token, file_url)` gives the worker a picture or video of the run's ticket (png, jpg, gif, webp, mp4, webm, mov, mkv; up to 50 MB) while the lease holds (event `file_read`); the worker turns videos into frames. `fix.guidance` carries the reasons earlier fixes of the run were rejected.
 
@@ -660,9 +672,10 @@ approved is the exact payload (the method and its arguments, or the AWS command)
 runs is what the approver saw.
 
 - `actions.request(kind, title, details, payload, risk, user, via, ticket)`: a Pending record,
-  assigned to the least loaded approver (`actions._steps`, the owner's rule of 18 Nov 2026: a normal
-  action, the Infrastructure people, else a Leader; a risky one, `risk="senior"`, Infrastructure
-  Senior, else a Leader; Infrastructure Senior may also decide normal ones), never the requester; the
+  assigned to the least loaded approver (`actions._steps`, the owner's rules of 18 Nov and 5 Dec 2026:
+  a normal action, the Infrastructure people, else Infrastructure Senior, else a Leader, so a missing
+  Infrastructure person never skips the senior; a risky one, `risk="senior"`, Infrastructure Senior,
+  else a Leader; whoever may be asked may decide), never the requester; the
   same ask twice returns the live request. The card goes out like a fix's card: Teams when the bot
   can reach the approver, else the panel plus the usual notification. When someone was passed over,
   the request keeps why (`assigned_why`, `actions.approver_and_why`) and the card, the requester's
@@ -760,8 +773,9 @@ from"; `monitor.status`, Phase 24): the heartbeat lives in the cache, not in a f
   does (`intake.open_alert`, `intake.resolved_status`). Sending the same thing twice changes nothing.
 - `followup(key, subject, details, priority)`: one open Task per key in the internal project
   (`custom_monitor_key`), for slow-burning issues (a certificate expiring in two weeks, a disk filling).
-  It goes to the **Infrastructure** people working today (Main, then the fallbacks), else a **Leader**,
-  never Infrastructure Senior (`monitor.followup_assignee`, Phase 24); of them the one with the fewest
+  It goes to the **Infrastructure** people working today (Main, then the fallbacks), else
+  **Infrastructure Senior**, else a **Leader** (`monitor.followup_assignee`, Phase 24; the owner,
+  5 Dec 2026: the same order as a normal action, where before it skipped the senior); of them the one with the fewest
   open follow-ups, with a comment saying why. Nobody set: it stays unassigned, and the next time the watcher
   reports it while still open, it is assigned the same way (testing fixes 3; one made before Phase 24 too).
 - Alert tickets (above), from the watcher or an alert mail, go to Infrastructure, then Infrastructure
@@ -793,12 +807,56 @@ is the guard**:
 | never | `press_tools.NEVER`: archive, reinstall, deactivate, login as admin, site config, SQL, uninstall app, bench archive, server archive and reboot, `press.api.client` writes | not callable; a test fails if any of these names appears anywhere else in the code |
 
 - **Chat** (`assistant.py`): intents `press_status`, `press_backup`, `press_action`; a site is found
-  by its exact name, then the name it starts with, then the name that contains it; two matches ask
-  which. "Restart the bench of galom" restarts galom's bench (`bench-NNNN`) after approval. A
-  restore or a new site needs files or a form, so the chat sends the person to the desktop app.
+  by its exact name, then any of its domains (below), then the name it starts with, then the name
+  that contains it; two matches ask which. "Restart the bench of galom" restarts galom's bench
+  (`bench-NNNN`) after approval. A restore or a new site needs files or a form, so the chat sends
+  the person to the desktop app.
+- **A site by any of its domains** (the owner, 5 Dec 2026: people know a site by its custom
+  domain, not its Press name, and a site may have two or more). `press_tools.find_site` and
+  `site_named` (chat, MCP, a deploy named by a site, the facts an alert's diagnosis reads) take
+  a Press name or any domain, typed with or without `https://`, a user and password before `@`,
+  a port, a path or a `?query` (the host is what comes after any `@`):
+  - the site's **main domain** comes with the site list (Press's `host_name`), so it finds the
+    site at once;
+  - **every other domain** is in the address book (`refresh_site_domains`, daily on the long
+    queue, in the cache for 2 days). Press lists a site's domains (Site Domain) only one site at a
+    time, so the book is built in the background, one call per site. Before a domain from the book
+    is used, Press is asked whether the site still has it (one call): a domain moved to another
+    site never sends an action to the old one, and the book is rebuilt. A domain no site has yet
+    rebuilds it too, at most once in 10 minutes (it may have been added in Press since);
+  - **a whole domain** (erp.galom.com, or portal.xn--p1ai with a punycode top-level label; not
+    "galom") is never matched to a site by part of its name, even when the book was rebuilt a minute ago: the domain may have been added in Press
+    since, and the book is rebuilt for it. Part of a Press name ("galom", "galom.tbo365") is
+    matched at once, as before;
+  - a Press that refuses Site Domain (401, 403, 404, 417) leaves the main domains in the book (what
+    is stored in the database keeps the domains already known for the sites it did not list); one
+    that is busy or unreachable part way keeps the domains already known for the sites it did not
+    reach, and one that can't be read at all keeps the book as it was. Only the first 100 of a
+    site's domains are read (`SITE_DOMAINS_LIMIT`); an answer that long may be cut, so the site
+    keeps the domains already known for it, unless Press now lists one under another site. One
+    rebuild runs at a time (a lock on the site; a second waits up to 10 minutes, then keeps the
+    book as it was, and Frappe leaves a "Filelock: Failed to aquire" Error Log). Each reads what
+    the one before it wrote and commits its own before letting the lock go, so a slower one never
+    writes an older book over a newer one;
+  - a **site card's Site URL** (HDS Site Registry with a Press Site) finds its Press site too, in
+    Press's spelling, except a site Press took that domain from (a card not updated since the
+    domain moved or was removed): the one Press has just said no longer has it, or one the address
+    book saw lose it. Each rebuild keeps, in `removed`, the domains a site whose domains Press
+    listed in full no longer has, or whose domain Press now lists under another site (a domain is
+    one site's), carried from book to book until Press gives the domain back to that site;
+    otherwise a Press that refused, failed or cut a site's list removes none of its domains, and a
+    later full list without one still records the removal. What the last book saw
+    and `removed` are kept in the database (HDS Copilot Settings' hidden *Press domains seen*,
+    written only by the rebuild), so a cache emptied by a restart forgets no removed domain. Site names are compared
+    without case, as Press compares them.
+  - Cards, titles, "which site do you mean?" and the deploy-finished message show the domain
+    people know with Press's name: "erp.galom.com (galom.tbo365.cloud)". Press is always called
+    with its own name. The desktop app picks sites from Press's list, so it sends Press names.
 - **A deploy named by a site** (the owner, 30 Nov 2026: "deploy india.teambackoffice.com" went to
   Press as a bench group, and Press answered 403): `press_tools.group_for_deploy` takes a bench
-  group Copilot sees as it is, else finds the named site's bench group. A name that is neither a
+  group Copilot sees as it is, else the site of that Press name, else the site one of whose
+  domains it is (asked only then, so a deploy by the site's name needs no list of every site),
+  and takes that site's bench group. A name that is neither a
   bench group nor a site Copilot sees is refused at once, before anyone is asked to approve.
 - **Only the named app, only the named site** (the owner, 3 Dec 2026: "update a particular app in
   a particular site, not all the bench"). Press builds the group's new release, but:
@@ -856,6 +914,51 @@ is the guard**:
   - **Two hours at most** (`DEPLOY_WAIT_MINUTES`): then "Not run: … stayed busy with another
     deploy for 2 hours. Ask again when it is free", to the people who asked and the
     Infrastructure people.
+  - **Told when it ends** (the owner, 5 Dec 2026: after "Press accepted it" nobody heard when the
+    deploy finished). The start says "Copilot tells you when Press has finished it", and the
+    request is marked **Following** (`deploy_end`, with the sites it moves in `deploy_sites` and
+    Press's answer in `deploy_reference`). These are written with the outcome and committed before
+    anyone is told (`actions.mark_executed`'s `record`), so a worker stopped while it tells people
+    still leaves the deploy followed.
+    `press_tools.follow_started_deploys` (every minute) reads Press as the release train does
+    (`deploy._follow`):
+    - **its own build only:** Press's old deploy flow answers with the build (or the deploy
+      candidate it builds); its new one (Release Pipelines, as on TBO's Press) with the pipeline,
+      whose build is the group's first made after it, as Press itself tells a pipeline's build.
+      The build is read by that name (or the pipeline's time), never from a window of the group's
+      builds, so neither a start written down late nor a busy group's later builds can hide it.
+      While Press can't say which build is this deploy's (not made yet, or a
+      Press that does not let Copilot read pipelines), the deploy is followed on, never matched
+      to the nearest build, which may be another deploy's. A failed pipeline ends it at once
+      ("Press's deploy … failed", with its link), looked at before any build: a pipeline that
+      failed before building has no build, and the group's next one is a later deploy's. A failed
+      build ends it at once too ("Press's build … failed, so no site was changed", with its link).
+    - **its sites:** only once its build has succeeded and Press has written when it ended (a
+      succeeded build without its end is followed on), each site's first Site Update made after
+      the build ended decides (from the build's end, not from when Copilot wrote the start down,
+      so a worker slow to write it never hides the deploy's own update): Success for all (**Finished**: "Press updated galom…"), or one
+      failed (**Failed**: "Press could not update … (Recovered)"). Press lists no field that ties
+      an update to its build, but an earlier deploy's update of the site, or one made in Press
+      while this one built, comes before the build ended, and a later deploy's after this one's:
+      neither is taken for this one's. Only updates made before the group's next deploy's build
+      ended count: the earliest-ending successful build made after this one, of another deploy
+      candidate (a second build of this deploy's own candidate is still this deploy; a failed
+      build changes no site). Press is asked for that build on its own, so any number of builds
+      between them never hides it: a site this deploy never updated is not
+      decided by the later deploy's update; it stays followed (Not known after two hours). The
+      sites are read 20 at a time (`UPDATE_BATCH`), oldest update first, so a deploy of many sites
+      still ends; when Press's answer for a batch is cut at its limit, each site still without an
+      update is read alone.
+    - A deploy that moves no site ends with the build. Still running after two hours
+      (`DEPLOY_FOLLOW_HOURS`): **Not known**, "look at the bench group in Press".
+    - The end goes, once, onto the ticket, then to everyone who asked, those who joined and the
+      approver, and into the execution log (`deploy_ended_at`). It is committed before the first
+      message, so a worker stopped while it tells people never tells them twice. A ticket comment that fails (at the
+      start or the end) is logged and undone alone: it never stops the following, and nobody is
+      told twice.
+    - A cron rather than a job that waits, so a deploy of TBO Support's own bench, which restarts
+      its workers, is still followed. A deploy that did not start (waiting, refused, Press not
+      answering, already deployed) is not followed.
 - **Database downloads** (the owner, 4 Dec 2026: "I want the latest db of this site"; `copilot/press_downloads.py`):
   - **Offsite backups only.** Press signs a download link only for a backup's offsite copy
     (`press.api.site.get_backup_link`: a presigned S3 link, valid for Press Settings'
@@ -966,7 +1069,7 @@ A customer's own table holds only Developer, Fix Approver and Project Coordinato
 | Project Coordinator | every new ticket, choosing a person when no developer can take a ticket, "Talk to a person", risk alerts, writing in the ticket chat |
 | Senior | being a customer's ticket's developer when none of its own Developers works (before the common Developers), sensitive fixes, corrections, releases that need a senior, Deploy Now, letting a release through without green CI |
 | Leader | the last resort for everything: escalations, approvals nobody else can take, "Copilot needs a person", failed deploys, the AI budget and worker alerts, the weekly pilot email. With no Leader set, the Agent Managers (the settings page warns) |
-| Infrastructure, Infrastructure Senior | taking alert tickets (Infrastructure, then Infrastructure Senior), Press, AWS and repair actions (normal: Infrastructure, else a Leader; risky: Infrastructure Senior, else a Leader), Copilot's infrastructure alerts, the watcher's follow-ups, pausing auto-repair |
+| Infrastructure, Infrastructure Senior | taking alert tickets (Infrastructure, then Infrastructure Senior), Press, AWS and repair actions (normal: Infrastructure, else Infrastructure Senior, else a Leader; risky: Infrastructure Senior, else a Leader), Copilot's infrastructure alerts, the watcher's follow-ups, pausing auto-repair |
 | Risk Alerts, Deploy Notices | news only: everyone in the role is told |
 
 **The fallback order** (`people.CHAINS`, `people.resolve`). For each role Copilot looks at the customer's rows (Main, then Fallback 1, 2, 3), then the common rows, then the next role, and takes the first group with someone **working today** (TBO Support's rule, `ticket_assignment.working_today`: an active agent, not on approved leave, not Unavailable). Several people at one level: a ticket goes to them in turn (`people.next_in_turn`: the one TBO AI gave a ticket longest ago; the owner, 28 Nov 2026), and all of them hear news. With nobody working anywhere, the first group with anybody at all, so work is never lost.

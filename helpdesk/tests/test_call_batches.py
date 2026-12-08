@@ -159,6 +159,26 @@ class TestTodaysCalls(FrappeTestCase):
         api.record_call_outcome("a", "Call back", callback_at=self.in_an_hour())
         self.assertEqual(len(self.calls("record_call_outcome")), 1)
 
+    def test_a_call_back_reaches_the_erp_site_as_its_own_clock_time(self):
+        from datetime import UTC, datetime, timedelta
+        from zoneinfo import ZoneInfo
+
+        self.crm.lead_answers["record_call_outcome"] = {}
+        # a KSA salesperson's "In 1 hour": the moment, sent by the browser in UTC
+        moment = datetime.now(UTC) + timedelta(hours=1)
+        with patch("helpdesk.api.leads.erp_time_zone", return_value="Asia/Riyadh"):
+            api.record_call_outcome(
+                "a",
+                "Call back",
+                callback_at=moment.isoformat().replace("+00:00", "Z"),
+            )
+
+        riyadh = moment.astimezone(ZoneInfo("Asia/Riyadh"))
+        self.assertEqual(
+            self.calls("record_call_outcome")[0][1]["callback_at"],
+            riyadh.strftime("%Y-%m-%d %H:%M:00"),
+        )
+
     def test_an_outcome_clears_the_cached_reads(self):
         self.crm.lead_answers["record_call_outcome"] = {}
         with patch.object(api, "clear_cached_reads") as clear:

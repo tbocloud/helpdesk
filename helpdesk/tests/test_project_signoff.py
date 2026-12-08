@@ -1280,6 +1280,33 @@ class TestProjectSignoff(FrappeTestCase):
         # the lead's owner hears too (who sent it and the project lead heard at signing)
         self.assertEqual(notify.call_args.args[0], [OUTSIDER[0]])
 
+    def test_the_lead_note_and_the_uat_go_to_the_projects_own_erp_site(self):
+        crm = self.lead_project(owner=OUTSIDER[0])
+        doc, _token = self.sent()
+        with patch("frappe.enqueue"):
+            doc = self.signed_off(doc)
+        # the project was made from a lead of the KSA division's site
+        frappe.db.set_value("Project", self.project, "division", "KSA-SIGNOFF")
+        asked = []
+
+        def site_of(division):
+            asked.append(division)
+            return crm
+
+        with patch(
+            "helpdesk.integrations.crm.leads.division_client", side_effect=site_of
+        ), patch("helpdesk.work_reminders.notify_users"):
+            # the queued jobs run as Guest, whose division says nothing about the project
+            frappe.set_user("Guest")
+            try:
+                api.note_signed_on_crm_lead(doc.name, "Signed")
+                api._erp_call(self.project, "get_uat_cases", name="PIP-2026-00001")
+            finally:
+                frappe.set_user("Administrator")
+
+        # add_note, get_lead and get_uat_cases: all on the project's division's site
+        self.assertEqual(asked, ["KSA-SIGNOFF"] * 3)
+
     def test_a_link_sent_by_administrator_still_mails(self):
         # Administrator is no email address: left out, or Frappe drops the whole mail
         frappe.db.set_value("Project", self.project, "project_lead", "Administrator")

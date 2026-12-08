@@ -35,7 +35,7 @@
               form.platform === SLACK
                 ? __('People whose email isn\'t in the Slack workspace.')
                 : __(
-                    'When neither the TBO Copilot bot nor the Direct Message Workflow URL can reach them, or sending fails.'
+                    'When the TBO Copilot bot can\'t reach them (no personal chat with it, or Teams refused it), or sending fails.'
                   )
             "
           >
@@ -48,7 +48,7 @@
           :title="__('TBO Copilot bot')"
           :description="
             __(
-              'The bot messages each person in their personal chat, and posts in the channels picked here. Add TBO Copilot to a team in Teams and its channels appear in the lists.'
+              'Every Teams message comes from the bot: it messages each person in their personal chat, and posts in the channels picked here. Add TBO Copilot to a team in Teams and its channels appear in the lists.'
             )
           "
         >
@@ -62,7 +62,7 @@
             />
             {{
               __(
-                "The bot is off (HDS Copilot Settings → Teams bot): messages go by the Workflows URLs below, else by email."
+                "The bot is off (HDS Copilot Settings → Teams bot): nothing is posted in Teams channels, and people get their messages by email when that is on."
               )
             }}
           </p>
@@ -123,59 +123,6 @@
               </li>
             </ul>
           </div>
-        </SettingsSection>
-
-        <SettingsSection
-          v-if="form.platform === TEAMS"
-          :title="__('Microsoft Teams Workflows')"
-          :description="
-            __(
-              'The fallback while the bot can\'t reach someone or has no channel picked: one workflow messages each person, one posts escalations to a channel. How to create them is below.'
-            )
-          "
-        >
-          <SecretField
-            v-model="edits.teams_direct_webhook"
-            :label="LABELS.teams_direct_webhook"
-            :description="
-              __(
-                'Reminders, mentions and digests, to each person\'s chat with the Flow bot. Without it, they go by email.'
-              )
-            "
-            :status="secrets.teams_direct_webhook"
-            :error="fieldErrors.teams_direct_webhook"
-            placeholder="https://…logic.azure.com/…&sig=…"
-            removable
-          >
-            <SettingsAction
-              :key="`direct-${saves}`"
-              :method="SEND_TEST"
-              :params="{ target: 'direct' }"
-              :label="__('Send me a test')"
-              :unsaved="isDirty"
-            />
-          </SecretField>
-          <SecretField
-            v-model="edits.teams_channel_webhook"
-            :label="LABELS.teams_channel_webhook"
-            :description="
-              __(
-                'Optional. Escalations and error alerts, posted once to the team\'s channel.'
-              )
-            "
-            :status="secrets.teams_channel_webhook"
-            :error="fieldErrors.teams_channel_webhook"
-            placeholder="https://…powerplatform.com/…&sig=…"
-            removable
-          >
-            <SettingsAction
-              :key="`channel-${saves}`"
-              :method="SEND_TEST"
-              :params="{ target: 'channel' }"
-              :label="__('Send a test to the channel')"
-              :unsaved="isDirty"
-            />
-          </SecretField>
         </SettingsSection>
 
         <SettingsSection
@@ -300,93 +247,11 @@
               >.
               {{
                 __(
-                  "Send a test message above to see the exact error and how to fix it."
+                  "Test again above to see what failed; the Error Log has the details."
                 )
               }}
             </span>
           </p>
-        </SettingsSection>
-
-        <SettingsSection
-          v-if="form.platform === TEAMS"
-          :title="__('Creating the Teams workflows')"
-        >
-          <div class="flex flex-col gap-2">
-            <h3 class="text-base-medium text-ink-gray-8">
-              {{ __("Direct messages") }}
-            </h3>
-            <ol
-              class="flex list-decimal flex-col gap-1 ps-5 text-p-sm text-ink-gray-7"
-            >
-              <li>
-                {{
-                  __(
-                    'In Teams, open Workflows and start from the template "Post to a chat when a webhook request is received".'
-                  )
-                }}
-              </li>
-              <li>
-                {{
-                  __(
-                    'On the trigger, set "Who can trigger the flow" to Anyone.'
-                  )
-                }}
-              </li>
-              <li>
-                {{
-                  __(
-                    "In the step that posts the card: post as Flow bot, post in Chat with Flow bot, and set Recipient to the expression"
-                  )
-                }}
-                <code class="font-mono text-ink-gray-8"
-                  >triggerBody()?['recipient']</code
-                >.
-              </li>
-              <li>
-                {{
-                  __(
-                    "Save, open the trigger again and copy its HTTP URL (it ends with &sig=…). Paste it in Direct Message Workflow URL."
-                  )
-                }}
-              </li>
-            </ol>
-          </div>
-          <div class="flex flex-col gap-2">
-            <h3 class="text-base-medium text-ink-gray-8">
-              {{ __("Escalation channel") }}
-            </h3>
-            <p class="text-p-sm text-ink-gray-7">
-              {{
-                __(
-                  'Start from the template "Post to a channel when a webhook request is received", pick the team and channel, save, and paste its HTTP URL in Escalation Channel Workflow URL.'
-                )
-              }}
-            </p>
-          </div>
-          <details class="group rounded-lg border border-outline-gray-2">
-            <summary
-              class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-base text-ink-gray-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4"
-            >
-              <LucideChevronRight
-                class="size-4 shrink-0 text-ink-gray-5 transition-transform group-open:rotate-90"
-                aria-hidden="true"
-              />
-              {{ __("What TBO Support sends") }}
-            </summary>
-            <div class="flex flex-col gap-2 px-3 pb-3">
-              <p class="text-p-sm text-ink-gray-6">
-                {{
-                  __(
-                    "A JSON POST with one Adaptive Card in attachments; the templates' \"Apply to each\" loop posts it. Only the direct-message workflow gets recipient, the person's email in TBO Support."
-                  )
-                }}
-              </p>
-              <pre
-                class="overflow-x-auto rounded bg-surface-gray-1 p-3 font-mono text-xs text-ink-gray-8"
-                >{{ PAYLOAD_SAMPLE }}</pre
-              >
-            </div>
-          </details>
         </SettingsSection>
       </div>
     </template>
@@ -401,7 +266,6 @@ import { dateFormat, dateTooltipFormat, timeAgo } from "@/utils";
 import { createResource, FormControl, Switch, toast } from "frappe-ui";
 import { computed, reactive, ref } from "vue";
 import LucideCheckCheck from "~icons/lucide/check-check";
-import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import SettingRow from "../SettingRow.vue";
@@ -418,46 +282,7 @@ const SLACK = "Slack";
 const SEND_TEST = "helpdesk.api.chat_settings.send_test";
 const auth = useAuthStore();
 
-// the shape chat_notifications.teams_message posts, plus recipient for direct messages
-const PAYLOAD_SAMPLE = JSON.stringify(
-  {
-    recipient: "person@example.com",
-    type: "message",
-    attachments: [
-      {
-        contentType: "application/vnd.microsoft.card.adaptive",
-        contentUrl: null,
-        content: {
-          $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
-          type: "AdaptiveCard",
-          version: "1.4",
-          body: [
-            {
-              type: "TextBlock",
-              text: "Due tomorrow: Go-live checklist",
-              wrap: true,
-            },
-          ],
-          actions: [
-            {
-              type: "Action.OpenUrl",
-              title: "Open in TBO Support",
-              url: "https://…/helpdesk/…",
-            },
-          ],
-        },
-      },
-    ],
-  },
-  null,
-  2
-);
-
-const SECRETS = [
-  "slack_bot_token",
-  "teams_direct_webhook",
-  "teams_channel_webhook",
-] as const;
+const SECRETS = ["slack_bot_token"] as const;
 type Secret = typeof SECRETS[number];
 
 // Check fields come as 0/1 and go back the same way
@@ -469,7 +294,7 @@ const BOT_CHANNELS = [
     name: "teams_bot_channel",
     label: __("Escalation channel (TBO Copilot bot)"),
     description: __(
-      "Escalations, the error digest and stand-up summaries of departments without a channel. Empty: the Escalation Channel Workflow URL."
+      "Escalations, the error digest and stand-up summaries of departments without a channel. Empty: they are not posted."
     ),
   },
   {
@@ -557,8 +382,6 @@ const isDirty = computed(
 
 const LABELS: Record<Secret, string> = {
   slack_bot_token: __("Bot Token"),
-  teams_direct_webhook: __("Direct Message Workflow URL"),
-  teams_channel_webhook: __("Escalation Channel Workflow URL"),
 };
 
 const save = createResource({
@@ -580,7 +403,7 @@ const save = createResource({
   },
   onError(e: { messages?: string[] }) {
     const message = e.messages?.[0] || __("Couldn't save the chat settings");
-    // the doctype names the field first: "Direct Message Workflow URL: …"
+    // the doctype names the field first: "Escalation channel (TBO Copilot bot): …"
     for (const key of SECRETS)
       fieldErrors[key] = message.startsWith(`${LABELS[key]}:`)
         ? message

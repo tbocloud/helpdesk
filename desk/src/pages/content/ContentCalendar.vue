@@ -42,13 +42,13 @@
         </Button>
         <Button
           size="md"
-          :route="{ name: 'ContentReach' }"
-          :title="__('Reach report')"
+          :route="{ name: 'ContentClientReport' }"
+          :title="__('Client report')"
         >
           <template #prefix>
             <LucideRadio class="size-[18px]" aria-hidden="true" />
           </template>
-          <span class="sr-only lg:not-sr-only">{{ __("Reach report") }}</span>
+          <span class="sr-only lg:not-sr-only">{{ __("Client report") }}</span>
         </Button>
         <Button
           v-if="auth.canEditContent"

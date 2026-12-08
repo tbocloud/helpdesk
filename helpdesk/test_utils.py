@@ -1224,15 +1224,16 @@ def start_task_timer(task: str, hours_ago: float, estimated_hours: float = 0):
 def make_assigned_task(
     project: str, subject: str, assignee: str, assigned_by: str, **kwargs
 ) -> str:
-    """Creates an open Task in `project`, due in five days, that `assigned_by`
-    creates and gives to `assignee` (so the ToDo names them as the assigner);
-    returns its name."""
+    """Creates an open Task in `project`, due in five days (the next working day when that is a
+    day off, so no "due date moved" note joins its activity), that `assigned_by` creates and
+    gives to `assignee` (so the ToDo names them as the assigner); returns its name."""
     from frappe.utils import add_days, nowdate
 
     kwargs.setdefault("description", f"{subject}: agreed with the customer.")
 
     def create():
-        task = make_task(project, subject, add_days(nowdate(), 5), **kwargs).name
+        due = saved_due(add_days(nowdate(), 5))
+        task = make_task(project, subject, due, **kwargs).name
         make_assignment("Task", task, assignee)
         return task
 
@@ -1787,19 +1788,12 @@ def set_follow_up_settings(**values):
     return doc
 
 
-# shaped like Teams Workflows URLs, so HD Chat Settings accepts them
-TEST_TEAMS_DIRECT_URL = (
-    "https://prod-01.westeurope.logic.azure.com/workflows/direct/triggers/manual/"
-    "paths/invoke?api-version=2016-06-01&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=test-direct"
-)
-TEST_TEAMS_CHANNEL_URL = (
-    "https://default0000.f5.environment.api.powerplatform.com/powerautomate/automations/"
-    "direct/workflows/channel/triggers/manual/paths/invoke?api-version=1&sp=x&sv=1.0&sig=test-channel"
-)
+TEST_BOT_SERVICE_URL = "https://smba.trafficmanager.net/emea/"
 
 
 def enable_chat_notifications(platform: str = "Microsoft Teams", **settings):
-    """Turns on HD Chat Settings for `platform` with dummy webhooks/token, plus any overrides."""
+    """Turns on HD Chat Settings for `platform` with a dummy Slack token and no Teams channel
+    picked, plus any overrides. On Teams, messages need the TBO Copilot bot (enable_teams_bot)."""
     doc = frappe.get_doc("HD Chat Settings")
     doc.update(
         {
@@ -1808,8 +1802,6 @@ def enable_chat_notifications(platform: str = "Microsoft Teams", **settings):
             "email_when_unreachable": 1,
             "slack_bot_token": "xoxb-test-token",
             "slack_escalation_channel": "",
-            "teams_direct_webhook": TEST_TEAMS_DIRECT_URL,
-            "teams_channel_webhook": "",
             "teams_bot_channel": None,
             "teams_infra_channel": None,
             **settings,
@@ -1836,7 +1828,7 @@ def make_teams_channel(
             "team_name": team_name,
             "channel_id": channel_id,
             "channel_name": channel_name,
-            "service_url": "https://smba.trafficmanager.net/emea/",
+            "service_url": TEST_BOT_SERVICE_URL,
             "tenant_id": "tenant-1",
             "active": active,
         }
@@ -1864,6 +1856,47 @@ def enable_teams_bot(test_case):
     patcher = patch.object(teams, "call", side_effect=fake_call)
     patcher.start()
     test_case.addCleanup(patcher.stop)
+
+
+def give_teams_chat(user: str, conversation_id: str | None = None) -> str:
+    """`user` has a personal chat with the TBO Copilot bot (an HDS Teams User row), so the bot
+    can message them. Returns the chat's conversation id."""
+    conversation_id = conversation_id or f"a:personal-{user}"
+    frappe.get_doc(
+        {
+            "doctype": "HDS Teams User",
+            "aad_object_id": f"aad-{user}",
+            "user": user,
+            "email": user,
+            "service_url": TEST_BOT_SERVICE_URL,
+            "conversation_id": conversation_id,
+        }
+    ).insert(ignore_permissions=True)
+    return conversation_id
+
+
+def bot_cards(test_case, conversation: str) -> list[dict]:
+    """What the faked TBO Copilot bot (enable_teams_bot) posted in one conversation, a person's
+    chat or a channel: each message's first text and its links."""
+    cards = []
+    for method, _url, path, body in test_case.bot_calls:
+        if method != "POST" or path != f"/v3/conversations/{conversation}/activities":
+            continue
+        if body.get("text"):
+            cards.append({"text": body["text"], "links": []})
+            continue
+        content = body["attachments"][0]["content"]
+        cards.append(
+            {
+                "text": content["body"][0]["text"],
+                "links": [
+                    a["url"]
+                    for a in content.get("actions") or []
+                    if a["type"] == "Action.OpenUrl"
+                ],
+            }
+        )
+    return cards
 
 
 def get_chat_secret(fieldname: str) -> str | None:
@@ -4608,6 +4641,9 @@ def make_copilot_settings(templates: dict[str, str] | None = None, **values):
     # before Phase 11 a person asked for every fix and pressed every deploy; tests of that flow keep it
     values.setdefault("ask_before_every_fix", 1)
     values.setdefault("deploy_needs_a_press", 1)
+    # tests written before Phase 41 read Copilot's own sentences; the Phase 41 tests switch the
+    # AI's written reply on
+    values.setdefault("assistant_writes_replies", 0)
     # tests written before Phase 23 set the Phase 22 tables; they become rows of People, the one
     # table the code reads (a test may also pass `copilot_people` rows itself)
     old = {field: values.pop(field) for field in OLD_PEOPLE if field in values}
@@ -4644,13 +4680,15 @@ def make_copilot_settings(templates: dict[str, str] | None = None, **values):
 
 
 def make_site_registry(
-    customer: str,
+    customer: str | None,
     connection: str | None = None,
     environment: str = "Production",
     apps: list[dict] | None = None,
+    ignore_mandatory: bool = False,
     **kwargs,
 ):
-    """Creates an HDS Site Registry row for `customer`; `apps` rows are `{app, repository, branch, deployed_commit}`."""
+    """Creates an HDS Site Registry row for `customer`; `apps` rows are `{app, repository, branch, deployed_commit}`.
+    With `ignore_mandatory`, a bare site card (e.g. only `site_url` and `press_site`) for tests that need no customer."""
     return frappe.get_doc(
         {
             "doctype": "HDS Site Registry",
@@ -4660,7 +4698,36 @@ def make_site_registry(
             "apps": apps or [],
             **kwargs,
         }
-    ).insert(ignore_permissions=True)
+    ).insert(ignore_permissions=True, ignore_mandatory=ignore_mandatory)
+
+
+def press_filters_keep(row: dict, filters: dict, skip: tuple = ()) -> bool:
+    """Whether a fake Press keeps `row` for a get_list's `filters` (fields in `skip` are not
+    compared): a plain value is equality; ["is", "set"|"not set"], ["!=", x], [">", x] and
+    [">=", x] as Frappe reads them, times compared as text. A row without the field passes ">=",
+    as the tests' builds without a time do."""
+    for key, value in filters.items():
+        if key in skip:
+            continue
+        have = row.get(key)
+        if not isinstance(value, list):
+            if have != value:
+                return False
+            continue
+        op, want = value
+        if op == "is":
+            ok = bool(have) == (want == "set")
+        elif op == "!=":
+            ok = have != want
+        elif op == ">":
+            ok = bool(have) and str(have) > want
+        elif op == ">=":
+            ok = str(have or want) >= want
+        else:
+            raise AssertionError(f"filter {op} not faked")
+        if not ok:
+            return False
+    return True
 
 
 def make_copilot_run(ticket: str, state: str = "Queued", **values):
@@ -5904,6 +5971,8 @@ def insights_graph_routes(day, **overrides) -> dict:
                 total("views", 6000),
                 total("accounts_engaged", 300),
                 total("total_interactions", 420),
+                total("profile_views", 75),
+                total("website_clicks", 18),
                 {
                     "name": "follows_and_unfollows",
                     "total_value": {
@@ -7167,3 +7236,20 @@ def make_lead_meeting(lead: str, starts_on, status: str = "Scheduled") -> str:
     doc.set_new_name()
     doc.db_insert()
     return doc.name
+
+
+def request_press_approval(target: str, user: str | None = None):
+    """A bench restart asked for (`helpdesk.copilot.actions.request`, a normal Press action),
+    with its card and the reminders not sent: the approval as Copilot People routed it."""
+    from helpdesk.copilot import actions
+
+    with patch.object(actions, "send_card"), patch(
+        "helpdesk.work_reminders.notify_users"
+    ):
+        return actions.request(
+            "Press",
+            f"Restart {target}",
+            "",
+            {"action": "restart_bench", "target": target},
+            **({"user": user} if user else {}),
+        )

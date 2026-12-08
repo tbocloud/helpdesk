@@ -282,11 +282,11 @@ rules above and then deletes with `ignore_permissions`.
 
 All go through `helpdesk.work_reminders.notify_users`: an HD Notification in the bell, then
 delivered by `HDNotification.deliver`. **How the channel is chosen**: when HD Chat Settings is
-enabled with platform **Microsoft Teams** and a Direct Message Workflow URL, the person gets a
-Teams chat message from the Flow bot (`helpdesk.chat_notifications.send_direct`, matched by
+enabled with platform **Microsoft Teams**, the person gets a Teams chat message from the TBO
+Copilot bot in their personal chat (`helpdesk.chat_notifications.send_direct`, matched by
 email); when chat is off they get an email (unless they turned email notifications off); when
-chat is on but can't reach them (no direct-message workflow), they get the email only if
-"email when unreachable" is set. Slack works the same way. `notify_users` skips anyone who
+chat is on but can't reach them (no personal chat with the bot, or the bot is off), they get
+the email only if "email when unreachable" is set. Slack works the same way. `notify_users` skips anyone who
 already has that exact notification for the same document, so re-adding someone or repeating
 a call doesn't notify them again.
 

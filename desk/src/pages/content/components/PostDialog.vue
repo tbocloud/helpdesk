@@ -150,9 +150,7 @@
             :placeholder="
               __('e.g. Mother and daughter, a scripted emotional reel')
             "
-            @update:model-value="
-              (v: string) => (form.concept = joinMalayalamSigns(v))
-            "
+            @update:model-value="(v: string) => (form.concept = joinMalayalamSigns(v))"
           />
           <!-- one point per line: Enter starts the next point, so three points read as
                three lines, each at the left edge, and the box grows with them. Tidied on

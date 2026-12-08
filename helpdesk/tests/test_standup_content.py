@@ -2,7 +2,7 @@
 live, content blockers, the team's Content today and the per-department switch.
 See docs/standup.md "Content calendar"."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, add_to_date, now_datetime
@@ -10,12 +10,13 @@ from frappe.utils import add_days, add_to_date, now_datetime
 from helpdesk import standup
 from helpdesk.content_team import DM_EMPLOYEE_ROLE, ERP_EMPLOYEE_ROLE, ensure_role
 from helpdesk.test_utils import (
-    TEST_TEAMS_CHANNEL_URL,
+    bot_cards,
     call_as_user,
     call_mobile_as,
     complete_task_on,
     create_customer,
     enable_chat_notifications,
+    enable_teams_bot,
     get_content_task,
     log_post_move,
     make_content_post_at,
@@ -24,6 +25,7 @@ from helpdesk.test_utils import (
     make_dm_head,
     make_standup,
     make_tasky_user,
+    make_teams_channel,
     set_content_settings,
     set_standup_settings,
     standup_calendar,
@@ -285,7 +287,10 @@ class TestContentAutofill(ContentStandupCase):
 class TestContentToday(ContentStandupCase):
     def setUp(self):
         super().setUp()
-        enable_chat_notifications(teams_channel_webhook=TEST_TEAMS_CHANNEL_URL)
+        # the summary goes to the TBO Copilot bot's escalation channel (faked)
+        enable_teams_bot(self)
+        self.channel = make_teams_channel("Escalations")
+        enable_chat_notifications(teams_bot_channel=self.channel.name)
         self.addCleanup(
             frappe.clear_document_cache, "HD Chat Settings", "HD Chat Settings"
         )
@@ -323,10 +328,6 @@ class TestContentToday(ContentStandupCase):
             blockers=[{"kind": "note", "title": "Waiting for the brand kit"}],
         )
         make_standup(DESIGNER[0], self.today, DEPARTMENT, status="Submitted")
-        post = patch("helpdesk.chat_notifications.requests.post")
-        self.post = post.start()
-        self.post.return_value = MagicMock(status_code=202)
-        self.addCleanup(post.stop)
         for department_head in (CONTENT_HEAD[0], ERP[0]):
             doc = frappe.get_doc("HD Department", DEPARTMENT)
             doc.append("heads", {"user": department_head})
@@ -335,8 +336,8 @@ class TestContentToday(ContentStandupCase):
     def summary(self) -> list[str]:
         with patch.object(standup, "call_haiku", side_effect=Exception("AI is down")):
             standup.post_summaries(standup.get_settings(), self.today)
-        card = self.post.call_args.kwargs["json"]["attachments"][0]["content"]
-        return [line for line in card["body"][0]["text"].split("\n") if line]
+        card = bot_cards(self, self.channel.channel_id)[-1]
+        return [line for line in card["text"].split("\n") if line]
 
     def team(self, user):
         return call_as_user(

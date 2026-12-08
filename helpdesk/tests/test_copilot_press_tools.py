@@ -13,12 +13,20 @@ from unittest.mock import patch
 import frappe
 import requests
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import get_fullname
+from frappe.utils import get_datetime, get_fullname, now_datetime
+from frappe.utils.synchronization import filelock
 
 from helpdesk.api import copilot_press as api
 from helpdesk.copilot import actions, assistant, press_tools
 from helpdesk.copilot.press import PressError
-from helpdesk.test_utils import create_agent, hold_commits, make_copilot_settings
+from helpdesk.test_utils import (
+    create_agent,
+    hold_commits,
+    make_copilot_settings,
+    make_site_registry,
+    make_ticket,
+    press_filters_keep,
+)
 
 SITES = [
     {
@@ -78,6 +86,15 @@ DEPLOY_INFO = {
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def newest_first(asked: dict) -> bool:
+    """Press's order for a list: newest first unless asked otherwise."""
+    return (asked.get("order_by") or "creation desc") != "creation asc"
+
+
+class WorkerStopped(BaseException):
+    """A worker stopped mid-job (a deploy of TBO Support's own bench restarts them)."""
+
+
 class FakePress:
     """Press as the tests see it: the methods Copilot may call, and what they were asked."""
 
@@ -87,6 +104,28 @@ class FakePress:
         self.deploying = False
         # sites still on an older bench of their group, with the apps a move would change
         self.behind = {}
+        # a deploy's end as Press shows it: Press's answer to the deploy (the deploy candidate it
+        # builds; with Press's new deploy flow a Release Pipeline), the group's builds (by default
+        # this deploy's own, built), its pipelines ({name: row}, or the PressError Press answers),
+        # and its site updates (None: the one old update every site has)
+        self.answer = "DC-0001"
+        self.builds = [
+            {
+                "name": "DCB-1",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "build_end": str(now_datetime()),
+            }
+        ]
+        self.pipelines = {}
+        self.updates = None
+        # custom domains: a site's main one (Site.host_name) and all of them (Site Domain), and
+        # whether this Press refuses to list Site Domain
+        self.hosts = {}
+        self.domains = {}
+        self.domains_refused = False
+        # a site whose domains Press could not list this time: {site: the PressError}
+        self.domain_errors = {}
         self.jobs = [
             {
                 "name": "48213",
@@ -158,7 +197,7 @@ class FakePress:
                 # (validate_pending_updates)
                 raise PressError(417, "A deploy for this bench is already in progress")
             self.deploying = True
-            return "DC-0001"
+            return self.answer
         if method == "press.api.site.check_for_updates":
             apps = self.behind.get(args["name"])
             if apps is None:
@@ -178,12 +217,26 @@ class FakePress:
         doctype, filters = args["doctype"], args.get("filters") or {}
         if doctype == "Site":
             rows = SITES
-            if filters.get("name"):
-                rows = [s for s in rows if s["name"] == filters["name"]]
+            if filters.get("name") and not isinstance(filters["name"], list):
+                # Press compares names without case (MariaDB's collation)
+                rows = [s for s in rows if s["name"].lower() == filters["name"].lower()]
             if isinstance(filters.get("name"), list):
                 needle = filters["name"][1].strip("%")
                 rows = [s for s in SITES if needle in s["name"]]
-            return [dict(r) for r in rows]
+            return [{**r, "host_name": self.hosts.get(r["name"])} for r in rows]
+        if doctype == "Site Domain":
+            if self.domains_refused:
+                raise PressError(403, "Not permitted")
+            # Press lists a site's domains only with the site (SiteDomain.get_list_query)
+            site = filters.get("site")
+            if site in self.domain_errors:
+                raise self.domain_errors[site]
+            rows = [
+                {"domain": d, "site": site}
+                for d in self.domains.get(site, [])
+                if not filters.get("domain") or d == filters["domain"]
+            ]
+            return rows[: args.get("limit") or len(rows)]  # Press applies the limit
         if doctype == "Site Backup":
             return [
                 {
@@ -194,9 +247,40 @@ class FakePress:
                 }
             ]
         if doctype == "Site Update":
+            if self.updates is not None:
+                if isinstance(self.updates, Exception):
+                    raise self.updates
+                wanted = filters.get("site") or ["in", []]
+                wanted = wanted[1] if isinstance(wanted, list) else [wanted]
+                since = (filters.get("creation") or [">=", ""])[1]
+                rows = [
+                    dict(u)
+                    for u in self.updates
+                    if u["site"] in wanted and str(u["creation"]) >= since
+                ]
+                rows.sort(key=lambda u: str(u["creation"]), reverse=newest_first(args))
+                return rows[: args.get("limit") or len(rows)]  # Press applies the limit
             return [
                 {"name": "SU-1", "status": "Success", "creation": "2026-11-09 21:10:00"}
             ]
+        if doctype == "Deploy Candidate Build":
+            # the tests' builds are all the group's; a build without a time passes ">="
+            order = args.get("order_by") or "creation desc"
+            rows = [
+                dict(b)
+                for b in self.builds
+                if press_filters_keep(b, filters, skip=("group",))
+            ]
+            rows.sort(
+                key=lambda b: str(b.get(order.split()[0]) or ""),
+                reverse=order.endswith("desc"),
+            )
+            return rows[: args.get("limit") or len(rows)]
+        if doctype == "Release Pipeline":
+            if isinstance(self.pipelines, Exception):
+                raise self.pipelines
+            row = self.pipelines.get(filters.get("name"))
+            return [{"name": filters["name"], **row}] if row else []
         if doctype == "Agent Job":
             # Press answers an Agent Job list only with a target (AgentJob.get_list_query)
             if not any(filters.get(k) for k in ("site", "bench", "group", "server")):
@@ -278,6 +362,13 @@ class PressCase(FrappeTestCase):
             self.addCleanup(patcher.stop)
         self.addCleanup(frappe.set_user, "Administrator")
         frappe.cache.delete_keys("copilot-chat:")
+        # the sites' address book of another test
+        frappe.cache().delete_value(press_tools.DOMAINS_KEY)
+        self.addCleanup(frappe.cache().delete_value, press_tools.DOMAINS_KEY)
+        # what an earlier book saw (rolled back with the test)
+        frappe.db.set_single_value(
+            "HDS Copilot Settings", press_tools.DOMAINS_SEEN, None
+        )
         # a deploy's lock from another test (it is kept a little after a start)
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
         self.addCleanup(
@@ -1297,3 +1388,1100 @@ class TestOneDeployAtATime(PressCase):
         self.assertTrue(got["joined"])
         self.assertEqual(got["name"], first["approval"])
         self.assertEqual(got["also_asked_by"], [self.two])
+
+
+class TestADeployFollowedToItsEnd(PressCase):
+    """The owner, 5 Dec 2026: after a deploy started, nobody heard when it finished. A deploy
+    Press took is followed until Press has updated its sites; then everyone who asked and the
+    approver are told, once."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch("helpdesk.copilot.people.tell_infra", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def start(self, target="galom.tbo365.cloud", apps=("helpdesk",)):
+        asked = press_tools.run(
+            "deploy", target, self.one, "Teams", extra={"apps": list(apps)}
+        )
+        actions.decide(asked["approval"], self.senior, True)
+        return frappe.get_doc(actions.ACTION, asked["approval"])
+
+    def told(self, user):
+        return [
+            " ".join(sent[1])
+            for sent in self.sent
+            if isinstance(sent, tuple) and sent[0] == user
+        ]
+
+    def site_updates(self, status, *sites, at=None):
+        # made a minute after now (after the deploy's start) unless `at` says when
+        at = at or now_datetime() + timedelta(minutes=1)
+        self.press.updates = [
+            {
+                "name": f"SU-{i}",
+                "site": site,
+                "status": status,
+                "creation": str(at),
+            }
+            for i, site in enumerate(sites or ("galom.tbo365.cloud",))
+        ]
+
+    def deploy_end(self, approval):
+        return frappe.db.get_value(actions.ACTION, approval.name, "deploy_end")
+
+    def follow(self, **kw):
+        press_tools.follow_started_deploys(**kw)
+
+    def test_everyone_who_asked_and_the_approver_hear_it_finished_once(self):
+        approval = self.start()
+        self.assertEqual(
+            (approval.deploy_end, approval.deploy_sites),
+            ("Following", "galom.tbo365.cloud"),
+        )
+        (started,) = self.told(self.one)
+        self.assertIn("Copilot tells you when Press has finished it.", started)
+        self.site_updates("Running")
+        self.follow()
+        self.assertEqual(len(self.told(self.one)), 1, "nothing new while Press runs it")
+        self.site_updates("Success")
+        self.follow()
+        approval.reload()
+        self.assertEqual(approval.deploy_end, "Finished")
+        self.assertTrue(approval.deploy_ended_at)
+        self.assertIn(
+            "Finished: Press updated galom.tbo365.cloud.", approval.execution_log
+        )
+        for person in (self.one, self.senior):
+            self.assertIn(
+                "Finished: Press updated galom.tbo365.cloud.", self.told(person)[-1]
+            )
+        self.follow()
+        self.assertEqual(len(self.told(self.one)), 2, "told once")
+
+    def test_people_who_joined_hear_the_end_too(self):
+        asked = press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.one,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+        )
+        press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.two,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+        )
+        actions.decide(asked["approval"], self.senior, True)
+        self.site_updates("Success")
+        self.follow()
+        self.assertIn("Finished", self.told(self.two)[-1])
+
+    def test_a_site_press_could_not_update_is_told_in_presss_words(self):
+        approval = self.start()
+        self.site_updates("Recovered")
+        self.follow()
+        approval.reload()
+        self.assertEqual(approval.deploy_end, "Failed")
+        self.assertIn(
+            "Press could not update galom.tbo365.cloud (Recovered)",
+            self.told(self.one)[-1],
+        )
+
+    def test_a_failed_build_ends_it_at_once_with_its_link(self):
+        approval = self.start()
+        self.press.builds = [
+            {"name": "DCB-7", "status": "Failure", "deploy_candidate": "DC-0001"}
+        ]
+        self.follow()
+        approval.reload()
+        self.assertEqual(approval.deploy_end, "Failed")
+        self.assertIn(
+            "https://press.example.com/app/deploy-candidate-build/DCB-7",
+            self.told(self.senior)[-1],
+        )
+
+    def test_a_whole_bench_deploy_ends_when_every_site_is_updated(self):
+        approval = self.start("bench-group-1")
+        sites = [s["name"] for s in SITES]
+        self.assertEqual(approval.deploy_sites.split("\n"), sites)
+        self.site_updates("Success", *sites[:2])
+        self.follow()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, approval.name, "deploy_end"),
+            "Following",
+        )
+        self.site_updates("Success", *sites)
+        self.follow()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, approval.name, "deploy_end"), "Finished"
+        )
+
+    def test_press_not_answering_is_asked_again_the_next_minute(self):
+        approval = self.start()
+        self.press.updates = PressError(502, "Bad gateway")
+        self.follow()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, approval.name, "deploy_end"),
+            "Following",
+        )
+        self.assertEqual(len(self.told(self.one)), 1)
+
+    def test_still_running_after_the_hours_is_told_as_not_known(self):
+        approval = self.start()
+        self.site_updates("Running")
+        self.follow(
+            now=now_datetime()
+            + timedelta(hours=press_tools.DEPLOY_FOLLOW_HOURS, minutes=1)
+        )
+        approval.reload()
+        self.assertEqual(approval.deploy_end, "Not known")
+        self.assertIn(
+            "Look at the bench group bench-group-1 in Press", self.told(self.one)[-1]
+        )
+
+    def test_site_updates_count_only_once_its_build_is_done_and_after_it(self):
+        # an update of the site made in Press while this deploy built is not this deploy's
+        # (CodeRabbit, PR #416)
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        build = {
+            "name": "DCB-8",
+            "status": "Running",
+            "deploy_candidate": "DC-0001",
+            "creation": str(started),
+        }
+        self.press.builds = [build]
+        self.site_updates("Success", at=started + timedelta(minutes=1))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Following")
+        self.press.builds = [
+            {
+                **build,
+                "status": "Success",
+                "build_end": str(started + timedelta(minutes=10)),
+            }
+        ]
+        self.follow()
+        self.assertEqual(
+            self.deploy_end(approval), "Following", "the update made while it built"
+        )
+        self.press.updates.append(
+            {
+                "name": "SU-9",
+                "site": "galom.tbo365.cloud",
+                "status": "Success",
+                "creation": str(started + timedelta(minutes=12)),
+            }
+        )
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_its_own_build_is_followed_not_a_later_one_of_the_group(self):
+        # CodeRabbit, PR #416: a later deploy of the group (made in Press) failed before this one
+        # was looked at; this one's own build succeeded
+        approval = self.start()
+        self.assertEqual(approval.deploy_reference, "DC-0001")  # Press's answer
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-9",
+                "status": "Failure",
+                "deploy_candidate": "DC-0002",
+                "creation": str(started + timedelta(minutes=30)),
+            },
+            {
+                "name": "DCB-8",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started),
+                "build_end": str(started + timedelta(minutes=10)),
+            },
+        ]
+        self.site_updates("Success", at=started + timedelta(minutes=12))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_a_busy_groups_later_builds_never_push_its_own_out_of_the_read(self):
+        # CodeRabbit, PR #416: the 20 newest builds of a busy group were read; this one's own
+        # dropped out and a later deploy's result was told
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-1",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started),
+                "build_end": str(started),
+            }
+        ] + [
+            {
+                "name": f"DCB-{n}",
+                "status": "Failure",
+                "deploy_candidate": f"DC-{n:04}",
+                "creation": str(started + timedelta(minutes=n)),
+            }
+            for n in range(2, 30)
+        ]
+        self.site_updates("Success")
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_the_next_successful_build_bounds_it_however_many_builds_came_between(self):
+        # CodeRabbit, PR #416: with 20 builds read, a later deploy's success past them was missed
+        # and its update of the site finished this deploy
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = (
+            [
+                {
+                    "name": "DCB-1",
+                    "status": "Success",
+                    "deploy_candidate": "DC-0001",
+                    "creation": str(started),
+                    "build_end": str(started + timedelta(minutes=1)),
+                }
+            ]
+            + [
+                {
+                    "name": f"DCB-{n}",
+                    "status": "Failure",
+                    "deploy_candidate": f"DC-{n:04}",
+                    "creation": str(started + timedelta(minutes=n)),
+                }
+                for n in range(2, 30)
+            ]
+            + [
+                {
+                    "name": "DCB-40",
+                    "status": "Success",
+                    "deploy_candidate": "DC-0040",
+                    "creation": str(started + timedelta(minutes=40)),
+                    "build_end": str(started + timedelta(minutes=50)),
+                }
+            ]
+        )
+        self.site_updates("Success", at=started + timedelta(minutes=55))
+        self.follow()
+        self.assertEqual(
+            self.deploy_end(approval), "Following", "the later deploy's update"
+        )
+
+    def test_a_start_written_down_late_never_hides_its_own_build(self):
+        # CodeRabbit, PR #416: builds made over five minutes before the start was written down
+        # were never read, so a built and updated deploy ended as Not known
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-1",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started - timedelta(minutes=12)),
+                "build_end": str(started - timedelta(minutes=8)),
+            }
+        ]
+        self.site_updates("Success", at=started - timedelta(minutes=7))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_with_presss_new_deploy_flow_its_pipelines_build_is_followed(self):
+        # CodeRabbit, PR #416: Press answers with a Release Pipeline. Until the pipeline's build is
+        # made, an earlier deploy's failed build (made in Press) is never taken for this one's, and
+        # a site's update never finishes it
+        self.press.answer, self.press.builds = "RP-1", []
+        approval = self.start()
+        self.assertEqual(approval.deploy_reference, "RP-1")
+        started = get_datetime(approval.executed_at)
+        self.press.pipelines = {
+            "RP-1": {
+                "status": "Running",
+                "creation": str(started - timedelta(seconds=5)),
+            }
+        }
+        self.press.builds = [
+            {
+                "name": "DCB-6",
+                "status": "Failure",
+                "deploy_candidate": "DC-0000",
+                "creation": str(started - timedelta(minutes=1)),
+            }
+        ]
+        self.site_updates("Success", at=started + timedelta(minutes=12))
+        self.follow()
+        self.assertEqual(
+            self.deploy_end(approval), "Following", "its build not made yet"
+        )
+        self.press.builds.append(
+            {
+                "name": "DCB-7",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started + timedelta(minutes=1)),
+                "build_end": str(started + timedelta(minutes=10)),
+            }
+        )
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_a_pipeline_that_failed_before_its_build_ends_it_with_its_link(self):
+        self.press.answer, self.press.builds = "RP-2", []
+        approval = self.start()
+        self.press.pipelines = {
+            "RP-2": {"status": "Failure", "creation": str(approval.executed_at)}
+        }
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Failed")
+        self.assertIn(
+            "https://press.example.com/app/release-pipeline/RP-2",
+            self.told(self.senior)[-1],
+        )
+
+    def test_a_failed_pipeline_is_told_not_a_later_deploys_failed_build(self):
+        # CodeRabbit, PR #416: this deploy's pipeline failed before building; the group's next
+        # build is a later deploy's, and its failure is not this one's
+        self.press.answer, self.press.builds = "RP-4", []
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.pipelines = {
+            "RP-4": {
+                "status": "Failure",
+                "creation": str(started - timedelta(seconds=5)),
+            }
+        }
+        self.press.builds = [
+            {
+                "name": "DCB-12",
+                "status": "Failure",
+                "deploy_candidate": "DC-0012",
+                "creation": str(started + timedelta(minutes=3)),
+            }
+        ]
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Failed")
+        told = self.told(self.senior)[-1]
+        self.assertIn("https://press.example.com/app/release-pipeline/RP-4", told)
+        self.assertNotIn("DCB-12", told)
+
+    def test_a_site_this_deploy_never_updated_is_not_decided_by_a_later_deploy(self):
+        # CodeRabbit, PR #416: the only update of the site was made after the group's next build
+        # ended, so it may be that deploy's: the site stays followed, never Finished on it
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-1",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started),
+                "build_end": str(started + timedelta(minutes=10)),
+            },
+            {
+                "name": "DCB-2",
+                "status": "Success",
+                "deploy_candidate": "DC-0002",
+                "creation": str(started + timedelta(minutes=20)),
+                "build_end": str(started + timedelta(minutes=30)),
+            },
+        ]
+        self.site_updates("Success", at=started + timedelta(minutes=35))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Following")
+        # made between its build's end and the next one's: this deploy's
+        self.site_updates("Success", at=started + timedelta(minutes=12))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_an_answer_copilot_cannot_tie_to_a_build_is_followed_never_guessed(self):
+        # a Press that does not let Copilot read pipelines: the build made nearest the start may
+        # be another deploy's, so none is taken; after the hours it is not known
+        self.press.answer = "RP-3"
+        self.press.pipelines = PressError(403, "Not permitted")
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-5",
+                "status": "Failure",
+                "deploy_candidate": "DC-0000",
+                "creation": str(started),
+            }
+        ]
+        self.site_updates("Success")
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Following")
+        self.follow(
+            now=now_datetime()
+            + timedelta(hours=press_tools.DEPLOY_FOLLOW_HOURS, minutes=1)
+        )
+        self.assertEqual(self.deploy_end(approval), "Not known")
+
+    def test_a_later_deploys_update_of_a_site_never_decides_this_ones(self):
+        # CodeRabbit, PR #416: Press ties no update to its build; this deploy's update of the site
+        # is its first after the build, and one a later deploy made after it does not count
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.updates = [
+            {
+                "name": "SU-1",
+                "site": "galom.tbo365.cloud",
+                "status": "Recovered",
+                "creation": str(started + timedelta(minutes=1)),
+            },
+            {
+                "name": "SU-2",
+                "site": "galom.tbo365.cloud",
+                "status": "Success",
+                "creation": str(started + timedelta(minutes=30)),
+            },
+        ]
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Failed")
+        self.assertIn("(Recovered)", self.told(self.one)[-1])
+
+    def test_a_built_build_without_its_end_is_followed_on(self):
+        # CodeRabbit, PR #416: with no build end, an update made while it built would finish it
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        build = {
+            "name": "DCB-1",
+            "status": "Success",
+            "deploy_candidate": "DC-0001",
+            "creation": str(started),
+        }
+        self.press.builds = [build]
+        self.site_updates("Success", at=started + timedelta(minutes=1))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Following")
+        self.press.builds = [{**build, "build_end": str(started)}]
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_its_own_update_counts_however_late_the_start_was_written(self):
+        # CodeRabbit, PR #416: a worker slow to write the start down; its build ended and its site
+        # was updated before that
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-1",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started - timedelta(minutes=3)),
+                "build_end": str(started - timedelta(minutes=2)),
+            }
+        ]
+        self.site_updates("Success", at=started - timedelta(minutes=1))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_a_later_build_that_failed_never_cuts_its_own_updates_off(self):
+        # a fresh-eyes review of PR #416: a later deploy's build failed (changing no site) before
+        # Press updated this deploy's site; that update is still this deploy's
+        approval = self.start()
+        started = get_datetime(approval.executed_at)
+        self.press.builds = [
+            {
+                "name": "DCB-1",
+                "status": "Success",
+                "deploy_candidate": "DC-0001",
+                "creation": str(started),
+                "build_end": str(started + timedelta(minutes=10)),
+            },
+            {
+                "name": "DCB-2",
+                "status": "Failure",
+                "deploy_candidate": "DC-0002",
+                "creation": str(started + timedelta(minutes=11)),
+                "build_end": str(started + timedelta(minutes=13)),
+            },
+        ]
+        self.site_updates("Success", at=started + timedelta(minutes=15))
+        self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_the_end_is_kept_before_anyone_is_told(self):
+        # CodeRabbit, PR #416: a worker stopped after the first message must not leave the deploy
+        # Following, to be told again the next minute
+        approval = self.start()
+        self.site_updates("Success")
+        events = []
+
+        def committed():
+            events.append(self.deploy_end(approval))
+
+        def stopped(user, reply, **links):
+            events.append("told")
+            raise WorkerStopped
+
+        with patch.object(frappe.db, "commit", side_effect=committed), patch(
+            "helpdesk.copilot.assistant.send", side_effect=stopped
+        ), self.assertRaises(WorkerStopped):
+            self.follow()
+        self.assertEqual(events[: events.index("told")][-1:], ["Finished"])
+
+    def test_the_follow_is_kept_before_anyone_is_told(self):
+        # CodeRabbit, PR #416: a deploy of TBO Support's own bench restarts its workers; one
+        # stopped while it tells people the deploy started still leaves the deploy followed
+        events = []
+
+        def committed():
+            events.append(
+                frappe.db.get_value(
+                    actions.ACTION,
+                    asked["approval"],
+                    [
+                        "status",
+                        "deploy_end",
+                        "executed_at",
+                        "deploy_reference",
+                        "deploy_sites",
+                    ],
+                    as_dict=True,
+                )
+            )
+
+        def stopped(user, reply, **links):
+            events.append("told")
+            raise WorkerStopped
+
+        asked = press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.one,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+        )
+        with patch.object(frappe.db, "commit", side_effect=committed), patch(
+            "helpdesk.copilot.assistant.send", side_effect=stopped
+        ), self.assertRaises(WorkerStopped):
+            actions.decide(asked["approval"], self.senior, True)
+        kept = events[: events.index("told")]
+        self.assertTrue(kept, "committed before the first message")
+        following = kept[-1]
+        self.assertEqual(
+            (following.status, following.deploy_end), (actions.EXECUTED, "Following")
+        )
+        self.assertTrue(following.executed_at)
+        self.assertEqual(following.deploy_reference, "DC-0001")
+        # the sites too: without them the follow takes it for a deploy that moves no site
+        self.assertEqual(following.deploy_sites, "galom.tbo365.cloud")
+
+    def test_every_site_is_read_however_many_the_deploy_moves(self):
+        # CodeRabbit, PR #416: one read of 50 updates never finished a deploy of more sites
+        approval = self.start("bench-group-1")
+        sites = approval.deploy_sites.split("\n")
+        self.site_updates("Success", *sites)
+        with patch.object(press_tools, "UPDATE_BATCH", 2):
+            self.follow()
+        reads = [
+            a["filters"]["site"][1]
+            for a in self.calls("press.api.client.get_list")
+            if a["doctype"] == "Site Update"
+        ]
+        self.assertEqual(reads, [sites[:2], sites[2:]])
+        self.assertEqual(self.deploy_end(approval), "Finished")
+
+    def test_one_sites_many_updates_never_hide_anothers(self):
+        # CodeRabbit, PR #416: the batch's limit is for all its sites; one site updated again and
+        # again (made in Press) must not hide the other's update
+        approval = self.start("bench-group-1")
+        sites = approval.deploy_sites.split("\n")
+        at = now_datetime() + timedelta(minutes=1)
+        self.press.updates = [
+            {
+                "name": f"SU-{i}",
+                "site": sites[0],
+                "status": "Success",
+                "creation": str(at + timedelta(seconds=i)),
+            }
+            for i in range(12)
+        ] + [
+            {
+                "name": f"SU-{s}",
+                "site": s,
+                "status": "Success",
+                "creation": str(at + timedelta(minutes=1)),
+            }
+            for s in sites[1:]
+        ]
+        with patch.object(press_tools, "UPDATE_BATCH", 2):
+            self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+        alone = [
+            a["filters"]["site"]
+            for a in self.calls("press.api.client.get_list")
+            if a["doctype"] == "Site Update" and isinstance(a["filters"]["site"], str)
+        ]
+        self.assertEqual(alone, [sites[1]], "read alone only when the batch was cut")
+
+    def test_a_ticket_comment_that_fails_neither_stops_the_follow_nor_tells_twice(self):
+        # CodeRabbit, PR #416: the comment failed at the start (never followed) or at the end
+        # (everyone told again each minute)
+        ticket = make_ticket("The deploy of galom").name
+        asked = press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.one,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+            ticket=ticket,
+        )
+        no_comment = patch(
+            "helpdesk.intake.add_comment",
+            side_effect=frappe.ValidationError("no comment"),
+        )
+        with no_comment, patch("frappe.log_error") as logged:
+            actions.decide(asked["approval"], self.senior, True)
+            approval = frappe.get_doc(actions.ACTION, asked["approval"])
+            self.assertEqual(
+                (approval.status, approval.deploy_end), (actions.EXECUTED, "Following")
+            )
+            self.site_updates("Success")
+            self.follow()
+            self.follow()
+        self.assertEqual(self.deploy_end(approval), "Finished")
+        self.assertEqual(
+            len([t for t in self.told(self.one) if "Finished" in t]), 1, "told once"
+        )
+        self.assertEqual(logged.call_count, 2)  # the start's comment, the end's
+
+    def test_site_updates_are_read_from_its_builds_end_on(self):
+        self.start()
+        self.site_updates("Running")
+        self.follow()
+        (args,) = [
+            a
+            for a in self.calls("press.api.client.get_list")
+            if a["doctype"] == "Site Update"
+        ]
+        self.assertEqual(
+            args["filters"]["creation"], [">=", self.press.builds[0]["build_end"]]
+        )
+
+    def test_a_deploy_that_did_not_start_is_not_followed(self):
+        self.press.deploying = True  # it waits for the deploy running in Press
+        approval = self.start()
+        self.assertFalse(approval.deploy_end)
+
+
+class TestASiteByAnyOfItsDomains(PressCase):
+    """The owner, 5 Dec 2026: a site's address is not its Press name, and a site may have two or
+    more custom domains. Any of them finds it, and messages show the one people know."""
+
+    def setUp(self):
+        super().setUp()
+        self.press.hosts = {"galom.tbo365.cloud": "erp.galom.com"}
+        self.press.domains = {
+            "galom.tbo365.cloud": ["erp.galom.com", "galom.example.org"],
+            "demoerp.tbo365.cloud": ["demo.example.org"],
+        }
+
+    def test_the_main_domain_finds_the_site_at_once(self):
+        found = press_tools.find_site("erp.galom.com")
+        self.assertEqual([s["name"] for s in found], ["galom.tbo365.cloud"])
+        self.assertEqual(press_tools.site_named("ERP.galom.com."), "galom.tbo365.cloud")
+
+    def test_every_other_domain_finds_it_once_the_address_book_is_built(self):
+        self.assertEqual(press_tools.find_site("galom.example.org"), [])
+        self.assertIn(
+            "helpdesk.copilot.press_tools.refresh_site_domains", self.enqueued
+        )
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(
+            book["domains"],
+            {
+                "erp.galom.com": "galom.tbo365.cloud",
+                "galom.example.org": "galom.tbo365.cloud",
+                "demo.example.org": "demoerp.tbo365.cloud",
+            },
+        )
+        for typed in ("galom.example.org", "https://galom.example.org/app/home"):
+            self.assertEqual(
+                [s["name"] for s in press_tools.find_site(typed)],
+                ["galom.tbo365.cloud"],
+            )
+        self.assertEqual(
+            press_tools.site_named("demo.example.org"), "demoerp.tbo365.cloud"
+        )
+
+    def test_an_unknown_domain_rebuilds_the_book_at_most_every_few_minutes(self):
+        press_tools.refresh_site_domains()
+        self.enqueued.clear()
+        self.assertEqual(press_tools.find_site("new.example.org"), [])
+        self.assertEqual(self.enqueued, [], "built a minute ago")
+
+    def test_a_press_that_refuses_site_domains_keeps_the_main_ones(self):
+        self.press.domains_refused = True
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["domains"], {"erp.galom.com": "galom.tbo365.cloud"})
+
+    def test_a_site_cards_url_finds_its_press_site(self):
+        card = frappe.get_doc(
+            {
+                "doctype": "HDS Site Registry",
+                "site_url": "https://portal.galom.example/",
+                "press_site": "galom-test.tbo365.cloud",
+            }
+        )
+        card.insert(ignore_permissions=True, ignore_mandatory=True)
+        self.assertEqual(
+            press_tools.site_named("portal.galom.example"), "galom-test.tbo365.cloud"
+        )
+
+    def test_a_deploy_asked_by_a_domain_runs_on_the_press_site_and_says_both(self):
+        press_tools.refresh_site_domains()
+        asked = press_tools.run(
+            "deploy",
+            "galom.example.org",
+            self.one,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+        )
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        args = frappe.parse_json(approval.payload)["args"]
+        self.assertEqual(
+            (args["name"], args["sites"]), ("bench-group-1", ["galom.tbo365.cloud"])
+        )
+        self.assertIn("erp.galom.com (galom.tbo365.cloud)", approval.title)
+        actions.decide(approval.name, self.senior, True)
+        self.press.updates = [
+            {
+                "name": "SU-1",
+                "site": "galom.tbo365.cloud",
+                "status": "Success",
+                "creation": str(now_datetime() + timedelta(minutes=1)),
+            }
+        ]
+        press_tools.follow_started_deploys()
+        (ended,) = [
+            " ".join(lines)
+            for who, lines in [x for x in self.sent if isinstance(x, tuple)]
+            if who == self.one and "Finished" in " ".join(lines)
+        ]
+        self.assertIn("Press updated erp.galom.com (galom.tbo365.cloud).", ended)
+
+    def test_which_site_lists_the_domains_people_know(self):
+        self.assertEqual(
+            press_tools.site_choice(
+                {"name": "galom.tbo365.cloud", "host_name": "erp.galom.com"}
+            ),
+            "erp.galom.com (galom.tbo365.cloud)",
+        )
+        self.assertEqual(
+            press_tools.site_choice(
+                {"name": "demoerp.tbo365.cloud", "host_name": None}
+            ),
+            "demoerp.tbo365.cloud",
+        )
+
+    def test_without_press_the_daily_rebuild_does_nothing(self):
+        with patch("helpdesk.copilot.press.configured", return_value=False):
+            self.assertEqual(press_tools.refresh_site_domains(), {})
+        self.assertEqual(self.calls("press.api.client.get_list"), [])
+
+    def test_a_domain_moved_to_another_site_is_not_used_until_the_book_knows(self):
+        # CodeRabbit, PR #416: the book may be a day old; a backup runs without approval
+        press_tools.refresh_site_domains()
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        self.press.domains["demoerp.tbo365.cloud"].append("galom.example.org")
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        self.assertEqual(press_tools.find_site("galom.example.org"), [])
+        press_tools.refresh_site_domains()
+        self.assertEqual(
+            press_tools.site_named("galom.example.org"), "demoerp.tbo365.cloud"
+        )
+
+    def test_a_whole_domain_is_never_guessed_from_part_of_a_name(self):
+        # CodeRabbit, PR #416: "tbo365.cloud" reads as a whole domain; it matches no site by part
+        # of its name, before the book is built or after, and the book is rebuilt
+        self.assertEqual(press_tools.find_site("tbo365.cloud"), [])
+        self.assertIn(
+            "helpdesk.copilot.press_tools.refresh_site_domains", self.enqueued
+        )
+        # part of a Press name is still found at once
+        self.assertEqual(len(press_tools.find_site("galom.tbo365")), 1)
+        press_tools.refresh_site_domains()
+        self.assertEqual(press_tools.find_site("tbo365.cloud"), [])
+
+    def test_a_domain_added_just_after_a_rebuild_is_not_guessed(self):
+        # CodeRabbit, PR #416: the book was built a minute ago, then the domain was added in
+        # Press; the three sites whose names contain it are not it
+        press_tools.refresh_site_domains()
+        self.press.domains["demoerp.tbo365.cloud"].append("tbo365.cloud")
+        self.assertEqual(press_tools.find_site("tbo365.cloud"), [])
+        press_tools.refresh_site_domains()
+        self.assertEqual(
+            [s["name"] for s in press_tools.find_site("tbo365.cloud")],
+            ["demoerp.tbo365.cloud"],
+        )
+
+    def test_an_exact_miss_rebuilds_the_book_too(self):
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        self.assertIn(
+            "helpdesk.copilot.press_tools.refresh_site_domains", self.enqueued
+        )
+
+    def test_press_busy_part_way_keeps_the_domains_known(self):
+        # CodeRabbit, PR #416: a 502 is not "this Press lists no domains"
+        press_tools.refresh_site_domains()
+        self.press.domain_errors = {
+            "galom.tbo365.cloud": PressError(502, "Bad gateway")
+        }
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["domains"].get("galom.example.org"), "galom.tbo365.cloud")
+        self.press.domain_errors = {}
+        self.assertEqual(
+            press_tools.site_named("galom.example.org"), "galom.tbo365.cloud"
+        )
+
+    def test_a_query_or_fragment_after_the_domain_is_not_part_of_it(self):
+        # CodeRabbit, PR #416
+        for typed in ("https://erp.galom.com?view=home", "erp.galom.com#top"):
+            self.assertEqual(
+                [s["name"] for s in press_tools.find_site(typed)],
+                ["galom.tbo365.cloud"],
+            )
+            self.assertEqual(press_tools.site_named(typed), "galom.tbo365.cloud")
+
+    def test_a_punycode_domain_is_never_guessed_from_part_of_a_name(self):
+        # CodeRabbit, PR #416: portal.xn--p1ai is a whole domain (a Cyrillic top-level label)
+        sites = [{"name": "portal.xn--p1ai.tbo365.cloud", "host_name": None}]
+        with patch.object(press_tools, "list_sites", return_value=sites):
+            self.assertEqual(press_tools.find_site("portal.xn--p1ai"), [])
+            self.assertEqual(len(press_tools.find_site("portal.xn--p1ai.tbo365")), 1)
+
+    def test_a_site_card_never_gives_back_the_site_press_said_no_to(self):
+        # CodeRabbit, PR #416: the domain moved to another site in Press; galom's card still
+        # names it as its Site URL, and a backup would run there without approval
+        press_tools.refresh_site_domains()
+        frappe.get_doc(
+            {
+                "doctype": "HDS Site Registry",
+                "site_url": "https://galom.example.org/",
+                "press_site": "galom.tbo365.cloud",
+            }
+        ).insert(ignore_permissions=True, ignore_mandatory=True)
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        self.press.domains["demoerp.tbo365.cloud"].append("galom.example.org")
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+
+    def test_a_deploy_by_the_sites_press_name_needs_no_list_of_every_site(self):
+        # CodeRabbit, PR #416: Press could not list every site this time; the site's own name
+        # still finds its bench group
+        with patch.object(
+            press_tools, "list_sites", side_effect=PressError(502, "Bad gateway")
+        ):
+            self.assertEqual(
+                press_tools.group_for_deploy("galom.tbo365.cloud"),
+                ("bench-group-1", "galom.tbo365.cloud"),
+            )
+
+    def test_a_deploy_named_in_other_capitals_moves_presss_own_name(self):
+        # a fresh-eyes review of PR #416: Press finds the site whatever the case; the deploy
+        # must carry Press's spelling, or it finds no such site on the group when it runs
+        self.assertEqual(
+            press_tools.group_for_deploy("Galom.TBO365.cloud"),
+            ("bench-group-1", "galom.tbo365.cloud"),
+        )
+
+    def test_a_domain_press_removed_stays_off_its_old_sites_card_after_a_rebuild(self):
+        # CodeRabbit, PR #416: once the book was rebuilt without the domain, the card's old Site
+        # URL sent it back to the site Press had taken it from
+        press_tools.refresh_site_domains()
+        make_site_registry(
+            None,
+            site_url="https://galom.example.org/",
+            press_site="galom.tbo365.cloud",
+            ignore_mandatory=True,
+        )
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["removed"], {"galom.example.org": ["galom.tbo365.cloud"]})
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        press_tools.refresh_site_domains()  # kept from book to book
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        # given back to the site in Press: found again, and no longer kept as removed
+        self.press.domains["galom.tbo365.cloud"].append("galom.example.org")
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["removed"], {})
+        self.assertEqual(
+            press_tools.site_named("galom.example.org"), "galom.tbo365.cloud"
+        )
+
+    def test_a_removed_domain_is_remembered_when_the_cache_is_emptied(self):
+        # a fresh-eyes review of PR #416: the removals lived only in the cache, which a restart
+        # empties, and the card then sent the domain back to its old site
+        press_tools.refresh_site_domains()
+        make_site_registry(
+            None,
+            site_url="https://galom.example.org/",
+            press_site="galom.tbo365.cloud",
+            ignore_mandatory=True,
+        )
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        press_tools.refresh_site_domains()
+        frappe.cache().delete_value(
+            press_tools.DOMAINS_KEY
+        )  # a restart empties the cache
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+        self.assertEqual(
+            press_tools.refresh_site_domains()["removed"],
+            {"galom.example.org": ["galom.tbo365.cloud"]},
+        )
+
+    def test_a_press_that_could_not_list_domains_removes_none(self):
+        press_tools.refresh_site_domains()
+        self.press.domains_refused = True
+        self.assertEqual(press_tools.refresh_site_domains()["removed"], {})
+
+    def test_a_refused_list_keeps_who_had_a_domain_for_a_later_removal(self):
+        # CodeRabbit, PR #420: a refused list dropped the site's domains from what is stored, so
+        # a later list without one no longer showed who had lost it, and the card sent it there
+        press_tools.refresh_site_domains()
+        make_site_registry(
+            None,
+            site_url="https://galom.example.org/",
+            press_site="galom.tbo365.cloud",
+            ignore_mandatory=True,
+        )
+        self.press.domains_refused = True
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["domains"], {"erp.galom.com": "galom.tbo365.cloud"})
+        self.assertEqual(
+            press_tools.domains_seen()["domains"]["galom.example.org"],
+            "galom.tbo365.cloud",
+        )
+        self.press.domains_refused = False
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["removed"], {"galom.example.org": ["galom.tbo365.cloud"]})
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+
+    def test_a_list_cut_at_its_limit_removes_none_of_the_sites_domains(self):
+        # CodeRabbit, PR #420: Press gives at most the limit; a domain past it is not gone
+        press_tools.refresh_site_domains()
+        with patch.object(press_tools, "SITE_DOMAINS_LIMIT", 1):
+            book = press_tools.refresh_site_domains()
+        self.assertEqual(book["removed"], {})
+        self.assertEqual(book["domains"]["galom.example.org"], "galom.tbo365.cloud")
+        self.assertEqual(
+            press_tools.domains_seen()["domains"]["galom.example.org"],
+            "galom.tbo365.cloud",
+        )
+
+    def test_a_domain_moved_off_a_cut_list_goes_to_the_site_press_lists_it_under(self):
+        # a fresh-eyes review of PR #420: a cut list kept its old domains before later sites were
+        # read, so a domain moved to one of them stayed with the old site
+        press_tools.refresh_site_domains()
+        self.press.domains["galom.tbo365.cloud"] = ["erp.galom.com", "extra.galom.com"]
+        self.press.domains["demoerp.tbo365.cloud"] = ["galom.example.org"]
+        with patch.object(press_tools, "SITE_DOMAINS_LIMIT", 2):  # galom's list is cut
+            book = press_tools.refresh_site_domains()
+        self.assertEqual(book["domains"]["galom.example.org"], "demoerp.tbo365.cloud")
+        self.assertEqual(
+            book["removed"],
+            {
+                "demo.example.org": ["demoerp.tbo365.cloud"],
+                "galom.example.org": ["galom.tbo365.cloud"],
+            },
+        )
+
+    def test_a_domain_another_site_has_now_is_lost_by_one_press_did_not_list(self):
+        # a fresh-eyes review of PR #420: Press lists a domain under one site only, so the site
+        # that had it lost it, even when Press could not list that site this time
+        press_tools.refresh_site_domains()
+        self.press.domains["demoerp.tbo365.cloud"].remove("demo.example.org")
+        self.press.domains["galom.tbo365.cloud"].append("demo.example.org")
+        self.press.domain_errors = {
+            "demoerp.tbo365.cloud": PressError(502, "Bad gateway")
+        }
+        book = press_tools.refresh_site_domains()
+        self.assertEqual(book["domains"]["demo.example.org"], "galom.tbo365.cloud")
+        self.assertEqual(
+            book["removed"], {"demo.example.org": ["demoerp.tbo365.cloud"]}
+        )
+
+    def test_a_rebuild_reads_and_writes_the_database_as_it_stands_under_its_lock(self):
+        # a fresh-eyes review of PR #420: a waiting job still saw the database as it was before
+        # it waited, and could write the older book back
+        steps = []
+        read, write = press_tools.domains_seen, frappe.db.set_single_value
+
+        def reading():
+            steps.append("read")
+            return read()
+
+        def writing(*args, **kwargs):
+            steps.append("write")
+            return write(*args, **kwargs)
+
+        with patch.object(
+            frappe.db, "commit", side_effect=lambda: steps.append("commit")
+        ):
+            with patch.object(press_tools, "domains_seen", side_effect=reading):
+                with patch.object(frappe.db, "set_single_value", side_effect=writing):
+                    press_tools.refresh_site_domains()
+        self.assertEqual(steps, ["commit", "read", "write", "commit"])
+
+    def test_a_second_rebuild_waits_for_the_one_running(self):
+        # CodeRabbit, PR #420: two rebuilds at once could write an older book over a newer one
+        book = press_tools.refresh_site_domains()
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        with filelock(press_tools.DOMAINS_LOCK, timeout=1):  # one is running
+            with patch.object(press_tools, "DOMAINS_LOCK_WAIT_SECONDS", 0):
+                # waited, and gave up: the book as it was, Press not asked
+                self.assertEqual(press_tools.refresh_site_domains(), book)
+        self.assertEqual(
+            press_tools.refresh_site_domains()["removed"],
+            {"galom.example.org": ["galom.tbo365.cloud"]},
+        )
+
+    def test_a_card_spelt_otherwise_is_still_the_site_press_said_no_to(self):
+        # CodeRabbit, PR #416: the card's capitals made the rejected site look like another one
+        press_tools.refresh_site_domains()
+        make_site_registry(
+            None,
+            site_url="https://galom.example.org/",
+            press_site="Galom.TBO365.cloud",
+            ignore_mandatory=True,
+        )
+        self.press.domains["galom.tbo365.cloud"].remove("galom.example.org")
+        self.assertIsNone(press_tools.site_named("galom.example.org"))
+
+    def test_a_card_spelt_otherwise_gives_presss_spelling(self):
+        # CodeRabbit, PR #416: the approval carried the card's spelling, and the deploy then
+        # found no such site on the group
+        make_site_registry(
+            None,
+            site_url="https://portal.galom.example/",
+            press_site="Galom.TBO365.cloud",
+            ignore_mandatory=True,
+        )
+        self.assertEqual(
+            press_tools.site_named("portal.galom.example"), "galom.tbo365.cloud"
+        )
+        with patch.object(press_tools, "site_named", return_value="Galom.TBO365.cloud"):
+            self.assertEqual(
+                press_tools.group_for_deploy("portal.galom.example"),
+                ("bench-group-1", "galom.tbo365.cloud"),
+            )
+
+    def test_the_host_comes_after_a_user_and_password(self):
+        # CodeRabbit, PR #416: the text before @ is a user, not the site
+        for typed in (
+            "https://erp.galom.com:x@other.example/app",
+            "erp.galom.com@other.example",
+        ):
+            self.assertEqual(press_tools.site_address(typed), "other.example")
+        self.assertEqual(
+            press_tools.site_address("https://erp.galom.com:8443/app"), "erp.galom.com"
+        )
+        self.assertIsNone(
+            press_tools.site_named("https://erp.galom.com:x@other.example/app")
+        )

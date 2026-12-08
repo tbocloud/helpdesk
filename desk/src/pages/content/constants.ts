@@ -168,7 +168,7 @@ export interface RolePerson {
   due?: string | null;
 }
 
-export type TeamRole = (typeof TEAM_ROLES)[number]["field"];
+export type TeamRole = typeof TEAM_ROLES[number]["field"];
 
 // each role keeps its colour across the board's role boxes and the Tasks view's cards;
 // full class strings so Tailwind's scanner keeps them
@@ -211,11 +211,13 @@ export interface ContentOccasion {
 // that isn't on the page drops every line break, so paragraphs and <br> become breaks first.
 export function htmlToText(html?: string) {
   if (!html) return "";
-  const el = document.createElement("div");
-  el.innerHTML = html
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>\s*<p>/gi, "</p>\n\n<p>");
-  return (el.textContent || "").replace(/ /g, " ").trim();
+  // innerText of an element not on the page drops every line break, so the breaks are
+  // put back by hand: the inverse of textToHtml (<br> a line, <p> a blank line between)
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+  doc.querySelectorAll("li").forEach((el) => el.append("\n"));
+  doc.querySelectorAll("p, div").forEach((el) => el.append("\n\n"));
+  return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export function textToHtml(text: string) {

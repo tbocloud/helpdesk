@@ -154,22 +154,14 @@ def _role(risk: str) -> str:
 
 
 def _steps(risk: str) -> tuple:
-    """Who is asked (the owner, 18 Nov 2026): a normal action, the Infrastructure people (Main,
-    then the fallbacks), else a Leader; a risky one, Infrastructure Senior first, else a Leader."""
+    """Who is asked, and who may decide: a normal action, the Infrastructure people (Main, then
+    the fallbacks), else Infrastructure Senior, else a Leader (the owner, 5 Dec 2026: a missing
+    Infrastructure person never skips the senior); a risky one, Infrastructure Senior, else a
+    Leader (the owner, 18 Nov 2026)."""
     from helpdesk.copilot import people
 
     if risk == "senior":
         return ((people.INFRA_SENIOR, "common"), (people.LEADER, "common"))
-    return ((people.INFRA, "common"), (people.LEADER, "common"))
-
-
-def _may_steps(risk: str) -> tuple:
-    """Who may decide: a risky action, Infrastructure Senior and the Leaders; a normal one, also
-    the Infrastructure people (a senior may approve what a junior may)."""
-    from helpdesk.copilot import people
-
-    if risk == "senior":
-        return _steps(risk)
     return (
         (people.INFRA, "common"),
         (people.INFRA_SENIOR, "common"),
@@ -179,8 +171,8 @@ def _may_steps(risk: str) -> tuple:
 
 def deciders(risk: str, exclude: set[str] | None = None) -> list[str]:
     """Who approves an action of this risk (Copilot People, `_steps`): the Infrastructure people
-    working today, else a Leader (a risky action: Infrastructure Senior, else a Leader); with nobody
-    working, whoever is set."""
+    working today, else Infrastructure Senior, else a Leader (a risky action: Infrastructure
+    Senior, else a Leader); with nobody working, whoever is set."""
     from helpdesk.copilot import people
 
     return people.resolve(_role(risk), exclude=exclude or (), steps=_steps(risk))[
@@ -330,20 +322,20 @@ def request(
 
 
 def may_act(user: str, risk: str = "normal") -> bool:
-    """Whether `user` is one of the people `_may_steps` names for actions of this risk (normal:
+    """Whether `user` is one of the people `_steps` names for actions of this risk (normal:
     Infrastructure, Infrastructure Senior and the Leaders; senior: Infrastructure Senior and the
     Leaders), from Copilot People, never a name in code."""
     from helpdesk.copilot import people
 
     return user in {
         u
-        for group in people.chain_groups(_role(risk), steps=_may_steps(risk))
+        for group in people.chain_groups(_role(risk), steps=_steps(risk))
         for u in group["users"]
     }
 
 
 def may_decide(approval, user: str) -> str | None:
-    """Why `user` may not decide `approval`, or None when they may: everyone `_may_steps` names
+    """Why `user` may not decide `approval`, or None when they may: everyone `_steps` names
     (a normal action: Infrastructure, Infrastructure Senior and the Leaders; a risky one:
     Infrastructure Senior and the Leaders), never the requester nor anyone who joined the
     request."""
@@ -358,7 +350,9 @@ def may_decide(approval, user: str) -> str | None:
         return _(
             "This action is a heavy one; only Infrastructure Senior people or a Leader may approve it."
         )
-    return _("Only the Infrastructure people or a Leader may decide actions.")
+    return _(
+        "Only the Infrastructure people, Infrastructure Senior people or a Leader may decide actions."
+    )
 
 
 def _follow_up(approval):
@@ -464,9 +458,11 @@ def approved_for(kind: str, payload: dict, user: str):
     return frappe.get_doc(ACTION, name) if name else None
 
 
-def mark_executed(name: str, ok: bool, log: str = ""):
+def mark_executed(name: str, ok: bool, log: str = "", record: dict | None = None):
     """After the caller ran the approved action: the outcome, kept on the record, and the record
-    as it is now (everyone who asked, a join a moment ago included)."""
+    as it is now (everyone who asked, a join a moment ago included). `record`: more fields of the
+    outcome, written with it and committed before any card or message goes out (a deploy Copilot
+    follows: a deploy of TBO Support's own bench restarts its workers, CodeRabbit PR #416)."""
     approval = locked(frappe.get_doc(ACTION, name), "status", "also_asked_by")
     if approval.status != APPROVED:
         frappe.throw(
@@ -479,9 +475,12 @@ def mark_executed(name: str, ok: bool, log: str = ""):
             "status": EXECUTED if ok else FAILED,
             "executed_at": now_datetime(),
             "execution_log": (log or "")[:LOG_CHARS],
+            **(record or {}),
         },
         update_modified=False,
     )
+    if record:
+        frappe.db.commit()  # kept before anyone is told; runs in a job or the cron - nosemgrep
     refresh_cards(name)
     _follow_up(approval)
     return approval

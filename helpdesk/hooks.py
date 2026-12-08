@@ -56,6 +56,8 @@ scheduler_events = {
             "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.send_reminders",
             # approved Press deploys waiting while their bench group deploys (one at a time)
             "helpdesk.copilot.press_tools.start_waiting_deploys",
+            # a deploy Press took, followed until it ends; then the people are told
+            "helpdesk.copilot.press_tools.follow_started_deploys",
         ],
         # every 15 minutes: follow-ups and escalation for tasks and tickets, and the
         # digests at their times (docs/follow-ups.md)
@@ -180,6 +182,11 @@ scheduler_events = {
             "helpdesk.work_summary.send_weekly_summaries",
         ],
     },
+    "daily_long": [
+        # the sites' custom domains on Press, so Copilot finds a site by any of them: one Press
+        # call per site (at most press_tools.MAX_SITES), so on the long queue (CodeRabbit, PR #416)
+        "helpdesk.copilot.press_tools.refresh_site_domains",
+    ],
     "daily": [
         "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.close_tickets_after_n_days",
         "helpdesk.tasks.health_check_connections",
@@ -388,6 +395,7 @@ permission_query_conditions = {
     "HD Content Campaign": "helpdesk.helpdesk.doctype.hd_content_campaign.hd_content_campaign.permission_query",
     "HD Work Summary": "helpdesk.helpdesk.doctype.hd_work_summary.hd_work_summary.permission_query",
     "HD Project Status Update": "helpdesk.helpdesk.doctype.hd_project_status_update.hd_project_status_update.permission_query",
+    "HD Meeting": "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.permission_query",
 }
 
 has_permission = {
@@ -402,6 +410,7 @@ has_permission = {
     "HD Content Campaign": "helpdesk.helpdesk.doctype.hd_content_campaign.hd_content_campaign.has_permission",
     "HD Work Summary": "helpdesk.helpdesk.doctype.hd_work_summary.hd_work_summary.has_permission",
     "HD Project Status Update": "helpdesk.helpdesk.doctype.hd_project_status_update.hd_project_status_update.has_permission",
+    "HD Meeting": "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.has_permission",
 }
 
 

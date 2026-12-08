@@ -160,9 +160,10 @@ shows each part with its post, not as a bare task. `helpdesk/standup_content.py`
 ## The Teams summary (`compose_summary`)
 
 One message per department, to its own channel (on Teams: the TBO Copilot bot in the
-department's channel picked in Settings → Stand-up, else the department's Workflows URL,
-Phase 38), else the escalation channel of **Chat & Teams** (also for Slack, which has no
-per-department channel here). Nothing is posted while chat is off. Markdown, as Teams
+department's channel picked in Settings → Stand-up, Phase 38), else the escalation channel of
+**Chat & Teams** (also for Slack, which has no per-department channel here). On Teams every
+post is the bot's: with neither channel (or the bot no longer in it), the summary isn't
+posted. Nothing is posted while chat is off. Markdown, as Teams
 cards show it:
 
 ```
@@ -264,9 +265,8 @@ Managers (`helpdesk.api.standup.get_settings` / `save_settings`, which check the
 - **Show hours logged** (on).
 - **Departments and channels:** the departments in the stand-up, each with its **Teams
   channel (TBO Copilot bot)**, a choice among the channels the bot knows (HDS Teams Channel;
-  a newly picked one must still have the bot), and its Teams channel workflow URL, the
-  fallback until release B (a secret: masked once saved, sent only to replace or remove it,
-  checked like Chat & Teams' URLs). None listed: everyone, posted to the escalation channel.
+  a newly picked one must still have the bot); without one, its summary goes to the escalation
+  channel. None listed: everyone, posted to the escalation channel.
 - **Team view:** department heads, project leads and coordinators, project managers (each on).
 - **Content calendar:** "Include content calendar" per department, listed for every active
   department with content work (Digital, and the departments of Content Calendar projects
@@ -311,7 +311,8 @@ team view with `content_today` ([tbo-smart-api.md](tbo-smart-api.md#stand-up)).
   reference_doctype, reference_name, project, auto, helper, help_task; on content lines
   content_post, content_role, customer, go_live, stage.
 - **HD Standup Settings** (Single) with **HD Standup Department** rows (department,
-  bot_channel, channel_webhook) and `content_off` (Table MultiSelect of **HD Standup Content Off**,
+  bot_channel; the Workflows `channel_webhook` was removed in Phase 38 release B, and the
+  patch `v16_0_3.remove_teams_workflow_links` cleared the saved links) and `content_off` (Table MultiSelect of **HD Standup Content Off**,
   department): the departments without the content calendar.
 
 ## Files
@@ -319,7 +320,7 @@ team view with `content_today` ([tbo-smart-api.md](tbo-smart-api.md#stand-up)).
 - Engine `helpdesk/standup.py`, content `helpdesk/standup_content.py`; API
   `helpdesk/api/standup.py`; mobile in
   `helpdesk/api/mobile.py`; `WorkCalendar.previous_working_day` in `helpdesk/follow_ups.py`;
-  `chat_notifications.teams_post_url` (a channel's own URL).
+  `chat_notifications.post_by_copilot_bot` (a post in a department's channel).
 - UI `desk/src/pages/standup/` (`Standup.vue`, `MyStandup.vue`, `TeamStandup.vue`,
   `StandupItems.vue`, `BlockerDialog.vue`, `StandupHistory.vue`, `ContentToday.vue`,
   `standupMeta.ts`),
@@ -332,10 +333,11 @@ team view with `content_today` ([tbo-smart-api.md](tbo-smart-api.md#stand-up)).
 ## After deploy (owner)
 
 1. Settings → Stand-up: check the times, add the departments in the stand-up with each
-   one's Teams channel workflow URL (Teams template "Post to a channel when a webhook request
-   is received"), choose who gets the team view, then switch it **on**.
-2. Settings → Chat & Teams must be on, with the Direct Message workflow (for the "ready" and
-   reminder messages) and the escalation channel (the fallback for departments without one).
+   one's **Teams channel (TBO Copilot bot)** (add TBO Copilot to the team in Teams first),
+   choose who gets the team view, then switch it **on**.
+2. Settings → Chat & Teams must be on, with the TBO Copilot bot on (HDS Copilot Settings →
+   Teams bot; it sends the "ready" and reminder messages to each person's personal chat) and
+   its escalation channel picked (for departments without a channel of their own).
 3. Settings → Departments: set each department's heads, and give projects a department.
 4. Optional: AI providers set up for the headline (the summary works without it).
 5. Content calendar: on for every department with content work. Switch it off per

@@ -9,10 +9,11 @@ import re
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Count
+from frappe.query_builder.functions import Count, IfNull
 from frappe.utils import cint, format_datetime, get_fullname
 
 from helpdesk.api import leads as leads_api
+from helpdesk.divisions import leads_site
 from helpdesk.integrations.crm.leads import require_leads
 from helpdesk.lead_checklists import (
     CHECKLISTS,
@@ -37,7 +38,9 @@ def get_lead_checklists(lead: str) -> dict:
     found = read_lead(lead)
     saved = {
         row.checklist: row
-        for row in frappe.get_all(DOCTYPE, filters={"lead": lead}, fields=SAVED_FIELDS)
+        for row in frappe.get_all(
+            DOCTYPE, filters=site_filters(lead), fields=SAVED_FIELDS
+        )
     }
     names = [
         name
@@ -60,7 +63,7 @@ def get_lead_checklist_status(lead: str) -> dict:
     require_leads()
     rows = frappe.get_all(
         DOCTYPE,
-        filters={"lead": lead},
+        filters=site_filters(lead),
         fields=["checklist", "lead_type", "ticked", "total", "meetings"],
     )
     return {
@@ -83,11 +86,13 @@ def save_lead_checklist(
     if checklist not in CHECKLISTS:
         frappe.throw(_("There is no {0} checklist.").format(checklist))
     found = read_lead(lead)
-    name = frappe.db.get_value(DOCTYPE, {"lead": lead, "checklist": checklist})
+    name = frappe.db.get_value(DOCTYPE, {**site_filters(lead), "checklist": checklist})
     doc = (
         frappe.get_doc(DOCTYPE, name)
         if name
-        else frappe.new_doc(DOCTYPE).update({"lead": lead, "checklist": checklist})
+        else frappe.new_doc(DOCTYPE).update(
+            {"lead": lead, "checklist": checklist, "crm_source": leads_site() or None}
+        )
     )
     doc.update(
         {
@@ -122,7 +127,7 @@ def download_lead_checklist(
     row = (
         frappe.db.get_value(
             DOCTYPE,
-            {"lead": lead, "checklist": checklist},
+            {**site_filters(lead), "checklist": checklist},
             SAVED_FIELDS,
             as_dict=True,
         )
@@ -181,7 +186,8 @@ def list_lead_checklists(
     filled in or last changed for anyone else."""
     require_leads()
     table = frappe.qb.DocType(DOCTYPE)
-    query = frappe.qb.from_(table)
+    # each ERP site numbers its leads on its own: another site's are other leads
+    query = frappe.qb.from_(table).where(IfNull(table.crm_source, "") == leads_site())
     if not (
         frappe.session.user == "Administrator"
         or MANAGER_ROLES & set(frappe.get_roles())
@@ -227,6 +233,13 @@ def list_lead_checklists(
         "total": total,
         "checklists": [name for name, spec in CHECKLISTS.items() if spec["sections"]],
     }
+
+
+def site_filters(lead: str) -> dict:
+    """The filters for `lead`'s checklists on the person's ERP site: each site numbers
+    its leads on its own, so the same name on another site is another lead."""
+    site = leads_site()
+    return {"lead": lead, "crm_source": site or ("is", "not set")}
 
 
 def read_lead(lead: str) -> dict:

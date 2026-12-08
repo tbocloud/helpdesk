@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 
 from helpdesk import standup
-from helpdesk.api.chat_settings import channel_options, mask
+from helpdesk.api.chat_settings import channel_options
 from helpdesk.api.follow_ups import check_admin
 from helpdesk.utils import agent_only
 
@@ -104,10 +104,8 @@ def get_settings() -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def save_settings(values: dict | str) -> dict:
-    """Plain fields as sent. Departments in the order sent; a row's channel URL only
-    changes when `channel_webhook` is sent (a value replaces it, "" removes it), since
-    a Teams workflow URL is a secret and never goes back to the browser; its TBO Copilot
-    bot channel only when `bot_channel` is sent ("" or null clears it).
+    """Plain fields as sent. Departments in the order sent; a row's TBO Copilot bot
+    channel changes only when `bot_channel` is sent ("" or null clears it).
     `content_off`: the departments whose stand-up leaves out the content calendar."""
     check_admin()
     values = frappe.parse_json(values) or {}
@@ -121,26 +119,13 @@ def save_settings(values: dict | str) -> dict:
             if not department:
                 continue
             old = stored.get(department)
-            webhook = raw.get("channel_webhook")
-            if webhook is None:
-                webhook = (
-                    old.get_password("channel_webhook", raise_exception=False)
-                    if old
-                    else ""
-                )
             if "bot_channel" in raw:
                 bot_channel = raw.get("bot_channel") or None
                 if bot_channel and bot_channel != (old and old.get("bot_channel")):
                     check_bot_channel(bot_channel, department)
             else:
                 bot_channel = old.get("bot_channel") if old else None
-            rows.append(
-                {
-                    "department": department,
-                    "channel_webhook": webhook or "",
-                    "bot_channel": bot_channel,
-                }
-            )
+            rows.append({"department": department, "bot_channel": bot_channel})
         doc.set("departments", rows)
     if "content_off" in values:
         doc.set(
@@ -179,9 +164,6 @@ def settings_payload(doc) -> dict:
             {
                 "department": row.department,
                 "bot_channel": row.get("bot_channel") or "",
-                "channel": channel_status(
-                    row.get_password("channel_webhook", raise_exception=False)
-                ),
             }
             for row in doc.departments
         ],
@@ -195,10 +177,7 @@ def settings_payload(doc) -> dict:
             "enabled": bool(chat.enabled),
             "platform": chat.platform,
             "fallback_channel": bool(
-                (
-                    chat.get("teams_bot_channel")
-                    or chat.get_password("teams_channel_webhook", raise_exception=False)
-                )
+                chat.get("teams_bot_channel")
                 if teams
                 else chat.slack_escalation_channel
             ),
@@ -218,10 +197,6 @@ def content_switches(doc) -> list[dict]:
     departments = [d for d in order if d in with_content]
     departments += [d for d in off if d not in departments]
     return [{"department": d, "include": d not in off} for d in departments]
-
-
-def channel_status(value: str | None) -> dict:
-    return {"set": bool(value), "masked": mask(value) if value else ""}
 
 
 def default(field: str):

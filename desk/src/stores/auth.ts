@@ -8,6 +8,10 @@ const URI_LOGIN = "login";
 const URI_LOGOUT = "logout";
 /** A lead's remarks that didn't save (pages/leads/leads.ts): only for the person who typed them. */
 export const UNSAVED_NOTE_PREFIX = "hd-lead-unsaved-note:";
+// a person's unsaved lead checklist answers, per division (whose ERP site numbers its own leads)
+export const CHECKLIST_DRAFTS_PREFIX = "hd-lead-checklist-drafts:";
+// before they were per person: one shared key, still cleared at log out
+const OLD_CHECKLIST_DRAFTS = "lead-checklist-drafts";
 const URI_USER_INFO = "helpdesk.api.auth.get_user";
 
 /**
@@ -240,7 +244,12 @@ export const useAuthStore = defineStore("auth", () => {
   function dropSignedInDrafts() {
     try {
       Object.keys(localStorage)
-        .filter((key) => key.startsWith(UNSAVED_NOTE_PREFIX))
+        .filter(
+          (key) =>
+            key.startsWith(UNSAVED_NOTE_PREFIX) ||
+            key.startsWith(CHECKLIST_DRAFTS_PREFIX) ||
+            key === OLD_CHECKLIST_DRAFTS
+        )
         .forEach((key) => localStorage.removeItem(key));
     } catch {}
   }

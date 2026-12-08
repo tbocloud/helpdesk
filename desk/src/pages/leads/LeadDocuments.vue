@@ -21,7 +21,11 @@
         {{ chain.blocked }}
       </p>
       <!-- the UAT sign-off, sent and followed from here (docs/project-signoff.md, From the lead) -->
-      <template v-else-if="chain.next?.action === 'uat' && uat.data?.project">
+      <template
+        v-else-if="
+          chain.next?.action === 'uat' && uat.data?.project && !lockDelivery
+        "
+      >
         <Button
           v-if="!uat.data.signoff && uat.data.can_send"
           class="ml-auto"
@@ -401,8 +405,18 @@ const titleId = `lead-documents-${useId()}`;
 const DELIVERY_TYPES = new Set(["Project", "UAT"]);
 const DELIVERY_ACTIONS = new Set(["create_project", "uat"]);
 
+// the lead's department lists its own steps (TBO Lead Department → Lead Stages on the ERP
+// site, helpdesk.api.leads.apply_department_documents): Project and UAT sign-off are shown
+// last and take no action, for everyone
+const lockDelivery = computed(
+  () =>
+    authStore.isSalesEmployee ||
+    !!(props.chain as (DocumentChain & { department_plan?: string }) | null)
+      ?.department_plan
+);
+
 function deliveryStep(action?: string) {
-  return authStore.isSalesEmployee && DELIVERY_ACTIONS.has(action || "");
+  return lockDelivery.value && DELIVERY_ACTIONS.has(action || "");
 }
 
 function sentOutside(step: DocumentStep) {
@@ -422,7 +436,7 @@ function opens(step: DocumentStep) {
   if (sentOutside(step) || acceptedOutside(step)) return false;
   return (
     !!step.name &&
-    !(authStore.isSalesEmployee && DELIVERY_TYPES.has(step.document_type))
+    !(lockDelivery.value && DELIVERY_TYPES.has(step.document_type))
   );
 }
 
@@ -606,7 +620,7 @@ function createStep(step: DocumentStep) {
 
 function menuFor(step: DocumentStep) {
   if (props.chain?.blocked || !props.canWrite) return [];
-  if (authStore.isSalesEmployee && isDelivery(step)) return [];
+  if (lockDelivery.value && isDelivery(step)) return [];
   const actions = step.actions ?? [];
   const options = [];
   if (actions.includes("create") && !isNext(step))

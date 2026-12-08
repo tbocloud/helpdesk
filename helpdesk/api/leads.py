@@ -4,6 +4,7 @@ site decides what each person may see and do, and the API key never leaves the h
 
 import json
 import re
+from datetime import datetime
 
 import frappe
 from frappe import _
@@ -11,7 +12,10 @@ from frappe.utils import (
     add_days,
     add_months,
     cint,
+    convert_utc_to_timezone,
     flt,
+    get_datetime,
+    get_datetime_in_timezone,
     get_first_day,
     get_last_day,
     getdate,
@@ -23,10 +27,12 @@ from helpdesk.api import pending_calls
 from helpdesk.content_team import is_sales_bd_role, only_sales_team
 from helpdesk.divisions import (
     active_division,
+    erp_time_zone,
     is_division_sales_user,
     on_crm_connection,
 )
 from helpdesk.integrations.crm.leads import (
+    ACTIVE_DIVISION,
     LeadsError,
     LeadsNotDeployedError,
     LeadsUnavailableError,
@@ -746,6 +752,26 @@ def report_deployed() -> bool:
         return False
 
 
+def erp_wall_time(value: str) -> str:
+    """A call back time as the ERP site takes it: its own clock time, in the time zone of
+    the person's division (`erp_time_zone`). The browser sends the moment with its offset
+    (a salesperson in Riyadh and the hub in India are hours apart); a time without one is
+    already the ERP's clock time. It must be in the future there."""
+    zone = erp_time_zone()
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        moment = get_datetime(value)
+    if moment.tzinfo:
+        moment = convert_utc_to_timezone(moment, zone)
+    wall = moment.replace(tzinfo=None, second=0, microsecond=0)
+    if wall < get_datetime_in_timezone(zone).replace(
+        tzinfo=None, second=0, microsecond=0
+    ):
+        frappe.throw(_("The call back time has to be in the future."))
+    return wall.strftime("%Y-%m-%d %H:%M:%S")
+
+
 @frappe.whitelist(methods=["POST"])
 def log_call(
     lead: str,
@@ -767,15 +793,18 @@ def log_call(
                 "Pick Connected, Not answered, Busy, Call back, Not interested or Wrong number."
             )
         )
-    if outcome == "Call back" and not (callback_at or "").strip():
-        frappe.throw(_("Say when to call back."))
+    callback_at = (callback_at or "").strip() or None
+    if outcome == "Call back":
+        if not callback_at:
+            frappe.throw(_("Say when to call back."))
+        callback_at = erp_wall_time(callback_at)
     logged = call_if_deployed(
         "log_call",
         post=True,
         lead=lead,
         outcome=outcome,
         note=(note or "").strip() or None,
-        callback_at=(callback_at or "").strip() or None,
+        callback_at=callback_at,
         number=(number or "").strip() or None,
     )
     if logged is None:
@@ -849,7 +878,152 @@ def get_lead(name: str) -> dict:
             _("This lead is someone else's. You can open only your own leads."),
             frappe.PermissionError,
         )
+    if detail.get("documents") and lead.get("tbo_department"):
+        detail["documents"] = apply_department_documents(
+            name, detail["documents"], lead["tbo_department"]
+        )
     return add_whatsapp_box(detail)
+
+
+# --- the Documents box per lead department -----------------------------------------------
+# On the ERP site, each TBO Lead Department has a "Lead Stages" table (lead_stages): rows of
+# Department Lead Stage, each a Lead Stage (the box's name) and Show as (the TBO Proposal
+# type the box makes). A department without rows keeps the standard box.
+
+# what a row may be shown as: each is a TBO Proposal type on the ERP site
+PLAN_DOCUMENT_TYPES = (
+    "Proposal",
+    "Quotation",
+    "Work Order",
+    "BRD",
+    "SRS",
+    "Implementation Plan",
+)
+# always last, and without any action, while a department's table is in use
+DELIVERY_DOCUMENT_TYPES = ("Project", "UAT")
+LEAD_DEPARTMENT_DOCTYPE = "TBO Lead Department"
+DEPARTMENT_STAGE_DOCTYPE = "Department Lead Stage"
+DEPARTMENT_STAGES_FIELD = "lead_stages"
+
+
+def read_department_documents(department: str) -> list[dict]:
+    """The department's Lead Stages rows from the ERP site, in their order:
+    [{lead_stage, show_as}]. Empty when it has none, or while the ERP site doesn't have
+    the table yet (the Documents box then stays as it was)."""
+
+    def read():
+        try:
+            return (
+                call(
+                    "get_list",
+                    api="frappe.client",
+                    doctype=DEPARTMENT_STAGE_DOCTYPE,
+                    parent=LEAD_DEPARTMENT_DOCTYPE,
+                    filters=json.dumps(
+                        {
+                            "parent": department,
+                            "parenttype": LEAD_DEPARTMENT_DOCTYPE,
+                            "parentfield": DEPARTMENT_STAGES_FIELD,
+                        }
+                    ),
+                    fields=json.dumps(["lead_stage", "show_as", "idx"]),
+                    order_by="idx asc",
+                    limit_page_length=50,
+                )
+                or []
+            )
+        except LeadsError:
+            # no table yet, or the API user can't read it: the standard box, and why in the log
+            frappe.clear_last_message()
+            frappe.log_error(
+                title=f"Couldn't read the Lead Stages of lead department {department}",
+                message=frappe.get_traceback(),
+            )
+            return []
+
+    return cached_read(
+        "department_documents",
+        {"department": department},
+        READ_TTL,
+        0,
+        read,
+        keep=lambda answer: answer is not None,
+    )
+
+
+def department_plan(department: str) -> dict[str, str]:
+    """{Show as: the box's name (its Lead Stage)} in the department's order. A lead has one
+    document of each type, so each Show as counts once: the first row wins."""
+    plan = {}
+    for row in read_department_documents(department):
+        doc_type = (row.get("show_as") or "").strip()
+        if doc_type in PLAN_DOCUMENT_TYPES and doc_type not in plan:
+            plan[doc_type] = (row.get("lead_stage") or "").strip() or doc_type
+    return plan
+
+
+def apply_department_documents(lead: str, chain: dict, department: str) -> dict:
+    """The lead's documents as its department sets them out. Without rows the chain is as
+    the ERP site sent it. With them:
+    - the document types the department doesn't use are marked Skipped on the ERP site,
+      once ("Not used by <department>"), so the chain moves past them;
+    - the box shows the department's steps in the chain's order, each named after its Lead
+      Stage, then Project and UAT sign-off, which take no action (`department_plan` tells the
+      page)."""
+    plan = department_plan(department)
+    steps = chain.get("steps") or []
+    if not plan or not steps:
+        return chain
+    unused = [
+        step["document_type"]
+        for step in steps
+        if step.get("document_type") in PLAN_DOCUMENT_TYPES
+        and step["document_type"] not in plan
+        and not (step.get("name") or step.get("done") or step.get("skipped"))
+    ]
+    if unused and chain.get("can_steer") and not chain.get("blocked"):
+        from helpdesk.api.proposals import skip_steps
+
+        try:
+            skipped = skip_steps(
+                lead, unused, _("Not used by {0}").format(department), status="Skipped"
+            )
+            if skipped and skipped.get("steps"):
+                chain, steps = skipped, skipped["steps"]
+        except LeadsError:
+            # the box is still shown the department's way; the ERP's refusal is logged
+            frappe.clear_last_message()
+            frappe.log_error(
+                title=f"Couldn't skip the unused documents of {lead}",
+                message=frappe.get_traceback(),
+            )
+    # in the chain's order (each document is made from the accepted one before it), whatever the
+    # rows' order; an ERP site with the department chain already sends just these
+    shown = [
+        {**step, "label": plan[step["document_type"]]}
+        if step.get("document_type") in plan
+        else step
+        for step in steps
+        if step.get("document_type") in plan
+        or step.get("document_type") in DELIVERY_DOCUMENT_TYPES
+    ]
+    chain = {**chain, "steps": shown, "department_plan": department}
+    upcoming = chain.get("next")
+    if upcoming and upcoming.get("document_type") in plan:
+        label = plan[upcoming["document_type"]]
+        chain["next"] = {
+            **upcoming,
+            "label": _("Open {0}").format(label)
+            if upcoming.get("action") == "open"
+            else _("Create {0}").format(label),
+        }
+    elif upcoming and upcoming.get("document_type") in PLAN_DOCUMENT_TYPES:
+        # a step the department doesn't use that couldn't be skipped: no button for it
+        chain["next"] = None
+        chain["note"] = _(
+            "A step this department doesn't use is still open. Ask a manager to skip it."
+        )
+    return chain
 
 
 def add_whatsapp_box(detail: dict) -> dict:
@@ -1019,7 +1193,11 @@ def stale_days(department: str | None, departments: list[dict]) -> int:
     return DEFAULT_STALE_DAYS
 
 
-def read_stale_leads(departments: list[dict], acting_user: str | None = None):
+def read_stale_leads(
+    departments: list[dict],
+    acting_user: str | None = None,
+    site_division=ACTIVE_DIVISION,
+):
     """The stale leads the acting user (default: the signed-in person) may see, each kept
     only once idle for its own department's days; None while the ERP site's TBO Smart is
     older than `get_stale_leads`. The ERP site is asked for the shortest of the
@@ -1032,7 +1210,12 @@ def read_stale_leads(departments: list[dict], acting_user: str | None = None):
             if cint(d.get("stale_after_days")) > 0
         ]
     )
-    rows = call_if_deployed("get_stale_leads", acting_user=acting_user, days=days)
+    rows = call_if_deployed(
+        "get_stale_leads",
+        acting_user=acting_user,
+        site_division=site_division,
+        days=days,
+    )
     if rows is None:
         return None
     return [
@@ -1058,9 +1241,71 @@ def create_lead(data: dict | str, allow_duplicate: int | str = 0) -> dict:
 @frappe.whitelist(methods=["POST"])
 def update_lead(name: str, data: dict | str) -> dict:
     require_leads()
-    result = call("update_lead", post=True, name=name, data=parse_data(data)) or {}
+    data = parse_data(data)
+    if "next_follow_up" in data:
+        # "No follow-up": the date is cleared, not set to an empty string
+        data["next_follow_up"] = (data["next_follow_up"] or "").strip() or None
+    result = call("update_lead", post=True, name=name, data=data) or {}
+    # a new follow-up date: the previous follow-up's ToDo is done, so close it; no date at all
+    # (cleared): every open follow-up ToDo of the lead is closed, so no reminder is left
+    if "next_follow_up" in data:
+        result["closed_follow_ups"] = close_previous_follow_up_todos(
+            name, data["next_follow_up"]
+        )
     clear_cached_reads()
     return result
+
+
+# the ERP site's lead doctype(s) a follow-up ToDo points at
+FOLLOW_UP_TODO_DOCTYPES = ["Lead", "CRM Lead"]
+
+
+def close_previous_follow_up_todos(lead: str, new_date: str | None) -> int:
+    """Closes the lead's open follow-up ToDos on the ERP site whose date isn't `new_date`:
+    once the next follow-up is set, the one before it is done. Without `new_date` (the
+    follow-up was cleared) every open dated ToDo of the lead is closed. Only dated ToDos count
+    (an assignment ToDo without a date is left alone, so the lead stays assigned).
+    Never fails the save: a problem is logged and the date change stands. Returns how
+    many ToDos were closed."""
+    try:
+        todos = (
+            call(
+                "get_list",
+                api="frappe.client",
+                doctype="ToDo",
+                filters=json.dumps(
+                    [
+                        ["reference_type", "in", FOLLOW_UP_TODO_DOCTYPES],
+                        ["reference_name", "=", lead],
+                        ["status", "=", "Open"],
+                        ["date", "is", "set"],
+                    ]
+                    + ([["date", "!=", new_date]] if new_date else [])
+                ),
+                fields=json.dumps(["name"]),
+                limit_page_length=50,
+            )
+            or []
+        )
+        for todo in todos:
+            call(
+                "set_value",
+                api="frappe.client",
+                post=True,
+                doctype="ToDo",
+                name=todo["name"],
+                fieldname="status",
+                value="Closed",
+            )
+        return len(todos)
+    except LeadsError:
+        # the toast queued for the failure isn't the person's concern: the date was saved
+        frappe.clear_last_message()
+        frappe.log_error(
+            title=f"Couldn't close the previous follow-up ToDos of {lead}",
+            message=frappe.get_traceback(),
+        )
+        return 0
 
 
 @frappe.whitelist()

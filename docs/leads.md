@@ -928,7 +928,9 @@ Tapping **Call** on a lead (the lead page's Call button or one of its numbers; o
 remembers the lead. The cache holds it per person for 3 days, at most 50. When the person comes back
 to the page (`visibilitychange` or window focus; for a call the **call box** placed, when the box
 sees the call end) the **result sheet** opens for it: six big buttons (Connected, Not answered, Busy, Call back, Not interested,
-Wrong number), an optional note; Call back asks *In 1 hour / In 2 hours / Tomorrow 10:00*, Not
+Wrong number), an optional note; Call back asks *In 1 hour / In 2 hours / Tomorrow 10:00* (sent
+as the moment itself; the hub turns it into the ERP site's clock time in the division's time
+zone and refuses a time already past there, `leads.erp_wall_time`), Not
 interested asks why in one tap. A small banner, *You have N calls without a result*, stays on every
 screen for Sales Employees with **Add results**, which opens them one by one. The result goes to
 `record_call_outcome` (a call from Today's calls) or `log_call` (any other); both take the lead off
@@ -1630,7 +1632,9 @@ positive lead, a new quotation and a new lead are) is in TBO Smart's `docs/hub-l
   can use Leads gets **one message** with the team's day as they see it on the ERP site
   (chat when set up, else email, as the follow-up digest: `deliver_digest`). A manager the
   ERP site refuses is skipped, one failure doesn't stop the rest, and the whole run is
-  silent while the ERP site is older.
+  silent while the ERP site is older. It reads the CRM connection's site, whoever the
+  scheduler runs as; when that site is down or not set up, nobody gets a report and one Error
+  Log says so ("Daily sales report not sent: ERP site unavailable").
 - **Log call** (`LogCallDialog.vue`, `helpdesk.api.leads.log_call(lead, outcome, note,
   callback_at)`, POST): for calls made outside MyOperator. **Hidden on the lead page since
   2026-12-04** (the button and dialog are no longer mounted in `Lead.vue`; `LogCallDialog.vue` and

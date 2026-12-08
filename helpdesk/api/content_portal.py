@@ -35,9 +35,9 @@ from helpdesk.content_team import can_edit_content
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     CLIENT_REVIEW,
     INTERNAL_REVIEW,
+    MANAGER_APPROVED,
     MANAGER_CHANGES_DECISION,
     MANAGER_REJECTED_DECISION,
-    MANAGER_APPROVED,
 )
 from helpdesk.helpdesk.doctype.hd_customer.hd_customer import add_customer_contact
 from helpdesk.helpdesk.doctype.hd_customer_branch.hd_customer_branch import (

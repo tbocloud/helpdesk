@@ -7,16 +7,27 @@
       "
     >
       <template #right-header>
-        <Button
-          size="md"
-          :aria-label="__('Refresh')"
-          :loading="dash.loading"
-          @click="refresh"
-        >
-          <template #icon>
-            <LucideRefreshCw class="size-4" aria-hidden="true" />
-          </template>
-        </Button>
+        <div class="flex items-center gap-2">
+          <!-- the month the month's figures, Won leads and the targets are for -->
+          <FormControl
+            type="select"
+            class="w-44"
+            :aria-label="__('Month')"
+            :model-value="pickedMonth || THIS_MONTH"
+            :options="monthOptions"
+            @update:model-value="setMonth"
+          />
+          <Button
+            size="md"
+            :aria-label="__('Refresh')"
+            :loading="dash.loading"
+            @click="refresh"
+          >
+            <template #icon>
+              <LucideRefreshCw class="size-4" aria-hidden="true" />
+            </template>
+          </Button>
+        </div>
       </template>
     </LayoutHeader>
 
@@ -165,11 +176,17 @@
             </template>
             <StatTile
               v-if="month"
-              :label="__('Open leads')"
+              :label="pickedMonth ? __('Open leads (now)') : __('Open leads')"
               :value="month.totals.open"
               :icon="LucideTrendingUp"
               :sub="
-                month.totals.won === 1
+                pickedMonth
+                  ? __(
+                      '{0} won in {1}',
+                      String(month.totals.won),
+                      monthTitle(pickedMonth)
+                    )
+                  : month.totals.won === 1
                   ? __('1 won this month')
                   : __('{0} won this month', String(month.totals.won))
               "
@@ -183,10 +200,39 @@
               :value="wonLeads.data.total"
               :icon="LucideTrophy"
               icon-tone="success"
-              :sub="__('Your leads won this month')"
+              :sub="
+                pickedMonth
+                  ? __('Your leads won in {0}', monthTitle(pickedMonth))
+                  : __('Your leads won this month')
+              "
               :to="{
                 name: 'Leads',
-                query: { view: 'mine', metric: 'won', period: 'month' },
+                query: monthRange
+                  ? {
+                      view: 'mine',
+                      metric: 'won',
+                      period: 'custom',
+                      from: monthRange.from,
+                      to: monthRange.to,
+                    }
+                  : { view: 'mine', metric: 'won', period: 'month' },
+              }"
+            />
+            <!-- Follow-ups today: the person's leads whose follow-up is due today; opens that list -->
+            <StatTile
+              v-if="followUps?.counts?.available !== false"
+              :label="__('Follow-ups today')"
+              :value="followUps?.counts?.today ?? 0"
+              :icon="LucideAlarmClock"
+              icon-tone="warning"
+              :sub="
+                followUps?.counts?.overdue
+                  ? __('{0} overdue as well', String(followUps.counts.overdue))
+                  : __('Leads to follow up today')
+              "
+              :to="{
+                name: 'Leads',
+                query: { view: 'follow_up', due: 'today' },
               }"
             />
           </div>
@@ -256,7 +302,11 @@
               </p>
             </section>
 
-            <MyTargetsCard v-if="auth.hasSalesTargets" />
+            <MyTargetsCard
+              v-if="auth.hasSalesTargets"
+              :key="pickedMonth || THIS_MONTH"
+              :month="pickedMonth || undefined"
+            />
 
             <!-- My pipeline: the person's open leads by stage -->
             <section
@@ -273,7 +323,14 @@
                     {{ __("My pipeline") }}
                   </h2>
                   <p class="text-xs tabular-nums text-ink-gray-6">
-                    {{ __("{0} open leads, by stage", String(pipelineTotal)) }}
+                    {{
+                      pickedMonth
+                        ? __(
+                            "{0} open leads now, by stage",
+                            String(pipelineTotal)
+                          )
+                        : __("{0} open leads, by stage", String(pipelineTotal))
+                    }}
                   </p>
                 </div>
                 <CardLink :to="{ name: 'Leads', query: { view: 'mine' } }">
@@ -613,8 +670,10 @@ import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { useIntervalFn } from "@vueuse/core";
-import { Button, createResource, dayjs } from "frappe-ui";
-import { computed, ref, useId } from "vue";
+import { monthTitle, monthValue } from "@/pages/leads/commission";
+import { Button, FormControl, createResource, dayjs } from "frappe-ui";
+import { computed, ref, useId, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import LucideAlarmClock from "~icons/lucide/alarm-clock";
 import LucideCheck from "~icons/lucide/check";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
@@ -643,6 +702,43 @@ import WeekLineChart from "./WeekLineChart.vue";
 
 const NEXT_ROWS = 3;
 const auth = useAuthStore();
+const route = useRoute();
+const router = useRouter();
+
+// the month picker: this month, or one of the 12 before it (in the address, so a reload keeps it)
+const THIS_MONTH = "this";
+const MONTHS_BACK = 12;
+const monthOptions = [
+  { label: __("This month"), value: THIS_MONTH },
+  ...Array.from({ length: MONTHS_BACK }, (_, i) => {
+    const value = monthValue(-(i + 1));
+    return { label: monthTitle(value), value };
+  }),
+];
+// a past month as YYYY-MM; empty for this month
+const pickedMonth = computed(() => {
+  const value = String(route.query.month || "");
+  return /^\d{4}-\d{2}$/.test(value) && value < monthValue() ? value : "";
+});
+// its first and last day, for the Leads list's dates
+const monthRange = computed(() =>
+  pickedMonth.value
+    ? {
+        from: `${pickedMonth.value}-01`,
+        to: dayjs(`${pickedMonth.value}-01`)
+          .endOf("month")
+          .format("YYYY-MM-DD"),
+      }
+    : null
+);
+function setMonth(value: string) {
+  router.replace({
+    query: {
+      ...route.query,
+      month: value && value !== THIS_MONTH ? value : undefined,
+    },
+  });
+}
 loadLeadOptions();
 const ids = {
   calls: useId(),
@@ -657,13 +753,18 @@ const ids = {
 const readAt = ref(Date.now());
 const dash = createResource<MyDashboard>({
   url: "helpdesk.api.sales_dashboard.get_my_dashboard",
+  makeParams: () => ({ month: pickedMonth.value || undefined }),
   auto: true,
   onSuccess: () => (readAt.value = Date.now()),
 });
 function refresh() {
-  dash.submit({ fresh: 1 });
+  dash.submit({ fresh: 1, month: pickedMonth.value || undefined });
   wonLeads.reload();
 }
+watch(pickedMonth, () => {
+  dash.reload();
+  wonLeads.reload();
+});
 // the calls move all day: read them again every two minutes (the rest is cached a minute)
 useLiveRead(dash);
 const now = ref(Date.now());
@@ -769,7 +870,13 @@ const wonLeads = createResource<{ total: number }>({
   makeParams: () => ({
     view: "mine",
     metric: "won",
-    period: "month",
+    ...(monthRange.value
+      ? {
+          period: "custom",
+          from_date: monthRange.value.from,
+          to_date: monthRange.value.to,
+        }
+      : { period: "month" }),
     page_length: 1,
   }),
   auto: true,

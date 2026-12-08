@@ -664,10 +664,7 @@ def post_summaries(settings, day) -> dict:
     for doc in drafts:
         doc.status = AUTO_POSTED
     channels = {
-        row.department: (
-            row.get("bot_channel"),
-            row.get_password("channel_webhook", raise_exception=False),
-        )
+        row.department: row.get("bot_channel")
         for row in settings.get("departments") or []
     }
     posted = {}
@@ -676,36 +673,26 @@ def post_summaries(settings, day) -> dict:
         posted[department] = text
         if not chat_enabled():
             continue
-        bot_channel, webhook = channels.get(department) or (None, None)
         try:
-            post_summary(text, webhook, team_path(department, day), bot_channel)
+            post_summary(text, team_path(department, day), channels.get(department))
         except (ChatError, requests.RequestException):
             frappe.log_error(title=f"Stand-up summary not posted for {department}")
     return posted
 
 
-def post_summary(
-    text: str, webhook: str | None, path: str, bot_channel: str | None = None
-) -> str | None:
-    """To the department's own Teams channel: by the TBO Copilot bot in its channel first,
-    else by its Workflows URL; else the escalation channel. How it went (a
+def post_summary(text: str, path: str, bot_channel: str | None = None) -> str | None:
+    """To the department's own Teams channel, by the TBO Copilot bot; without one (or the
+    bot no longer in it, or its post failed), the escalation channel. How it went (a
     chat_notifications route), None when nothing was posted."""
-    from helpdesk.chat_notifications import BOT, TEAMS, WORKFLOWS, channel_route
+    from helpdesk.chat_notifications import BOT, TEAMS, channel_route
     from helpdesk.chat_notifications import get_settings as chat_settings
-    from helpdesk.chat_notifications import (
-        helpdesk_url,
-        post_by_copilot_bot,
-        teams_message,
-        teams_post_url,
-    )
+    from helpdesk.chat_notifications import helpdesk_url, post_by_copilot_bot
 
     url = helpdesk_url(path)
-    if chat_settings().platform == TEAMS:
-        if post_by_copilot_bot(bot_channel, text, url):
-            return BOT
-        if webhook:
-            teams_post_url(webhook, teams_message(text, url))
-            return WORKFLOWS
+    if chat_settings().platform == TEAMS and post_by_copilot_bot(
+        bot_channel, text, url
+    ):
+        return BOT
     return channel_route(text, url)
 
 
