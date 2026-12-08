@@ -102,7 +102,7 @@
           :title="__('Reach reports')"
           :description="
             __(
-              'Every night, reads how far each connected Facebook Page and Instagram account reached, for the Reach report. Clients are asked for the insights permissions when they connect.'
+              'Every night, reads how far each connected Facebook Page and Instagram account reached, for the Client report. Clients are asked for the insights permissions when they connect.'
             )
           "
         >

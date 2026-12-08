@@ -5971,6 +5971,8 @@ def insights_graph_routes(day, **overrides) -> dict:
                 total("views", 6000),
                 total("accounts_engaged", 300),
                 total("total_interactions", 420),
+                total("profile_views", 75),
+                total("website_clicks", 18),
                 {
                     "name": "follows_and_unfollows",
                     "total_value": {

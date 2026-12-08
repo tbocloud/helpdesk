@@ -93,6 +93,7 @@ def connection_summary(project: str) -> dict | None:
     doc = frappe.get_doc(connect.CONNECTION, name)
     return {
         "status": doc.status,
+        "customer": doc.customer,
         "last_error": doc.last_error,
         "facebook_page_name": doc.facebook_page_name,
         "instagram_username": doc.instagram_username,

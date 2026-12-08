@@ -10,6 +10,7 @@ Meta renames insight metrics now and then, so every name is in one of the maps b
 metric Meta no longer knows is skipped and named in the connection's insights error,
 instead of stopping the rest of the sync."""
 
+import json
 from datetime import datetime, time
 
 import frappe
@@ -61,6 +62,8 @@ INSTAGRAM_METRICS = {
     "views": "views",
     "engaged_accounts": "accounts_engaged",
     "engagements": "total_interactions",
+    "profile_visits": "profile_views",
+    "link_clicks": "website_clicks",
 }
 # follows_and_unfollows by follow_type: who followed, and who unfollowed
 FOLLOW_TYPES = {"FOLLOWER": "follows", "NON_FOLLOWER": "unfollows"}
@@ -166,7 +169,12 @@ def sync_connection(project: str, days: int = NIGHTLY_DAYS):
             ", ".join(sorted(sync.skipped))
         )
     connection.db_set(
-        {"insights_synced_on": now_datetime(), "insights_error": error},
+        {
+            "insights_synced_on": now_datetime(),
+            "insights_error": error,
+            # the report tells a refused metric from a real zero by these
+            "insights_unavailable": json.dumps(sorted(sync.skipped)),
+        },
         update_modified=False,
     )
 
