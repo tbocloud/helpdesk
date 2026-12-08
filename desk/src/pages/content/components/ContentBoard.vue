@@ -234,7 +234,7 @@
                 · {{ dayjs(p.publish_on).format("h:mm A") }}</span
               >
               <span class="ml-auto flex items-center gap-1">
-                <ClientApprovalChip :status="p.status" />
+                <ApprovalChips :post="p" />
                 <StatusPill :post="p" />
               </span>
             </span>
@@ -280,6 +280,22 @@
           >{{ f.count }}</span
         >
       </button>
+      <label
+        v-if="selectable.length"
+        class="ml-auto inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border border-outline-gray-2 bg-surface-base px-3 text-sm font-medium text-ink-gray-8 hover:bg-surface-gray-2"
+      >
+        <input
+          type="checkbox"
+          class="size-4 text-brand"
+          :checked="allSelected"
+          :indeterminate="!!selected.length && !allSelected"
+          @change="selected = allSelected ? [] : selectable.map((p) => p.name)"
+        />
+        {{ __("Select all") }}
+        <span class="font-mono text-xs tabular-nums text-ink-gray-6">{{
+          selectable.length
+        }}</span>
+      </label>
     </div>
 
     <div v-if="loading && !posts.length" class="flex flex-col gap-3">
@@ -421,6 +437,14 @@
               class="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 pt-3"
             >
               <div class="flex min-w-0 flex-1 basis-72 gap-3">
+                <input
+                  v-if="canSelect(post)"
+                  type="checkbox"
+                  class="mt-3 size-4 shrink-0 text-brand"
+                  :checked="selected.includes(post.name)"
+                  :aria-label="__('Select {0}', copyOf(post))"
+                  @change="toggleSelected(post.name)"
+                />
                 <span
                   class="grid size-10 shrink-0 place-items-center rounded-[10px] border border-outline-gray-2 bg-surface-base text-ink-gray-7 shadow-sm"
                   aria-hidden="true"
@@ -511,7 +535,7 @@
                   }}</time></span
                 >
                 <StatusPill :post="post" size="md" />
-                <ClientApprovalChip :status="post.status" />
+                <ApprovalChips :post="post" size="lg" />
                 <Tooltip
                   :text="
                     auth.canEditContent
@@ -669,35 +693,9 @@
                 :label="__('Boosted')"
               />
               <template v-if="!CLOSED_STATUSES.includes(post.status)">
-                <!-- waiting on the head: only they move it on, so no Mark published -->
-                <template v-if="post.status === HEAD_REVIEW">
-                  <template v-if="auth.isDmHead">
-                    <button
-                      type="button"
-                      :class="PRIMARY_BTN"
-                      @click="emit('action', post, 'head_approve')"
-                    >
-                      <LucideCheck class="size-4" aria-hidden="true" />
-                      {{ __("Approve") }}
-                    </button>
-                    <button
-                      type="button"
-                      :class="OUTLINE_BTN"
-                      @click="emit('action', post, 'head_send_back')"
-                    >
-                      <LucideUndo2
-                        class="size-4 text-ink-gray-6"
-                        aria-hidden="true"
-                      />
-                      {{ __("Send back") }}
-                    </button>
-                  </template>
-                </template>
-                <!-- a post with the client can't be published until they and the head approve -->
+                <!-- a post with the client can't be published until they approve -->
                 <button
-                  v-else-if="
-                    post.status !== 'Client Review' && auth.canEditContent
-                  "
+                  v-if="post.status !== 'Client Review' && auth.canEditContent"
                   type="button"
                   :class="PRIMARY_BTN"
                   @click="emit('action', post, 'publish')"
@@ -789,6 +787,33 @@
     </template>
     <TodayMarker v-if="plan.todayMarker && !plan.next" />
 
+    <div
+      v-if="selected.length"
+      class="sticky bottom-3 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-2.5 shadow-lg"
+      role="region"
+      :aria-label="__('Selected entries')"
+    >
+      <p class="min-w-0 flex-1 text-sm text-ink-gray-8">
+        <span class="font-mono font-medium tabular-nums">{{
+          selected.length
+        }}</span>
+        {{
+          selected.length === 1 ? __("entry selected") : __("entries selected")
+        }}
+      </p>
+      <button type="button" :class="OUTLINE_BTN" @click="selected = []">
+        {{ __("Clear") }}
+      </button>
+      <button
+        type="button"
+        :class="PRIMARY_BTN"
+        @click="emit('send-to-manager')"
+      >
+        <LucideUserCheck class="size-4" aria-hidden="true" />
+        {{ __("Send for manager approval") }}
+      </button>
+    </div>
+
     <TaskDetailDialog
       v-model:task="dialogTask"
       :action="dialogAction"
@@ -831,22 +856,25 @@ import LucidePaperclip from "~icons/lucide/paperclip";
 import LucidePencil from "~icons/lucide/pencil";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import { useAuthStore } from "@/stores/auth";
-import LucideCheck from "~icons/lucide/check";
-import LucideUndo2 from "~icons/lucide/undo-2";
+import LucideUserCheck from "~icons/lucide/user-check";
 import {
   CLOSED_STATUSES,
   type ContentPost,
-  HEAD_REVIEW,
   type EntryAction,
   htmlToText,
   isMissed,
+  MANAGER_APPROVED,
+  MANAGER_SENDABLE,
   needsApprovalSoon,
   platformsOf,
   type RolePerson,
   TEAM_ROLES,
   type TeamRole,
+  clientApproval,
+  clientAskedForChanges,
   clientOf,
   copyOf,
+  managerApproval,
 } from "../constants";
 import {
   boxStep,
@@ -862,7 +890,7 @@ import ChannelIcon from "./ChannelIcon.vue";
 import PostTypeIcon from "./PostTypeIcon.vue";
 import RoleBox from "./RoleBox.vue";
 import SpecialDayBadge from "./SpecialDayBadge.vue";
-import ClientApprovalChip from "./ClientApprovalChip.vue";
+import ApprovalChips from "./ApprovalChips.vue";
 import StatusPill from "./StatusPill.vue";
 
 const auth = useAuthStore();
@@ -913,7 +941,11 @@ const emit = defineEmits<{
   (e: "action", post: ContentPost, action: EntryAction, role?: TeamRole): void;
   /** A task opened from a role box changed: reload the posts. */
   (e: "changed"): void;
+  /** Send the selected entries to managers for approval. */
+  (e: "send-to-manager"): void;
 }>();
+// the entries picked to send for manager approval
+const selected = defineModel<string[]>("selected", { default: () => [] });
 
 const [DefineTodayMarker, TodayMarker] = createReusableTemplate();
 const comingUpId = useId();
@@ -936,7 +968,44 @@ function peopleOf(post: ContentPost, role: TeamRole): RolePerson[] {
   return post[role] ? [{ user: post[role]!, full_name: post[role]! }] : [];
 }
 
-type FilterKey = "all" | "missed" | "upcoming" | "published" | "cancelled";
+type BaseFilter = "all" | "missed" | "upcoming" | "published" | "cancelled";
+// a status chip is "status:<status>", e.g. every Manager Approved entry; an approval
+// chip is "approval:<decision>", e.g. every entry the manager rejected
+type FilterKey = BaseFilter | `status:${string}` | `approval:${string}`;
+// the approval stages offered as chips, so a stage's entries can be picked together
+const STATUS_CHIPS = [
+  "Internal Review",
+  MANAGER_APPROVED,
+  "Client Review",
+  "Changes Requested",
+];
+// who decided what, which a status alone can't say (owner's request, 2026-12-08)
+const APPROVAL_CHIPS: {
+  key: string;
+  label: string;
+  match: (p: ContentPost) => boolean;
+}[] = [
+  {
+    key: "manager-approved",
+    label: __("Manager approved"),
+    match: (p) => managerApproval(p) === "approved",
+  },
+  {
+    key: "manager-rejected",
+    label: __("Manager rejected"),
+    match: (p) => managerApproval(p) === "rejected",
+  },
+  {
+    key: "manager-changes",
+    label: __("Manager changes"),
+    match: (p) => managerApproval(p) === "changes",
+  },
+  {
+    key: "client-changes",
+    label: __("Client changes"),
+    match: clientAskedForChanges,
+  },
+];
 const filter = ref<FilterKey>("all");
 const showEarlier = ref(false);
 watch(
@@ -981,7 +1050,7 @@ const cancelled = computed(() =>
   props.posts.filter((p) => p.status === "Cancelled")
 );
 
-const MATCHERS: Record<FilterKey, (p: ContentPost) => boolean> = {
+const MATCHERS: Record<BaseFilter, (p: ContentPost) => boolean> = {
   all: () => true,
   missed: (p) => isMissed(p, now.value),
   upcoming: (p) =>
@@ -989,6 +1058,15 @@ const MATCHERS: Record<FilterKey, (p: ContentPost) => boolean> = {
   published: (p) => p.status === "Published",
   cancelled: (p) => p.status === "Cancelled",
 };
+function matches(key: FilterKey, post: ContentPost) {
+  if (key.startsWith("status:"))
+    return post.status === key.slice("status:".length);
+  if (key.startsWith("approval:"))
+    return !!APPROVAL_CHIPS.find((c) => `approval:${c.key}` === key)?.match(
+      post
+    );
+  return MATCHERS[key as BaseFilter](post);
+}
 
 const filterChips = computed(() =>
   (
@@ -1006,6 +1084,16 @@ const filterChips = computed(() =>
         label: __("Cancelled"),
         count: cancelled.value.length,
       },
+      ...STATUS_CHIPS.map((status) => ({
+        key: `status:${status}`,
+        label: __(status),
+        count: props.posts.filter((p) => p.status === status).length,
+      })),
+      ...APPROVAL_CHIPS.map((chip) => ({
+        key: `approval:${chip.key}`,
+        label: chip.label,
+        count: props.posts.filter(chip.match).length,
+      })),
     ] as { key: FilterKey; label: string; count: number }[]
   ).filter((c) => c.key === "all" || c.key === filter.value || c.count)
 );
@@ -1127,11 +1215,17 @@ const tiles = computed<Tile[]>(() => {
 });
 
 /** The card's tint: what needs chasing first, then how it went. */
+// an approval shows in the card's colour, so it is caught at a glance (owner's request,
+// 2026-12-08); a missed post stays red whatever was approved
 function entryTone(post: ContentPost) {
-  if (isMissed(post, now.value) || needsApprovalSoon(post, now.value))
-    return "danger";
+  if (isMissed(post, now.value)) return "danger";
   if (post.status === "Published") return "success";
   if (post.status === "Cancelled") return "neutral";
+  if (clientApproval(post.status) === "approved") return "approved";
+  const manager = managerApproval(post);
+  if (manager === "rejected") return "danger";
+  if (manager === "approved") return "approved";
+  if (needsApprovalSoon(post, now.value)) return "danger";
   return "info";
 }
 
@@ -1149,7 +1243,7 @@ const days = computed(() => {
     if (!byDay.has(date)) byDay.set(date, { date, total: 0, posts: [] });
     const day = byDay.get(date)!;
     day.total++;
-    if (MATCHERS[filter.value](post)) day.posts.push(post);
+    if (matches(filter.value, post)) day.posts.push(post);
   }
   return [...byDay.values()]
     .filter((d) => d.posts.length)
@@ -1186,6 +1280,33 @@ const plan = computed(() =>
 const listedDays = computed(() =>
   showEarlier.value ? days.value : plan.value.shown
 );
+// editors pick entries that are still being made to send for manager approval
+function canSelect(post: ContentPost) {
+  return auth.canEditContent && MANAGER_SENDABLE.includes(post.status);
+}
+const selectable = computed(() =>
+  listedDays.value.flatMap((d) => d.posts).filter(canSelect)
+);
+const allSelected = computed(
+  () =>
+    !!selectable.value.length &&
+    selectable.value.every((p) => selected.value.includes(p.name))
+);
+function toggleSelected(name: string) {
+  selected.value = selected.value.includes(name)
+    ? selected.value.filter((n) => n !== name)
+    : [...selected.value, name];
+}
+// a reload or a new period drops picks that are gone or can no longer be sent
+watch(
+  () => props.posts,
+  () => {
+    const still = new Set(props.posts.filter(canSelect).map((p) => p.name));
+    if (selected.value.some((n) => !still.has(n)))
+      selected.value = selected.value.filter((n) => still.has(n));
+  }
+);
+
 const earlierCount = computed(() =>
   plan.value.earlier.reduce((n, d) => n + d.total, 0)
 );
@@ -1213,7 +1334,7 @@ const comingUp = computed(() =>
 const flashed = ref("");
 let flashTimer: ReturnType<typeof setTimeout> | undefined;
 async function jumpTo(post: ContentPost) {
-  if (!MATCHERS[filter.value](post)) filter.value = "all";
+  if (!matches(filter.value, post)) filter.value = "all";
   await nextTick();
   document.getElementById(`post-${post.name}`)?.scrollIntoView({
     block: "center",
@@ -1301,11 +1422,6 @@ function statusLine(post: ContentPost) {
   }
   if (post.status === "Cancelled") return __("Cancelled");
   if (isMissed(post, now.value)) return __("Not published. Was due {0}.", when);
-  if (post.status === HEAD_REVIEW)
-    return __(
-      "Client approved · waiting for the Digital Marketing Head. Goes live {0}.",
-      when
-    );
   const postponed = post.times_postponed
     ? " · " +
       (post.times_postponed === 1
@@ -1339,6 +1455,13 @@ function statusLine(post: ContentPost) {
 .entry-success {
   --tone: var(--success);
   --tone-soft: var(--success-soft);
+}
+/* approved by the manager or the client: a stronger green than published, to stand out */
+.entry.entry-approved {
+  --tone: var(--success);
+  --tone-soft: var(--success-soft);
+  background-color: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 55%, var(--outline-gray-2));
 }
 .entry-footer {
   background-color: var(--tone-soft);

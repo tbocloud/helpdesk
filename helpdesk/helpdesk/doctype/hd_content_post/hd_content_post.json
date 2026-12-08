@@ -32,10 +32,19 @@
 		"video_editor_hours",
 		"marketer_hours",
 		"content_section",
+		"concept",
 		"caption",
 		"reference_link",
 		"hashtags",
 		"brief",
+		"manager_section",
+		"manager_approvers",
+		"manager_requested_by",
+		"column_break_manager",
+		"manager_decided_by",
+		"manager_decision",
+		"manager_decided_on",
+		"manager_feedback",
 		"approval_section",
 		"client_connection",
 		"client_approval_ref",
@@ -45,9 +54,6 @@
 		"client_decided_on",
 		"client_reminded_on",
 		"client_escalated_on",
-		"head_decided_by",
-		"head_decided_on",
-		"head_feedback",
 		"outcome_section",
 		"client_feedback",
 		"published_url",
@@ -104,7 +110,7 @@
 			"fieldname": "status",
 			"fieldtype": "Select",
 			"label": "Status",
-			"options": "Idea\nDrafting\nDesign\nInternal Review\nClient Review\nChanges Requested\nHead Review\nApproved\nScheduled\nPublished\nCancelled",
+			"options": "Idea\nDrafting\nDesign\nInternal Review\nManager Approved\nClient Review\nChanges Requested\nApproved\nScheduled\nPublished\nCancelled",
 			"default": "Idea",
 			"reqd": 1,
 			"in_list_view": 1,
@@ -165,6 +171,12 @@
 			"label": "Content"
 		},
 		{
+			"fieldname": "concept",
+			"fieldtype": "Small Text",
+			"label": "Concept",
+			"description": "The idea of the post: what it says and how. Shown in the Sheet and its PDF."
+		},
+		{
 			"fieldname": "caption",
 			"fieldtype": "Text Editor",
 			"label": "Sub Copy"
@@ -180,6 +192,64 @@
 			"fieldname": "hashtags",
 			"fieldtype": "Small Text",
 			"label": "Hashtags"
+		},
+		{
+			"fieldname": "manager_section",
+			"fieldtype": "Section Break",
+			"label": "Manager Approval",
+			"collapsible": 1
+		},
+		{
+			"fieldname": "manager_approvers",
+			"fieldtype": "Table",
+			"label": "Managers",
+			"options": "HD Customer Branch Approver",
+			"description": "The emails this post was sent to for manager approval. Each one signs in to /content-portal to approve it."
+		},
+		{
+			"fieldname": "manager_requested_by",
+			"fieldtype": "Link",
+			"options": "User",
+			"label": "Sent To Manager By",
+			"read_only": 1,
+			"no_copy": 1
+		},
+		{
+			"fieldname": "column_break_manager",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "manager_decided_by",
+			"fieldtype": "Data",
+			"options": "Email",
+			"label": "Manager Decided By",
+			"read_only": 1,
+			"no_copy": 1
+		},
+		{
+			"fieldname": "manager_decision",
+			"fieldtype": "Select",
+			"label": "Manager Decision",
+			"options": "\nApproved\nChanges Requested\nRejected",
+			"read_only": 1,
+			"no_copy": 1,
+			"in_standard_filter": 1,
+			"description": "What the manager decided in the content portal this round. Rejected posts go back to the team as Changes Requested."
+		},
+		{
+			"fieldname": "manager_decided_on",
+			"fieldtype": "Datetime",
+			"label": "Manager Decided On",
+			"read_only": 1,
+			"no_copy": 1
+		},
+		{
+			"fieldname": "manager_feedback",
+			"fieldtype": "Small Text",
+			"label": "Manager Feedback",
+			"read_only": 1,
+			"no_copy": 1,
+			"description": "What the manager asked to change, or why they rejected the post, in the content portal."
 		},
 		{
 			"fieldname": "approval_section",
@@ -395,27 +465,6 @@
 			"description": "The festival or occasion this post is for, e.g. Diwali or the brand's anniversary. The calendar highlights it."
 		},
 		{
-			"fieldname": "head_decided_by",
-			"fieldtype": "Link",
-			"options": "User",
-			"label": "Head Decided By",
-			"read_only": 1,
-			"description": "The Digital Marketing Head who approved the post or sent it back after the client approved it."
-		},
-		{
-			"fieldname": "head_decided_on",
-			"fieldtype": "Datetime",
-			"label": "Head Decided On",
-			"read_only": 1
-		},
-		{
-			"fieldname": "head_feedback",
-			"fieldtype": "Small Text",
-			"label": "Head Feedback",
-			"read_only": 1,
-			"description": "Why the Digital Marketing Head sent the post back."
-		},
-		{
 			"fieldname": "meta_section",
 			"fieldtype": "Section Break",
 			"label": "Publish To Meta",
@@ -448,7 +497,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-25 10:00:00.000000",
+	"modified": "2026-12-08 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Content Post",

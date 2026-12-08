@@ -26,10 +26,10 @@ STAGES = {
     "Drafting": "planning",
     "Design": "planning",
     "Internal Review": "review",
+    # a manager approved it; it hasn't gone to the client yet
+    "Manager Approved": "review",
     "Client Review": "review",
     "Changes Requested": "review",
-    # the client approved; the Digital Marketing Head hasn't yet
-    "Head Review": "review",
     "Approved": "ready",
     "Scheduled": "ready",
     "Published": "published",

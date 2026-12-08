@@ -316,7 +316,7 @@ def _task_item(task, post, full_names: dict, ctx: dict) -> dict:
 
 def task_stage(status: str, post_status: str, running: bool = False) -> str:
     """The queue column: done, on hold, in review (the lead's review, or a part not
-    started while the post sits with a reviewer, the client or the head), in progress
+    started while the post sits with a reviewer or the client), in progress
     (Working, or a timer running), else to do."""
     if status == COMPLETED:
         return "done"
@@ -335,8 +335,8 @@ def waiting_review(post_status: str) -> str | None:
     """Who a post in a review stage waits on, worded to follow "Waiting on"."""
     return {
         "Internal Review": _("internal review"),
+        "Manager Approved": _("sending to the client"),
         "Client Review": _("the client's approval"),
-        "Head Review": _("the Digital Marketing Head's approval"),
     }.get(post_status)
 
 

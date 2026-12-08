@@ -1,38 +1,28 @@
 <template>
+  <!-- the content plan's columns: No, Date, Content type, Status, Concept, Copy -->
   <div
     class="overflow-x-auto rounded-xl border border-outline-gray-2 bg-surface-base"
   >
-    <table class="w-full min-w-[900px] text-left text-[13px]">
+    <table class="w-full min-w-[1000px] text-left text-sm">
       <thead>
         <tr
           class="h-11 border-b border-outline-gray-2 bg-surface-gray-1 text-left text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
         >
-          <th scope="col" class="pl-4 pr-3 md:pl-4">{{ __("Date") }}</th>
-          <th scope="col" class="px-3">
-            {{ __("Copy") }}
-          </th>
+          <th scope="col" class="w-12 pl-4 pr-3 text-right">{{ __("No") }}</th>
+          <th scope="col" class="px-3">{{ __("Date") }}</th>
           <th v-if="!filtersCustomer" scope="col" class="px-3">
             {{ __("Customer") }}
           </th>
-          <th scope="col" class="px-3">
-            {{ __("Platform") }}
-          </th>
-          <th scope="col" class="px-3">{{ __("Type") }}</th>
+          <th scope="col" class="px-3">{{ __("Content type") }}</th>
           <th scope="col" class="px-3">{{ __("Status") }}</th>
-          <th
-            v-for="role in TEAM_ROLES"
-            :key="role.field"
-            scope="col"
-            class="px-3 last:pr-4 md:last:pr-5"
-          >
-            {{ __(role.label) }}
-          </th>
+          <th scope="col" class="px-3">{{ __("Concept") }}</th>
+          <th scope="col" class="px-3 pr-4 md:pr-5">{{ __("Copy") }}</th>
         </tr>
       </thead>
       <tbody>
         <tr v-if="!rows.length">
           <td
-            :colspan="filtersCustomer ? 8 : 9"
+            :colspan="filtersCustomer ? 6 : 7"
             class="px-4 py-14 text-center text-p-sm text-ink-gray-6"
           >
             {{
@@ -47,68 +37,87 @@
           </td>
         </tr>
         <tr
-          v-for="post in rows"
+          v-for="(post, index) in rows"
           :id="post.name === startRow ? 'sheet-from-today' : undefined"
           :key="post.name"
-          class="scroll-mt-2 cursor-pointer border-b border-outline-gray-1 last:border-b-0 hover:bg-surface-gray-1 focus-within:bg-surface-gray-1"
+          class="scroll-mt-2 cursor-pointer border-b border-outline-gray-1 align-top last:border-b-0 hover:bg-surface-gray-1 focus-within:bg-surface-gray-1"
           @click="emit('open', post.name)"
         >
           <td
-            class="whitespace-nowrap py-3 pl-4 pr-3 font-mono text-xs tabular-nums text-ink-gray-7 md:pl-4"
+            class="py-3 pl-4 pr-3 text-right font-mono text-sm tabular-nums text-ink-gray-5"
           >
-            {{ dayjs(post.publish_on).format("ddd DD MMM, h:mm A") }}
+            {{ index + 1 }}
           </td>
-          <td class="max-w-[18rem] px-3 py-3">
+          <td class="whitespace-nowrap px-3 py-3">
             <button
               type="button"
-              class="block max-w-full truncate text-left text-ink-gray-9 hover:underline"
-              :title="copyOf(post)"
+              class="block text-left font-mono text-sm tabular-nums text-ink-gray-9 hover:underline"
+              :aria-label="
+                __(
+                  'Open the post of {0}',
+                  dayjs(post.publish_on).format('D MMM')
+                )
+              "
               @click.stop="emit('open', post.name)"
             >
-              {{ copyOf(post) }}
+              {{ dayjs(post.publish_on).format("DD/MM/YY") }}
             </button>
+            <span class="block text-sm text-ink-gray-5">
+              {{ dayjs(post.publish_on).format("ddd, h:mm A") }}
+            </span>
             <SpecialDayBadge
               v-if="post.special_day"
               :name="post.special_day"
-              class="mt-0.5"
+              class="mt-1"
             />
           </td>
           <td
             v-if="!filtersCustomer"
-            class="max-w-[12rem] truncate px-3 py-3 text-ink-gray-7"
+            class="max-w-[11rem] px-3 py-3 text-ink-gray-7"
           >
-            {{ clientOf(post) }}
+            <span class="line-clamp-2">{{ clientOf(post) }}</span>
           </td>
-          <td class="px-3 py-3 text-ink-gray-7">
-            {{ platformsOf(post).join(", ") }}
-          </td>
-          <td class="px-3 py-3 text-ink-gray-7">{{ post.format }}</td>
-          <td class="px-3 py-3">
-            <div class="flex flex-wrap items-center gap-1">
-              <StatusPill :post="post" /><ClientApprovalChip
-                :status="post.status"
-              />
-            </div>
-          </td>
-          <td
-            v-for="role in TEAM_ROLES"
-            :key="role.field"
-            class="max-w-[12rem] px-3 py-3 text-xs text-ink-gray-7 last:pr-4 md:last:pr-5"
-            :title="namesOf(post, role.field).join(', ')"
-          >
+          <td class="whitespace-nowrap px-3 py-3">
             <span
-              v-if="!namesOf(post, role.field).length"
+              v-if="post.format"
+              class="inline-flex h-7 items-center gap-1.5 rounded-full bg-brand-soft px-2.5 text-sm font-medium text-brand-ink"
+            >
+              <PostTypeIcon :post-type="post.format" class="size-3.5" />
+              {{ __(post.format) }}
+            </span>
+          </td>
+          <td class="px-3 py-3">
+            <StatusPill :post="post" />
+          </td>
+          <td class="min-w-[12rem] max-w-[18rem] px-3 py-3 text-ink-gray-7">
+            <p
+              v-if="post.concept?.trim()"
+              class="line-clamp-6 whitespace-pre-line text-p-base"
+              :title="post.concept"
+            >
+              {{ post.concept.trim() }}
+            </p>
+            <span v-else class="text-ink-gray-5">—</span>
+          </td>
+          <td class="min-w-[16rem] max-w-[26rem] px-3 py-3 pr-4 md:pr-5">
+            <p
+              v-if="post.title?.trim()"
+              class="line-clamp-6 whitespace-pre-line text-p-base font-medium text-ink-gray-9"
+            >
+              {{ copyPoints(post.title.trim()) }}
+            </p>
+            <p
+              v-if="subCopy(post)"
+              class="mt-1.5 line-clamp-4 whitespace-pre-line text-p-sm text-ink-gray-6"
+              :title="subCopy(post)"
+            >
+              {{ subCopy(post) }}
+            </p>
+            <span
+              v-if="!post.title?.trim() && !subCopy(post)"
               class="text-ink-gray-5"
               >—</span
             >
-            <span
-              v-for="name in namesOf(post, role.field)"
-              :key="name"
-              class="flex min-w-0 items-center gap-1.5 py-0.5"
-            >
-              <PersonAvatar :name="name" size="xs" />
-              <span class="truncate">{{ name }}</span>
-            </span>
           </td>
         </tr>
       </tbody>
@@ -117,22 +126,18 @@
 </template>
 
 <script setup lang="ts">
-import PersonAvatar from "@/components/PersonAvatar.vue";
 import { __ } from "@/translation";
-import { createResource, dayjs } from "frappe-ui";
+import { dayjs } from "frappe-ui";
 import { computed, nextTick, watch } from "vue";
 import {
   type ContentPost,
-  platformsOf,
-  type RolePerson,
-  TEAM_ROLES,
-  type TeamRole,
   clientOf,
-  copyOf,
+  copyPoints,
+  htmlToText,
 } from "../constants";
 import { firstFromToday, revealIfLow } from "../dayFocus";
+import PostTypeIcon from "./PostTypeIcon.vue";
 import SpecialDayBadge from "./SpecialDayBadge.vue";
-import ClientApprovalChip from "./ClientApprovalChip.vue";
 import StatusPill from "./StatusPill.vue";
 
 const props = defineProps<{
@@ -144,22 +149,11 @@ const props = defineProps<{
   month?: string;
 }>();
 
-// the list carries each role's main person; this adds everyone else on it
-const team = createResource({
-  url: "helpdesk.api.content_board.get_team_task_status",
-  makeParams: () => ({ posts: props.posts.map((p) => p.name) }),
-});
-watch(
-  () => props.posts,
-  () => props.posts.length && team.reload(),
-  { immediate: true }
+// the caption is the Text Editor's HTML; the sheet shows its text, line breaks kept
+const subCopies = computed(
+  () => new Map(props.posts.map((p) => [p.name, htmlToText(p.caption)]))
 );
-
-function namesOf(post: ContentPost, role: TeamRole): string[] {
-  const people: RolePerson[] | undefined = team.data?.[post.name]?.[role];
-  if (people) return people.map((p) => p.full_name);
-  return post[role] ? [post[role]!] : [];
-}
+const subCopy = (post: ContentPost) => subCopies.value.get(post.name) || "";
 const emit = defineEmits<{ (e: "open", name: string): void }>();
 
 const rows = computed(() =>

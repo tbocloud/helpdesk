@@ -66,7 +66,7 @@ POST_FIELDS = [
     "task_mode",
     "client_review_since",
     "sent_for_approval_on",
-    "head_feedback",
+    "manager_feedback",
     "client_feedback",
 ]
 # the content team sorts on the post's own column (a person filter may join its team)
@@ -343,7 +343,11 @@ class ContentDay:
                 when(publish_on), _(post.status)
             )
         if post.status == REOPENS_PARTS:
-            feedback = strip_html(post.head_feedback or post.client_feedback or "")
+            feedback = strip_html(
+                post.manager_feedback
+                or post.client_feedback
+                or ""
+            )
             feedback = feedback.strip()[:120]
             return (
                 _("Changes requested: {0}").format(feedback)

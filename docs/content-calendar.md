@@ -53,7 +53,7 @@ T for today) and a date picker. The Calendar view has its own navigation.
 | --- | --- |
 | **Board** (default) | Stat tiles, a progress bar and a day-grouped list of entry cards for the period. Follows the owner's mockup in the TBO light theme. |
 | **Calendar** | frappe-ui month/week calendar. Drag a post to reschedule it; click an empty cell to add an entry. |
-| **Sheet** | A table of the period's posts. **Download PDF** prints it ([Sheet: PDF](#sheet-pdf)). |
+| **Sheet** | A table of the period's posts in the content plan's format ([Sheet columns](#sheet-columns)). **Download PDF** prints it ([Sheet: PDF](#sheet-pdf)). |
 | **Tasks** | The period's role tasks as a work queue by stage, worked in place. See [Tasks view](#tasks-view). |
 
 The chosen view and period are remembered per browser.
@@ -199,6 +199,28 @@ same thing:
 | Neutral gray | Cancelled |
 | Blue (info) | Anything else still upcoming |
 
+## Sheet columns
+
+The owner's request of 2026-12-07: the Sheet in the format of the content plan they share
+(a spreadsheet with No, Date, Content Type, Status, the idea and the copy). The Sheet
+(`components/ContentSheet.vue`) and its PDF have the same columns:
+
+- **No:** the row's number in the period, oldest first.
+- **Date:** `DD/MM/YY`, the weekday and time under it, and the special day if any.
+- **Customer:** the branch, else the customer; the column goes when a customer is picked.
+- **Content type:** the post type, with its icon on screen.
+- **Status:** the stage, with **Missed** before it when the post is past its time.
+- **Concept:** the post's `concept` field (2026-12-07): the idea of the post, what it says and
+  how ("Mother and daughter, a scripted emotional reel"), the idea column of the shared plan.
+  It is entered in the New entry and post dialogs just above the Copy.
+- **Copy:** the copy's points one per line, then the **Sub copy** (the caption, its line
+  breaks kept) under it. On screen long text is clamped; the PDF prints all of it.
+- The PDF's table is set a size up (12px body) so it reads when printed.
+
+The Platform, the client-approval chip and the people on each role are no longer columns (the
+shared plan doesn't have them); the Board shows them. The Description (`brief`) stays
+internal and is not printed.
+
 ## Sheet: PDF
 
 The owner's request of 2026-11-30: the Sheet as a PDF to share or print. **Download PDF** sits in
@@ -212,20 +234,25 @@ file (`content-calendar-<start>-to-<end>.pdf`; one date for a day).
   them, oldest first, at most 1,000 (the Sheet's cap; the PDF says so when it stops there). It
   reads through `frappe.get_list`, so only posts the person may read are printed
   (`helpdesk/content_sheet_report.py`, mirroring `ContentCalendar.vue`'s `monthPosts`).
-- **The same columns:** date and time, the copy on one line (else its post type, then its ID)
-  with its special day, the customer (or branch; the column goes when a customer is picked), the
-  platforms, the type, the status with **Missed** (past its posting time and not Published or
-  Cancelled) and the client's side (**Awaiting client** / **Client approved**), then everyone on
-  each role (Writer, Designer, Video editor, Digital marketer).
+- **The same columns:** the [Sheet columns](#sheet-columns); **Missed** is past its posting
+  time and not Published or Cancelled. The concept, copy and sub copy print in full, their line
+  breaks as `<br />` (the caption's HTML read as text by `text_of`).
 - **The page:** A4 landscape, the site's default Letter Head (else the brand's logo and name),
   "Content Calendar", the period in words ("November 2026", "23 – 29 Nov 2026", "Mon 30 Nov
   2026") and the filters in words, four counts (posts, published, missed, awaiting client), then
-  the table with its headings on every page; a footer with who made it, when, and the page
-  number (`helpdesk/templates/content_sheet_pdf.html`, the timesheet report's layout).
+  the table with its headings on every page; a footer with the title, period, who made it,
+  when, and the page number, without the brand name (the owner's request of 2026-12-08)
+  (`helpdesk/templates/content_sheet_pdf.html`, the timesheet report's layout).
+- **Long posts:** wkhtmltopdf prints a table row taller than the page under the repeated
+  headings (the copy overprinted "COPY"). So `lines_of` cuts the concept, copy and sub copy
+  into pieces of about 600 characters (`PIECE_CHARS`; between lines, else at a sentence's end,
+  else between words) and the post prints as several rows: the first with every column, the
+  rest only the concept and copy going on, the rule under the last.
 - Where wkhtmltopdf isn't installed the same page opens ready to print
   (`helpdesk.utils.send_report_pdf`).
-- **Jinja note:** a row's copy is `text`, not `copy`: in the template `row.copy` is the
-  dictionary's own `copy` method, and the PDF printed "<built-in method copy…>".
+- **Jinja note:** a row's copy is `copy_text`, not `copy`, and a piece of it is `line.piece`:
+  in the template `row.copy` is the dictionary's own `copy` method, and the PDF printed
+  "<built-in method copy…>".
 
 ## Tasks view
 
@@ -284,7 +311,7 @@ the browser, so one answer serves every part.
 | --- | --- |
 | **To do** | Open (or the old Overdue status), not started |
 | **In progress** | Working, timer running or paused |
-| **In review** | Pending Review ("Waiting on the lead's review"), or **not started while the post sits in Internal Review, Client Review or Head Review**: that part waits on the review, not on its person ("Waiting on the client's approval") |
+| **In review** | Pending Review ("Waiting on the lead's review"), or **not started while the post sits in Internal Review, Manager Approved or Client Review**: that part waits on the review, not on its person ("Waiting on the client's approval") |
 | **On hold** | On Hold, with the reason, note and who held it |
 | **Done** | Completed, in the period. Folded by default ("Done in October 2026 · 6 tasks", Show / Hide) and folded again when the period changes |
 
@@ -297,8 +324,8 @@ someone on them and `done` those whose task is Completed (the role's task as the
 pick it, `task_for_role`). `waiting_on` is, in order:
 
 1. nothing once the post is published or cancelled;
-2. `{kind: "review", label}` in Internal Review, Client Review or Head Review (`waiting_review`:
-   "internal review", "the client's approval", "the Digital Marketing Head's approval");
+2. `{kind: "review", label}` in Internal Review, Manager Approved or Client Review
+   (`waiting_review`: "internal review", "sending to the client", "the client's approval");
 3. the first part the post's stage waits on and isn't finished (the In progress page's rule,
    `_pending_parts`: the writer while drafting, the designer and video editor in design, the
    marketer once approved; on Changes Requested every creative part again);
@@ -417,6 +444,7 @@ same labels and fields:
 
 | Label | Field | Notes |
 | --- | --- | --- |
+| Concept | `concept` | The idea of the post (owner's request, 2026-12-07), just above the Copy in both dialogs. The Sheet and its PDF show it as the Concept column. |
 | Copy | `title` | Optional (owner's request, 2026-10-24). Without it the post is named by its post type, then its ID: `label` on the controller, `copyOf()` in `pages/content/constants.ts`, also in task names, reminders and the client approval. It holds one point per line (a Small Text field, so there's no 140-character cap): in both dialogs Enter starts the next point and the box grows with the points (up to 16rem, then it scrolls). Windows line ends, blank lines and spaces around a break are dropped (`copyPoints()`) when the box loses focus and on save, never per keystroke: rewriting the value on each input moved the cursor to the end, so an Enter between two points was swallowed. Three points read as three left-aligned lines. The client portal shows it the same way (`white-space: pre-line`), and the task description gives each point its own line. Anywhere one line is needed (the board card, the sheet, the calendar, task cards, the dialog title, task subjects, notifications and alert emails) the points are joined by " · ": `copyLine()` / `copyOf()` in the desk, `HDContentPost.label_of()` on the server. |
 | Campaign (optional) | `campaign` | Free text (Data), e.g. "Diwali 2026". |
 | Special day (optional) | `special_day` | Free text, e.g. "Diwali". Highlights the post on the calendar (see below). |
@@ -711,14 +739,14 @@ Roles (created on install and migrate by `content_team.ensure_role()`, given to 
 | --- | --- |
 | **DM Coordinator**, System Manager, Agent Manager, Project Manager (`CONTENT_EDITOR_ROLES`, `can_edit_content()`) | Add entries and change everything on them: fields, status, team and hours, Mark published, Postpone, Cancel, dragging on the calendar. They see every entry. |
 | **DM Employee**, and everyone else who can see an entry (writers, designers, agents) | Open the entry (read-only) and use only its **Attachments**: add, download, and remove the files they added themselves. |
-| Digital Marketing Head | Approve or send back in Head Review (see below), whether or not they can edit. |
+| Digital Marketing Head | Sees every entry and publishes or boosts Approved posts on Meta, whether or not they can edit. Posts have no head approval step (see below). |
 
 How it's enforced:
 
 - **Server:** `HDContentPost.guard_editing()` runs first in `validate` and refuses any insert or save
   by a non-editor with "Only a DM Coordinator can add or change content entries. You can attach
   files to them." Changes the app makes on someone's behalf pass `ignore_permissions` and are
-  allowed: the client's portal and ERP decisions, the head's approve/send back, a finished task
+  allowed: the client's portal and ERP decisions, a finished task
   moving the post to its next stage, monthly plans creating posts, scheduled jobs. Write
   permission on the post itself stays as it was, because Frappe needs it to attach a file
   (attaching never saves the post).
@@ -731,66 +759,153 @@ How it's enforced:
   "Open to add files" instead of the pencil. The calendar doesn't allow dragging or adding, and
   occasion chips are disabled.
 
-## Approval: the client, then the Digital Marketing Head
+## Approval: the manager, then the client
 
-Statuses run Idea → Drafting → Design → Internal Review → Client Review → **Head Review** →
-Approved → Scheduled → Published (Changes Requested and Cancelled on the side). Head Review
-means the client approved and the **Digital Marketing Head** (role `Digital Marketing Head`,
-created on install and migrate by `content_team.ensure_role()`) hasn't yet.
+Statuses run Idea → Drafting → Design → Internal Review → (**Manager Approved**, see below) →
+Client Review → Approved → Scheduled → Published (Changes Requested and Cancelled on the side).
+The client's yes makes a post **Approved**, and the digital marketer hears it's their turn.
 
-**Every client approval lands in Head Review**, whichever way it is recorded:
+**Head Review was removed (owner's request, 2026-12-08):** posts need the manager's and the
+client's approval only. Before, a client's yes landed in Head Review and waited for the Digital
+Marketing Head to approve or send it back (`head_approve`, `head_send_back`, and the
+`head_decided_by`, `head_decided_on` and `head_feedback` fields). All of that is gone. The patch
+`v16_0_3.content_post_drop_head_review` moves posts still in Head Review to Approved. The
+Digital Marketing Head role stays: it approves boosts, publishes to Meta, sees every post
+(`_is_content_lead`) and heads Digital. `is_dm_head` still comes to the frontend as
+`authStore.isDmHead`.
+
+**Every client approval makes the post Approved**, whichever way it is recorded:
 
 | Route | Where |
 | --- | --- |
 | Client portal, one post or several | `approve_from_portal` (`content_portal.approve` / `approve_many`, which returns each post's new status for the page) |
-| Client's ERP | `content_sync.DECISION_TO_STATUS` maps the ERP's "Approved" to Head Review |
-| Staff setting the status | `HDContentPost.guard_head_review()`: setting Approved while the post is in Client Review lands in Head Review instead |
+| Client's ERP | `content_sync.DECISION_TO_STATUS` maps the ERP's "Approved" to Approved |
+| Staff setting the status | Approved while the post is in Client Review records the client's yes |
 
-**No way around either approval** (`guard_head_review`, run first in `validate`):
+**No way around the client** (`HDContentPost.guard_client_approval()`, run in `validate`): a post
+that has been to the client (`client_review_since` set) can't reach Approved, Scheduled or
+Published any other way: not Scheduled/Published straight from Client Review, and not from
+Changes Requested, Internal Review or earlier stages. It's refused with "… went to the client,
+so the client approves it before it can be …. Send it to Client Review." The board hides Mark
+published on Client Review posts for the same reason. Moving between ready statuses
+(Approved → Scheduled → Published) is unchanged, and posts that never went to the client
+(e.g. Internal Review → Approved) are unchanged. The legacy calendar import still maps
+"Client Approved" straight to Approved.
 
-- From Head Review only someone with the role — or a System Manager / Administrator, so a post
-  never waits on a head nobody was given — can change the status (`record_head_decision`), except
-  to Cancelled, which stays open to the team. Anyone else gets "Only the Digital Marketing Head
-  can approve this post or send it back."
-- Head Review can only be entered from Client Review, so an unapproved post can't be pushed in.
-- A post that has been to the client (`client_review_since` set) can't reach Approved, Scheduled
-  or Published any other way: not Scheduled/Published straight from Client Review, and not from
-  Changes Requested (after the client or the head asked for changes), Internal Review or earlier
-  stages — not even by a head. It's refused with "… went to the client, so the client and then
-  the Digital Marketing Head approve it before it can be …. Send it to Client Review." The board
-  hides Mark published on Client Review posts for the same reason.
-- Moving between ready statuses (Approved → Scheduled → Published) is unchanged, and posts that
-  never went to the client (e.g. Internal Review → Approved) are unchanged.
+## Manager approval, before the client (owner's request, 2026-12-07)
 
-The head acts from the post's card on the board (`EntryActionDialog.vue`; the card shows
-**Approve** and **Send back** instead of Mark published, and "Client approved · waiting for the
-Digital Marketing Head" for everyone else):
+A manager can approve posts in the content portal before they go to the client.
 
-- **Approve** (`content_board.head_approve`) → Approved; the digital marketer hears it's their turn
-  (as before).
-- **Send back** (`content_board.head_send_back`, reason required) → Changes Requested with
-  `head_feedback`; the writer, designer and video editor hear it's their turn. Choosing Changes
-  Requested in the status select without a reason is refused.
+1. **Board:** editors (`canEditContent`) get a checkbox on every card in Idea, Drafting,
+   Design, Internal Review, Manager Approved or Changes Requested (`MANAGER_SENDABLE`, the
+   same list in `constants.ts` and `hd_content_post.py`). Picking any shows a sticky bar at
+   the bottom: "N entries selected", Clear and **Send for manager approval**. A **Select all**
+   checkbox at the end of the filter row picks every listed entry that can be sent (ticked,
+   half-ticked or empty; folded earlier days aren't included). The same row has a chip per
+   approval stage (Internal Review, Manager Approved, Client Review, Changes Requested, Head
+   Review; `STATUS_CHIPS`, shown when the period has any), so picking a stage and then Select
+   all picks just that stage's entries. The selection lives in `ContentCalendar.vue` (`v-model:selected` on `ContentBoard`), so
+   cancelling the dialog keeps it and a successful send clears it; a reload drops picks
+   that are gone or can no longer be sent.
+2. **Dialog** (`ManagerApprovalDialog.vue`): lists the picked posts and takes **several
+   emails** (`EmailMultiSelect`, agents or any typed address), with the managers asked
+   lately as one-click chips (`content_portal.get_manager_access`, the last 8 distinct).
+3. **Send** (`content_portal.send_for_manager_approval(posts, emails)`, all posts or none):
+   each post's `manager_approvers` table is replaced with the emails, `manager_requested_by`
+   is set, an earlier manager decision is cleared and the post moves to **Internal Review**
+   (`HDContentPost.send_to_manager`, which refuses other statuses). Each manager gets the
+   **Manager approval email** (Settings → Content, placeholders `{posts}`, `{sent_by}`,
+   `{otp}`, `{otp_expiry_hours}`, `{portal_link}`) with a sign-in code. Every portal code,
+   the client's too, works for **24 hours** (`OTP_TTL_SECONDS`; people open the email hours
+   later). The link carries the account it is about (`&customer=`, kept after the code is
+   entered), so an address that is both a manager and a client contact lands on the right
+   list: the manager email on Manager approval, the client email on that customer or branch. A manager who got
+   a code under a minute ago gets no second email (the shared resend wait); the desk says
+   so, and they still see the new posts when they sign in.
+4. **Portal:** a manager signs in at `/content-portal` with that email and the code like a
+   client (`request_code`/`verify_code` accept an email with posts waiting on it). The
+   account picker's first entry is **Manager approval** (`MANAGER_ACCOUNT`), listing the
+   posts sent to them in Internal Review or Manager Approved, each with its client. The page
+   is the client's page in a manager mode (`DATA.manager`): the same cards, filters, select
+   all and **Approve** / **Approve selected**, **Request changes** and **Reject** in place
+   of Comment (2026-12-08). Request changes and Reject share one dialog (a note is
+   required); a rejected card reads "Rejected" with "You rejected it:" and the reason.
+   Approved cards (Manager Approved on, for a client Approved on) are tinted green and
+   sent-back ones red, on both the manager's and the client's page. With posts waiting on them, the manager's page opens on **All
+   months · Awaiting review** (the client's still opens on the current month): posts sent
+   for approval can be dated in any month. A post without copy is named by its post type,
+   then its ID, on both pages. A **Customer** picker beside the month ("All customers" or one
+   client or branch, each with its count) narrows the list, tiles, filter counts and select
+   all to that client; it filters in the page, since each post already carries its client. On both
+   pages, once the last post in the chosen filter is decided (say Approve selected empties
+   "Awaiting review"), the list falls back to All instead of showing an empty view.
+5. **Approve** (`approve`/`approve_many` dispatch on status: Internal Review is the
+   manager's, Client Review the client's) → **Manager Approved**, with `manager_decided_by`
+   and `manager_decided_on`, an Info comment, and a bell/Teams note to whoever sent it.
+   Every decision is stored in `manager_decision` (Approved, Changes Requested or Rejected;
+   cleared by `send_to_manager`; patch `content_post_manager_decision` fills it for posts
+   decided before it existed). A manager sees and decides on a post only while the round
+   is open (`HDContentPost.manager_round_open`: Manager Approved, or Internal Review with
+   no decision yet; `manager_posts`, `session_sees` and `ensure_awaiting_manager` all use
+   it): a post they sent back stays out of their sight when the rework lands in Internal
+   Review again, until someone sends it to a manager again. A send-back counts only while
+   its notes stand (`sent_back_by_manager`, the client page's `or_filters`, the board's
+   `managerApproval`); entering Client Review clears them, so a later client send-back is
+   the client's. **Approve selected** (`approve_many`) skips posts the manager can no
+   longer see (say another manager sent one back) instead of failing the batch.
+   **Request changes** (`request_changes` dispatches the same way;
+   `HDContentPost.request_changes_as_manager`, notes required) and **Reject**
+   (`content_portal.reject`, `HDContentPost.reject_as_manager`, reason required; the
+   owner chose to keep a rejected post with the team rather than cancel it) both go
+   through `send_back_as_manager` → **Changes Requested**, with
+   the notes in `manager_feedback` (read-only, Manager Approval section; never in
+   `CLIENT_FIELDS`, so the client never sees it), `manager_decided_by`/`_on`, an Info
+   comment, and a bell/Teams note to the writer, designer, video editor and whoever sent it.
+   The entry's dialog (`PostDialog.vue`) shows "The manager asked for changes" with the
+   notes, and the standup line quotes them. `manager_feedback` is cleared by a new manager
+   round (`send_to_manager`), a manager approval and entering Client Review, so when set it
+   is always the latest feedback and wins over the client's. The post leaves
+   the manager's list once sent back (it's no longer Internal Review); the card updates in
+   place until the page reloads.
+6. **Then the client:** **Send portal email** (the header button) picks the customer, branch
+   and address as before, and lists that client's **Manager Approved entries publishing in
+   the period the calendar shows** (`get_portal_access(customer, branch, start, end)` →
+   `ready`, from the server so the board's filters can't hide any), all ticked, with Select
+   all. Sending moves the ticked ones to Client Review (`send_portal_access(..., posts)`) and
+   the client sees them; with none ticked, or none in the period, it only sends the link.
+   Below it, **Not approved by the manager** lists the period's posts the manager hasn't
+   approved (`not_approved`, `manager_not_approved`: Internal Review, or Changes Requested
+   with `manager_feedback`), each marked Waiting for manager or Changes requested with the
+   notes (a rejected one too). They can't be ticked: they stay with the team until the manager approves them.
+   Only editors move posts (others get an empty list). The manager stops seeing a post once
+   it reaches the client. (The board's selection bar has no portal email button: the dialog
+   is the one place to send entries to the client.)
 
-The head's decision is kept apart from the client's: `head_decided_by`, `head_decided_on`,
-`head_feedback`. `client_decided_on` stays the client's, so the delivery report's approval time
-and the performance page's client change requests are unaffected. Entering Client Review again
-clears the head fields (their decision was on an older version). The post dialog shows "Client
-approved · waiting for the Digital Marketing Head" in Head Review and "The Digital Marketing Head
-asked for changes" with the reason after a send-back.
+**Board (2026-12-08):** each card shows who decided what (`ApprovalChips.vue`, from
+`managerApproval` and `clientApproval` in `constants.ts`): Waiting for manager (Internal
+Review with an open request: `manager_requested_by` set, no decision), Manager
+approved, Manager asked for changes, Manager rejected, Client asked for changes (Changes
+Requested with no manager decision), Awaiting client, Client
+approved. They are large on the expanded card and small on the compact rows. A card the
+client or the manager approved gets a strong green background (`entry-approved`, after
+Missed, Published and Cancelled, before the "isn't approved yet" warning); a manager-rejected card
+is red. The filter row adds **Manager approved**, **Manager rejected**, **Manager
+changes** and **Client changes** chips (`APPROVAL_CHIPS`, keys `approval:<key>`), shown
+when the period has any.
 
-**Who hears what:** reaching Head Review notifies every enabled head (`head_approvers()` in
-`content_team.py`); while nobody has the role, the System Managers are notified instead, since
-they can act. The daily due reminder for a post publishing within 48 hours that's still in Head
-Review goes to them as well as the team. Heads see every post (`_is_content_lead`, which also covers editors).
-**Give the role to an agent:** like Content Team, it adds no app access or DocType permissions of
-its own, so someone with only this role can't open the helpdesk. `is_dm_head` comes to the
-frontend as `authStore.isDmHead`.
+**Storage:** the managers' emails reuse the `HD Customer Branch Approver` row (email, name)
+as `HD Content Post.manager_approvers`; its readers for branches filter on the parent type, so
+posts never count as branches.
 
-**Elsewhere:** Head Review is amber "in review" on the board, calendar and status pill; the
-delivery report counts it under In review; the client portal shows it to the client as
-"Approved · final check" and counts it with their approved posts. The legacy calendar import
-still maps "Client Approved" straight to Approved (old calendars, already past both approvals).
+**Not enforced:** sending to a manager is optional. A post can still go from Internal Review
+straight to Client Review, and an editor can set Manager Approved in the status select (no
+`manager_decided_by` then). Tasks never move a Manager Approved post (it isn't one of the
+early `STAGES`).
+
+**Elsewhere:** Manager Approved is amber "in review" on the board, calendar and status pill,
+under In review in the delivery report, in production on the In progress page ("Sending to
+the client"), and the Tasks view says parts wait on "sending to the client". It shows no
+client approval chip.
 
 ## Client approval colour
 
@@ -800,13 +915,12 @@ Each post shows where the client stands, beside its status (`ClientApprovalChip.
 | Status | Shown | Colour |
 | --- | --- | --- |
 | Client Review, Changes Requested | clock icon, "Awaiting client" | `danger` |
-| Head Review, Approved, Scheduled, Published | check icon, "Client approved" | `success` |
+| Approved, Scheduled, Published | check icon, "Client approved" | `success` |
 | Earlier statuses, Cancelled | nothing: the post hasn't reached the client | |
 
 The chip is on the board's list and entry cards and in the Sheet. The calendar colours these
 posts red and green and adds the label to the event's text, and its legend reads Planning,
-Internal review, Awaiting client, Client approved. Head Review counts as client approved
-because it is entered only from the client's approval.
+Internal review, Awaiting client, Client approved.
 
 ## Colour rules
 

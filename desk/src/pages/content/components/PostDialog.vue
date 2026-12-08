@@ -142,6 +142,18 @@
               maxlength="140"
             />
           </div>
+          <FormControl
+            :model-value="form.concept"
+            type="textarea"
+            :rows="2"
+            :label="__('Concept')"
+            :placeholder="
+              __('e.g. Mother and daughter, a scripted emotional reel')
+            "
+            @update:model-value="
+              (v: string) => (form.concept = joinMalayalamSigns(v))
+            "
+          />
           <!-- one point per line: Enter starts the next point, so three points read as
                three lines, each at the left edge, and the box grows with them. Tidied on
                blur and save, not per keystroke: rewriting the value moved the cursor to
@@ -154,7 +166,9 @@
             :label="__('Copy')"
             :description="__('One point per line')"
             :placeholder="__('e.g. Diwali offer carousel')"
-            @update:model-value="(v: string) => (form.title = joinMalayalamSigns(v))"
+            @update:model-value="
+              (v: string) => (form.title = joinMalayalamSigns(v))
+            "
             @blur="form.title = copyPoints(form.title)"
           />
           <div class="flex flex-col gap-1.5">
@@ -200,7 +214,9 @@
               type="textarea"
               :rows="6"
               :placeholder="__('Write the caption…')"
-              @update:model-value="(v: string) => (form.caption = joinMalayalamSigns(v))"
+              @update:model-value="
+                (v: string) => (form.caption = joinMalayalamSigns(v))
+              "
             />
             <label for="post-ai-brief" class="mt-1 text-xs text-ink-gray-5">
               {{ __("Brief for AI (optional, not saved with the post)") }}
@@ -243,13 +259,17 @@
             :label="__('Description')"
             :placeholder="__('What should the design or video look like?')"
             :description="__('Internal only. The client never sees this.')"
-            @update:model-value="(v: string) => (form.brief = joinMalayalamSigns(v))"
+            @update:model-value="
+              (v: string) => (form.brief = joinMalayalamSigns(v))
+            "
           />
           <FormControl
             :model-value="form.hashtags"
             :label="__('Hashtags')"
             :placeholder="__('#diwali #offers')"
-            @update:model-value="(v: string) => (form.hashtags = joinMalayalamSigns(v))"
+            @update:model-value="
+              (v: string) => (form.hashtags = joinMalayalamSigns(v))
+            "
           />
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <RoleHoursField
@@ -518,6 +538,7 @@ const open = defineModel<boolean>("open", { default: false });
 const emit = defineEmits<{ (e: "saved"): void }>();
 
 const EMPTY = {
+  concept: "",
   title: "",
   customer: "",
   branch: "",
@@ -567,8 +588,8 @@ const approval = reactive({
   client_feedback: "",
   client_approval_ref: "",
   sent_for_approval_on: "",
-  // cleared each time the post goes back to the client, so set means this round
-  head_feedback: "",
+  // cleared on every new manager round or client round, so set means it is the latest
+  manager_feedback: "",
 });
 const loading = ref(false);
 const saving = ref(false);
@@ -592,7 +613,7 @@ watch(open, async (isOpen) => {
     client_feedback: "",
     client_approval_ref: "",
     sent_for_approval_on: "",
-    head_feedback: "",
+    manager_feedback: "",
   });
   aiBrief.value = "";
   aiError.value = "";
@@ -783,22 +804,12 @@ function revertAi() {
 
 const approvalNote = computed(() => {
   if (isNew.value) return null;
-  if (form.status === "Changes Requested" && approval.head_feedback) {
+  if (form.status === "Changes Requested" && approval.manager_feedback) {
     return {
       icon: LucideMessageSquareWarning,
       tone: "bg-warning-soft text-warning",
-      title: __("The Digital Marketing Head asked for changes"),
-      body: approval.head_feedback,
-    };
-  }
-  if (form.status === "Head Review") {
-    return {
-      icon: LucideClock,
-      tone: "bg-info-soft text-info",
-      title: __("Client approved · waiting for the Digital Marketing Head"),
-      body: authStore.isDmHead
-        ? __("Approve it or send it back from the post's card on the board.")
-        : __("Only the Digital Marketing Head can approve it or send it back."),
+      title: __("The manager asked for changes"),
+      body: approval.manager_feedback,
     };
   }
   if (form.status === "Changes Requested" && approval.client_feedback) {

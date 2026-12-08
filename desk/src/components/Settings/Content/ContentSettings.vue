@@ -251,6 +251,12 @@
               v-model:subject="form.portal_code_subject"
               v-model:message="form.portal_code_message"
             />
+            <TemplateFields
+              :title="__('Manager approval email')"
+              :defaults="defaults.data?.manager_review"
+              v-model:subject="form.manager_review_subject"
+              v-model:message="form.manager_review_message"
+            />
           </template>
         </SettingsSection>
       </div>
@@ -279,6 +285,8 @@ interface ContentSettingsForm {
   enable_client_portal: boolean;
   portal_code_subject: string;
   portal_code_message: string;
+  manager_review_subject: string;
+  manager_review_message: string;
   default_task_mode: string;
   writer_days_before: number;
   designer_days_before: number;
@@ -326,6 +334,8 @@ const settings = createResource({
       enable_client_portal: Boolean(doc.enable_client_portal),
       portal_code_subject: doc.portal_code_subject || "",
       portal_code_message: doc.portal_code_message || "",
+      manager_review_subject: doc.manager_review_subject || "",
+      manager_review_message: doc.manager_review_message || "",
       default_task_mode: doc.default_task_mode || "One task per person",
       writer_days_before: doc.writer_days_before ?? 3,
       designer_days_before: doc.designer_days_before ?? 1,

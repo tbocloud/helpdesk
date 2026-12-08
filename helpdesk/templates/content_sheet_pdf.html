@@ -16,8 +16,8 @@
         font-family: -apple-system, "Segoe UI", Helvetica, Arial, "Noto Sans",
           "Noto Sans Malayalam", "Noto Sans Arabic", sans-serif;
         color: #0f172a;
-        font-size: 10px;
-        line-height: 1.4;
+        font-size: 12px;
+        line-height: 1.45;
         margin: 0;
       }
       table {
@@ -32,7 +32,7 @@
       }
       .mono {
         font-family: "SF Mono", Menlo, Consolas, monospace;
-        font-size: 9px;
+        font-size: 11px;
       }
       .muted {
         color: #64748b;
@@ -118,7 +118,7 @@
       }
       table.list th {
         text-align: left;
-        font-size: 8px;
+        font-size: 9.5px;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.06em;
@@ -128,47 +128,65 @@
         padding: 6px 6px;
       }
       table.list td {
-        border-bottom: 1px solid #e2e8f0;
-        padding: 6px 6px;
+        padding: 0 6px;
         vertical-align: top;
         word-wrap: break-word;
+      }
+      /* a post's first row opens it, its last closes it */
+      table.list tr.first td {
+        padding-top: 8px;
+      }
+      table.list tr.last td {
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 8px;
       }
       table.list tr.odd td {
         background: #fbfcfe;
       }
+      table.list .num {
+        text-align: right;
+      }
       .copy {
         font-weight: 600;
+      }
+      .when {
+        display: block;
+        font-size: 10px;
+      }
+      .sub-label {
+        margin-top: 5px;
+        font-size: 9px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #94a3b8;
       }
       .special {
         display: block;
         margin-top: 2px;
-        font-size: 8.5px;
+        font-size: 10px;
         color: #92400e;
       }
       .tag {
         display: inline-block;
-        font-size: 8px;
+        font-size: 10px;
         font-weight: 600;
-        padding: 1px 6px;
+        padding: 2px 8px;
         border-radius: 8px;
         margin: 0 2px 2px 0;
         white-space: nowrap;
+      }
+      .tag.type {
+        background: #e8f1f4;
+        color: #17657f;
       }
       .tag.stage {
         background: #f1f5f9;
         color: #334155;
       }
-      .tag.missed,
-      .tag.awaiting {
+      .tag.missed {
         background: #fdecec;
         color: #b42318;
-      }
-      .tag.approved {
-        background: #e7f5ee;
-        color: #166534;
-      }
-      .person {
-        display: block;
       }
       .none {
         color: #94a3b8;
@@ -259,66 +277,84 @@
     {% if not rows %}
     <div class="empty">{{ _("Nothing planned in these dates.") }}</div>
     {% else %}
+    <!-- the content plan's columns: No, Date, Content type, Status, Concept, Copy -->
     <table class="list">
       <colgroup>
-        <col style="width: 10%" />
-        <col style="width: {{ '22%' if with_customer else '32%' }}" />
+        <col style="width: 4%" />
+        <col style="width: 9%" />
         {% if with_customer %}
         <col style="width: 10%" />
         {% endif %}
         <col style="width: 9%" />
-        <col style="width: 7%" />
-        <col style="width: 10%" />
-        {% for _field, _label in roles %}
-        <col style="width: 8%" />
-        {% endfor %}
+        <col style="width: 11%" />
+        <col style="width: {{ '22%' if with_customer else '26%' }}" />
+        <col style="width: {{ '35%' if with_customer else '41%' }}" />
       </colgroup>
       <thead>
         <tr>
+          <th class="num">{{ _("No") }}</th>
           <th>{{ _("Date") }}</th>
-          <th>{{ _("Copy") }}</th>
           {% if with_customer %}
           <th>{{ _("Customer") }}</th>
           {% endif %}
-          <th>{{ _("Platform") }}</th>
-          <th>{{ _("Type") }}</th>
+          <th>{{ _("Content type") }}</th>
           <th>{{ _("Status") }}</th>
-          {% for _field, label in roles %}
-          <th>{{ _(label) }}</th>
-          {% endfor %}
+          <th>{{ _("Concept") }}</th>
+          <th>{{ _("Copy") }}</th>
         </tr>
       </thead>
       <tbody>
-        {% for row in rows %}
-        <tr class="{{ 'odd' if loop.index is odd else '' }}">
-          <td class="mono">{{ row.when|e }}</td>
+        <!-- a long post goes on in rows of its own: wkhtmltopdf prints a row taller than the
+             page under the repeated header -->
+        {% for row in rows %}{% set odd = 'odd' if loop.index is odd else '' %}
+        {% for line in row.lines %}{% set edge = ('first ' if loop.first else
+        '') ~ ('last' if loop.last else '') %}
+        <tr class="{{ odd }} {{ edge }}">
+          {% if loop.first %}
+          <td class="num mono muted">{{ row.number }}</td>
           <td>
-            <span class="copy">{{ row.text|e }}</span>{% if row.special_day
-            %}<span class="special">{{ row.special_day|e }}</span>{% endif %}
+            <span class="mono">{{ row.date|e }}</span
+            ><span class="when muted">{{ row.time|e }}</span>{% if
+            row.special_day %}<span class="special"
+              >{{ row.special_day|e }}</span
+            >{% endif %}
           </td>
           {% if with_customer %}
           <td class="muted">{{ row.client|e }}</td>
           {% endif %}
-          <td class="muted">{{ row.platforms|e }}</td>
-          <td class="muted">{{ row.format|e }}</td>
           <td>
-            {% if row.missed %}<span class="tag missed">{{ _("Missed") }}</span
-            >{% endif %}<span class="tag stage">{{ _(row.status)|e }}</span>{%
-            if row.approval == "awaiting" %}<span class="tag awaiting"
-              >{{ _("Awaiting client") }}</span
-            >{% elif row.approval == "approved" %}<span class="tag approved"
-              >{{ _("Client approved") }}</span
+            {% if row.format %}<span class="tag type"
+              >{{ _(row.format)|e }}</span
             >{% endif %}
           </td>
-          {% for field, _label in roles %}
           <td>
-            {% for name in row.people[field] %}<span class="person"
-              >{{ name|e }}</span
-            >{% else %}<span class="none">—</span>{% endfor %}
+            {% if row.missed %}<span class="tag missed">{{ _("Missed") }}</span
+            >{% endif %}<span class="tag stage">{{ _(row.status)|e }}</span>
           </td>
-          {% endfor %}
+          {% else %}
+          <td></td>
+          <td></td>
+          {% if with_customer %}
+          <td></td>
+          {% endif %}
+          <td></td>
+          <td></td>
+          {% endif %}
+          <td>
+            {% if line.concept %}{{ line.concept|e|replace("\n", "<br />") }}{%
+            elif loop.first %}<span class="none">—</span>{% endif %}
+          </td>
+          <td>
+            {% if line.piece %}{% if line.piece.label %}
+            <div class="sub-label">{{ _("Sub copy") }}</div>
+            {% endif %}
+            <div class="{{ 'muted' if line.piece.sub else 'copy' }}">
+              {{ line.piece.text|e|replace("\n", "<br />") }}
+            </div>
+            {% elif loop.first %}<span class="none">—</span>{% endif %}
+          </td>
         </tr>
-        {% endfor %}
+        {% endfor %} {% endfor %}
       </tbody>
     </table>
     {% if truncated %}
@@ -332,8 +368,8 @@
       <table class="footer-rule">
         <tr>
           <td>
-            <b>{{ brand.name|e }}</b> · {{ title|e }} · {{ period|e }}<br />{{
-            _("Generated by {0} on {1}").format(generated_by, generated_on)|e }}
+            <b>{{ title|e }}</b> · {{ period|e }}<br />{{ _("Generated by {0} on
+            {1}").format(generated_by, generated_on)|e }}
           </td>
           <td class="footer-right">
             {{ _("Page") }} <span class="page"></span> {{ _("of") }}

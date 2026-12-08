@@ -23,7 +23,6 @@ from frappe.utils import (
 
 from helpdesk.content_team import (
     can_edit_content,
-    head_approvers,
     in_content_team,
     is_dm_head,
     is_erp_only,
@@ -37,8 +36,13 @@ from helpdesk.work_reminders import notify_users
 # Posts in these statuses are ready to go; anything else close to its date needs attention
 READY_STATUSES = ("Approved", "Scheduled", "Published")
 CLIENT_REVIEW = "Client Review"
-# the client said yes; the Digital Marketing Head approves it before it can go out
-HEAD_REVIEW = "Head Review"
+# a manager approved it in the content portal; it waits to be sent to the client
+INTERNAL_REVIEW = "Internal Review"
+MANAGER_APPROVED = "Manager Approved"
+# what the manager decided in the portal (`manager_decision`)
+MANAGER_APPROVED_DECISION = "Approved"
+MANAGER_CHANGES_DECISION = "Changes Requested"
+MANAGER_REJECTED_DECISION = "Rejected"
 # Posts in these statuses are done with, so they never need a reminder or a missed alert
 CLOSED_STATUSES = ("Published", "Cancelled")
 REMINDER_WINDOW_HOURS = 48
@@ -63,7 +67,9 @@ DONE_TASK_STATUSES = ("Completed", "Cancelled")
 # publishing ends the post's open work; cancelling the post cancels it
 CLOSE_TASKS_AS = {"Published": "Completed", "Cancelled": "Cancelled"}
 # a finished task moves an early post forward (never back)
-STAGES = ("Idea", "Drafting", "Design", "Internal Review")
+STAGES = ("Idea", "Drafting", "Design", INTERNAL_REVIEW)
+# a post can go to a manager while it's being made, or after someone asked for changes
+MANAGER_SENDABLE = (*STAGES, MANAGER_APPROVED, "Changes Requested")
 NEXT_STATUS_AFTER = {
     "Writer": "Design",
     "Designer": "Internal Review",
@@ -83,7 +89,7 @@ NEXT_PERSON = {
 class HDContentPost(Document):
     def validate(self):
         self.guard_editing()
-        self.guard_head_review()
+        self.guard_client_approval()
         self.validate_branch()
         self.mend_pasted_malayalam()
         self.clean_team()
@@ -616,12 +622,14 @@ class HDContentPost(Document):
         users = [
             u for field in NEXT_PERSON.get(self.status, ()) for u in self.people(field)
         ]
-        if self.status == "Internal Review":
+        if self.status == INTERNAL_REVIEW:
             users.append(self.owner)
+        if self.status == "Changes Requested" and self.manager_feedback:
+            users.append(self.manager_requested_by or self.owner)
         message = _("{0} ({1}) is now {2}: your turn.")
-        if self.status == HEAD_REVIEW:
-            users.extend(head_approvers())
-            message = _("{0} ({1}) was approved by the client and needs your approval.")
+        if self.status == MANAGER_APPROVED:
+            users.append(self.manager_requested_by or self.owner)
+            message = _("{0} ({1}) was approved by the manager: send it to the client.")
         # ERP Employees can't read the post, so they don't hear its title or customer
         users = self.task_people(
             [u for u in dict.fromkeys(users) if u and u != frappe.session.user]
@@ -639,16 +647,13 @@ class HDContentPost(Document):
         )
 
     def start_client_review(self):
-        """Entering Client Review starts the clock for the client reminder and team alert,
-        and a new round for the head (their last decision was on an older version)."""
+        """Entering Client Review starts the clock for the client reminder and team alert."""
         if self.status != CLIENT_REVIEW or not self.has_value_changed("status"):
             return
         self.client_review_since = now_datetime()
         self.client_reminded_on = None
         self.client_escalated_on = None
-        self.head_decided_by = None
-        self.head_decided_on = None
-        self.head_feedback = None
+        self.manager_feedback = None
 
     # --- the copy ---
 
@@ -658,14 +663,14 @@ class HDContentPost(Document):
             if self.get(field):
                 self.set(field, join_malayalam_signs(self.get(field)))
 
-    # --- the Digital Marketing Head's approval, after the client's ---
+    # --- who changes a post, and the client's approval ---
 
     def guard_editing(self):
         """Only DM Coordinators, managers and System Managers add or change entries.
 
         Everyone else can attach files (that never saves the post). Changes the app
         makes on someone's behalf pass `ignore_permissions`: the client's portal and ERP
-        decisions, the head's approval, and a finished task moving the post on.
+        decisions, and a finished task moving the post on.
         """
         if (
             self.flags.ignore_permissions
@@ -681,95 +686,29 @@ class HDContentPost(Document):
                 frappe.PermissionError,
             )
 
-    def guard_head_review(self):
-        """Once a post has been to the client, it goes out only after the client and then
-        the Digital Marketing Head approve it.
+    def guard_client_approval(self):
+        """Once a post has been to the client, it goes out only after the client approves it.
 
-        Setting Approved while the post is in Client Review records the client's yes and
-        lands in Head Review (the portal and the client's ERP land there too). Any other
-        way into Approved, Scheduled or Published for such a post is refused, so it can't
-        skip either approval. Only a head moves a post on from Head Review; cancelling
-        stays open to everyone. Posts that never went to the client are unchanged.
+        Setting Approved while the post is in Client Review records the client's yes (the
+        portal and the client's ERP do the same). Any other way into Approved, Scheduled
+        or Published for such a post is refused, so it can't skip the client. Posts that
+        never went to the client are unchanged.
         """
         before = self.get_doc_before_save()
         previous = before.status if before else None
         if self.status == previous:
             return
-        if previous == HEAD_REVIEW:
-            self.record_head_decision()
-            return
-        if self.status == HEAD_REVIEW:
-            if previous != CLIENT_REVIEW:
-                frappe.throw(
-                    _(
-                        "A post goes to the Digital Marketing Head only once the client approves it."
-                    )
-                )
-            return
         if self.status not in READY_STATUSES or previous in READY_STATUSES:
+            return
+        if previous == CLIENT_REVIEW and self.status == "Approved":
             return
         if previous != CLIENT_REVIEW and not self.client_review_since:
             return
-        if previous == CLIENT_REVIEW and self.status == "Approved":
-            self.status = HEAD_REVIEW
-            return
         frappe.throw(
             _(
-                "{0} went to the client, so the client and then the Digital Marketing Head approve it before it can be {1}. Send it to Client Review."
+                "{0} went to the client, so the client approves it before it can be {1}. Send it to Client Review."
             ).format(self.label, _(self.status))
         )
-
-    def record_head_decision(self):
-        """Leaving Head Review: only a head decides (or anyone cancels), and it's stamped."""
-        if self.status == "Cancelled":
-            return
-        if not is_dm_head():
-            frappe.throw(
-                _(
-                    "Only the Digital Marketing Head can approve this post or send it back."
-                )
-            )
-        if self.status == "Changes Requested" and not (
-            self.head_feedback and self.has_value_changed("head_feedback")
-        ):
-            frappe.throw(_("Say what needs to change when sending the post back."))
-        self.head_decided_by = frappe.session.user
-        self.head_decided_on = now_datetime()
-
-    def approve_as_head(self):
-        """The head's yes: the post is Approved and the marketer hears it's their turn."""
-        self.ensure_in_head_review()
-        self.status = "Approved"
-        self.save(ignore_permissions=True)
-        self.add_comment("Info", _("Approved by the Digital Marketing Head."))
-
-    def send_back_as_head(self, reason: str):
-        """The head's no: back to Changes Requested with why, for the team to fix."""
-        reason = (reason or "").strip()
-        if not reason:
-            frappe.throw(_("Say what needs to change when sending the post back."))
-        self.ensure_in_head_review()
-        self.status = "Changes Requested"
-        self.head_feedback = reason
-        self.save(ignore_permissions=True)
-        self.add_comment(
-            "Info",
-            _("Sent back by the Digital Marketing Head: {0}").format(
-                escape_html(reason)
-            ),
-        )
-
-    def ensure_in_head_review(self):
-        if self.status != HEAD_REVIEW:
-            frappe.throw(
-                _("{0} isn't waiting for the Digital Marketing Head").format(self.label)
-            )
-        if not is_dm_head():
-            frappe.throw(
-                _(
-                    "Only the Digital Marketing Head can approve this post or send it back."
-                )
-            )
 
     def board_path(self) -> str:
         return f"/content?post={self.name}"
@@ -884,7 +823,7 @@ class HDContentPost(Document):
 
     def approve_from_portal(self, email: str):
         self.ensure_awaiting_client()
-        self.status = HEAD_REVIEW
+        self.status = "Approved"
         self.client_decided_on = now_datetime()
         self.save(ignore_permissions=True)
         self.add_comment(
@@ -904,12 +843,14 @@ class HDContentPost(Document):
             ),
         )
 
-    def comment_from_portal(self, email: str, text: str):
+    def comment_from_portal(self, email: str, text: str, as_manager: bool = False):
         self.add_comment(
             "Comment",
             escape_html(text),
             comment_email=email,
-            comment_by=_("{0} (client)").format(email),
+            comment_by=(_("{0} (manager)") if as_manager else _("{0} (client)")).format(
+                email
+            ),
         )
 
     def ensure_awaiting_client(self):
@@ -917,6 +858,91 @@ class HDContentPost(Document):
             frappe.throw(
                 _("{0} is no longer waiting for your review").format(self.label)
             )
+
+    # --- the manager's approval in the content portal, before the client's ---
+
+    def send_to_manager(self, emails: list[str]):
+        """Ask these managers to approve the post in the portal; it waits in Internal Review.
+
+        A new request replaces the last one, so an earlier approval no longer counts.
+        """
+        if self.status not in MANAGER_SENDABLE:
+            frappe.throw(
+                _("{0} is {1}, so it can't go to a manager for approval.").format(
+                    self.label, _(self.status)
+                )
+            )
+        self.set("manager_approvers", [{"email": email} for email in emails])
+        self.manager_requested_by = frappe.session.user
+        self.manager_decided_by = None
+        self.manager_decided_on = None
+        self.manager_decision = None
+        self.manager_feedback = None
+        self.status = INTERNAL_REVIEW
+        self.save()
+
+    def manager_round_open(self) -> bool:
+        """The managers it was sent to may still see and decide on it: approved and not
+        yet sent to the client, or waiting in Internal Review with no decision yet. Once
+        they send it back, it stays out of their sight until a new request, even when the
+        reworked post lands in Internal Review again."""
+        return self.status == MANAGER_APPROVED or (
+            self.status == INTERNAL_REVIEW and not self.manager_decision
+        )
+
+    def is_manager(self, email: str) -> bool:
+        return email in {
+            (row.email or "").strip().lower() for row in self.manager_approvers
+        }
+
+    def approve_as_manager(self, email: str):
+        self.ensure_awaiting_manager()
+        self.status = MANAGER_APPROVED
+        self.record_manager_decision(email, MANAGER_APPROVED_DECISION)
+        self.save(ignore_permissions=True)
+        self.add_comment(
+            "Info", _("Manager approved in the content portal ({0})").format(email)
+        )
+
+    def request_changes_as_manager(self, email: str, notes: str):
+        """The manager's no: back to Changes Requested with what to change, for the team."""
+        self.send_back_as_manager(
+            email,
+            notes,
+            MANAGER_CHANGES_DECISION,
+            _("Manager requested changes in the content portal ({0}): {1}"),
+        )
+
+    def reject_as_manager(self, email: str, reason: str):
+        """The manager's outright no: the post goes back to the team marked Rejected, with
+        why. It stays on the board, to be reworked and sent to a manager again."""
+        self.send_back_as_manager(
+            email,
+            reason,
+            MANAGER_REJECTED_DECISION,
+            _("Manager rejected in the content portal ({0}): {1}"),
+        )
+
+    def send_back_as_manager(self, email: str, notes: str, decision: str, note: str):
+        """Changes Requested (which reopens the creative parts) with the manager's notes."""
+        self.ensure_awaiting_manager()
+        self.status = "Changes Requested"
+        self.record_manager_decision(email, decision)
+        self.manager_feedback = notes
+        self.save(ignore_permissions=True)
+        self.add_comment("Info", note.format(email, escape_html(notes)))
+
+    def ensure_awaiting_manager(self):
+        if self.status != INTERNAL_REVIEW or self.manager_decision:
+            frappe.throw(
+                _("{0} is no longer waiting for your approval").format(self.label)
+            )
+
+    def record_manager_decision(self, email: str, decision: str):
+        self.manager_decision = decision
+        self.manager_decided_by = email
+        self.manager_decided_on = now_datetime()
+        self.manager_feedback = None
 
 
 def project_customer_fields() -> list[str]:
@@ -1034,12 +1060,8 @@ def send_due_reminders():
         ],
     )
     teams = teams_of([p.name for p in posts])
-    heads = head_approvers()
     for post in posts:
         users = [*teams[post.name], post.owner]
-        # waiting on the head's approval, so they hear it too
-        if post.status == HEAD_REVIEW:
-            users.extend(heads)
         # same path as other reminders: the bell plus Teams or email, once per day and stage;
         # notify_users drops empty slots, Administrator and Guest, and duplicates
         notify_users(
@@ -1207,7 +1229,7 @@ def _user_emails(users) -> set[str]:
 
 def _is_content_lead(user: str) -> bool:
     """Sees every post: project managers, the DM Coordinators and System Managers, who
-    edit them all, and the Digital Marketing Head, who approves them all."""
+    edit them all, and the Digital Marketing Head, who leads the content team."""
     from helpdesk.tasky.permissions import is_project_manager
 
     return is_project_manager(user) or can_edit_content(user) or is_dm_head(user)

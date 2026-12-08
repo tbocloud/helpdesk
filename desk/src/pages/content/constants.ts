@@ -24,13 +24,25 @@ export const STATUSES = [
   "Drafting",
   "Design",
   "Internal Review",
+  "Manager Approved",
   "Client Review",
   "Changes Requested",
-  "Head Review",
   "Approved",
   "Scheduled",
   "Published",
   "Cancelled",
+];
+
+// a manager approves a post in the content portal before it goes to the client
+export const MANAGER_APPROVED = "Manager Approved";
+// statuses a post can be sent to a manager from (MANAGER_SENDABLE in hd_content_post.py)
+export const MANAGER_SENDABLE = [
+  "Idea",
+  "Drafting",
+  "Design",
+  "Internal Review",
+  MANAGER_APPROVED,
+  "Changes Requested",
 ];
 
 // Calendar colour by workflow stage (always shown alongside the status text)
@@ -40,9 +52,9 @@ export function stageColor(status: string) {
   if (
     [
       "Internal Review",
+      MANAGER_APPROVED,
       "Client Review",
       "Changes Requested",
-      "Head Review",
     ].includes(status)
   )
     return "amber";
@@ -52,15 +64,51 @@ export function stageColor(status: string) {
 export type ClientApproval = "awaiting" | "approved";
 
 // What the client's approval looks like on a post: the client still has to decide
-// (Client Review, or sent back with changes), or has approved (every later stage:
-// Head Review is entered only from the client's approval). Earlier stages and
-// Cancelled say nothing yet.
+// (Client Review, or sent back with changes), or has approved (every later stage).
+// Earlier stages and Cancelled say nothing yet.
 export function clientApproval(status: string): ClientApproval | null {
   if (["Client Review", "Changes Requested"].includes(status))
     return "awaiting";
-  if (["Head Review", "Approved", "Scheduled", "Published"].includes(status))
+  if (["Approved", "Scheduled", "Published"].includes(status))
     return "approved";
   return null;
+}
+
+export type ManagerApproval = "waiting" | "approved" | "changes" | "rejected";
+
+export type ApprovalFields = Pick<
+  ContentPost,
+  "status" | "manager_decision" | "manager_feedback" | "manager_requested_by"
+>;
+
+// What the manager's approval looks like on a post, from `manager_decision` (reset each
+// time the post goes to a manager): waiting in Internal Review while a request is open
+// (sent, not decided); sent back with changes or rejected while the post is Changes
+// Requested and their notes stand (going to the client clears them); approved from
+// Manager Approved on. Nothing for posts never sent to a manager, back in the team's
+// hands, or cancelled.
+export function managerApproval(post: ApprovalFields): ManagerApproval | null {
+  if (post.status === "Internal Review")
+    return post.manager_requested_by && !post.manager_decision
+      ? "waiting"
+      : null;
+  if (post.status === "Changes Requested") {
+    if (!post.manager_feedback) return null;
+    if (post.manager_decision === "Rejected") return "rejected";
+    if (post.manager_decision === "Changes Requested") return "changes";
+    return null;
+  }
+  if (
+    post.manager_decision === "Approved" &&
+    !["Idea", "Drafting", "Design", "Cancelled"].includes(post.status)
+  )
+    return "approved";
+  return null;
+}
+
+// The client sent it back: Changes Requested that the manager didn't ask for.
+export function clientAskedForChanges(post: ApprovalFields): boolean {
+  return post.status === "Changes Requested" && !managerApproval(post);
 }
 
 export interface ContentPost {
@@ -82,10 +130,17 @@ export interface ContentPost {
   meta_publish_on?: string;
   // a paid boost is or was running (Boost this post)
   meta_boosted?: number;
+  // the manager's decision in the content portal this round
+  manager_decision?: "" | "Approved" | "Changes Requested" | "Rejected" | null;
+  manager_feedback?: string | null;
+  // who sent it for manager approval (the latest round)
+  manager_requested_by?: string | null;
   caption?: string;
   /** for the team: an example or source to follow */
   reference_link?: string;
   brief?: string;
+  /** the idea of the post, the Sheet's Concept column */
+  concept?: string;
   writer?: string;
   designer?: string;
   marketer?: string;
@@ -123,17 +178,7 @@ export const ROLE_TONES: Record<TeamRole, string> = {
   marketer: "bg-success-soft text-success",
   video_editor: "bg-warning-soft text-warning",
 };
-export type EntryAction =
-  | "publish"
-  | "postpone"
-  | "cancel"
-  | "assign"
-  | "head_approve"
-  | "head_send_back"
-  | "meta";
-
-// the client approved; the Digital Marketing Head approves before it can go out
-export const HEAD_REVIEW = "Head Review";
+export type EntryAction = "publish" | "postpone" | "cancel" | "assign" | "meta";
 
 // Done with: never missed, never needs a reminder
 export const CLOSED_STATUSES = ["Published", "Cancelled"];
@@ -162,12 +207,15 @@ export interface ContentOccasion {
   idea?: string;
 }
 
-// Text Editor fields store HTML; the dialogs edit plain text
+// Text Editor fields store HTML; the dialogs edit plain text. innerText of an element
+// that isn't on the page drops every line break, so paragraphs and <br> become breaks first.
 export function htmlToText(html?: string) {
   if (!html) return "";
   const el = document.createElement("div");
-  el.innerHTML = html;
-  return el.innerText.trim();
+  el.innerHTML = html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>\s*<p>/gi, "</p>\n\n<p>");
+  return (el.textContent || "").replace(/ /g, " ").trim();
 }
 
 export function textToHtml(text: string) {
