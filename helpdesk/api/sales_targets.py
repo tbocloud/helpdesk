@@ -250,12 +250,15 @@ def read_figures(method: str, employee: str, when: dict, fresh) -> dict:
     """One of the ERP site's overview reads for one person's own leads, read as that
     person so their own scope applies, and cached a minute like the Leads Overview."""
     params = {"period": "custom", **when, "owner": employee}
+    # the site of the division the page shows, not the employee's own last pick
+    division = active_division()
     return cached_read(
         f"targets:{method}",
         params,
         READ_TTL,
         fresh,
-        lambda: call(method, acting_user=employee, **params) or {},
+        lambda: call(method, acting_user=employee, site_division=division, **params)
+        or {},
     )
 
 

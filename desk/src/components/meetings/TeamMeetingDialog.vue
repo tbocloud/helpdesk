@@ -539,7 +539,7 @@ watch(
       if (form.parent?.value !== parent) return;
       if (!agenda) {
         agendaNote.value = __(
-          "That meeting has no action items yet, so write the agenda."
+          "No action items to fill in from that meeting, so write the agenda."
         );
       } else if (untouched) {
         form.agenda = filledAgenda.value = agenda;

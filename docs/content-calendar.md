@@ -685,7 +685,7 @@ Instagram/Facebook page, its own monthly quota and plan, and its own approver.
 - **Reminders:** the client reminder is sent per customer and branch, to the branch's approvers
   (`portal_emails(customer, branch)`), so Kochi's manager hears only about Kochi's posts.
 - **Not per branch (yet):** the ERP approval sync (`content_sync`) is per customer, and the
-  Delivery, Performance and Reach reports group by customer.
+  Delivery, Performance and Client reports group by customer.
 
 ## Who sees the content calendar
 
@@ -856,9 +856,12 @@ A manager can approve posts in the content portal before they go to the client.
    account picker's first entry is **Manager approval** (`MANAGER_ACCOUNT`), listing the
    posts sent to them in Internal Review or Manager Approved, each with its client. The page
    is the client's page in a manager mode (`DATA.manager`): the same cards, filters, select
-   all and **Approve** / **Approve selected**, and Comment; there is no Request changes
-   (a manager's notes go in a comment, which lands on the post's timeline as
-   "email (manager)"). With posts waiting on them, the manager's page opens on **All
+   all and **Approve** / **Approve selected**, **Request changes** and **Reject** in place
+   of Comment (2026-12-08). Request changes and Reject share one dialog (a note is
+   required); a rejected card reads "Rejected" with "You rejected it:" and the reason.
+   Approved cards (Manager Approved on, for a client Head Review on) are tinted green and
+   sent-back ones red, on both the manager's and the client's page. With posts waiting on
+   them, the manager's page opens on **All
    months · Awaiting review** (the client's still opens on the current month): posts sent
    for approval can be dated in any month. A post without copy is named by its post type,
    then its ID, on both pages. A **Customer** picker beside the month ("All customers" or one
@@ -869,15 +872,56 @@ A manager can approve posts in the content portal before they go to the client.
 5. **Approve** (`approve`/`approve_many` dispatch on status: Internal Review is the
    manager's, Client Review the client's) → **Manager Approved**, with `manager_decided_by`
    and `manager_decided_on`, an Info comment, and a bell/Teams note to whoever sent it.
+   Every decision is stored in `manager_decision` (Approved, Changes Requested or Rejected;
+   cleared by `send_to_manager`; patch `content_post_manager_decision` fills it for posts
+   decided before it existed). A manager sees and decides on a post only while the round
+   is open (`HDContentPost.manager_round_open`: Manager Approved, or Internal Review with
+   no decision yet; `manager_posts`, `session_sees` and `ensure_awaiting_manager` all use
+   it): a post they sent back stays out of their sight when the rework lands in Internal
+   Review again, until someone sends it to a manager again. A send-back counts only while
+   its notes stand (`sent_back_by_manager`, the client page's `or_filters`, the board's
+   `managerApproval`); entering Client Review clears them, so a later client send-back is
+   the client's. **Approve selected** (`approve_many`) skips posts the manager can no
+   longer see (say another manager sent one back) instead of failing the batch.
+   **Request changes** (`request_changes` dispatches the same way;
+   `HDContentPost.request_changes_as_manager`, notes required) and **Reject**
+   (`content_portal.reject`, `HDContentPost.reject_as_manager`, reason required; the
+   owner chose to keep a rejected post with the team rather than cancel it) both go
+   through `send_back_as_manager` → **Changes Requested**, with
+   the notes in `manager_feedback` (read-only, Manager Approval section; never in
+   `CLIENT_FIELDS`, so the client never sees it), `manager_decided_by`/`_on`, an Info
+   comment, and a bell/Teams note to the writer, designer, video editor and whoever sent it.
+   The entry's dialog (`PostDialog.vue`) shows "The manager asked for changes" with the
+   notes, and the standup line quotes them. `manager_feedback` is cleared by a new manager
+   round (`send_to_manager`), a manager approval and entering Client Review, so when set it
+   is always the latest feedback and wins over the head's and the client's. The post leaves
+   the manager's list once sent back (it's no longer Internal Review); the card updates in
+   place until the page reloads.
 6. **Then the client:** **Send portal email** (the header button) picks the customer, branch
    and address as before, and lists that client's **Manager Approved entries publishing in
    the period the calendar shows** (`get_portal_access(customer, branch, start, end)` →
    `ready`, from the server so the board's filters can't hide any), all ticked, with Select
    all. Sending moves the ticked ones to Client Review (`send_portal_access(..., posts)`) and
    the client sees them; with none ticked, or none in the period, it only sends the link.
+   Below it, **Not approved by the manager** lists the period's posts the manager hasn't
+   approved (`not_approved`, `manager_not_approved`: Internal Review, or Changes Requested
+   with `manager_feedback`), each marked Waiting for manager or Changes requested with the
+   notes (a rejected one too). They can't be ticked: they stay with the team until the manager approves them.
    Only editors move posts (others get an empty list). The manager stops seeing a post once
    it reaches the client. (The board's selection bar has no portal email button: the dialog
    is the one place to send entries to the client.)
+
+**Board (2026-12-08):** each card shows who decided what (`ApprovalChips.vue`, from
+`managerApproval` and `clientApproval` in `constants.ts`): Waiting for manager (Internal
+Review with an open request: `manager_requested_by` set, no decision), Manager
+approved, Manager asked for changes, Manager rejected, Client asked for changes (Changes
+Requested with no manager decision and no `head_feedback`), Awaiting client, Client
+approved. They are large on the expanded card and small on the compact rows. A card the
+client or the manager approved gets a strong green background (`entry-approved`, after
+Missed, Published and Cancelled, before the "isn't approved yet" warning); a manager-rejected card
+is red. The filter row adds **Manager approved**, **Manager rejected**, **Manager
+changes** and **Client changes** chips (`APPROVAL_CHIPS`, keys `approval:<key>`), shown
+when the period has any.
 
 **Storage:** the managers' emails reuse the `HD Customer Branch Approver` row (email, name)
 as `HD Content Post.manager_approvers`; its readers for branches filter on the parent type, so

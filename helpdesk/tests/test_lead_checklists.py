@@ -13,6 +13,7 @@ from helpdesk.test_utils import (
     checklist_lead,
     create_agent,
     enable_leads,
+    make_crm_source,
     make_lead_meeting,
     make_unattached_file,
 )
@@ -453,3 +454,69 @@ class TestLeadChecklists(FrappeTestCase):
         html = frappe.response.filecontent
         self.assertIn("Client requirement form", html)
         self.assertNotIn("Asha Traders", html)
+
+
+SITE = "helpdesk.api.lead_checklists.leads_site"
+
+
+class TestChecklistsPerERPSite(FrappeTestCase):
+    """Each division's ERP site numbers its leads on its own, so the same lead name on two
+    sites is two leads: each keeps its own checklists."""
+
+    # the same setup, without running TestLeadChecklists' tests again
+    setUp = TestLeadChecklists.setUp
+    lead = TestLeadChecklists.lead
+    save = TestLeadChecklists.save
+
+    def on_site(self, site: str):
+        patcher = patch(SITE, return_value=site)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return patcher
+
+    def answers(self) -> dict:
+        return api.get_lead_checklists(LEAD)["checklists"][0]["answers"]
+
+    def test_the_same_lead_name_on_another_site_has_its_own_checklist(self):
+        ksa = make_crm_source("KSA Checklist Site").name
+        self.lead()
+        india = self.on_site("")
+        self.save({"brand_name": {"notes": "India Traders"}})
+        india.stop()
+
+        self.on_site(ksa)
+        # the KSA lead of the same name starts empty, and saving it leaves India's alone
+        self.assertNotIn("brand_name", self.answers())
+        self.save({"brand_name": {"notes": "Riyadh Traders"}})
+        self.assertEqual(self.answers()["brand_name"]["notes"], "Riyadh Traders")
+        listed = api.list_lead_checklists()["rows"]
+        self.assertEqual([r.lead for r in listed], [LEAD])
+        self.assertEqual(len(listed), 1)
+
+        rows = frappe.get_all(
+            "HD Lead Checklist",
+            filters={"lead": LEAD},
+            fields=["name", "crm_source", "answers"],
+            order_by="creation asc",
+        )
+        self.assertEqual([r.crm_source for r in rows], [None, ksa])
+        self.assertIn("India Traders", rows[0].answers)
+        # the CRM connection's keep the name they always had
+        self.assertEqual(rows[0].name, f"{LEAD}-erpnext")
+        self.assertTrue(rows[1].name.endswith("ksa-checklist-site"))
+
+    def test_the_site_of_a_division_reading_the_crm_connection_is_the_crm_connection(
+        self,
+    ):
+        from helpdesk import divisions
+
+        cases = (
+            (None, None, ""),
+            ("IN", frappe._dict(name="India ERP", use_crm_connection=1), ""),
+            ("KSA", frappe._dict(name="KSA ERP", use_crm_connection=0), "KSA ERP"),
+        )
+        for division, source, expected in cases:
+            with patch.object(
+                divisions, "active_division", return_value=division
+            ), patch.object(divisions, "division_source", return_value=source):
+                self.assertEqual(divisions.leads_site(), expected)

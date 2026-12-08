@@ -89,6 +89,29 @@ class TestAssignOrRequest(BoardCase):
         self.assertTrue(mails[(COLLEAGUE[0],)].startswith("Meeting assigned"))
         self.assertTrue(mails[(OTHER[0],)].startswith("Meeting request"))
 
+    def test_outlook_saying_no_reply_keeps_an_answer_given_here(self):
+        name = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+        self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Accepted")
+
+        def outlook(other: str) -> list[dict]:
+            return [
+                {
+                    "emailAddress": {"address": email},
+                    "status": {"response": response},
+                }
+                for email, response in ((COLLEAGUE[0], "none"), (OTHER[0], other))
+            ]
+
+        meeting = frappe.get_doc("HD Meeting", name)
+        self.assertFalse(meeting.take_replies(outlook("none")))
+        self.assertFalse(meeting.take_replies(outlook("notResponded")))
+        responses = {a.email: a.response for a in meeting.attendees}
+        self.assertEqual(responses[OTHER[0]], "Accepted")
+        # a real answer in Outlook still counts
+        self.assertTrue(meeting.take_replies(outlook("declined")))
+        responses = {a.email: a.response for a in meeting.attendees}
+        self.assertEqual(responses[OTHER[0]], "Declined")
+
     def test_someone_both_assigned_and_requested_is_assigned(self):
         name = self.schedule(requested=json.dumps([COLLEAGUE[0]]))["name"]
 
@@ -244,6 +267,39 @@ class TestClientAndAgenda(BoardCase):
 
         with self.assertRaises(frappe.ValidationError):
             self.schedule(start="15:00", end="15:30", agenda="", parent_meeting=first)
+
+    def test_only_the_organiser_gets_the_earlier_action_items(self):
+        first = self.started()
+        self.as_user(
+            ORGANISER[0],
+            meetings.save_minutes,
+            first,
+            json.dumps(
+                {
+                    "agenda": "Proposal",
+                    "attendees": [{"full_name": "Anu Joseph"}],
+                    "action_items": ACTIONS,
+                }
+            ),
+        )
+
+        self.assertTrue(self.as_user(ORGANISER[0], meetings.get_parent_agenda, first))
+        # the colleague in the meeting may open it, but its minutes aren't theirs
+        self.assertEqual(
+            self.as_user(COLLEAGUE[0], meetings.get_parent_agenda, first), ""
+        )
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(
+                COLLEAGUE[0],
+                meetings.schedule_team_meeting,
+                subject="Follow-up",
+                starts_on=self.at("15:00"),
+                ends_on=self.at("15:30"),
+                attendees=json.dumps([OTHER[0]]),
+                meeting_type=MEETING_TYPE,
+                agenda="",
+                parent_meeting=first,
+            )
 
 
 class TestStartAndStop(BoardCase):
@@ -511,6 +567,110 @@ class TestOrganiserReminders(BoardCase):
             # 18 minutes away: the next run would be 14 minutes before, too late
             self.move(name, add_to_date(now, minutes=18), add_to_date(now, minutes=48))
             send_reminders()
+        self.assertEqual(len(self.mails_to(COLLEAGUE[0])), 1)
+
+    def test_a_follow_up_of_a_cancelled_meeting_is_reminded_once(self):
+        earlier = self.schedule()["name"]
+        name = self.schedule(start="11:00", end="11:30", parent_meeting=earlier)["name"]
+        self.as_user(ORGANISER[0], meetings.cancel_meeting, earlier, "Not needed")
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=10), add_to_date(now, minutes=40))
+        self.sendmail.reset_mock()
+
+        for _run in range(3):
+            send_reminders()
+
+        self.assertEqual(len(self.mails_to(ORGANISER[0])), 1)
+        self.assertEqual(len(self.mails_to(COLLEAGUE[0])), 1)
+        self.assertFalse(
+            frappe.get_all(
+                "Error Log",
+                filters={"method": "Meeting reminder failed", "reference_name": name},
+            )
+        )
+        # and it can still be run
+        self.move(name, add_to_date(now, minutes=-1), add_to_date(now, minutes=29))
+        self.as_user(ORGANISER[0], meetings.start_meeting, name)
+        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        self.assertEqual(frappe.db.get_value("HD Meeting", name, "status"), "Completed")
+
+    def test_a_follow_up_still_cant_pick_a_cancelled_meeting(self):
+        earlier = self.schedule()["name"]
+        self.as_user(ORGANISER[0], meetings.cancel_meeting, earlier, "Not needed")
+
+        with self.assertRaises(frappe.ValidationError):
+            self.schedule(parent_meeting=earlier)
+
+    def test_a_failed_reminder_is_logged_once_and_the_rest_go_out(self):
+        broken = self.schedule()["name"]
+        fine = self.schedule(start="11:00", end="11:30")["name"]
+        now = now_datetime()
+        self.move(broken, add_to_date(now, minutes=5), add_to_date(now, minutes=35))
+        self.move(fine, add_to_date(now, minutes=10), add_to_date(now, minutes=40))
+        self.sendmail.reset_mock()
+        HDMeeting = frappe.get_doc("HD Meeting", fine).__class__
+        send = HDMeeting.send_reminder
+        tried = []
+
+        def send_or_fail(meeting):
+            tried.append(meeting.name)
+            if meeting.name == broken:
+                raise frappe.ValidationError("Something went wrong")
+            send(meeting)
+
+        with patch.object(HDMeeting, "send_reminder", send_or_fail):
+            send_reminders()
+            send_reminders()
+
+        self.assertEqual(sorted(tried), sorted([broken, fine]))
+        self.assertEqual(len(self.mails_to(COLLEAGUE[0])), 1)
+        # the organizer of both still hears of both
+        self.assertEqual(len(self.mails_to(ORGANISER[0])), 2)
+        self.assertEqual(
+            len(
+                frappe.get_all(
+                    "Error Log",
+                    filters={
+                        "method": "Meeting reminder failed",
+                        "reference_name": broken,
+                    },
+                )
+            ),
+            1,
+        )
+
+    def test_a_failure_after_an_email_committed_still_lets_the_rest_go_out(self):
+        broken = self.schedule()["name"]
+        fine = self.schedule(start="11:00", end="11:30")["name"]
+        now = now_datetime()
+        self.move(broken, add_to_date(now, minutes=5), add_to_date(now, minutes=35))
+        self.move(fine, add_to_date(now, minutes=10), add_to_date(now, minutes=40))
+        self.sendmail.reset_mock()
+        HDMeeting = frappe.get_doc("HD Meeting", fine).__class__
+        send = HDMeeting.send_reminder
+        rollback = frappe.db.rollback
+
+        failed = []
+
+        def send_or_fail(meeting):
+            # whichever comes first fails, so the other must still go out
+            if not failed:
+                failed.append(meeting.name)
+                raise frappe.ValidationError("Something went wrong")
+            send(meeting)
+
+        def savepoint_gone(*args, **kwargs):
+            # what MariaDB says once sendmail(now=True) has committed
+            if kwargs.get("save_point"):
+                raise frappe.db.InternalError("SAVEPOINT does not exist")
+            return rollback(*args, **kwargs)
+
+        with patch.object(HDMeeting, "send_reminder", send_or_fail), patch.object(
+            frappe.db, "rollback", side_effect=savepoint_gone
+        ):
+            send_reminders()
+
+        self.assertIn(failed[0], (broken, fine))
         self.assertEqual(len(self.mails_to(COLLEAGUE[0])), 1)
 
     def test_a_stopped_meeting_is_not_chased(self):
@@ -839,6 +999,75 @@ class TestActionItemTasks(BoardCase):
         self.assertEqual(self.assignees(task), [COLLEAGUE[0]])
         self.assertEqual(self.mails_to(COLLEAGUE[0]), [])
 
+    def test_a_blank_row_keeps_each_deadline_on_its_action(self):
+        name = self.started()
+
+        # the form starts with a blank row
+        self.save(
+            name,
+            ("", "", ""),
+            ("Send the price list", f"{COLLEAGUE[1]}, Sales Executive", "2026-12-10"),
+            ("Review the proposal", "Client", "2026-12-12"),
+        )
+
+        items = frappe.get_doc("HD Meeting Minutes", name).action_items
+        self.assertEqual(
+            [(i.action, str(i.deadline)) for i in items],
+            [
+                ("Send the price list", "2026-12-10"),
+                ("Review the proposal", "2026-12-12"),
+            ],
+        )
+
+    def test_a_task_erpnext_refuses_is_left_out_and_reported(self):
+        name = self.started()
+        late = "2027-03-31"
+        self.sendmail.reset_mock()
+        # ERPNext's Task, or this app's where ERPNext isn't installed
+        Task = type(frappe.new_doc("Task"))
+        validate = Task.validate
+
+        def refuse_late(task):
+            # what ERPNext does for a deadline after the project's end
+            if str(task.exp_end_date) == late:
+                frappe.throw("Refused: after the project's end", frappe.InvalidDates)
+            validate(task)
+
+        with patch.object(Task, "validate", refuse_late):
+            saved = self.save(
+                name,
+                ("Send the price list", COLLEAGUE[1], "2026-12-10"),
+                ("Plan the rollout", COLLEAGUE[1], late),
+            )
+
+        self.assertEqual([t["action"] for t in saved["tasks"]], ["Send the price list"])
+        self.assertEqual(
+            saved["not_given"],
+            [
+                {
+                    "action": "Plan the rollout",
+                    "responsible": COLLEAGUE[1],
+                    "reason": "The deadline is outside the project's dates.",
+                }
+            ],
+        )
+        # both are in the minutes; the refused one has no task, and no error is shown
+        items = frappe.get_doc("HD Meeting Minutes", name).action_items
+        self.assertEqual([bool(i.task) for i in items], [True, False])
+        self.assertFalse(
+            any("Refused" in str(m) for m in frappe.local.message_log or [])
+        )
+        [mail] = self.mails_to(COLLEAGUE[0])
+        self.assertNotIn("Plan the rollout", mail["message"])
+        # a fixed deadline gives it on the next save
+        again = self.save(
+            name,
+            ("Send the price list", COLLEAGUE[1], "2026-12-10"),
+            ("Plan the rollout", COLLEAGUE[1], "2026-12-20"),
+        )
+        self.assertEqual([t["action"] for t in again["tasks"]], ["Plan the rollout"])
+        self.assertEqual(again["not_given"], [])
+
     def test_a_name_that_matches_nobody_gets_no_task(self):
         name = self.started()
 
@@ -943,3 +1172,39 @@ class TestNeedsAttention(BoardCase):
         self.assertEqual(counts["meetings"]["today"], 1)
         # a Sales Employee's card holds only their meetings
         self.assertEqual(counts["total"], 0)
+
+
+class TestMeetingAccess(BoardCase):
+    """HD Meeting itself (the REST API, reports, Link fields) follows the Meetings
+    page: its organizer, the people in it, its ticket's or task's readers, managers."""
+
+    def can_read(self, user: str, name: str) -> bool:
+        return frappe.has_permission("HD Meeting", "read", doc=name, user=user)
+
+    def listed(self, user: str) -> list[str]:
+        return self.as_user(user, frappe.get_list, "HD Meeting", pluck="name")
+
+    def test_only_the_people_in_it_read_a_meeting(self):
+        name = self.schedule()["name"]
+
+        self.assertTrue(self.can_read(ORGANISER[0], name))
+        self.assertTrue(self.can_read(COLLEAGUE[0], name))
+        self.assertFalse(self.can_read(OTHER[0], name))
+        self.assertIn(name, self.listed(ORGANISER[0]))
+        self.assertIn(name, self.listed(COLLEAGUE[0]))
+        self.assertNotIn(name, self.listed(OTHER[0]))
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(OTHER[0], frappe.client.get, "HD Meeting", name)
+
+    def test_a_requested_person_reads_it_too(self):
+        name = self.schedule(people=(), requested=json.dumps([OTHER[0]]))["name"]
+
+        self.assertTrue(self.can_read(OTHER[0], name))
+        self.assertIn(name, self.listed(OTHER[0]))
+
+    def test_a_manager_reads_every_meeting(self):
+        name = self.schedule()["name"]
+        frappe.get_doc("User", OTHER[0]).add_roles("Agent Manager")
+
+        self.assertTrue(self.can_read(OTHER[0], name))
+        self.assertIn(name, self.listed(OTHER[0]))

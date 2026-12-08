@@ -374,6 +374,23 @@ def on_crm_connection(user: str | None = None) -> bool:
     return bool(source and source.use_crm_connection)
 
 
+def leads_site(user: str | None = None) -> str:
+    """Which ERP site the user's leads come from: the HD CRM Source of their active
+    division, or "" for the CRM connection (no division, or a division reading it). Each
+    site numbers its leads on its own, so a lead's name means a lead only with its site."""
+    division = active_division(user)
+    source = division_source(division) if division else None
+    return "" if not source or source.use_crm_connection else source.name
+
+
+def erp_time_zone(user: str | None = None) -> str:
+    """The time zone the user's ERP site keeps its times in: their active division's,
+    else the hub's own."""
+    division = active_division(user)
+    zone = division and frappe.db.get_value(DIVISION, division, "time_zone")
+    return zone or frappe.utils.get_system_timezone()
+
+
 class NoDivisionSiteError(CRMError):
     """The person's active division has no ERP site, so it has no leads to show."""
 

@@ -14,6 +14,8 @@
 		"engagements",
 		"column_break_numbers",
 		"engaged_accounts",
+		"profile_visits",
+		"link_clicks",
 		"follows",
 		"unfollows",
 		"followers"
@@ -86,6 +88,18 @@
 			"label": "Engaged Accounts"
 		},
 		{
+			"description": "Instagram only: visits to the profile",
+			"fieldname": "profile_visits",
+			"fieldtype": "Int",
+			"label": "Profile Visits"
+		},
+		{
+			"description": "Instagram only: taps on the profile's website link",
+			"fieldname": "link_clicks",
+			"fieldtype": "Int",
+			"label": "Link Clicks"
+		},
+		{
 			"fieldname": "follows",
 			"fieldtype": "Int",
 			"label": "Follows"
@@ -104,7 +118,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-22 12:00:00.000000",
+	"modified": "2026-12-08 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meta Daily Insight",

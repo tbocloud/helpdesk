@@ -18,14 +18,19 @@ from helpdesk.lead_checklists import (
 )
 
 
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
 class HDLeadChecklist(Document):
     """A lead's discovery checklist (docs/lead-checklists.md), carried through its meetings: one
-    per lead and checklist, so its name is both. Each save is for one meeting (`flags.round`,
+    per lead and checklist on an ERP site (`crm_source`, empty for the CRM connection), so its
+    name is all three. Each save is for one meeting (`flags.round`,
     1 for the first); an item first written in then keeps that meeting as its `round`, and
     the meeting's notes (`flags.round_notes`) are kept in `meetings`."""
 
     def autoname(self):
-        self.name = self.name_for(self.lead, self.checklist)
+        self.name = self.name_for(self.lead, self.checklist, self.crm_source)
 
     def validate(self):
         self.validate_checklist()
@@ -38,8 +43,10 @@ class HDLeadChecklist(Document):
         self.attach_files()
 
     @staticmethod
-    def name_for(lead: str, checklist: str) -> str:
-        return f"{lead}-{re.sub(r'[^a-z]+', '-', checklist.lower()).strip('-')}"
+    def name_for(lead: str, checklist: str, site: str | None = None) -> str:
+        """The CRM connection's keep the name they always had; another site's say which."""
+        name = f"{lead}-{re.sub(r'[^a-z]+', '-', checklist.lower()).strip('-')}"
+        return f"{name}-{slug(site)}" if site else name
 
     def validate_checklist(self):
         if not CHECKLISTS.get(self.checklist, {}).get("sections"):

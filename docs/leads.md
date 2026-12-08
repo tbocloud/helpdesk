@@ -444,6 +444,15 @@ a call is still on the box first says *This call is still on. Hang up on your ph
 to confirm; it never ends a call itself. An answered call must have its result before another
 number is called. When the call didn't connect the list says *Not reached? Try another number.*
 
+**Call on another lead while the box is open.** If the box's call is over and didn't connect
+(not answered, stopped, lost), **Call** on another lead replaces the box with the new lead's
+call; the earlier call keeps waiting in *You have N calls without a result* (one entry per lead
+on the server), so its result can still be added. While the box's call is still on, or it was
+answered and has no result yet, the box comes back up and a toast names that lead (*Add the
+result of the call to <lead> first.* / *The call to <lead> is still on…*). Before 2026-12-08
+the box came back up silently, so the person on the new lead saw the previous lead's box and
+its **Call again** rang the previous lead's number.
+
 **This lead's recent calls** (collapsed): the last three calls from the lead's timeline with status,
 talk time, when, and **Play recording** (the file loads only when tapped).
 
@@ -919,7 +928,9 @@ Tapping **Call** on a lead (the lead page's Call button or one of its numbers; o
 remembers the lead. The cache holds it per person for 3 days, at most 50. When the person comes back
 to the page (`visibilitychange` or window focus; for a call the **call box** placed, when the box
 sees the call end) the **result sheet** opens for it: six big buttons (Connected, Not answered, Busy, Call back, Not interested,
-Wrong number), an optional note; Call back asks *In 1 hour / In 2 hours / Tomorrow 10:00*, Not
+Wrong number), an optional note; Call back asks *In 1 hour / In 2 hours / Tomorrow 10:00* (sent
+as the moment itself; the hub turns it into the ERP site's clock time in the division's time
+zone and refuses a time already past there, `leads.erp_wall_time`), Not
 interested asks why in one tap. A small banner, *You have N calls without a result*, stays on every
 screen for Sales Employees with **Add results**, which opens them one by one. The result goes to
 `record_call_outcome` (a call from Today's calls) or `log_call` (any other); both take the lead off
@@ -1621,7 +1632,9 @@ positive lead, a new quotation and a new lead are) is in TBO Smart's `docs/hub-l
   can use Leads gets **one message** with the team's day as they see it on the ERP site
   (chat when set up, else email, as the follow-up digest: `deliver_digest`). A manager the
   ERP site refuses is skipped, one failure doesn't stop the rest, and the whole run is
-  silent while the ERP site is older.
+  silent while the ERP site is older. It reads the CRM connection's site, whoever the
+  scheduler runs as; when that site is down or not set up, nobody gets a report and one Error
+  Log says so ("Daily sales report not sent: ERP site unavailable").
 - **Log call** (`LogCallDialog.vue`, `helpdesk.api.leads.log_call(lead, outcome, note,
   callback_at)`, POST): for calls made outside MyOperator. **Hidden on the lead page since
   2026-12-04** (the button and dialog are no longer mounted in `Lead.vue`; `LogCallDialog.vue` and
