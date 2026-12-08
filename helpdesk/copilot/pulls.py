@@ -144,15 +144,25 @@ def refusal(pull: dict) -> str | None:
     return None
 
 
-def take(task: str, user: str, when: str = "tonight", note: str = "") -> dict | None:
+def take(
+    task: str,
+    user: str,
+    when: str = "tonight",
+    note: str = "",
+    pull: dict | None = None,
+) -> dict | None:
     """go_live.ask_go_live: the task's open pull request goes to Copilot. None when the task has
-    no open pull request (the release flow answers instead)."""
-    try:
-        pull = find_open_pull(task)
-    except Exception:
-        # GitHub cannot be asked (no key, down): the release flow answers as before
-        frappe.log_error(title=f"Copilot could not look for task {task}'s pull request")
-        return None
+    no open pull request (the release flow answers instead). `pull` is GitHub's pull request when
+    the person named it (Phase 41, a chat's "merge it"), else the task's is looked for."""
+    if pull is None:
+        try:
+            pull = find_open_pull(task)
+        except Exception:
+            # GitHub cannot be asked (no key, down): the release flow answers as before
+            frappe.log_error(
+                title=f"Copilot could not look for task {task}'s pull request"
+            )
+            return None
     if not pull:
         return None
     repo = _repo_of(pull)
