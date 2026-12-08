@@ -15,7 +15,7 @@
   kept in HD Leave. Without read access to Leave Application or Employee, holidays still
   sync and the settings say what access is missing.
 
-Daily (hooks.py) and with Sync holidays now; docs/tbo-crm-integration.md.
+Hourly (hooks.py) and with Sync holidays now; docs/tbo-crm-integration.md.
 """
 
 import calendar
@@ -409,7 +409,7 @@ def is_on() -> bool:
 
 
 def sync_holidays_job():
-    """Daily (hooks.py). Never raises: a timeout or a refused key is logged briefly,
+    """Hourly (hooks.py). Never raises: a timeout or a refused key is logged briefly,
     shown in Settings → CRM and tried again on the next run."""
     if not is_on():
         return

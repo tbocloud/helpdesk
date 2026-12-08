@@ -134,8 +134,9 @@ scheduler_events = {
         "0 18 * * *": [
             "helpdesk.daily_sales_report.run",
         ],
-        # 06:15: holidays and approved leave from the CRM site, before the working day
-        "15 6 * * *": [
+        # hourly at :15: holidays and approved leave from the CRM site, so leave HR approves
+        # during the day shows within the hour; the 06:15 run lands before the 06:30 one below
+        "15 * * * *": [
             "helpdesk.integrations.crm.holidays.sync_holidays_job",
         ],
         # 06:30, after the leave sync: tickets of people on leave today move along the
