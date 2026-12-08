@@ -198,7 +198,8 @@ class TestTasksFromPosts(ContentTaskCase):
         tasks = self.tasks(post)
         self.assertEqual(self.assignees(tasks["Designer"]), [OTHER[0]])
         self.assertEqual(
-            getdate(tasks["Marketer"].exp_end_date), add_days(getdate(self.publish), 2)
+            getdate(tasks["Marketer"].exp_end_date),
+            saved_due(add_days(getdate(self.publish), 2), True),
         )
 
     def at(self, days):

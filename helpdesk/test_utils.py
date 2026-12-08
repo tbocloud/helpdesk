@@ -1224,15 +1224,16 @@ def start_task_timer(task: str, hours_ago: float, estimated_hours: float = 0):
 def make_assigned_task(
     project: str, subject: str, assignee: str, assigned_by: str, **kwargs
 ) -> str:
-    """Creates an open Task in `project`, due in five days, that `assigned_by`
-    creates and gives to `assignee` (so the ToDo names them as the assigner);
-    returns its name."""
+    """Creates an open Task in `project`, due in five days (the next working day when that is a
+    day off, so no "due date moved" note joins its activity), that `assigned_by` creates and
+    gives to `assignee` (so the ToDo names them as the assigner); returns its name."""
     from frappe.utils import add_days, nowdate
 
     kwargs.setdefault("description", f"{subject}: agreed with the customer.")
 
     def create():
-        task = make_task(project, subject, add_days(nowdate(), 5), **kwargs).name
+        due = saved_due(add_days(nowdate(), 5))
+        task = make_task(project, subject, due, **kwargs).name
         make_assignment("Task", task, assignee)
         return task
 
