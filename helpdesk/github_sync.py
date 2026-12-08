@@ -283,7 +283,22 @@ class PullRequestLink:
 
     @property
     def label(self) -> str:
+        # "helpdesk_client #6": which of the team's repositories, not only the number (Phase 41)
+        name = (self.row.repo or "").split("/")[-1]
+        return f"{name} #{self.row.number}" if name else self.old_label
+
+    @property
+    def old_label(self) -> str:
+        """The label before Phase 41, still at the start of the hold notes written then."""
         return _("PR #{0}").format(self.row.number)
+
+    def about(self) -> str:
+        """What a notice is about: the pull request's own title, then its task's subject."""
+        title = (self.row.title or "").strip()
+        subject = self.task.subject or ""
+        if title and title != subject:
+            return _("{0} (task: {1})").format(title, subject) if subject else title
+        return subject
 
     def save(self):
         self.row.last_event_at = now_datetime()
@@ -514,7 +529,10 @@ class PullRequestSync:
         """Undo the hold we put on the task when this PR was closed."""
         task = link.task
         if task.status == ON_HOLD and (task.hold_note or "").startswith(
-            self.hold_prefix(link)
+            (
+                self.hold_prefix(link),
+                _("{0} closed without merging").format(link.old_label),
+            )
         ):
             link.move_task(task.hold_previous_status or "Open")
 
@@ -533,7 +551,7 @@ class PullRequestSync:
             review_flagged = bool(task.flags.review_requested)
         if not review_flagged:
             link.notify_leads(
-                _("{0} ready for review: {1}").format(link.label, task.subject)
+                _("{0} ready for review: {1}").format(link.label, link.about())
             )
 
     def on_merged(self, link: PullRequestLink):
@@ -558,7 +576,7 @@ class PullRequestSync:
         # the Task controller already told the lead unless the task came off a hold
         if moved and target == PENDING_REVIEW and not task.flags.review_requested:
             link.notify_leads(
-                _("{0} merged, ready for review: {1}").format(link.label, task.subject)
+                _("{0} merged, ready for review: {1}").format(link.label, link.about())
             )
 
     def tell_ticket(self, link: PullRequestLink):
@@ -675,9 +693,7 @@ class PullRequestSync:
         link.row.review_state = "Approved"
         link.comment(_("approved by @{0}.").format(reviewer))
         link.notify_assignees(
-            _("{0} approved by @{1}: {2}").format(
-                link.label, reviewer, link.task.subject
-            )
+            _("{0} approved by @{1}: {2}").format(link.label, reviewer, link.about())
         )
 
     def on_changes_requested(self, link: PullRequestLink, reviewer: str, note: str):
@@ -691,7 +707,7 @@ class PullRequestSync:
         task = link.task
         if task.status in ("Open", PENDING_REVIEW):
             link.move_task("Working")
-        subject = _("Changes requested on {0}: {1}").format(link.label, task.subject)
+        subject = _("Changes requested on {0}: {1}").format(link.label, link.about())
         link.notify_assignees(f"{subject} - {note}" if note else subject)
 
     # --- GitHub API (optional; needs the token) ---

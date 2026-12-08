@@ -53,3 +53,13 @@ def known_issues(status: str | None = None) -> list[dict]:
     if status and status not in ("Open", "Fixed", "Not a bug"):
         frappe.throw(frappe._("Unknown status {0}").format(status))
     return board.known_issues(status or None)
+
+
+@frappe.whitelist()
+@agent_only
+def not_understood(days: int = 30) -> list[dict]:
+    """What people asked TBO Copilot in its chat that it didn't understand, or answered only by
+    asking which one they meant (Phase 41): for the Agent Managers."""
+    from helpdesk.copilot import colleague
+
+    return colleague.not_understood(int(days or 30))
