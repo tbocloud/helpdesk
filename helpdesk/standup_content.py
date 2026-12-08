@@ -343,11 +343,7 @@ class ContentDay:
                 when(publish_on), _(post.status)
             )
         if post.status == REOPENS_PARTS:
-            feedback = strip_html(
-                post.manager_feedback
-                or post.client_feedback
-                or ""
-            )
+            feedback = strip_html(post.manager_feedback or post.client_feedback or "")
             feedback = feedback.strip()[:120]
             return (
                 _("Changes requested: {0}").format(feedback)

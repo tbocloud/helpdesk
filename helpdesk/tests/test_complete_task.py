@@ -324,12 +324,10 @@ class TestLogPartialWork(FrappeTestCase):
         start = frappe.db.get_value("Task", self.task, "custom_timer_start")
         self.assertIsNone(start)
         # its stretch is in the timesheet, so completing doesn't offer it again
-        days = run_as_user(
-            DEV[0], lambda: tasky.get_completion_days(task=self.task)
-        )["days"]
+        days = run_as_user(DEV[0], lambda: tasky.get_completion_days(task=self.task))[
+            "days"
+        ]
         self.assertEqual(days, [])
         self.assertFalse(
-            frappe.db.exists(
-                "HD Task Time Session", {"task": self.task, "logged": 0}
-            )
+            frappe.db.exists("HD Task Time Session", {"task": self.task, "logged": 0})
         )
