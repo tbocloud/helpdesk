@@ -592,15 +592,13 @@ _("Content Calendar") }}{% endblock %} {% block style %}
       // a manager approves posts before they go to the client: those wait in Internal Review
       const MANAGER = DATA.manager;
       const AWAITING = MANAGER ? "Internal Review" : "Client Review";
-      const APPROVED = ["Manager Approved", "Head Review", "Approved", "Scheduled"];
+      const APPROVED = ["Manager Approved", "Approved", "Scheduled"];
       const accountLabel = (a) => (DATA.account_labels || {})[a] || a;
       const STATUS = {
         "Internal Review": { label: {{ _('Awaiting your approval')|tojson }}, tone: "warning", icon: "clock" },
         "Manager Approved": { label: {{ _('Approved')|tojson }}, tone: "info", icon: "check" },
         "Client Review": { label: {{ _('Awaiting your review')|tojson }}, tone: "warning", icon: "clock" },
         "Changes Requested": { label: {{ _('Changes requested')|tojson }}, tone: "danger", icon: "pencil" },
-        // the client approved; the agency's Digital Marketing Head gives it a last look
-        "Head Review": { label: {{ _('Approved · final check')|tojson }}, tone: "info", icon: "check" },
         "Approved": { label: {{ _('Approved')|tojson }}, tone: "info", icon: "check" },
         "Scheduled": { label: {{ _('Scheduled')|tojson }}, tone: "info", icon: "calendar" },
         "Published": { label: {{ _('Published')|tojson }}, tone: "success", icon: "send" },

@@ -318,24 +318,6 @@ def postpone(post: str, publish_on: str, reason: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def head_approve(post: str):
-    """The Digital Marketing Head approves a post the client approved."""
-    doc = frappe.get_doc("HD Content Post", post)
-    doc.check_permission("read")
-    doc.approve_as_head()
-    return {"status": doc.status}
-
-
-@frappe.whitelist(methods=["POST"])
-def head_send_back(post: str, reason: str):
-    """The Digital Marketing Head sends a client-approved post back, saying why."""
-    doc = frappe.get_doc("HD Content Post", post)
-    doc.check_permission("read")
-    doc.send_back_as_head(reason)
-    return {"status": doc.status}
-
-
-@frappe.whitelist(methods=["POST"])
 def cancel(post: str, reason: str | None = None):
     doc = frappe.get_doc("HD Content Post", post)
     doc.check_permission("write")

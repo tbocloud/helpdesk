@@ -20,10 +20,10 @@ from helpdesk.test_utils import (
     make_content_campaign,
     make_content_post,
     make_content_user,
-    make_dm_head,
     make_project,
     make_task,
     make_tasky_user,
+    mark_missed_posts_alerted,
     run_as_user,
     set_content_settings,
 )
@@ -212,14 +212,13 @@ class TestHDContentPost(FrappeTestCase):
         self.assertNotIn(later.name, notified)
 
 
-HEAD = ("dm.head@content-smoke.example", "Shabna Rahim")
 COORDINATOR = ("dm.coordinator@content-smoke.example", "Riya Thomas")
 EMPLOYEE = ("dm.employee@content-smoke.example", "Arun Babu")
 MARKETER = ("marketer@content-smoke.example", "Ajmal Kp")
 
 
-class TestHeadApproval(FrappeTestCase):
-    """After the client approves, the Digital Marketing Head approves before a post goes out."""
+class TestClientApproval(FrappeTestCase):
+    """Once a post goes to the client, their yes makes it Approved; nothing skips them."""
 
     def setUp(self):
         hold_commits(self)
@@ -227,8 +226,6 @@ class TestHeadApproval(FrappeTestCase):
         create_customer(CUSTOMER)
         make_tasky_user(*WRITER)
         make_tasky_user(*MARKETER)
-        # the head also edits entries here, so the status select is theirs to use too
-        make_dm_head(*HEAD, "DM Coordinator")
         make_content_user(*COORDINATOR, "DM Coordinator")
         self.post = make_content_post(
             "Onam offer",
@@ -250,7 +247,7 @@ class TestHeadApproval(FrappeTestCase):
     def notified(self, user):
         return get_reminder_messages(user[0], self.post.name)
 
-    def head_review(self):
+    def client_approves(self):
         frappe.set_user("Guest")
         try:
             frappe.get_doc("HD Content Post", self.post.name).approve_from_portal(
@@ -259,20 +256,16 @@ class TestHeadApproval(FrappeTestCase):
         finally:
             frappe.set_user("Administrator")
 
-    def test_the_clients_yes_goes_to_the_head(self):
-        self.head_review()
+    def test_the_clients_yes_approves_it_and_the_marketer_hears(self):
+        self.client_approves()
 
         self.post.reload()
-        self.assertEqual(self.post.status, "Head Review")
+        self.assertEqual(self.post.status, "Approved")
         self.assertTrue(self.post.client_decided_on)
-        self.assertTrue(
-            any("needs your approval" in m for m in self.notified(HEAD)),
-        )
-        # the marketer's turn comes after the head
-        self.assertEqual(self.notified(MARKETER), [])
+        self.assertTrue(any("your turn" in m for m in self.notified(MARKETER)))
 
-    def test_staff_recording_the_clients_yes_still_goes_to_the_head(self):
-        self.assertEqual(self.set_status("Approved").status, "Head Review")
+    def test_staff_can_record_the_clients_yes(self):
+        self.assertEqual(self.set_status("Approved").status, "Approved")
 
     def test_a_post_with_the_client_cannot_be_scheduled_or_published(self):
         for status, extra in (
@@ -282,111 +275,18 @@ class TestHeadApproval(FrappeTestCase):
             with self.assertRaises(frappe.ValidationError, msg=status):
                 self.set_status(status, **extra)
 
-    def test_changes_requested_cannot_skip_the_client_and_the_head(self):
-        self.head_review()
-        run_as_user(
-            HEAD[0],
-            lambda: content_board.head_send_back(self.post.name, "Use the new logo"),
-        )
+    def test_changes_requested_cannot_skip_the_client(self):
+        self.set_status("Changes Requested")
 
-        for user in (COORDINATOR, HEAD):
-            with self.assertRaises(frappe.ValidationError, msg=user[0]):
-                self.set_status("Approved", user=user)
-        # back to the client, then the head, as the first time
+        with self.assertRaises(frappe.ValidationError):
+            self.set_status("Approved")
+        # back to the client, as the first time
         self.set_status("Client Review")
-        self.assertEqual(self.set_status("Approved").status, "Head Review")
+        self.assertEqual(self.set_status("Approved").status, "Approved")
 
-    def test_with_no_head_yet_the_system_managers_hear(self):
-        frappe.db.set_value("User", HEAD[0], "enabled", 0)
-        manager = make_tasky_user(
-            "sysmgr@content-smoke.example", "Rahul Sys", roles=("System Manager",)
-        )
-
-        self.head_review()
-
-        self.assertTrue(
-            any(
-                "needs your approval" in m
-                for m in get_reminder_messages(manager, self.post.name)
-            )
-        )
-
-    def test_only_the_head_moves_it_on(self):
-        self.head_review()
-
-        for status, extra in (
-            ("Approved", {}),
-            ("Scheduled", {}),
-            ("Published", {"published_url": "https://instagram.com/p/onam"}),
-            ("Internal Review", {}),
-        ):
-            with self.assertRaises(frappe.ValidationError, msg=status):
-                self.set_status(status, **extra)
-        with self.assertRaises(frappe.ValidationError):
-            run_as_user(
-                COORDINATOR[0], lambda: content_board.head_approve(self.post.name)
-            )
-
-        # cancelling stays open to the team
-        self.assertEqual(self.set_status("Cancelled").status, "Cancelled")
-
-    def test_head_approves_and_the_marketer_hears(self):
-        self.head_review()
-
-        run_as_user(HEAD[0], lambda: content_board.head_approve(self.post.name))
-
-        self.post.reload()
-        self.assertEqual(self.post.status, "Approved")
-        self.assertEqual(self.post.head_decided_by, HEAD[0])
-        self.assertTrue(self.post.head_decided_on)
-        self.assertTrue(any("your turn" in m for m in self.notified(MARKETER)))
-
-    def test_head_sends_back_with_a_reason(self):
-        self.head_review()
-        decided = frappe.db.get_value(
-            "HD Content Post", self.post.name, "client_decided_on"
-        )
-
-        with self.assertRaises(frappe.ValidationError):
-            run_as_user(
-                HEAD[0], lambda: content_board.head_send_back(self.post.name, " ")
-            )
-        # the status select alone can't send it back without a reason
-        with self.assertRaises(frappe.ValidationError):
-            self.set_status("Changes Requested", user=HEAD)
-        run_as_user(
-            HEAD[0],
-            lambda: content_board.head_send_back(self.post.name, "Use the new logo"),
-        )
-
-        self.post.reload()
-        self.assertEqual(self.post.status, "Changes Requested")
-        self.assertEqual(self.post.head_feedback, "Use the new logo")
-        self.assertEqual(self.post.head_decided_by, HEAD[0])
-        # the client's decision time is theirs; the head's is kept apart
-        self.assertEqual(self.post.client_decided_on, decided)
-        self.assertTrue(any("your turn" in m for m in self.notified(WRITER)))
-
-    def test_a_new_client_round_clears_the_heads_last_decision(self):
-        self.head_review()
-        run_as_user(
-            HEAD[0],
-            lambda: content_board.head_send_back(self.post.name, "Use the new logo"),
-        )
-
-        doc = self.set_status("Client Review")
-
-        self.assertEqual(
-            (doc.head_decided_by, doc.head_decided_on, doc.head_feedback),
-            (None, None, None),
-        )
-
-    def test_head_review_only_after_the_client(self):
-        self.post.db_set("status", "Drafting")
+    def test_head_review_is_no_longer_a_status(self):
         with self.assertRaises(frappe.ValidationError):
             self.set_status("Head Review")
-        with self.assertRaises(frappe.ValidationError):
-            make_content_post("New post", CUSTOMER, status="Head Review")
 
     def test_posts_that_never_went_to_the_client_are_unchanged(self):
         self.post = make_content_post(
@@ -394,24 +294,6 @@ class TestHeadApproval(FrappeTestCase):
         )
 
         self.assertEqual(self.set_status("Approved").status, "Approved")
-
-    def test_a_system_manager_can_act_so_nothing_gets_stuck(self):
-        self.head_review()
-
-        content_board.head_approve(self.post.name)
-
-        self.assertEqual(
-            frappe.db.get_value("HD Content Post", self.post.name, "status"),
-            "Approved",
-        )
-
-    def test_head_hears_about_posts_due_soon_still_waiting_on_them(self):
-        self.head_review()
-        self.post.db_set("publish_on", add_to_date(now_datetime(), hours=20))
-
-        send_due_reminders()
-
-        self.assertTrue(any("still in Head Review" in m for m in self.notified(HEAD)))
 
 
 class TestWhoEditsEntries(FrappeTestCase):
@@ -481,7 +363,7 @@ class TestWhoEditsEntries(FrappeTestCase):
         self.assertFalse(frappe.db.exists("File", mine.name))
 
     def test_the_app_still_moves_entries_for_them(self):
-        # a client's yes and a head's approval are made on their behalf
+        # a client's yes is made on their behalf
         self.post.db_set("status", "Client Review")
         frappe.set_user("Guest")
         try:
@@ -490,9 +372,6 @@ class TestWhoEditsEntries(FrappeTestCase):
             )
         finally:
             frappe.set_user("Administrator")
-        make_dm_head(*HEAD)  # head only, not an editor
-
-        run_as_user(HEAD[0], lambda: content_board.head_approve(self.post.name))
 
         self.assertEqual(
             frappe.db.get_value("HD Content Post", self.post.name, "status"),
@@ -521,6 +400,8 @@ class TestMissedPostAlerts(FrappeTestCase):
         frappe.db.delete(
             "HD Content Alert Recipient", {"parent": "HD Content Settings"}
         )
+        # only the posts each test makes, not the site's old overdue ones
+        mark_missed_posts_alerted()
 
     def alerts_for(self, post) -> list[str]:
         return frappe.get_all(

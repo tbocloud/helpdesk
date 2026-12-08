@@ -27,7 +27,6 @@ export const STATUSES = [
   "Manager Approved",
   "Client Review",
   "Changes Requested",
-  "Head Review",
   "Approved",
   "Scheduled",
   "Published",
@@ -56,7 +55,6 @@ export function stageColor(status: string) {
       MANAGER_APPROVED,
       "Client Review",
       "Changes Requested",
-      "Head Review",
     ].includes(status)
   )
     return "amber";
@@ -66,13 +64,12 @@ export function stageColor(status: string) {
 export type ClientApproval = "awaiting" | "approved";
 
 // What the client's approval looks like on a post: the client still has to decide
-// (Client Review, or sent back with changes), or has approved (every later stage:
-// Head Review is entered only from the client's approval). Earlier stages and
-// Cancelled say nothing yet.
+// (Client Review, or sent back with changes), or has approved (every later stage).
+// Earlier stages and Cancelled say nothing yet.
 export function clientApproval(status: string): ClientApproval | null {
   if (["Client Review", "Changes Requested"].includes(status))
     return "awaiting";
-  if (["Head Review", "Approved", "Scheduled", "Published"].includes(status))
+  if (["Approved", "Scheduled", "Published"].includes(status))
     return "approved";
   return null;
 }
@@ -81,11 +78,7 @@ export type ManagerApproval = "waiting" | "approved" | "changes" | "rejected";
 
 export type ApprovalFields = Pick<
   ContentPost,
-  | "status"
-  | "manager_decision"
-  | "manager_feedback"
-  | "manager_requested_by"
-  | "head_feedback"
+  "status" | "manager_decision" | "manager_feedback" | "manager_requested_by"
 >;
 
 // What the manager's approval looks like on a post, from `manager_decision` (reset each
@@ -113,14 +106,9 @@ export function managerApproval(post: ApprovalFields): ManagerApproval | null {
   return null;
 }
 
-// The client sent it back: Changes Requested that neither the manager nor the
-// Digital Marketing Head asked for.
+// The client sent it back: Changes Requested that the manager didn't ask for.
 export function clientAskedForChanges(post: ApprovalFields): boolean {
-  return (
-    post.status === "Changes Requested" &&
-    !managerApproval(post) &&
-    !post.head_feedback
-  );
+  return post.status === "Changes Requested" && !managerApproval(post);
 }
 
 export interface ContentPost {
@@ -147,8 +135,6 @@ export interface ContentPost {
   manager_feedback?: string | null;
   // who sent it for manager approval (the latest round)
   manager_requested_by?: string | null;
-  // set when the Digital Marketing Head sent it back this round
-  head_feedback?: string | null;
   caption?: string;
   /** for the team: an example or source to follow */
   reference_link?: string;
@@ -192,17 +178,7 @@ export const ROLE_TONES: Record<TeamRole, string> = {
   marketer: "bg-success-soft text-success",
   video_editor: "bg-warning-soft text-warning",
 };
-export type EntryAction =
-  | "publish"
-  | "postpone"
-  | "cancel"
-  | "assign"
-  | "head_approve"
-  | "head_send_back"
-  | "meta";
-
-// the client approved; the Digital Marketing Head approves before it can go out
-export const HEAD_REVIEW = "Head Review";
+export type EntryAction = "publish" | "postpone" | "cancel" | "assign" | "meta";
 
 // Done with: never missed, never needs a reminder
 export const CLOSED_STATUSES = ["Published", "Cancelled"];
@@ -231,7 +207,8 @@ export interface ContentOccasion {
   idea?: string;
 }
 
-// Text Editor fields store HTML; the dialogs edit plain text
+// Text Editor fields store HTML; the dialogs edit plain text. innerText of an element
+// that isn't on the page drops every line break, so paragraphs and <br> become breaks first.
 export function htmlToText(html?: string) {
   if (!html) return "";
   // innerText of an element not on the page drops every line break, so the breaks are

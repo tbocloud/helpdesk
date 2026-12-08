@@ -77,7 +77,7 @@ asked about, `custom_copilot_waiting`).
 A Sales Employee counts as not working here (they can't be given tickets,
 [departments.md](departments.md#sales-wall-sales-employee)).
 
-Leave is the approved leave synced from tboindia into **HD Leave** at 06:15
+Leave is the approved leave synced from tboindia into **HD Leave** every hour at :15
 (`work_calendar.on_leave`, the same reader the follow-ups use). A **half day still counts as
 working**, as in the follow-ups.
 

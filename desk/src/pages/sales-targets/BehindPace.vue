@@ -38,29 +38,38 @@
     />
     <template v-else>
       <ul class="flex flex-col gap-2">
-        <li
-          v-for="item in focus.behind"
-          :key="item.name"
-          class="flex items-center gap-3 rounded-lg bg-warning-soft px-3 py-2.5"
-        >
-          <span
-            class="grid size-8 shrink-0 place-items-center rounded-full bg-surface-base text-warning"
-            aria-hidden="true"
+        <li v-for="item in focus.behind" :key="item.name">
+          <component
+            :is="item.link ? RouterLink : 'div'"
+            :to="item.link ?? undefined"
+            class="flex items-center gap-3 rounded-lg bg-warning-soft px-3 py-2.5"
+            :class="
+              item.link &&
+              'transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight'
+            "
+            :title="
+              item.link ? __('Open the leads behind {0}', item.name) : undefined
+            "
           >
-            <LucideTrendingDown class="size-4" />
-          </span>
-          <span class="flex min-w-0 flex-1 flex-col">
-            <span class="truncate text-sm font-semibold text-ink-gray-9">{{
-              item.name
-            }}</span>
-            <span class="text-xs text-ink-gray-7 tabular-nums">{{
-              item.line
-            }}</span>
-          </span>
-          <span
-            class="shrink-0 text-right text-xs font-semibold text-warning tabular-nums"
-            >{{ item.standingText }}</span
-          >
+            <span
+              class="grid size-8 shrink-0 place-items-center rounded-full bg-surface-base text-warning"
+              aria-hidden="true"
+            >
+              <LucideTrendingDown class="size-4" />
+            </span>
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="truncate text-sm font-semibold text-ink-gray-9">{{
+                item.name
+              }}</span>
+              <span class="text-xs text-ink-gray-7 tabular-nums">{{
+                item.line
+              }}</span>
+            </span>
+            <span
+              class="shrink-0 text-right text-xs font-semibold text-warning tabular-nums"
+              >{{ item.standingText }}</span
+            >
+          </component>
         </li>
       </ul>
       <p
@@ -92,12 +101,15 @@
 import TaskyBadge from "@/components/TaskyBadge.vue";
 import TaskyState from "@/components/TaskyState.vue";
 import { __ } from "@/translation";
+import { useAuthStore } from "@/stores/auth";
 import { computed, useId } from "vue";
+import { RouterLink } from "vue-router";
 import LucideArrowRight from "~icons/lucide/arrow-right";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideTrendingDown from "~icons/lucide/trending-down";
 import {
   figureText,
+  leadsLink,
   progressOf,
   targetText,
   type TeamRow,
@@ -108,6 +120,7 @@ const emit = defineEmits<{ open: [user: string] }>();
 const heading = useId();
 
 const SHOWN = 3;
+const canUseLeads = computed(() => useAuthStore().canUseLeads);
 const counted = computed(() => props.rows.some((r) => r.overall));
 
 /** The person behind on the most targets (then the lowest month overall). */
@@ -148,6 +161,9 @@ const focus = computed(() => {
           String(percent)
         ),
         standingText: result.standingText,
+        link: canUseLeads.value
+          ? leadsLink(criterion, row.progress!, row.person.user)
+          : null,
       });
   }
   behind.sort((a, b) => b.gap - a.gap);

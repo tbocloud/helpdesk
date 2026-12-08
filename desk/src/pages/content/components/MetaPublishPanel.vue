@@ -138,7 +138,7 @@
               type="checkbox"
               :value="t.name"
               :disabled="!t.available"
-              class="size-4 accent-brand"
+              class="size-4 text-brand"
             />
             <ChannelIcon :channel="t.name" class="size-4" />
             {{ __(t.name) }}
@@ -174,7 +174,7 @@
           v-if="data.media.length === 1"
           class="flex min-h-11 items-center gap-2 text-base text-ink-gray-8"
         >
-          <input v-model="story" type="checkbox" class="size-4 accent-brand" />
+          <input v-model="story" type="checkbox" class="size-4 text-brand" />
           {{ __("Post as an Instagram Story (no caption, Instagram only)") }}
         </label>
 

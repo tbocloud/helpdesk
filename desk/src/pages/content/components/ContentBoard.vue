@@ -286,7 +286,7 @@
       >
         <input
           type="checkbox"
-          class="size-4 accent-brand"
+          class="size-4 text-brand"
           :checked="allSelected"
           :indeterminate="!!selected.length && !allSelected"
           @change="selected = allSelected ? [] : selectable.map((p) => p.name)"
@@ -440,7 +440,7 @@
                 <input
                   v-if="canSelect(post)"
                   type="checkbox"
-                  class="mt-3 size-4 shrink-0 accent-brand"
+                  class="mt-3 size-4 shrink-0 text-brand"
                   :checked="selected.includes(post.name)"
                   :aria-label="__('Select {0}', copyOf(post))"
                   @change="toggleSelected(post.name)"
@@ -693,35 +693,9 @@
                 :label="__('Boosted')"
               />
               <template v-if="!CLOSED_STATUSES.includes(post.status)">
-                <!-- waiting on the head: only they move it on, so no Mark published -->
-                <template v-if="post.status === HEAD_REVIEW">
-                  <template v-if="auth.isDmHead">
-                    <button
-                      type="button"
-                      :class="PRIMARY_BTN"
-                      @click="emit('action', post, 'head_approve')"
-                    >
-                      <LucideCheck class="size-4" aria-hidden="true" />
-                      {{ __("Approve") }}
-                    </button>
-                    <button
-                      type="button"
-                      :class="OUTLINE_BTN"
-                      @click="emit('action', post, 'head_send_back')"
-                    >
-                      <LucideUndo2
-                        class="size-4 text-ink-gray-6"
-                        aria-hidden="true"
-                      />
-                      {{ __("Send back") }}
-                    </button>
-                  </template>
-                </template>
-                <!-- a post with the client can't be published until they and the head approve -->
+                <!-- a post with the client can't be published until they approve -->
                 <button
-                  v-else-if="
-                    post.status !== 'Client Review' && auth.canEditContent
-                  "
+                  v-if="post.status !== 'Client Review' && auth.canEditContent"
                   type="button"
                   :class="PRIMARY_BTN"
                   @click="emit('action', post, 'publish')"
@@ -882,13 +856,10 @@ import LucidePaperclip from "~icons/lucide/paperclip";
 import LucidePencil from "~icons/lucide/pencil";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import { useAuthStore } from "@/stores/auth";
-import LucideCheck from "~icons/lucide/check";
-import LucideUndo2 from "~icons/lucide/undo-2";
 import LucideUserCheck from "~icons/lucide/user-check";
 import {
   CLOSED_STATUSES,
   type ContentPost,
-  HEAD_REVIEW,
   type EntryAction,
   htmlToText,
   isMissed,
@@ -1007,7 +978,6 @@ const STATUS_CHIPS = [
   MANAGER_APPROVED,
   "Client Review",
   "Changes Requested",
-  "Head Review",
 ];
 // who decided what, which a status alone can't say (owner's request, 2026-12-08)
 const APPROVAL_CHIPS: {
@@ -1452,11 +1422,6 @@ function statusLine(post: ContentPost) {
   }
   if (post.status === "Cancelled") return __("Cancelled");
   if (isMissed(post, now.value)) return __("Not published. Was due {0}.", when);
-  if (post.status === HEAD_REVIEW)
-    return __(
-      "Client approved · waiting for the Digital Marketing Head. Goes live {0}.",
-      when
-    );
   const postponed = post.times_postponed
     ? " · " +
       (post.times_postponed === 1

@@ -57,8 +57,6 @@ MAX_POSTS = 500
 CLIENT_STATUSES = (
     "Client Review",
     "Changes Requested",
-    # the client approved; the Digital Marketing Head's final check is still to come
-    "Head Review",
     "Approved",
     "Scheduled",
     "Published",
@@ -570,7 +568,8 @@ def get_portal_access(
 ) -> dict:
     """What the Share portal dialog needs for a customer, or one of its branches,
     including the manager-approved posts publishing from `start` to `end` (inclusive)
-    that the email can send on to the client."""
+    that the email can send on to the client, and the period's posts the manager hasn't
+    approved (still waiting, or sent back with changes), which it can't."""
     frappe.has_permission("HD Customer", "read", customer, throw=True)
     return {
         "enabled": portal_enabled(),
@@ -578,17 +577,30 @@ def get_portal_access(
         "posts_in_review": frappe.db.count(
             "HD Content Post", account_filters(customer, branch, CLIENT_REVIEW)
         ),
+        "in_review": in_client_review(customer, branch),
         "ready": manager_approved(customer, branch, start=start, end=end),
         "not_approved": manager_not_approved(customer, branch, start, end),
         "portal_url": get_url("/content-portal"),
     }
 
 
-def account_filters(customer: str, branch: str | None, status: str) -> dict:
+def account_filters(customer: str, branch: str | None, status: str | tuple) -> dict:
     filters = {"customer": customer, "status": status}
     if branch:
         filters["branch"] = branch
     return filters
+
+
+def in_client_review(customer: str, branch: str | None) -> list[dict]:
+    """The account's posts already in Client Review, which the client hasn't decided on
+    yet, soonest publishing first."""
+    return frappe.get_all(
+        "HD Content Post",
+        filters=account_filters(customer, branch, CLIENT_REVIEW),
+        fields=["name", "title", "format", "branch", "publish_on"],
+        order_by="publish_on asc",
+        limit=MAX_POSTS,
+    )
 
 
 def manager_approved(

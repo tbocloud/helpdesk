@@ -103,7 +103,7 @@ shows each part with its post, not as a bare task. `helpdesk/standup_content.py`
      `isMissed`): "Missed · was due Tue 13 Oct, 10:00";
   2. going live **within 24 hours without approval** (not Approved, Scheduled or
      Published): "Goes live Wed 14 Oct, 17:00, not approved yet (Client Review)";
-  3. **Changes Requested**, with the head's or the client's note;
+  3. **Changes Requested**, with the manager's or the client's note;
   4. **Client Review for more than N days**, N being HD Content Settings'
      `client_reminder_days` (2 when unset): "Waiting on the client's approval for 3 days";
   5. and their **parts waiting on someone else's part**: a part not started while the post

@@ -1,7 +1,7 @@
 <template>
   <Dialog
     :open="!!task"
-    :title="forReview ? __('Send for review') : __('Complete task')"
+    :title="title"
     :message="task?.subject"
     size="md"
     @update:open="onOpenChange"
@@ -101,7 +101,9 @@
         v-model="notes"
         required
         :label="__('Notes')"
-        :placeholder="__('What was done?')"
+        :placeholder="
+          partial ? __('What was done so far?') : __('What was done?')
+        "
         :rows="3"
         :error="shownNotesError"
         @blur="notesTouched = true"
@@ -114,9 +116,10 @@
         @changed="emit('attachments-changed')"
       />
 
-      <!-- over the estimate: the extra hours wait for the project manager (docs/extra-hours.md) -->
+      <!-- over the estimate: the extra hours wait for the project manager (docs/extra-hours.md);
+           only completing asks for them, so logging work so far stays within it -->
       <div
-        v-if="overBy > 0"
+        v-if="overBy > 0 && !partial"
         class="flex flex-col gap-3 rounded-md border border-outline-gray-2 px-3 py-3"
       >
         <p class="flex items-start gap-2 text-p-sm text-ink-gray-7">
@@ -152,9 +155,13 @@
           aria-hidden="true"
         />
         {{
-          __(
-            "The hours and notes are saved to your timesheet, one timesheet per day."
-          )
+          partial
+            ? __(
+                "The hours and notes are saved to your timesheet, one timesheet per day. The timer stops and the task stays where it is."
+              )
+            : __(
+                "The hours and notes are saved to your timesheet, one timesheet per day."
+              )
         }}
       </p>
 
@@ -175,8 +182,8 @@
           variant="solid"
           type="submit"
           :form="formId"
-          :label="forReview ? __('Send for review') : __('Complete task')"
-          :loading="completeTask.loading"
+          :label="partial ? __('Log hours') : title"
+          :loading="saving"
         >
           <template #prefix>
             <LucideCircleCheck class="size-4" aria-hidden="true" />
@@ -245,11 +252,18 @@ const props = defineProps<{
   trackedHours?: number | null;
   /** Send it to the lead for review even on a project that doesn't ask for one. */
   forReview?: boolean;
+  /**
+   * Log the work done so far on a task that isn't finished: the same hours and notes,
+   * saved to the timesheet, and the task keeps its status (log_partial_work).
+   */
+  partial?: boolean;
 }>();
 
 const emit = defineEmits<{
   "update:task": [value: null];
   completed: [result: CompleteResult];
+  /** Hours of an unfinished task were logged (`partial`). */
+  logged: [result: CompleteResult];
   /** An image or video was added or removed, even if the task isn't completed after all. */
   "attachments-changed": [];
 }>();
@@ -372,6 +386,38 @@ const completeTask = createResource({
   onError() {},
 });
 
+const logPartialWork = createResource({
+  url: "helpdesk.tasky.api.log_partial_work",
+  onSuccess(data: CompleteResult) {
+    const logged = String(data.hours_logged);
+    if (data.timesheet_status === "Draft")
+      toast.warning(
+        __(
+          "{0}h saved to {1}; kept as a draft, as it couldn't be submitted.",
+          logged,
+          sheetsLabel(data)
+        )
+      );
+    else
+      toast.success(
+        __(
+          "{0}h logged to {1} · the task stays open",
+          logged,
+          sheetsLabel(data)
+        )
+      );
+    emit("logged", data);
+    emit("update:task", null);
+  },
+  onError() {},
+});
+
+const title = computed(() => {
+  if (props.partial) return __("Log work so far");
+  return props.forReview ? __("Send for review") : __("Complete task");
+});
+const saving = computed(() => completeTask.loading || logPartialWork.loading);
+
 function timerOn(date: string): number {
   return timerByDay.value[date] ?? 0;
 }
@@ -474,15 +520,23 @@ const extraReason = ref("");
 const extraTouched = ref(false);
 const overBy = computed(() => {
   if (!(estimate.value > 0)) return 0;
-  const over =
-    loggedBefore.value + totalHours.value + waiting.value - estimate.value;
+  // held hours are asked for again only by completing (log_partial_work leaves them)
+  const held = props.partial ? 0 : waiting.value;
+  const over = loggedBefore.value + totalHours.value + held - estimate.value;
   return over > 0.01 ? Math.round(over * 100) / 100 : 0;
 });
-const extraError = computed(() =>
-  overBy.value > 0 && !extraReason.value.trim()
-    ? __("Explain the extra hours for the project manager.")
-    : ""
-);
+const extraError = computed(() => {
+  if (!(overBy.value > 0)) return "";
+  if (props.partial)
+    return __(
+      "That goes {0} h over the {1} h estimate. Log the hours within it, or complete the task to send the extra hours to the project manager.",
+      String(overBy.value),
+      String(estimate.value)
+    );
+  return extraReason.value.trim()
+    ? ""
+    : __("Explain the extra hours for the project manager.");
+});
 const shownExtraError = computed(() =>
   extraTouched.value ? extraError.value || undefined : undefined
 );
@@ -494,18 +548,24 @@ const isValid = computed(
 // the days' problems show once Complete is pressed, then follow the edits; so Complete is
 // never disabled (a disabled button can't be pressed, which hid why it was greyed out), and
 // submit() refuses what isn't valid
-const shownHoursError = computed(() =>
-  hoursTouched.value ? hoursError.value || undefined : undefined
-);
+const shownHoursError = computed(() => {
+  if (!hoursTouched.value) return undefined;
+  // logging work so far can't go over the estimate: said under the hours
+  return (
+    hoursError.value || (props.partial ? extraError.value : "") || undefined
+  );
+});
 const shownNotesError = computed(() =>
   notesTouched.value ? notesError.value || undefined : undefined
 );
 
-const serverError = computed(() =>
-  completeTask.error
-    ? errorText(completeTask.error, __("Couldn't complete the task."))
-    : ""
-);
+const serverError = computed(() => {
+  if (completeTask.error)
+    return errorText(completeTask.error, __("Couldn't complete the task."));
+  if (logPartialWork.error)
+    return errorText(logPartialWork.error, __("Couldn't log the hours."));
+  return "";
+});
 
 watch(
   () => props.task?.name,
@@ -523,6 +583,7 @@ watch(
     notesTouched.value = false;
     extraTouched.value = false;
     completeTask.reset();
+    logPartialWork.reset();
   },
   { immediate: true }
 );
@@ -556,12 +617,8 @@ function announce(data: CompleteResult) {
     );
     return;
   }
-  const sheets = data.timesheets?.length ? data.timesheets : [data.timesheet];
-  // one timesheet per day worked
-  const where =
-    sheets.length > 1
-      ? __("{0} timesheets ({1})", String(sheets.length), sheets.join(", "))
-      : __("timesheet {0}", sheets[0]);
+  const sheets = sheetList(data);
+  const where = sheetsLabel(data);
   if (data.timesheet_status === "Draft") {
     const drafts = data.draft_timesheets?.length
       ? data.draft_timesheets
@@ -593,6 +650,18 @@ function announce(data: CompleteResult) {
   }
 }
 
+function sheetList(data: CompleteResult) {
+  return data.timesheets?.length ? data.timesheets : [data.timesheet];
+}
+
+// one timesheet per day worked
+function sheetsLabel(data: CompleteResult) {
+  const sheets = sheetList(data);
+  return sheets.length > 1
+    ? __("{0} timesheets ({1})", String(sheets.length), sheets.join(", "))
+    : __("timesheet {0}", sheets[0]);
+}
+
 function onOpenChange(open: boolean) {
   if (!open) emit("update:task", null);
 }
@@ -601,10 +670,19 @@ function submit() {
   hoursTouched.value = true;
   notesTouched.value = true;
   extraTouched.value = true;
-  if (!props.task || !isValid.value || completeTask.loading) return;
+  if (!props.task || !isValid.value || saving.value) return;
+  const days = rows.value.map((r) => ({ date: r.date, hours: rowHours(r) }));
+  if (props.partial) {
+    logPartialWork.submit({
+      task: props.task.name,
+      days,
+      notes: notes.value.trim(),
+    });
+    return;
+  }
   completeTask.submit({
     task: props.task.name,
-    days: rows.value.map((r) => ({ date: r.date, hours: rowHours(r) })),
+    days,
     notes: notes.value.trim(),
     for_review: props.forReview,
     extra_hours_reason: overBy.value > 0 ? extraReason.value.trim() : null,

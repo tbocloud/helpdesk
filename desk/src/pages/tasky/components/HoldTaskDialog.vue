@@ -32,7 +32,7 @@
             type="radio"
             :name="`${formId}-reason`"
             :value="option"
-            class="size-4 accent-brand focus:outline-none"
+            class="size-4 text-brand focus:outline-none"
             required
           />
           {{ __(option) }}

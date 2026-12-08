@@ -66,7 +66,6 @@ POST_FIELDS = [
     "task_mode",
     "client_review_since",
     "sent_for_approval_on",
-    "head_feedback",
     "manager_feedback",
     "client_feedback",
 ]
@@ -346,7 +345,6 @@ class ContentDay:
         if post.status == REOPENS_PARTS:
             feedback = strip_html(
                 post.manager_feedback
-                or post.head_feedback
                 or post.client_feedback
                 or ""
             )

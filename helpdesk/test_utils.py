@@ -745,8 +745,8 @@ def make_tasky_user(email: str, full_name: str, roles: tuple[str, ...] = ()):
 
 
 def make_dm_head(email: str, full_name: str, *roles: str):
-    """Creates an agent with the Digital Marketing Head role, who approves posts after the
-    client, plus any other `roles` (e.g. "DM Coordinator")."""
+    """Creates an agent with the Digital Marketing Head role, who approves boosts and
+    leads the content team, plus any other `roles` (e.g. "DM Coordinator")."""
     from helpdesk.content_team import DM_HEAD_ROLE, ensure_role
 
     ensure_role()
@@ -1007,6 +1007,14 @@ def hold_commits(test_case):
     commit = patch.object(frappe.db, "commit")
     commit.start()
     test_case.addCleanup(commit.stop)
+
+
+def mark_missed_posts_alerted():
+    """Marks every post already on the site as alerted, so the hourly missed-post alert
+    finds only the posts a test makes (a shared test site keeps old overdue posts). Use
+    with `hold_commits`, which rolls it back."""
+    Post = frappe.qb.DocType("HD Content Post")
+    frappe.qb.update(Post).set(Post.missed_alert_sent, 1).run()
 
 
 def make_content_project(customer: str) -> str:
@@ -4127,7 +4135,7 @@ def make_content_post_at(
     """Creates a Drafting HD Content Post going live at `publish_on` with `team` (e.g.
     {"writer": user, "designer": user}), so its role tasks are made and given out, then
     sets `values` (a later status such as Client Review or Changes Requested,
-    client_review_since, head_feedback …) straight in the database, past the post's
+    client_review_since, manager_feedback …) straight in the database, past the post's
     approval guards. Returns the post's name."""
     post = make_content_post(
         title,

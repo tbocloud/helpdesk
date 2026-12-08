@@ -271,8 +271,8 @@ Team too); Home's Your day "In progress" part links here.
 
 - **What's in it**: tasks that have started and aren't finished, status Working, Pending
   Review or On Hold (`IN_PROGRESS_STATUSES`); not Open ones, which nobody has started. And
-  content posts in production, status Drafting, Design, Internal Review, Client Review, Changes
-  Requested, Head Review or Approved (`PRODUCTION_STATUSES`); not Idea (not started), Scheduled
+  content posts in production, status Drafting, Design, Internal Review, Manager Approved, Client
+  Review, Changes Requested or Approved (`PRODUCTION_STATUSES`); not Idea (not started), Scheduled
   (ready to go out), Published or Cancelled.
 - **Who sees what** (all on the server): tasks come through `frappe.get_list`, so
   [the #94 rule](#who-sees-which-tasks) decides: admins see every project, a project's
@@ -309,8 +309,8 @@ Team too); Home's Your day "In progress" part links here.
   `NEXT_PERSON` notifies: the writer in Drafting, the designer and video editor in Design, all
   three in Changes Requested, the marketer once Approved. A part whose task is done (by
   `task_for_role`, as the board reads it) no longer waits, except in Changes Requested, which
-  reopens the work. Internal Review, Client Review and Head Review wait on no one's part:
-  `waiting_on` says "Internal review", "Client approval" or "Head approval".
+  reopens the work. Internal Review, Manager Approved and Client Review wait on no one's
+  part: `waiting_on` says "Internal review", "Sending to the client" or "Client approval".
 - **Summary line**: "4 in progress · 1 in review · 1 overdue · 1 escalated · 4 content posts in
   production · 1 on hold" (the posts part only for the content team). It counts the view under
   department, customer and person, before the two switches, so hiding held work still says how
@@ -895,6 +895,21 @@ opens it as **Send for review** (`complete_task(..., for_review=1)`): the task s
 Pending Review on any project, not only those with review before done, and the lead or managers
 get the "Ready for review" notice (`flags.review_requested`). A lead dropping a reviewed card on
 Completed approves it (`approve_task`).
+
+### Partly completed
+
+The card menu's **Move to** has **Partly completed** under Completed, for a task with some
+of its work done (owner's request, 2026-12-08): the hours worked so far go to the timesheet
+and the task keeps its column. It opens the same Complete dialog as **Log work so far**:
+the same day rows, notes, attachments and checks, saved by
+`log_partial_work(task, days, notes)`. That logs one timesheet per day with the time logs not
+marked `completed`, records and stops the timer and marks its sessions `logged` (so the
+next completion offers only the time after this), and adds the hours to actual hours
+(`_settle_timer`, shared with `_mark_completed`). Hours over the estimate are refused, with
+the dialog saying so under the hours: only completing sends extra hours to the project
+manager (docs/extra-hours.md); hours still held from a completion that was sent back are
+left for the next completion and not counted here. A Completed or Cancelled task takes no more hours. Tests:
+`helpdesk/tests/test_complete_task.py`, `TestLogPartialWork`.
 
 ### Hours by day
 

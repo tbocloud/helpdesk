@@ -765,9 +765,11 @@ def send_proposal(
     message: str | None = None,
     attach_pdf: int | str = 0,
     cc: str | None = None,
+    subject: str | None = None,
 ) -> dict:
-    """`cc`: comma-separated addresses copied on the email. A TBO Smart before it ignores
-    the argument (Frappe drops what a method doesn't take)."""
+    """`cc`: comma-separated addresses copied on the email; `subject`: blank for the ERP
+    site's own. A TBO Smart before either ignores it (Frappe drops what a method doesn't
+    take)."""
     require_leads()
     sent = proposal(
         "send_proposal",
@@ -777,6 +779,7 @@ def send_proposal(
         message=(message or "").strip() or None,
         attach_pdf=1 if cint(attach_pdf) else 0,
         cc=(cc or "").strip() or None,
+        subject=(subject or "").strip() or None,
     )
     clear_cached_reads()
     return sent
@@ -825,6 +828,22 @@ def set_default_letter_head(letter_head: str | None = None) -> dict:
     require_leads()
     return (
         proposals("set_default_letter_head", post=True, letter_head=letter_head or None)
+        or {}
+    )
+
+
+@frappe.whitelist(methods=["POST"])
+def save_email_template(subject: str | None = None, message: str | None = None) -> dict:
+    """The team's subject and message a proposal's Send starts with, placeholders unfilled
+    (anyone who edits leads, checked on the ERP site). Returns the proposal options."""
+    require_leads()
+    return (
+        proposals(
+            "save_email_template",
+            post=True,
+            subject=subject or None,
+            message=message or None,
+        )
         or {}
     )
 
