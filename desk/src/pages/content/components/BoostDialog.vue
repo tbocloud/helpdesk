@@ -54,7 +54,7 @@
               type="radio"
               name="boost-goal"
               :value="goal"
-              class="mt-1 accent-brand"
+              class="mt-1 text-brand"
             />
             <span class="min-w-0">
               <span class="block text-base text-ink-gray-9">{{
@@ -235,7 +235,7 @@
               <input
                 v-model="form.audience.advantage_audience"
                 type="checkbox"
-                class="mt-1 size-4 accent-brand"
+                class="mt-1 size-4 text-brand"
               />
               <span>
                 {{

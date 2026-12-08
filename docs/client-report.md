@@ -90,9 +90,8 @@ From the client's calendar posts due in the period (`content_performance.client_
 built on `scored_posts` and `summarise`, the same rules as the Delivery report):
 
 - **Deliverables**: posts due; **Published**, **On time**, **Missed**, **Upcoming**.
-- **Approvals**: posts by stage: in production (Idea to Internal Review), waiting on the
-  client (Client Review), changes requested, waiting on the Digital Marketing Head (Head
-  Review), approved or scheduled, published.
+- **Approvals**: posts by stage: in production (Idea to Manager Approved), waiting on the
+  client (Client Review), changes requested, approved or scheduled, published.
 - **Tasks** of those posts: pending (not Completed or Cancelled) and overdue (pending, past
   their expected end date).
 

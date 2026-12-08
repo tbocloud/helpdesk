@@ -41,7 +41,7 @@ FIELDS = [
 ]
 # the client's side of the status, as the Sheet's chip shows it (constants.ts clientApproval)
 AWAITING_CLIENT = ("Client Review", "Changes Requested")
-CLIENT_APPROVED = ("Head Review", "Approved", "Scheduled", "Published")
+CLIENT_APPROVED = ("Approved", "Scheduled", "Published")
 # wkhtmltopdf prints a table row taller than the page under the repeated header, so long text
 # goes on in rows of its own, each a few lines long
 PIECE_CHARS = 600

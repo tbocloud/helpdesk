@@ -53,7 +53,6 @@ PRODUCTION_STATUSES = (
     "Manager Approved",
     "Client Review",
     "Changes Requested",
-    "Head Review",
     "Approved",
 )
 # the post's parts come back on Changes Requested, even ones already finished once
@@ -275,7 +274,6 @@ def _review_stage(status: str) -> str | None:
         "Internal Review": _("Internal review"),
         "Manager Approved": _("Sending to the client"),
         "Client Review": _("Client approval"),
-        "Head Review": _("Head approval"),
     }.get(status)
 
 

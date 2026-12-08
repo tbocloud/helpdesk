@@ -145,11 +145,21 @@
                 class="block h-[60px] animate-pulse rounded-lg bg-surface-gray-2"
                 :aria-label="__('Counting')"
               />
-              <span
+              <component
+                :is="cell.link ? RouterLink : 'span'"
                 v-else
+                :to="cell.link ?? undefined"
                 class="relative flex h-[60px] flex-col justify-center gap-0.5 rounded-lg border px-2.5"
-                :class="STANDING_LOOK[cell.standing].cell"
-                :title="cell.text || undefined"
+                :class="[
+                  STANDING_LOOK[cell.standing].cell,
+                  cell.link &&
+                    'transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight',
+                ]"
+                :title="
+                  cell.link
+                    ? __('Open the leads behind {0}', columns[i].criterion)
+                    : cell.text || undefined
+                "
               >
                 <component
                   :is="STANDING_LOOK[cell.standing].icon"
@@ -177,7 +187,7 @@
                     :style="{ width: `${Math.min(cell.percent, 100)}%` }"
                   />
                 </span>
-              </span>
+              </component>
             </td>
           </tr>
         </tbody>
@@ -191,11 +201,14 @@ import PersonAvatar from "@/components/PersonAvatar.vue";
 import TaskyState from "@/components/TaskyState.vue";
 import ViewTabs from "@/components/ViewTabs.vue";
 import { __ } from "@/translation";
+import { useAuthStore } from "@/stores/auth";
 import { Button } from "frappe-ui";
 import { computed } from "vue";
+import { RouterLink } from "vue-router";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideUsers from "~icons/lucide/users";
 import {
+  leadsLink,
   monthTitle,
   STANDING_LOOK,
   targetCell,
@@ -234,7 +247,10 @@ const LEGEND = [
   { label: __("Not set"), swatch: "border-dashed border-outline-gray-3" },
 ];
 
-// each person with targets: one cell a column, null where that target isn't theirs
+const canUseLeads = computed(() => useAuthStore().canUseLeads);
+
+// each person with targets: one cell a column, null where that target isn't theirs; a
+// counted cell opens the person's leads behind it, as Person by person does
 const cells = computed(
   () =>
     new Map(
@@ -247,9 +263,14 @@ const cells = computed(
             const criterion = row.person.target!.criteria.find(
               (c) => c.criterion.toLowerCase() === name
             );
-            return criterion
-              ? targetCell(criterion, row.progress, props.currency)
-              : null;
+            if (!criterion) return null;
+            return {
+              ...targetCell(criterion, row.progress, props.currency),
+              link:
+                canUseLeads.value && row.progress
+                  ? leadsLink(criterion, row.progress, row.person.user)
+                  : null,
+            };
           }),
         ])
     )

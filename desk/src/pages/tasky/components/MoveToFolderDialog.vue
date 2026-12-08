@@ -31,7 +31,7 @@
               type="radio"
               :name="`${formId}-folder`"
               :value="option.value"
-              class="size-4 shrink-0 accent-brand focus:outline-none"
+              class="size-4 shrink-0 text-brand focus:outline-none"
             />
             <component
               :is="option.value ? LucideFolder : LucideFiles"

@@ -125,8 +125,7 @@ class TestContentApprovalSync(FrappeTestCase):
             ]
         )
         content_sync.pull_approval_decisions()
-        # the client's yes goes to the Digital Marketing Head first
-        self.assertEqual(self.reload().status, "Head Review")
+        self.assertEqual(self.reload().status, "Approved")
 
     def test_images_go_with_the_approval_once(self):
         frappe.get_doc(

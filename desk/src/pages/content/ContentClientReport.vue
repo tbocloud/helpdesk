@@ -1155,7 +1155,6 @@ const approvalStages = computed(() =>
     { key: "in_production", label: __("In production") },
     { key: "with_client", label: __("Waiting on the client") },
     { key: "changes_requested", label: __("Changes requested") },
-    { key: "with_head", label: __("Waiting on the Digital Marketing Head") },
     { key: "approved", label: __("Approved or scheduled") },
     { key: "published", label: __("Published") },
   ].map((stage) => ({

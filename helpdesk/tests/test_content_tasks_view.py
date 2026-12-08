@@ -188,7 +188,7 @@ class TestContentTasksView(FrappeTestCase):
         self.assertEqual(task_stage("Open", "Drafting"), "todo")
         self.assertEqual(task_stage("Overdue", "Design"), "todo")
         self.assertEqual(task_stage("Working", "Client Review"), "in_progress")
-        self.assertEqual(task_stage("Open", "Head Review"), "review")
+        self.assertEqual(task_stage("Open", "Client Review"), "review")
         self.assertEqual(task_stage("Pending Review", "Design"), "review")
         self.assertEqual(task_stage("On Hold", "Drafting"), "on_hold")
         self.assertEqual(task_stage("Completed", "Published"), "done")

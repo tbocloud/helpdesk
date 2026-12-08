@@ -148,7 +148,7 @@
                   type="radio"
                   name="page"
                   :value="page.id"
-                  class="accent-brand"
+                  class="text-brand"
                 />
                 <span class="min-w-0 flex-1">
                   <span class="block truncate text-base text-ink-gray-9">{{

@@ -295,7 +295,7 @@
           :title="__('Holidays and leave')"
           :description="
             __(
-              'Read every morning from ERPNext on the CRM site; nothing is written there. Holidays go into every SLA policy\'s holiday schedule, so SLAs, follow-ups and working-day counts skip them.'
+              'Read every hour from ERPNext on the CRM site; nothing is written there. Holidays go into every SLA policy\'s holiday schedule, so SLAs, follow-ups and working-day counts skip them.'
             )
           "
         >

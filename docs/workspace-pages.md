@@ -271,8 +271,8 @@ Team too); Home's Your day "In progress" part links here.
 
 - **What's in it**: tasks that have started and aren't finished, status Working, Pending
   Review or On Hold (`IN_PROGRESS_STATUSES`); not Open ones, which nobody has started. And
-  content posts in production, status Drafting, Design, Internal Review, Client Review, Changes
-  Requested, Head Review or Approved (`PRODUCTION_STATUSES`); not Idea (not started), Scheduled
+  content posts in production, status Drafting, Design, Internal Review, Manager Approved, Client
+  Review, Changes Requested or Approved (`PRODUCTION_STATUSES`); not Idea (not started), Scheduled
   (ready to go out), Published or Cancelled.
 - **Who sees what** (all on the server): tasks come through `frappe.get_list`, so
   [the #94 rule](#who-sees-which-tasks) decides: admins see every project, a project's
@@ -309,8 +309,8 @@ Team too); Home's Your day "In progress" part links here.
   `NEXT_PERSON` notifies: the writer in Drafting, the designer and video editor in Design, all
   three in Changes Requested, the marketer once Approved. A part whose task is done (by
   `task_for_role`, as the board reads it) no longer waits, except in Changes Requested, which
-  reopens the work. Internal Review, Client Review and Head Review wait on no one's part:
-  `waiting_on` says "Internal review", "Client approval" or "Head approval".
+  reopens the work. Internal Review, Manager Approved and Client Review wait on no one's
+  part: `waiting_on` says "Internal review", "Sending to the client" or "Client approval".
 - **Summary line**: "4 in progress · 1 in review · 1 overdue · 1 escalated · 4 content posts in
   production · 1 on hold" (the posts part only for the content team). It counts the view under
   department, customer and person, before the two switches, so hiding held work still says how

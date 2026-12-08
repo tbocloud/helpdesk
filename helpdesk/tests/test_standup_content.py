@@ -191,7 +191,7 @@ class TestContentAutofill(ContentStandupCase):
             "Product launch",
             f"{add_days(self.today, 6)} 10:00:00",
             "Changes Requested",
-            head_feedback="Use the new logo",
+            manager_feedback="Use the new logo",
         )
         waiting = post(
             "Customer story",
