@@ -152,6 +152,25 @@ class TestContentSheetPdf(FrappeTestCase):
             "Mon 30 Nov 2026",
         )
 
+    def test_a_long_post_goes_on_in_rows_of_its_own(self):
+        # one row taller than the page prints under the repeated headings
+        sentence = "A hand places a gift box behind the owner. "
+        long = (sentence * 60).strip()
+        row = {"concept": "Gift reveal", "copy_text": long, "sub_copy": "(Hook)"}
+        lines = report.lines_of(row)
+        self.assertGreater(len(lines), 3)
+        self.assertEqual(lines[0]["concept"], "Gift reveal")
+        self.assertIsNone(lines[1]["concept"])
+        pieces = [line["piece"] for line in lines]
+        self.assertTrue(
+            all(len(p["text"]) <= report.PIECE_CHARS for p in pieces), pieces
+        )
+        self.assertTrue(all(p["text"].endswith(".") for p in pieces[:-1]))
+        self.assertEqual(" ".join(p["text"] for p in pieces[:-1]), long)
+        self.assertEqual(pieces[-1], {"text": "(Hook)", "sub": True, "label": True})
+        empty = {"concept": "", "copy_text": "", "sub_copy": ""}
+        self.assertEqual(report.lines_of(empty), [{}])
+
     def test_the_pdf_lists_the_posts(self):
         # without wkhtmltopdf the same page comes back ready to print
         with patch("shutil.which", return_value=None):

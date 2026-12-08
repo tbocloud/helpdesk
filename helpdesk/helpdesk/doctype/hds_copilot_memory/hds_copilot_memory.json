@@ -1,0 +1,89 @@
+{
+ "actions": [],
+ "autoname": "field:user",
+ "creation": "2026-12-08 12:00:00.000000",
+ "description": "What TBO Copilot remembers of one person's work with it (Phase 41): a summary of their chat (Teams and the TBO Copilot panel), the things they talked about lately and what they asked it to remember. The person sees it in the chat; it is removed 90 days after their last message.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "in_create": 1,
+ "field_order": [
+  "user",
+  "last_message_at",
+  "summary_section",
+  "summary",
+  "summary_through",
+  "preferences",
+  "recent"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "User",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_message_at",
+   "fieldtype": "Datetime",
+   "label": "Last message at",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "summary_section",
+   "fieldtype": "Section Break",
+   "label": "Memory"
+  },
+  {
+   "fieldname": "summary",
+   "fieldtype": "Long Text",
+   "label": "Summary",
+   "read_only": 1,
+   "description": "What this person and Copilot have been doing lately, written by the AI every 20 messages."
+  },
+  {
+   "fieldname": "summary_through",
+   "fieldtype": "Datetime",
+   "label": "Summary written through",
+   "read_only": 1
+  },
+  {
+   "fieldname": "preferences",
+   "fieldtype": "Long Text",
+   "label": "Asked to remember",
+   "read_only": 1,
+   "description": "What the person asked Copilot to remember, one per line. It changes how Copilot answers, never what the person may do."
+  },
+  {
+   "fieldname": "recent",
+   "fieldtype": "Code",
+   "options": "JSON",
+   "label": "Talked about lately",
+   "read_only": 1,
+   "description": "The last 20 tickets, tasks, pull requests, sites and apps they talked about, newest first: how \"it\" and \"this\" find the right one."
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-08 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Helpdesk",
+ "name": "HDS Copilot Memory",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
