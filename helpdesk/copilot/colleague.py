@@ -116,59 +116,45 @@ class RepoNotKnown(Exception):
         self.named, self.choices = named, choices
 
 
-# words before "#7" that name no repository: "PR #7", "merge #7", "ticket #7"
+# everyday words before "#7" that name no repository: "PR #7", "show #7", "what about #7"
 NOT_REPOS = frozenset(
-    {
-        "pr",
-        "prs",
-        "pull",
-        "pulls",
-        "request",
-        "requests",
-        "mr",
-        "issue",
-        "issues",
-        "ticket",
-        "tickets",
-        "task",
-        "tasks",
-        "number",
-        "num",
-        "nr",
-        "item",
-        "bug",
-        "fix",
-        "merge",
-        "check",
-        "see",
-        "review",
-        "approve",
-        "close",
-        "reopen",
-        "open",
-        "deploy",
-        "build",
-        "ship",
-        "status",
-        "about",
-        "and",
-        "the",
-        "this",
-        "that",
-        "its",
-        "for",
-        "with",
-        "from",
-        "github",
-    }
+    # what the number is
+    ("pr", "prs", "pull", "pulls", "request", "requests", "mr", "number", "num", "nr")
+    + ("issue", "issues", "ticket", "tickets", "task", "tasks", "item", "bug", "fix")
+    + ("change", "changes", "commit", "commits", "branch", "patch", "diff", "github")
+    # what they ask Copilot to do with it
+    + ("merge", "check", "see", "show", "get", "find", "list", "view", "read", "look")
+    + ("review", "approve", "close", "reopen", "open", "deploy", "build", "ship")
+    + ("test", "run", "rerun", "explain", "describe", "summarise", "summarize", "tell")
+    + ("give", "send", "share", "link", "update", "updates", "help", "track", "follow")
+    + ("watch", "ping", "remind", "cancel", "revert", "rebase", "retry", "finish")
+    + ("start", "stop")
+    # how it is going
+    + ("status", "state", "news", "progress", "latest", "happened", "happening")
+    + ("going", "done", "ready", "merged", "closed", "pending", "waiting", "blocked")
+    + ("stuck", "failing", "failed", "passing", "passed", "broken", "green", "red")
+    # the small words of a question
+    + ("what", "whats", "how", "hows", "where", "when", "why", "which", "who", "whose")
+    + ("and", "the", "this", "that", "its", "for", "with", "from", "into", "onto")
+    + ("about", "than", "then", "also", "any", "all", "some", "our", "your", "you")
+    + ("his", "her", "their", "them", "they", "can", "could", "would", "will", "should")
+    + ("please", "pls", "thanks", "thank", "did", "does", "was", "were", "are", "has")
+    + ("have", "had", "not", "yet", "still", "just", "now", "again", "here", "there")
+    + ("today", "new", "old", "last", "next", "first", "same", "other", "another")
+    + ("one", "two", "via", "per", "out")
 )
 
 
 def _repo_like(word: str) -> bool:
-    """ "helpdesk_client" or "frobnitz" in "frobnitz #6" names a repository, known or not (an
-    unknown one is asked for, never guessed); "PR" in "PR #6" doesn't."""
+    """ "helpdesk_client", "x_" or "frobnitz" in "frobnitz #6" names a repository, known or not
+    (an unknown one is asked for, never guessed): a name with "_", "." or "-" always does; an
+    everyday word like "PR" or "show" in "show #6" doesn't."""
     word = word.lower()
-    return bool(repos_named(word)) or (len(word) >= 3 and word not in NOT_REPOS)
+    return (
+        bool(repos_named(word))
+        or bool(re.search(r"[_.-]", word))
+        or (len(word) >= 3 and word not in NOT_REPOS)
+    )
 
 
 def pulls_named(

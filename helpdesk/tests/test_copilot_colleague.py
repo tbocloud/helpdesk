@@ -665,12 +665,25 @@ class TestPullRequests(PullCase):
                 "state": "Open",
             }
         ).insert(ignore_permissions=True)
-        # the AI named no repository: "frobnitz" is one, unknown, so it is asked for
+        # the AI named no repository: "frobnitz" is one, unknown, so it is asked for; so is a
+        # short name shaped like a repository's
         reply = self.say("how is frobnitz #7?", {"intent": "pull_request"})
         self.assertEqual(reply[0]["title"], "Which repository is frobnitz?")
-        # "PR #7" names none: the one open #7 is it
-        reply = self.say("how is PR #7 doing?", {"intent": "pull_request"})
-        self.assertEqual(reply[0]["title"], "demo-alpha-app #7")
+        reply = self.say("how is x_ #7?", {"intent": "pull_request"})
+        self.assertEqual(reply[0]["title"], "Which repository is x_?")
+        # everyday words name none: the one open #7 is it
+        for text in (
+            "how is PR #7 doing?",
+            "show #7",
+            "get #7",
+            "explain #7",
+            "what happened #7",
+            "tell me about #7",
+            "is it merged yet #7",
+        ):
+            with self.subTest(text=text):
+                reply = self.say(text, {"intent": "pull_request"})
+                self.assertEqual(reply[0]["title"], "demo-alpha-app #7")
 
     def test_a_task_named_only_in_its_branch_is_found(self):
         pull = self.gh.pulls[7]
