@@ -196,8 +196,25 @@ function digits(value?: string | null) {
  * (still waiting for its result) is replaced. */
 export function placeCall(next: BoxCall, another = false) {
   if (box.open && !another && !canClose.value) {
-    box.minimised = false;
-    return;
+    const current = box.call;
+    // Call on another lead after a call that didn't connect: that call stays in "calls without
+    // a result", and this lead is called. Re-showing the old box instead made "Call again" ring
+    // the previous lead's number.
+    const otherLead = !!current && current.lead !== next.lead;
+    if (!(otherLead && isOver(box.phase) && canDialAnother.value)) {
+      box.minimised = false;
+      if (otherLead)
+        toast.warning(
+          isOver(box.phase)
+            ? __("Add the result of the call to {0} first.", [
+                current.lead_name,
+              ])
+            : __("The call to {0} is still on. Hang up on your phone first.", [
+                current.lead_name,
+              ])
+        );
+      return;
+    }
   }
   // from the tap itself, so the browser allows the ring that follows
   prepareRing();
