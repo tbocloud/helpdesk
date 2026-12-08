@@ -1,8 +1,10 @@
 import frappe
+from frappe import _
 from frappe.sessions import get_csrf_token
 
 from helpdesk.api.config import get_config
 from helpdesk.api.content_portal import (
+    MANAGER_ACCOUNT,
     get_portal_posts,
     get_session,
     portal_enabled,
@@ -33,7 +35,8 @@ def build_portal_data() -> dict:
     if not session:
         return {**data, "signed_in": False}
 
-    # the page calls every account a customer: a whole customer, or a branch it approves for
+    # the page calls every account a customer: a whole customer, a branch it approves for,
+    # or the posts sent to this email for manager approval
     accounts = session_accounts(session)
     if not accounts:
         return {**data, "signed_in": False}
@@ -44,7 +47,9 @@ def build_portal_data() -> dict:
         "signed_in": True,
         "email": session["email"],
         "customers": accounts,
+        "account_labels": {MANAGER_ACCOUNT: _("Manager approval")},
         "customer": account,
+        "manager": account == MANAGER_ACCOUNT,
         "posts": get_portal_posts(account, session),
     }
 

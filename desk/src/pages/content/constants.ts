@@ -24,6 +24,7 @@ export const STATUSES = [
   "Drafting",
   "Design",
   "Internal Review",
+  "Manager Approved",
   "Client Review",
   "Changes Requested",
   "Head Review",
@@ -33,6 +34,18 @@ export const STATUSES = [
   "Cancelled",
 ];
 
+// a manager approves a post in the content portal before it goes to the client
+export const MANAGER_APPROVED = "Manager Approved";
+// statuses a post can be sent to a manager from (MANAGER_SENDABLE in hd_content_post.py)
+export const MANAGER_SENDABLE = [
+  "Idea",
+  "Drafting",
+  "Design",
+  "Internal Review",
+  MANAGER_APPROVED,
+  "Changes Requested",
+];
+
 // Calendar colour by workflow stage (always shown alongside the status text)
 export function stageColor(status: string) {
   if (status === "Published") return "green";
@@ -40,6 +53,7 @@ export function stageColor(status: string) {
   if (
     [
       "Internal Review",
+      MANAGER_APPROVED,
       "Client Review",
       "Changes Requested",
       "Head Review",

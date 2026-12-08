@@ -546,10 +546,12 @@
             :loading="monthPosts.loading"
             :filters-customer="filters.customer"
             :task-data="contentTasks.data"
+            v-model:selected="selectedPosts"
             @open="openPost"
             @add="openAdd"
             @action="openAction"
             @changed="refresh"
+            @send-to-manager="managerOpen = true"
           />
           <ContentTasks
             v-else-if="view === 'tasks'"
@@ -618,6 +620,15 @@
       v-model:open="shareOpen"
       :customer="filters.customer"
       :branch="filters.branch"
+      :start="rangeStart.format('YYYY-MM-DD')"
+      :end="rangeEnd.format('YYYY-MM-DD')"
+      :period-label="periodLabel"
+      @sent="refresh"
+    />
+    <ManagerApprovalDialog
+      v-model:open="managerOpen"
+      :posts="managerPosts"
+      @sent="onSentToManager"
     />
   </div>
 </template>
@@ -687,6 +698,7 @@ import ContentSheet from "./components/ContentSheet.vue";
 import ContentTasks from "./components/ContentTasks.vue";
 import EntryActionDialog from "./components/EntryActionDialog.vue";
 import PostDialog from "./components/PostDialog.vue";
+import ManagerApprovalDialog from "./components/ManagerApprovalDialog.vue";
 import SharePortalDialog from "./components/SharePortalDialog.vue";
 import YourTasksStrip from "./components/YourTasksStrip.vue";
 
@@ -1282,6 +1294,16 @@ async function onReschedule(event: {
 
 const dialogOpen = ref(false);
 const shareOpen = ref(false);
+// entries picked on the board to send for manager approval
+const selectedPosts = ref<string[]>([]);
+const managerOpen = ref(false);
+const managerPosts = computed(() =>
+  visiblePosts.value.filter((p) => selectedPosts.value.includes(p.name))
+);
+function onSentToManager() {
+  selectedPosts.value = [];
+  refresh();
+}
 const selectedPost = ref<{ name?: string; publish_on?: string } | null>(null);
 
 function openPost(name: string) {

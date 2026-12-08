@@ -14,6 +14,7 @@ from helpdesk.test_utils import (
     create_agent,
     enable_leads,
     make_lead_meeting,
+    make_unattached_file,
 )
 
 GET_LEAD = "helpdesk.api.leads.get_lead"
@@ -205,9 +206,67 @@ class TestLeadChecklists(FrappeTestCase):
             {"done": True, "round": 1, "answer": "No", "detail": ""},
         )
         self.assertEqual(
-            answers["brochure"], {"done": False, "answer": "", "detail": ""}
+            answers["brochure"],
+            {
+                "done": False,
+                "answer": "",
+                "detail": "",
+                "file": "",
+                "file_url": "",
+                "file_name": "",
+            },
         )
         self.assertEqual(saved["ticked"], 2)
+
+    def test_a_brochure_file_is_kept_on_a_yes_and_attached_to_the_checklist(self):
+        self.lead()
+        frappe.set_user(SELLER)
+        upload = make_unattached_file("asha-brochure.txt")
+        brochure = self.save({"brochure": {"answer": "Yes", "file": upload.name}})[
+            "answers"
+        ]["brochure"]
+        self.assertEqual(brochure["file"], upload.name)
+        self.assertEqual(brochure["file_url"], upload.file_url)
+        self.assertEqual(brochure["file_name"], "asha-brochure.txt")
+        upload.reload()
+        self.assertEqual(
+            (upload.attached_to_doctype, upload.attached_to_name),
+            ("HD Lead Checklist", self.doc().name),
+        )
+        # kept while the answer stays Yes, dropped on a No
+        again = self.save({"brochure": {"answer": "Yes", "file": upload.name}})
+        self.assertEqual(again["answers"]["brochure"]["file"], upload.name)
+        dropped = self.save({"brochure": {"answer": "No", "file": upload.name}})
+        self.assertEqual(dropped["answers"]["brochure"]["file"], "")
+
+    def test_a_file_someone_else_uploaded_is_not_kept(self):
+        self.lead()
+        frappe.set_user(OTHER)
+        theirs = make_unattached_file("their-file.txt")
+        frappe.set_user(SELLER)
+        brochure = self.save({"brochure": {"answer": "Yes", "file": theirs.name}})[
+            "answers"
+        ]["brochure"]
+        self.assertEqual(brochure["file"], "")
+        self.assertFalse(frappe.db.get_value("File", theirs.name, "attached_to_name"))
+
+    def test_the_brochure_opens_for_whoever_may_open_the_lead(self):
+        self.lead()
+        frappe.set_user(SELLER)
+        upload = make_unattached_file("asha-profile.txt")
+        self.save({"brochure": {"answer": "Yes", "file": upload.name}})
+        frappe.set_user(OTHER)
+        self.assertTrue(frappe.get_doc("File", upload.name).is_downloadable())
+        with patch(GET_LEAD, side_effect=frappe.PermissionError):
+            self.assertFalse(frappe.get_doc("File", upload.name).is_downloadable())
+
+    def test_the_pdf_names_the_attached_file(self):
+        self.assertEqual(
+            api.yes_no_line(
+                {"answer": "Yes", "detail": "", "file_name": "asha-brochure.pdf"}
+            ),
+            "Yes: asha-brochure.pdf attached",
+        )
 
     def test_a_checklist_is_carried_through_at_most_ten_meetings(self):
         self.lead()

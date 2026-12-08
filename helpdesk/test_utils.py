@@ -4689,6 +4689,19 @@ def make_attachment(doctype: str, name: str, file_name: str, content: bytes, pri
     ).insert(ignore_permissions=True)
 
 
+def make_unattached_file(file_name: str, content: bytes = b"brochure", private=1):
+    """A File uploaded by the current user and not attached to anything yet, as the lead
+    checklist's brochure is before the checklist is saved."""
+    return frappe.get_doc(
+        {
+            "doctype": "File",
+            "file_name": file_name,
+            "is_private": private,
+            "content": content,
+        }
+    ).insert(ignore_permissions=True)
+
+
 def make_signoff_template(template_name: str, questions: list[tuple[str, str]]):
     """An active HD Signoff Template; `questions` is a list of (section, question)."""
     if frappe.db.exists("HD Signoff Template", template_name):
@@ -5052,6 +5065,9 @@ def make_copilot_settings(templates: dict[str, str] | None = None, **values):
     # before Phase 11 a person asked for every fix and pressed every deploy; tests of that flow keep it
     values.setdefault("ask_before_every_fix", 1)
     values.setdefault("deploy_needs_a_press", 1)
+    # tests written before Phase 41 read Copilot's own sentences; the Phase 41 tests switch the
+    # AI's written reply on
+    values.setdefault("assistant_writes_replies", 0)
     # tests written before Phase 23 set the Phase 22 tables; they become rows of People, the one
     # table the code reads (a test may also pass `copilot_people` rows itself)
     old = {field: values.pop(field) for field in OLD_PEOPLE if field in values}

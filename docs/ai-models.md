@@ -45,7 +45,7 @@ Each purpose gets a model and a backup. A new application or purpose is one entr
 
 | Application | Purposes | Without a model of its own |
 |---|---|---|
-| TBO Support | triage, draft, summary, task, chat | follows the sections, as before |
+| TBO Support | triage, draft, summary, task, chat, assistant (*Copilot assistant*: the staff assistant's written replies and each person's memory summary, Phase 41; the migrate gave it the chat purpose's model row) | follows the sections, as before |
 | Copilot worker | investigate, fix, review | follows the sections, as before |
 | Desktop app | `desktop_simple`, `desktop_medium`, `desktop_hard`, `desktop_very_hard` (Simple … Very hard) | nothing: the gateway's own models answer (`OWN_MODEL_JOBS`) |
 | Inbox | `inbox_reply` (AI receptionist, TBO Chat's replies; phase 32) | follows the sections, as before |

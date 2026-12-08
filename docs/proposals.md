@@ -259,7 +259,7 @@ choice never disappears silently.
 Then **ERPNext customisation** (each customisation's own
 price, or its days at the day rate), **Branch rollout** (the additional branches × the price per
 branch, or the ERP site's branch rate, `options.branch_rate`; with neither it says to set one and
-adds nothing), and the **Total before GST** in the ERP site's currency
+adds nothing), and the **Total before GST** (VAT for a Gulf division; `useTaxName` in `proposals.ts` names the tax from the active division's country: GST in India or with no division, VAT elsewhere) in the ERP site's currency
 (`options.currency`, INR when the site doesn't send it). A note says a module linked to an Item
 takes the segment's rate and that the quotation has the final figures. On **Generate** the basis and its
 prices go with the scoping; by Module the prices typed are set on the new proposal's modules by
@@ -300,7 +300,7 @@ points. In order:
    can't, its reason is shown in words. **No website** skips the read. Then what the client does
    and the industry, if still missing.
 2. **Pain points**, asked outright with multi-select chips (Manual payroll, No real-time stock,
-   GST filing is slow, Data in Excel; stored in English) plus a box for their own words or voice;
+   GST filing is slow (VAT … in a Gulf division), Data in Excel; stored in English) plus a box for their own words or voice;
    **Send** takes the picks and the text together, one a line in the profile.
 3. **What the client needs** (skipped when the requirements are filled) (typed, pasted or "Use the lead's notes"): kept as the requirements
    and, with the AI on, read into the form by the one extraction call (template, modules,
@@ -469,7 +469,7 @@ shows inline and stays on the page.
   the Acceptance. The Investment shows the pricing summary (`ProposalPricingSummary.vue`): the
   Quotation's number as a small staff-only reference linking to its desk form, its status, lines
   and discount, then the **net total, each tax line ("GST 18%") and the grand total**, the same
-  figures as the client's Investment section; "No GST on this price…" when it has no taxes.
+  figures as the client's Investment section; "No GST on this price…" (VAT for a Gulf division) when it has no taxes.
 - **Changes asked:** a revision the ERP site made because the client asked for changes shows who
   asked, when and their words at the top ("No reason given. Ask the client what to change." when
   they gave none).

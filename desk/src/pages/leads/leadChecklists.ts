@@ -9,6 +9,8 @@ export interface ChecklistItem {
   multiline?: boolean;
   /** a Yes / No question: what to ask for on a Yes (a link, say), if anything */
   detail?: string;
+  /** a Yes / No question: a file to attach on a Yes (the brochure), if any */
+  attach?: string;
 }
 
 export interface ChecklistColumn {
@@ -77,6 +79,10 @@ export interface YesNo {
   answer: "Yes" | "No" | "";
   /** asked for on a Yes */
   detail: string;
+  /** the File attached on a Yes (its name); the server fills in its link and file name */
+  file?: string;
+  file_url?: string;
+  file_name?: string;
   round?: number;
 }
 
@@ -204,6 +210,13 @@ export function formAnswers(
             done: !!(value as YesNo)?.done,
             answer: said === "Yes" || said === "No" ? said : "",
             detail: (value as YesNo)?.detail ?? "",
+            ...(item.attach
+              ? {
+                  file: (value as YesNo)?.file ?? "",
+                  file_url: (value as YesNo)?.file_url ?? "",
+                  file_name: (value as YesNo)?.file_name ?? "",
+                }
+              : {}),
             ...((value as YesNo)?.round
               ? { round: (value as YesNo).round }
               : {}),

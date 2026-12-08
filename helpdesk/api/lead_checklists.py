@@ -371,12 +371,20 @@ def printed_part(part: dict, answers: dict, meeting_no: int) -> dict | None:
 
 
 def yes_no_line(answer) -> str:
-    """ "Yes", "Yes: <detail>" or "No", translated; empty when not answered."""
+    """ "Yes", "Yes: <detail>" or "No", translated, a file attached named after it; empty
+    when not answered."""
     answer = answer if isinstance(answer, dict) else {}
     if answer.get("answer") not in ("Yes", "No"):
         return ""
     said = _(answer["answer"])
-    return f"{said}: {answer['detail']}" if answer.get("detail") else said
+    extra = [
+        answer.get("detail") or "",
+        _("{0} attached").format(answer["file_name"])
+        if answer.get("file_name")
+        else "",
+    ]
+    extra = " · ".join(part for part in extra if part)
+    return f"{said}: {extra}" if extra else said
 
 
 def check_line(label: str, answer) -> dict:

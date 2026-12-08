@@ -431,8 +431,8 @@ def job_row(job: str | None, settings=None):
 APPLICATIONS = (
     {
         "name": "TBO Support",
-        "note": "TBO Support's own AI: triage, drafts, summaries, tasks and chat.",
-        "purposes": ("triage", "draft", "summary", "task", "chat"),
+        "note": "TBO Support's own AI: triage, drafts, summaries, tasks, chat, and the Copilot assistant's replies to staff (Teams and the TBO Copilot panel, Phase 41).",
+        "purposes": ("triage", "draft", "summary", "task", "chat", "assistant"),
     },
     {
         "name": "Copilot worker",
@@ -475,6 +475,7 @@ DESKTOP_GATEWAY_NAMES = {
     "desktop_very_hard": "tbo-very-hard",
 }
 PURPOSE_LABELS = {
+    "assistant": "Copilot assistant",
     "desktop_simple": "Simple",
     "desktop_medium": "Medium",
     "desktop_hard": "Hard",

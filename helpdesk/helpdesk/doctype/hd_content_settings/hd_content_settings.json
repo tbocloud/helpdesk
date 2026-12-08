@@ -19,6 +19,9 @@
 		"portal_code_template_section",
 		"portal_code_subject",
 		"portal_code_message",
+		"manager_review_template_section",
+		"manager_review_subject",
+		"manager_review_message",
 		"last_run_section",
 		"last_alert_run_on",
 		"column_break_last_run",
@@ -112,7 +115,7 @@
 			"fieldtype": "Section Break",
 			"label": "Sign-in Code Email",
 			"collapsible": 1,
-			"description": "Placeholders: {customer}, {otp}, {otp_expiry_minutes}, {portal_link}. Leave empty to use the default."
+			"description": "Placeholders: {customer}, {otp}, {otp_expiry_hours}, {otp_expiry_minutes}, {portal_link}. The code works for 24 hours. Leave empty to use the default."
 		},
 		{
 			"fieldname": "portal_code_subject",
@@ -121,6 +124,23 @@
 		},
 		{
 			"fieldname": "portal_code_message",
+			"fieldtype": "Text Editor",
+			"label": "Message"
+		},
+		{
+			"fieldname": "manager_review_template_section",
+			"fieldtype": "Section Break",
+			"label": "Manager Approval Email",
+			"collapsible": 1,
+			"description": "Sent when posts go to a manager for approval. Placeholders: {posts}, {sent_by}, {otp}, {otp_expiry_hours}, {portal_link}. The code works for 24 hours. Leave empty to use the default."
+		},
+		{
+			"fieldname": "manager_review_subject",
+			"fieldtype": "Data",
+			"label": "Subject"
+		},
+		{
+			"fieldname": "manager_review_message",
 			"fieldtype": "Text Editor",
 			"label": "Message"
 		},
@@ -219,7 +239,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-10-06 18:00:00.000000",
+	"modified": "2026-12-07 15:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Content Settings",

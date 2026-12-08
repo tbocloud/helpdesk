@@ -73,6 +73,7 @@
   "feedback_project",
   "teams_section",
   "teams_bot_enabled",
+  "assistant_writes_replies",
   "teams_bot_app_id",
   "column_break_teams",
   "teams_bot_secret",
@@ -575,6 +576,13 @@
    "description": "Off: no Teams messages are sent. People get an email instead when Chat & Teams allows it, and nothing is posted in Teams channels."
   },
   {
+   "fieldname": "assistant_writes_replies",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Copilot writes its replies",
+   "description": "Phase 41: in Teams and the TBO Copilot panel, the AI writes each reply for the person who asked, from the facts the code gathered; buttons and approvals stay as they are. Off: Copilot's fixed sentences. Its model: Settings → AI models, purpose Copilot assistant."
+  },
+  {
    "fieldname": "teams_bot_app_id",
    "fieldtype": "Data",
    "label": "Bot app ID",
@@ -862,7 +870,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-07 16:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HDS Copilot Settings",

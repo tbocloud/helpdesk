@@ -3,8 +3,10 @@
 // hub-proposals-api.md).
 import type { Tone } from "@/components/tone";
 import { PROPOSAL_OPTIONS_CACHE } from "@/pages/divisions/divisions";
+import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { createResource, toast } from "frappe-ui";
+import { computed } from "vue";
 
 export type ProposalStatus =
   | "Draft"
@@ -125,6 +127,18 @@ export interface Questionnaire {
 
 /** Skipped: this client doesn't need the step. Not used: the chain started after it. */
 export type StepSkipStatus = "Skipped" | "Not used";
+/** The sales tax's name in the active division's country: GST in India, VAT in the Gulf
+ * divisions (KSA, UAE). Without a division the hub is India's, so GST. */
+export function useTaxName() {
+  const auth = useAuthStore();
+  return computed(() => {
+    const country = auth.divisions.find(
+      (d) => d.name === auth.activeDivision
+    )?.country;
+    return !country || country === "India" ? "GST" : "VAT";
+  });
+}
+
 /** a proposal made and sent by hand, recorded with the file that went */
 export const SENT_OUTSIDE = "Sent outside";
 /** that proposal accepted by the client, as a person recorded: done, and not undone */

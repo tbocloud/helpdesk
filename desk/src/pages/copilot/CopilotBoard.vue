@@ -75,6 +75,7 @@
           <BoardReleases v-else-if="tab === 'releases'" />
           <BoardSites v-else-if="tab === 'sites'" />
           <BoardCustomers v-else-if="tab === 'customers'" />
+          <BoardNotUnderstood v-else-if="tab === 'missed'" />
           <BoardKnownIssues v-else />
         </div>
       </div>
@@ -98,6 +99,7 @@ import { BOARD_API, useBoardRefresh } from "./boardMeta";
 import BoardApprovals from "./components/BoardApprovals.vue";
 import BoardCustomers from "./components/BoardCustomers.vue";
 import BoardKnownIssues from "./components/BoardKnownIssues.vue";
+import BoardNotUnderstood from "./components/BoardNotUnderstood.vue";
 import BoardReleases from "./components/BoardReleases.vue";
 import BoardSites from "./components/BoardSites.vue";
 import BoardWork from "./components/BoardWork.vue";
@@ -126,6 +128,7 @@ const TABS = [
   "sites",
   "customers",
   "issues",
+  "missed",
 ] as const;
 type Tab = typeof TABS[number];
 
@@ -134,15 +137,6 @@ const router = useRouter();
 const tab = computed<Tab>(() =>
   TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : "work"
 );
-const tabs = [
-  { label: __("Work"), value: "work" },
-  { label: __("Approvals"), value: "approvals" },
-  { label: __("Releases"), value: "releases" },
-  { label: __("Sites"), value: "sites" },
-  // adding a customer to Copilot: who is ready, and what each still lacks (Phase 30)
-  { label: __("Customers"), value: "customers" },
-  { label: __("Known issues"), value: "issues" },
-];
 function go(value: string) {
   router.replace({
     query: { ...route.query, tab: value === "work" ? undefined : value },
@@ -154,6 +148,20 @@ const summary = createResource({
   auto: true,
 });
 useBoardRefresh(summary);
+
+const tabs = computed(() => [
+  { label: __("Work"), value: "work" },
+  { label: __("Approvals"), value: "approvals" },
+  { label: __("Releases"), value: "releases" },
+  { label: __("Sites"), value: "sites" },
+  // adding a customer to Copilot: who is ready, and what each still lacks (Phase 30)
+  { label: __("Customers"), value: "customers" },
+  { label: __("Known issues"), value: "issues" },
+  // what the chat didn't understand, for the Agent Managers (Phase 41)
+  ...((summary.data as Summary | undefined)?.is_manager
+    ? [{ label: __("Not understood"), value: "missed" }]
+    : []),
+]);
 
 const strip = computed(() => {
   const s = summary.data as Summary | undefined;

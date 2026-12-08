@@ -532,7 +532,9 @@ _("Content Calendar") }}{% endblock %} {% block style %}
               const r = await call("verify_code", { email, code });
               if (r.success) {
                 // drop email/code_sent from the URL so a refresh doesn't land on the code step
-                location.replace(location.pathname);
+                // keep `customer`: the link opens the account the email was about
+                const account = params.get("customer");
+                location.replace(location.pathname + (account ? "?customer=" + encodeURIComponent(account) : ""));
                 return;
               }
               msg.className = "msg err";
@@ -568,7 +570,14 @@ _("Content Calendar") }}{% endblock %} {% block style %}
 
     // ---------------------------------------------------------- portal --
     function renderPortal() {
+      // a manager approves posts before they go to the client: those wait in Internal Review
+      const MANAGER = DATA.manager;
+      const AWAITING = MANAGER ? "Internal Review" : "Client Review";
+      const APPROVED = ["Manager Approved", "Head Review", "Approved", "Scheduled"];
+      const accountLabel = (a) => (DATA.account_labels || {})[a] || a;
       const STATUS = {
+        "Internal Review": { label: {{ _('Awaiting your approval')|tojson }}, tone: "warning", icon: "clock" },
+        "Manager Approved": { label: {{ _('Approved')|tojson }}, tone: "info", icon: "check" },
         "Client Review": { label: {{ _('Awaiting your review')|tojson }}, tone: "warning", icon: "clock" },
         "Changes Requested": { label: {{ _('Changes requested')|tojson }}, tone: "danger", icon: "pencil" },
         // the client approved; the agency's Digital Marketing Head gives it a last look
@@ -579,18 +588,25 @@ _("Content Calendar") }}{% endblock %} {% block style %}
       };
       const FILTERS = [
         { key: "all", label: {{ _('All')|tojson }}, match: () => true },
-        { key: "review", label: {{ _('Awaiting review')|tojson }}, match: (p) => p.status === "Client Review" },
+        { key: "review", label: {{ _('Awaiting review')|tojson }}, match: (p) => p.status === AWAITING },
         { key: "changes", label: {{ _('Changes requested')|tojson }}, match: (p) => p.status === "Changes Requested" },
-        { key: "approved", label: {{ _('Approved')|tojson }}, match: (p) => ["Head Review", "Approved", "Scheduled"].includes(p.status) },
+        { key: "approved", label: {{ _('Approved')|tojson }}, match: (p) => APPROVED.includes(p.status) },
         { key: "published", label: {{ _('Published')|tojson }}, match: (p) => p.status === "Published" },
       ];
       const posts = DATA.posts;
+      // a post without copy is named by its post type, then its ID, as in the desk
+      posts.forEach((p) => { p.title = p.title || p.format || p.name; });
       const selected = new Set();
       const monthKey = (p) => (p.publish_on || "").slice(0, 7);
       const months = [...new Set(posts.map(monthKey).filter(Boolean))].sort();
       const thisMonth = new Date().toISOString().slice(0, 7);
       let month = months.includes(thisMonth) ? thisMonth : (months.find((m) => m > thisMonth) || months[months.length - 1] || "all");
       let filter = "all";
+      // a manager was sent these posts to approve, whatever their month: open on them
+      if (MANAGER && posts.some((p) => p.status === AWAITING)) {
+        month = "all";
+        filter = "review";
+      }
       let activePost = null;
 
       const monthLabel = (key) => key === "all"
@@ -601,15 +617,23 @@ _("Content Calendar") }}{% endblock %} {% block style %}
       const initials = (name) => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
       const imageUrl = (post, file) => API + "get_image?post=" + encodeURIComponent(post) + "&file=" + encodeURIComponent(file);
 
+      // a manager's posts come from several clients: they can look at one at a time
+      const clientKey = (p) => p.branch || p.customer;
+      const clients = MANAGER ? [...new Set(posts.map(clientKey).filter(Boolean))].sort() : [];
+      let client = "all";
+
       function inMonth() {
-        return posts.filter((p) => month === "all" || monthKey(p) === month);
+        return posts.filter((p) =>
+          (month === "all" || monthKey(p) === month) && (client === "all" || clientKey(p) === client));
       }
 
       function render() {
         const scoped = inMonth();
+        // once the last post in a filter is decided, show them all instead of an empty list
+        if (filter !== "all" && !scoped.some(FILTERS.find((f) => f.key === filter).match)) filter = "all";
         const visible = scoped.filter(FILTERS.find((f) => f.key === filter).match);
-        const awaitingAll = posts.filter((p) => p.status === "Client Review").length;
-        const awaitingVisible = visible.filter((p) => p.status === "Client Review");
+        const awaitingAll = posts.filter((p) => p.status === AWAITING).length;
+        const awaitingVisible = visible.filter((p) => p.status === AWAITING);
         for (const name of [...selected]) {
           if (!awaitingVisible.some((p) => p.name === name)) selected.delete(name);
         }
@@ -619,15 +643,15 @@ _("Content Calendar") }}{% endblock %} {% block style %}
 
         app.innerHTML = `
           <header class="hd">
-            <div class="avatar" aria-hidden="true">${esc(initials(DATA.customer))}</div>
+            <div class="avatar" aria-hidden="true">${esc(initials(accountLabel(DATA.customer)))}</div>
             <div class="grow">
-              <h1>${esc(DATA.customer)}</h1>
-              <div class="meta">{{ _("Content calendar") }} · <span class="mono">${esc(DATA.email)}</span></div>
+              <h1>${esc(accountLabel(DATA.customer))}</h1>
+              <div class="meta">${MANAGER ? {{ _('Approve posts before they go to the client')|tojson }} : {{ _('Content calendar')|tojson }}} · <span class="mono">${esc(DATA.email)}</span></div>
             </div>
             ${DATA.customers.length > 1 ? `
               <label class="sr-only" for="sel-customer">{{ _("Account") }}</label>
               <select class="select" id="sel-customer">
-                ${DATA.customers.map((c) => `<option value="${esc(c)}" ${c === DATA.customer ? "selected" : ""}>${esc(c)}</option>`).join("")}
+                ${DATA.customers.map((c) => `<option value="${esc(c)}" ${c === DATA.customer ? "selected" : ""}>${esc(accountLabel(c))}</option>`).join("")}
               </select>` : ""}
             <button class="btn ghost" id="b-logout">${icon("logout")} {{ _("Sign out") }}</button>
           </header>
@@ -641,7 +665,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
 
           <section class="tiles" aria-label={{ _('Summary')|tojson }}>
             <div class="card tile"><p class="k">{{ _("Planned") }}</p><p class="v num">${scoped.length}</p><p class="s">${esc(monthLabel(month))}</p></div>
-            <div class="card tile"><p class="k">{{ _("Approved") }}</p><p class="v num">${count((p) => ["Head Review", "Approved", "Scheduled"].includes(p.status))}</p><p class="s">{{ _("ready to go out") }}</p></div>
+            <div class="card tile"><p class="k">{{ _("Approved") }}</p><p class="v num">${count((p) => APPROVED.includes(p.status))}</p><p class="s">{{ _("ready to go out") }}</p></div>
             <div class="card tile"><p class="k">{{ _("Published") }}</p><p class="v num">${count((p) => p.status === "Published")}</p><p class="s">{{ _("already live") }}</p></div>
             <div class="card tile"><p class="k">{{ _("Next post") }}</p><p class="v" style="font-size:15px;padding-top:4px;">${next ? esc(dayLabel(next.publish_on)) : "—"}</p><p class="s">${next ? esc(next.title) : {{ _('Nothing scheduled')|tojson }}}</p></div>
           </section>
@@ -655,6 +679,12 @@ _("Content Calendar") }}{% endblock %} {% block style %}
                 ${months.map((m) => `<option value="${m}" ${m === month ? "selected" : ""}>${esc(monthLabel(m))}</option>`).join("")}
               </select>
               <button class="btn sm ghost" id="b-next" aria-label={{ _('Next month')|tojson }} ${month === "all" || months.indexOf(month) >= months.length - 1 ? "disabled" : ""}>${icon("right")}</button>
+              ${MANAGER ? `
+                <label class="sr-only" for="sel-client">{{ _("Customer") }}</label>
+                <select class="select" id="sel-client">
+                  <option value="all" ${client === "all" ? "selected" : ""}>{{ _("All customers") }} (${posts.length})</option>
+                  ${clients.map((c) => `<option value="${esc(c)}" ${c === client ? "selected" : ""}>${esc(c)} (${posts.filter((p) => clientKey(p) === c).length})</option>`).join("")}
+                </select>` : ""}
             </div>
             <div class="chips" role="group" aria-label={{ _('Filter posts')|tojson }}>
               ${FILTERS.map((f) => {
@@ -672,7 +702,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
             </div>` : ""}
 
           <section id="list">${visible.length ? renderList(visible) : `
-            <div class="card empty"><p class="muted">${posts.length ? {{ _('No posts match this view.')|tojson }} : {{ _('Your team has not shared any posts yet.')|tojson }}}</p></div>`}
+            <div class="card empty"><p class="muted">${posts.length ? {{ _('No posts match this view.')|tojson }} : MANAGER ? {{ _('No posts are waiting for your approval.')|tojson }} : {{ _('Your team has not shared any posts yet.')|tojson }}}</p></div>`}
           </section>`;
         bind();
         updateBulk();
@@ -694,7 +724,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
 
       function renderPost(p) {
         const s = STATUS[p.status] || { label: p.status, tone: "info", icon: "clock" };
-        const awaiting = p.status === "Client Review";
+        const awaiting = p.status === AWAITING;
         const images = (p.images || []).map((f, i) => `
           <div class="shot">
             <button type="button" class="shot-img" data-view="${esc(p.name)}" data-index="${i}" aria-label="{{ _('View full size') }}: ${esc(p.title)} ${i + 1}">
@@ -707,7 +737,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
             <div class="post-hd">
               <div class="grow">
                 <h3 class="post-title" id="t-${esc(p.name)}">${esc(p.title)}</h3>
-                <p class="meta">${esc(p.platforms || p.channel)} · ${esc(p.format || "")}${p.publish_on ? ` · <span class="num">${esc(timeLabel(p.publish_on))}</span>` : ""}</p>
+                <p class="meta">${MANAGER ? `${esc(p.branch || p.customer)} · ` : ""}${esc(p.platforms || p.channel)} · ${esc(p.format || "")}${p.publish_on ? ` · <span class="num">${esc(timeLabel(p.publish_on))}</span>` : ""}</p>
               </div>
               <span class="pill ${s.tone}">${icon(s.icon)} ${esc(s.label)}</span>
             </div>
@@ -720,7 +750,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
               ${awaiting ? `
                 <label class="check"><input type="checkbox" data-select="${esc(p.name)}" ${selected.has(p.name) ? "checked" : ""}> {{ _("Select") }}</label>
                 <button class="btn sm primary" data-approve="${esc(p.name)}">${icon("check")} {{ _("Approve") }}</button>
-                <button class="btn sm" data-changes="${esc(p.name)}">${icon("pencil")} {{ _("Request changes") }}</button>` : ""}
+                ${MANAGER ? "" : `<button class="btn sm" data-changes="${esc(p.name)}">${icon("pencil")} {{ _("Request changes") }}</button>`}` : ""}
               <button class="btn sm ghost" data-comment="${esc(p.name)}">${icon("message")} {{ _("Comment") }}</button>
             </div>
           </article>`;
@@ -784,6 +814,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
         });
         on("sel-customer", "change", (e) => { location.href = "?customer=" + encodeURIComponent(e.target.value); });
         on("sel-month", "change", (e) => { month = e.target.value; render(); });
+        on("sel-client", "change", (e) => { client = e.target.value; render(); });
         on("b-prev", "click", () => { month = months[months.indexOf(month) - 1]; render(); });
         on("b-next", "click", () => { month = months[months.indexOf(month) + 1]; render(); });
         on("b-show-review", "click", () => { filter = "review"; month = "all"; render(); });

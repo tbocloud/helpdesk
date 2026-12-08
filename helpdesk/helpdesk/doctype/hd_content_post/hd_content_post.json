@@ -37,6 +37,12 @@
 		"reference_link",
 		"hashtags",
 		"brief",
+		"manager_section",
+		"manager_approvers",
+		"manager_requested_by",
+		"column_break_manager",
+		"manager_decided_by",
+		"manager_decided_on",
 		"approval_section",
 		"client_connection",
 		"client_approval_ref",
@@ -105,7 +111,7 @@
 			"fieldname": "status",
 			"fieldtype": "Select",
 			"label": "Status",
-			"options": "Idea\nDrafting\nDesign\nInternal Review\nClient Review\nChanges Requested\nHead Review\nApproved\nScheduled\nPublished\nCancelled",
+			"options": "Idea\nDrafting\nDesign\nInternal Review\nManager Approved\nClient Review\nChanges Requested\nHead Review\nApproved\nScheduled\nPublished\nCancelled",
 			"default": "Idea",
 			"reqd": 1,
 			"in_list_view": 1,
@@ -187,6 +193,46 @@
 			"fieldname": "hashtags",
 			"fieldtype": "Small Text",
 			"label": "Hashtags"
+		},
+		{
+			"fieldname": "manager_section",
+			"fieldtype": "Section Break",
+			"label": "Manager Approval",
+			"collapsible": 1
+		},
+		{
+			"fieldname": "manager_approvers",
+			"fieldtype": "Table",
+			"label": "Managers",
+			"options": "HD Customer Branch Approver",
+			"description": "The emails this post was sent to for manager approval. Each one signs in to /content-portal to approve it."
+		},
+		{
+			"fieldname": "manager_requested_by",
+			"fieldtype": "Link",
+			"options": "User",
+			"label": "Sent To Manager By",
+			"read_only": 1,
+			"no_copy": 1
+		},
+		{
+			"fieldname": "column_break_manager",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "manager_decided_by",
+			"fieldtype": "Data",
+			"options": "Email",
+			"label": "Manager Approved By",
+			"read_only": 1,
+			"no_copy": 1
+		},
+		{
+			"fieldname": "manager_decided_on",
+			"fieldtype": "Datetime",
+			"label": "Manager Approved On",
+			"read_only": 1,
+			"no_copy": 1
 		},
 		{
 			"fieldname": "approval_section",
@@ -455,7 +501,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-07 13:02:04.746475",
+	"modified": "2026-12-07 15:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Content Post",

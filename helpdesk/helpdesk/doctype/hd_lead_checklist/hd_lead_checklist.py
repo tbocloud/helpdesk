@@ -34,6 +34,9 @@ class HDLeadChecklist(Document):
         self.record_round()
         self.count_ticks()
 
+    def on_update(self):
+        self.attach_files()
+
     @staticmethod
     def name_for(lead: str, checklist: str) -> str:
         return f"{lead}-{re.sub(r'[^a-z]+', '-', checklist.lower()).strip('-')}"
@@ -194,7 +197,8 @@ class HDLeadChecklist(Document):
         }
 
     def clean_yes_no(self, item: dict, value, before) -> dict:
-        """Yes, No or not answered yet; the detail only with a Yes to a question asking it."""
+        """Yes, No or not answered yet; the detail and the file only with a Yes to a question
+        asking for them."""
         value = value if isinstance(value, dict) else {}
         answer = value.get("answer") if value.get("answer") in ("Yes", "No") else ""
         detail = (
@@ -202,11 +206,62 @@ class HDLeadChecklist(Document):
             if answer == "Yes" and item.get("detail")
             else ""
         )
-        return {
+        kept = {
             **self.ticked_box(bool(answer), before),
             "answer": answer,
             "detail": detail,
         }
+        if item.get("attach"):
+            kept.update(
+                self.clean_file(value.get("file") if answer == "Yes" else None, before)
+            )
+        return kept
+
+    def clean_file(self, name, before) -> dict:
+        """The File attached to a Yes: one this person uploaded and nobody has attached
+        elsewhere, or the one already kept. Its link and name come from the File itself."""
+        empty = {"file": "", "file_url": "", "file_name": ""}
+        if not name or not isinstance(name, str):
+            return empty
+        found = frappe.db.get_value(
+            "File",
+            name,
+            ["name", "file_url", "file_name", "owner", "attached_to_name"],
+            as_dict=True,
+        )
+        if not found:
+            return empty
+        already = isinstance(before, dict) and before.get("file") == name
+        unattached = found.owner == frappe.session.user and found.attached_to_name in (
+            None,
+            "",
+            self.name,
+        )
+        if not (already or unattached):
+            return empty
+        return {
+            "file": found.name,
+            "file_url": found.file_url,
+            "file_name": found.file_name,
+        }
+
+    def attach_files(self):
+        """Files kept in the answers are attached to the checklist, so they stay with it."""
+        answers = frappe.parse_json(self.answers) if self.answers else {}
+        for item_id, value in (answers or {}).items():
+            name = value.get("file") if isinstance(value, dict) else None
+            if not name:
+                continue
+            frappe.db.set_value(
+                "File",
+                name,
+                {
+                    "attached_to_doctype": self.doctype,
+                    "attached_to_name": self.name,
+                    "attached_to_field": item_id,
+                },
+                update_modified=False,
+            )
 
     def ticked_box(self, done, before) -> dict:
         """`done`, and the meeting it was first done in when it is."""
