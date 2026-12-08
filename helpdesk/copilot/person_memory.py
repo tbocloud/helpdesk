@@ -388,7 +388,9 @@ def maybe_summarise(user: str):
     from helpdesk.copilot.assistant import MESSAGE
 
     chats = _chats(user)
-    if not chats or frappe.cache.get_value(_failed_key(user)):
+    # expires=True: the mark is set with an expiry, so it is read from Redis each time (Frappe v15
+    # keeps a "not set" answer for the rest of the request otherwise)
+    if not chats or frappe.cache.get_value(_failed_key(user), expires=True):
         # the last try failed: the next one waits an hour, not one AI call per message
         return
     since = frappe.db.get_value(MEMORY, user, "summary_through")
