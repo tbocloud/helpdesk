@@ -1012,6 +1012,10 @@ const FIELDS = [
   "publish_on",
   "meta_publish_on",
   "meta_boosted",
+  "manager_decision",
+  "manager_feedback",
+  "manager_requested_by",
+  "head_feedback",
 ];
 
 const posts = createResource({

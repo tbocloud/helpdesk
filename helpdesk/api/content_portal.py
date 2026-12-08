@@ -25,6 +25,7 @@ from urllib.parse import quote
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Coalesce
 from frappe.rate_limiter import rate_limit
 from frappe.utils import cstr, get_datetime, get_fullname, get_url, now_datetime
 from frappe.utils.html_utils import sanitize_html
@@ -76,9 +77,17 @@ CLIENT_FIELDS = (
     "published_on",
 )
 # a manager reviews several clients' posts at once, so each says whose it is
-MANAGER_FIELDS = (*CLIENT_FIELDS, "customer", "branch")
+MANAGER_FIELDS = (
+    *CLIENT_FIELDS,
+    "customer",
+    "branch",
+    "manager_decision",
+    "manager_feedback",
+)
 # what a manager sees: the posts sent to them, until they go to the client
 MANAGER_STATUSES = (INTERNAL_REVIEW, MANAGER_APPROVED)
+# the manager's decisions that hand the post back to the team
+MANAGER_SENT_BACK = (MANAGER_CHANGES_DECISION, MANAGER_REJECTED_DECISION)
 # the account picker's entry for those posts
 MANAGER_ACCOUNT = "__manager__"
 # how many past managers the Send for manager approval dialog suggests
@@ -151,7 +160,8 @@ def portal_emails(customer: str, branch: str | None = None) -> list[str]:
 
 
 def manager_posts(email: str) -> list[str]:
-    """The posts sent to this email for manager approval that haven't gone to the client."""
+    """The posts sent to this email for manager approval that haven't gone to the client,
+    while that round is open (see HDContentPost.manager_round_open)."""
     Post = frappe.qb.DocType("HD Content Post")
     Manager = frappe.qb.DocType("HD Customer Branch Approver")
     return (
@@ -163,7 +173,13 @@ def manager_posts(email: str) -> list[str]:
         .where(Manager.parenttype == "HD Content Post")
         .where(Manager.parentfield == "manager_approvers")
         .where(Manager.email == normalize_email(email))
-        .where(Post.status.isin(MANAGER_STATUSES))
+        .where(
+            (Post.status == MANAGER_APPROVED)
+            | (
+                (Post.status == INTERNAL_REVIEW)
+                & (Coalesce(Post.manager_decision, "") == "")
+            )
+        )
         .run(pluck=True)
     )
 
@@ -235,9 +251,20 @@ def require_post(post: str):
 def session_sees(session: dict, doc) -> bool:
     """A client sees their posts once they reach the client; a manager sees the posts
     sent to them until then."""
-    if doc.status in CLIENT_STATUSES:
+    if doc.status in CLIENT_STATUSES and not sent_back_by_manager(doc):
         return session_reaches(session, doc)
-    return doc.status in MANAGER_STATUSES and doc.is_manager(session["email"])
+    return doc.manager_round_open() and doc.is_manager(session["email"])
+
+
+def sent_back_by_manager(post) -> bool:
+    """Changes Requested by the manager (or rejected): still the team's, and the client
+    never saw it, so it stays off the client's page. Only while their notes stand: going
+    to the client clears them, so a later client send-back is the client's again."""
+    return (
+        post.status == "Changes Requested"
+        and post.manager_decision in MANAGER_SENT_BACK
+        and bool(post.manager_feedback)
+    )
 
 
 def session_reaches(session: dict, doc) -> bool:
@@ -404,6 +431,12 @@ def get_portal_posts(account: str, session: dict) -> list[dict]:
     else:
         key = "customer" if account in session["customers"] else "branch"
         filters = {key: account, "status": ("in", CLIENT_STATUSES)}
+        # the same rule as sent_back_by_manager; "not in" counts an empty decision as none
+        or_filters = [
+            ["status", "!=", "Changes Requested"],
+            ["manager_decision", "not in", list(MANAGER_SENT_BACK)],
+            ["manager_feedback", "is", "not set"],
+        ]
         fields = CLIENT_FIELDS
     posts = frappe.get_all(
         "HD Content Post",
@@ -447,6 +480,7 @@ def approve_many(posts: str | list):
         posts = json.loads(posts)
     if len(posts) > MAX_POSTS:
         frappe.throw(_("Approve at most {0} posts at a time.").format(MAX_POSTS))
+    session = require_session()
     approved = []
     statuses = {}
     for post in posts:
@@ -467,7 +501,23 @@ def request_changes(post: str, notes: str):
     if not notes:
         frappe.throw(_("Tell us what should change."))
     session, doc = require_post(post)
-    doc.request_changes_from_portal(session["email"], notes)
+    if doc.status == INTERNAL_REVIEW:
+        doc.request_changes_as_manager(session["email"], notes)
+    else:
+        doc.request_changes_from_portal(session["email"], notes)
+    return {"success": True, "status": doc.status}
+
+
+@frappe.whitelist(  # portal clients have no user; the one-time-code session is checked inside - nosemgrep
+    allow_guest=True, methods=["POST"]
+)
+def reject(post: str, reason: str):
+    """A manager's outright no on a post in Internal Review; clients request changes instead."""
+    reason = cstr(reason).strip()
+    if not reason:
+        frappe.throw(_("Say why you are rejecting it."))
+    session, doc = require_post(post)
+    doc.reject_as_manager(session["email"], reason)
     return {"success": True, "status": doc.status}
 
 
@@ -521,6 +571,7 @@ def get_portal_access(
             "HD Content Post", account_filters(customer, branch, CLIENT_REVIEW)
         ),
         "ready": manager_approved(customer, branch, start=start, end=end),
+        "not_approved": manager_not_approved(customer, branch, start, end),
         "portal_url": get_url("/content-portal"),
     }
 
@@ -557,6 +608,49 @@ def manager_approved(
         order_by="publish_on asc",
         limit=MAX_POSTS,
     )
+
+
+def manager_not_approved(
+    customer: str, branch: str | None, start: str | None, end: str | None
+) -> list[dict]:
+    """The posts sent to a manager in the period that the manager hasn't approved: still
+    in Internal Review, or sent back with their notes; none for someone who can't change posts."""
+    if not can_edit_content():
+        return []
+    filters = account_filters(
+        customer, branch, ("in", (INTERNAL_REVIEW, "Changes Requested"))
+    )
+    if start and end:
+        filters["publish_on"] = ("between", [start, end])
+    posts = frappe.get_all(
+        "HD Content Post",
+        filters=filters,
+        fields=[
+            "name",
+            "title",
+            "format",
+            "branch",
+            "publish_on",
+            "status",
+            "manager_decision",
+            "manager_feedback",
+            "manager_requested_by",
+        ],
+        order_by="publish_on asc",
+        limit=MAX_POSTS,
+    )
+    # Internal Review counts only while a manager's round is open; Changes Requested is
+    # the manager's only while it carries their notes
+    return [
+        p
+        for p in posts
+        if (
+            p.status == INTERNAL_REVIEW
+            and p.manager_requested_by
+            and not p.manager_decision
+        )
+        or (p.status == "Changes Requested" and p.manager_feedback)
+    ]
 
 
 def send_to_client(posts: list[str]):

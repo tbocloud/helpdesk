@@ -310,16 +310,120 @@ class TestManagerApproval(FrappeTestCase):
             )
         )
 
-    def test_manager_cannot_ask_for_client_changes_and_client_waits(self):
+    def test_manager_requests_changes_and_the_client_never_sees_them(self):
         post = self.post("Eid offer")
         self.send(post)
         with self.manager_session():
             with self.assertRaises(frappe.ValidationError):
-                content_portal.request_changes(post.name, "Smaller logo")
-        # not the client's yet, before or after the manager approves it
+                content_portal.request_changes(post.name, "  ")
+            result = content_portal.request_changes(post.name, "Smaller logo")
+
+        self.assertEqual(result["status"], "Changes Requested")
+        post.reload()
+        self.assertEqual(post.manager_feedback, "Smaller logo")
+        self.assertEqual(post.manager_decision, "Changes Requested")
+        self.assertEqual(post.manager_decided_by, self.MANAGER)
+        self.assertFalse(post.client_feedback)
+        # the manager's notes stay in the building; the client's portal skips the post
+        self.assertNotIn("manager_feedback", content_portal.CLIENT_FIELDS)
         self.assertEqual(
             content_portal.get_portal_posts(CUSTOMER, {"customers": [CUSTOMER]}), []
         )
+        # the portal email shows it as not approved, with the notes, and can't send it
+        access = content_portal.get_portal_access(CUSTOMER)
+        self.assertEqual(access["ready"], [])
+        self.assertEqual(
+            [(p.name, p.manager_feedback) for p in access["not_approved"]],
+            [(post.name, "Smaller logo")],
+        )
+        # a new round for the manager starts clean
+        self.send(post)
+        post.reload()
+        self.assertFalse(post.manager_feedback)
+        self.assertFalse(post.manager_decision)
+
+    def test_manager_rejects_with_a_reason_and_the_post_stays_with_the_team(self):
+        post = self.post("Eid offer")
+        self.send(post)
+        with self.manager_session():
+            with self.assertRaises(frappe.ValidationError):
+                content_portal.reject(post.name, " ")
+            self.assertEqual(
+                content_portal.reject(post.name, "Wrong offer")["status"],
+                "Changes Requested",
+            )
+            # decided: it can't be approved or rejected again
+            with self.assertRaises(frappe.ValidationError):
+                content_portal.approve(post.name)
+
+        post.reload()
+        self.assertEqual(post.manager_decision, "Rejected")
+        self.assertEqual(post.manager_feedback, "Wrong offer")
+        client = {"email": CLIENT_EMAIL, "customers": [CUSTOMER], "branches": []}
+        self.assertEqual(content_portal.get_portal_posts(CUSTOMER, client), [])
+        with patch.object(content_portal, "get_session", return_value=client):
+            with self.assertRaises(frappe.DoesNotExistError):
+                content_portal.approve(post.name)
+        # the team can rework it and send it to a manager again
+        self.send(post)
+        post.reload()
+        self.assertEqual(post.status, "Internal Review")
+
+    def test_after_a_send_back_a_client_request_for_changes_is_the_clients(self):
+        post = self.post("Eid offer")
+        self.send(post)
+        with self.manager_session():
+            content_portal.reject(post.name, "Wrong offer")
+        post.reload()
+        post.status = "Client Review"
+        post.save()
+        client = {"email": CLIENT_EMAIL, "customers": [CUSTOMER], "branches": []}
+        with patch.object(content_portal, "get_session", return_value=client):
+            content_portal.request_changes(post.name, "New photo")
+
+        post.reload()
+        self.assertEqual(post.client_feedback, "New photo")
+        self.assertFalse(post.manager_feedback)
+        self.assertEqual(
+            [p.name for p in content_portal.get_portal_posts(CUSTOMER, client)],
+            [post.name],
+        )
+        self.assertTrue(content_portal.session_sees(client, post))
+
+    def test_a_manager_who_sent_it_back_does_not_see_the_rework_until_asked_again(self):
+        post = self.post("Eid offer")
+        self.send(post)
+        with self.manager_session():
+            content_portal.request_changes(post.name, "Smaller logo")
+        post.reload()
+        # the reworked post lands in Internal Review again without a new request
+        post.status = "Internal Review"
+        post.save()
+
+        self.assertEqual(content_portal.manager_posts(self.MANAGER), [])
+        with self.manager_session():
+            with self.assertRaises(frappe.DoesNotExistError):
+                content_portal.approve(post.name)
+        self.send(post)
+        self.assertEqual(content_portal.manager_posts(self.MANAGER), [post.name])
+
+    def test_approve_many_skips_a_post_another_manager_sent_back(self):
+        sent_back, waiting = self.post("One"), self.post("Two")
+        self.send(sent_back, waiting, emails=[self.MANAGER, self.OTHER_MANAGER])
+        with self.manager_session(self.OTHER_MANAGER):
+            content_portal.reject(sent_back.name, "Off brand")
+        with self.manager_session():
+            result = content_portal.approve_many([sent_back.name, waiting.name])
+
+        self.assertEqual(result["approved"], [waiting.name])
+
+    def test_approval_records_the_decision(self):
+        post = self.post("Eid offer")
+        self.send(post)
+        with self.manager_session():
+            content_portal.approve(post.name)
+        post.reload()
+        self.assertEqual(post.manager_decision, "Approved")
 
     def test_client_portal_email_sends_manager_approved_posts_on(self):
         approved, waiting = self.post("Approved"), self.post("Waiting")
@@ -329,6 +433,7 @@ class TestManagerApproval(FrappeTestCase):
 
         access = content_portal.get_portal_access(CUSTOMER)
         self.assertEqual([p.name for p in access["ready"]], [approved.name])
+        self.assertEqual([p.name for p in access["not_approved"]], [waiting.name])
         with patch.object(frappe, "sendmail") as sendmail:
             result = content_portal.send_portal_access(CUSTOMER, CLIENT_EMAIL)
 

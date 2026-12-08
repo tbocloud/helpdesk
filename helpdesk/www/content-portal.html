@@ -128,6 +128,24 @@ _("Content Calendar") }}{% endblock %} {% block style %}
     padding: 16px;
     margin-bottom: 10px;
   }
+  .btn.danger {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  }
+  .btn.danger:hover:not(:disabled) {
+    background: var(--danger-soft);
+  }
+  /* an approved or sent-back post is tinted, so its state shows at a glance */
+  .post.tone-success {
+    background: color-mix(in srgb, var(--success-soft) 80%, var(--surface));
+    border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+    border-top-color: var(--success);
+  }
+  .post.tone-danger {
+    background: color-mix(in srgb, var(--danger-soft) 70%, var(--surface));
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+    border-top-color: var(--danger);
+  }
   .post-hd {
     display: flex;
     align-items: flex-start;
@@ -451,6 +469,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
         left: '<path d="m15 18-6-6 6-6"/>',
         right: '<path d="m9 18 6-6-6-6"/>',
         alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',
+        x: '<path d="M18 6 6 18M6 6l12 12"/>',
       };
       const { esc, toast } = portalKit;
       const icon = portalKit.iconSet(ICONS);
@@ -723,7 +742,13 @@ _("Content Calendar") }}{% endblock %} {% block style %}
       }
 
       function renderPost(p) {
-        const s = STATUS[p.status] || { label: p.status, tone: "info", icon: "clock" };
+        const rejected = MANAGER && p.manager_decision === "Rejected";
+        const s = rejected
+          ? { label: {{ _('Rejected')|tojson }}, tone: "danger", icon: "x" }
+          : STATUS[p.status] || { label: p.status, tone: "info", icon: "clock" };
+        const tint = APPROVED.includes(p.status) || p.status === "Published"
+          ? "tone-success"
+          : p.status === "Changes Requested" ? "tone-danger" : "";
         const awaiting = p.status === AWAITING;
         const images = (p.images || []).map((f, i) => `
           <div class="shot">
@@ -733,7 +758,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
             <button type="button" class="btn sm" data-view="${esc(p.name)}" data-index="${i}">${icon("expand")} {{ _("View full size") }}</button>
           </div>`).join("");
         return `
-          <article class="card post" aria-labelledby="t-${esc(p.name)}">
+          <article class="card post ${tint}" aria-labelledby="t-${esc(p.name)}">
             <div class="post-hd">
               <div class="grow">
                 <h3 class="post-title" id="t-${esc(p.name)}">${esc(p.title)}</h3>
@@ -744,14 +769,15 @@ _("Content Calendar") }}{% endblock %} {% block style %}
             <div class="caption">${p.caption || ""}</div>
             ${p.hashtags ? `<p class="tags">${esc(p.hashtags)}</p>` : ""}
             ${images ? `<div class="images">${images}</div>` : ""}
-            ${p.status === "Changes Requested" && p.client_feedback ? `<div class="note"><b>{{ _("You asked for:") }}</b> ${esc(p.client_feedback)}</div>` : ""}
+            ${p.status === "Changes Requested" && (MANAGER ? p.manager_feedback : p.client_feedback) ? `<div class="note"><b>${rejected ? {{ _("You rejected it:")|tojson }} : {{ _("You asked for:")|tojson }}}</b> ${esc(MANAGER ? p.manager_feedback : p.client_feedback)}</div>` : ""}
             ${p.status === "Published" && /^https?:\/\//i.test(p.published_url || "") ? `<p class="meta" style="margin-top:10px;"><a href="${esc(p.published_url)}" target="_blank" rel="noopener">${icon("link")} {{ _("View the live post") }}</a></p>` : ""}
             <div class="actions">
               ${awaiting ? `
                 <label class="check"><input type="checkbox" data-select="${esc(p.name)}" ${selected.has(p.name) ? "checked" : ""}> {{ _("Select") }}</label>
                 <button class="btn sm primary" data-approve="${esc(p.name)}">${icon("check")} {{ _("Approve") }}</button>
-                ${MANAGER ? "" : `<button class="btn sm" data-changes="${esc(p.name)}">${icon("pencil")} {{ _("Request changes") }}</button>`}` : ""}
-              <button class="btn sm ghost" data-comment="${esc(p.name)}">${icon("message")} {{ _("Comment") }}</button>
+                <button class="btn sm" data-changes="${esc(p.name)}">${icon("pencil")} {{ _("Request changes") }}</button>
+                ${MANAGER ? `<button class="btn sm danger" data-reject="${esc(p.name)}">${icon("x")} {{ _("Reject") }}</button>` : ""}` : ""}
+              ${MANAGER ? "" : `<button class="btn sm ghost" data-comment="${esc(p.name)}">${icon("message")} {{ _("Comment") }}</button>`}
             </div>
           </article>`;
       }
@@ -860,11 +886,23 @@ _("Content Calendar") }}{% endblock %} {% block style %}
             b.disabled = false;
           }
         }));
-        app.querySelectorAll("[data-changes]").forEach((b) => b.addEventListener("click", () => openDialog("dlg-changes", b.dataset.changes)));
+        app.querySelectorAll("[data-changes]").forEach((b) => b.addEventListener("click", () => openChanges(b.dataset.changes, false)));
+        app.querySelectorAll("[data-reject]").forEach((b) => b.addEventListener("click", () => openChanges(b.dataset.reject, true)));
         app.querySelectorAll("[data-comment]").forEach((b) => b.addEventListener("click", () => openDialog("dlg-comment", b.dataset.comment)));
       }
 
       // ---------------------------------------------------------- dialogs --
+      // Request changes and a manager's Reject share one dialog: both send the post back with a note
+      let rejecting = false;
+      function openChanges(name, reject) {
+        rejecting = reject;
+        document.getElementById("dlg-changes-title").textContent = reject ? {{ _('Reject this post')|tojson }} : {{ _('Request changes')|tojson }};
+        document.getElementById("changes-notes").placeholder = reject ? {{ _('Say why it should not go out')|tojson }} : {{ _('Tell us what should change on this post')|tojson }};
+        document.getElementById("changes-submit").textContent = reject ? {{ _('Reject')|tojson }} : {{ _('Send to the team')|tojson }};
+        document.getElementById("changes-submit").classList.toggle("danger", reject);
+        document.getElementById("changes-submit").classList.toggle("primary", !reject);
+        openDialog("dlg-changes", name);
+      }
       function openDialog(id, name) {
         activePost = name;
         const dlg = document.getElementById(id);
@@ -880,17 +918,24 @@ _("Content Calendar") }}{% endblock %} {% block style %}
         e.preventDefault();
         const notes = document.getElementById("changes-notes").value.trim();
         const msg = document.getElementById("changes-msg");
-        if (!notes) { msg.textContent = {{ _('Tell us what should change.')|tojson }}; return; }
+        // the dialog can be closed and reopened for another post while this one is sent
+        const post = activePost, reject = rejecting;
+        if (!notes) { msg.textContent = reject ? {{ _('Say why you are rejecting it.')|tojson }} : {{ _('Tell us what should change.')|tojson }}; return; }
         const btn = document.getElementById("changes-submit");
         btn.disabled = true;
         try {
-          const r = await call("request_changes", { post: activePost, notes });
-          const p = byName(activePost);
+          const r = reject
+            ? await call("reject", { post, reason: notes })
+            : await call("request_changes", { post, notes });
+          const p = byName(post);
           p.status = r.status;
-          p.client_feedback = notes;
-          selected.delete(activePost);
-          document.getElementById("dlg-changes").close();
-          toast({{ _('Sent. The team will revise it.')|tojson }});
+          if (MANAGER) {
+            p.manager_feedback = notes;
+            p.manager_decision = reject ? "Rejected" : "Changes Requested";
+          } else p.client_feedback = notes;
+          selected.delete(post);
+          if (activePost === post) document.getElementById("dlg-changes").close();
+          toast(reject ? {{ _('Rejected. The team has your reason.')|tojson }} : {{ _('Sent. The team will revise it.')|tojson }});
           render();
         } catch (err) {
           msg.textContent = err.message;
@@ -904,11 +949,12 @@ _("Content Calendar") }}{% endblock %} {% block style %}
         const text = document.getElementById("comment-text").value.trim();
         const msg = document.getElementById("comment-msg");
         if (!text) { msg.textContent = {{ _('Write a comment first.')|tojson }}; return; }
+        const post = activePost;
         const btn = document.getElementById("comment-submit");
         btn.disabled = true;
         try {
-          await call("add_comment", { post: activePost, text });
-          document.getElementById("dlg-comment").close();
+          await call("add_comment", { post, text });
+          if (activePost === post) document.getElementById("dlg-comment").close();
           toast({{ _('Comment sent')|tojson }});
         } catch (err) {
           msg.textContent = err.message;

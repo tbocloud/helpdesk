@@ -42,7 +42,9 @@
 		"manager_requested_by",
 		"column_break_manager",
 		"manager_decided_by",
+		"manager_decision",
 		"manager_decided_on",
+		"manager_feedback",
 		"approval_section",
 		"client_connection",
 		"client_approval_ref",
@@ -228,11 +230,29 @@
 			"no_copy": 1
 		},
 		{
+			"fieldname": "manager_decision",
+			"fieldtype": "Select",
+			"label": "Manager Decision",
+			"options": "\nApproved\nChanges Requested\nRejected",
+			"read_only": 1,
+			"no_copy": 1,
+			"in_standard_filter": 1,
+			"description": "What the manager decided in the content portal this round. Rejected posts go back to the team as Changes Requested."
+		},
+		{
 			"fieldname": "manager_decided_on",
 			"fieldtype": "Datetime",
-			"label": "Manager Approved On",
+			"label": "Manager Decided On",
 			"read_only": 1,
 			"no_copy": 1
+		},
+		{
+			"fieldname": "manager_feedback",
+			"fieldtype": "Small Text",
+			"label": "Manager Feedback",
+			"read_only": 1,
+			"no_copy": 1,
+			"description": "What the manager asked to change, or why they rejected the post, in the content portal."
 		},
 		{
 			"fieldname": "approval_section",

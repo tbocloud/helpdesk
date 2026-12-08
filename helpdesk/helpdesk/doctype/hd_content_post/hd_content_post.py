@@ -42,6 +42,10 @@ HEAD_REVIEW = "Head Review"
 # a manager approved it in the content portal; it waits to be sent to the client
 INTERNAL_REVIEW = "Internal Review"
 MANAGER_APPROVED = "Manager Approved"
+# what the manager decided in the portal (`manager_decision`)
+MANAGER_APPROVED_DECISION = "Approved"
+MANAGER_CHANGES_DECISION = "Changes Requested"
+MANAGER_REJECTED_DECISION = "Rejected"
 # Posts in these statuses are done with, so they never need a reminder or a missed alert
 CLOSED_STATUSES = ("Published", "Cancelled")
 REMINDER_WINDOW_HOURS = 48
@@ -623,6 +627,8 @@ class HDContentPost(Document):
         ]
         if self.status == INTERNAL_REVIEW:
             users.append(self.owner)
+        if self.status == "Changes Requested" and self.manager_feedback:
+            users.append(self.manager_requested_by or self.owner)
         message = _("{0} ({1}) is now {2}: your turn.")
         if self.status == MANAGER_APPROVED:
             users.append(self.manager_requested_by or self.owner)
@@ -657,6 +663,7 @@ class HDContentPost(Document):
         self.head_decided_by = None
         self.head_decided_on = None
         self.head_feedback = None
+        self.manager_feedback = None
 
     # --- the copy ---
 
@@ -945,8 +952,19 @@ class HDContentPost(Document):
         self.manager_requested_by = frappe.session.user
         self.manager_decided_by = None
         self.manager_decided_on = None
+        self.manager_decision = None
+        self.manager_feedback = None
         self.status = INTERNAL_REVIEW
         self.save()
+
+    def manager_round_open(self) -> bool:
+        """The managers it was sent to may still see and decide on it: approved and not
+        yet sent to the client, or waiting in Internal Review with no decision yet. Once
+        they send it back, it stays out of their sight until a new request, even when the
+        reworked post lands in Internal Review again."""
+        return self.status == MANAGER_APPROVED or (
+            self.status == INTERNAL_REVIEW and not self.manager_decision
+        )
 
     def is_manager(self, email: str) -> bool:
         return email in {
@@ -954,17 +972,53 @@ class HDContentPost(Document):
         }
 
     def approve_as_manager(self, email: str):
-        if self.status != INTERNAL_REVIEW:
-            frappe.throw(
-                _("{0} is no longer waiting for your approval").format(self.label)
-            )
+        self.ensure_awaiting_manager()
         self.status = MANAGER_APPROVED
-        self.manager_decided_by = email
-        self.manager_decided_on = now_datetime()
+        self.record_manager_decision(email, MANAGER_APPROVED_DECISION)
         self.save(ignore_permissions=True)
         self.add_comment(
             "Info", _("Manager approved in the content portal ({0})").format(email)
         )
+
+    def request_changes_as_manager(self, email: str, notes: str):
+        """The manager's no: back to Changes Requested with what to change, for the team."""
+        self.send_back_as_manager(
+            email,
+            notes,
+            MANAGER_CHANGES_DECISION,
+            _("Manager requested changes in the content portal ({0}): {1}"),
+        )
+
+    def reject_as_manager(self, email: str, reason: str):
+        """The manager's outright no: the post goes back to the team marked Rejected, with
+        why. It stays on the board, to be reworked and sent to a manager again."""
+        self.send_back_as_manager(
+            email,
+            reason,
+            MANAGER_REJECTED_DECISION,
+            _("Manager rejected in the content portal ({0}): {1}"),
+        )
+
+    def send_back_as_manager(self, email: str, notes: str, decision: str, note: str):
+        """Changes Requested (which reopens the creative parts) with the manager's notes."""
+        self.ensure_awaiting_manager()
+        self.status = "Changes Requested"
+        self.record_manager_decision(email, decision)
+        self.manager_feedback = notes
+        self.save(ignore_permissions=True)
+        self.add_comment("Info", note.format(email, escape_html(notes)))
+
+    def ensure_awaiting_manager(self):
+        if self.status != INTERNAL_REVIEW or self.manager_decision:
+            frappe.throw(
+                _("{0} is no longer waiting for your approval").format(self.label)
+            )
+
+    def record_manager_decision(self, email: str, decision: str):
+        self.manager_decision = decision
+        self.manager_decided_by = email
+        self.manager_decided_on = now_datetime()
+        self.manager_feedback = None
 
 
 def project_customer_fields() -> list[str]:

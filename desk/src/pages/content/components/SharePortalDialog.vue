@@ -198,6 +198,66 @@
                 }}
               </p>
             </section>
+
+            <section
+              v-if="notApproved.length"
+              class="flex flex-col gap-2"
+              :aria-label="__('Not approved by the manager')"
+            >
+              <p class="text-sm font-medium text-ink-gray-8">
+                {{ __("Not approved by the manager · {0}", periodLabel) }}
+              </p>
+              <ul
+                class="flex max-h-60 flex-col divide-y divide-outline-gray-1 overflow-y-auto rounded-lg border border-outline-gray-2"
+              >
+                <li
+                  v-for="post in notApproved"
+                  :key="post.name"
+                  class="flex flex-col gap-1 px-3 py-2"
+                >
+                  <div class="flex items-center gap-3">
+                    <span
+                      class="w-28 shrink-0 font-mono text-xs tabular-nums text-ink-gray-6"
+                      >{{
+                        dayjs(post.publish_on).format("D MMM, h:mm A")
+                      }}</span
+                    >
+                    <span
+                      class="min-w-0 flex-1 truncate text-sm text-ink-gray-8"
+                    >
+                      {{ copyOf(post) }}
+                    </span>
+                    <span
+                      v-if="post.status === 'Internal Review'"
+                      class="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs text-warning"
+                    >
+                      <LucideClock class="size-3" aria-hidden="true" />
+                      {{ __("Waiting for manager") }}
+                    </span>
+                    <span
+                      v-else
+                      class="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-xs text-danger"
+                    >
+                      <LucidePencil class="size-3" aria-hidden="true" />
+                      {{ __("Changes requested") }}
+                    </span>
+                  </div>
+                  <p
+                    v-if="post.manager_feedback"
+                    class="pl-[7.75rem] text-p-xs text-ink-gray-6"
+                  >
+                    {{ post.manager_feedback }}
+                  </p>
+                </li>
+              </ul>
+              <p class="text-p-sm text-ink-gray-5">
+                {{
+                  __(
+                    "These stay with the team until the manager approves them."
+                  )
+                }}
+              </p>
+            </section>
           </template>
         </template>
 
@@ -261,6 +321,7 @@ import {
 } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucideClock from "~icons/lucide/clock";
 import LucideCopy from "~icons/lucide/copy";
 import LucideExternalLink from "~icons/lucide/external-link";
 import LucideMail from "~icons/lucide/mail";
@@ -275,12 +336,19 @@ interface ReadyPost {
   publish_on: string;
 }
 
+interface NotApprovedPost extends ReadyPost {
+  status: "Internal Review" | "Changes Requested";
+  manager_feedback?: string | null;
+}
+
 interface PortalAccess {
   enabled: boolean;
   emails: string[];
   posts_in_review: number;
   // manager-approved posts in the period, which this email can send to the client
   ready: ReadyPost[];
+  // the period's posts the manager hasn't approved, shown but not sendable
+  not_approved: NotApprovedPost[];
   portal_url: string;
 }
 
@@ -319,6 +387,9 @@ const access = createResource({
   },
 });
 const ready = computed<ReadyPost[]>(() => access.data?.ready || []);
+const notApproved = computed<NotApprovedPost[]>(
+  () => access.data?.not_approved || []
+);
 
 const email = computed(() =>
   choice.value === OTHER || !access.data?.emails.length

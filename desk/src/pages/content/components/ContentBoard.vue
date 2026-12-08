@@ -234,7 +234,7 @@
                 · {{ dayjs(p.publish_on).format("h:mm A") }}</span
               >
               <span class="ml-auto flex items-center gap-1">
-                <ClientApprovalChip :status="p.status" />
+                <ApprovalChips :post="p" />
                 <StatusPill :post="p" />
               </span>
             </span>
@@ -535,7 +535,7 @@
                   }}</time></span
                 >
                 <StatusPill :post="post" size="md" />
-                <ClientApprovalChip :status="post.status" />
+                <ApprovalChips :post="post" size="lg" />
                 <Tooltip
                   :text="
                     auth.canEditContent
@@ -899,8 +899,11 @@ import {
   type RolePerson,
   TEAM_ROLES,
   type TeamRole,
+  clientApproval,
+  clientAskedForChanges,
   clientOf,
   copyOf,
+  managerApproval,
 } from "../constants";
 import {
   boxStep,
@@ -916,7 +919,7 @@ import ChannelIcon from "./ChannelIcon.vue";
 import PostTypeIcon from "./PostTypeIcon.vue";
 import RoleBox from "./RoleBox.vue";
 import SpecialDayBadge from "./SpecialDayBadge.vue";
-import ClientApprovalChip from "./ClientApprovalChip.vue";
+import ApprovalChips from "./ApprovalChips.vue";
 import StatusPill from "./StatusPill.vue";
 
 const auth = useAuthStore();
@@ -995,8 +998,9 @@ function peopleOf(post: ContentPost, role: TeamRole): RolePerson[] {
 }
 
 type BaseFilter = "all" | "missed" | "upcoming" | "published" | "cancelled";
-// a status chip is "status:<status>", e.g. every Manager Approved entry
-type FilterKey = BaseFilter | `status:${string}`;
+// a status chip is "status:<status>", e.g. every Manager Approved entry; an approval
+// chip is "approval:<decision>", e.g. every entry the manager rejected
+type FilterKey = BaseFilter | `status:${string}` | `approval:${string}`;
 // the approval stages offered as chips, so a stage's entries can be picked together
 const STATUS_CHIPS = [
   "Internal Review",
@@ -1004,6 +1008,33 @@ const STATUS_CHIPS = [
   "Client Review",
   "Changes Requested",
   "Head Review",
+];
+// who decided what, which a status alone can't say (owner's request, 2026-12-08)
+const APPROVAL_CHIPS: {
+  key: string;
+  label: string;
+  match: (p: ContentPost) => boolean;
+}[] = [
+  {
+    key: "manager-approved",
+    label: __("Manager approved"),
+    match: (p) => managerApproval(p) === "approved",
+  },
+  {
+    key: "manager-rejected",
+    label: __("Manager rejected"),
+    match: (p) => managerApproval(p) === "rejected",
+  },
+  {
+    key: "manager-changes",
+    label: __("Manager changes"),
+    match: (p) => managerApproval(p) === "changes",
+  },
+  {
+    key: "client-changes",
+    label: __("Client changes"),
+    match: clientAskedForChanges,
+  },
 ];
 const filter = ref<FilterKey>("all");
 const showEarlier = ref(false);
@@ -1058,9 +1089,13 @@ const MATCHERS: Record<BaseFilter, (p: ContentPost) => boolean> = {
   cancelled: (p) => p.status === "Cancelled",
 };
 function matches(key: FilterKey, post: ContentPost) {
-  return key.startsWith("status:")
-    ? post.status === key.slice("status:".length)
-    : MATCHERS[key as BaseFilter](post);
+  if (key.startsWith("status:"))
+    return post.status === key.slice("status:".length);
+  if (key.startsWith("approval:"))
+    return !!APPROVAL_CHIPS.find((c) => `approval:${c.key}` === key)?.match(
+      post
+    );
+  return MATCHERS[key as BaseFilter](post);
 }
 
 const filterChips = computed(() =>
@@ -1083,6 +1118,11 @@ const filterChips = computed(() =>
         key: `status:${status}`,
         label: __(status),
         count: props.posts.filter((p) => p.status === status).length,
+      })),
+      ...APPROVAL_CHIPS.map((chip) => ({
+        key: `approval:${chip.key}`,
+        label: chip.label,
+        count: props.posts.filter(chip.match).length,
       })),
     ] as { key: FilterKey; label: string; count: number }[]
   ).filter((c) => c.key === "all" || c.key === filter.value || c.count)
@@ -1205,11 +1245,17 @@ const tiles = computed<Tile[]>(() => {
 });
 
 /** The card's tint: what needs chasing first, then how it went. */
+// an approval shows in the card's colour, so it is caught at a glance (owner's request,
+// 2026-12-08); a missed post stays red whatever was approved
 function entryTone(post: ContentPost) {
-  if (isMissed(post, now.value) || needsApprovalSoon(post, now.value))
-    return "danger";
+  if (isMissed(post, now.value)) return "danger";
   if (post.status === "Published") return "success";
   if (post.status === "Cancelled") return "neutral";
+  if (clientApproval(post.status) === "approved") return "approved";
+  const manager = managerApproval(post);
+  if (manager === "rejected") return "danger";
+  if (manager === "approved") return "approved";
+  if (needsApprovalSoon(post, now.value)) return "danger";
   return "info";
 }
 
@@ -1444,6 +1490,13 @@ function statusLine(post: ContentPost) {
 .entry-success {
   --tone: var(--success);
   --tone-soft: var(--success-soft);
+}
+/* approved by the manager or the client: a stronger green than published, to stand out */
+.entry.entry-approved {
+  --tone: var(--success);
+  --tone-soft: var(--success-soft);
+  background-color: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 55%, var(--outline-gray-2));
 }
 .entry-footer {
   background-color: var(--tone-soft);
