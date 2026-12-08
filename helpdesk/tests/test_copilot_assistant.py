@@ -67,6 +67,9 @@ class AssistantCase(FrappeTestCase):
         frappe.cache.delete_keys("copilot-chat:")
 
     def fake_ai(self, system_prompt, user_message, ticket_name=None, job=None):
+        if job == "assistant":
+            # the person's memory summary (Phase 41); the written reply is off in these tests
+            return {"response": {}, "cost": 0}
         self.assertEqual(job, "chat")
         if system_prompt == assistant.ANSWER_PROMPT:
             return {

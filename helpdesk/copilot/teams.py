@@ -948,6 +948,28 @@ def handle_activity(activity: dict) -> dict | None:
     return None
 
 
+# the address ends at the quote it started with: "…/O'Brien/report.pdf" keeps its apostrophe
+LINK_RE = re.compile(
+    r"""<a\b[^>]*?\bhref\s*=\s*(["'])(.+?)\1[^>]*>(.*?)</a>""", re.I | re.S
+)
+
+
+def message_text(html: str) -> str:
+    """The message's words with each link's address kept: a pull request pasted by its title is
+    a link in Teams, and its address says which one ("merge fix(copilot): … (https://github.com/…
+    /pull/7)", Phase 41)."""
+    from html import unescape
+
+    def keep(found):
+        url = unescape(found.group(2)).strip()
+        label = frappe.utils.strip_html_tags(found.group(3)).strip()
+        if not url.lower().startswith(("http://", "https://")) or url in label:
+            return found.group(3)
+        return f"{found.group(3)} ({url})"
+
+    return frappe.utils.strip_html_tags(LINK_RE.sub(keep, html or "")).strip()
+
+
 def answer_message(activity: dict | None = None, activity_key: str | None = None):
     """Background: a person's message read and answered in the same chat.
 
@@ -970,7 +992,7 @@ def answer_message(activity: dict | None = None, activity_key: str | None = None
         return
     chat = assistant.chat_for(user, "Teams")
     files = save_files(activity, chat)
-    text = frappe.utils.strip_html_tags(activity.get("text") or "").strip()
+    text = message_text(activity.get("text") or "")
     ticket = quoted_ticket(activity)
     try:
         if ticket:

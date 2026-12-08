@@ -240,12 +240,19 @@ file (`content-calendar-<start>-to-<end>.pdf`; one date for a day).
 - **The page:** A4 landscape, the site's default Letter Head (else the brand's logo and name),
   "Content Calendar", the period in words ("November 2026", "23 – 29 Nov 2026", "Mon 30 Nov
   2026") and the filters in words, four counts (posts, published, missed, awaiting client), then
-  the table with its headings on every page; a footer with who made it, when, and the page
-  number (`helpdesk/templates/content_sheet_pdf.html`, the timesheet report's layout).
+  the table with its headings on every page; a footer with the title, period, who made it,
+  when, and the page number, without the brand name (the owner's request of 2026-12-08)
+  (`helpdesk/templates/content_sheet_pdf.html`, the timesheet report's layout).
+- **Long posts:** wkhtmltopdf prints a table row taller than the page under the repeated
+  headings (the copy overprinted "COPY"). So `lines_of` cuts the concept, copy and sub copy
+  into pieces of about 600 characters (`PIECE_CHARS`; between lines, else at a sentence's end,
+  else between words) and the post prints as several rows: the first with every column, the
+  rest only the concept and copy going on, the rule under the last.
 - Where wkhtmltopdf isn't installed the same page opens ready to print
   (`helpdesk.utils.send_report_pdf`).
-- **Jinja note:** a row's copy is `copy_text`, not `copy`: in the template `row.copy` is the
-  dictionary's own `copy` method, and the PDF printed "<built-in method copy…>".
+- **Jinja note:** a row's copy is `copy_text`, not `copy`, and a piece of it is `line.piece`:
+  in the template `row.copy` is the dictionary's own `copy` method, and the PDF printed
+  "<built-in method copy…>".
 
 ## Tasks view
 

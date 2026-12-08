@@ -154,7 +154,7 @@ class TestPullRequestFlow(GitHubSyncCase):
         self.assertEqual(self.rows()[0].review_state, "Review requested")
         self.assertTrue(
             any(
-                "PR #7 ready for review" in m
+                "helpdesk #7 ready for review" in m
                 for m in get_reminder_messages(LEAD[0], self.task)
             )
         )
@@ -194,7 +194,7 @@ class TestPullRequestFlow(GitHubSyncCase):
         self.assertEqual(self.rows()[0].ci_state, "Failing")
         self.assertTrue(
             any(
-                "CI failing on PR #7" in m
+                "CI failing on helpdesk #7" in m
                 for m in get_reminder_messages(DEV[0], self.task)
             )
         )
@@ -254,7 +254,7 @@ class TestPullRequestFlow(GitHubSyncCase):
         self.assertEqual(task.hold_reason, "Other")
         self.assertEqual(
             task.hold_note,
-            "PR #7 closed without merging: Invoice print format",
+            "helpdesk #7 closed without merging: Invoice print format",
         )
         self.assertEqual(self.rows()[0].state, "Closed")
         self.assertTrue(get_reminder_messages(LEAD[0], self.task))
@@ -266,6 +266,32 @@ class TestPullRequestFlow(GitHubSyncCase):
 
         self.assertEqual(self.status(), "Working")
         self.assertEqual(self.rows()[0].state, "Open")
+
+    def test_reopening_lifts_a_hold_written_before_phase_41(self):
+        # the hold note then began "PR #7", without the repository's name
+        self.send("pull_request", "opened")
+        self.send("pull_request", "closed", closed=True)
+        frappe.db.set_value(
+            "Task",
+            self.task,
+            "hold_note",
+            "PR #7 closed without merging: Invoice print format",
+        )
+        self.send("pull_request", "reopened")
+
+        self.assertEqual(self.status(), "Working")
+
+    def test_review_notice_names_the_pull_request_before_the_task(self):
+        self.send("pull_request", "opened", title="fix: invoice totals")
+        self.send("pull_request", "review_requested", title="fix: invoice totals")
+
+        self.assertTrue(
+            any(
+                "helpdesk #7 ready for review: fix: invoice totals (task: Invoice print format)"
+                in m
+                for m in get_reminder_messages(LEAD[0], self.task)
+            )
+        )
 
     def test_merged_reference_only_comments(self):
         self.send("pull_request", "opened", body=f"Part of {self.task}")
