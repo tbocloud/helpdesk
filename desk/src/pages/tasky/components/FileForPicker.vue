@@ -20,7 +20,7 @@
       >
         <input
           type="checkbox"
-          class="size-4 shrink-0 rounded accent-brand focus:outline-none"
+          class="size-4 shrink-0 rounded text-brand focus:outline-none"
           :checked="modelValue.includes(person.user)"
           @change="toggle(person.user)"
         />
