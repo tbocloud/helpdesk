@@ -24,11 +24,12 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Count
 from frappe.utils import (
+    add_months,
     add_to_date,
     cint,
     escape_html,
     get_datetime,
-    get_first_day,
+    getdate,
     now_datetime,
     nowdate,
     validate_email_address,
@@ -167,14 +168,22 @@ def within_contact_limit(settings, row) -> bool:
     return True
 
 
-def month_answers() -> int:
-    """The job's answers this calendar month (the AI usage log), counted again at most every
-    minute."""
+def _this_month() -> str:
+    return nowdate()[:7]
+
+
+def month_answers(month: str | None = None) -> int:
+    """The job's answers in `month` ("2026-12"; this month by default), from the AI usage log,
+    counted again at most every minute. Each month has its own cached count, so the count of the
+    month before never starts the next one."""
+    month = month or _this_month()
     cache = frappe.cache()
+    key = f"{MONTH_KEY}:{month}"
     # with an expiry: never kept in this process's own cache
-    cached = cache.get_value(MONTH_KEY, expires=True)
+    cached = cache.get_value(key, expires=True)
     if cached is not None:
         return cint(cached)
+    first = getdate(f"{month}-01")
     log = frappe.qb.DocType(USAGE_LOG)
     count = cint(
         (
@@ -182,15 +191,16 @@ def month_answers() -> int:
             .select(Count(log.name))
             .where(log.job == JOB)
             .where(log.status == "Success")
-            .where(log.creation >= get_first_day(nowdate()))
+            .where(log.creation >= first)
+            .where(log.creation < add_months(first, 1))
         ).run()[0][0]
     )
-    cache.set_value(MONTH_KEY, count, expires_in_sec=MONTH_SECONDS)
+    cache.set_value(key, count, expires_in_sec=MONTH_SECONDS)
     return count
 
 
-def _month_taken_name() -> str:
-    return f"{MONTH_TAKEN_KEY}{nowdate()[:7]}"
+def _month_taken_name(month: str | None = None) -> str:
+    return f"{MONTH_TAKEN_KEY}{month or _this_month()}"
 
 
 def reserve_month_answer(settings) -> bool:
@@ -199,9 +209,11 @@ def reserve_month_answer(settings) -> bool:
     when the month's key is new or Redis lost it."""
     cap = limit(settings, "ai_month_cap")
     cache = frappe.cache()
-    key = cache.make_key(_month_taken_name())
+    # one month for both: the key and the count that starts it
+    month = _this_month()
+    key = cache.make_key(_month_taken_name(month))
     cache.set(
-        key, month_answers(), ex=MONTH_TAKEN_SECONDS, nx=True
+        key, month_answers(month), ex=MONTH_TAKEN_SECONDS, nx=True
     )  # the site's own key (make_key) - nosemgrep
     if cache.incr(key) <= cap:
         return True

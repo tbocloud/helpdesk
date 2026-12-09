@@ -7,6 +7,7 @@ import os
 from unittest.mock import patch
 
 import frappe
+from frappe.cache_manager import clear_doctype_map
 
 from helpdesk.api import customer_chats
 from helpdesk.copilot import conversation, runs
@@ -193,8 +194,49 @@ class TestUnreadableFile(CustomerChatsCase):
             frappe.db.get_value(conversation.MESSAGE, message.name, "delivered"), 0
         )
 
+    def test_the_resend_goes_on_past_a_file_it_cant_read(self):
+        from helpdesk.copilot import delivery
+
+        self.gathered()
+        doc = self.doc()
+        older = conversation._record(doc, "Agent", "Text", "Here is the file")
+        newer = conversation._record(doc, "Agent", "Text", "And a line after it")
+
+        def files_of(conn, message):
+            if message.name == older.name:
+                raise OSError("the file is gone")
+            return []
+
+        self.pushed.clear()
+        with patch.object(conversation, "_files_to_send", side_effect=files_of), patch(
+            "helpdesk.ticket_puller._log_once"
+        ) as logged:
+            delivery.resend_undelivered(
+                now=frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=5)
+            )
+        sent = [p["hub_ref"] for method, p in self.pushed if method == "post_message"]
+        # the site isn't down: the newer message still goes, the older one waits
+        self.assertIn(newer.name, sent)
+        self.assertNotIn(older.name, sent)
+        self.assertEqual(
+            frappe.db.get_value(conversation.MESSAGE, older.name, "delivered"), 0
+        )
+        self.assertEqual(
+            frappe.db.get_value(conversation.MESSAGE, newer.name, "delivered"), 1
+        )
+        titles = [c.args[0] for c in logged.call_args_list]
+        self.assertEqual(
+            titles, [f"Copilot chat message's file could not be read: {older.name}"]
+        )
+
 
 class TestOtherOpenTickets(CustomerChatsCase):
+    def setUp(self):
+        # after the rollback: the team's assignment rule must leave Frappe's cached rule list too,
+        # or the next module's tickets look for a rule that is gone
+        self.addCleanup(clear_doctype_map, "Assignment Rule", "HD Ticket")
+        super().setUp()
+
     def test_only_tickets_the_person_may_read_are_listed(self):
         viewer = make_agent("cc-viewer@example.com")
         other = make_agent("cc-other-team@example.com")

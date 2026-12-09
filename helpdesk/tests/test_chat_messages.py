@@ -221,6 +221,28 @@ class TestTheReplyWindow(MessagesCase):
             get_datetime(kept(self.mid + 1).sent_at) + timedelta(hours=24),
         )
 
+    def test_a_message_without_its_time_doesnt_hold_back_a_known_one(self):
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
+            # Chatwoot gave no time: shown at the time it was kept, the window stays shut
+            self.send(
+                content="No time on this one",
+                msg_created_at=None,
+                channel="Channel::Whatsapp",
+            )
+            self.assertIsNone(self.row().window_closes_at)
+            # a message sent a moment earlier, with its time, reaches us after it
+            self.send(
+                message_id=self.mid + 1,
+                content="Sent a moment before",
+                msg_created_at=epoch(now - timedelta(seconds=30)),
+                channel="Channel::Whatsapp",
+            )
+        self.assertEqual(
+            get_datetime(self.row().window_closes_at),
+            get_datetime(kept(self.mid + 1).sent_at) + timedelta(hours=24),
+        )
+
 
 class TestDelivery(MessagesCase):
     def setUp(self):
@@ -844,6 +866,26 @@ class TestMessagesScreen(TicketsCase):
         )
         # the team change ran the ticket's own update (its assignment rule)
         self.assertEqual(on_update.call_count, 1)
+
+    def test_someone_who_may_not_change_the_ticket_cant_assign_it(self):
+        from helpdesk.api import messages
+
+        team = make_team(f"Messages refused {self.cid}", members=[])
+        before = frappe.db.get_value("HD Ticket", self.ticket_name, "agent_group")
+        real = frappe.has_permission
+
+        def no_write_on_tickets(*args, **kwargs):
+            if args[:2] == ("HD Ticket", "write"):
+                return False
+            return real(*args, **kwargs)
+
+        with patch.object(
+            messages.frappe, "has_permission", side_effect=no_write_on_tickets
+        ), self.assertRaises(frappe.PermissionError):
+            messages.assign(self.chat, team=team.name)
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", self.ticket_name, "agent_group"), before
+        )
 
     def test_only_managers_and_the_front_desk_may_use_it(self):
         from helpdesk.api import messages

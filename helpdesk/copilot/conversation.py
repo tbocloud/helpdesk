@@ -1465,8 +1465,13 @@ def _files_to_send(conn, message) -> list[dict]:
     return sent
 
 
+class UnreadableFile(Exception):
+    """A message's file can't be read now: the message waits, but its site isn't down."""
+
+
 def _deliver(doc, message, quiet: bool = False) -> bool:
-    """`quiet`: the caller logs a failure once (the five-minute resend)."""
+    """`quiet`: the caller logs a failure once (the five-minute resend), and a file that can't be
+    read is raised as UnreadableFile, so the resend goes on with the site's other messages."""
     if doc.channel == "TBO Chat":
         return _deliver_to_tbo_chat(doc, message)
     conn = frappe.get_doc("HDS Support Connection", doc.connection)
@@ -1482,13 +1487,14 @@ def _deliver(doc, message, quiet: bool = False) -> bool:
     }
     try:
         files = _files_to_send(conn, message)
-    except Exception:
+    except Exception as error:
         # a file that can't be read now is no outage of the site: the message stays undelivered,
         # and the resend tries again
-        if not quiet:
-            frappe.log_error(
-                title=f"Copilot chat message's file could not be read: {message.name}"
-            )
+        if quiet:
+            raise UnreadableFile(message.name) from error
+        frappe.log_error(
+            title=f"Copilot chat message's file could not be read: {message.name}"
+        )
         return False
     if files:
         payload["files"] = files

@@ -225,6 +225,36 @@ class TestTheLimits(ReceptionistCase):
         frappe.cache().delete_keys(ai_receptionist.MONTH_KEY)
         self.assertEqual(ai_receptionist.month_answers(), before + 2)
 
+    def test_a_new_month_starts_from_its_own_count(self):
+        # months far ahead, so the real month's counters are never touched
+        cache = frappe.cache()
+        self.addCleanup(cache.delete_keys, ai_receptionist.MONTH_KEY)
+        self.addCleanup(cache.delete_keys, ai_receptionist.MONTH_TAKEN_KEY)
+        self.addCleanup(cache.delete_keys, ai_receptionist.CAP_TOLD_KEY)
+        cap = frappe._dict(ai_month_cap=2)
+        # March reaches the cap in its last seconds
+        for _ in range(2):
+            log = frappe.get_doc(
+                {
+                    "doctype": "HDS AI Usage Log",
+                    "model": "test-model",
+                    "job": "inbox_reply",
+                    "status": "Success",
+                    "input_tokens": 10,
+                    "output_tokens": 10,
+                }
+            ).insert(ignore_permissions=True)
+            log.db_set("creation", "2031-03-31 23:59:50", update_modified=False)
+        with patch.object(ai_receptionist, "nowdate", return_value="2031-03-31"):
+            self.assertEqual(ai_receptionist.month_answers(), 2)  # counted and cached
+        # ten seconds later it is April: March's cached count doesn't start April's
+        with patch.object(
+            ai_receptionist, "nowdate", return_value="2031-04-01"
+        ), patch.object(frappe, "log_error"):
+            self.assertTrue(ai_receptionist.reserve_month_answer(cap))
+            self.assertTrue(ai_receptionist.reserve_month_answer(cap))
+            self.assertFalse(ai_receptionist.reserve_month_answer(cap))
+
     def test_blank_limits_mean_the_defaults(self):
         blank = frappe._dict(ai_contact_per_minute=0)
         self.assertEqual(ai_receptionist.limit(blank, "ai_contact_per_minute"), 5)

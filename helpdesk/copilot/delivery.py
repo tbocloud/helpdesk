@@ -95,6 +95,15 @@ def _messages(since, before, deadline: float) -> int:
                     f"copilot_resend:{doc.connection}",
                 )
             frappe.db.commit()  # one message at a time - nosemgrep
+        except conversation.UnreadableFile:
+            # this message's file, not the site: the site's other messages still go. Told once
+            # while the resend keeps trying it
+            _log_once(
+                f"Copilot chat message's file could not be read: {row.name}",
+                f"copilot_resend_file:{row.name}",
+                seconds=WINDOW_DAYS * 86400,
+            )
+            frappe.db.commit()  # the log, one message at a time - nosemgrep
         except Exception:
             frappe.db.rollback()
             frappe.log_error(title=f"Copilot could not send {row.name} again")

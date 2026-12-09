@@ -1,6 +1,7 @@
 """Messages, step 7 (docs/messages.md): which inboxes feed Messages, the response target, the
 signature on replies, and spam."""
 
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import frappe
@@ -14,7 +15,7 @@ from helpdesk.test_utils import (
     make_team,
     send_chatwoot_webhook,
 )
-from helpdesk.tests.test_chat_messages import MESSAGE, TicketsCase, kept
+from helpdesk.tests.test_chat_messages import MESSAGE, TicketsCase, epoch, kept
 
 CONVERSATION = "HD Chat Conversation"
 # the live TBO Chat's inboxes, as GET /inboxes answers
@@ -254,6 +255,31 @@ class TestResponseTarget(SettingsCase):
 
         messages.send_message(self.chat, "Hello, I'm here")
         self.assertIsNone(self.row().waiting_since)
+
+    def test_a_late_message_a_person_already_answered_starts_no_wait(self):
+        from helpdesk.api import messages
+
+        utc_now = datetime.now(timezone.utc).replace(tzinfo=None)
+        # the customer's first message came 5 minutes ago; a person answers now
+        frappe.db.set_value(
+            CONVERSATION,
+            self.chat,
+            "customer_last_message_at",
+            add_to_date(now_datetime(), minutes=-5),
+        )
+        messages.send_message(self.chat, "Hello, I'm here")
+        self.assertIsNone(self.row().waiting_since)
+        # a message they sent 30 seconds before that answer reaches us only now
+        self.send(
+            message_id=self.mid + 1,
+            inbox_id=6,
+            channel=CHANNELS[6],
+            content="One more thing",
+            msg_created_at=epoch(utc_now - timedelta(seconds=30)),
+        )
+        self.assertEqual(kept(self.mid + 1).content, "One more thing")
+        self.assertIsNone(self.row().waiting_since)
+        self.assertEqual(self.row().waiting_on, "Customer")
 
     def test_a_chat_with_a_person_over_the_target_shows_in_the_list_and_sidebar(self):
         from helpdesk.api import messages
