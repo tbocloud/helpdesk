@@ -464,7 +464,8 @@ def get_ticket_chat(ticket: str) -> dict:
     page: the whole chat, earlier tickets' part included, with where this ticket starts
     (`starts_at`), and how a person replies from there (`reply`).
 
-    Whoever may read the ticket may read its chat, whether or not they use the Messages screen.
+    Whoever may read the ticket may read its chat, whether or not they use the Messages screen; a
+    purpose only its team sees (phase 34, a job chat) stays hidden from everyone else (`hidden`).
     `chat` is None for a ticket with no kept chat, or while the Messages section is off (nothing
     new is kept then)."""
     ticket = str(ticket or "")
@@ -473,12 +474,14 @@ def get_ticket_chat(ticket: str) -> dict:
             _("Ticket {0} was not found.").format(ticket), frappe.DoesNotExistError
         )
     frappe.has_permission("HD Ticket", "read", doc=ticket, throw=True)
-    nothing = {"chat": None}
+    nothing = {"chat": None, "hidden": False}
     if not chat_messages.enabled():
         return nothing
     row = _ticket_conversation(ticket)
     if not row:
         return nothing
+    if not inbox_purposes.may_see_chat(row):
+        return {"chat": None, "hidden": True}
     messages, more = _ticket_messages(row.name, ticket)
     if not messages:
         return nothing
@@ -506,6 +509,7 @@ def get_ticket_chat(ticket: str) -> dict:
             "why_no_reply": why,
             "open_in_messages": reply == "messages",
         },
+        "hidden": False,
     }
 
 
@@ -1010,10 +1014,12 @@ def ai_draft(name: str) -> dict:
     chat = _chat(name)
     if not is_ai_configured():
         frappe.throw(_("AI isn't set up. Add an API key in Settings → AI providers."))
-    if not ai_receptionist.within_month_cap(chat.settings):
+    if not ai_receptionist.reserve_month_answer(chat.settings):
         frappe.throw(_("The AI receptionist reached its monthly cap."))
     text = ai_receptionist.make_draft(chat)
     if text is None:
+        # no draft: the month's answer it took goes back
+        ai_receptionist.release_month_answer()
         frappe.throw(
             _("The AI couldn't draft a reply just now. Try again in a moment.")
         )

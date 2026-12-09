@@ -40,6 +40,13 @@ from helpdesk.test_utils import (
 )
 from helpdesk.tests.test_chat_messages import TicketsCase
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, CALL_AI
+from helpdesk.tests.test_inbox_purposes import (
+    SUMMARY_AI,
+    FakeAI,
+    PurposesCase,
+    reading,
+    reply,
+)
 
 ACCOUNT = "HD Messaging Account"
 MESSAGE = "HD Chat Message"
@@ -140,6 +147,8 @@ class WhatsAppFakes:
 class WhatsAppCase(WhatsAppFakes, TicketsCase):
     def setUp(self):
         super().setUp()
+        # nothing read by the AI here: phase 34's switch off
+        enable_chatwoot_bridge(purposes_on=0)
         self.use_whatsapp()
 
 
@@ -553,6 +562,18 @@ class TestTheTimeMetaGivesDecides(WhatsAppCase):
         self.assertTrue(direct.newer_message(row, {"id": late.chatwoot_message_id}))
         self.assertFalse(direct.newer_message(row, {"id": first.chatwoot_message_id}))
         self.assertEqual([m["text"]["body"] for m in self.graph.sent()], ["Got it."])
+
+    def test_the_receptionists_check_reads_the_time_too(self):
+        from helpdesk import ai_receptionist
+
+        now = int(time.time())
+        newer = wa_message(self.number, text={"body": "Second"}, timestamp=now)
+        older = wa_message(self.number, text={"body": "First"}, timestamp=now - 30)
+        self.deliver([newer])
+        self.deliver([older])
+        chat = self.chat()
+        late = self.kept(older["id"])[0].chatwoot_message_id
+        self.assertTrue(ai_receptionist.newer_message(chat, {"id": late}))
 
 
 class TestFilesFromMeta(WhatsAppCase):
@@ -1076,17 +1097,28 @@ class TestTheAccountsSettings(WhatsAppCase):
         )
 
 
-class TestOneMessageAllTheWay(WhatsAppCase):
-    """A customer's WhatsApp message straight from Meta: kept, a Messages ticket, and the AI
-    receptionist's answer sent back by the WhatsApp sender."""
+class TestOneMessageAllTheWay(WhatsAppFakes, PurposesCase):
+    """A customer's WhatsApp message straight from Meta: kept, a Messages ticket, its purpose
+    read, and the AI receptionist's answer sent back by the WhatsApp sender."""
 
-    def test_kept_ticketed_and_answered_on_whatsapp(self):
+    def setUp(self):
+        super().setUp()
+        self.use_whatsapp()
+
+    def test_kept_ticketed_read_and_answered_on_whatsapp(self):
+        from helpdesk import ai_receptionist
+
+        ai = FakeAI(
+            read=reading(self.sales, 92, name="Anita", company="Gulf Traders"),
+            answer=reply("We implement ERPNext for traders."),
+        )
         message = wa_message(
             self.number, text={"body": "Hi, we need ERPNext for 20 users"}
         )
-        answer = self.deliver(
-            [message], answer=ai_chat_answer("We implement ERPNext for traders.")
-        )
+        with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, ai), patch(
+            SUMMARY_AI, ai
+        ):
+            answer = call_whatsapp_webhook(wa_delivery(self.number_id, [message]))
         self.assertEqual(
             frappe.db.get_value(EVENT, answer["queued"], "status"), "Processed"
         )
@@ -1101,8 +1133,12 @@ class TestOneMessageAllTheWay(WhatsAppCase):
         self.assertEqual(
             (ticket.custom_section, ticket.custom_came_in_by), ("Messages", "WhatsApp")
         )
+        # its purpose read
+        self.assertEqual(row.purpose, self.sales)
+        self.assertIn("inbox_purpose", ai.jobs())
+        self.assertIn("inbox_reply", ai.jobs())
         # the receptionist's answer, sent by the WhatsApp sender to the customer's number
-        expected = "We implement ERPNext for traders."
+        expected = ai_receptionist.DISCLOSURE + "\n\nWe implement ERPNext for traders."
         self.assertEqual(
             [(m["to"], m["text"]["body"]) for m in self.graph.sent()],
             [(self.number, expected)],
@@ -1119,6 +1155,10 @@ class TestOneMessageAllTheWay(WhatsAppCase):
         )
         # and Chatwoot was never asked anything
         self.assertEqual(self.api.calls, [])
+
+
+class TestIllAnswerOnADirectChat(WhatsAppCase):
+    """On a chat straight from Meta, "I'll answer" has no Chatwoot to tell."""
 
     def test_ill_answer_takes_a_direct_chat_from_the_ai(self):
         from helpdesk.api import messages

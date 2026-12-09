@@ -1263,3 +1263,59 @@ class TestBeforeTheMigrate(PurposesCase):
             inbox_purposes.may_see_ticket(frappe._dict(name="1", custom_purpose=None))
         )
         self.assertIsNone(inbox_purposes.ticket_condition("Administrator", None))
+
+
+class TestTheMonthsAnswers(PurposesCase):
+    """On main the monthly cap counts at once (`reserve_month_answer`): each AI reply or draft
+    takes one of the month's answers before the AI is asked, and a call that gave nothing gives
+    it back (`release_month_answer`)."""
+
+    def setUp(self):
+        super().setUp()
+        self.settings(purposes_on=1, ai_month_cap=3000)
+        # the usage log reads 2,999: one answer is left this month
+        last = patch.object(ai_receptionist, "month_answers", return_value=2999)
+        last.start()
+        self.addCleanup(last.stop)
+        # the failed calls' and the cap's own Error Log lines
+        quiet = patch.object(frappe, "log_error")
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def one_left(self) -> bool:
+        """Whether the month's last answer is still there (taken and given back)."""
+        settings = frappe.get_single("HD Chatwoot Settings")
+        if not ai_receptionist.reserve_month_answer(settings):
+            return False
+        ai_receptionist.release_month_answer()
+        return True
+
+    def test_an_answer_given_keeps_its_place(self):
+        self.sales_chat()
+        self.assertFalse(self.one_left())
+
+    def test_an_answer_the_ai_never_gave_goes_back(self):
+        ai = self.sales_chat(answer=RuntimeError("the model is down"))
+        self.assertIn("inbox_reply", ai.jobs())
+        self.assertTrue(self.one_left())
+
+    def test_a_draft_the_ai_never_made_goes_back(self):
+        frappe.db.set_value(PURPOSE, self.sales, "ai_mode", "Suggest")
+        self.sales_chat(answer=RuntimeError("the model is down"))
+        self.assertFalse(self.row().ai_draft)
+        self.assertTrue(self.one_left())
+
+    def test_ai_draft_gives_a_failed_draft_back_and_stops_at_the_cap(self):
+        frappe.db.set_value(PURPOSE, self.sales, "ai_mode", "Off")
+        self.sales_chat()
+        name = self.row().name
+        configured = patch("helpdesk.ai_suggestion.is_ai_configured", return_value=True)
+        with configured, patch(CALL_AI, FakeAI(answer=RuntimeError("down"))):
+            with self.assertRaises(frappe.ValidationError):
+                api.ai_draft(name)
+        self.assertTrue(self.one_left())
+        with configured, patch(CALL_AI, FakeAI(answer=reply("A demo is free."))):
+            self.assertEqual(api.ai_draft(name), {"draft": "A demo is free."})
+            # that was the month's last answer
+            with self.assertRaises(frappe.ValidationError):
+                api.ai_draft(name)

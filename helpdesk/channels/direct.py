@@ -93,56 +93,12 @@ class DirectSender:
 
     def history(self, chat) -> list[dict]:
         """The chat's kept messages, in the shape."""
-        return kept_messages(chat.row.name)
+        from helpdesk.ai_receptionist import stored_messages
+
+        return stored_messages(chat)
 
     def templates(self, settings) -> list[dict]:
         return []
-
-
-# who sent a kept message, as Chatwoot names it in the shape
-SENDER_TYPES = {
-    "Customer": "contact",
-    "AI": "agent_bot",
-    "Staff": "user",
-    "System": "user",
-}
-
-
-def kept_messages(conversation: str, limit: int = 20) -> list[dict]:
-    """The chat's latest `limit` kept messages (HD Chat Message), oldest first, in the shape the
-    bridge reads Chatwoot's history in. Notes and activity lines are left out."""
-    rows = frappe.get_all(
-        MESSAGE,
-        filters={"conversation": conversation, "kind": ["in", ["Text", "Template"]]},
-        fields=["name", "chatwoot_message_id", "direction", "sender_type", "content"],
-        order_by="sent_at desc, chatwoot_message_id desc",
-        limit=limit,
-    )
-    rows.reverse()
-    kinds = {}
-    if rows:
-        for f in frappe.get_all(
-            "HD Chat Message File",
-            filters={"parent": ["in", [r.name for r in rows]], "parenttype": MESSAGE},
-            fields=["parent", "file_type"],
-            order_by="idx asc",
-        ):
-            kinds.setdefault(f.parent, []).append(f.file_type)
-    return [
-        {
-            "id": cint(r.chatwoot_message_id),
-            "kept": r.name,
-            "content": r.content or "",
-            "message_type": "incoming" if r.direction == "In" else "outgoing",
-            "private": False,
-            "sender": {"type": SENDER_TYPES.get(r.sender_type, "user")},
-            "attachments": [
-                {"file_type": (kind or "file").lower()}
-                for kind in kinds.get(r.name, [])
-            ],
-        }
-        for r in rows
-    ]
 
 
 class UnconnectedSender(DirectSender):

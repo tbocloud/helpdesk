@@ -800,7 +800,7 @@ def take_turn(conversation, message: dict) -> bool:
     settings = conversation.settings
     row = conversation.row
     pending = row.status == "Pending"
-    if not conversation.client.bot_token:
+    if not conversation.sender.can_answer_as_ai:
         # without the bot, people answer in TBO Chat as usual
         return False
     if (
@@ -871,6 +871,8 @@ def answer(conversation, message: dict, purpose) -> bool:
         # the contact's limit or the month's cap: a person, without an AI message
         return conversation.hand_off()
     if not within_budget(conversation, MESSENGER_BUDGET_SECONDS):
+        # the AI isn't asked: the month's answer it took goes back
+        release_month_answer()
         return hand_over(
             conversation,
             purpose,
@@ -880,6 +882,8 @@ def answer(conversation, message: dict, purpose) -> bool:
     try:
         decision = decide(conversation, purpose)
     except Exception:  # noqa: BLE001 - whatever failed, the customer gets a person
+        # no usable answer came back: the month's answer it took goes back
+        release_month_answer()
         frappe.log_error(
             title=_("TBO Chat AI reply failed for conversation {0}").format(
                 conversation.conversation_id
@@ -983,6 +987,14 @@ def summary_note(conversation, reason: str):
 
 
 def newer_message(conversation, message: dict) -> bool:
+    """Whether the customer wrote after `message`: by Chatwoot's numbers, or on a direct channel
+    by the time Meta gives (phase 36.3)."""
+    from helpdesk import channels
+
+    if channels.is_direct(conversation.row):
+        from helpdesk.channels import direct
+
+        return direct.newer_message(conversation.row.name, message)
     return bool(
         frappe.db.exists(
             chat_messages.MESSAGE,
@@ -1166,10 +1178,14 @@ GENERAL = frappe._dict(
 
 def suggest_reply(conversation, purpose) -> str | None:
     """Suggest mode: the AI's reply as a draft for the person, never sent by itself. A draft
-    costs as an answer does, so the contact's limit and the month's cap count it."""
+    costs as an answer does, so the contact's limit and the month's cap count it; a draft the AI
+    never made gives the month's answer back."""
     if not within_limits(conversation.settings, conversation.row):
         return None
-    return make_draft(conversation, purpose)
+    text = make_draft(conversation, purpose)
+    if text is None:
+        release_month_answer()
+    return text
 
 
 def make_draft(conversation, purpose=None) -> str | None:

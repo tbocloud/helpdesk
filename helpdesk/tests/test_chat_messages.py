@@ -1285,9 +1285,14 @@ class TestTicketChat(TicketsCase):
         self.assertEqual((earlier["reply"], earlier["chat_ticket"]), ("", second))
         self.assertIn(second, earlier["why_no_reply"])
 
+    def test_a_chat_only_its_team_sees_stays_hidden(self):
+        with patch("helpdesk.inbox_purposes.may_see_chat", return_value=False):
+            answer = self.ticket_chat()
+        self.assertEqual(answer, {"chat": None, "hidden": True})
+
     def test_a_ticket_without_a_chat_has_none(self):
         email = make_ticket(subject="Invoice print shows the old VAT number")
-        self.assertEqual(self.ticket_chat(email.name), {"chat": None})
+        self.assertEqual(self.ticket_chat(email.name), {"chat": None, "hidden": False})
 
     def test_peoples_comments_show_as_notes_and_the_automations_dont(self):
         person = make_agent(f"notes-{self.cid}@example.com")

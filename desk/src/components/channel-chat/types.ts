@@ -57,6 +57,8 @@ export type TicketChat = {
 
 export type TicketChatAnswer = {
   chat: TicketChat | null;
+  /** a purpose only its team sees (phase 34) */
+  hidden: boolean;
   /** the ticket this answer is for */
   for: string;
 };
