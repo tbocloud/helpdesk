@@ -863,7 +863,6 @@ import {
   type EntryAction,
   htmlToText,
   isMissed,
-  MANAGER_APPROVED,
   MANAGER_SENDABLE,
   needsApprovalSoon,
   platformsOf,
@@ -972,13 +971,10 @@ type BaseFilter = "all" | "missed" | "upcoming" | "published" | "cancelled";
 // a status chip is "status:<status>", e.g. every Manager Approved entry; an approval
 // chip is "approval:<decision>", e.g. every entry the manager rejected
 type FilterKey = BaseFilter | `status:${string}` | `approval:${string}`;
-// the approval stages offered as chips, so a stage's entries can be picked together
-const STATUS_CHIPS = [
-  "Internal Review",
-  MANAGER_APPROVED,
-  "Client Review",
-  "Changes Requested",
-];
+// the approval stages offered as chips, so a stage's entries can be picked together;
+// not Manager Approved: the "Manager approved" decision chip below already lists those
+// (with the ones that have moved on), and two chips of one name confused people
+const STATUS_CHIPS = ["Internal Review", "Client Review", "Changes Requested"];
 // who decided what, which a status alone can't say (owner's request, 2026-12-08)
 const APPROVAL_CHIPS: {
   key: string;

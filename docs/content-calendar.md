@@ -809,9 +809,11 @@ A manager can approve posts in the content portal before they go to the client.
    the bottom: "N entries selected", Clear and **Send for manager approval**. A **Select all**
    checkbox at the end of the filter row picks every listed entry that can be sent (ticked,
    half-ticked or empty; folded earlier days aren't included). The same row has a chip per
-   approval stage (Internal Review, Manager Approved, Client Review, Changes Requested, Head
-   Review; `STATUS_CHIPS`, shown when the period has any), so picking a stage and then Select
-   all picks just that stage's entries. The selection lives in `ContentCalendar.vue` (`v-model:selected` on `ContentBoard`), so
+   approval stage (Internal Review, Client Review, Changes Requested; `STATUS_CHIPS`, shown
+   when the period has any), so picking a stage and then Select all picks just that stage's
+   entries. Manager Approved has no stage chip: the **Manager approved** decision chip (below)
+   lists those entries along with the ones that have moved on since, and Select all there
+   picks only the ones still sendable. The selection lives in `ContentCalendar.vue` (`v-model:selected` on `ContentBoard`), so
    cancelling the dialog keeps it and a successful send clears it; a reload drops picks
    that are gone or can no longer be sent.
 2. **Dialog** (`ManagerApprovalDialog.vue`): lists the picked posts and takes **several
