@@ -630,6 +630,11 @@ def assign(name: str, user: str | None = None, team: str | None = None) -> dict:
     ticket = chat.row.hd_ticket
     if not ticket:
         frappe.throw(_("This chat has no ticket yet."))
+    # the ticket's own rules, as on the ticket page, before its team or people change
+    if not frappe.has_permission("HD Ticket", "write", doc=str(ticket)):
+        frappe.throw(
+            _("You may not change ticket {0}.").format(ticket), frappe.PermissionError
+        )
     if team:
         if not frappe.db.exists("HD Team", team):
             frappe.throw(_("Team {0} was not found.").format(team))

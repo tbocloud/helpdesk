@@ -699,18 +699,22 @@ def touch(conversation, doc, files: list[dict], time_known: bool = True):
         )
         if not theirs or when >= theirs:
             values.update(customer_last_message_at=when, unread=1)
-            if time_known:
-                # a message whose time Chatwoot didn't give never moves the window
-                values["window_closes_at"] = (
-                    add_to_date(when, hours=WINDOW_HOURS)
-                    if (row.get("channel") or "") in WINDOW_CHANNELS
-                    else None
-                )
             if newest:
                 values["waiting_on"] = "Us"
-            if not row.get("waiting_since"):
-                # the response target counts from the first message no person has answered
+            if not row.get("waiting_since") and (
+                newest or not person_replied_since(row, when)
+            ):
+                # the response target counts from the first message no person has answered; a
+                # late message that a person's reply already followed starts no wait
                 values["waiting_since"] = when
+        if time_known and (row.get("channel") or "") in WINDOW_CHANNELS:
+            # the window follows the customer's newest known time. A message whose time Chatwoot
+            # didn't give is shown at the time it was kept, but never moves the window, nor holds
+            # back a later-processed message whose time is known
+            closes = add_to_date(when, hours=WINDOW_HOURS)
+            known = row.get("window_closes_at")
+            if not known or closes > get_datetime(known):
+                values["window_closes_at"] = closes
     elif newest:
         values["waiting_on"] = "Customer"
         if doc.sender_type == "Staff":
@@ -718,6 +722,25 @@ def touch(conversation, doc, files: list[dict], time_known: bool = True):
             values["waiting_since"] = None
     if values:
         conversation.set_values(values)
+
+
+def person_replied_since(row, when) -> bool:
+    """A person's reply in this chat (text, files or a template; never the AI's) sent at `when` or
+    later."""
+    if not row.get("name"):
+        return False
+    return bool(
+        frappe.db.exists(
+            MESSAGE,
+            {
+                "conversation": row.name,
+                "direction": "Out",
+                "sender_type": "Staff",
+                "kind": ["in", ["Text", "Template"]],
+                "sent_at": [">=", when],
+            },
+        )
+    )
 
 
 # --- files ----------------------------------------------------------------------------------------
