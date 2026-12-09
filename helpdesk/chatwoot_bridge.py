@@ -425,6 +425,9 @@ class ChatConversation:
         self.client = client or ChatwootClient(settings)
         # the customer's message the AI is answering: its window decides what the AI may post
         self.answering = None
+        # what the last post_agent_reply did: "posted", "template", "emailed", "noted" (the ticket
+        # says it could not be delivered) or "" (nothing went out)
+        self.last_outcome = ""
 
     @property
     def conversation_id(self) -> int:
@@ -582,6 +585,10 @@ class ChatConversation:
             # the customer is answering "Is it fixed?": the answer decides (on_message)
             return True
         ticket = frappe.get_doc("HD Ticket", self.row.hd_ticket)
+        if ticket.get("custom_section") == "Messages":
+            # the customer's message decides: the ticket reopens within the reopen window, else
+            # a new one starts (open_messages_ticket)
+            return True
         if ticket.status_category != "Resolved" or ticket.status == CLOSED:
             return True
         ticket.status = ticket.ticket_reopen_status or "Open"
@@ -683,6 +690,8 @@ class ChatConversation:
             if not decision:
                 raise ValueError("AI chat reply was empty or not JSON")
         except Exception:  # noqa: BLE001 - whatever failed, the customer gets a person
+            # no usable answer came back: the month's answer it took goes back
+            ai_receptionist.release_month_answer()
             frappe.log_error(
                 title=_("TBO Chat AI reply failed for conversation {0}").format(
                     self.conversation_id
@@ -1026,7 +1035,9 @@ class ChatConversation:
         sender_type: str = "Staff",
         email_text: str | None = None,
     ) -> bool:
-        """`email_text`: what an automatic message says instead when it can only go by email."""
+        """`email_text`: what an automatic message says instead when it can only go by email.
+        True when it went into the chat; `last_outcome` says what happened either way."""
+        self.last_outcome = ""
         text = html_to_chat_text(content)
         if not text:
             return False
@@ -1036,6 +1047,7 @@ class ChatConversation:
         if posted is None:
             return False
         self.keep_posted(posted, author, sender_type)
+        self.last_outcome = "posted"
         return True
 
     def announce_resolution(self):
@@ -1100,12 +1112,15 @@ class ChatConversation:
                         sender_type=sender_type,
                         kind="Template",
                     )
+                self.last_outcome = "template"
                 return True
         if sender_type == "System" and ai_receptionist.email_update(
             self, email_text or text
         ):
+            self.last_outcome = "emailed"
             return False
         self.note_undelivered(text)
+        self.last_outcome = "noted"
         return False
 
     def update_template(self):
@@ -1142,16 +1157,22 @@ class ChatConversation:
                 escape_html(_("Chat window closed. Update by email."))
             )
         )
+        content = heading + "<p><strong>{}</strong> {}</p>{}".format(
+            escape_html(_("Not delivered on {0}:").format(channel)),
+            escape_html(why),
+            text_to_html(text),
+        )
+        if frappe.db.exists(
+            "HD Ticket Comment",
+            {"reference_ticket": self.row.hd_ticket, "content": content},
+        ):
+            # said once already (a stage tried again): never the same note twice
+            return
         frappe.get_doc(
             {
                 "doctype": "HD Ticket Comment",
                 "reference_ticket": self.row.hd_ticket,
-                "content": heading
-                + "<p><strong>{}</strong> {}</p>{}".format(
-                    escape_html(_("Not delivered on {0}:").format(channel)),
-                    escape_html(why),
-                    text_to_html(text),
-                ),
+                "content": content,
                 "commented_by": "Administrator",
             }
         ).insert(ignore_permissions=True)

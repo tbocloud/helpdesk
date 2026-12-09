@@ -395,6 +395,28 @@ class TestSpam(SettingsCase):
             frappe.db.get_value("HD Ticket", self.first_ticket, "status"), "Closed"
         )
 
+    def test_the_contacts_chat_outside_messages_is_left_alone(self):
+        from helpdesk.api import messages
+
+        email_chat = self.cid + 1
+        self.customer_says(
+            "Your invoice is attached",
+            inbox_id=3,
+            channel="Channel::Email",
+            conversation_id=email_chat,
+            message_id=self.mid + 1,
+        )
+        email_row = frappe.get_doc(CONVERSATION, {"conversation_id": email_chat})
+        before = len(self.api.calls_to(f"/conversations/{email_chat}/toggle_status"))
+
+        messages.mark_spam(self.chat)
+
+        self.assertFalse(frappe.db.get_value(CONVERSATION, email_row.name, "spam"))
+        self.assertEqual(
+            len(self.api.calls_to(f"/conversations/{email_chat}/toggle_status")),
+            before,
+        )
+
     def test_the_contacts_new_conversation_stays_spam_too(self):
         from helpdesk.api import messages
 

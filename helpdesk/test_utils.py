@@ -1,6 +1,7 @@
 import gzip
 import io
 import json
+import time
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -3100,6 +3101,8 @@ def make_chatwoot_payload(event: str, **overrides) -> dict:
             "content_type": "text",
             "private": overrides.get("private", False),
             "attachments": overrides.get("attachments", []),
+            # Chatwoot always says when (epoch seconds); a test that needs it missing pops it
+            "created_at": overrides.get("created_at", int(time.time())),
             "account": account,
             "inbox": {"id": conversation["inbox_id"], "name": "Website"},
             "sender": sender,

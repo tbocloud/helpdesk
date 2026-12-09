@@ -17,7 +17,7 @@ it waits on, unread, and when the 24-hour reply window of WhatsApp, Instagram an
 """
 
 from datetime import datetime, timezone
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import frappe
 import requests
@@ -64,6 +64,7 @@ FILE_TYPES = {
 COPY_TYPES = ("Image", "Audio", "Video", "File")
 PREVIEW_CHARS = 140
 DOWNLOAD_TIMEOUT = 60
+MAX_REDIRECTS = 3
 CHUNK = 64 * 1024
 MB = 1024 * 1024
 TICKET = "HD Ticket"
@@ -330,8 +331,11 @@ def mark_spam(chat, user: str) -> list[str]:
             if name == chat.row.name
             else ChatConversation(frappe.get_doc(CONVERSATION, name), chat.settings)
         )
-        if other is not chat and other.in_support():
-            # the contact's chat with Support (a customer's ERP problem) is left alone
+        if other is not chat and (
+            other.in_support() or not row_in_messages(chat.settings, other.row)
+        ):
+            # the contact's chat with Support (a customer's ERP problem), or in an inbox left
+            # out of Messages, is left alone
             continue
         other.set_values({"spam": 1, "spam_marked_by": user, "spam_marked_at": stamp})
         close_as_spam(other, user)
@@ -448,7 +452,14 @@ def staff_member(message: dict) -> str | None:
 
 
 def sent_at(message: dict):
-    """Chatwoot sends created_at as epoch seconds or as an ISO time in UTC."""
+    """When the message was sent, to show and order it: now when Chatwoot didn't say. Never the
+    reply window's start (`parse_sent_at`)."""
+    return parse_sent_at(message) or now_datetime()
+
+
+def parse_sent_at(message: dict):
+    """Chatwoot sends created_at as epoch seconds or as an ISO time in UTC: the site's local
+    time, or None when it is missing or unreadable."""
     stamp = message.get("created_at")
     try:
         if (
@@ -461,9 +472,9 @@ def sent_at(message: dict):
             if moment.tzinfo is None:
                 moment = moment.replace(tzinfo=timezone.utc)
         else:
-            return now_datetime()
+            return None
     except (TypeError, ValueError, OverflowError):
-        return now_datetime()
+        return None
     utc = moment.astimezone(timezone.utc).replace(tzinfo=None)
     # Datetime fields hold the site's local time, without a zone
     return convert_utc_to_system_timezone(utc).replace(tzinfo=None)
@@ -544,6 +555,7 @@ def keep(
         # an inbox left out of Messages (Channels): nothing of it is kept
         return None
     status, error = delivery(message)
+    stamp = parse_sent_at(message)
     existing = frappe.db.get_value(
         MESSAGE,
         {"chatwoot_message_id": mid},
@@ -553,6 +565,8 @@ def keep(
     if existing:
         ours = {"author": author, "sender_type": sender_type, "kind": kind}
         update_known(existing, message, status, error, ours)
+        if files:
+            merge_files(existing.name, files)
         notify(conversation.row.name, existing.direction)
         return existing.name
 
@@ -569,7 +583,7 @@ def keep(
             "kind": kind or kind_of(message),
             "content": str(message.get("content") or "").strip(),
             "reply_to": reply_to(message) or None,
-            "sent_at": sent_at(message),
+            "sent_at": stamp or now_datetime(),
             "status": status,
             "error": error,
             "files": files,
@@ -578,7 +592,7 @@ def keep(
     # a duplicate id (the other webhook's copy, a moment earlier) raises; the bridge retries
     # the event in a new transaction, which then finds the row
     doc.insert(ignore_permissions=True)
-    touch(conversation, doc, files)
+    touch(conversation, doc, files, time_known=stamp is not None)
     if any(row["file_type"] in COPY_TYPES and row["source_url"] for row in files):
         frappe.enqueue(
             "helpdesk.chat_messages.copy_files",
@@ -589,6 +603,30 @@ def keep(
         )
     notify(conversation.row.name, doc.direction)
     return doc.name
+
+
+def merge_files(name: str, files: list[dict]):
+    """TBO Support's own upload, when the webhook's copy of the message got here first: each file
+    fills the webhook's row in its place (same position and type, keeping what the webhook said)
+    or is added. A file already there, or a row the copy job filled, is never added twice."""
+    doc = frappe.get_doc(MESSAGE, name)
+    known = {row.file for row in doc.files if row.file}
+    changed = False
+    for index, new in enumerate(files):
+        if new.get("file") and new.get("file") in known:
+            continue
+        slot = doc.files[index] if index < len(doc.files) else None
+        if slot and slot.file_type == new.get("file_type"):
+            if not slot.file:
+                slot.file = new.get("file")
+                slot.file_name = new.get("file_name")
+                slot.size = new.get("size")
+                changed = True
+            continue
+        doc.append("files", new)
+        changed = True
+    if changed:
+        doc.save(ignore_permissions=True)
 
 
 def update_known(
@@ -637,7 +675,7 @@ def moves_forward(current: str, new: str) -> bool:
     return STATUS_ORDER.index(new) > STATUS_ORDER.index(current or "")
 
 
-def touch(conversation, doc, files: list[dict]):
+def touch(conversation, doc, files: list[dict], time_known: bool = True):
     """The conversation's list fields after a new message; an older message arriving late
     changes nothing."""
     if doc.kind in ("Note", "Activity"):
@@ -647,29 +685,39 @@ def touch(conversation, doc, files: list[dict]):
     last = (
         get_datetime(row.get("last_message_at")) if row.get("last_message_at") else None
     )
-    if last and when < last:
-        return
-    values = {"last_message_at": when, "last_message": preview(doc.content, files)}
+    newest = not last or when >= last
+    values = {}
+    if newest:
+        values.update(last_message_at=when, last_message=preview(doc.content, files))
     if doc.direction == "In":
-        values.update(
-            customer_last_message_at=when,
-            waiting_on="Us",
-            unread=1,
-            window_closes_at=(
-                add_to_date(when, hours=WINDOW_HOURS)
-                if (row.get("channel") or "") in WINDOW_CHANNELS
-                else None
-            ),
+        # the customer's own newest message sets the reply window, even when a reply (the AI's,
+        # whose webhook can come first) is newer: the preview stays the newer message's
+        theirs = (
+            get_datetime(row.get("customer_last_message_at"))
+            if row.get("customer_last_message_at")
+            else None
         )
-        if not row.get("waiting_since"):
-            # the response target counts from the first message no person has answered
-            values["waiting_since"] = when
-    else:
+        if not theirs or when >= theirs:
+            values.update(customer_last_message_at=when, unread=1)
+            if time_known:
+                # a message whose time Chatwoot didn't give never moves the window
+                values["window_closes_at"] = (
+                    add_to_date(when, hours=WINDOW_HOURS)
+                    if (row.get("channel") or "") in WINDOW_CHANNELS
+                    else None
+                )
+            if newest:
+                values["waiting_on"] = "Us"
+            if not row.get("waiting_since"):
+                # the response target counts from the first message no person has answered
+                values["waiting_since"] = when
+    elif newest:
         values["waiting_on"] = "Customer"
         if doc.sender_type == "Staff":
             # a person answered (text, files or a template); the AI's replies don't count
             values["waiting_since"] = None
-    conversation.set_values(values)
+    if values:
+        conversation.set_values(values)
 
 
 # --- files ----------------------------------------------------------------------------------------
@@ -700,7 +748,14 @@ def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]
         # only files TBO Chat itself serves; never an address a message could point anywhere
         return _("Not copied: the file isn't served by TBO Chat."), None
     try:
-        data = download(url, limit)
+        data = download(url, limit, file_hosts(host))
+    except RedirectRefused:
+        return (
+            _(
+                "Not copied: TBO Chat sent it to an address it isn't allowed to come from."
+            ),
+            None,
+        )
     except FileTooBig:
         return (
             _("Not copied: bigger than {0} MB. Open it in TBO Chat.").format(
@@ -732,18 +787,44 @@ class FileTooBig(Exception):
     pass
 
 
-def download(url: str, limit: int) -> bytes:
-    with requests.get(url, stream=True, timeout=DOWNLOAD_TIMEOUT) as response:
-        response.raise_for_status()
-        if cint(response.headers.get("Content-Length")) > limit:
-            raise FileTooBig
-        parts, size = [], 0
-        for chunk in response.iter_content(CHUNK):
-            size += len(chunk)
-            if size > limit:
+class RedirectRefused(Exception):
+    pass
+
+
+def file_hosts(host: str) -> set[str]:
+    """Where a file may come from: TBO Chat itself, and the hosts its storage sends files from
+    when that is elsewhere (site config `chat_file_hosts`, for example an S3 bucket's host)."""
+    extra = frappe.conf.get("chat_file_hosts") or []
+    if isinstance(extra, str):
+        extra = [extra]
+    return {host, *(str(h).strip().lower() for h in extra if str(h).strip())}
+
+
+def download(url: str, limit: int, hosts: set[str]) -> bytes:
+    """The file's bytes, following at most MAX_REDIRECTS redirects, each to one of `hosts` only."""
+    for _hop in range(MAX_REDIRECTS + 1):
+        with requests.get(
+            url, stream=True, timeout=DOWNLOAD_TIMEOUT, allow_redirects=False
+        ) as response:
+            if response.is_redirect:
+                url = urljoin(url, response.headers.get("Location") or "")
+                if (
+                    urlparse(url).scheme not in ("http", "https")
+                    or urlparse(url).hostname not in hosts
+                ):
+                    raise RedirectRefused
+                continue
+            response.raise_for_status()
+            if cint(response.headers.get("Content-Length")) > limit:
                 raise FileTooBig
-            parts.append(chunk)
-    return b"".join(parts)
+            parts, size = [], 0
+            for chunk in response.iter_content(CHUNK):
+                size += len(chunk)
+                if size > limit:
+                    raise FileTooBig
+                parts.append(chunk)
+        return b"".join(parts)
+    raise requests.TooManyRedirects(_("More than {0} redirects").format(MAX_REDIRECTS))
 
 
 def file_name(url: str, file_type: str, message_id) -> str:

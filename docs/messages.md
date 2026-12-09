@@ -36,6 +36,10 @@ With it on:
 - **Files** are copied into private Files by a background job (`chat_messages.copy_files`):
   - **only from TBO Chat:** the file's address must be on Chatwoot's own host (the setting's base URL), so a message
     can never make TBO Support fetch another address;
+  - **redirects:** at most 3 are followed, each only to Chatwoot's host or a host listed in the site config
+    `chat_file_hosts` (for example, the S3 bucket where Chatwoot keeps its files). Any other redirect is refused, and
+    the file keeps a note. At go-live, check that a customer's picture is copied. If it isn't, add the storage's host:
+    `bench --site <site> set-config -p chat_file_hosts '["<bucket host>"]'`;
   - **size:** at most *Largest file to keep* (25 MB by default); a bigger file keeps a note and Chatwoot's link;
   - **Instagram story mentions:** no media is kept, only a note (Meta's rule);
   - **locations:** kept as a map link.

@@ -595,8 +595,12 @@ def take_over(name: str) -> dict:
 
 def _take_over(chat):
     if chat.row.status == "Pending":
-        # as the bridge's user, not the bot: a person has the chat now
-        chat.client.toggle_status(chat.conversation_id, "open")
+        # as the bridge's user, not the bot: a person has the chat now. Only once TBO Chat took
+        # it: else the chat stays with the AI, and the person tries again
+        if chat.client.toggle_status(chat.conversation_id, "open") is None:
+            frappe.throw(
+                _("TBO Chat didn't hand the chat over. Try again in a moment.")
+            )
         chat.set_values({"status": "Open"})
     ticket = chat.row.hd_ticket
     if ticket and not _assignees(ticket):
@@ -629,7 +633,11 @@ def assign(name: str, user: str | None = None, team: str | None = None) -> dict:
     if team:
         if not frappe.db.exists("HD Team", team):
             frappe.throw(_("Team {0} was not found.").format(team))
-        frappe.db.set_value("HD Ticket", ticket, "agent_group", team)
+        doc = frappe.get_doc("HD Ticket", ticket)
+        if doc.agent_group != team:
+            # saved, so the ticket's team change runs as anywhere else (its assignment rule)
+            doc.agent_group = team
+            doc.save(ignore_permissions=True)
     if user:
         if not frappe.db.exists("HD Agent", {"user": user, "is_active": 1}):
             frappe.throw(_("{0} is not an active agent.").format(user))

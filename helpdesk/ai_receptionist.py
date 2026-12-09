@@ -50,8 +50,11 @@ DEFAULTS = {
 RATE_KEY = "ai-receptionist-rate:"
 MONTH_KEY = "ai-receptionist-month-answers"
 MONTH_SECONDS = 60
+# the month's answers taken so far, counted atomically before each AI call (`reserve_month_answer`)
+MONTH_TAKEN_KEY = "ai-receptionist-month-taken:"
+MONTH_TAKEN_SECONDS = 40 * 86400
 CAP_TOLD_KEY = "ai-receptionist-cap-told:"
-CACHE_KEYS = (RATE_KEY, MONTH_KEY, CAP_TOLD_KEY)
+CACHE_KEYS = (RATE_KEY, MONTH_KEY, MONTH_TAKEN_KEY, CAP_TOLD_KEY)
 # an answer takes up to a few minutes: a window that closes sooner counts as closed already
 ANSWER_MARGIN_MINUTES = 10
 # Meta allows no automatic message after their window, and their contacts come without an email
@@ -59,6 +62,20 @@ EMAIL_CHANNELS = ("Channel::Instagram", "Channel::FacebookPage")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 YES_WORDS = ("yes", "y", "yeah", "yep", "yup", "yess", "fixed", "نعم")
 NO_WORDS = ("no", "n", "nope", "not", "nah", "لا")
+# a yes with any of these is no answer ("Fixed? No, it still fails."): the ordinary reply path
+# reopens the ticket; "t" is what is left of "isn't" or "doesn't" once the punctuation goes
+DOUBT_WORDS = frozenset(NO_WORDS) | {
+    "never",
+    "t",
+    "still",
+    "but",
+    "again",
+    "fail",
+    "fails",
+    "failed",
+    "failing",
+    "broken",
+}
 
 
 # --- when the AI may write ------------------------------------------------------------------------
@@ -77,12 +94,10 @@ def window_open(
     closes = []
     if row.get("window_closes_at") and chat_messages.enabled(conversation.settings):
         closes.append(get_datetime(row.window_closes_at))
-    if message:
-        closes.append(
-            add_to_date(
-                chat_messages.sent_at(message), hours=chat_messages.WINDOW_HOURS
-            )
-        )
+    # a message without a readable time says nothing about the window
+    moment = chat_messages.parse_sent_at(message) if message else None
+    if moment:
+        closes.append(add_to_date(moment, hours=chat_messages.WINDOW_HOURS))
     return bool(closes) and max(closes) > add_to_date(
         now_datetime(), minutes=margin_minutes
     )
@@ -114,8 +129,15 @@ def limit(settings, field: str) -> int:
 
 
 def within_limits(settings, row) -> bool:
-    """The monthly cap for the job, then the contact's own limit. Each answer counts once."""
-    return within_month_cap(settings) and within_contact_limit(settings, row)
+    """The monthly cap for the job, then the contact's own limit. Each answer counts once: True
+    takes one of the month's answers (`reserve_month_answer`), which the caller gives back with
+    `release_month_answer` when the AI then gives no answer."""
+    if not reserve_month_answer(settings):
+        return False
+    if within_contact_limit(settings, row):
+        return True
+    release_month_answer()
+    return False
 
 
 def contact_key(row) -> str:
@@ -167,10 +189,37 @@ def month_answers() -> int:
     return count
 
 
-def within_month_cap(settings) -> bool:
+def _month_taken_name() -> str:
+    return f"{MONTH_TAKEN_KEY}{nowdate()[:7]}"
+
+
+def reserve_month_answer(settings) -> bool:
+    """Take one of the month's answers before the AI is asked, atomically (Redis INCR), so two
+    chats at the last place can't both pass. The count starts from the usage log (`month_answers`)
+    when the month's key is new or Redis lost it."""
     cap = limit(settings, "ai_month_cap")
-    if month_answers() < cap:
+    cache = frappe.cache()
+    key = cache.make_key(_month_taken_name())
+    cache.set(
+        key, month_answers(), ex=MONTH_TAKEN_SECONDS, nx=True
+    )  # the site's own key (make_key) - nosemgrep
+    if cache.incr(key) <= cap:
         return True
+    cache.decr(key)
+    _tell_cap_reached(cap)
+    return False
+
+
+def release_month_answer():
+    """An answer taken for an AI call that gave none goes back to the month."""
+    cache = frappe.cache()
+    name = _month_taken_name()
+    # exists() adds the site's prefix itself; decr() takes the full key
+    if cache.exists(name):
+        cache.decr(cache.make_key(name))
+
+
+def _tell_cap_reached(cap: int):
     told = f"{CAP_TOLD_KEY}{nowdate()[:7]}"
     if not frappe.cache().get_value(told, expires=True):
         frappe.cache().set_value(told, 1, expires_in_sec=40 * 86400)
@@ -180,7 +229,6 @@ def within_month_cap(settings) -> bool:
                 "{0} AI answers this month. Until next month, or until the cap is raised in HD Chatwoot Settings → AI receptionist, new chats go to a person without an AI message."
             ).format(cap),
         )
-    return False
 
 
 # --- Move to Support ------------------------------------------------------------------------------
@@ -357,12 +405,13 @@ def ask_if_fixed(conversation) -> bool:
 
 
 def yes_or_no(text) -> bool | None:
-    """True for a yes, False for a no, None for anything else (an ordinary message)."""
+    """True for a plain yes, False for a no, None for anything else (an ordinary message). A yes
+    that also says no, "still" or "fails" is not a yes."""
     words = re.sub(r"[^\w\s]", " ", str(text or "").lower()).split()
     if not words or len(words) > 12:
         return None
     if words[0] in YES_WORDS:
-        return True
+        return None if DOUBT_WORDS.intersection(words[1:]) else True
     if words[0] in NO_WORDS:
         return False
     return None

@@ -52,6 +52,8 @@ FIELD_LABELS = {
     "worked_before": "Worked before",
 }
 NEXT = ("question", "record", "summary", "answer", "handover")
+# a person has the chat, or it is over: an AI turn that started before writes nothing
+TAKEN_STATES = ("With a person", "Closed")
 ACTIONS = (
     "start",
     "raise",
@@ -730,6 +732,10 @@ def _turn(doc):
         {"turns": cint(doc.turns) + 1, "cost_usd": flt(doc.cost_usd) + cost},
         update_modified=False,
     )
+    if _taken_over(doc):
+        # a person took the chat over (or it closed) while the model was thinking: its cost
+        # counts, its answer doesn't
+        return None
     if not answer or answer.get("parse_error"):
         return _hand_over(
             doc, _("I'll pass this to our team so a person can help you.")
@@ -886,7 +892,19 @@ def _offer(doc) -> str:
     )
 
 
+def _taken_over(doc) -> bool:
+    """Whether a person has the chat now, or it closed: read again under the row's lock, so a
+    takeover that committed while this request waited (for the model) is never written over."""
+    state = frappe.db.get_value(CONVERSATION, doc.name, "state", for_update=True)
+    if state in TAKEN_STATES:
+        doc.state = state
+        return True
+    return False
+
+
 def _summary(doc, text: str, cost: float = 0):
+    if _taken_over(doc):
+        return None
     doc.db_set("state", "Summary", update_modified=False)
     facts = [(_(FIELD_LABELS[f]), doc.get(f)) for f in FIELDS if doc.get(f)]
     recordings = _files(doc)
@@ -1462,7 +1480,16 @@ def _deliver(doc, message, quiet: bool = False) -> bool:
         "text": message.text,
         "card": message.card,
     }
-    files = _files_to_send(conn, message)
+    try:
+        files = _files_to_send(conn, message)
+    except Exception:
+        # a file that can't be read now is no outage of the site: the message stays undelivered,
+        # and the resend tries again
+        if not quiet:
+            frappe.log_error(
+                title=f"Copilot chat message's file could not be read: {message.name}"
+            )
+        return False
     if files:
         payload["files"] = files
     try:
@@ -1489,6 +1516,10 @@ def _deliver_to_tbo_chat(doc, message) -> bool:
         chat.post_agent_reply(escape_html(message.text or ""), sender_type="System")
     except Exception:
         frappe.log_error(title=f"Copilot stage not posted to TBO Chat {doc.chat}")
+        return False
+    if chat.last_outcome not in ("posted", "template", "emailed"):
+        # not in the chat and not by email (the ticket has the note once), or TBO Chat didn't
+        # take it: it stays undelivered, and the resend tries again
         return False
     message.db_set("delivered", 1, update_modified=False)
     return True

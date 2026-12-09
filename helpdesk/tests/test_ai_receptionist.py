@@ -3,7 +3,7 @@ window checked in code, its limits, its last line on Move to Support, and "Is it
 
 import html
 import time
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.utils import add_to_date, now_datetime
@@ -112,6 +112,21 @@ class TestTheWindow(ReceptionistCase):
         self.assertEqual(self.api.posted(), [])
         self.assertEqual(self.api.statuses(), ["open"])
 
+    def test_a_message_without_its_time_counts_as_a_closed_window(self):
+        payload = make_chatwoot_payload(
+            "message_created",
+            conversation_id=self.cid,
+            message_id=self.mid,
+            channel="Channel::Whatsapp",
+        )
+        payload.pop("created_at", None)
+        with patch(AI_CONFIGURED, return_value=True), patch(
+            CALL_AI, return_value=ai_chat_answer("Hello!")
+        ) as ai:
+            send_chatwoot_webhook("bot", payload)
+        ai.assert_not_called()
+        self.assertEqual(self.api.posted(), [])
+
     def test_an_unknown_window_counts_as_closed(self):
         # without the Messages section and without the customer's message, nobody knows when
         # the window closes: the AI stays quiet
@@ -159,6 +174,28 @@ class TestTheLimits(ReceptionistCase):
         self.assertEqual(
             titles.count("TBO Chat's AI receptionist reached its monthly cap"), 1
         )
+
+    def test_two_chats_at_the_last_place_take_it_once(self):
+        # the usage log reads 2,999 for a minute: the first call takes the last answer
+        enable_chatwoot_bridge(ai_month_cap=3000)
+        with patch.object(ai_receptionist, "month_answers", return_value=2999):
+            self.assertEqual(self.say(self.mid), 1)
+            self.assertEqual(self.say(self.mid + 1, conversation_id=self.cid + 1), 0)
+        self.assertEqual(self.api.posted(), [f"Answer {self.mid}"])
+
+    def test_an_answer_the_ai_never_gave_goes_back(self):
+        enable_chatwoot_bridge(ai_month_cap=3000)
+        with patch.object(
+            ai_receptionist, "month_answers", return_value=2999
+        ), patch.object(frappe, "log_error"):
+            failed = self.ask_ai(
+                RuntimeError("the model is down"),
+                message_id=self.mid,
+                conversation_id=self.cid,
+            )
+            self.assertEqual(failed.call_count, 1)
+            # the failed call's answer went back: the next chat still gets the last one
+            self.assertEqual(self.say(self.mid + 1, conversation_id=self.cid + 1), 1)
 
     def test_a_higher_cap_lets_it_answer(self):
         enable_chatwoot_bridge(ai_month_cap=5000)
@@ -491,8 +528,19 @@ class TestIsItFixed(FixedCase):
             ("لا", False),
             ("Thanks a lot", None),
             ("", None),
+            # a yes that also says it isn't fixed is no answer: the reply reopens the ticket
+            ("Fixed? No, it still fails.", None),
+            ("yes but it isn't working", None),
+            ("Yes, it failed again", None),
         ):
             self.assertEqual(ai_receptionist.yes_or_no(text), answer, text)
+
+    def test_a_yes_that_says_it_still_fails_reopens_the_ticket(self):
+        self.resolve()
+        self.answer("Fixed? No, it still fails.")
+        self.assertNotEqual(self.ticket_value("status"), "Closed")
+        self.assertNotEqual(self.ticket_value("status_category"), "Resolved")
+        self.assertFalse(self.ticket_value("custom_customer_confirmation"))
 
 
 class TestTheOldLineWithoutTheSection(ReceptionistCase):
@@ -580,6 +628,31 @@ class TestUpdatesAfterTheWindow(FixedCase):
                 for n in self.notes()
             )
         )
+
+    def test_a_stage_noted_on_the_ticket_stays_undelivered_and_is_noted_once(self):
+        from helpdesk.copilot import conversation
+
+        doc = frappe._dict(ticket=self.ticket_name, chat="test")
+        stage = MagicMock(kind="Stage", text="We found the cause.")
+        # tried, then tried again by the five-minute resend
+        self.assertFalse(conversation._deliver_to_tbo_chat(doc, stage))
+        self.assertFalse(conversation._deliver_to_tbo_chat(doc, stage))
+        stage.db_set.assert_not_called()
+        self.assertEqual(
+            len([n for n in self.notes() if "We found the cause." in n]), 1
+        )
+
+    def test_a_stage_that_went_by_email_is_delivered(self):
+        from helpdesk.copilot import conversation
+
+        self.give_email()
+        stage = MagicMock(kind="Stage", text="We found the cause.")
+        self.assertTrue(
+            conversation._deliver_to_tbo_chat(
+                frappe._dict(ticket=self.ticket_name, chat="test"), stage
+            )
+        )
+        stage.db_set.assert_called_once_with("delivered", 1, update_modified=False)
 
     def test_a_persons_reply_is_not_emailed_by_the_chat(self):
         self.give_email()

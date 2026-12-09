@@ -373,11 +373,13 @@ def _ticket(ticket: str | None) -> dict | None:
 
 
 def _open_tickets(customer: str | None, current: str | None) -> list[dict]:
+    """The customer's other open tickets that the person viewing may read (get_list applies the
+    ticket's permission rules, such as tickets restricted to their agent group)."""
     if not customer:
         return []
     return [
         {"name": str(t.name), "subject": t.subject, "status": t.status}
-        for t in frappe.get_all(
+        for t in frappe.get_list(
             "HD Ticket",
             filters={
                 "customer": customer,
@@ -411,8 +413,12 @@ def take_over(name: str) -> dict:
         raised = engine._raise(doc, transcript_only=True, start_copilot=False)
         doc.reload()
         engine._deliver(doc, raised)
-    elif doc.state != "With a person":
-        doc.db_set("state", "With a person", update_modified=False)
+    else:
+        if doc.state != "With a person":
+            doc.db_set("state", "With a person", update_modified=False)
+        # the person answers from here: Copilot's investigation on the ticket stops, so none of
+        # its stage messages reach the customer after the person's reply
+        _stop_copilot(str(doc.ticket), frappe.session.user)
     if not _assignees(frappe.db.get_value("HD Ticket", doc.ticket, "_assign")):
         add_assignment(
             {
@@ -431,6 +437,19 @@ def take_over(name: str) -> dict:
     )
     engine.tell(doc.ticket, "Agent", "Text", text, card(person or "", [text]))
     return {"ticket": str(doc.ticket)}
+
+
+def _stop_copilot(ticket: str, user: str):
+    from helpdesk.copilot import runs
+
+    run = runs.active_run(ticket)
+    if run and run.state in runs.CANCELLABLE:
+        runs.transition(
+            run,
+            "Cancelled",
+            runs.SYSTEM,
+            note=_("{0} took the chat over").format(get_fullname(user) or user),
+        )
 
 
 @frappe.whitelist(methods=["POST"])

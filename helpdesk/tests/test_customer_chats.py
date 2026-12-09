@@ -9,8 +9,8 @@ from unittest.mock import patch
 import frappe
 
 from helpdesk.api import customer_chats
-from helpdesk.copilot import conversation
-from helpdesk.test_utils import make_agent
+from helpdesk.copilot import conversation, runs
+from helpdesk.test_utils import make_agent, make_team, make_ticket
 from helpdesk.tests.test_copilot_conversation import ChatCase
 
 SETTINGS = "HD Chatwoot Settings"
@@ -121,11 +121,106 @@ class TestIllAnswer(CustomerChatsCase):
             )
         )
 
+    def test_taking_over_a_raised_ticket_stops_copilots_run(self):
+        frappe.db.set_value("HD Customer", self.customer, "custom_copilot_enabled", 1)
+        with patch("helpdesk.copilot.assistant.send"):
+            self.gathered()
+            ticket = self.say(action="raise")["ticket"]
+            run = runs.active_run(ticket)
+            self.assertTrue(run)
+
+            customer_chats.take_over(self.chat)
+
+        self.assertEqual(
+            frappe.db.get_value("HDS Copilot Run", run.name, "state"), "Cancelled"
+        )
+        self.assertEqual(self.doc().state, "With a person")
+        # taken, not waiting: the chat leaves the waiting list
+        self.assertNotIn(self.chat, self.listed("waiting"))
+
+    def test_an_ai_turn_that_started_before_a_takeover_writes_nothing(self):
+        self.say(action="start")
+        chat = self.chat
+
+        def taken_while_thinking(*args, **kwargs):
+            # a person presses I'll answer while the model is still thinking
+            frappe.db.set_value(
+                conversation.CONVERSATION, chat, "state", "With a person"
+            )
+            return {
+                "response": {
+                    "fields": {"title": "Invoice", "actual": "It fails"},
+                    "next": "summary",
+                    "text": "Here is what I have.",
+                    "language": "en",
+                },
+                "cost": 0.001,
+            }
+
+        with patch("helpdesk.ai_engine.call_haiku", side_effect=taken_while_thinking):
+            self.say("it won't submit")
+
+        self.assertEqual(self.doc().state, "With a person")
+        self.assertFalse(
+            frappe.db.exists(
+                conversation.MESSAGE, {"conversation": chat, "kind": "Summary"}
+            )
+        )
+
     def test_a_closed_chat_is_not_taken_over(self):
         self.gathered()
         self.doc().db_set("state", "Closed")
         with self.assertRaises(frappe.ValidationError):
             customer_chats.take_over(self.chat)
+
+
+class TestUnreadableFile(CustomerChatsCase):
+    def test_a_file_that_cant_be_read_leaves_the_message_for_the_resend(self):
+        self.gathered()
+        doc = self.doc()
+        message = frappe.get_last_doc(
+            conversation.MESSAGE, filters={"conversation": doc.name}
+        )
+        message.db_set("delivered", 0)
+        with patch.object(
+            conversation, "_files_to_send", side_effect=OSError("the file is gone")
+        ), patch.object(conversation.client_api, "hub_api") as hub, patch.object(
+            frappe, "log_error"
+        ):
+            self.assertFalse(conversation._deliver(doc, message))
+        hub.assert_not_called()
+        self.assertEqual(
+            frappe.db.get_value(conversation.MESSAGE, message.name, "delivered"), 0
+        )
+
+
+class TestOtherOpenTickets(CustomerChatsCase):
+    def test_only_tickets_the_person_may_read_are_listed(self):
+        viewer = make_agent("cc-viewer@example.com")
+        other = make_agent("cc-other-team@example.com")
+        team = make_team("Customer Chats Other Team", members=[other])
+        hidden = make_ticket("Another team's ticket", customer=self.customer)
+        frappe.db.set_value("HD Ticket", hidden.name, "agent_group", team.name)
+        shown = make_ticket("A ticket for anyone", customer=self.customer)
+        frappe.db.set_single_value(
+            "HD Settings",
+            {
+                "restrict_tickets_by_agent_group": 1,
+                "do_not_restrict_tickets_without_an_agent_group": 1,
+            },
+        )
+        self.addCleanup(
+            frappe.db.set_single_value,
+            "HD Settings",
+            "restrict_tickets_by_agent_group",
+            0,
+        )
+        frappe.set_user(viewer)
+
+        listed = {t["name"] for t in customer_chats._open_tickets(self.customer, None)}
+
+        self.assertIn(str(shown.name), listed)
+        self.assertNotIn(str(hidden.name), listed)
 
 
 class TestLiveUpdates(CustomerChatsCase):
