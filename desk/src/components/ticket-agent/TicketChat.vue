@@ -146,6 +146,7 @@ import ChannelChat from "@/components/channel-chat/ChannelChat.vue";
 import ChatComposer from "@/components/channel-chat/ChatComposer.vue";
 import { initials, lookOf } from "@/components/channel-chat/channelLooks";
 import type { TicketChat } from "@/components/channel-chat/types";
+import { peopleLeft } from "@/pages/messages/replyWindow";
 import { globalStore } from "@/stores/globalStore";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
@@ -210,7 +211,8 @@ const locked = computed(
   () =>
     props.chat.reply === "messages" &&
     !!chatWindow.value &&
-    !chatWindow.value.open
+    !chatWindow.value.open &&
+    !chatWindow.value.people
 );
 const canSend = computed(
   () =>
@@ -224,6 +226,7 @@ const closedWhen = computed(() =>
 const windowText = computed(() => {
   const w = chatWindow.value;
   if (!w) return "";
+  if (w.people) return peopleLeft(w.people_until || null);
   if (!w.open) return __("Window closed");
   const hours = Math.max(dayjs(w.closes_at).diff(dayjs(), "hour"), 0);
   return hours < 1
@@ -232,11 +235,17 @@ const windowText = computed(() => {
 });
 const windowTheme = computed(() => {
   const w = chatWindow.value;
-  return w?.open ? "green" : "red";
+  return w?.open ? "green" : w?.people ? "orange" : "red";
 });
 const windowNote = computed(() => {
   const w = chatWindow.value;
   if (!w || w.open) return "";
+  if (w.people)
+    return __(
+      "The 24-hour window closed {0}. Only a person may reply now, until {1} (Meta's Human Agent tag); the AI doesn't.",
+      closedWhen.value,
+      dayjs(w.people_until).format("D MMM, HH:mm")
+    );
   if (props.chat.reply === "ticket")
     return isWhatsApp.value
       ? __(
@@ -252,10 +261,15 @@ const windowNote = computed(() => {
       "The 24-hour window closed {0}. WhatsApp takes only an approved template now. You can still add an internal note.",
       closedWhen.value
     );
-  return __(
-    "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here; a person may still answer in TBO Chat within 7 days. You can still add an internal note.",
-    closedWhen.value
-  );
+  return w.direct
+    ? __(
+        "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here: reply by email. You can still add an internal note.",
+        closedWhen.value
+      )
+    : __(
+        "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here; a person may still answer in TBO Chat within 7 days. You can still add an internal note.",
+        closedWhen.value
+      );
 });
 
 function stateLabel(state: string) {
