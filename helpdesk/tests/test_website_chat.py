@@ -26,10 +26,10 @@ from helpdesk.test_utils import (
     create_agent,
     enable_chatwoot_bridge,
     make_image_bytes,
-    make_pdf,
 )
 from helpdesk.tests.test_chat_messages import TicketsCase
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, CALL_AI
+from helpdesk.tests.test_inbox_media import make_pdf
 
 ACCOUNT = "HD Messaging Account"
 VISITOR = "HD Website Visitor"
@@ -44,8 +44,10 @@ SENDMAIL = "helpdesk.channels.website.frappe.sendmail"
 class WebsiteCase(TicketsCase):
     def setUp(self):
         super().setUp()
-        # nothing read by the AI here: phase 34's switch off
-        enable_chatwoot_bridge(purposes_on=0)
+        # nothing read by the AI here: phase 35's and 34's switches off
+        enable_chatwoot_bridge(
+            voice_notes=0, pictures_and_files=0, shared_posts=0, purposes_on=0
+        )
         frappe.cache().delete_keys("website-chat:")
         self.addCleanup(frappe.cache().delete_keys, "website-chat:")
         self.account = self.connect(f"Website {self.cid}")

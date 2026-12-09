@@ -992,6 +992,14 @@ def text_for_ai(message) -> str:
         titles = shared_titles(row.shared_items)
         if titles:
             lines.append(_("[Shared our post: {0}]").format(titles))
+    # the ad the customer came from (phase 36.3): the purpose reader and the replies read it too
+    ad = (row or {}).get("from_ad") or (
+        chat_messages.ad_text((source.get("content_attributes") or {}).get("referral"))
+        if chatwoot
+        else ""
+    )
+    if ad:
+        lines.append(f"[{ad}]")
     if unread:
         lines.append(f"[{_('Attachment')}: {', '.join(unread)}]")
     return "\n".join(lines).strip()
@@ -999,7 +1007,7 @@ def text_for_ai(message) -> str:
 
 def kept_row(message):
     """The HD Chat Message of `message`, or None (not kept: the Messages section is off)."""
-    fields = ["name", "content", "shared_items"]
+    fields = ["name", "content", "shared_items", "from_ad"]
     if isinstance(message, str):
         return frappe.db.get_value(MESSAGE, message, fields, as_dict=True)
     if not hasattr(message, "get"):

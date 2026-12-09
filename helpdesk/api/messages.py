@@ -634,6 +634,8 @@ def _with_notes(shown: list[dict], ticket: str) -> list[dict]:
             "id": 0,
             "ticket": ticket,
             "files": [],
+            "shared": [],
+            "copied": False,
             "comment": c.name,
         }
         for c in reversed(comments)

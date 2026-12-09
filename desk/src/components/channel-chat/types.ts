@@ -1,5 +1,18 @@
 // A chat's messages as helpdesk.api.messages gives them (get_conversation, get_ticket_chat)
 
+/** What the AI read of a file (phase 35). */
+export type Reading = {
+  status: "Waiting" | "Read" | "Skipped" | "Failed";
+  note: string;
+  language: string;
+  transcript: string;
+  english: string;
+  kind: string;
+  reading: string;
+  cv: Record<string, string>;
+  cv_hidden: boolean;
+};
+
 export type FileItem = {
   type: string;
   url: string;
@@ -7,6 +20,7 @@ export type FileItem = {
   size: number;
   note: string;
   link: string;
+  ai: Reading | null;
 };
 
 export type ChatMessage = {
@@ -20,6 +34,7 @@ export type ChatMessage = {
   status: string;
   error: string;
   files: FileItem[];
+  shared: { name: string; title: string }[];
   // copied from Chatwoot's history, not received live (phase 36.6)
   copied?: boolean;
   // the ticket it came in on (phase 39)

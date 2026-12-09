@@ -975,17 +975,18 @@ class TestSharedPosts(MediaCase):
 
 class TestInstagramFiles(MediaCase):
     def test_metas_media_servers_are_fetched_and_nothing_else(self):
-        host = "chat.example.com"
+        # on main, TBO Chat's own host is checked in copy_one, and each redirect too;
+        # this is Meta's part
         for url, allowed in (
-            ("https://chat.example.com/rails/x.ogg", True),
             ("https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=1", True),
             ("https://scontent-xyz.cdninstagram.com/v/a.jpg", True),
             ("https://video.xx.fbcdn.net/v/a.mp4", True),
+            ("https://chat.example.com/rails/x.ogg", False),
             ("http://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=1", False),
             ("https://fbcdn.net.evil.example/a.jpg", False),
             ("http://169.254.169.254/latest/meta-data", False),
         ):
-            self.assertEqual(chat_messages.may_fetch(url, host), allowed, url)
+            self.assertEqual(chat_messages.is_meta_media(url), allowed, url)
 
 
 class TestTranscriptionCall(AIProviderCase):
