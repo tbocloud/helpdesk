@@ -490,12 +490,3 @@ def answer_if_fixed(conversation, message: dict) -> bool:
     if row.status == "Pending":
         conversation.hand_off()
     return True
-    if not conversation.sender.can_answer_as_ai:
-    """Whether the customer wrote after `message`: by Chatwoot's numbers, or on a direct channel
-    by the time Meta gives (phase 36.3)."""
-    from helpdesk import channels
-
-    if channels.is_direct(conversation.row):
-        from helpdesk.channels import direct
-
-        return direct.newer_message(conversation.row.name, message)

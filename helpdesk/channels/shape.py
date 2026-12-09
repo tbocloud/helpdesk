@@ -4,10 +4,9 @@
 """The one message shape (phase 36.2, docs/meta-direct-design.md section 1).
 
 It is the message as Chatwoot's webhook sends it, because every reader of Messages already reads
-it: `chat_messages.keep`, `inbox_media.text_for_ai`, the bridge's transcript and prompts, the
-purpose reader and the AI receptionist. TBO Support also rebuilds it from its own rows
-(`ai_receptionist.stored_messages`, `inbox_media.as_payload`). Each adapter fills these fields;
-Chatwoot's webhook already has them. Only the fields below are read.
+it: `chat_messages.keep`, the bridge's transcript and prompts, and the AI receptionist. TBO
+Support also rebuilds it from its own rows (`ai_receptionist.stored_messages`). Each adapter fills
+these fields; Chatwoot's webhook already has them. Only the fields below are read.
 """
 
 import time

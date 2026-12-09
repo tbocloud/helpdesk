@@ -162,9 +162,6 @@ class PageCase(TicketsCase):
 
     def setUp(self):
         super().setUp()
-        enable_chatwoot_bridge(
-            voice_notes=0, pictures_and_files=0, shared_posts=0, purposes_on=0
-        )
         # Error Log is a MyISAM table: a rollback never removes its rows
         self.addCleanup(
             frappe.db.delete,

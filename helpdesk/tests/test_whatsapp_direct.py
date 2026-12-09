@@ -31,6 +31,7 @@ from helpdesk.test_utils import (
     enable_chatwoot_bridge,
     make_chat_conversation,
     make_image_bytes,
+    make_pdf,
     meta_refusal,
     wa_delivery,
     wa_message,
@@ -39,14 +40,6 @@ from helpdesk.test_utils import (
 )
 from helpdesk.tests.test_chat_messages import TicketsCase
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, CALL_AI
-from helpdesk.tests.test_inbox_media import make_pdf
-from helpdesk.tests.test_inbox_purposes import (
-    SUMMARY_AI,
-    FakeAI,
-    PurposesCase,
-    reading,
-    reply,
-)
 
 ACCOUNT = "HD Messaging Account"
 MESSAGE = "HD Chat Message"
@@ -147,10 +140,6 @@ class WhatsAppFakes:
 class WhatsAppCase(WhatsAppFakes, TicketsCase):
     def setUp(self):
         super().setUp()
-        # nothing read by the AI here: phase 35's and 34's switches off
-        enable_chatwoot_bridge(
-            voice_notes=0, pictures_and_files=0, shared_posts=0, purposes_on=0
-        )
         self.use_whatsapp()
 
 
@@ -398,9 +387,7 @@ class TestWhatComesIn(WhatsAppCase):
         )
         self.assertIn("doesn't pass on", self.kept(message["id"])[0].content)
 
-    def test_an_ads_details_go_on_the_ticket_and_to_the_ai(self):
-        from helpdesk import inbox_media
-
+    def test_an_ads_details_go_on_the_message_and_the_ticket(self):
         message = self.says(
             text={"body": "Hi, is this offer still on?"},
             referral={
@@ -426,8 +413,6 @@ class TestWhatComesIn(WhatsAppCase):
             pluck="content",
         )
         self.assertIn(f"<p>{line}</p>", notes)
-        # the purpose reader and the replies read every message through text_for_ai
-        self.assertIn(f"[{line}]", inbox_media.text_for_ai(kept))
 
 
 class TestDeliveryTicks(WhatsAppCase):
@@ -1103,28 +1088,19 @@ class TestTheAccountsSettings(WhatsAppCase):
         )
 
 
-class TestOneMessageAllTheWay(WhatsAppFakes, PurposesCase):
-    """A customer's WhatsApp message straight from Meta: kept, a Messages ticket, its purpose
-    read, and the AI receptionist's answer sent back by the WhatsApp sender."""
+class TestOneMessageAllTheWay(WhatsAppCase):
+    """A customer's WhatsApp message straight from Meta: kept, a Messages ticket, and the AI
+    receptionist's answer sent back by the WhatsApp sender."""
 
-    def setUp(self):
-        super().setUp()
-        self.use_whatsapp()
-
-    def test_kept_ticketed_read_and_answered_on_whatsapp(self):
+    def test_kept_ticketed_and_answered_on_whatsapp(self):
         from helpdesk import ai_receptionist
 
-        ai = FakeAI(
-            read=reading(self.sales, 92, name="Anita", company="Gulf Traders"),
-            answer=reply("We implement ERPNext for traders."),
-        )
         message = wa_message(
             self.number, text={"body": "Hi, we need ERPNext for 20 users"}
         )
-        with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, ai), patch(
-            SUMMARY_AI, ai
-        ):
-            answer = call_whatsapp_webhook(wa_delivery(self.number_id, [message]))
+        answer = self.deliver(
+            [message], answer=ai_chat_answer("We implement ERPNext for traders.")
+        )
         self.assertEqual(
             frappe.db.get_value(EVENT, answer["queued"], "status"), "Processed"
         )
@@ -1139,10 +1115,6 @@ class TestOneMessageAllTheWay(WhatsAppFakes, PurposesCase):
         self.assertEqual(
             (ticket.custom_section, ticket.custom_came_in_by), ("Messages", "WhatsApp")
         )
-        # its purpose read
-        self.assertEqual(row.purpose, self.sales)
-        self.assertIn("inbox_purpose", ai.jobs())
-        self.assertIn("inbox_reply", ai.jobs())
         # the receptionist's answer, sent by the WhatsApp sender to the customer's number
         expected = ai_receptionist.DISCLOSURE + "\n\nWe implement ERPNext for traders."
         self.assertEqual(
@@ -1160,4 +1132,15 @@ class TestOneMessageAllTheWay(WhatsAppFakes, PurposesCase):
             ("AI", expected, "wamid.OUT1", "Sent"),
         )
         # and Chatwoot was never asked anything
+        self.assertEqual(self.api.calls, [])
+
+    def test_ill_answer_takes_a_direct_chat_from_the_ai(self):
+        from helpdesk.api import messages
+
+        self.says(answer=ai_chat_answer("Hello!"))
+        row = self.row()
+        frappe.db.set_value(CONVERSATION, row.name, "status", "Pending")
+        messages.take_over(row.name)
+        self.assertEqual(frappe.db.get_value(CONVERSATION, row.name, "status"), "Open")
+        # no one else to tell: Chatwoot isn't asked
         self.assertEqual(self.api.calls, [])

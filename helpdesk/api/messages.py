@@ -642,8 +642,12 @@ def take_over(name: str) -> dict:
 def _take_over(chat):
     if chat.row.status == "Pending":
         # as the bridge's user, not the bot: a person has the chat now. Only once TBO Chat took
-        # it: else the chat stays with the AI, and the person tries again
-        if chat.sender.set_status(chat, "open") is None:
+        # it: else the chat stays with the AI, and the person tries again. A chat straight from
+        # Meta or the website has no one to tell: our own row is its status
+        if (
+            not channels.is_direct(chat.row)
+            and chat.sender.set_status(chat, "open") is None
+        ):
             frappe.throw(
                 _("TBO Chat didn't hand the chat over. Try again in a moment.")
             )
