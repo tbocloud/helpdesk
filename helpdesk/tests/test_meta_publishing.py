@@ -158,6 +158,23 @@ class TestMetaConnect(MetaCase):
         with FakeGraph(OAUTH).patch():
             return connect.finish_login("code", state, user)
 
+    def test_the_callback_commits_the_sign_in_and_returns_to_the_project(self):
+        state = signing.make_state(MANAGER, self.project)
+        frappe.local.flags.commit = False
+        self.addCleanup(setattr, frappe.local.flags, "commit", False)
+        with FakeGraph(OAUTH).patch():
+            run_as_user(MANAGER, lambda: meta_api.oauth_callback("code", state))
+        # the callback is a GET: Frappe keeps the Pending connection only when told to commit
+        self.assertTrue(frappe.local.flags.commit)
+        self.assertEqual(
+            frappe.local.response["location"],
+            f"/helpdesk/projects/{self.project}/meta?signed_in=1",
+        )
+        self.assertEqual(
+            frappe.db.get_value("HD Meta Connection", self.project, "status"),
+            "Pending",
+        )
+
     def test_the_login_url_has_the_scopes_and_a_signed_state(self):
         url = connect.login_url(self.project, MANAGER)
         self.assertIn("pages_manage_posts", url)

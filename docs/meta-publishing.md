@@ -61,6 +61,9 @@ version**. To upgrade, change the setting; nothing else is edited.
    for the same signed-in person the state names (CSRF), and only if they still may handle
    the project's accounts. The code is exchanged for a token, then for a **long-lived** one;
    `me/permissions` must show every scope granted, else the missing ones are named.
+   The callback is a GET, which Frappe rolls back by default, so it sets
+   `frappe.local.flags.commit` to keep the Pending connection (without it the person came
+   back to "Not connected" with no error).
 3. The browser lands on `/projects/<project>/meta`. The person picks a Page (only Pages
    they can post to; the answer has no tokens). `select_page` stores that Page's token
    (a Page token from a long-lived user token doesn't expire), the linked Instagram

@@ -151,6 +151,8 @@ def oauth_callback(
             frappe.throw(_("Facebook sign-in was cancelled. Nothing was connected."))
         require_project_access(project)
         connect.finish_login(code, state, frappe.session.user)
+        # Facebook comes back with a GET, which Frappe rolls back unless told to commit
+        frappe.local.flags.commit = True
         outcome = "signed_in=1"
     except (MetaError, frappe.ValidationError, frappe.PermissionError) as e:
         message = e.user_message if isinstance(e, MetaError) else strip_message(e)
