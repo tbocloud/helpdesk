@@ -146,22 +146,29 @@
           >
             <Ticks :status="row.m.status" with-word />
           </span>
-          <!-- Instagram, Messenger: the time under a run, Seen under our last read message -->
+          <!-- Instagram, Messenger: the time under a run; Seen under our last read message,
+               even inside a run; Sent or Delivered under our newest while it's unread -->
           <span
-            v-else-if="!look.timeInside && look.name !== 'plain' && row.last"
+            v-else-if="
+              !look.timeInside &&
+              look.name !== 'plain' &&
+              (row.last || receiptOf(row))
+            "
             class="chl-meta mt-0.5 flex items-center gap-1"
           >
-            {{ timeOf(row.m.sent_at, true) }}
-            <template v-if="row.m.name === lastOut?.name && row.m.status">
-              <span
-                v-if="look.seen === 'avatar' && row.m.status === 'Read'"
-                class="chl-seen-avatar"
-                role="img"
-                :aria-label="__('Seen by {0}', contactName)"
-                >{{ initials(contactName).slice(0, 1) }}</span
-              >
-              <span v-else>· {{ statusWord(row.m.status) }}</span>
-            </template>
+            <template v-if="row.last">{{
+              timeOf(row.m.sent_at, true)
+            }}</template>
+            <span
+              v-if="receiptOf(row) === 'avatar'"
+              class="chl-seen-avatar"
+              role="img"
+              :aria-label="__('Seen by {0}', contactName)"
+              >{{ initials(contactName).slice(0, 1) }}</span
+            >
+            <span v-else-if="receiptOf(row)"
+              >{{ row.last ? "· " : "" }}{{ statusWord(row.m.status) }}</span
+            >
           </span>
         </div>
       </div>
@@ -225,12 +232,26 @@ const shown = computed(() =>
   folded.value ? props.messages.slice(foldAt.value) : props.messages
 );
 
-// our last message that went out (not a note): where Seen, Delivered or Sent shows
+// our last message that went out (not a note): Delivered or Sent shows under it
 const lastOut = computed(() =>
   [...props.messages]
     .reverse()
     .find((m) => isBubble(m) && m.direction === "Out")
 );
+// our last message the customer read: Seen shows under it, even with newer unread ones after
+const lastRead = computed(() =>
+  [...props.messages]
+    .reverse()
+    .find((m) => isBubble(m) && m.direction === "Out" && m.status === "Read")
+);
+// Instagram and Messenger: which receipt a message shows ("" none; "avatar" Messenger's Seen)
+function receiptOf(row: Row): "" | "avatar" | "word" {
+  const m = row.m;
+  if (!row.out || !m.status || m.status === "Failed") return "";
+  if (m.name === lastRead.value?.name)
+    return look.value.seen === "avatar" ? "avatar" : "word";
+  return m.name === lastOut.value?.name ? "word" : "";
+}
 
 type Row = {
   m: ChatMessage;

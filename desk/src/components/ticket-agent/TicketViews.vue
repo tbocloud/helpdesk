@@ -29,6 +29,11 @@
       >
         <component :is="view.icon" class="size-4" aria-hidden="true" />
         {{ view.label }}
+        <LoadingIndicator
+          v-if="view.value === 'customer' && chatLoading"
+          class="size-3 text-ink-gray-5"
+          :aria-label="__('Loading the chat')"
+        />
         <span
           v-if="view.count"
           class="rounded bg-surface-gray-2 px-1.5 font-mono text-2xs tabular-nums text-ink-gray-5"
@@ -54,6 +59,24 @@
         v-show="ticketView !== 'chat'"
         class="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
+        <!-- the chat's request failed: not the same as a ticket with no chat -->
+        <div
+          v-if="ticketView === 'customer' && chatFailed"
+          role="alert"
+          class="flex shrink-0 flex-wrap items-center gap-2 border-b border-outline-gray-1 bg-surface-red-1 px-5 py-2 text-p-sm text-ink-red-4"
+        >
+          <LucideCircleAlert class="size-4 shrink-0" aria-hidden="true" />
+          <span class="min-w-0 flex-1">
+            {{ __("Couldn't check whether this ticket came from a chat.") }}
+            {{ ticketChat.error.value }}
+          </span>
+          <Button
+            size="sm"
+            variant="subtle"
+            :label="__('Retry')"
+            @click="ticketChat.reload()"
+          />
+        </div>
         <TicketActivityPanel
           :mode="ticketView === 'customer' ? 'customer' : 'activity'"
         />
@@ -73,7 +96,9 @@ import { useTicketActivities } from "@/composables/useTicketActivities";
 import { ticketView, type TicketView } from "@/pages/ticket/modalStates";
 import { ActivitiesSymbol, TicketSymbol } from "@/types";
 import { __ } from "@/translation";
+import { Button, LoadingIndicator } from "frappe-ui";
 import { computed, inject, nextTick, provide, ref, watch } from "vue";
+import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideMessageCircle from "~icons/lucide/message-circle";
 import LucideMessagesSquare from "~icons/lucide/messages-square";
 import CopilotThread from "./CopilotThread.vue";
@@ -91,10 +116,17 @@ const { filterConversation } = useTicketActivities(
 const ticketName = computed(() => String(ticket.value?.doc?.name || ""));
 const ticketChat = makeTicketChat(() => ticketName.value);
 provide(TicketChatSymbol, ticketChat);
+const answered = computed(
+  () => ticketChat.answer.value?.for === ticketName.value
+);
 const chat = computed(() =>
-  ticketChat.answer.value?.for === ticketName.value
-    ? ticketChat.answer.value.chat
-    : null
+  answered.value ? ticketChat.answer.value!.chat : null
+);
+// before this ticket's first answer: loading, or the request failed. An answer of "no chat"
+// is an answer, so it shows neither.
+const chatLoading = computed(() => !answered.value && ticketChat.loading.value);
+const chatFailed = computed(
+  () => !answered.value && !ticketChat.loading.value && !!ticketChat.error.value
 );
 
 // decision 1: a Messages ticket opens on its chat; a Support ticket keeps Copilot's chat first.

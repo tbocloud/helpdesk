@@ -163,7 +163,14 @@ import LucideExternalLink from "~icons/lucide/external-link";
 import LucideInfo from "~icons/lucide/info";
 import LucidePaperclip from "~icons/lucide/paperclip";
 
-const props = defineProps<{ chat: TicketChat }>();
+const props = withDefaults(
+  defineProps<{
+    chat: TicketChat;
+    /** on screen: the panel keeps the chat mounted, hidden, behind other chips and tabs */
+    shown?: boolean;
+  }>(),
+  { shown: true }
+);
 const emit = defineEmits<{ (e: "reload"): void }>();
 const router = useRouter();
 
@@ -285,6 +292,17 @@ async function send() {
   const text = draft.value.trim();
   const files = attachments.value.map((f) => f.file_url);
   if (!canSend.value || sending.value) return;
+  // files are added only for a Messages reply; if the ticket moved to Support meanwhile, the
+  // ticket's reply can't take them from here, so nothing is sent and nothing is cleared
+  if (props.chat.reply !== "messages" && files.length) {
+    notice.value = {
+      ok: false,
+      text: __(
+        "This chat's replies now go through the ticket, which can't send these files from here. Remove them to send the text, or attach them with the ticket's Reply."
+      ),
+    };
+    return;
+  }
   sending.value = true;
   notice.value = null;
   try {
@@ -351,6 +369,13 @@ watch(
   { flush: "pre" }
 );
 watch(asNote, () => (notice.value = null));
+// shown again after another chip or tab: the chat had no size while hidden
+watch(
+  () => props.shown,
+  (now, before) => {
+    if (now && !before) view.value?.scrollToEnd();
+  }
+);
 watch(
   () => props.chat.ticket,
   () => {

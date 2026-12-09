@@ -500,8 +500,9 @@ approved the look on 7 Dec 2026 (the design repo's `phases/phase-39.md`).
 
 - **The same in every look:** the AI's messages are labelled *AI assistant* and a person's carry their name;
   internal notes are amber, "Note, only our team sees this", and never sent; *Failed* with Meta's reason;
-  pictures, voice notes, videos, files and locations; the reply-window chip, and the reply box locked after the
-  window (a note is still allowed).
+  pictures, voice notes, videos, files and locations; the reply-window chip. After the window a **Messages** reply
+  box locks (a note is still allowed; WhatsApp takes a template in Messages); a **Support** ticket's reply stays
+  open and goes its own way (below, *Replying from the ticket page*).
 - **"Ticket #N starts here"** marks where each ticket of the chat begins.
 - Like the apps, not copies: no logos and no copied images.
 
@@ -522,25 +523,28 @@ approved the look on 7 Dec 2026 (the design repo's `phases/phase-39.md`).
     24-hour window and the AI stopping). Templates and spam stay in Messages: **Open in Messages**.
   - `ticket`, a Support ticket from a chat: the ticket's own reply (`reply_via_agent`), which reaches the chat
     through `chatwoot_bridge.on_communication_insert`; *Note* adds a ticket comment. The chat shows the reply once,
-    from its kept message.
+    from its kept message. The box doesn't lock after the 24-hour window: the reply goes as the ticket's update
+    (WhatsApp's update template, or else email; Instagram and Facebook by email when the ticket has the customer's
+    address), and if neither reaches the customer a note on the ticket says so. Files are attached only to a
+    Messages reply: if the ticket moves to Support while files wait in the box, sending stops and says so.
   - none: a Messages ticket for someone who isn't a Messages user, or an earlier ticket of a chat that goes on in
     a newer one; the page says why.
 - The header's *Reply* and *Comment* still open the ticket's email editor.
 - The ticket's header says *via WhatsApp* (or the chat's channel, from *Came in by*), not *via Email*.
 - The chat opens at its newest message, and stays there while pictures load, unless the person has scrolled up.
+- A half-written reply and its files stay while the person looks at another chip or the *Activity* tab; another
+  ticket starts afresh. A chip chosen, or *Reply* or *Comment* opened, before the chat loads stays chosen.
+- If the chat's request fails, the *Customer* tab says so, with **Retry**; a ticket with no chat says nothing.
 - The phone's ticket page comes later (decision 5); its Messages screen has the looks already.
 
 ### Email looks like email
 On the *Customer* tab, the email count and when the thread started sit on top; older emails fold to one line (the
-sender and the first words), the newest and the customer's since our last reply stay open; quoted text folds behind
+sender and the first words), the newest and the customer's since our last reply stay open, and so does an email a
+search result links to; quoted text folds behind
 **··· Show quoted text**. An email first loaded behind another tab sizes itself when its tab opens (it showed as
 an empty line before).
 
 No new fields: no `bench migrate`; a desk build.
-
- ## Next steps
- 
- 1. The owner's test of phases 32 to 35, following [messages-test-guide.md](messages-test-guide.md).
 
 ## Next steps
 
