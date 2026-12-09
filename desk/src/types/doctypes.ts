@@ -97,6 +97,8 @@ export interface HDTicket extends DocType {
   content_type?: string;
   /** Feedback (Extra): Long Text */
   feedback_extra?: any;
+  /** Feedback Requested On: Datetime */
+  feedback_requested_on?: string;
   /** Feedback (Option): Link (HD Ticket Feedback Option) */
   feedback?: string;
   /** Rating: Rating */
@@ -107,6 +109,8 @@ export interface HDTicket extends DocType {
   is_merged: 0 | 1;
   /** Merged With: Link (HD Ticket) */
   merged_with?: string;
+  /** Alert Key: Data */
+  alert_key?: string;
   /** Key: Data */
   key?: string;
   /** Status Category: Data */
@@ -329,6 +333,8 @@ export interface HDTeam extends DocType {
   team_name: string;
   /** Assignment Rule: Link (Assignment Rule) */
   assignment_rule?: string;
+  /** Division: Link (HD Division) */
+  division?: string;
   /** Users: Table MultiSelect (HD Team Member) */
   users: HDTeamMember[];
   /** Ignore Restrictions: Check */
