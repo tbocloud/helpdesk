@@ -90,197 +90,108 @@
         {{ notice.text }}
       </div>
 
-      <!-- messages -->
-      <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        <div v-if="!data && loading" class="text-p-sm text-ink-gray-5">
-          {{ __("Loading…") }}
-        </div>
-        <div
-          v-for="m in messages"
-          :key="m.name"
-          class="mb-2 flex"
-          :class="placeOf(m)"
-        >
-          <!-- Chatwoot's own lines and the system's -->
-          <div
-            v-if="m.kind === 'Activity' || m.from === 'System'"
-            class="max-w-[80%] text-center text-xs text-ink-gray-5"
-          >
-            {{ m.text }} · {{ timeOf(m.sent_at) }}
+      <!-- messages, in the channel's look (phase 39) -->
+      <ChannelChat
+        ref="view"
+        :messages="messages"
+        :channel-key="chat?.channel_key || ''"
+        :contact-name="chat?.contact_name || ''"
+      >
+        <template #top>
+          <div v-if="!data && loading" class="text-p-sm text-ink-gray-5">
+            {{ __("Loading…") }}
           </div>
-          <div
-            v-else
-            class="max-w-[80%] rounded-xl px-3 py-2"
-            :class="bubbleOf(m)"
-          >
-            <div class="mb-0.5 text-xs text-ink-gray-5">
-              {{ whoOf(m) }} · {{ timeOf(m.sent_at) }}
-            </div>
-            <div
-              v-if="m.text"
-              class="whitespace-pre-wrap break-words text-p-base text-ink-gray-9"
-            >
-              {{ m.text }}
-            </div>
-            <div v-for="(f, i) in m.files" :key="i" class="mt-1">
-              <a
-                v-if="f.type === 'Image' && f.url"
-                :href="f.url"
-                target="_blank"
-                rel="noopener"
-              >
-                <img
-                  :src="f.url"
-                  :alt="f.name || __('Picture')"
-                  class="max-h-60 rounded-lg"
-                />
-              </a>
-              <audio
-                v-else-if="f.type === 'Audio' && f.url"
-                :src="f.url"
-                controls
-                class="max-w-full"
-              />
-              <video
-                v-else-if="f.type === 'Video' && f.url"
-                :src="f.url"
-                controls
-                class="max-h-60 max-w-full rounded-lg"
-              />
-              <a
-                v-else-if="f.url"
-                :href="f.url"
-                target="_blank"
-                rel="noopener"
-                class="text-p-sm text-ink-blue-3 underline"
-                >{{ f.name || __("File") }}</a
-              >
-              <a
-                v-else-if="f.link"
-                :href="f.link"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-p-sm text-ink-blue-3 underline"
-                >{{ f.note || __("Location") }}</a
-              >
-              <div v-else class="text-p-sm italic text-ink-gray-6">
-                {{ f.note || __("{0} (not kept)", f.type) }}
-              </div>
-            </div>
-            <div
-              v-if="m.direction === 'Out' && m.kind !== 'Note' && m.status"
-              class="mt-0.5 text-right text-xs"
-              :class="
-                m.status === 'Failed'
-                  ? 'text-ink-red-4'
-                  : m.status === 'Read'
-                  ? 'font-medium text-ink-gray-7'
-                  : 'text-ink-gray-6'
-              "
-              :title="m.error"
-            >
-              {{ statusText(m) }}
-            </div>
-          </div>
-        </div>
-      </div>
+        </template>
+      </ChannelChat>
 
-      <!-- reply box -->
-      <div class="border-t border-outline-gray-2 px-4 py-3">
-        <div
-          v-if="windowClosed && !asNote"
-          class="mb-2 rounded-lg bg-surface-amber-1 px-3 py-2 text-p-sm text-ink-gray-8"
-        >
-          {{
-            isWhatsApp
-              ? __(
-                  "The 24-hour window closed {0}. WhatsApp takes only an approved template now. You can still add an internal note.",
-                  closedWhen
-                )
-              : __(
-                  "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here; a person may still answer in TBO Chat within 7 days. You can still add an internal note.",
-                  closedWhen
-                )
-          }}
-          <Button
-            v-if="isWhatsApp"
-            class="mt-2"
-            size="sm"
-            variant="solid"
-            :label="__('Send a template')"
-            @click="openTemplates"
-          />
-        </div>
-        <textarea
-          v-model="draft"
-          rows="3"
-          class="w-full resize-y rounded-lg border border-outline-gray-2 bg-surface-white px-3 py-2 text-p-base text-ink-gray-9 focus:border-outline-gray-4 focus:outline-none"
-          :class="{ 'bg-surface-amber-1': asNote }"
-          :placeholder="
-            asNote
-              ? __('An internal note, for staff only')
-              : __('Reply to the customer (Ctrl+Enter sends)')
-          "
-          :disabled="sending || (windowClosed && !asNote)"
-          @keydown.enter.ctrl.prevent="send"
-          @keydown.enter.meta.prevent="send"
-        />
-        <div v-if="attachments.length" class="mt-2 flex flex-wrap gap-2">
-          <span
-            v-for="(f, i) in attachments"
-            :key="f.file_url"
-            class="flex items-center gap-1 rounded bg-surface-gray-2 px-2 py-1 text-p-sm text-ink-gray-8"
+      <!-- reply box, in the channel's look -->
+      <ChatComposer
+        v-model="draft"
+        v-model:note="asNote"
+        :channel-key="chat?.channel_key || ''"
+        :sending="sending"
+        :locked="windowClosed"
+        :can-send="
+          (!!draft.trim() || attachments.length > 0) &&
+          !(windowClosed && !asNote)
+        "
+        @send="send"
+      >
+        <template #above>
+          <div
+            v-if="windowClosed && !asNote"
+            class="mb-2 rounded-lg bg-surface-amber-1 px-3 py-2 text-p-sm text-ink-gray-8"
           >
-            {{ f.file_name }}
-            <button
-              type="button"
-              class="text-ink-gray-5 hover:text-ink-gray-8"
-              :aria-label="__('Remove {0}', f.file_name)"
-              @click="attachments.splice(i, 1)"
+            {{
+              isWhatsApp
+                ? __(
+                    "The 24-hour window closed {0}. WhatsApp takes only an approved template now. You can still add an internal note.",
+                    closedWhen
+                  )
+                : __(
+                    "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here; a person may still answer in TBO Chat within 7 days. You can still add an internal note.",
+                    closedWhen
+                  )
+            }}
+            <Button
+              v-if="isWhatsApp"
+              class="mt-2"
+              size="sm"
+              variant="solid"
+              :label="__('Send a template')"
+              @click="openTemplates"
+            />
+          </div>
+          <div v-if="attachments.length" class="mb-2 flex flex-wrap gap-2">
+            <span
+              v-for="(f, i) in attachments"
+              :key="f.file_url"
+              class="flex items-center gap-1 rounded bg-surface-gray-2 px-2 py-1 text-p-sm text-ink-gray-8"
             >
-              ×
-            </button>
-          </span>
-        </div>
-        <div class="mt-2 flex items-center gap-3">
+              {{ f.file_name }}
+              <button
+                type="button"
+                class="text-ink-gray-5 hover:text-ink-gray-8"
+                :aria-label="__('Remove {0}', f.file_name)"
+                @click="attachments.splice(i, 1)"
+              >
+                ×
+              </button>
+            </span>
+          </div>
+        </template>
+        <template #tools>
           <FileUploader
             :upload-args="{ private: true }"
             @success="(f) => attachments.push(f)"
           >
             <template #default="{ openFileSelector, uploading }">
               <Button
-                size="sm"
-                variant="subtle"
-                icon-left="lucide-paperclip"
-                :label="uploading ? __('Uploading…') : __('Attach')"
+                variant="ghost"
+                class="!h-11 !w-11"
+                :aria-label="uploading ? __('Uploading…') : __('Attach a file')"
                 :disabled="uploading || sending || (windowClosed && !asNote)"
                 @click="openFileSelector()"
-              />
+              >
+                <template #icon>
+                  <LoadingIndicator v-if="uploading" class="size-4" />
+                  <LucidePaperclip v-else class="size-5" aria-hidden="true" />
+                </template>
+              </Button>
             </template>
           </FileUploader>
-          <label class="flex items-center gap-2 text-p-sm text-ink-gray-7">
-            <input v-model="asNote" type="checkbox" />
-            {{ __("Internal note") }}
-          </label>
-          <span
-            v-if="!asNote && chat?.state === 'AI talking'"
-            class="text-p-sm text-ink-gray-5"
-          >
-            {{ __("Sending takes the chat over from the AI.") }}
-          </span>
-          <Button
-            class="ml-auto"
-            variant="solid"
-            :label="asNote ? __('Add note') : __('Send')"
-            :loading="sending"
-            :disabled="
-              (!draft.trim() && !attachments.length) ||
-              (windowClosed && !asNote)
-            "
-            @click="send"
-          />
-        </div>
-      </div>
+        </template>
+        <template #below>
+          <div class="mt-2 flex flex-wrap items-center gap-3">
+            <span
+              v-if="!asNote && chat?.state === 'AI talking'"
+              class="text-p-sm text-ink-gray-6"
+            >
+              {{ __("Sending takes the chat over from the AI.") }}
+            </span>
+          </div>
+        </template>
+      </ChatComposer>
     </div>
 
     <!-- context -->
@@ -435,48 +346,35 @@
 </template>
 
 <script setup lang="ts">
+import ChannelChat from "@/components/channel-chat/ChannelChat.vue";
+import ChatComposer from "@/components/channel-chat/ChatComposer.vue";
+import type { ChatMessage } from "@/components/channel-chat/types";
 import { __ } from "@/translation";
-import { dateFormat, errorText } from "@/utils";
+import { errorText } from "@/utils";
 import { globalStore } from "@/stores/globalStore";
-import { Badge, Button, Dialog, FileUploader, call, dayjs } from "frappe-ui";
 import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from "vue";
+  Badge,
+  Button,
+  Dialog,
+  FileUploader,
+  LoadingIndicator,
+  call,
+  dayjs,
+} from "frappe-ui";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import LucidePaperclip from "~icons/lucide/paperclip";
 
 const API = "helpdesk.api.messages";
 // live updates do the work; this only covers a lost socket
 const REFRESH_MS = 60000;
 
-type FileItem = {
-  type: string;
-  url: string;
-  name: string;
-  size: number;
-  note: string;
-  link: string;
-};
-type Message = {
-  name: string;
-  direction: "In" | "Out";
-  from: "Customer" | "AI" | "Staff" | "System";
-  author: string;
-  kind: "Text" | "Template" | "Note" | "Activity";
-  text: string;
-  sent_at: string;
-  status: string;
-  error: string;
-  files: FileItem[];
-};
 type Conversation = {
   name: string;
   contact_name: string;
   channel: string;
+  // Chatwoot's channel type: the chat's look (phase 39)
+  channel_key: string;
   state: string;
   ticket: string;
   window: { open: boolean; closes_at: string | null } | null;
@@ -499,7 +397,7 @@ type Data = {
     assignees: { user: string; name: string }[];
   } | null;
   earlier: { name: string; subject: string; status: string }[];
-  messages: Message[];
+  messages: ChatMessage[];
   can_move_to_support: boolean;
   spam: { by: string; at: string | null } | null;
 };
@@ -524,7 +422,7 @@ const draft = ref("");
 const asNote = ref(false);
 const confirmMove = ref(false);
 const confirmSpam = ref(false);
-const scroller = ref<HTMLElement | null>(null);
+const view = ref<InstanceType<typeof ChannelChat> | null>(null);
 
 const chat = computed(() => data.value?.conversation || null);
 const messages = computed(() => data.value?.messages || []);
@@ -570,14 +468,11 @@ async function load(scroll = false) {
 }
 
 function isAtBottom() {
-  const el = scroller.value;
-  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  return view.value?.isAtBottom() ?? true;
 }
 
 async function scrollToEnd() {
-  await nextTick();
-  const el = scroller.value;
-  if (el) el.scrollTop = el.scrollHeight;
+  await view.value?.scrollToEnd();
 }
 
 async function send() {
@@ -718,32 +613,6 @@ function openTicket(name?: string | Event) {
     router.push({ name: "TicketAgent", params: { ticketId: ticket } });
 }
 
-function placeOf(m: Message) {
-  if (m.kind === "Activity" || m.from === "System") return "justify-center";
-  return m.direction === "In" ? "justify-start" : "justify-end";
-}
-
-function bubbleOf(m: Message) {
-  if (m.kind === "Note") return "bg-surface-amber-1";
-  if (m.direction === "In") return "bg-surface-gray-2";
-  return m.from === "AI" ? "bg-surface-blue-1" : "bg-surface-green-1";
-}
-
-function whoOf(m: Message) {
-  if (m.kind === "Note") return __("Note by {0}", m.author || __("staff"));
-  if (m.from === "Customer") return chat.value?.contact_name || __("Customer");
-  if (m.from === "AI") return __("AI");
-  if (m.kind === "Template")
-    return __("Template by {0}", m.author || __("staff"));
-  return m.author || __("Staff");
-}
-
-function statusText(m: Message) {
-  if (m.status === "Failed")
-    return __("Failed: {0}", m.error || __("no reason given"));
-  return { Sent: "✓", Delivered: "✓✓", Read: __("✓✓ Read") }[m.status] || "";
-}
-
 function stateLabel(state: string) {
   return (
     {
@@ -752,10 +621,6 @@ function stateLabel(state: string) {
       Closed: __("Closed"),
     }[state] || state
   );
-}
-
-function timeOf(stamp: string) {
-  return stamp ? dateFormat(stamp, "D MMM, HH:mm") : "";
 }
 
 // a new message in this chat (or a delivery tick) reloads it at once
