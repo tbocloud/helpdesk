@@ -180,6 +180,18 @@ class TestSocial(ClientReportCase):
         instagram = self.report()["report"]["social"]["platforms"][1]
         self.assertFalse(instagram["follows_counted"])
 
+    def test_a_period_still_running_compares_as_many_days(self):
+        # this week so far: two days with numbers, against the two days before them
+        first = getdate(add_days(today(), -2))
+        for i in range(-2, 2):
+            make_daily_insight(
+                self.project, "Facebook", add_days(first, i), reach=10, views=1
+            )
+        social = self.report(first=first, last=add_days(first, 6))["report"]["social"]
+        facebook = social["platforms"][0]
+        self.assertEqual(facebook["current"]["reach"], 20)
+        self.assertEqual(facebook["previous"]["reach"], 20)
+
     def test_highlights_say_what_changed(self):
         texts = [h["text"] for h in self.report()["report"]["highlights"]]
         # Instagram has no numbers the week before, so only Facebook is compared

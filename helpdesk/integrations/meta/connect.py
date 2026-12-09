@@ -40,6 +40,9 @@ ADS_SCOPES = ("ads_management", "ads_read")
 # added behind HD Meta Settings > Enable Reach Reports, for the Reach report
 # (docs/meta-insights.md); a client may decline them and still publish
 INSIGHTS_SCOPES = ("read_insights", "instagram_manage_insights")
+# asked for with them: Meta lists a Page's posts only with it ("(#10) This endpoint
+# requires the 'pages_read_user_content' permission"); without it the rest still syncs
+POST_LIST_SCOPES = ("pages_read_user_content",)
 # the ad account's account_status, in words
 ACCOUNT_STATUS = {
     1: "Active",
@@ -69,7 +72,7 @@ def scopes() -> tuple[str, ...]:
     return (
         SCOPES
         + (ADS_SCOPES if ads_enabled() else ())
-        + (INSIGHTS_SCOPES if insights_enabled() else ())
+        + (INSIGHTS_SCOPES + POST_LIST_SCOPES if insights_enabled() else ())
     )
 
 

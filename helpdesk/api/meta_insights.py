@@ -139,7 +139,11 @@ def build_report(connections: list[dict], first, last) -> dict:
     connections added together. `unavailable` names each number the report can't give,
     with the reason, so the page shows "N/A" instead of a 0 that isn't true."""
     projects = [c.project for c in connections]
-    span = date_diff(last, first) + 1
+    # days with numbers end yesterday; later days of the period would only draw zeros
+    shown_last = min(last, getdate(add_days(today(), -1)))
+    # "This week" on a Tuesday has two days of numbers: compare them with the two days
+    # before, not with a whole week
+    span = max(date_diff(shown_last, first) + 1, 0)
     previous_first = getdate(add_days(first, -span))
     has_instagram = any(c.instagram_username for c in connections)
     platforms = [
@@ -174,8 +178,6 @@ def build_report(connections: list[dict], first, last) -> dict:
         fields=list(POST_FIELDS),
         order_by="reach desc, posted_on desc",
     )
-    # days with numbers end yesterday; later days of the period would only draw zeros
-    shown_last = min(last, getdate(add_days(today(), -1)))
     days = [
         getdate(add_days(first, i))
         for i in range(max(date_diff(shown_last, first) + 1, 0))

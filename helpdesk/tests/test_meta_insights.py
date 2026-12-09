@@ -101,7 +101,10 @@ class TestConnecting(MetaInsightsCase):
         return frappe.get_doc(connect.CONNECTION, self.project)
 
     def test_asks_for_insights_only_when_switched_on(self):
-        self.assertEqual(connect.scopes(), connect.SCOPES + connect.INSIGHTS_SCOPES)
+        self.assertEqual(
+            connect.scopes(),
+            connect.SCOPES + connect.INSIGHTS_SCOPES + connect.POST_LIST_SCOPES,
+        )
         frappe.db.set_single_value("HD Meta Settings", "insights_enabled", 0)
         self.assertEqual(connect.scopes(), connect.SCOPES)
 
@@ -218,6 +221,27 @@ class TestSync(MetaInsightsCase):
         connection = frappe.get_doc(connect.CONNECTION, self.project)
         self.assertEqual(connection.status, "Expired")
         self.assertIn("expired", connection.insights_error)
+
+    def test_a_refused_part_does_not_stop_the_rest(self):
+        routes = insights_graph_routes(yesterday())
+        routes["GET page-1/published_posts"] = {
+            "_status": 400,
+            "error": {
+                "code": 10,
+                "message": "This endpoint requires the 'pages_read_user_content' permission",
+            },
+        }
+        self.sync(routes)
+        day = yesterday()
+        facebook = frappe.get_doc(insights.DAILY, f"{self.project}-Facebook-{day}")
+        instagram = frappe.get_doc(insights.DAILY, f"{self.project}-Instagram-{day}")
+        self.assertEqual((facebook.reach, facebook.followers), (1200, 5400))
+        self.assertEqual((instagram.reach, instagram.followers), (2500, 8100))
+        self.assertTrue(frappe.db.exists(insights.POSTS, {"media_id": "ig-media-9"}))
+        self.assertFalse(frappe.db.exists(insights.POSTS, {"media_id": "page-1_555"}))
+        connection = frappe.get_doc(connect.CONNECTION, self.project)
+        self.assertEqual(connection.status, "Connected")
+        self.assertIn("pages_read_user_content", connection.insights_error)
 
     def test_a_story_with_few_viewers_keeps_a_note(self):
         routes = insights_graph_routes(yesterday())
