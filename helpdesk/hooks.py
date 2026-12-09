@@ -396,6 +396,9 @@ permission_query_conditions = {
     "HD Work Summary": "helpdesk.helpdesk.doctype.hd_work_summary.hd_work_summary.permission_query",
     "HD Project Status Update": "helpdesk.helpdesk.doctype.hd_project_status_update.hd_project_status_update.permission_query",
     "HD Meeting": "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.permission_query",
+    # Messages' chats: managers and the Messages team only (docs/messages.md)
+    "HD Chat Conversation": "helpdesk.chat_messages.permission_query",
+    "HD Chat Message": "helpdesk.chat_messages.permission_query",
 }
 
 has_permission = {
@@ -411,6 +414,8 @@ has_permission = {
     "HD Work Summary": "helpdesk.helpdesk.doctype.hd_work_summary.hd_work_summary.has_permission",
     "HD Project Status Update": "helpdesk.helpdesk.doctype.hd_project_status_update.hd_project_status_update.has_permission",
     "HD Meeting": "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.has_permission",
+    "HD Chat Conversation": "helpdesk.chat_messages.has_permission",
+    "HD Chat Message": "helpdesk.chat_messages.has_permission",
 }
 
 

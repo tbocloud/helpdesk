@@ -48,7 +48,8 @@ Each purpose gets a model and a backup. A new application or purpose is one entr
 | TBO Support | triage, draft, summary, task, chat, assistant (*Copilot assistant*: the staff assistant's written replies and each person's memory summary, Phase 41; the migrate gave it the chat purpose's model row) | follows the sections, as before |
 | Copilot worker | investigate, fix, review | follows the sections, as before |
 | Desktop app | `desktop_simple`, `desktop_medium`, `desktop_hard`, `desktop_very_hard` (Simple … Very hard) | nothing: the gateway's own models answer (`OWN_MODEL_JOBS`) |
-| Inbox | `inbox_reply`, `inbox_purpose`, `inbox_voice`, `inbox_files` | waits for phases 32–35 (`COMING_JOBS`); no model can be chosen yet |
+| Inbox | `inbox_reply` (AI receptionist, TBO Chat's replies; phase 32) | follows the sections, as before |
+| Inbox | `inbox_purpose`, `inbox_voice`, `inbox_files` | waits for phases 34–35 (`COMING_JOBS`); no model can be chosen yet |
 
 - **Desktop levels:** a level takes only a model and a backup; the section settings don't apply to it. The desktop
   app follows its level only once the gateway connection is built (plan addendum 31.9, step 2, with DevOps):

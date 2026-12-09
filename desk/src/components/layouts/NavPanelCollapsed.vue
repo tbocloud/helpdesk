@@ -47,11 +47,16 @@
               >
                 <component :is="item.icon" class="size-4" aria-hidden="true" />
                 <span
-                  v-if="badge(item.countKey)"
-                  class="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-brand px-1 text-center font-mono text-2xs leading-4 tabular-nums text-brand-on"
+                  v-if="badge(item.countKey) || badge(item.alertKey)"
+                  class="absolute -end-0.5 -top-0.5 min-w-4 rounded-full px-1 text-center font-mono text-2xs leading-4 tabular-nums"
+                  :class="
+                    badge(item.alertKey)
+                      ? 'bg-surface-red-6 text-white'
+                      : 'bg-brand text-brand-on'
+                  "
                   aria-hidden="true"
                 >
-                  {{ badge(item.countKey) > 99 ? "99+" : badge(item.countKey) }}
+                  {{ shown(item) > 99 ? "99+" : shown(item) }}
                 </span>
               </a>
             </Tooltip>
@@ -127,9 +132,19 @@ const isActive = (id: string) => props.activeId === id;
 const badge = (key?: string): number =>
   key ? Number(props.counts?.[key] || 0) : 0;
 
+// work over its target wins the small icon's one badge, in red
+const shown = (item: NavItem): number =>
+  badge(item.alertKey) || badge(item.countKey);
+
 // the count rides on the icon, so the name carries it for screen readers and the tooltip
 const itemLabel = (item: NavItem) =>
-  badge(item.countKey)
+  badge(item.alertKey)
+    ? __(
+        "{0} ({1} over the response target)",
+        item.label,
+        String(badge(item.alertKey))
+      )
+    : badge(item.countKey)
     ? __("{0} ({1} waiting)", item.label, String(badge(item.countKey)))
     : item.label;
 

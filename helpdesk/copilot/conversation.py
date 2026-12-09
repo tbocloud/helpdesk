@@ -13,9 +13,11 @@ customer's messages become received replies on it, and Copilot's stages and the 
 replies go back to the chat at once (`tell`).
 """
 
+import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import time
 
@@ -50,6 +52,8 @@ FIELD_LABELS = {
     "worked_before": "Worked before",
 }
 NEXT = ("question", "record", "summary", "answer", "handover")
+# a person has the chat, or it is over: an AI turn that started before writes nothing
+TAKEN_STATES = ("With a person", "Closed")
 ACTIONS = (
     "start",
     "raise",
@@ -71,6 +75,23 @@ FORM_ACTIONS = ("Save", "Submit", "Cancel", "Update", "Amend")
 MAX_ERROR = 500
 # what a customer's site advertises when its Support button opens the chat (helpdesk_client)
 CHAT_CAPABILITY = "chat_v1"
+# ... and when its chat takes TBO Support's files (phase 32, step 7, docs/messages.md): pictures and
+# PDFs only, within the limits below, which the site checks again
+FILES_CAPABILITY = "chat_files"
+CHAT_FILE_TYPES = {
+    ".png": "Image",
+    ".jpg": "Image",
+    ".jpeg": "Image",
+    ".gif": "Image",
+    ".webp": "Image",
+    ".pdf": "PDF",
+}
+MAX_CHAT_FILES = 10
+MAX_CHAT_FILE_MB = 10
+MAX_CHAT_TOTAL_MB = 25  # one message's files together, so the call stays well within a site's upload limit
+# the files a person sends with a reply from Support → Customer chats (`customer_chats.send_reply`):
+# a ticket's reply is saved before its attachments, so they reach the chat this way
+REPLY_FILES_FLAG = "customer_chat_reply_files"
 SIGNING_CONTEXT = b"conversation-v1"
 MAX_SKEW_SECONDS = 300
 NONCE_KEY = "copilot-conversation-nonce:"
@@ -480,7 +501,7 @@ def _context(context: dict) -> dict:
 
 
 def _record(doc, direction: str, kind: str, text: str = "", **values):
-    return frappe.get_doc(
+    message = frappe.get_doc(
         {
             "doctype": MESSAGE,
             "conversation": doc.name,
@@ -495,6 +516,12 @@ def _record(doc, direction: str, kind: str, text: str = "", **values):
             },
         }
     ).insert(ignore_permissions=True)
+    if doc.channel == "ERP":
+        # Support → Customer chats shows it at once (docs/messages.md, step 6)
+        from helpdesk.api import customer_chats
+
+        customer_chats.notify(doc.name, direction)
+    return message
 
 
 def _say(doc, kind: str, text: str, the_card: dict | None = None, **values):
@@ -611,7 +638,9 @@ def _greet(doc, context: dict, user: dict):
 # --- the model's turn ----------------------------------------------------------------------------
 
 
-def _within_limits(doc) -> bool:
+def _within_limits(doc, rate: bool = True) -> bool:
+    """`rate`: the ERP chat's own rate limit. TBO Chat's AI receptionist has a limit per contact
+    and a monthly cap of its own (helpdesk.ai_receptionist), checked before it gets here."""
     from helpdesk.copilot import pilot
 
     settings = copilot_settings.get_settings()
@@ -621,6 +650,8 @@ def _within_limits(doc) -> bool:
         return False
     if not pilot.budget_allows_work():
         return False
+    if not rate:
+        return True
     return _rate_ok(doc.connection or doc.customer or doc.name, doc.site_user or "")
 
 
@@ -701,6 +732,10 @@ def _turn(doc):
         {"turns": cint(doc.turns) + 1, "cost_usd": flt(doc.cost_usd) + cost},
         update_modified=False,
     )
+    if _taken_over(doc):
+        # a person took the chat over (or it closed) while the model was thinking: its cost
+        # counts, its answer doesn't
+        return None
     if not answer or answer.get("parse_error"):
         return _hand_over(
             doc, _("I'll pass this to our team so a person can help you.")
@@ -857,7 +892,19 @@ def _offer(doc) -> str:
     )
 
 
+def _taken_over(doc) -> bool:
+    """Whether a person has the chat now, or it closed: read again under the row's lock, so a
+    takeover that committed while this request waited (for the model) is never written over."""
+    state = frappe.db.get_value(CONVERSATION, doc.name, "state", for_update=True)
+    if state in TAKEN_STATES:
+        doc.state = state
+        return True
+    return False
+
+
 def _summary(doc, text: str, cost: float = 0):
+    if _taken_over(doc):
+        return None
     doc.db_set("state", "Summary", update_modified=False)
     facts = [(_(FIELD_LABELS[f]), doc.get(f)) for f in FIELDS if doc.get(f)]
     recordings = _files(doc)
@@ -1335,15 +1382,87 @@ def on_ticket_update(doc, method=None):
 
 
 def tell(
-    ticket: str, direction: str, kind: str, text: str, the_card: dict | None = None
+    ticket: str,
+    direction: str,
+    kind: str,
+    text: str,
+    the_card: dict | None = None,
+    files: list[dict] | None = None,
 ) -> bool:
-    """A message to the chat of the ticket, if it has one: kept here, and sent to the site at once."""
+    """A message to the chat of the ticket, if it has one: kept here, and sent to the site at once.
+    `files`: a person's files with it (as `chat_file` lists them), for a site that takes them."""
     name = for_ticket(ticket)
-    if not name or not text:
+    if not name or not (text or files):
         return False
     doc = frappe.get_doc(CONVERSATION, name)
-    message = _record(doc, direction, kind, text, card=the_card or card("", [text]))
+    message = _record(
+        doc,
+        direction,
+        kind,
+        text,
+        card=the_card or card("", [text]),
+        files=files or None,
+    )
     return _deliver(doc, message)
+
+
+def chat_file_type(file_name: str, content: bytes) -> str | None:
+    """'Image' or 'PDF' when a customer's chat may take the file (its name and its first bytes
+    agree), else None. The customer's site checks the same."""
+    kind = CHAT_FILE_TYPES.get(os.path.splitext(file_name or "")[1].lower())
+    head = bytes(content[:16])
+    if kind == "PDF":
+        return kind if head.startswith(b"%PDF-") else None
+    picture = head.startswith(
+        (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
+    ) or (head.startswith(b"RIFF") and head[8:12] == b"WEBP")
+    return kind if kind == "Image" and picture else None
+
+
+def chat_file(file, content: bytes) -> dict:
+    """A person's file as a chat message keeps it: the hub's File, so it can be sent again."""
+    return {
+        "file": file.name,
+        "file_url": file.file_url,
+        "file_name": file.file_name,
+        "type": chat_file_type(file.file_name, content) or "File",
+        "size": len(content),
+    }
+
+
+def can_send_files(doc) -> bool:
+    """Whether the chat's site takes files from TBO Support (its app advertises `chat_files`)."""
+    if doc.channel != "ERP" or not doc.connection:
+        return False
+    conn = frappe.get_doc("HDS Support Connection", doc.connection)
+    return client_api.supports(conn, CHAT_CAPABILITY) and client_api.supports(
+        conn, FILES_CAPABILITY
+    )
+
+
+def _files_to_send(conn, message) -> list[dict]:
+    """A person's files on the message, as the site's `post_message` takes them (base64), when
+    the site takes files. A file removed since is left out."""
+    if (
+        message.direction == "Customer"
+        or not message.files
+        or not client_api.supports(conn, FILES_CAPABILITY)
+    ):
+        return []
+    sent = []
+    for f in frappe.parse_json(message.files) or []:
+        if not isinstance(f, dict) or not frappe.db.exists("File", f.get("file") or ""):
+            continue
+        content = frappe.get_doc("File", f["file"]).get_content()
+        if isinstance(content, str):
+            content = content.encode()
+        sent.append(
+            {
+                "file_name": f.get("file_name") or "",
+                "content": base64.b64encode(content).decode(),
+            }
+        )
+    return sent
 
 
 def _deliver(doc, message, quiet: bool = False) -> bool:
@@ -1353,19 +1472,28 @@ def _deliver(doc, message, quiet: bool = False) -> bool:
     conn = frappe.get_doc("HDS Support Connection", doc.connection)
     if not client_api.supports(conn, CHAT_CAPABILITY):
         return False
+    payload = {
+        "conversation": doc.client_conversation,
+        "hub_ref": message.name,
+        "direction": message.direction,
+        "kind": message.kind,
+        "text": message.text,
+        "card": message.card,
+    }
     try:
-        client_api.hub_api(
-            conn,
-            "post_message",
-            {
-                "conversation": doc.client_conversation,
-                "hub_ref": message.name,
-                "direction": message.direction,
-                "kind": message.kind,
-                "text": message.text,
-                "card": message.card,
-            },
-        )
+        files = _files_to_send(conn, message)
+    except Exception:
+        # a file that can't be read now is no outage of the site: the message stays undelivered,
+        # and the resend tries again
+        if not quiet:
+            frappe.log_error(
+                title=f"Copilot chat message's file could not be read: {message.name}"
+            )
+        return False
+    if files:
+        payload["files"] = files
+    try:
+        client_api.hub_api(conn, "post_message", payload)
     except Exception:
         if not quiet:
             frappe.log_error(
@@ -1384,9 +1512,14 @@ def _deliver_to_tbo_chat(doc, message) -> bool:
     if not chat or message.kind != "Stage":
         return False
     try:
-        chat.post_agent_reply(escape_html(message.text or ""))
+        # Copilot's stage line: the Messages section shows it as the system's, not a person's
+        chat.post_agent_reply(escape_html(message.text or ""), sender_type="System")
     except Exception:
         frappe.log_error(title=f"Copilot stage not posted to TBO Chat {doc.chat}")
+        return False
+    if chat.last_outcome not in ("posted", "template", "emailed"):
+        # not in the chat and not by email (the ticket has the note once), or TBO Chat didn't
+        # take it: it stays undelivered, and the resend tries again
         return False
     message.db_set("delivered", 1, update_modified=False)
     return True
@@ -1480,7 +1613,16 @@ def on_communication_insert(doc, method=None):
         "Text",
         text,
         card(get_fullname(doc.sender) or _("TBO Support"), [text]),
+        files=_reply_files(doc),
     )
+
+
+def _reply_files(communication) -> list[dict] | None:
+    """The files `customer_chats.send_reply` handed over for this reply, taken once."""
+    held = frappe.flags.pop(REPLY_FILES_FLAG, None)
+    if held and held.get("ticket") == str(communication.reference_name):
+        return held.get("files")
+    return None
 
 
 # --- TBO Chat (Chatwoot): the same engine behind the bot (H27) ------------------------------------
@@ -1495,12 +1637,14 @@ def chatwoot_decision(row, chat_prompt: str, articles: list[dict]) -> dict | Non
     """The Chatwoot bot's reply and action ("answer", "ticket" or "human"), from this engine.
 
     `row` is the HD Chat Conversation; `chat_prompt` is the bridge's own view of the chat
-    (who wrote, their open tickets, the matching articles, the transcript).
+    (who wrote, their open tickets, the matching articles, the transcript). It runs as the AI
+    receptionist's own job, `inbox_reply` (phase 32); the ERP chat stays on `chat`.
     """
     from helpdesk.ai_engine import call_haiku
+    from helpdesk.ai_receptionist import JOB
 
     doc = _tbo_chat(row)
-    if not _within_limits(doc):
+    if not _within_limits(doc, rate=False):
         return {
             "action": "human",
             "reply": "",
@@ -1522,7 +1666,7 @@ def chatwoot_decision(row, chat_prompt: str, articles: list[dict]) -> dict | Non
             ">>>",
         ]
     )
-    result = call_haiku(PROMPT, message, job="chat")
+    result = call_haiku(PROMPT, message, job=JOB)
     answer = result.get("response") if isinstance(result.get("response"), dict) else {}
     doc.db_set(
         {
@@ -1535,7 +1679,7 @@ def chatwoot_decision(row, chat_prompt: str, articles: list[dict]) -> dict | Non
 
     model = result.get("model")
     if not answer or answer.get("parse_error"):
-        ai_models.record_event("Bad answer format", model, job="chat")
+        ai_models.record_event("Bad answer format", model, job=JOB)
         return None
     for field, value in (answer.get("fields") or {}).items():
         if field in FIELDS and value:
@@ -1555,16 +1699,16 @@ def chatwoot_decision(row, chat_prompt: str, articles: list[dict]) -> dict | Non
     text = safe_text(raw, articles)
     if cut_for_safety(raw, text):
         # a link, a price or a promise was taken out before the customer saw it
-        ai_models.record_event("Safety cut", model, job="chat")
+        ai_models.record_event("Safety cut", model, job=JOB)
     sources = cited(answer, articles)
     if step == "answer" and not sources:
         # an answer with no article behind it never reaches the customer; it is counted
-        ai_models.record_event("Unsupported answer", model, job="chat")
+        ai_models.record_event("Unsupported answer", model, job=JOB)
         step, text = "question", _offer(doc)
     elif step == "answer":
-        ai_models.record_event("Answered", model, job="chat")
+        ai_models.record_event("Answered", model, job=JOB)
     elif step == "handover":
-        ai_models.record_event("Hand-over", model, job="chat")
+        ai_models.record_event("Hand-over", model, job=JOB)
     if step == "summary" and doc.title and doc.actual:
         summary = "\n".join(
             f"{_(FIELD_LABELS[f])}: {doc.get(f)}"
@@ -1653,10 +1797,15 @@ def _customer_text(doc) -> list[str]:
 
 
 def _files(doc) -> list[dict]:
+    """The customer's files (screenshots, recordings), not the ones TBO Support sent them."""
     files = []
     for raw in frappe.get_all(
         MESSAGE,
-        filters={"conversation": doc.name, "files": ["is", "set"]},
+        filters={
+            "conversation": doc.name,
+            "direction": "Customer",
+            "files": ["is", "set"],
+        },
         pluck="files",
     ):
         files.extend(frappe.parse_json(raw) or [])

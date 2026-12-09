@@ -428,9 +428,10 @@ APPLICATIONS = (
     },
     {
         "name": "Inbox",
-        "note": "Facebook, Instagram, WhatsApp and email (phases 32 to 35): these purposes arrive with those phases.",
+        "note": "Facebook, Instagram, WhatsApp, the website chat and email (phases 32 to 35). The AI receptionist answers TBO Chat; the other purposes arrive with their phases.",
         "purposes": ("inbox_reply", "inbox_purpose", "inbox_voice", "inbox_files"),
-        "coming": True,
+        # the purposes shown before their phase builds them (True: all of them)
+        "coming": ("inbox_purpose", "inbox_voice", "inbox_files"),
     },
 )
 # a desktop level's name on the gateway, the one the desktop app asks for
@@ -446,7 +447,7 @@ PURPOSE_LABELS = {
     "desktop_medium": "Medium",
     "desktop_hard": "Hard",
     "desktop_very_hard": "Very hard",
-    "inbox_reply": "Auto reply",
+    "inbox_reply": "AI receptionist",
     "inbox_purpose": "Purpose of a message",
     "inbox_voice": "Voice notes",
     "inbox_files": "Pictures and files",
@@ -459,7 +460,10 @@ OWN_MODEL_JOBS = tuple(
 )
 # shown on the page before their phase builds them; no model can be chosen yet
 COMING_JOBS = tuple(
-    job for app in APPLICATIONS if app.get("coming") for job in app["purposes"]
+    job
+    for app in APPLICATIONS
+    for job in app["purposes"]
+    if app.get("coming") is True or job in (app.get("coming") or ())
 )
 
 

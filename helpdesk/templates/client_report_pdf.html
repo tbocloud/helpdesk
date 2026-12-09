@@ -364,9 +364,9 @@
             {% for label, value in ((_("In production"),
             cal.approvals.in_production), (_("Waiting on the client"),
             cal.approvals.with_client), (_("Changes requested"),
-            cal.approvals.changes_requested), (_("Approved or
-            scheduled"), cal.approvals.approved), (_("Published"),
-            cal.approvals.published)) %}
+            cal.approvals.changes_requested), (_("Approved or scheduled"),
+            cal.approvals.approved), (_("Published"), cal.approvals.published))
+            %}
             <tr>
               <td>{{ label }}</td>
               <td class="num">{{ value }}</td>

@@ -23,7 +23,27 @@
 		"sync_section",
 		"ai_reply_count",
 		"column_break_sync",
-		"last_synced_message_id"
+		"last_synced_message_id",
+		"messages_section",
+		"last_message_at",
+		"last_message",
+		"waiting_on",
+		"unread",
+		"column_break_messages",
+		"customer_last_message_at",
+		"window_closes_at",
+		"ai_receptionist_section",
+		"ai_stopped",
+		"email_asked",
+		"column_break_ai_receptionist",
+		"update_email",
+		"fixed_asked_at",
+		"waiting_since",
+		"spam_section",
+		"spam",
+		"column_break_spam",
+		"spam_marked_by",
+		"spam_marked_at"
 	],
 	"fields": [
 		{
@@ -117,7 +137,8 @@
 			"fieldname": "chatwoot_contact_id",
 			"fieldtype": "Int",
 			"label": "Chatwoot Contact ID",
-			"read_only": 1
+			"read_only": 1,
+			"search_index": 1
 		},
 		{
 			"default": "0",
@@ -150,12 +171,142 @@
 			"label": "Last Synced Message ID",
 			"read_only": 1,
 			"description": "Customer messages up to this one are already on the ticket."
+		},
+		{
+			"fieldname": "messages_section",
+			"fieldtype": "Section Break",
+			"label": "Messages"
+		},
+		{
+			"fieldname": "last_message_at",
+			"fieldtype": "Datetime",
+			"in_list_view": 1,
+			"label": "Last Message At",
+			"read_only": 1,
+			"search_index": 1
+		},
+		{
+			"fieldname": "last_message",
+			"fieldtype": "Small Text",
+			"label": "Last Message",
+			"read_only": 1
+		},
+		{
+			"fieldname": "waiting_on",
+			"fieldtype": "Select",
+			"in_standard_filter": 1,
+			"label": "Waiting On",
+			"options": "\nUs\nCustomer",
+			"read_only": 1,
+			"description": "Us: the customer wrote last. Customer: we answered last."
+		},
+		{
+			"default": "0",
+			"fieldname": "unread",
+			"fieldtype": "Check",
+			"label": "Unread",
+			"read_only": 1,
+			"description": "A customer message nobody has opened yet."
+		},
+		{
+			"fieldname": "column_break_messages",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "customer_last_message_at",
+			"fieldtype": "Datetime",
+			"label": "Customer's Last Message At",
+			"read_only": 1
+		},
+		{
+			"fieldname": "window_closes_at",
+			"fieldtype": "Datetime",
+			"label": "Reply Window Closes At",
+			"read_only": 1,
+			"description": "WhatsApp, Instagram and Facebook: free-form replies only within 24 hours of the customer's last message. Empty for channels without a window."
+		},
+		{
+			"fieldname": "ai_receptionist_section",
+			"fieldtype": "Section Break",
+			"label": "AI Receptionist"
+		},
+		{
+			"default": "0",
+			"fieldname": "ai_stopped",
+			"fieldtype": "Check",
+			"label": "AI Stopped",
+			"read_only": 1,
+			"description": "The chat moved to Support: the AI said its last line and never writes here again."
+		},
+		{
+			"default": "0",
+			"fieldname": "email_asked",
+			"fieldtype": "Check",
+			"label": "Email Asked",
+			"read_only": 1,
+			"description": "Instagram and Facebook: the customer was asked once for an email address, for updates after the 24-hour window."
+		},
+		{
+			"fieldname": "column_break_ai_receptionist",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "update_email",
+			"fieldtype": "Data",
+			"label": "Email for Updates",
+			"options": "Email",
+			"description": "The address the customer typed in the chat (not verified). Updates go there when the chat's window has closed."
+		},
+		{
+			"fieldname": "fixed_asked_at",
+			"fieldtype": "Datetime",
+			"label": "Asked If Fixed At",
+			"read_only": 1,
+			"description": "The chat was asked \"Is it fixed? Reply YES or NO\" and the answer hasn't come yet."
+		},
+		{
+			"fieldname": "waiting_since",
+			"fieldtype": "Datetime",
+			"label": "Waiting For a Person Since",
+			"read_only": 1,
+			"description": "The customer's first message that no person has answered yet (the AI's replies don't count). Cleared by a person's reply and when the chat is resolved. Measured against the response target."
+		},
+		{
+			"fieldname": "spam_section",
+			"fieldtype": "Section Break",
+			"label": "Spam"
+		},
+		{
+			"default": "0",
+			"fieldname": "spam",
+			"fieldtype": "Check",
+			"in_standard_filter": 1,
+			"label": "Spam",
+			"read_only": 1,
+			"description": "Marked as spam in Messages. The contact's new messages are still kept, but open no ticket and get no AI reply until a person clears the mark."
+		},
+		{
+			"fieldname": "column_break_spam",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "spam_marked_by",
+			"fieldtype": "Link",
+			"label": "Marked As Spam By",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "spam_marked_at",
+			"fieldtype": "Datetime",
+			"label": "Marked As Spam At",
+			"read_only": 1
 		}
 	],
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-09-30 18:00:00.000000",
+	"modified": "2026-11-30 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Conversation",

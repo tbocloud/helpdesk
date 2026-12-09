@@ -81,11 +81,12 @@ class HelpdeskAssignmentRule(AssignmentRule):
 
         Never a customer's ticket or an infrastructure alert: Copilot People names who takes
         those, and with nobody working the project coordinators choose (the owner, 28 Nov
-        2026)."""
+        2026). A Messages chat's ticket is its front desk's, with a customer or without."""
         from helpdesk.consts import ALERT_TICKET_TYPE
         from helpdesk.ticket_assignment import least_busy, working_today
 
-        if doc.get("customer") or doc.get("ticket_type") == ALERT_TICKET_TYPE:
+        by_people = doc.get("customer") and doc.get("custom_section") != "Messages"
+        if by_people or doc.get("ticket_type") == ALERT_TICKET_TYPE:
             return None
 
         fieldname = (

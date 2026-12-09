@@ -961,6 +961,9 @@ def on_ticket_insert(doc, method=None):
     infrastructure people. An infrastructure alert's people hear it from Copilot's alert card
     (`thread.on_ticket`); the coordinators are asked only when no Infrastructure person can take
     it (the owner, 28 Nov 2026)."""
+    # a Messages chat is the front desk's, not a project's; Move to Support tells them then
+    if doc.get("custom_section") == "Messages":
+        return
     try:
         if not doc.get("custom_copilot_source"):
             frappe.enqueue(

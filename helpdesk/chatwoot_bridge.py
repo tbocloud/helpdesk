@@ -33,10 +33,19 @@ import frappe
 import phonenumbers
 import requests
 from frappe import _
-from frappe.utils import cint, escape_html, get_url, strip_html, validate_email_address
+from frappe.utils import (
+    add_to_date,
+    cint,
+    escape_html,
+    get_datetime,
+    get_url,
+    now_datetime,
+    strip_html,
+    validate_email_address,
+)
 from pypika.functions import Replace
 
-from helpdesk import whatsapp_outreach
+from helpdesk import ai_receptionist, chat_messages, whatsapp_outreach
 from helpdesk.ai_engine import call_haiku
 from helpdesk.ai_suggestion import find_related_articles, is_ai_configured
 from helpdesk.api.ticket_ai import html_to_text, text_to_html, truncate
@@ -56,6 +65,8 @@ HANDLED_EVENTS = (
     "conversation_status_changed",
 )
 REQUEST_TIMEOUT = 15
+# a file goes to Chatwoot and on to Meta: room for a large one
+FILE_TIMEOUT = 120
 # room for a thinking model's second, larger attempt (see call_haiku)
 AI_JOB_TIMEOUT = 360
 TICKET_LABEL = "ticket"
@@ -196,18 +207,30 @@ def ignore_reason(settings, event: str, payload: dict) -> str | None:
         return _("Account {0} isn't the configured account.").format(account_id)
     if not conversation_id_of(event, payload):
         return _("The delivery names no conversation.")
+    # the Messages section keeps every message and its delivery: people's, the AI's, notes;
+    # only for the inboxes in Messages (Channels)
+    keeps_all = chat_messages.in_messages_inbox(
+        settings, *chat_messages.payload_inbox(payload)
+    )
     if event == "message_updated":
-        if whatsapp_outreach.is_receipt(settings, payload):
+        if keeps_all or whatsapp_outreach.is_receipt(settings, payload):
             return None
         return _("Only WhatsApp delivery receipts are used.")
-    if event != "message_created":
+    if event != "message_created" or keeps_all:
         return None
     # our own replies, agents' replies and notes come back as outgoing or private messages
-    if message_type_of(payload) != "incoming" or payload.get("private"):
-        return _("Only customer messages are used.")
-    if sender_type_of(payload) not in ("contact", ""):
+    if not is_customer_message(payload):
         return _("Only customer messages are used.")
     return None
+
+
+def is_customer_message(payload: dict) -> bool:
+    """A message the customer wrote (not our replies, agents' replies or private notes)."""
+    return (
+        message_type_of(payload) == "incoming"
+        and not payload.get("private")
+        and sender_type_of(payload) in ("contact", "")
+    )
 
 
 def event_key(event: str, payload: dict, raw: bytes) -> str:
@@ -319,9 +342,13 @@ class ChatwootEvent:
     def handle(self) -> bool:
         """Returns whether the event changed anything we track."""
         if self.event == "message_created":
-            return self.on_message()
+            kept = self.keep_message()
+            if not is_customer_message(self.payload):
+                return kept
+            return self.on_message() or kept
         if self.event == "message_updated":
-            return whatsapp_outreach.on_receipt(self.settings, self.payload)
+            kept = self.keep_message()
+            return whatsapp_outreach.on_receipt(self.settings, self.payload) or kept
         conversation = ChatConversation.sync(
             self.settings, self.payload, (self.payload.get("meta") or {}).get("sender")
         )
@@ -331,6 +358,19 @@ class ChatwootEvent:
             return conversation.on_status_changed()
         return True
 
+    def keep_message(self) -> bool:
+        """The Messages section: the message (or its new delivery status) kept in TBO Support."""
+        if not chat_messages.enabled(self.settings):
+            return False
+        # only a customer's message says who the contact is; an agent's names the agent
+        sender = (
+            self.payload.get("sender") if is_customer_message(self.payload) else None
+        )
+        conversation = ChatConversation.sync(
+            self.settings, self.payload.get("conversation") or {}, sender
+        )
+        return bool(chat_messages.keep(conversation, self.payload))
+
     def on_message(self) -> bool:
         # a lead answering our WhatsApp outreach is for sales, never for the support AI
         if whatsapp_outreach.on_incoming(self.settings, self.payload):
@@ -339,13 +379,41 @@ class ChatwootEvent:
         conversation = ChatConversation.sync(
             self.settings, details, self.payload.get("sender")
         )
+        in_messages = (
+            chat_messages.row_in_messages(self.settings, conversation.row)
+            and not conversation.in_support()
+        )
+        if in_messages and chat_messages.is_spam(conversation.row):
+            # kept (keep_message), but no ticket and no AI until a person clears the mark
+            if not cint(conversation.row.get("spam")):
+                conversation.set_values({"spam": 1})
+            return True
+        if in_messages and chat_messages.tickets_for_all(self.settings):
+            # the Messages section: every conversation has a ticket, and the AI still answers first
+            conversation.open_messages_ticket(self.payload)
+            if conversation.row.status == "Pending":
+                return self.answer_first(conversation)
+            return True
         if conversation.row.hd_ticket and conversation.ticket_status() == CLOSED:
             conversation.release_closed_ticket(details.get("labels") or [])
         if conversation.row.hd_ticket:
+            # the answer to "Is it fixed? Reply YES or NO" closes or reopens the ticket itself
+            if ai_receptionist.answer_if_fixed(conversation, self.payload):
+                return True
+            ai_receptionist.take_email(conversation, self.payload)
             return conversation.add_customer_message(self.payload)
         if conversation.row.status == "Pending":
-            return conversation.first_reply(self.payload)
+            return self.answer_first(conversation)
         return False
+
+    def answer_first(self, conversation: "ChatConversation") -> bool:
+        """The AI's first reply, unless the inbox's AI is off (Channels): a person answers then."""
+        if not chat_messages.ai_replies_in(
+            self.settings, conversation.row.inbox_id, conversation.row.channel
+        ):
+            # as with "AI answers new chats first" off; without the bot, nothing to hand over
+            return conversation.hand_off() if conversation.client.bot_token else False
+        return conversation.first_reply(self.payload)
 
 
 class ChatConversation:
@@ -355,6 +423,11 @@ class ChatConversation:
         self.row = row
         self.settings = settings
         self.client = client or ChatwootClient(settings)
+        # the customer's message the AI is answering: its window decides what the AI may post
+        self.answering = None
+        # what the last post_agent_reply did: "posted", "template", "emailed", "noted" (the ticket
+        # says it could not be delivered) or "" (nothing went out)
+        self.last_outcome = ""
 
     @property
     def conversation_id(self) -> int:
@@ -466,6 +539,9 @@ class ChatConversation:
     def set_values(self, values: dict):
         if not values or not self.row.name:
             return
+        if values.get("status") == "Resolved":
+            # a resolved chat waits for nobody (the response target, docs/messages.md step 7)
+            values = {**values, "waiting_since": None}
         self.row.update(values)
         frappe.db.set_value(CONVERSATION, self.row.name, values)
 
@@ -505,7 +581,14 @@ class ChatConversation:
         """Reopened by the customer: the ticket reopens too, unless it was Closed."""
         if self.row.status != "Open" or not self.row.hd_ticket:
             return True
+        if self.row.get("fixed_asked_at"):
+            # the customer is answering "Is it fixed?": the answer decides (on_message)
+            return True
         ticket = frappe.get_doc("HD Ticket", self.row.hd_ticket)
+        if ticket.get("custom_section") == "Messages":
+            # the customer's message decides: the ticket reopens within the reopen window, else
+            # a new one starts (open_messages_ticket)
+            return True
         if ticket.status_category != "Resolved" or ticket.status == CLOSED:
             return True
         ticket.status = ticket.ticket_reopen_status or "Open"
@@ -575,7 +658,11 @@ class ChatConversation:
         if not self.client.bot_token:
             # without the bot, people answer in Chatwoot as usual
             return False
+        self.answering = message
         if not self.settings.ai_first_reply or not is_ai_configured():
+            return self.hand_off()
+        if not ai_receptionist.may_answer(self, message):
+            # the window has closed, or the chat moved to Support: a person, without an AI word
             return self.hand_off()
         max_replies = cint(self.settings.max_ai_replies or DEFAULT_MAX_AI_REPLIES)
         if cint(self.row.ai_reply_count) >= max_replies:
@@ -589,6 +676,9 @@ class ChatConversation:
         ):
             # a newer message is on its way; its job answers with the fuller chat
             return False
+        if not ai_receptionist.within_limits(self.settings, self.row):
+            # the contact's limit or the month's cap: a person, without an AI message
+            return self.hand_off()
         try:
             from helpdesk.copilot import conversation
 
@@ -600,6 +690,8 @@ class ChatConversation:
             if not decision:
                 raise ValueError("AI chat reply was empty or not JSON")
         except Exception:  # noqa: BLE001 - whatever failed, the customer gets a person
+            # no usable answer came back: the month's answer it took goes back
+            ai_receptionist.release_month_answer()
             frappe.log_error(
                 title=_("TBO Chat AI reply failed for conversation {0}").format(
                     self.conversation_id
@@ -611,9 +703,13 @@ class ChatConversation:
 
     def act_on(self, decision: dict, messages: list[dict]) -> bool:
         self.lock()
-        if self.row.status != "Pending" or self.row.hd_ticket:
+        if self.row.status != "Pending" or self.in_support():
             # a person or another job took the chat over while the AI was thinking
             return False
+        if decision["action"] == "ticket" and self.row.hd_ticket:
+            # a Messages chat has its ticket already: the AI's summary goes on it for the person
+            self.note_on_ticket(decision["ticket_subject"], decision["ticket_summary"])
+            return self.hand_off(decision["reply"] or handoff_text())
         if decision["action"] == "ticket":
             ticket = self.create_ticket(
                 decision["ticket_subject"] or self.fallback_subject(messages),
@@ -631,12 +727,7 @@ class ChatConversation:
             return self.hand_off(reply)
         if decision["action"] == "human":
             return self.hand_off(decision["reply"] or handoff_text())
-        if (
-            self.client.post_message(
-                self.conversation_id, decision["reply"], as_bot=True
-            )
-            is None
-        ):
+        if self.post_as_ai(decision["reply"]) is None:
             return self.hand_off()
         self.set_values({"ai_reply_count": cint(self.row.ai_reply_count) + 1})
         return True
@@ -644,7 +735,7 @@ class ChatConversation:
     def hand_off(self, text: str | None = None) -> bool:
         """The chat leaves the bot: open for people, and on the hand-off team when one is set."""
         if text:
-            self.client.post_message(self.conversation_id, text, as_bot=True)
+            self.post_as_ai(text)
         self.client.toggle_status(self.conversation_id, "open", as_bot=True)
         if cint(self.settings.handoff_team_id):
             self.client.assign_team(
@@ -652,6 +743,13 @@ class ChatConversation:
             )
         self.set_values({"status": "Open"})
         return True
+
+    def post_as_ai(self, text: str):
+        """The AI's message, checked in code first (ai_receptionist.may_write): never after the
+        chat's window has closed, never on a chat moved to Support. None when not posted."""
+        if not text or not ai_receptionist.may_write(self, self.answering):
+            return None
+        return self.client.post_message(self.conversation_id, text, as_bot=True)
 
     def find_articles(self, messages: list[dict]) -> list[dict]:
         customer_text = [
@@ -781,6 +879,105 @@ class ChatConversation:
         )
         return ticket.name
 
+    # --- the Messages section: a ticket for every conversation (docs/messages.md) ---
+
+    def in_support(self) -> bool:
+        """The chat's ticket is a Support one: raised from the chat or moved to Support."""
+        return bool(self.row.hd_ticket) and not chat_messages.in_messages(
+            self.row.hd_ticket
+        )
+
+    def open_messages_ticket(self, message: dict) -> str:
+        """The Messages ticket for this customer message: the open one; a resolved one reopened
+        within the reopen window; or else a new one (a new topic, a new ticket)."""
+        self.lock()
+        name = self.row.hd_ticket
+        ticket = frappe.get_doc("HD Ticket", name) if name else None
+        if ticket and ticket.status_category != "Resolved":
+            if ticket.status == "Replied":
+                # the customer answered us: the ticket waits on us again
+                ticket.status = "Open"
+                ticket.save(ignore_permissions=True)
+        elif ticket and self.may_reopen(ticket):
+            ticket.status = "Open"
+            ticket.save(ignore_permissions=True)
+        else:
+            name = self.create_messages_ticket(message)
+        frappe.db.set_value(
+            chat_messages.MESSAGE,
+            {"chatwoot_message_id": cint(message.get("id"))},
+            "hd_ticket",
+            str(name),
+            update_modified=False,
+        )
+        return str(name)
+
+    def may_reopen(self, ticket) -> bool:
+        """A Resolved ticket within the reopen window; a Closed one never reopens."""
+        if ticket.status == CLOSED:
+            return False
+        hours = cint(self.settings.get("reopen_hours") or 24)
+        resolved = get_datetime(ticket.resolution_date or ticket.modified)
+        return now_datetime() <= add_to_date(resolved, hours=hours)
+
+    def create_messages_ticket(self, message: dict) -> str:
+        """A ticket in the Messages section for this conversation, on its front-desk team. It sends
+        no email and starts no Copilot run, triage or coordinators' notice (their hooks skip the
+        Messages section)."""
+        text = message_text(message)
+        first_line = next(
+            (line.strip() for line in text.splitlines() if line.strip()), ""
+        )
+        channel = CHANNEL_LABELS.get(self.row.channel or "", _("Chat"))
+        subject = first_line or _("{0} chat with {1}").format(
+            channel, self.row.contact_name or _("a customer")
+        )
+        ticket = frappe.get_doc(
+            {
+                "doctype": "HD Ticket",
+                "subject": truncate(one_line(subject), MAX_SUBJECT_CHARS - 2),
+                "description": text_to_html(text) if text else "<p></p>",
+                "raised_by": self.sender_address(),
+                "contact": self.row.contact or None,
+                "customer": self.row.hd_customer or None,
+                "agent_group": self.settings.get("messages_team") or None,
+                "custom_section": chat_messages.MESSAGES,
+                "custom_came_in_by": chat_messages.came_in_by(self.row.channel),
+            }
+        )
+        # the reply goes in the chat, never by email
+        ticket.flags.skip_acknowledgement = True
+        ticket.flags.no_copilot_run = True
+        ticket.insert(ignore_permissions=True)
+        self.attribute_opening_message(ticket.name)
+        self.set_values(
+            {
+                "hd_ticket": str(ticket.name),
+                "last_synced_message_id": cint(message.get("id")),
+            }
+        )
+        return str(ticket.name)
+
+    def note_on_ticket(self, subject: str | None, summary: str | None):
+        """The AI's subject and summary on the Messages ticket, for the person who takes over."""
+        name = self.row.hd_ticket
+        if subject:
+            frappe.db.set_value(
+                "HD Ticket",
+                name,
+                "subject",
+                truncate(one_line(subject), MAX_SUBJECT_CHARS - 2),
+            )
+        if summary:
+            frappe.get_doc(
+                {
+                    "doctype": "HD Ticket Comment",
+                    "reference_ticket": name,
+                    "content": text_to_html(summary),
+                    "commented_by": "Administrator",
+                }
+            ).insert(ignore_permissions=True)
+
     def ticket_description(self, summary: str, messages: list[dict]) -> str:
         parts = []
         if summary:
@@ -831,16 +1028,160 @@ class ChatConversation:
 
     # --- messages from TBO Support ---
 
-    def post_agent_reply(self, content: str) -> bool:
+    def post_agent_reply(
+        self,
+        content: str,
+        author: str | None = None,
+        sender_type: str = "Staff",
+        email_text: str | None = None,
+    ) -> bool:
+        """`email_text`: what an automatic message says instead when it can only go by email.
+        True when it went into the chat; `last_outcome` says what happened either way."""
+        self.last_outcome = ""
         text = html_to_chat_text(content)
         if not text:
             return False
-        return self.client.post_message(self.conversation_id, text) is not None
+        if self.window_closed():
+            return self.deliver_after_window(text, author, sender_type, email_text)
+        posted = self.client.post_message(self.conversation_id, text)
+        if posted is None:
+            return False
+        self.keep_posted(posted, author, sender_type)
+        self.last_outcome = "posted"
+        return True
 
     def announce_resolution(self):
-        self.client.post_message(self.conversation_id, resolved_text())
+        # a Messages ticket (a sale, a job, a question) closes without "This has been resolved"
+        if not chat_messages.in_messages(self.row.hd_ticket):
+            if ai_receptionist.asks_if_fixed(self):
+                # a Meta chat: "Is it fixed? Reply YES or NO"; the answer closes or reopens it
+                ai_receptionist.ask_if_fixed(self)
+            else:
+                self.post_agent_reply(resolved_text(), sender_type="System")
         self.client.toggle_status(self.conversation_id, "resolved")
         self.set_values({"status": "Resolved"})
+
+    # --- after the 24-hour window (WhatsApp, Instagram, Facebook; docs/messages.md) ---
+
+    def window_closed(self) -> bool:
+        """Known only with the Messages section on, which tracks the customer's last message."""
+        closes = self.row.get("window_closes_at")
+        return (
+            chat_messages.enabled(self.settings)
+            and (self.row.channel or "") in chat_messages.WINDOW_CHANNELS
+            and bool(closes)
+            and get_datetime(closes) <= now_datetime()
+        )
+
+    def deliver_after_window(
+        self,
+        text: str,
+        author: str | None,
+        sender_type: str,
+        email_text: str | None = None,
+    ):
+        """Free text can't go any more: on WhatsApp the ticket update template carries it; else an
+        automatic update goes by email when the customer has an address; else the ticket says it
+        was not delivered, so a person can reply another way."""
+        template = self.update_template()
+        if template:
+            values = [
+                whatsapp_outreach.clean_value(
+                    (self.row.contact_name or "").split(" ")[0]
+                )
+                or _("there"),
+                whatsapp_outreach.clean_value(text),
+            ]
+            content = whatsapp_outreach.render(template, values)
+            posted = self.client.post_template(
+                self.conversation_id,
+                content,
+                {
+                    "name": template.template_name,
+                    "category": "UTILITY",
+                    "language": template.language,
+                    "processed_params": {"1": values[0], "2": values[1]},
+                },
+            )
+            if posted:
+                if isinstance(posted, dict) and chat_messages.enabled(self.settings):
+                    chat_messages.keep(
+                        self,
+                        {"content": content, "message_type": "outgoing", **posted},
+                        author=author,
+                        sender_type=sender_type,
+                        kind="Template",
+                    )
+                self.last_outcome = "template"
+                return True
+        if sender_type == "System" and ai_receptionist.email_update(
+            self, email_text or text
+        ):
+            self.last_outcome = "emailed"
+            return False
+        self.note_undelivered(text)
+        self.last_outcome = "noted"
+        return False
+
+    def update_template(self):
+        """The ticket update template, on WhatsApp only: in use and with its two blanks."""
+        name = self.settings.get("ticket_update_template")
+        if not name or self.row.channel != "Channel::Whatsapp":
+            return None
+        template = whatsapp_outreach.find_template(name, self.settings)
+        return (
+            template
+            if template and whatsapp_outreach.blanks_of(template) == 2
+            else None
+        )
+
+    def note_undelivered(self, text: str):
+        """A note on the ticket: what could not reach the customer, and why."""
+        if not self.row.hd_ticket:
+            return
+        channel = CHANNEL_LABELS.get(self.row.channel or "", self.row.channel or "")
+        why = (
+            _(
+                "the 24-hour window closed and no ticket update template is set (Settings → TBO Chat)"
+            )
+            if self.row.channel == "Channel::Whatsapp"
+            else _(
+                "the 24-hour window closed; reply by email, or from TBO Chat within 7 days"
+            )
+        )
+        # Instagram and Facebook allow nothing automatic after the window (docs/messages.md)
+        heading = (
+            ""
+            if self.row.channel == "Channel::Whatsapp"
+            else "<p><strong>{}</strong></p>".format(
+                escape_html(_("Chat window closed. Update by email."))
+            )
+        )
+        content = heading + "<p><strong>{}</strong> {}</p>{}".format(
+            escape_html(_("Not delivered on {0}:").format(channel)),
+            escape_html(why),
+            text_to_html(text),
+        )
+        if frappe.db.exists(
+            "HD Ticket Comment",
+            {"reference_ticket": self.row.hd_ticket, "content": content},
+        ):
+            # said once already (a stage tried again): never the same note twice
+            return
+        frappe.get_doc(
+            {
+                "doctype": "HD Ticket Comment",
+                "reference_ticket": self.row.hd_ticket,
+                "content": content,
+                "commented_by": "Administrator",
+            }
+        ).insert(ignore_permissions=True)
+
+    def keep_posted(self, posted, author: str | None, sender_type: str):
+        """The Messages section: what TBO Support just posted, with who sent it; the webhook's
+        copy of the same message arrives later and keeps this sender."""
+        if posted and isinstance(posted, dict) and chat_messages.enabled(self.settings):
+            chat_messages.keep(self, posted, author=author, sender_type=sender_type)
 
     def fetch_messages(self) -> list[dict]:
         """The latest messages, oldest first; empty when Chatwoot can't be reached."""
@@ -992,6 +1333,10 @@ class ChatwootClient:
     def get_inbox(self, inbox_id: int):
         return self.request("GET", f"/inboxes/{inbox_id}")
 
+    def list_inboxes(self):
+        """The account's inboxes: {"payload": [{id, name, channel_type, ...}]}."""
+        return self.request("GET", "/inboxes")
+
     def search_contacts(self, query: str):
         return self.request("GET", f"/contacts/search?q={quote(query)}")
 
@@ -1043,6 +1388,30 @@ class ChatwootClient:
             as_bot=as_bot,
         )
 
+    def post_files(
+        self,
+        conversation_id: int,
+        content: str,
+        files: list[tuple[str, bytes, str]],
+        private: bool = False,
+    ):
+        """A message with files, as a person: `files` are (name, content, MIME type). Chatwoot takes
+        them as a multipart form, under attachments[]."""
+        path = f"/conversations/{conversation_id}/messages"
+        return self.send(
+            "POST",
+            self.base + path,
+            path,
+            self.user_token,
+            None,
+            form={
+                "content": content,
+                "message_type": "outgoing",
+                "private": "true" if private else "false",
+            },
+            files=[("attachments[]", file) for file in files],
+        )
+
     def toggle_status(self, conversation_id: int, status: str, as_bot: bool = False):
         return self.request(
             "POST",
@@ -1082,7 +1451,16 @@ class ChatwootClient:
             body,
         )
 
-    def send(self, method: str, url: str, path: str, token: str | None, body):
+    def send(
+        self,
+        method: str,
+        url: str,
+        path: str,
+        token: str | None,
+        body,
+        form: dict | None = None,
+        files: list | None = None,
+    ):
         # only `path` is logged: never a token, a request body or a successful answer
         if not token:
             frappe.log_error(
@@ -1090,15 +1468,17 @@ class ChatwootClient:
                 message=f"{method} {path}: no access token in {SETTINGS}",
             )
             return None
+        # a multipart form (files) goes as data + files; everything else as JSON
+        payload = {"data": form, "files": files} if files else {"json": body}
         try:
             response = requests.request(
                 method,
                 url,
-                json=body,
                 # dashes, not underscores: proxies such as Caddy/nginx drop
                 # underscore header names, and Chatwoot reads both spellings
                 headers={"Api-Access-Token": token, "Accept": "application/json"},
-                timeout=REQUEST_TIMEOUT,
+                timeout=REQUEST_TIMEOUT if not files else FILE_TIMEOUT,
+                **payload,
             )
         except requests.RequestException:
             frappe.log_error(
@@ -1180,13 +1560,17 @@ def on_ticket_update(doc, method=None):
 def post_agent_reply(communication: str):
     """Background job: post an agent's ticket reply into the linked chat."""
     row = frappe.db.get_value(
-        "Communication", communication, ["reference_name", "content"], as_dict=True
+        "Communication",
+        communication,
+        ["reference_name", "content", "sender"],
+        as_dict=True,
     )
     if not row:
         return
     conversation = ChatConversation.for_ticket(row.reference_name)
     if conversation:
-        conversation.post_agent_reply(row.content)
+        author = frappe.db.get_value("User", {"name": row.sender, "enabled": 1})
+        conversation.post_agent_reply(row.content, author=author or None)
 
 
 def announce_resolution(conversation: str):

@@ -1,6 +1,7 @@
 import frappe
 from frappe.query_builder.functions import Count
 
+from helpdesk import chat_messages
 from helpdesk.content_team import is_sales_employee
 from helpdesk.follow_ups import summary_for
 from helpdesk.meeting_attention import meeting_attention
@@ -23,8 +24,14 @@ def get_nav_counts() -> dict:
     meetings' requests, reminders and loose ends (docs/meetings.md)."""
     user = frappe.session.user
     ticket = frappe.qb.DocType("HD Ticket")
+    in_messages = ticket.custom_section == "Messages"
+    open_ = ticket.status_category == "Open"
     counts = {
-        "tickets": _count_assigned("HD Ticket", user, ticket.status_category == "Open"),
+        # Support's Tickets badge leaves Meta's chats out; Messages has its own
+        "tickets": _count_assigned(
+            "HD Ticket", user, open_ & (ticket.custom_section.isnull() | ~in_messages)
+        ),
+        "messages": _count_assigned("HD Ticket", user, open_ & in_messages),
         "my_tasks": 0,
     }
     if frappe.db.table_exists("Task"):
@@ -41,7 +48,29 @@ def get_nav_counts() -> dict:
         **(NO_FOLLOW_UPS if is_sales_employee(user) else summary_for(user)),
         "meetings": meeting_attention(user),
     }
+    counts["customer_chats"] = _customer_chats_waiting(user)
+    # Messages: chats over the response target that are mine or nobody's (docs/messages.md)
+    counts["messages_overdue"] = chat_messages.overdue_count(user)
     return counts
+
+
+def _customer_chats_waiting(user: str) -> int:
+    """Customers' ERP chats waiting for a person, for the people who may use Customer chats."""
+    from helpdesk.api import customer_chats
+
+    if not customer_chats.can_use(user):
+        return 0
+    chat = frappe.qb.DocType("HDS Conversation")
+    return (
+        frappe.qb.from_(chat)
+        .select(Count(chat.name))
+        .where(chat.channel == "ERP")
+        .where(
+            (chat.state == "Before a person")
+            | ((chat.asked_for_person == 1) & (chat.state != "Closed"))
+        )
+        .run()[0][0]
+    )
 
 
 def _count_assigned(doctype: str, user: str, condition) -> int:

@@ -683,7 +683,10 @@ class HDTicket(Document):
         # a customer's ticket or an alert follows its owners and Copilot People, never the
         # team's rule (overrides/assignment_rule.get_ticket_user): a team change keeps its
         # people (review of 30 Nov 2026)
-        if self.customer or self.ticket_type == ALERT_TICKET_TYPE:
+        # (a Messages chat keeps its front desk's team rule)
+        if self.get("custom_section") != "Messages" and (
+            self.customer or self.ticket_type == ALERT_TICKET_TYPE
+        ):
             return
         if not self.agent_group or (hasattr(self, "_assign") and not self._assign):
             return
@@ -740,7 +743,7 @@ class HDTicket(Document):
         if frappe.session.user != agent:
             self.notify_agent(agent, "Assignment")
 
-    def assign_customer_owner(self):
+    def assign_customer_owner(self, beside_people: bool = False):
         """Give a new ticket to its people (the owner, 28 Nov 2026; docs/ticket-owners.md).
 
         A customer's ticket: its ticket owner, else the backup while the owner is away
@@ -753,9 +756,14 @@ class HDTicket(Document):
 
         Runs in after_insert, before Frappe's Assignment Rules (an on_update doc event), which
         skip a ticket that already has an open assignment, so the owner wins over the team
-        round robin. A rule's assignment that got in first is withdrawn; a person's is kept.
-        Called again (06:45, a customer set later) it adds only who is missing.
+        round robin. A rule's assignment that got in first is withdrawn; a person's is kept,
+        and then nobody is added, unless `beside_people` (Move to Support: the front desk's
+        person keeps it and the customer's people join). Called again (06:45, a customer set
+        later) it adds only who is missing.
         """
+        # a Messages chat goes to its front-desk team; Move to Support calls this then
+        if self.get("custom_section") == "Messages":
+            return
         if not self.customer and not self.is_alert():
             return
         from helpdesk import ticket_assignment
@@ -763,7 +771,7 @@ class HDTicket(Document):
 
         open_todos = self.open_assignments()
         ours = automation_user()
-        if any(
+        if not beside_people and any(
             not todo.assignment_rule and todo.assigned_by != ours for todo in open_todos
         ):
             return

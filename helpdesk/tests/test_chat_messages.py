@@ -1,0 +1,1132 @@
+import os
+from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
+
+import frappe
+from frappe.cache_manager import clear_doctype_map
+from frappe.utils import get_datetime
+
+from helpdesk import chat_messages, chatwoot_bridge
+from helpdesk.test_utils import (
+    CHATWOOT_TEST_URL,
+    ai_chat_answer,
+    create_customer,
+    create_user,
+    enable_chatwoot_bridge,
+    make_agent,
+    make_chat_conversation,
+    make_chatwoot_payload,
+    make_hd_leave,
+    make_team,
+    make_ticket,
+    send_chatwoot_webhook,
+    set_customer_people,
+)
+from helpdesk.tests.test_chatwoot_bridge import ChatwootCase
+
+MESSAGE = "HD Chat Message"
+DOWNLOAD = "helpdesk.chat_messages.requests.get"
+
+
+def kept(message_id):
+    return frappe.get_doc(MESSAGE, {"chatwoot_message_id": message_id})
+
+
+def epoch(moment: datetime) -> int:
+    return int(moment.replace(tzinfo=timezone.utc).timestamp())
+
+
+class FakeDownload:
+    """Stands in for requests.get(stream=True) as a context manager."""
+
+    def __init__(
+        self,
+        data: bytes = b"\x89PNG fake",
+        length: int | None = None,
+        redirects: dict | None = None,
+    ):
+        self.data = data
+        self.length = length
+        self.redirects = redirects or {}  # url -> where it redirects to
+        self.urls = []
+
+    def __call__(self, url, stream=True, timeout=None, allow_redirects=True):
+        self.urls.append(url)
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        response.is_redirect = url in self.redirects
+        if response.is_redirect:
+            response.headers = {"Location": self.redirects[url]}
+            return response
+        response.headers = {
+            "Content-Length": str(
+                len(self.data) if self.length is None else self.length
+            )
+        }
+        response.iter_content.return_value = [self.data]
+        response.raise_for_status.return_value = None
+        return response
+
+
+class MessagesCase(ChatwootCase):
+    def setUp(self):
+        # registered first, so they run after the rollback: the cached settings must not keep this
+        # test's switches for the next test
+        self.addCleanup(
+            frappe.clear_document_cache, "HD Chatwoot Settings", "HD Chatwoot Settings"
+        )
+        super().setUp()
+        enable_chatwoot_bridge(messages_section=1, max_file_mb=1)
+
+    def send(self, source="account", **overrides):
+        overrides.setdefault("conversation_id", self.cid)
+        overrides.setdefault("message_id", self.mid)
+        payload = make_chatwoot_payload("message_created", **overrides)
+        for key in ("created_at", "content_attributes", "status"):
+            if f"msg_{key}" in overrides:
+                payload[key] = overrides[f"msg_{key}"]
+        return send_chatwoot_webhook(source, payload)
+
+    def receipt(self, status, message_id=None, error=None):
+        payload = make_chatwoot_payload(
+            "message_updated",
+            conversation_id=self.cid,
+            message_id=message_id or self.mid,
+            message_type="outgoing",
+            sender_type="user",
+        )
+        payload["status"] = status
+        if error:
+            payload["content_attributes"] = {"external_error": error}
+        return send_chatwoot_webhook("account", payload)
+
+
+class TestOffByDefault(ChatwootCase):
+    def test_without_the_switch_nothing_is_kept_and_agents_messages_are_ignored(self):
+        answer = self.message(message_type="outgoing", sender_type="user")
+        self.assertIn("ignored", answer)
+        self.assertFalse(frappe.db.exists(MESSAGE, {"chatwoot_message_id": self.mid}))
+
+
+class TestKeepingMessages(MessagesCase):
+    def test_a_customers_whatsapp_message_is_kept_and_opens_the_window(self):
+        with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
+            self.send(content="Hi, do you do ERPNext?", channel="Channel::Whatsapp")
+        message = kept(self.mid)
+        self.assertEqual(
+            (message.direction, message.sender_type, message.kind, message.content),
+            ("In", "Customer", "Text", "Hi, do you do ERPNext?"),
+        )
+        row = self.row()
+        self.assertEqual(message.conversation, row.name)
+        self.assertEqual((row.waiting_on, row.unread), ("Us", 1))
+        self.assertEqual(row.last_message, "Hi, do you do ERPNext?")
+        self.assertEqual(
+            get_datetime(row.window_closes_at),
+            get_datetime(message.sent_at) + timedelta(hours=24),
+        )
+
+    def test_the_website_chat_has_no_reply_window(self):
+        with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
+            self.send(channel="Channel::WebWidget")
+        self.assertIsNone(self.row().window_closes_at)
+
+    def test_a_reply_typed_in_chatwoot_is_kept_as_the_staff_member_who_typed_it(self):
+        user = create_user(f"agent-{self.cid}@example.com")
+        payload = make_chatwoot_payload(
+            "message_created",
+            conversation_id=self.cid,
+            message_id=self.mid,
+            message_type="outgoing",
+            sender_type="user",
+            content="Yes, we do.",
+        )
+        payload["sender"]["email"] = user.name
+        send_chatwoot_webhook("account", payload)
+        message = kept(self.mid)
+        self.assertEqual(
+            (message.direction, message.sender_type, message.author),
+            ("Out", "Staff", user.name),
+        )
+        self.assertEqual(self.row().waiting_on, "Customer")
+        # an agent's message never renames the contact
+        self.assertEqual(self.row().contact_name, "Anita Rao")
+
+    def test_the_ais_reply_and_private_notes(self):
+        self.send(message_type="outgoing", sender_type="agent_bot", content="Hello!")
+        self.send(
+            message_id=self.mid + 1,
+            message_type="outgoing",
+            sender_type="user",
+            private=True,
+            content="VIP customer",
+        )
+        self.assertEqual(kept(self.mid).sender_type, "AI")
+        note = kept(self.mid + 1)
+        self.assertEqual(note.kind, "Note")
+        # a note is for staff: it is not the conversation's last message
+        self.assertEqual(self.row().last_message, "Hello!")
+
+    def test_both_webhooks_delivering_the_same_message_keep_one_row(self):
+        self.send(source="bot", message_type="outgoing", sender_type="agent_bot")
+        self.send(source="account", message_type="outgoing", sender_type="agent_bot")
+        self.assertEqual(frappe.db.count(MESSAGE, {"chatwoot_message_id": self.mid}), 1)
+
+    def test_an_older_message_arriving_late_does_not_change_the_last_message(self):
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        self.send(
+            message_type="outgoing",
+            sender_type="agent_bot",
+            content="newer",
+            msg_created_at=epoch(now),
+        )
+        self.send(
+            message_id=self.mid + 1,
+            message_type="outgoing",
+            sender_type="agent_bot",
+            content="older",
+            msg_created_at=epoch(now - timedelta(minutes=5)),
+        )
+        self.assertEqual(self.row().last_message, "newer")
+        self.assertEqual(
+            get_datetime(kept(self.mid + 1).sent_at) + timedelta(minutes=5),
+            get_datetime(kept(self.mid).sent_at),
+        )
+
+
+class TestTheReplyWindow(MessagesCase):
+    def test_the_customers_message_after_a_newer_reply_still_opens_the_window(self):
+        # the AI's reply webhook came first: its preview stays, the customer's message counts
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
+            self.send(
+                message_type="outgoing",
+                sender_type="agent_bot",
+                content="The AI's answer",
+                msg_created_at=epoch(now),
+                channel="Channel::Whatsapp",
+            )
+            self.send(
+                message_id=self.mid + 1,
+                content="My question",
+                msg_created_at=epoch(now - timedelta(seconds=30)),
+                channel="Channel::Whatsapp",
+            )
+        row = self.row()
+        self.assertEqual(row.last_message, "The AI's answer")
+        self.assertEqual(row.unread, 1)
+        self.assertEqual(
+            get_datetime(row.window_closes_at),
+            get_datetime(kept(self.mid + 1).sent_at) + timedelta(hours=24),
+        )
+
+
+class TestDelivery(MessagesCase):
+    def setUp(self):
+        super().setUp()
+        self.send(message_type="outgoing", sender_type="user", content="Our offer")
+
+    def test_delivery_moves_forward_only(self):
+        self.receipt("delivered")
+        self.receipt("read")
+        self.receipt("delivered")
+        self.assertEqual(kept(self.mid).status, "Read")
+
+    def test_a_failed_message_says_why(self):
+        self.receipt("failed", error="Re-engagement message: more than 24 hours passed")
+        message = kept(self.mid)
+        self.assertEqual(message.status, "Failed")
+        self.assertIn("24 hours", message.error)
+
+
+class TestRepliesFromTBOSupport(MessagesCase):
+    def test_a_ticket_reply_keeps_the_person_who_sent_it(self):
+        user = create_user(f"agent-{self.cid}@example.com")
+        ticket = make_ticket(subject="Chat ticket")
+        make_chat_conversation(self.cid, hd_ticket=ticket.name, status="Open")
+        conversation = chatwoot_bridge.ChatConversation.for_ticket(ticket.name)
+        self.assertTrue(
+            conversation.post_agent_reply("<p>We will call you.</p>", author=user.name)
+        )
+        # the fake Chatwoot answers each POST with id 900000 + the number of calls so far
+        posted_id = 900000 + len(self.api.calls)
+        message = kept(posted_id)
+        self.assertEqual((message.sender_type, message.author), ("Staff", user.name))
+        self.assertEqual(message.hd_ticket, ticket.name)
+        # Chatwoot's echo of the same message (as the bridge's user) keeps the person and fills the text
+        payload = make_chatwoot_payload(
+            "message_created",
+            conversation_id=self.cid,
+            message_id=posted_id,
+            message_type="outgoing",
+            sender_type="user",
+            content="We will call you.",
+        )
+        send_chatwoot_webhook("account", payload)
+        message.reload()
+        self.assertEqual(
+            (message.author, message.content), (user.name, "We will call you.")
+        )
+
+    def test_copilots_stage_lines_are_the_systems(self):
+        ticket = make_ticket(subject="Chat ticket")
+        make_chat_conversation(self.cid, hd_ticket=ticket.name, status="Open")
+        conversation = chatwoot_bridge.ChatConversation.for_ticket(ticket.name)
+        conversation.post_agent_reply("Working on it", sender_type="System")
+        self.assertEqual(kept(900000 + len(self.api.calls)).sender_type, "System")
+
+
+class TestFiles(MessagesCase):
+    def picture(self, url=None, file_type="image"):
+        return {
+            "id": 1,
+            "file_type": file_type,
+            "data_url": url
+            or f"{CHATWOOT_TEST_URL}/rails/active_storage/blobs/redirect/x/receipt.png",
+        }
+
+    def test_a_picture_is_copied_privately(self):
+        download = FakeDownload()
+        with patch(DOWNLOAD, download), patch(
+            chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False
+        ):
+            self.send(content="", attachments=[self.picture()])
+        row = kept(self.mid).files[0]
+        self.assertEqual(row.file_type, "Image")
+        self.assertTrue(row.file)
+        self.assertEqual(row.file_name, "receipt.png")
+        saved = frappe.get_doc("File", {"file_url": row.file})
+        path = saved.get_full_path()
+        # the copy on disk outlives the rolled-back test: remove it
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        self.assertEqual(saved.is_private, 1)
+        self.assertEqual(self.row().last_message, "[Image]")
+
+    def test_a_file_over_the_limit_keeps_only_a_note(self):
+        with patch(DOWNLOAD, FakeDownload(length=5 * 1024 * 1024)), patch(
+            chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False
+        ):
+            self.send(attachments=[self.picture()])
+        row = kept(self.mid).files[0]
+        self.assertFalse(row.file)
+        self.assertIn("bigger than 1 MB", row.note)
+
+    def test_a_file_from_elsewhere_is_never_fetched(self):
+        download = FakeDownload()
+        with patch(DOWNLOAD, download), patch(
+            chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False
+        ):
+            self.send(
+                attachments=[
+                    self.picture(url="http://169.254.169.254/latest/meta-data")
+                ]
+            )
+        self.assertEqual(download.urls, [])
+        self.assertIn("isn't served by TBO Chat", kept(self.mid).files[0].note)
+
+    def test_a_redirect_is_followed_only_to_tbo_chat_or_its_storage(self):
+        start = f"{CHATWOOT_TEST_URL}/rails/active_storage/blobs/redirect/x/receipt.png"
+        same_host = f"{CHATWOOT_TEST_URL}/rails/active_storage/disk/y/receipt.png"
+        download = FakeDownload(redirects={start: same_host})
+        with patch(DOWNLOAD, download), patch(
+            chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False
+        ):
+            self.send(attachments=[self.picture()])
+        self.assertEqual(download.urls, [start, same_host])
+        row = kept(self.mid).files[0]
+        self.assertTrue(row.file)
+        path = frappe.get_doc("File", {"file_url": row.file}).get_full_path()
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+
+    def test_a_redirect_elsewhere_is_refused_unless_its_host_is_allowed(self):
+        start = f"{CHATWOOT_TEST_URL}/rails/active_storage/blobs/redirect/x/receipt.png"
+        elsewhere = "https://files.example.net/bucket/receipt.png"
+        download = FakeDownload(redirects={start: elsewhere})
+        with patch(DOWNLOAD, download), patch(
+            chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False
+        ):
+            self.send(attachments=[self.picture()])
+        self.assertEqual(download.urls, [start])
+        self.assertIn("isn't allowed to come from", kept(self.mid).files[0].note)
+        # the storage's host named in the site config (chat_file_hosts): it comes from there
+        with patch(DOWNLOAD, FakeDownload(redirects={start: elsewhere})):
+            data = chat_messages.download(
+                start, 10**6, chat_messages.file_hosts("files.example.net")
+            )
+        self.assertEqual(data, b"\x89PNG fake")
+
+    def test_our_own_upload_fills_the_webhooks_row_once(self):
+        # the webhook's copy came first, its file not copied (too big): the upload fills its row
+        with patch(DOWNLOAD, FakeDownload(length=5 * 1024 * 1024)), patch(
+            chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False
+        ):
+            self.send(
+                message_type="outgoing",
+                sender_type="user",
+                content="",
+                attachments=[self.picture()],
+            )
+        name = kept(self.mid).name
+        ours = {
+            "file_type": "Image",
+            "file": "/private/files/our-upload.png",
+            "file_name": "our-upload.png",
+            "size": 10,
+        }
+        chat_messages.merge_files(name, [ours])
+        chat_messages.merge_files(name, [ours])
+        files = frappe.get_doc(MESSAGE, name).files
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].file, "/private/files/our-upload.png")
+        self.assertTrue(files[0].source_url)  # what the webhook said is kept
+
+    def test_our_own_upload_is_added_when_the_webhooks_copy_had_none(self):
+        with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
+            self.send(message_type="outgoing", sender_type="user", content="See this")
+        name = kept(self.mid).name
+        chat_messages.merge_files(
+            name,
+            [
+                {
+                    "file_type": "File",
+                    "file": "/private/files/quote.pdf",
+                    "file_name": "quote.pdf",
+                    "size": 20,
+                }
+            ],
+        )
+        files = frappe.get_doc(MESSAGE, name).files
+        self.assertEqual([f.file_name for f in files], ["quote.pdf"])
+
+    def test_a_story_mention_keeps_no_media(self):
+        download = FakeDownload()
+        with patch(DOWNLOAD, download), patch(
+            chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False
+        ):
+            self.send(
+                channel="Channel::Instagram",
+                attachments=[self.picture(file_type="story_mention")],
+            )
+        row = kept(self.mid).files[0]
+        self.assertEqual((row.file_type, row.source_url or ""), ("Story", ""))
+        self.assertFalse(row.file)
+        self.assertEqual(download.urls, [])
+
+
+class TestReading(MessagesCase):
+    def test_created_at_in_both_forms(self):
+        moment = datetime(2026, 11, 28, 6, 30, tzinfo=timezone.utc)
+        from_epoch = chat_messages.sent_at({"created_at": int(moment.timestamp())})
+        from_iso = chat_messages.sent_at({"created_at": "2026-11-28T06:30:00.000Z"})
+        self.assertEqual(from_epoch, from_iso)
+        self.assertIsNone(from_epoch.tzinfo)
+
+
+class TicketsCase(MessagesCase):
+    """Step 2: every Meta conversation has a ticket in the Messages section."""
+
+    def setUp(self):
+        # after the rollback: the team's assignment rule must leave Frappe's cached rule list too
+        self.addCleanup(clear_doctype_map, "Assignment Rule", "HD Ticket")
+        super().setUp()
+        # the customer chat's per-minute limit (Redis) must not hand these chats over
+        from helpdesk.copilot import conversation
+
+        frappe.cache().delete_keys(conversation.RATE_KEY)
+        self.addCleanup(frappe.cache().delete_keys, conversation.RATE_KEY)
+        self.team = make_team(f"Front desk {self.cid}").name
+        enable_chatwoot_bridge(
+            messages_section=1,
+            ticket_every_conversation=1,
+            messages_team=self.team,
+            reopen_hours=24,
+        )
+
+    def customer_says(self, text, answer=None, **overrides):
+        overrides.setdefault("channel", "Channel::Whatsapp")
+        return self.ask_ai(
+            answer or ai_chat_answer("We do! What do you need?"),
+            content=text,
+            **overrides,
+        )
+
+    def ticket(self):
+        return frappe.get_doc("HD Ticket", self.row().hd_ticket)
+
+
+class TestMessagesTickets(TicketsCase):
+    def test_the_first_message_opens_a_messages_ticket_and_the_ai_still_answers(self):
+        self.customer_says("Hi, do you do ERPNext?")
+        ticket = self.ticket()
+        self.assertEqual(
+            (ticket.custom_section, ticket.custom_came_in_by, ticket.agent_group),
+            ("Messages", "WhatsApp", self.team),
+        )
+        self.assertEqual(ticket.subject, "Hi, do you do ERPNext?")
+        self.assertEqual(kept(self.mid).hd_ticket, ticket.name)
+        self.assertIn("We do! What do you need?", self.api.posted())
+        self.assertEqual(self.row().ai_reply_count, 1)
+
+    def test_more_messages_stay_on_the_same_ticket_with_the_ai(self):
+        self.customer_says("Hi")
+        first = self.row().hd_ticket
+        self.customer_says("We need payroll", message_id=self.mid + 1)
+        self.assertEqual(self.row().hd_ticket, first)
+        self.assertEqual(self.row().ai_reply_count, 2)
+        self.assertEqual(kept(self.mid + 1).hd_ticket, first)
+
+    def test_the_ais_ticket_decision_notes_the_ticket_and_hands_over(self):
+        self.customer_says("Hi")
+        first = self.row().hd_ticket
+        self.customer_says(
+            "I want a quote for 20 users",
+            message_id=self.mid + 1,
+            answer=ai_chat_answer(
+                "Thanks, a colleague will send it.",
+                "ticket",
+                ticket_subject="Quote for 20 ERPNext users",
+                ticket_summary="Wants a quote for 20 users.",
+            ),
+        )
+        ticket = self.ticket()
+        self.assertEqual(ticket.name, first)
+        self.assertEqual(ticket.subject, "Quote for 20 ERPNext users")
+        self.assertTrue(
+            frappe.db.exists("HD Ticket Comment", {"reference_ticket": first})
+        )
+        self.assertEqual(self.row().status, "Open")
+        self.assertEqual(frappe.db.count("HD Ticket", {"name": first}), 1)
+
+
+class TestNoSupportMachinery(TicketsCase):
+    def setUp(self):
+        super().setUp()
+        # a known customer with Copilot on: a Support ticket would get its owner, a run, notices
+        self.customer = create_customer(f"Buyer {self.cid}").name
+        frappe.db.set_value("HD Customer", self.customer, "custom_copilot_enabled", 1)
+        enable_chatwoot_bridge(
+            messages_section=1,
+            ticket_every_conversation=1,
+            messages_team=self.team,
+            default_customer=self.customer,
+        )
+
+    def people_and_front_desk(self):
+        owner = make_agent(f"owner-{self.cid}@example.com")
+        developer = make_agent(f"dev-{self.cid}@example.com")
+        front = make_agent(f"front-{self.cid}@example.com")
+        frappe.db.set_value("HD Customer", self.customer, "ticket_owner", owner)
+        set_customer_people(self.customer, developers=[developer])
+        self.customer_says("Hi")
+        ticket = str(self.row().hd_ticket)
+        from helpdesk.utils import add_assignment
+
+        add_assignment(
+            {
+                "assign_to": [front],
+                "doctype": "HD Ticket",
+                "name": ticket,
+                "assigned_by": front,
+            },
+            ignore_permissions=True,
+        )
+        return ticket, owner, developer, front
+
+    def assignees(self, ticket):
+        return frappe.parse_json(
+            frappe.db.get_value("HD Ticket", ticket, "_assign") or "[]"
+        )
+
+    def test_moved_to_support_the_customers_people_join_the_front_desk(self):
+        # review of 30 Nov: Move to Support kept only the front desk's person
+        ticket, owner, developer, front = self.people_and_front_desk()
+        chat_messages.move_to_support(ticket)
+        for user in (front, owner, developer):
+            self.assertIn(user, self.assignees(ticket))
+
+    def test_on_leave_a_messages_chat_stays_with_its_front_desk(self):
+        # review of 30 Nov: a Messages chat went to the customer's people on leave
+        from helpdesk import ticket_assignment
+
+        ticket, owner, developer, front = self.people_and_front_desk()
+        make_hd_leave(front, frappe.utils.nowdate(), frappe.utils.nowdate())
+        with patch("helpdesk.work_reminders.notify_users"):
+            ticket_assignment.hand_over_from_leave()
+        for user in (owner, developer):
+            self.assertNotIn(user, self.assignees(ticket))
+
+    def test_the_front_desks_rule_takes_a_messages_ticket_with_a_customer(self):
+        # review of 8 Dec: a default customer kept the front desk's rule from assigning it
+        front = make_agent(f"front-rule-{self.cid}@example.com")
+        rule = frappe.new_doc("Assignment Rule")
+        rule.rule = "Round Robin"
+        rule.append("users", {"user": front})
+        self.customer_says("Hi")
+        ticket = frappe.get_doc("HD Ticket", self.row().hd_ticket)
+        self.assertEqual(ticket.customer, self.customer)
+        self.assertEqual(rule.get_ticket_user(ticket), front)
+        # the same customer's Support ticket is still Copilot People's, never the rule's
+        ticket.custom_section = "Support"
+        self.assertIsNone(rule.get_ticket_user(ticket))
+
+    def test_no_email_customer_owner_copilot_or_notices(self):
+        frappe.db.set_single_value("HD Settings", "send_acknowledgement_email", 1)
+        with patch(
+            "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.HDTicket.send_acknowledgement_email"
+        ) as email, patch("helpdesk.ticket_assignment.pick") as owner, patch(
+            "helpdesk.copilot.runs.copilot_settings.is_enabled", return_value=True
+        ), patch(
+            "helpdesk.copilot.runs.start_run"
+        ) as copilot, patch(
+            "helpdesk.copilot.people.tell_leaders_of_ticket"
+        ) as leaders, patch(
+            "helpdesk.copilot.people.tell_coordinators"
+        ) as coordinators:
+            self.customer_says("Hi", email=f"buyer-{self.cid}@example.com")
+        self.assertEqual(self.ticket().customer, self.customer)
+        email.assert_not_called()
+        owner.assert_not_called()
+        copilot.assert_not_called()
+        leaders.assert_not_called()
+        coordinators.assert_not_called()
+
+    def test_no_triage(self):
+        self.customer_says("Hi")
+        ticket = self.ticket()
+        before = ticket.custom_triage_status
+        from helpdesk import triage
+
+        with patch(
+            "helpdesk.ai_engine.get_hub_settings",
+            return_value=frappe._dict(auto_triage_enabled=1),
+        ), patch("helpdesk.triage.frappe.enqueue") as queued:
+            triage.auto_triage_ticket(ticket, None)
+        queued.assert_not_called()
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", ticket.name, "custom_triage_status"),
+            before,
+        )
+
+
+class TestReopening(TicketsCase):
+    def resolve(self, hours_ago=0):
+        ticket = self.ticket()
+        ticket.status = "Resolved"
+        ticket.save(ignore_permissions=True)
+        if hours_ago:
+            ticket.db_set(
+                "resolution_date",
+                frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-hours_ago),
+            )
+        return ticket.name
+
+    def test_resolving_says_nothing_to_the_customer(self):
+        self.customer_says("Hi")
+        before = len(self.api.posted())
+        self.resolve()
+        self.assertEqual(len(self.api.posted()), before)
+        self.assertIn("resolved", self.api.statuses())
+
+    def test_writing_again_soon_reopens_the_ticket(self):
+        self.customer_says("Hi")
+        first = self.resolve(hours_ago=2)
+        self.customer_says("One more thing", message_id=self.mid + 1)
+        self.assertEqual(self.row().hd_ticket, first)
+        self.assertEqual(self.ticket().status, "Open")
+
+    def test_writing_again_later_starts_a_new_ticket(self):
+        self.customer_says("Hi")
+        first = self.resolve(hours_ago=30)
+        self.customer_says("New question", message_id=self.mid + 1)
+        self.assertNotEqual(self.row().hd_ticket, first)
+        self.assertEqual(frappe.db.get_value("HD Ticket", first, "status"), "Resolved")
+        self.assertEqual(self.ticket().custom_section, "Messages")
+
+    def test_reopened_in_tbo_chat_after_the_window_still_starts_a_new_ticket(self):
+        self.customer_says("Hi")
+        first = self.resolve(hours_ago=30)
+        # TBO Chat says the chat is open again before the customer's message gets here
+        self.conversation_event("conversation_status_changed", status="open")
+        self.assertEqual(frappe.db.get_value("HD Ticket", first, "status"), "Resolved")
+        self.customer_says("New question", message_id=self.mid + 1)
+        self.assertNotEqual(self.row().hd_ticket, first)
+
+
+class TestMoveToSupport(TicketsCase):
+    def test_a_moved_ticket_is_supports_and_the_chat_becomes_its_channel(self):
+        self.customer_says("Hi")
+        ticket = self.row().hd_ticket
+        chat_messages.move_to_support(ticket)
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", ticket, "custom_section"), "Support"
+        )
+        ai = self.customer_says("The invoice print is wrong", message_id=self.mid + 1)
+        # a person handles Support: the AI stays out, the message is a reply on the ticket
+        ai.assert_not_called()
+        self.assertTrue(
+            frappe.db.exists(
+                "Communication",
+                {
+                    "reference_doctype": "HD Ticket",
+                    "reference_name": ticket,
+                    "content": ["like", "%invoice print is wrong%"],
+                },
+            )
+        )
+        # the earlier chat stays in Messages; only new messages become replies
+        self.assertFalse(
+            frappe.db.exists(
+                "Communication",
+                {"reference_name": ticket, "content": ["like", "%We do! What%"]},
+            )
+        )
+
+    def test_only_a_messages_ticket_moves(self):
+        ticket = make_ticket(subject="Email ticket")
+        with self.assertRaises(frappe.ValidationError):
+            chat_messages.move_to_support(ticket.name)
+
+
+class TestSupportLists(TicketsCase):
+    """Step 3: Support's ticket lists leave Messages tickets out."""
+
+    def setUp(self):
+        super().setUp()
+        self.customer_says("Hi")
+        self.chat_ticket = str(self.row().hd_ticket)
+        self.support = str(make_ticket(subject=f"Support {self.cid}").name)
+        older = make_ticket(subject=f"Before the field {self.cid}")
+        # a ticket from before the Section field has none: it is Support's
+        frappe.db.set_value("HD Ticket", older.name, "custom_section", None)
+        self.older = str(older.name)
+        self.ours = [self.chat_ticket, self.support, self.older]
+
+    def listed(self, *filters):
+        from helpdesk.api.doc import get_list_data
+
+        result = get_list_data(
+            "HD Ticket",
+            filters=[["name", "in", self.ours], *filters],
+            page_length=50,
+        )
+        return {str(row["name"]) for row in result["data"]}
+
+    def test_the_tickets_list_leaves_out_messages_tickets(self):
+        self.assertEqual(self.listed(), {self.support, self.older})
+
+    def test_asking_for_the_section_shows_them(self):
+        self.assertEqual(
+            self.listed(["custom_section", "=", "Messages"]), {self.chat_ticket}
+        )
+
+    def test_the_phone_apps_lists_leave_them_out_too(self):
+        from helpdesk.api.mobile import get_tickets
+
+        for view in ("all-open", "unassigned"):
+            names = {row["name"] for row in get_tickets(view=view, limit=500)["data"]}
+            self.assertNotIn(self.chat_ticket, names, view)
+            self.assertIn(self.support, names, view)
+
+    def test_the_rule_keeps_a_section_filter_given_either_way(self):
+        rows = [["HD Ticket", "custom_section", "=", "Messages"]]
+        self.assertEqual(chat_messages.support_only(rows), rows)
+        self.assertEqual(
+            chat_messages.support_only({"custom_section": "Messages"}),
+            {"custom_section": "Messages"},
+        )
+
+
+class TestMessagesScreen(TicketsCase):
+    """Step 4: the Messages screen's server side (helpdesk.api.messages)."""
+
+    def setUp(self):
+        super().setUp()
+        self.customer_says("Hi, do you do ERPNext?")
+        self.chat = self.row().name
+        self.ticket_name = str(self.row().hd_ticket)
+
+    def listed(self, view="all"):
+        from helpdesk.api import messages
+
+        return {
+            r["name"] for r in messages.get_conversations(view=view, limit=100)["data"]
+        }
+
+    def test_the_list_and_its_views(self):
+        self.assertIn(self.chat, self.listed("all"))
+        self.assertIn(self.chat, self.listed("ai"))
+        self.assertIn(self.chat, self.listed("waiting"))
+
+    def test_a_chat_moved_to_support_leaves_the_list(self):
+        chat_messages.move_to_support(self.ticket_name)
+        self.assertNotIn(self.chat, self.listed("all"))
+
+    def test_opening_a_chat_shows_its_messages_and_marks_it_read(self):
+        from helpdesk.api import messages
+
+        opened = messages.get_conversation(self.chat)
+        first = opened["messages"][0]
+        self.assertEqual(
+            (first["from"], first["text"]), ("Customer", "Hi, do you do ERPNext?")
+        )
+        self.assertEqual(opened["ticket"]["name"], self.ticket_name)
+        self.assertEqual(opened["conversation"]["state"], "AI talking")
+        self.assertEqual(opened["conversation"]["window"]["open"], True)
+        self.assertEqual(self.row().unread, 0)
+
+    def test_a_reply_takes_the_chat_over_from_the_ai(self):
+        from helpdesk.api import messages
+
+        sent = messages.send_message(self.chat, "Hello from TBO, how can I help?")
+        message = frappe.get_doc(MESSAGE, sent["message"])
+        self.assertEqual(
+            (message.sender_type, message.author, message.content),
+            ("Staff", "Administrator", "Hello from TBO, how can I help?"),
+        )
+        self.assertEqual(self.row().status, "Open")
+        self.assertIn("open", self.api.statuses())
+        self.assertIn("Hello from TBO, how can I help?", self.api.posted())
+
+    def test_a_note_stays_private_and_leaves_the_ai_on(self):
+        from helpdesk.api import messages
+
+        sent = messages.send_message(self.chat, "Check their old quote", private=1)
+        self.assertEqual(frappe.db.get_value(MESSAGE, sent["message"], "kind"), "Note")
+        self.assertEqual(self.row().status, "Pending")
+
+    def test_a_closed_window_takes_no_free_reply_but_a_note(self):
+        from helpdesk.api import messages
+
+        frappe.db.set_value(
+            "HD Chat Conversation",
+            self.chat,
+            "window_closes_at",
+            frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-1),
+        )
+        with self.assertRaises(frappe.ValidationError):
+            messages.send_message(self.chat, "Are you there?")
+        messages.send_message(self.chat, "Ask for a template", private=1)
+
+    def test_ill_answer_gives_an_unassigned_chat_to_the_person(self):
+        from helpdesk.api import messages
+
+        frappe.db.set_value("HD Ticket", self.ticket_name, "_assign", "[]")
+        messages.take_over(self.chat)
+        self.assertIn(
+            "Administrator",
+            frappe.parse_json(
+                frappe.db.get_value("HD Ticket", self.ticket_name, "_assign")
+            ),
+        )
+        self.assertEqual(self.row().status, "Open")
+
+    def test_a_takeover_tbo_chat_refuses_leaves_the_chat_with_the_ai(self):
+        from helpdesk.api import messages
+
+        self.api.answers["POST /toggle_status"] = None  # TBO Chat answers HTTP 500
+        with patch.object(frappe, "log_error"), self.assertRaises(
+            frappe.ValidationError
+        ):
+            messages.take_over(self.chat)
+        self.assertEqual(self.row().status, "Pending")
+
+    def test_a_new_team_is_saved_through_the_ticket(self):
+        from helpdesk.api import messages
+        from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import HDTicket
+
+        team = make_team(f"Messages move {self.cid}", members=[])
+        with patch.object(HDTicket, "on_update", autospec=True) as on_update:
+            messages.assign(self.chat, team=team.name)
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", self.ticket_name, "agent_group"),
+            team.name,
+        )
+        # the team change ran the ticket's own update (its assignment rule)
+        self.assertEqual(on_update.call_count, 1)
+
+    def test_only_managers_and_the_front_desk_may_use_it(self):
+        from helpdesk.api import messages
+
+        outsider = make_agent(f"outsider-{self.cid}@example.com")
+        frappe.set_user(outsider)
+        with self.assertRaises(frappe.PermissionError):
+            messages.get_conversations(view="mine")
+        frappe.set_user("Administrator")
+        member = make_agent(f"front-{self.cid}@example.com")
+        make_team(self.team, members=[member])
+        frappe.set_user(member)
+        messages.get_conversations(view="mine")
+        with self.assertRaises(frappe.PermissionError):
+            messages.get_conversations(view="all")
+
+    def test_the_records_are_closed_to_other_agents(self):
+        message = frappe.get_all(MESSAGE, {"conversation": self.chat}, pluck="name")[0]
+        outsider = make_agent(f"outsider-{self.cid}@example.com")
+        member = make_agent(f"front-{self.cid}@example.com")
+        make_team(self.team, members=[member])
+        for user, sees in ((outsider, False), (member, True)):
+            frappe.set_user(user)
+            with self.subTest(user=user):
+                self.assertEqual(
+                    bool(frappe.get_list(chat_messages.CONVERSATION, pluck="name")),
+                    sees,
+                )
+                self.assertEqual(bool(frappe.get_list(MESSAGE, pluck="name")), sees)
+                self.assertEqual(
+                    frappe.has_permission(MESSAGE, doc=message, user=user), sees
+                )
+                # the live updates' room is joined on the doctype, not a record
+                self.assertTrue(
+                    frappe.has_permission(chat_messages.CONVERSATION, user=user)
+                )
+
+    def test_the_sidebar_counts_messages_apart_from_tickets(self):
+        from helpdesk.api.sidebar import get_nav_counts
+
+        member = make_agent(f"front-{self.cid}@example.com")
+        frappe.db.set_value("HD Ticket", self.ticket_name, "_assign", "[]")
+        from helpdesk.utils import add_assignment
+
+        add_assignment(
+            {"assign_to": [member], "doctype": "HD Ticket", "name": self.ticket_name},
+            ignore_permissions=True,
+        )
+        frappe.set_user(member)
+        counts = get_nav_counts()
+        self.assertEqual((counts["messages"], counts["tickets"]), (1, 0))
+
+
+class TestFilesAndTemplates(TicketsCase):
+    """Step 5: files from the reply box, WhatsApp templates, live updates."""
+
+    def setUp(self):
+        super().setUp()
+        self.customer_says("Hi, can you send your price list?")
+        self.chat = self.row().name
+
+    def upload(self, name="plan.png", content=b"\x89PNG plan", owner=None):
+        file = frappe.get_doc(
+            {"doctype": "File", "file_name": name, "is_private": 1, "content": content}
+        ).insert(ignore_permissions=True)
+        if owner:
+            file.db_set("owner", owner)
+        path = file.get_full_path()
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        return file
+
+    def test_a_picture_goes_with_the_reply(self):
+        from helpdesk.api import messages
+
+        file = self.upload()
+        sent = messages.send_message(self.chat, "Our plans", files=[file.file_url])
+        call = self.api.calls_to("/messages")[-1]
+        self.assertEqual(
+            (call["body"]["content"], call["files"]), ("Our plans", ["plan.png"])
+        )
+        row = frappe.get_doc(MESSAGE, sent["message"])
+        self.assertEqual(
+            (row.files[0].file_type, row.files[0].file), ("Image", file.file_url)
+        )
+        self.assertEqual(
+            frappe.db.get_value(
+                "File", file.name, ["attached_to_doctype", "attached_to_name"]
+            ),
+            (MESSAGE, row.name),
+        )
+
+    def test_only_ones_own_fresh_uploads_go(self):
+        from helpdesk.api import messages
+
+        other = make_agent(f"other-{self.cid}@example.com")
+        theirs = self.upload(name="theirs.txt", content=b"theirs", owner=other)
+        with self.assertRaises(frappe.ValidationError):
+            messages.send_message(self.chat, "x", files=[theirs.file_url])
+
+    def test_a_file_over_the_limit_is_refused(self):
+        from helpdesk.api import messages
+
+        big = self.upload(name="big.txt", content=b"0" * (2 * 1024 * 1024))
+        with self.assertRaises(frappe.ValidationError):
+            messages.send_message(self.chat, "", files=[big.file_url])
+
+    def test_whatsapp_templates_are_offered_and_sent(self):
+        from helpdesk.api import messages
+
+        enable_chatwoot_bridge(
+            messages_section=1,
+            ticket_every_conversation=1,
+            messages_team=self.team,
+            whatsapp_templates=[
+                {
+                    "template_name": "tbo_update",
+                    "language": "en",
+                    "enabled": 1,
+                    "body": "Hi {{1}}, an update from TBO: {{2}}",
+                }
+            ],
+        )
+        offered = messages.get_templates(self.chat)["templates"]
+        self.assertEqual(
+            [(t["name"], t["blanks"]) for t in offered], [("tbo_update", 2)]
+        )
+        with self.assertRaises(frappe.ValidationError):
+            messages.send_template(self.chat, "tbo_update", ["Anita"])
+        sent = messages.send_template(
+            self.chat, "tbo_update", ["Anita", "we will call you today"]
+        )
+        call = self.api.calls_to("/messages")[-1]
+        self.assertEqual(call["body"]["template_params"]["name"], "tbo_update")
+        self.assertEqual(
+            call["body"]["template_params"]["processed_params"],
+            {"1": "Anita", "2": "we will call you today"},
+        )
+        row = frappe.get_doc(MESSAGE, sent["message"])
+        self.assertEqual(
+            (row.kind, row.author, row.content),
+            (
+                "Template",
+                "Administrator",
+                "Hi Anita, an update from TBO: we will call you today",
+            ),
+        )
+
+    def test_templates_are_for_whatsapp_only(self):
+        from helpdesk.api import messages
+
+        frappe.db.set_value(
+            "HD Chat Conversation", self.chat, "channel", "Channel::Instagram"
+        )
+        self.assertEqual(messages.get_templates(self.chat)["templates"], [])
+        with self.assertRaises(frappe.ValidationError):
+            messages.send_template(self.chat, "tbo_update", ["a", "b"])
+
+    def test_each_new_message_tells_the_screens(self):
+        with patch("helpdesk.chat_messages.frappe.publish_realtime") as published:
+            self.customer_says("One more question", message_id=self.mid + 1)
+        events = [(c.args[:2], c.kwargs.get("room")) for c in published.call_args_list]
+        # only to the room of those who may read conversations, never the whole site
+        self.assertIn(
+            (
+                (
+                    "helpdesk:chat-message",
+                    {"conversation": self.chat, "direction": "In"},
+                ),
+                "doctype:HD Chat Conversation",
+            ),
+            events,
+        )
+
+    def test_our_record_of_a_reply_wins_over_the_webhook_that_came_first(self):
+        payload = make_chatwoot_payload(
+            "message_created",
+            conversation_id=self.cid,
+            message_id=self.mid + 5,
+            message_type="outgoing",
+            sender_type="user",
+            content="Sent from TBO Support",
+        )
+        send_chatwoot_webhook("account", payload)
+        self.assertFalse(kept(self.mid + 5).author)
+        chat = chatwoot_bridge.ChatConversation(
+            frappe.get_doc("HD Chat Conversation", self.chat),
+            frappe.get_single("HD Chatwoot Settings"),
+        )
+        chat_messages.keep(
+            chat, {"id": self.mid + 5}, author="Administrator", sender_type="Staff"
+        )
+        self.assertEqual(kept(self.mid + 5).author, "Administrator")
+
+
+class TestAfterTheWindow(TicketsCase):
+    """Step 5b: replies and Copilot's lines on a chat ticket after the 24-hour window."""
+
+    TEMPLATE = {
+        "template_name": "tbo_ticket_update",
+        "language": "en",
+        "enabled": 1,
+        "body": "Hi {{1}}, an update on your request: {{2}}",
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.customer_says("The invoice print is wrong")
+        self.ticket_name = str(self.row().hd_ticket)
+        chat_messages.move_to_support(self.ticket_name)
+        self.close_window()
+
+    def close_window(self, hours=-1):
+        frappe.db.set_value(
+            "HD Chat Conversation",
+            self.row().name,
+            "window_closes_at",
+            frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=hours),
+        )
+
+    def chat(self):
+        return chatwoot_bridge.ChatConversation.for_ticket(self.ticket_name)
+
+    def with_template(self):
+        enable_chatwoot_bridge(
+            messages_section=1,
+            ticket_every_conversation=1,
+            messages_team=self.team,
+            whatsapp_templates=[self.TEMPLATE],
+            ticket_update_template="tbo_ticket_update",
+        )
+
+    def notes(self):
+        return frappe.get_all(
+            "HD Ticket Comment",
+            filters={"reference_ticket": self.ticket_name},
+            pluck="content",
+        )
+
+    def test_on_whatsapp_the_update_goes_as_the_template(self):
+        self.with_template()
+        self.assertTrue(
+            self.chat().post_agent_reply(
+                "<p>We fixed the invoice print.</p>", author="Administrator"
+            )
+        )
+        call = self.api.calls_to("/messages")[-1]
+        self.assertEqual(
+            call["body"]["template_params"]["processed_params"],
+            {"1": "Anita", "2": "We fixed the invoice print."},
+        )
+        latest = frappe.get_all(
+            MESSAGE,
+            filters={"conversation": self.row().name, "kind": "Template"},
+            fields=["author", "content"],
+        )
+        self.assertEqual(
+            latest,
+            [
+                {
+                    "author": "Administrator",
+                    "content": "Hi Anita, an update on your request: We fixed the invoice print.",
+                }
+            ],
+        )
+
+    def test_without_the_template_the_ticket_says_it_was_not_delivered(self):
+        before = len(self.api.calls_to("/messages"))
+        self.assertFalse(self.chat().post_agent_reply("<p>We fixed it.</p>"))
+        self.assertEqual(len(self.api.calls_to("/messages")), before)
+        self.assertTrue(any("Not delivered on WhatsApp" in n for n in self.notes()))
+
+    def test_instagram_and_facebook_never_send_after_the_window(self):
+        self.with_template()
+        frappe.db.set_value(
+            "HD Chat Conversation", self.row().name, "channel", "Channel::Instagram"
+        )
+        before = len(self.api.calls_to("/messages"))
+        self.assertFalse(self.chat().post_agent_reply("<p>We fixed it.</p>"))
+        self.assertEqual(len(self.api.calls_to("/messages")), before)
+        self.assertTrue(any("Not delivered on Instagram" in n for n in self.notes()))
+
+    def test_an_open_window_takes_the_text_itself(self):
+        self.with_template()
+        self.close_window(hours=5)
+        self.assertTrue(self.chat().post_agent_reply("<p>We fixed it.</p>"))
+        self.assertEqual(self.api.posted()[-1], "We fixed it.")
