@@ -155,13 +155,22 @@ overall first.
   standing's icon and its words for screen readers and on hover; a KPI shows its state; a
   target they don't have is a dashed *Not a target*; someone without targets gets one dashed
   *No targets for … yet*. The person column stays put while the table scrolls sideways. A
-  click on a person opens them in Person by person.
+  click on a person opens them in Person by person. A click on a counted cell opens that
+  person's leads behind it for the month (`leadsLink`, as **See these leads** does: Proposal
+  Count → proposals sent, Client Meeting → meetings held, Target Amount → won, and so on;
+  2026-12-08). A cell that isn't a lead count (money collected, a KPI, a target with no
+  measure, shown *Target only*) or a person who can't use Leads (`canUseLeads`) stays plain.
 - **Team totals by target** (`TeamTotals.vue`): each counted Amount or Number target added up
   over everyone counted (rates don't add up, so Percent targets are left out): a bar coloured
-  by standing with today's pace ticked, and "400 / 130".
+  by standing with today's pace ticked, and "400 / 130". A click on a row (a disclosure
+  button, `aria-expanded`) shows who it adds up: each person counted, their figure of their
+  target, and **See leads** opening their leads behind it (`leadsLink`; links only for
+  `canUseLeads`). It lists people rather than one combined list because the ERP site's lead
+  list filters by a single owner (2026-12-08).
 - **Behind pace** (`BehindPace.vue`): the person behind on the most targets: up to three of
   those targets, biggest gap to the pace first ("1 of 4 · 25%", *Behind pace by 1.9*), what
-  they have already reached, and **Open {name}'s targets**.
+  they have already reached, and **Open {name}'s targets**. Each of those targets opens the
+  person's leads behind it, as the cells do.
 
 **Person by person**: the team list (search and the same pills; a row shows how many targets
 and the month overall, `OverallProgress.vue`, or *Not begun* / *Couldn't count* / *Not set*)

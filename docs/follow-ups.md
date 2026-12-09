@@ -61,7 +61,7 @@ Teams channel, else the escalation channel.
 
 ## Leave
 
-Approved leave comes from ERPNext on the CRM site into **HD Leave** (daily, see
+Approved leave comes from ERPNext on the CRM site into **HD Leave** (hourly, see
 [tbo-crm-integration.md](tbo-crm-integration.md#approved-leave)). Each run reads who is on
 leave today once (`Context.on_leave`, `work_calendar.on_leave`); a half day doesn't count,
 since they still work part of it.

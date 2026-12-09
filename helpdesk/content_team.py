@@ -242,8 +242,9 @@ def is_dm_head(user: str | None = None) -> bool:
 
 
 def head_approvers() -> list[str]:
-    """Who hears that a post waits on the head: the Digital Marketing Heads, or the
-    System Managers (who can act too) while nobody has been given that role."""
+    """Who hears what the head looks after (a boost to approve, a post published to
+    Meta): the Digital Marketing Heads, or the System Managers (who can act too) while
+    nobody has been given that role."""
     heads = _users_with_role(DM_HEAD_ROLE)
     if heads:
         return heads

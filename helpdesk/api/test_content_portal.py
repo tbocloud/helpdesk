@@ -130,8 +130,7 @@ class TestContentPortal(FrappeTestCase):
             content_portal.approve(post.name)
 
         post.reload()
-        # the Digital Marketing Head approves it next
-        self.assertEqual(post.status, "Head Review")
+        self.assertEqual(post.status, "Approved")
         self.assertTrue(post.client_decided_on)
         self.assertTrue(
             frappe.db.exists(
@@ -158,7 +157,7 @@ class TestContentPortal(FrappeTestCase):
             result = content_portal.approve_many([waiting.name, approved.name])
 
         self.assertEqual(result["approved"], [waiting.name])
-        self.assertEqual(result["statuses"], {waiting.name: "Head Review"})
+        self.assertEqual(result["statuses"], {waiting.name: "Approved"})
 
     def test_cannot_touch_other_customers_or_internal_posts(self):
         other = self.post("Not yours", customer=OTHER_CUSTOMER)
@@ -434,6 +433,7 @@ class TestManagerApproval(FrappeTestCase):
         access = content_portal.get_portal_access(CUSTOMER)
         self.assertEqual([p.name for p in access["ready"]], [approved.name])
         self.assertEqual([p.name for p in access["not_approved"]], [waiting.name])
+        self.assertEqual(access["in_review"], [])
         with patch.object(frappe, "sendmail") as sendmail:
             result = content_portal.send_portal_access(CUSTOMER, CLIENT_EMAIL)
 
@@ -450,6 +450,9 @@ class TestManagerApproval(FrappeTestCase):
         )
         # the manager's list empties once it's the client's
         self.assertEqual(content_portal.manager_posts(self.MANAGER), [waiting.name])
+        # and the next portal email shows it as waiting for the client
+        access = content_portal.get_portal_access(CUSTOMER)
+        self.assertEqual([p.name for p in access["in_review"]], [approved.name])
 
     def test_portal_email_offers_the_periods_posts_and_sends_the_picked(self):
         picked, other = self.post("Picked"), self.post("Next month", days=40)

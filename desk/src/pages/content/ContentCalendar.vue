@@ -1017,7 +1017,6 @@ const FIELDS = [
   "manager_decision",
   "manager_feedback",
   "manager_requested_by",
-  "head_feedback",
 ];
 
 const posts = createResource({

@@ -632,14 +632,41 @@
           }}
         </p>
         <FormControl
+          v-if="options?.email_subject"
+          v-model="sendForm.subject"
+          type="text"
+          maxlength="140"
+          :label="__('Subject')"
+          :placeholder="__('Blank: the standard subject')"
+        />
+        <FormControl
           v-model="sendForm.message"
           type="textarea"
-          :rows="5"
+          :rows="isTemplated ? 8 : 5"
           :label="__('Message')"
           :placeholder="
             __('A short note above the link. Blank: a standard greeting.')
           "
         />
+        <p
+          v-if="emailTemplate"
+          class="flex flex-wrap items-center gap-x-1 text-p-sm text-ink-gray-6"
+        >
+          {{
+            isTemplated
+              ? __("Filled in from your team's email template.")
+              : __("Your team has no email template yet.")
+          }}
+          <!-- Settings opens from the desktop sidebar only -->
+          <button
+            v-if="!isMobileView"
+            type="button"
+            class="rounded text-brand-ink underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+            @click="editEmailTemplate"
+          >
+            {{ isTemplated ? __("Edit the template") : __("Write one") }}
+          </button>
+        </p>
         <FormControl
           v-model="sendForm.attach_pdf"
           type="checkbox"
@@ -690,6 +717,11 @@
 
 <script setup lang="ts">
 import { shortDate } from "@/pages/tasky/taskMeta";
+import {
+  setActiveSettingsTab,
+  showSettingsModal,
+} from "@/components/Settings/settingsModal";
+import { useAuthStore } from "@/stores/auth";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import { useOwnBackButton } from "@/composables/goBack";
 import { useScreenSize } from "@/composables/screen";
@@ -737,6 +769,7 @@ import {
   emptyProfile,
   emptyScoping,
   estimatePages,
+  fillEmailTemplate,
   mainAppLabel,
   loadProposalOptions,
   proposalOptions,
@@ -1276,18 +1309,49 @@ const sendError = ref("");
 const sendForm = reactive({
   recipients: "",
   cc: "",
+  subject: "",
   message: "",
   attach_pdf: false,
 });
 
+const auth = useAuthStore();
+/** the team's template, for a proposal only: the other documents keep the ERP site's wording */
+const emailTemplate = computed(() =>
+  proposal.value?.document_type === "Proposal"
+    ? options.value?.email_template
+    : undefined
+);
+const isTemplated = computed(
+  () => !!(emailTemplate.value?.subject || emailTemplate.value?.message)
+);
+
 function openSend() {
-  sendForm.recipients =
-    proposal.value?.tracking.sent_to || proposal.value?.lead_email || "";
+  const p = proposal.value;
+  sendForm.recipients = p?.tracking.sent_to || p?.lead_email || "";
   sendForm.cc = "";
-  sendForm.message = "";
+  const values = {
+    client: p?.client || "",
+    contact: p?.lead_name || p?.client || "",
+    title: p?.title || "",
+    my_name: auth.userName || "",
+  };
+  const template = emailTemplate.value;
+  sendForm.subject =
+    template && options.value?.email_subject
+      ? fillEmailTemplate(template.subject, values)
+      : "";
+  sendForm.message = template
+    ? fillEmailTemplate(template.message, values)
+    : "";
   sendForm.attach_pdf = false;
   sendError.value = "";
   showSend.value = true;
+}
+
+function editEmailTemplate() {
+  showSend.value = false;
+  setActiveSettingsTab("Rates and proposals");
+  showSettingsModal.value = true;
 }
 
 const sendResource = createResource({
@@ -1353,6 +1417,7 @@ async function send() {
     name: props.proposalId,
     recipients: sendForm.recipients,
     cc: sendForm.cc,
+    subject: sendForm.subject,
     message: sendForm.message,
     attach_pdf: sendForm.attach_pdf ? 1 : 0,
   });

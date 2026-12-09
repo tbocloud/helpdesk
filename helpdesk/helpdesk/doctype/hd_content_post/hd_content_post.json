@@ -54,9 +54,6 @@
 		"client_decided_on",
 		"client_reminded_on",
 		"client_escalated_on",
-		"head_decided_by",
-		"head_decided_on",
-		"head_feedback",
 		"outcome_section",
 		"client_feedback",
 		"published_url",
@@ -113,7 +110,7 @@
 			"fieldname": "status",
 			"fieldtype": "Select",
 			"label": "Status",
-			"options": "Idea\nDrafting\nDesign\nInternal Review\nManager Approved\nClient Review\nChanges Requested\nHead Review\nApproved\nScheduled\nPublished\nCancelled",
+			"options": "Idea\nDrafting\nDesign\nInternal Review\nManager Approved\nClient Review\nChanges Requested\nApproved\nScheduled\nPublished\nCancelled",
 			"default": "Idea",
 			"reqd": 1,
 			"in_list_view": 1,
@@ -225,7 +222,7 @@
 			"fieldname": "manager_decided_by",
 			"fieldtype": "Data",
 			"options": "Email",
-			"label": "Manager Approved By",
+			"label": "Manager Decided By",
 			"read_only": 1,
 			"no_copy": 1
 		},
@@ -468,27 +465,6 @@
 			"description": "The festival or occasion this post is for, e.g. Diwali or the brand's anniversary. The calendar highlights it."
 		},
 		{
-			"fieldname": "head_decided_by",
-			"fieldtype": "Link",
-			"options": "User",
-			"label": "Head Decided By",
-			"read_only": 1,
-			"description": "The Digital Marketing Head who approved the post or sent it back after the client approved it."
-		},
-		{
-			"fieldname": "head_decided_on",
-			"fieldtype": "Datetime",
-			"label": "Head Decided On",
-			"read_only": 1
-		},
-		{
-			"fieldname": "head_feedback",
-			"fieldtype": "Small Text",
-			"label": "Head Feedback",
-			"read_only": 1,
-			"description": "Why the Digital Marketing Head sent the post back."
-		},
-		{
 			"fieldname": "meta_section",
 			"fieldtype": "Section Break",
 			"label": "Publish To Meta",
@@ -521,7 +497,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-07 15:00:00.000000",
+	"modified": "2026-12-08 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Content Post",

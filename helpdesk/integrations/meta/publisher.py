@@ -49,7 +49,7 @@ PUBLISH = "HD Content Publish"
 CONNECTION = "HD Meta Connection"
 FACEBOOK, INSTAGRAM = "Facebook", "Instagram"
 TARGETS = (FACEBOOK, INSTAGRAM)
-# the client has approved (and the Digital Marketing Head); nothing earlier may go out
+# the client has approved; nothing earlier may go out
 PUBLISHABLE = ("Approved", "Scheduled")
 MAX_TRIES = 3
 # minutes to wait after the first and second failed try

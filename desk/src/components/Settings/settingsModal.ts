@@ -399,6 +399,7 @@ type TabName =
   | "AI providers"
   | "Sign-off templates"
   | "File storage"
+  | "Rates and proposals"
   | "CRM";
 
 export const setActiveSettingsTab = (tabName: TabName) => {

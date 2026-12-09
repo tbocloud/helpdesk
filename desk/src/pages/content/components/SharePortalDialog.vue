@@ -96,22 +96,65 @@
               required
             />
 
-            <p class="text-p-sm text-ink-gray-5">
-              <span class="font-mono tabular-nums">{{
-                access.data.posts_in_review
-              }}</span>
-              {{
-                access.data.posts_in_review === 1
-                  ? __("post is waiting for their review.")
-                  : __("posts are waiting for their review.")
-              }}
-              <template v-if="!access.data.posts_in_review && !ready.length">
+            <section
+              v-if="access.data.posts_in_review"
+              class="flex flex-col gap-2 rounded-lg bg-info-soft p-3"
+              :aria-label="__('Waiting for the client\'s review')"
+            >
+              <p
+                class="flex items-center gap-2 text-sm font-medium text-ink-gray-9"
+              >
+                <LucideHourglass
+                  class="size-4 shrink-0 text-info"
+                  aria-hidden="true"
+                />
+                <span>
+                  <span class="font-mono tabular-nums">{{
+                    access.data.posts_in_review
+                  }}</span>
+                  {{
+                    access.data.posts_in_review === 1
+                      ? __("post is already waiting for the client's review")
+                      : __("posts are already waiting for the client's review")
+                  }}
+                </span>
+              </p>
+              <ul
+                class="flex max-h-48 flex-col divide-y divide-outline-gray-1 overflow-y-auto rounded-md border border-outline-gray-2 bg-surface-base"
+              >
+                <li
+                  v-for="post in inReview"
+                  :key="post.name"
+                  class="flex items-center gap-3 px-3 py-2"
+                >
+                  <span
+                    class="w-28 shrink-0 font-mono text-xs tabular-nums text-ink-gray-6"
+                    >{{ dayjs(post.publish_on).format("D MMM, h:mm A") }}</span
+                  >
+                  <span class="min-w-0 flex-1 truncate text-sm text-ink-gray-8">
+                    {{ copyOf(post) }}
+                  </span>
+                  <span
+                    v-if="post.branch"
+                    class="shrink-0 truncate text-xs text-ink-gray-5"
+                    >{{ post.branch }}</span
+                  >
+                </li>
+              </ul>
+              <p class="text-p-xs text-ink-gray-6">
                 {{
                   __(
-                    "Move posts to Client Review so they show up for approval."
+                    "The email reminds them to review these too. They're already on the portal."
                   )
                 }}
-              </template>
+              </p>
+            </section>
+            <p v-else-if="!ready.length" class="text-p-sm text-ink-gray-5">
+              {{
+                __(
+                  "No posts are waiting for their review. Move posts to Client Review so they show up for approval."
+                )
+              }}
             </p>
 
             <section
@@ -128,7 +171,7 @@
                 >
                   <input
                     type="checkbox"
-                    class="size-4 accent-brand"
+                    class="size-4 text-brand"
                     :checked="picked.length === ready.length"
                     :indeterminate="
                       !!picked.length && picked.length < ready.length
@@ -154,7 +197,7 @@
                     <input
                       v-model="picked"
                       type="checkbox"
-                      class="size-4 shrink-0 accent-brand"
+                      class="size-4 shrink-0 text-brand"
                       :value="post.name"
                     />
                     <span
@@ -324,7 +367,9 @@ import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideClock from "~icons/lucide/clock";
 import LucideCopy from "~icons/lucide/copy";
 import LucideExternalLink from "~icons/lucide/external-link";
+import LucideHourglass from "~icons/lucide/hourglass";
 import LucideMail from "~icons/lucide/mail";
+import LucidePencil from "~icons/lucide/pencil";
 import { copyOf } from "../constants";
 import BranchSelect from "./BranchSelect.vue";
 
@@ -345,6 +390,8 @@ interface PortalAccess {
   enabled: boolean;
   emails: string[];
   posts_in_review: number;
+  // the account's posts already in Client Review, which the client hasn't decided on
+  in_review: ReadyPost[];
   // manager-approved posts in the period, which this email can send to the client
   ready: ReadyPost[];
   // the period's posts the manager hasn't approved, shown but not sendable
@@ -387,6 +434,7 @@ const access = createResource({
   },
 });
 const ready = computed<ReadyPost[]>(() => access.data?.ready || []);
+const inReview = computed<ReadyPost[]>(() => access.data?.in_review || []);
 const notApproved = computed<NotApprovedPost[]>(
   () => access.data?.not_approved || []
 );

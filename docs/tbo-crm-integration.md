@@ -167,15 +167,18 @@ On by default (*Sync approved leave*).
 
 ### When and errors
 
-- Daily at **06:15** (`helpdesk.integrations.crm.holidays.sync_holidays_job`, cron
-  `15 6 * * *` in `hooks.py`), before the working day, when the connection is enabled and
-  either switch is on; and with **Sync holidays now** (System Managers and Agent Managers,
+- Hourly at **:15** (`helpdesk.integrations.crm.holidays.sync_holidays_job`, cron
+  `15 * * * *` in `hooks.py`), so leave HR approves during the day reaches the hub within the
+  hour (owner, 2026-12-05; it was daily at 06:15, and a day's approvals waited for the next
+  morning). The 06:15 run still lands before the 06:30 ticket move
+  ([ticket-owners.md](ticket-owners.md)). It runs when the connection is enabled and either
+  switch is on; and with **Sync holidays now** (System Managers and Agent Managers,
   `helpdesk.api.crm.sync_holidays_now`).
 - Settings → CRM shows when it last synced, how many holidays and leave it holds, the result
   (including the weekly-off comparison) and any problem with a way forward.
 - A timeout, a refused key or a missing list never breaks the hub: the run returns the
   problem, records it (`holiday_sync_error`), writes a short Error Log ("CRM holiday sync
-  failed") and tries again the next morning. What was synced before stays in use. Holidays
+  failed") and tries again on the next run. What was synced before stays in use. Holidays
   and leave are independent: one failing doesn't stop the other.
 
 Tests: `helpdesk/tests/test_crm_holidays.py` (with `test_utils.FakeCRM`) and the leave cases in

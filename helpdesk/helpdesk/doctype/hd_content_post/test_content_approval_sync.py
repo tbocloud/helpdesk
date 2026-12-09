@@ -132,8 +132,7 @@ class TestContentApprovalSync(FrappeTestCase):
             ]
         )
         content_sync.pull_approval_decisions()
-        # the client's yes goes to the Digital Marketing Head first
-        self.assertEqual(self.reload().status, "Head Review")
+        self.assertEqual(self.reload().status, "Approved")
 
     def test_the_erps_decision_on_the_last_version_is_not_applied_to_the_next(self):
         self.pushed()

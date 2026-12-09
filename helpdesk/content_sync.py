@@ -19,9 +19,8 @@ APPROVAL_DOCTYPE = "Content Approval"
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 MAX_IMAGES = 6
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
-# the client's approval goes to the Digital Marketing Head before the post is Approved
 DECISION_TO_STATUS = {
-    "Approved": "Head Review",
+    "Approved": "Approved",
     "Changes Requested": "Changes Requested",
 }
 

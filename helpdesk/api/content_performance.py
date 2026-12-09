@@ -25,7 +25,6 @@ from helpdesk.content_team import in_content_team
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     CLIENT_REVIEW,
     DONE_TASK_STATUSES,
-    HEAD_REVIEW,
     TASK_ROLES,
     team_of,
 )
@@ -46,7 +45,6 @@ APPROVAL_STAGES = {
     ),
     "with_client": (CLIENT_REVIEW,),
     "changes_requested": (CHANGES_REQUESTED,),
-    "with_head": (HEAD_REVIEW,),
     "approved": ("Approved", "Scheduled"),
     "published": ("Published",),
 }

@@ -181,8 +181,7 @@ one walkthrough, narrated, in English, 2 to 4 minutes, showing the live site on 
    open the live post on Facebook (`pages_manage_posts`).
 4. The same for Instagram: image, carousel, Reel (`instagram_basic`,
    `instagram_content_publish`), opening the result on Instagram.
-5. Say plainly that the hub only publishes posts the client and the Digital Marketing Head
-   approved, and never reads private messages.
+5. Say plainly that the hub only publishes posts the client approved, and never reads private messages.
 
 ## What clients need
 

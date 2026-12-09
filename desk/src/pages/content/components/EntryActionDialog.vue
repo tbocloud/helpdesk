@@ -56,16 +56,6 @@
         </template>
 
         <FormControl
-          v-if="action === 'head_send_back'"
-          v-model="reason"
-          type="textarea"
-          :rows="3"
-          :label="__('What needs to change')"
-          :placeholder="__('e.g. Use the new logo, shorten the caption')"
-          required
-        />
-
-        <FormControl
           v-if="action === 'cancel'"
           v-model="reason"
           type="textarea"
@@ -225,22 +215,6 @@ const copy = computed(() => {
         ),
         submit: __("Postpone"),
       };
-    case "head_approve":
-      return {
-        title: __("Approve this post"),
-        help: __(
-          "The client has approved it. Once you approve, the team can schedule and publish it, and the digital marketer is told."
-        ),
-        submit: __("Approve"),
-      };
-    case "head_send_back":
-      return {
-        title: __("Send back to the team"),
-        help: __(
-          "It moves to Changes Requested, and the writer, designer and video editor are told what to change."
-        ),
-        submit: __("Send back"),
-      };
     case "meta":
       return props.post?.status === "Published"
         ? {
@@ -348,17 +322,6 @@ async function submit() {
           dayjs(`${date.value} ${time.value}`).format("D MMM, h:mm A")
         )
       );
-    } else if (props.action === "head_approve") {
-      await call("helpdesk.api.content_board.head_approve", {
-        post: post.name,
-      });
-      toast.success(__("Approved"));
-    } else if (props.action === "head_send_back") {
-      await call("helpdesk.api.content_board.head_send_back", {
-        post: post.name,
-        reason: reason.value,
-      });
-      toast.success(__("Sent back to the team"));
     } else if (props.action === "cancel") {
       await call("helpdesk.api.content_board.cancel", {
         post: post.name,
