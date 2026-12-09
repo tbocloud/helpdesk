@@ -446,12 +446,17 @@ number is called. When the call didn't connect the list says *Not reached? Try a
 
 **Call on another lead while the box is open.** If the box's call is over and didn't connect
 (not answered, stopped, lost), **Call** on another lead replaces the box with the new lead's
-call; the earlier call keeps waiting in *You have N calls without a result* (one entry per lead
-on the server), so its result can still be added. While the box's call is still on, or it was
-answered and has no result yet, the box comes back up and a toast names that lead (*Add the
-result of the call to <lead> first.* / *The call to <lead> is still on…*). Before 2026-12-08
-the box came back up silently, so the person on the new lead saw the previous lead's box and
-its **Call again** rang the previous lead's number.
+call. If the call still shows as on, or was answered and has no result yet, the box comes up
+and asks at the top: *Call <lead> instead?*, saying why (*The call to <lead> still shows as
+on. Hang up on your phone first.* / *…has no result yet*), with **Call <lead>** and **Stay on
+this call** (`box.switchTo`, `switchCall`, `keepCall` in `callBox.ts`). Either way the earlier
+call keeps waiting in *You have N calls without a result* (one entry per lead on the server),
+so its result can still be added. Only while the box is still asking the ERP site to place a
+call (a second or two) does Call on another lead just bring the box up. Before 2026-12-08 the
+box came back up silently, so the person on the new lead saw the previous lead's box and its
+**Call again** rang the previous lead's number; until 2026-12-09 a call still showing as on
+(MyOperator shows *Calling your phone…* until its report lands, up to 3 minutes) or answered
+without a result blocked the new lead's call with only a toast.
 
 **This lead's recent calls** (collapsed): the last three calls from the lead's timeline with status,
 talk time, when, and **Play recording** (the file loads only when tapped).

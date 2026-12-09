@@ -108,6 +108,34 @@
     </header>
 
     <div v-if="box.call" class="flex flex-col gap-4 overflow-y-auto p-4">
+      <!-- Call on another lead while this call is on or waits for its result: ask first -->
+      <section
+        v-if="box.switchTo"
+        role="alert"
+        class="flex flex-col gap-3 rounded-lg border border-outline-gray-2 bg-surface-gray-2 p-3"
+      >
+        <div class="flex flex-col gap-1">
+          <p class="text-base-medium text-ink-gray-9">
+            {{ __("Call {0} instead?", box.switchTo.lead_name) }}
+          </p>
+          <p class="text-p-sm text-ink-gray-7">{{ switchHint }}</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <Button
+            class="!h-11"
+            variant="solid"
+            :label="__('Call {0}', box.switchTo.lead_name)"
+            @click="switchCall()"
+          />
+          <Button
+            class="!h-11"
+            variant="outline"
+            :label="__('Stay on this call')"
+            @click="keepCall()"
+          />
+        </div>
+      </section>
+
       <!-- who is being called -->
       <div class="flex items-start gap-3">
         <CallAvatar :name="box.call.lead_name" />
@@ -374,6 +402,7 @@ import {
   goToNext,
   isDialled,
   isWaiting,
+  keepCall,
   loadLead,
   minimise,
   endCall,
@@ -382,6 +411,7 @@ import {
   RECORD_AFTER_MS,
   saveResult,
   stopWaiting,
+  switchCall,
   usableNumbers,
 } from "./callBox";
 import CallAvatar from "./CallAvatar.vue";
@@ -561,6 +591,20 @@ const timerText = computed(() => {
 const pillText = computed(() =>
   awaitingResult.value && over.value ? __("Add the result") : status.value.title
 );
+
+/** Why the box asks before calling another lead, and what happens to this call. */
+const switchHint = computed(() => {
+  const name = box.call?.lead_name || "";
+  return over.value
+    ? __(
+        "The call to {0} has no result yet. It waits in your calls without a result.",
+        name
+      )
+    : __(
+        "The call to {0} still shows as on. Hang up on your phone first. Its result waits in your calls without a result.",
+        name
+      );
+});
 
 /** The same lead, another of its numbers: the box shows the new call. */
 function tryNumber(n: LeadNumber) {
