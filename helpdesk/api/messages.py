@@ -46,6 +46,7 @@ MESSAGE_FIELDS = [
     "error",
     "reply_to",
     "chatwoot_message_id",
+    "copied_from_chatwoot",
 ]
 NEWEST_FIRST = "sent_at desc, chatwoot_message_id desc"
 # the ticket page's chat (phase 39): this ticket's messages and those after it, and some before
@@ -351,6 +352,8 @@ def _message(m, files: list[dict]) -> dict:
         # the ticket it came in on: the ticket page marks where each ticket starts (phase 39)
         "ticket": str(m.get("hd_ticket") or ""),
         "files": files,
+        # copied from Chatwoot's history, not received live (phase 36.6)
+        "copied": bool(m.get("copied_from_chatwoot")),
     }
 
 

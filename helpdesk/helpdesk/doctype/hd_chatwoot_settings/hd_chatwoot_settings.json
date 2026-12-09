@@ -53,7 +53,13 @@
 		"column_break_messages_replies",
 		"reply_signature",
 		"customer_chats_section",
-		"customer_chats"
+		"customer_chats",
+		"history_section",
+		"history_status",
+		"history_started_at",
+		"column_break_history",
+		"history_finished_at",
+		"history_report"
 	],
 	"fields": [
 		{
@@ -373,12 +379,49 @@
 			"fieldtype": "Check",
 			"label": "Customer chats in Support",
 			"description": "Support → Customer chats: the chats in customers' ERP (TBO Support Client app), live while the AI talks, for the people who work Support's tickets. Off: the menu, its count and its screen are closed; the chats themselves go on as before."
+		},
+		{
+			"collapsible": 1,
+			"description": "Chatwoot's old chats copied into Messages before Chatwoot is switched off (phase 36.6). Settings → TBO Chat starts it.",
+			"fieldname": "history_section",
+			"fieldtype": "Section Break",
+			"label": "Chatwoot's History"
+		},
+		{
+			"fieldname": "history_status",
+			"fieldtype": "Select",
+			"label": "Copy Status",
+			"options": "\nCopying\nDone\nFailed",
+			"read_only": 1
+		},
+		{
+			"fieldname": "history_started_at",
+			"fieldtype": "Datetime",
+			"label": "Copy Started",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_history",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "history_finished_at",
+			"fieldtype": "Datetime",
+			"label": "Copy Finished",
+			"read_only": 1
+		},
+		{
+			"description": "What the last copy did, as JSON: the counts, what failed, and the chats Chatwoot still had open.",
+			"fieldname": "history_report",
+			"fieldtype": "Long Text",
+			"label": "Copy Report",
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-11-30 12:00:00.000000",
+	"modified": "2026-12-05 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",
