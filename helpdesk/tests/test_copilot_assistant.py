@@ -18,7 +18,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, now_datetime
 
 from helpdesk.api import copilot_chat
-from helpdesk.copilot import approvals, assistant, router, runs, teams
+from helpdesk.copilot import approvals, assistant, colleague, router, runs, style, teams
 from helpdesk.test_utils import (
     create_agent,
     create_customer,
@@ -603,6 +603,32 @@ class TestTheTeamsBot(TeamsCase):
             teams.activity_for(assistant.text_card("hi")),
             {"type": "message", "text": "hi"},
         )
+
+    def test_paragraphs_and_points_are_drawn_one_per_line_in_teams(self):
+        # the owner, 9 Dec 2026: messages easy to read, like paragraph points
+        text = "No new code on bench-0023.\nApps with new code:\n- erpnext\n- hrms\n\nAsk again later."
+        activity = teams.activity_for(assistant.text_card(text))
+        body = activity["attachments"][0]["content"]["body"]
+        self.assertEqual(
+            [(b["text"], b["spacing"]) for b in body],
+            [
+                ("No new code on bench-0023.", "Small"),
+                ("Apps with new code:", "Small"),
+                ("• erpnext", "None"),
+                ("• hrms", "None"),
+                ("Ask again later.", "Medium"),
+            ],
+        )
+        self.assertEqual(
+            style.with_points(
+                "Apps with new code:", ["erpnext", "hrms", "erpnext", ""]
+            ),
+            "Apps with new code:\n- erpnext\n- hrms",
+        )
+        self.assertEqual(style.with_points("Nothing:", []), "Nothing:")
+        # every prompt whose words a person reads asks for it
+        self.assertIn(style.READABLE, assistant.ANSWER_PROMPT)
+        self.assertIn(style.READABLE, colleague.WRITE_PROMPT)
 
     def test_the_app_package_names_our_bot(self):
         with zipfile.ZipFile(io.BytesIO(teams.app_package())) as package:

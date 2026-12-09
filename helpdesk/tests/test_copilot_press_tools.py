@@ -86,6 +86,17 @@ DEPLOY_INFO = {
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def with_newer_helpdesk() -> dict:
+    """DEPLOY_INFO once newer helpdesk code (h3) came in after a deploy took h2."""
+    apps = [
+        {**app, "next_release": "R-H3", "releases": [{"name": "R-H3", "hash": "h3"}]}
+        if app["app"] == "helpdesk"
+        else app
+        for app in DEPLOY_INFO["apps"]
+    ]
+    return {**DEPLOY_INFO, "apps": apps}
+
+
 def newest_first(asked: dict) -> bool:
     """Press's order for a list: newest first unless asked otherwise."""
     return (asked.get("order_by") or "creation desc") != "creation asc"
@@ -369,6 +380,9 @@ class PressCase(FrappeTestCase):
         frappe.db.set_single_value(
             "HDS Copilot Settings", press_tools.DOMAINS_SEEN, None
         )
+        # what a deploy of another test took (approval names repeat after a rollback)
+        frappe.cache.delete_keys("copilot:press-deploy-took:")
+        self.addCleanup(frappe.cache.delete_keys, "copilot:press-deploy-took:")
         # a deploy's lock from another test (it is kept a little after a start)
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
         self.addCleanup(
@@ -665,7 +679,8 @@ class TestActions(PressCase):
                 "Web",
                 extra={"apps": ["frappe"]},
             )
-        self.assertIn("Apps with new code: galom, helpdesk", str(caught.exception))
+        # the apps that have new code as points, one per line (the owner, 9 Dec 2026)
+        self.assertIn("Apps with new code:\n- galom\n- helpdesk", str(caught.exception))
         self.assertEqual(frappe.db.count(actions.ACTION), before)
 
     def test_an_approved_app_that_lost_its_update_is_already_deployed(self):
@@ -839,9 +854,9 @@ class TestChat(PressCase):
         self.assertEqual(
             replies[0]["title"], "Which app should go to galom.tbo365.cloud?"
         )
-        self.assertIn(
-            "Apps with new code on its bench group bench-group-1: galom, helpdesk.",
-            " ".join(replies[0]["lines"]),
+        self.assertEqual(
+            replies[0]["lines"][0],
+            "Apps with new code on its bench group bench-group-1:\n- galom\n- helpdesk",
         )
         self.assertEqual(
             frappe.db.count(actions.ACTION, {"kind": "Press", "status": "Pending"}), 0
@@ -865,6 +880,28 @@ class TestChat(PressCase):
             "Only galom.tbo365.cloud is updated; the other sites on the bench group bench-group-1 stay as they are.",
             " ".join(replies[0]["lines"]),
         )
+
+    def test_the_asked_card_changes_with_the_request(self):
+        # the owner, 9 Dec 2026: the person who asked never saw a rejection
+        (reply,) = self.say(
+            "deploy helpdesk on galom",
+            {
+                "intent": "press_action",
+                "site": "galom",
+                "press_action": "deploy",
+                "apps": "helpdesk",
+            },
+        )
+        name = frappe.db.get_value(
+            assistant.MESSAGE, reply["message"], "action_approval"
+        )
+        self.assertTrue(name)
+        actions.decide(name, self.senior, False, note="Not tonight.")
+        card = frappe.parse_json(
+            frappe.db.get_value(assistant.MESSAGE, reply["message"], "card")
+        )
+        self.assertTrue(card["title"].endswith(": rejected"))
+        self.assertIn("Reason: Not tonight.", card["lines"])
 
     def test_a_deploy_in_chat_of_a_bench_group_is_the_whole_group(self):
         replies = self.say(
@@ -1113,8 +1150,10 @@ class TestOneDeployAtATime(PressCase):
     def test_already_deployed_names_the_deploy_that_brought_it(self):
         whole = self.ask(self.one, "bench-group-1", ["helpdesk"])
         actions.decide(whole["approval"], self.senior, True)
-        # asked once that deploy ran (no longer open), while Press still deploys: it waits
-        again = self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
+        # asked for newer code than the running deploy took (no longer open), while Press still
+        # deploys: its own request, which waits
+        with patch(f"{__name__}.DEPLOY_INFO", with_newer_helpdesk()):
+            again = self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
         self.assertNotEqual(again["approval"], whole["approval"])
         actions.decide(again["approval"], self.senior, True)
         self.press.deploying = False
@@ -1310,14 +1349,19 @@ class TestOneDeployAtATime(PressCase):
         approval = frappe.get_doc(actions.ACTION, first["approval"])
         self.assertEqual(actions.also_asked(approval), [self.two, self.senior])
 
-    def test_people_who_joined_hear_a_rejection_or_an_expiry(self):
+    def test_everyone_who_asked_hears_a_rejection_or_an_expiry(self):
+        # the owner, 9 Dec 2026: the person who asked first heard nothing of a rejection
         rejected = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
         self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
         actions.decide(rejected["approval"], self.senior, False, note="Not today.")
-        (said,) = self.told(self.two)
-        self.assertTrue(
-            said.endswith(f"Rejected by {get_fullname(self.senior)}. Not today.")
-        )
+        for person in (self.one, self.two):
+            (said,) = self.told(person)
+            self.assertRegex(
+                said,
+                rf"^Rejected by {re.escape(get_fullname(self.senior))} at .+\. "
+                r"Reason: Not today\.$",
+            )
+        self.assertEqual(self.told(self.senior), [], "the approver isn't told")
         expired = self.ask(self.one, "demoerp.tbo365.cloud", ["helpdesk"])
         self.ask(self.two, "demoerp.tbo365.cloud", ["helpdesk"])
         actions.remind_and_escalate(now=frappe.utils.add_to_date(None, hours=2))
@@ -1325,7 +1369,12 @@ class TestOneDeployAtATime(PressCase):
             frappe.db.get_value(actions.ACTION, expired["approval"], "status"),
             "Expired",
         )
-        self.assertIn("so it expired; ask again", self.told(self.two)[-1])
+        for person in (self.one, self.two):
+            self.assertEqual(
+                self.told(person)[-1],
+                "Nobody approved or rejected it within 60 minutes, so it expired. "
+                "Ask again if you still need it.",
+            )
 
     def test_an_open_request_is_joined_even_when_its_app_has_no_new_code_any_more(self):
         first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
@@ -1459,6 +1508,61 @@ class TestADeployFollowedToItsEnd(PressCase):
             )
         self.follow()
         self.assertEqual(len(self.told(self.one)), 2, "told once")
+
+    def test_asked_again_while_the_approved_deploy_runs_joins_it(self):
+        # the owner, 9 Dec 2026: approved and running, asked again by another person: the
+        # approver got a second card
+        approval = self.start()
+        cards = [s for s in self.sent if not isinstance(s, tuple)]
+        again = press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.two,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+        )
+        self.assertTrue(again["joined"] and again["running"])
+        self.assertEqual(again["approval"], approval.name)
+        self.assertEqual(again["decided_by"], self.senior)
+        self.assertEqual([s for s in self.sent if not isinstance(s, tuple)], cards)
+        self.assertEqual(frappe.db.count(actions.ACTION, {"kind": "Press"}), 1)
+        card = assistant.already_asked_card(self.two, again, "")
+        self.assertRegex(
+            card["lines"][1],
+            rf"^{re.escape(get_fullname(self.senior))} approved it at \d\d:\d\d, "
+            r"and Press is deploying it now\.$",
+        )
+        self.site_updates("Success")
+        self.follow()
+        self.assertIn(
+            "Finished: Press updated galom.tbo365.cloud.", self.told(self.two)[-1]
+        )
+
+    def test_newer_code_than_the_running_deploy_took_is_not_that_deploy(self):
+        approval = self.start()
+        with patch(f"{__name__}.DEPLOY_INFO", with_newer_helpdesk()):
+            again = press_tools.run(
+                "deploy",
+                "galom.tbo365.cloud",
+                self.two,
+                "Teams",
+                extra={"apps": ["helpdesk"]},
+            )
+        self.assertFalse(again.get("joined"))
+        self.assertNotEqual(again["approval"], approval.name)
+
+    def test_a_running_deploy_that_finished_is_not_joined(self):
+        approval = self.start()
+        self.site_updates("Success")
+        self.follow()
+        again = press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.two,
+            "Teams",
+            extra={"apps": ["helpdesk"]},
+        )
+        self.assertNotEqual(again["approval"], approval.name)
 
     def test_people_who_joined_hear_the_end_too(self):
         asked = press_tools.run(
@@ -2485,3 +2589,163 @@ class TestASiteByAnyOfItsDomains(PressCase):
         self.assertIsNone(
             press_tools.site_named("https://erp.galom.com:x@other.example/app")
         )
+
+
+class TestADeployAskedWhilePressDeploys(PressCase):
+    """The owner, 9 Dec 2026: while Press deploys a bench group (a deploy started in Press, not
+    through Copilot), a deploy asked in the chat sends no approval card. Copilot follows the running
+    deploy and tells the person when it ends, with a button to ask for what still has new code."""
+
+    def setUp(self):
+        super().setUp()
+        self.press.deploying = True
+        self.cards = []
+        patcher = patch(
+            "helpdesk.copilot.assistant.send",
+            side_effect=lambda user, reply, **links: self.cards.append((user, reply)),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def ask(self, text="deploy helpdesk on galom", apps="helpdesk"):
+        return self.say(
+            text,
+            {
+                "intent": "press_action",
+                "site": "galom",
+                "press_action": "deploy",
+                "apps": apps,
+            },
+        )
+
+    def watch_status(self, reply):
+        return frappe.db.get_value(assistant.MESSAGE, reply["message"], "action_status")
+
+    def test_no_card_while_press_deploys_and_told_once_when_it_ends(self):
+        (reply,) = self.ask()
+        self.assertEqual(reply["title"], "Press is already deploying bench-group-1")
+        self.assertIn(
+            "No approval card was sent: a second deploy can't start while this one runs.",
+            reply["lines"],
+        )
+        self.assertEqual(frappe.db.count(actions.ACTION, {"kind": "Press"}), 0)
+        self.assertEqual(self.sent, [], "no card to an approver")
+        press_tools.tell_deploy_watchers()
+        self.assertEqual(self.cards, [], "nothing while Press deploys")
+        self.press.deploying = False
+        press_tools.tell_deploy_watchers()
+        ((user, card),) = self.cards
+        self.assertEqual(user, self.one)
+        self.assertEqual(card["title"], "Deploy finished: bench-group-1")
+        self.assertIn("Still new code, not deployed yet:\n- helpdesk", card["lines"])
+        (button,) = card["actions"]
+        self.assertEqual(
+            (button["verb"], button["data"]),
+            ("press_deploy", {"target": "galom.tbo365.cloud", "apps": ["helpdesk"]}),
+        )
+        self.assertEqual(self.watch_status(reply), "Done")
+        press_tools.tell_deploy_watchers()
+        self.assertEqual(len(self.cards), 1, "told once")
+        # the button asks as the chat does: now an approver gets the card
+        pressed = assistant.press(self.one, "Web", "press_deploy", button["data"])
+        self.assertTrue(pressed["replies"][0]["title"].startswith("Asked "))
+        self.assertEqual(
+            frappe.db.count(actions.ACTION, {"kind": "Press", "status": "Pending"}), 1
+        )
+
+    def test_nothing_left_to_deploy_says_so(self):
+        self.ask()
+        self.press.deploying = False
+        brought = {**DEPLOY_INFO, "apps": DEPLOY_INFO["apps"][:2]}
+        with patch(f"{__name__}.DEPLOY_INFO", brought):
+            press_tools.tell_deploy_watchers()
+        ((_user, card),) = self.cards
+        self.assertEqual(
+            card["lines"][1], "No new code is left for helpdesk: it is deployed."
+        )
+        self.assertEqual(card["actions"], [])
+
+    def test_still_deploying_after_the_hours_stops_following(self):
+        (reply,) = self.ask()
+        later = now_datetime() + timedelta(
+            hours=press_tools.DEPLOY_FOLLOW_HOURS, minutes=1
+        )
+        press_tools.tell_deploy_watchers(now=later)
+        ((_user, card),) = self.cards
+        self.assertEqual(card["title"], "Still deploying: bench-group-1")
+        self.assertEqual(self.watch_status(reply), "Expired")
+
+    def test_the_desktop_app_still_gets_a_card_that_waits(self):
+        # its request_action answers with the request; it learns of this behaviour later
+        asked = press_tools.run(
+            "deploy",
+            "galom.tbo365.cloud",
+            self.one,
+            "Web",
+            extra={"apps": ["helpdesk"]},
+        )
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, asked["approval"], "status"), "Pending"
+        )
+
+
+class TestTheSiteTheyNamed(PressCase):
+    """The owner, 9 Dec 2026: asked for teams.teambackoffice.com, Copilot raised the card for
+    teams.tbocloud.in (its Press name) and said it "assumed". The address they wrote is the one
+    asked for, and the card says which Press site it is."""
+
+    def setUp(self):
+        super().setUp()
+        self.press.domains = {"galom.tbo365.cloud": ["galom.example.org"]}
+        press_tools.refresh_site_domains()
+
+    def test_the_address_they_wrote_wins_over_another_reading(self):
+        self.assertEqual(
+            assistant.named_site(
+                "galom-test.tbo365.cloud",
+                "https://galom.example.org , app helpdesk- deploy",
+            ),
+            "galom.example.org",
+        )
+        # their own word, or nothing to go by ("deploy it"), keeps the reading
+        self.assertEqual(
+            assistant.named_site("galom", "deploy helpdesk on galom"), "galom"
+        )
+        self.assertEqual(
+            assistant.named_site("galom.tbo365.cloud", "deploy it"),
+            "galom.tbo365.cloud",
+        )
+        self.assertEqual(
+            assistant.named_site(
+                "galom.example.org", "deploy on https://galom.example.org/app"
+            ),
+            "galom.example.org",
+        )
+
+    def test_a_deploy_asked_by_a_domain_says_which_press_site_it_is(self):
+        (reply,) = self.say(
+            "https://galom.example.org , app helpdesk- deploy",
+            {
+                "intent": "press_action",
+                "site": "galom-test.tbo365.cloud",
+                "press_action": "deploy",
+                "apps": "helpdesk",
+            },
+        )
+        self.assertEqual(
+            reply["lines"][0],
+            "galom.example.org is the site galom.tbo365.cloud in Press (one of its domains).",
+        )
+        name = frappe.db.get_value(
+            assistant.MESSAGE, reply["message"], "action_approval"
+        )
+        args = frappe.parse_json(frappe.db.get_value(actions.ACTION, name, "payload"))[
+            "args"
+        ]
+        self.assertEqual(args["sites"], ["galom.tbo365.cloud"])
+
+    def test_no_line_when_they_named_the_site_itself(self):
+        self.assertEqual(
+            assistant.alias_line("galom.tbo365.cloud", "galom.tbo365.cloud"), []
+        )
+        self.assertEqual(assistant.alias_line("galom", "galom.tbo365.cloud"), [])

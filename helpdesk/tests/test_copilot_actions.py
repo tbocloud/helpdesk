@@ -238,3 +238,41 @@ class TestRemindersAndCards(ActionCase):
         self.assertEqual(result["status"], "Pending")
         self.assertEqual(result["assigned_to"], self.two)
         self.assertIsNone(api.approved_action("Press", PAYLOAD))
+
+
+class TestWhoHearsTheEnd(ActionCase):
+    """The owner, 9 Dec 2026: the person who asked heard nothing when the request was rejected."""
+
+    def setUp(self):
+        super().setUp()
+        self.told = []
+        patcher = patch(
+            "helpdesk.copilot.assistant.send",
+            side_effect=lambda user, reply, **links: self.told.append(
+                (user, reply["lines"])
+            ),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_person_who_asked_hears_a_rejection_with_the_reason(self):
+        doc = self.ask()
+        actions.decide(doc.name, self.two, False, note="Not during office hours.")
+        ((user, lines),) = self.told
+        self.assertEqual(user, self.one)
+        self.assertTrue(lines[0].startswith("Rejected by "))
+        self.assertEqual(lines[1], "Reason: Not during office hours.")
+
+    def test_a_service_account_that_asked_is_not_messaged(self):
+        if not frappe.db.exists("User", "copilot.service@example.com"):
+            frappe.get_doc(
+                {
+                    "doctype": "User",
+                    "email": "copilot.service@example.com",
+                    "first_name": "Service",
+                    "send_welcome_email": 0,
+                }
+            ).insert(ignore_permissions=True)
+        doc = self.ask(user="copilot.service@example.com")
+        actions.decide(doc.name, self.two, False, note="No.")
+        self.assertEqual(self.told, [])
