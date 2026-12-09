@@ -3751,7 +3751,8 @@ def meta_refusal(code: int, message: str = "", status: int = 400) -> dict:
 
 class FakeMediaDownload:
     """Stands in for requests.get(stream=True) in chat_messages.download: records each address
-    and its headers. `final_url` is where a redirect ended."""
+    and its headers. `final_url`: the first address answers with a redirect to it, as a server
+    would; chat_messages.download follows redirects itself, after checking where they go."""
 
     def __init__(self, data: bytes = b"\xff\xd8 a jpeg", final_url: str | None = None):
         self.data = data
@@ -3760,15 +3761,22 @@ class FakeMediaDownload:
         self.by_url: dict[str, bytes] = {}
         self.calls = []
 
-    def __call__(self, url, stream=True, timeout=None, headers=None):
+    def __call__(
+        self, url, stream=True, timeout=None, headers=None, allow_redirects=True
+    ):
         from unittest.mock import MagicMock
 
         self.calls.append({"url": url, "headers": headers or {}})
-        data = self.by_url.get(url, self.data)
         response = MagicMock()
         response.__enter__.return_value = response
         response.__exit__.return_value = False
-        response.url = self.final_url or url
+        response.url = url
+        if self.final_url and url != self.final_url:
+            response.is_redirect = True
+            response.headers = {"Location": self.final_url}
+            return response
+        data = self.by_url.get(url, self.data)
+        response.is_redirect = False
         response.headers = {"Content-Length": str(len(data))}
         response.iter_content.return_value = [data]
         response.raise_for_status.return_value = None

@@ -641,6 +641,8 @@ class TestFilesFromMeta(WhatsAppCase):
         row = self.file_row(self.picture())
         self.assertFalse(row.file)
         self.assertIn("isn't Meta's", row.note)
+        # the token never went to the other address
+        self.assertEqual([c["url"] for c in self.download.calls], [WA_MEDIA_URL])
 
     def test_the_size_limit_holds(self):
         # the settings' largest file is 1 MB here: Meta's own size says so before any download
