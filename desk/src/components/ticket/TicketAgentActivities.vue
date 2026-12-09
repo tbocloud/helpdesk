@@ -1,5 +1,17 @@
 <template>
   <ActivityHeader :title="title" />
+  <!-- an email thread (phase 39): how many emails, since when -->
+  <p
+    v-if="foldEmails && emails.length"
+    class="mx-6 mt-1 text-p-sm text-ink-gray-6 md:mx-5"
+  >
+    {{
+      emails.length === 1
+        ? __("1 email")
+        : __("{0} emails", String(emails.length))
+    }}
+    · {{ __("started {0}", timeAgo(emails[0].creation)) }}
+  </p>
   <FadedScrollableDiv
     class="flex flex-col flex-1 overflow-y-auto"
     :mask-length="20"
@@ -61,11 +73,29 @@
             </div>
           </div>
           <div
-            class="mb-4 flex flex-1"
+            class="mb-4 flex min-w-0 flex-1"
             :class="[i == activities.length - 1 && 'mb-5']"
           >
+            <!-- an older email, folded to one line: who and the first words -->
+            <button
+              v-if="isFolded(activity)"
+              type="button"
+              class="flex w-full min-w-0 items-center gap-3 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-2.5 text-left text-p-sm transition-colors hover:bg-surface-gray-1 focus-visible:outline focus-visible:outline-2"
+              aria-expanded="false"
+              @click="unfold(activity.key)"
+            >
+              <span class="shrink-0 font-semibold text-ink-gray-9">{{
+                activity.sender?.full_name || __("Guest")
+              }}</span>
+              <span class="min-w-0 flex-1 truncate text-ink-gray-6">{{
+                firstWords(activity.content)
+              }}</span>
+              <span class="shrink-0 text-xs text-ink-gray-5">{{
+                timeAgo(activity.creation)
+              }}</span>
+            </button>
             <EmailArea
-              v-if="activity.type === 'email'"
+              v-else-if="activity.type === 'email'"
               :activity="activity"
               :show-split-option="
                 !activity.isFirstEmail && ticketStatus !== 'Closed'
@@ -110,9 +140,19 @@ import {
 } from "@/components/icons";
 import { useUserStore } from "@/stores/user";
 import { TicketActivity } from "@/types";
-import { isElementInViewport } from "@/utils";
+import { __ } from "@/translation";
+import { isElementInViewport, timeAgo } from "@/utils";
 import { Avatar, FeatherIcon } from "frappe-ui";
-import { PropType, computed, h, inject, nextTick, onMounted, watch } from "vue";
+import {
+  PropType,
+  computed,
+  h,
+  inject,
+  nextTick,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 import FeedbackBox from "../ticket-agent/FeedbackBox.vue";
 import CommentBox from "@/components/CommentBox.vue";
@@ -132,7 +172,55 @@ const props = defineProps({
     type: String,
     default: "",
   },
+  /** the Customer tab (phase 39): older emails fold to one line */
+  foldEmails: {
+    type: Boolean,
+    default: false,
+  },
 });
+
+// the emails, oldest first; the newest, and the customer's since our last reply, stay open
+const emails = computed(() =>
+  props.activities.filter((a: TicketActivity) => a.type === "email")
+);
+const openByDefault = computed(() => {
+  const list = emails.value as any[];
+  const keep = new Set<string>();
+  if (!list.length) return keep;
+  let lastSent = -1;
+  list.forEach((e, i) => {
+    if (e.direction === "Sent") lastSent = i;
+  });
+  list.slice(lastSent + 1).forEach((e) => keep.add(String(e.key)));
+  keep.add(String(list[list.length - 1].key));
+  return keep;
+});
+const unfolded = ref(new Set<string>());
+function isFolded(activity: any) {
+  return (
+    props.foldEmails &&
+    activity.type === "email" &&
+    !openByDefault.value.has(String(activity.key)) &&
+    !unfolded.value.has(String(activity.key))
+  );
+}
+function unfold(key: string) {
+  unfolded.value = new Set([...unfolded.value, String(key)]);
+}
+// an email's first words, without what it quotes
+function firstWords(content: string) {
+  const doc = new DOMParser().parseFromString(content || "", "text/html");
+  doc
+    .querySelectorAll("blockquote, .gmail_quote, #appendonsend, style, script")
+    .forEach((el) => el.remove());
+  // a line break or a paragraph's end is a space between words
+  doc.querySelectorAll("br").forEach((el) => el.replaceWith(" "));
+  doc
+    .querySelectorAll("p, div, li, tr, h1, h2, h3, h4, h5, h6")
+    .forEach((el) => el.append(" "));
+  const text = (doc.body.textContent || "").replace(/\s+/g, " ").trim();
+  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+}
 
 const MESSAGE_TYPES = ["email", "feedback", "call", "comment"];
 

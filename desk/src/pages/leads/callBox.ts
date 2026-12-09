@@ -116,6 +116,9 @@ export const box = reactive({
   ending: false,
   /** the next call of Today's calls: undefined while asking, null when there is none */
   next: undefined as NextCall | null | undefined,
+  /** Call on another lead while this call is still on or waits for its result: the box asks
+   * before calling it */
+  switchTo: null as BoxCall | null,
 });
 
 /** Bumped when the box learns something the lead page may not know (a call over, a number
@@ -192,27 +195,20 @@ function digits(value?: string | null) {
 }
 
 /** The Call actions' one entry: opens the box and asks the ERP site to ring the person's phone.
- * `another`: the person chose a different number in the box, so a call that didn't connect
- * (still waiting for its result) is replaced. */
+ * `another`: the person chose to replace the box's call (another of its numbers, or another
+ * lead), so a call still waiting for its result is replaced; that result keeps waiting in
+ * "calls without a result". */
 export function placeCall(next: BoxCall, another = false) {
   if (box.open && !another && !canClose.value) {
     const current = box.call;
-    // Call on another lead after a call that didn't connect: that call stays in "calls without
-    // a result", and this lead is called. Re-showing the old box instead made "Call again" ring
-    // the previous lead's number.
     const otherLead = !!current && current.lead !== next.lead;
-    if (!(otherLead && isOver(box.phase) && canDialAnother.value)) {
+    // Call on another lead after a call that didn't connect: that lead is called at once. When
+    // the call is still on, or was answered and has no result, the box asks first. Re-showing
+    // the old box without a word made "Call again" ring the previous lead's number.
+    const notReached = isOver(box.phase) && !box.answered;
+    if (!otherLead || box.phase === "placing" || !notReached) {
       box.minimised = false;
-      if (otherLead)
-        toast.warning(
-          isOver(box.phase)
-            ? __("Add the result of the call to {0} first.", [
-                current.lead_name,
-              ])
-            : __("The call to {0} is still on. Hang up on your phone first.", [
-                current.lead_name,
-              ])
-        );
+      if (otherLead && box.phase !== "placing") box.switchTo = next;
       return;
     }
   }
@@ -244,6 +240,7 @@ export function placeCall(next: BoxCall, another = false) {
     canEnd: false,
     ending: false,
     next: undefined,
+    switchTo: null,
   });
   loadLead();
   call("helpdesk.api.leads.click_to_call", {
@@ -539,6 +536,17 @@ export function goToNext() {
   });
 }
 
+/** "Call <lead>" in the box's question: the box's call gives way to the other lead's. */
+export function switchCall() {
+  const next = box.switchTo;
+  if (next) placeCall(next, true);
+}
+
+/** "Stay on this call": the box's call stays, the other lead isn't called. */
+export function keepCall() {
+  box.switchTo = null;
+}
+
 export function minimise(value = true) {
   box.minimised = value;
 }
@@ -549,6 +557,7 @@ export function closeBox() {
   clearTimeout(timer);
   box.open = false;
   box.call = null;
+  box.switchTo = null;
 }
 
 // the ring goes on while the phones ring, and stops the moment the call is picked, over or refused

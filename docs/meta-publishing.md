@@ -68,6 +68,10 @@ version**. To upgrade, change the setting; nothing else is edited.
    they can post to; the answer has no tokens). `select_page` stores that Page's token
    (a Page token from a long-lived user token doesn't expire), the linked Instagram
    account, and deletes the sign-in token.
+   A Page already connected on another project is refused
+   (`require_page_not_connected_elsewhere`), naming that project: the report adds up a
+   client's connections, so one Page on two projects was counted twice, and its posts
+   could go out from either. Connecting the same project again to its own Page is fine.
 4. A Graph error 190 (token expired or revoked, a changed Facebook password, the client
    removing the app) marks the connection **Expired**; **Connect again** repeats the flow.
 5. **Disconnect** deletes the connection and its tokens (it does not revoke the app on
@@ -77,7 +81,8 @@ Scopes: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `insta
 `instagram_content_publish`, `business_management` (`SCOPES`). With **Enable ads** on in the
 settings, `ADS_SCOPES` (`ads_management`, `ads_read`) are asked for too (`connect.scopes()`);
 clients without ads keep exactly these Phase 1 ones. With **Enable reach reports** on,
-`INSIGHTS_SCOPES` (`read_insights`, `instagram_manage_insights`) are asked for as well, for the
+`INSIGHTS_SCOPES` (`read_insights`, `instagram_manage_insights`) and `POST_LIST_SCOPES`
+(`pages_read_user_content`) are asked for as well, for the
 Client report; declining them doesn't stop the connection (docs/meta-insights.md).
 
 ## Publishing

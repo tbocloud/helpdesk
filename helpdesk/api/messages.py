@@ -8,12 +8,14 @@ members, while the Messages section is on. Each call checks it again.
 """
 
 import contextlib
+import html
 import json
 import mimetypes
+import re
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime, get_fullname, now_datetime
+from frappe.utils import cint, get_datetime, get_fullname, now_datetime, strip_html
 
 from helpdesk import channels, chat_messages
 from helpdesk.utils import (
@@ -31,6 +33,25 @@ MESSAGES_SHOWN = 200
 # deliveries that failed this many days back show on the screen, for admins (phase 36.1)
 FAILED_SHOWN_DAYS = 7
 STATES = {"Pending": "AI talking", "Open": "With a person", "Resolved": "Closed"}
+MESSAGE_FIELDS = [
+    "name",
+    "hd_ticket",
+    "direction",
+    "sender_type",
+    "author",
+    "kind",
+    "content",
+    "sent_at",
+    "status",
+    "error",
+    "reply_to",
+    "chatwoot_message_id",
+]
+NEWEST_FIRST = "sent_at desc, chatwoot_message_id desc"
+# the ticket page's chat (phase 39): this ticket's messages and those after it, and some before
+TICKET_MESSAGES_SHOWN = 500
+EARLIER_SHOWN = 100
+NOTES_SHOWN = 200
 
 
 def _require_use():
@@ -224,44 +245,16 @@ def get_conversation(name: str) -> dict:
     messages = frappe.get_all(
         chat_messages.MESSAGE,
         filters={"conversation": row.name},
-        fields=[
-            "name",
-            "direction",
-            "sender_type",
-            "author",
-            "kind",
-            "content",
-            "sent_at",
-            "status",
-            "error",
-            "reply_to",
-            "chatwoot_message_id",
-        ],
-        order_by="sent_at desc, chatwoot_message_id desc",
+        fields=MESSAGE_FIELDS,
+        order_by=NEWEST_FIRST,
         limit=MESSAGES_SHOWN,
     )
     messages.reverse()
     files = _files_of([m.name for m in messages])
     if row.unread:
         chat.set_values({"unread": 0})
-    ticket = (
-        frappe.db.get_value(
-            "HD Ticket",
-            row.hd_ticket,
-            ["status", "agent_group", "_assign"],
-            as_dict=True,
-        )
-        if row.hd_ticket
-        else None
-    ) or frappe._dict()
-    listed = frappe._dict(
-        row.as_dict(),
-        ticket_status=ticket.status or "",
-        agent_group=ticket.agent_group or "",
-        _assign=ticket._assign or "",
-    )
     return {
-        "conversation": _row(listed),
+        "conversation": _card(row),
         "contact": {
             "name": row.contact_name or "",
             "email": row.contact_email or "",
@@ -276,6 +269,28 @@ def get_conversation(name: str) -> dict:
         "can_move_to_support": bool(row.hd_ticket) and not row.spam,
         "spam": _spam_card(row),
     }
+
+
+def _card(row) -> dict:
+    """The conversation as the list shows it, with its ticket's status, team and people."""
+    ticket = (
+        frappe.db.get_value(
+            "HD Ticket",
+            row.hd_ticket,
+            ["status", "agent_group", "_assign"],
+            as_dict=True,
+        )
+        if row.hd_ticket
+        else None
+    ) or frappe._dict()
+    return _row(
+        frappe._dict(
+            row.as_dict(),
+            ticket_status=ticket.status or "",
+            agent_group=ticket.agent_group or "",
+            _assign=ticket._assign or "",
+        )
+    )
 
 
 def _spam_card(row) -> dict | None:
@@ -333,6 +348,8 @@ def _message(m, files: list[dict]) -> dict:
         "error": m.error or "",
         "reply_to": cint(m.reply_to),
         "id": cint(m.chatwoot_message_id),
+        # the ticket it came in on: the ticket page marks where each ticket starts (phase 39)
+        "ticket": str(m.get("hd_ticket") or ""),
         "files": files,
     }
 
@@ -399,6 +416,186 @@ def _earlier_tickets(row) -> list[dict]:
             limit=5,
         )
     ]
+
+
+# --- the ticket page's chat (phase 39) --------------------------------------------------------------
+
+
+@frappe.whitelist()
+@agent_only
+def get_ticket_chat(ticket: str) -> dict:
+    """The chat a ticket came from (WhatsApp, Instagram, Facebook, website chat), for the ticket
+    page: the whole chat, earlier tickets' part included, with where this ticket starts
+    (`starts_at`), and how a person replies from there (`reply`).
+
+    Whoever may read the ticket may read its chat, whether or not they use the Messages screen.
+    `chat` is None for a ticket with no kept chat, or while the Messages section is off (nothing
+    new is kept then)."""
+    ticket = str(ticket or "")
+    if not ticket or not frappe.db.exists("HD Ticket", ticket):
+        frappe.throw(
+            _("Ticket {0} was not found.").format(ticket), frappe.DoesNotExistError
+        )
+    frappe.has_permission("HD Ticket", "read", doc=ticket, throw=True)
+    nothing = {"chat": None}
+    if not chat_messages.enabled():
+        return nothing
+    row = _ticket_conversation(ticket)
+    if not row:
+        return nothing
+    messages, more = _ticket_messages(row.name, ticket)
+    if not messages:
+        return nothing
+    files = _files_of([m.name for m in messages])
+    shown = [_message(m, files.get(m.name, [])) for m in messages]
+    starts_at = next((m["name"] for m in shown if m["ticket"] == ticket), "")
+    shown = _with_notes(shown, ticket)
+    reply, why = _ticket_reply(row, ticket)
+    return {
+        "chat": {
+            "conversation": _card(row),
+            "contact": {
+                "name": row.contact_name or "",
+                "email": row.contact_email or "",
+                "phone": row.contact_phone or "",
+            },
+            "messages": shown,
+            "starts_at": starts_at,
+            "more_earlier": more,
+            "ticket": ticket,
+            "chat_ticket": str(row.hd_ticket or ""),
+            # a Messages ticket opens on its chat; a Support one on Copilot's (decision 1)
+            "messages_ticket": chat_messages.in_messages(ticket),
+            "reply": reply,
+            "why_no_reply": why,
+            "open_in_messages": reply == "messages",
+        },
+    }
+
+
+def _ticket_conversation(ticket: str):
+    """The chat whose ticket this is now, or else the one this ticket's messages came in on (an
+    earlier ticket of a chat that has moved on to a newer one)."""
+    name = frappe.db.get_value(
+        chat_messages.CONVERSATION, {"hd_ticket": ticket}
+    ) or frappe.db.get_value(
+        chat_messages.MESSAGE,
+        {"hd_ticket": ticket},
+        "conversation",
+        order_by="sent_at desc",
+    )
+    return frappe.get_doc(chat_messages.CONVERSATION, name) if name else None
+
+
+def _ticket_messages(conversation: str, ticket: str) -> tuple[list, bool]:
+    """Oldest first: from this ticket's first message on (up to TICKET_MESSAGES_SHOWN, the newest
+    kept), and up to EARLIER_SHOWN before it. Also whether older ones were left out."""
+    first = frappe.get_all(
+        chat_messages.MESSAGE,
+        filters={"conversation": conversation, "hd_ticket": ticket},
+        fields=["sent_at"],
+        order_by="sent_at asc, chatwoot_message_id asc",
+        limit=1,
+    )
+    if not first or not first[0].sent_at:
+        latest = frappe.get_all(
+            chat_messages.MESSAGE,
+            filters={"conversation": conversation},
+            fields=MESSAGE_FIELDS,
+            order_by=NEWEST_FIRST,
+            limit=MESSAGES_SHOWN + 1,
+        )
+        more = len(latest) > MESSAGES_SHOWN
+        return list(reversed(latest[:MESSAGES_SHOWN])), more
+    since = first[0].sent_at
+    later = frappe.get_all(
+        chat_messages.MESSAGE,
+        filters={"conversation": conversation, "sent_at": [">=", since]},
+        fields=MESSAGE_FIELDS,
+        order_by=NEWEST_FIRST,
+        limit=TICKET_MESSAGES_SHOWN,
+    )
+    later.reverse()
+    if len(later) >= TICKET_MESSAGES_SHOWN:
+        # a very long ticket: its newest messages, and nothing before them
+        return later, True
+    earlier = frappe.get_all(
+        chat_messages.MESSAGE,
+        filters={"conversation": conversation, "sent_at": ["<", since]},
+        fields=MESSAGE_FIELDS,
+        order_by=NEWEST_FIRST,
+        limit=EARLIER_SHOWN + 1,
+    )
+    more = len(earlier) > EARLIER_SHOWN
+    return list(reversed(earlier[:EARLIER_SHOWN])) + later, more
+
+
+def _with_notes(shown: list[dict], ticket: str) -> list[dict]:
+    """People's comments on the ticket, as internal notes in the chat, in time order: on a
+    Support ticket the chat view's Note is a ticket comment. Copilot's and the hub's own notes
+    stay in the Activity tab, as on the Customer tab."""
+    if not frappe.has_permission("HD Ticket Comment", "read"):
+        return shown
+    from helpdesk.automation import automation_user
+
+    comments = frappe.get_all(
+        "HD Ticket Comment",
+        filters={"reference_ticket": ticket, "commented_by": ["!=", automation_user()]},
+        fields=["name", "commented_by", "content", "creation"],
+        order_by="creation desc",
+        limit=NOTES_SHOWN,
+    )
+    if not comments:
+        return shown
+    notes = [
+        {
+            "name": f"comment-{c.name}",
+            "direction": "Out",
+            "from": "Staff",
+            "author": get_fullname(c.commented_by) if c.commented_by else "",
+            "kind": "Note",
+            "text": _note_text(c.content),
+            "sent_at": c.creation,
+            "status": "",
+            "error": "",
+            "reply_to": 0,
+            "id": 0,
+            "ticket": ticket,
+            "files": [],
+            "comment": c.name,
+        }
+        for c in reversed(comments)
+    ]
+    # by time; a message and a note at the same moment keep the message first
+    dated = [(get_datetime(m["sent_at"]), 0, i, m) for i, m in enumerate(shown)]
+    dated += [(get_datetime(n["sent_at"]), 1, i, n) for i, n in enumerate(notes)]
+    return [item[3] for item in sorted(dated, key=lambda item: item[:3])]
+
+
+def _note_text(content: str | None) -> str:
+    """A comment's words: one line per paragraph or line break, no tags."""
+    text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", content or "")
+    text = html.unescape(strip_html(text)).replace("\xa0", " ")
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _ticket_reply(row, ticket: str) -> tuple[str, str]:
+    """How a person replies to the chat from the ticket page: `messages` (the Messages screen's
+    reply, its 24-hour window and the AI stopping), `ticket` (the ticket's own reply, which reaches
+    the chat through helpdesk.chatwoot_bridge.on_communication_insert), or "" with the reason."""
+    if str(row.hd_ticket or "") != ticket:
+        if row.hd_ticket:
+            return "", _("This chat goes on in ticket #{0}; reply there.").format(
+                row.hd_ticket
+            )
+        return "", _("This chat has no ticket now.")
+    if not chat_messages.in_messages(ticket):
+        return "ticket", ""
+    if not chat_messages.can_use():
+        return "", _("A Messages ticket is answered by the Messages team.")
+    if not chat_messages.row_in_messages(_settings(), row):
+        return "", _("This conversation's inbox isn't in Messages.")
+    return "messages", ""
 
 
 # --- actions ----------------------------------------------------------------------------------------

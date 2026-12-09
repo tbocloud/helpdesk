@@ -1172,3 +1172,141 @@ class TestAfterTheWindow(TicketsCase):
         self.close_window(hours=5)
         self.assertTrue(self.chat().post_agent_reply("<p>We fixed it.</p>"))
         self.assertEqual(self.api.posted()[-1], "We fixed it.")
+
+
+class TestTicketChat(TicketsCase):
+    """Phase 39: the ticket page shows the chat a ticket came from (get_ticket_chat)."""
+
+    def setUp(self):
+        super().setUp()
+        self.customer_says("Hi, do you do ERPNext?")
+        self.chat = self.row().name
+        self.ticket_name = str(self.row().hd_ticket)
+
+    def ticket_chat(self, ticket=None):
+        from helpdesk.api import messages
+
+        return messages.get_ticket_chat(ticket or self.ticket_name)
+
+    def texts(self, chat):
+        return [m["text"] for m in chat["messages"]]
+
+    def test_a_messages_ticket_shows_its_chat_and_replies_as_messages_does(self):
+        # Chatwoot's webhook copy of the AI's answer is what keeps it
+        self.send(
+            message_id=self.mid + 1,
+            message_type="outgoing",
+            sender_type="agent_bot",
+            content="We do! What do you need?",
+            channel="Channel::Whatsapp",
+        )
+        chat = self.ticket_chat()["chat"]
+        self.assertEqual(chat["conversation"]["name"], self.chat)
+        self.assertEqual(chat["conversation"]["channel_key"], "Channel::Whatsapp")
+        self.assertEqual(chat["messages"][0]["text"], "Hi, do you do ERPNext?")
+        self.assertIn("We do! What do you need?", self.texts(chat))
+        self.assertEqual(chat["starts_at"], chat["messages"][0]["name"])
+        self.assertTrue(chat["messages_ticket"])
+        self.assertEqual((chat["reply"], chat["open_in_messages"]), ("messages", True))
+
+    def test_a_ticket_reader_outside_messages_reads_it_and_is_sent_to_messages(self):
+        reader = make_agent(f"reader-{self.cid}@example.com")
+        frappe.set_user(reader)
+        chat = self.ticket_chat()["chat"]
+        self.assertIn("Hi, do you do ERPNext?", self.texts(chat))
+        self.assertEqual((chat["reply"], chat["open_in_messages"]), ("", False))
+        self.assertIn("Messages team", chat["why_no_reply"])
+
+    def test_a_support_person_sees_the_whole_chat_of_a_ticket_moved_to_support(self):
+        chat_messages.move_to_support(self.ticket_name)
+        self.customer_says("The invoice print is wrong", message_id=self.mid + 1)
+        frappe.set_user(make_agent(f"support-{self.cid}@example.com"))
+        chat = self.ticket_chat()["chat"]
+        texts = self.texts(chat)
+        # the part from before the move too, which the Messages screen no longer opens
+        self.assertIn("Hi, do you do ERPNext?", texts)
+        self.assertIn("The invoice print is wrong", texts)
+        self.assertFalse(chat["messages_ticket"])
+        self.assertEqual(chat["reply"], "ticket")
+
+    def test_a_ticket_reply_reaches_the_chat_and_shows_once(self):
+        chat_messages.move_to_support(self.ticket_name)
+        ticket = frappe.get_doc("HD Ticket", self.ticket_name)
+        ticket.reply_via_agent(
+            message="<p>We are fixing the print.</p>", to=ticket.raised_by
+        )
+        self.assertIn("We are fixing the print.", self.api.posted())
+        staff = frappe.get_all(
+            MESSAGE,
+            filters={"conversation": self.chat, "sender_type": "Staff"},
+            pluck="chatwoot_message_id",
+        )
+        self.assertEqual(len(staff), 1)
+        # Chatwoot's webhook copy of the same reply arrives later: still one message
+        self.send(
+            message_id=staff[0],
+            message_type="outgoing",
+            sender_type="user",
+            content="We are fixing the print.",
+        )
+        shown = [
+            m for m in self.ticket_chat()["chat"]["messages"] if m["from"] == "Staff"
+        ]
+        self.assertEqual(
+            [(m["id"], m["text"]) for m in shown],
+            [(staff[0], "We are fixing the print.")],
+        )
+
+    def test_the_whole_chat_with_the_earlier_ticket_before_where_this_one_starts(self):
+        first = self.ticket_name
+        two_days_ago = frappe.utils.add_to_date(frappe.utils.now_datetime(), days=-2)
+        for name in frappe.get_all(MESSAGE, {"conversation": self.chat}, pluck="name"):
+            frappe.db.set_value(MESSAGE, name, "sent_at", two_days_ago)
+        ticket = frappe.get_doc("HD Ticket", first)
+        ticket.status = "Resolved"
+        ticket.save(ignore_permissions=True)
+        ticket.db_set(
+            "resolution_date",
+            frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-30),
+        )
+        self.customer_says("A new question", message_id=self.mid + 1)
+        second = str(self.row().hd_ticket)
+        self.assertNotEqual(second, first)
+
+        chat = self.ticket_chat(second)["chat"]
+        self.assertEqual(chat["messages"][0]["text"], "Hi, do you do ERPNext?")
+        starts = next(m for m in chat["messages"] if m["name"] == chat["starts_at"])
+        self.assertEqual((starts["text"], starts["ticket"]), ("A new question", second))
+        self.assertEqual(chat["reply"], "messages")
+
+        # the earlier ticket still shows the chat; replies go on in the newer one
+        earlier = self.ticket_chat(first)["chat"]
+        self.assertEqual(earlier["messages"][0]["text"], "Hi, do you do ERPNext?")
+        self.assertEqual((earlier["reply"], earlier["chat_ticket"]), ("", second))
+        self.assertIn(second, earlier["why_no_reply"])
+
+    def test_a_ticket_without_a_chat_has_none(self):
+        email = make_ticket(subject="Invoice print shows the old VAT number")
+        self.assertEqual(self.ticket_chat(email.name), {"chat": None})
+
+    def test_peoples_comments_show_as_notes_and_the_automations_dont(self):
+        person = make_agent(f"notes-{self.cid}@example.com")
+        for by, content in (
+            (person, "<p>Called them.<br>They want a demo &amp; a quote.</p>"),
+            ("Administrator", "<p>Copilot checked the customer.</p>"),
+        ):
+            frappe.get_doc(
+                {
+                    "doctype": "HD Ticket Comment",
+                    "reference_ticket": self.ticket_name,
+                    "commented_by": by,
+                    "content": content,
+                }
+            ).insert(ignore_permissions=True)
+        with patch("helpdesk.automation.automation_user", return_value="Administrator"):
+            chat = self.ticket_chat()["chat"]
+        notes = [m for m in chat["messages"] if m["kind"] == "Note"]
+        self.assertEqual(
+            [(n["text"], n["from"]) for n in notes],
+            [("Called them.\nThey want a demo & a quote.", "Staff")],
+        )
