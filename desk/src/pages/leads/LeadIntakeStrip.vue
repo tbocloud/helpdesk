@@ -189,10 +189,13 @@ const shown = computed(() => {
 });
 
 /** "Fri, 14 Nov · all to Fidha V P": the day, and who took them. */
-function daySub(day: typeof days.value[number]) {
+function daySub(day: (typeof days.value)[number]) {
   const date = dayjs(day.date).format("ddd, D MMM");
   const took = day.people.filter((p) => p.count);
-  if (!day.total) return __("{0} · none taken yet", date);
+  if (!day.total)
+    return day.key === "today"
+      ? __("{0} · none taken yet", date)
+      : __("{0} · none taken", date);
   if (took.length === 1) return __("{0} · all to {1}", date, took[0].name);
   return __("{0} · {1} people", date, String(took.length));
 }

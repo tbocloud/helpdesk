@@ -195,7 +195,9 @@ Tests: `TestDelegates` in `helpdesk/tests/test_follow_ups.py`.
   since chat posts can't be rolled back).
 - **In-app strip**: `FollowUpStrip.vue` on Home (`get_home().follow_ups`) and at the bottom of
   the sidebar (`get_nav_counts().follow_ups`), e.g. "2 overdue · 1 escalated to your head ·
-  3 waiting on you", linking to My Work, until the work moves (`summary_for`).
+  3 waiting on you", linking to My Work, until the work moves (`summary_for`). The sidebar's
+  card leaves that line out when it would only repeat its headline ("2 items are waiting on
+  you" over "2 waiting on you" alone, with no meetings).
 
 ## Dedupe
 

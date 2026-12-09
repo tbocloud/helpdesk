@@ -57,7 +57,11 @@
           : __("items are waiting on you")
       }}
     </span>
-    <RouterLink v-if="parts.length" :to="{ name: 'MyWork' }" :class="lineClass">
+    <RouterLink
+      v-if="showPartsLine"
+      :to="{ name: 'MyWork' }"
+      :class="lineClass"
+    >
       <template v-for="(part, index) in parts" :key="part.key">
         <span v-if="index" aria-hidden="true"> · </span>
         <span
@@ -163,6 +167,16 @@ const urgent = computed(() =>
 );
 const count = computed(
   () => (props.summary?.total ?? 0) + (props.summary?.meetings?.total ?? 0)
+);
+// "2 waiting on you" alone under "2 items are waiting on you" only repeats the headline
+const showPartsLine = computed(
+  () =>
+    parts.value.length > 0 &&
+    !(
+      parts.value.length === 1 &&
+      parts.value[0].key === "waiting_on_you" &&
+      !mParts.value.length
+    )
 );
 /** where Review now goes: My Work when follow-ups wait, else the meetings */
 const primary = computed(() =>
