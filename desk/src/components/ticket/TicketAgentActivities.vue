@@ -229,6 +229,19 @@ const emit = defineEmits(["email:reply", "update"]);
 const route = useRoute();
 const router = useRouter();
 
+// a link to one email (search gives #communication-<name>) opens it, and it stays open after
+// the link's hash is cleared, so scrollToHash finds and highlights it
+watch(
+  [() => route.hash, emails],
+  ([hash]) => {
+    const linked = (emails.value as any[]).find(
+      (e) => hash === `#communication-${e.name}`
+    );
+    if (linked && !unfolded.value.has(String(linked.key))) unfold(linked.key);
+  },
+  { immediate: true }
+);
+
 const { getUser } = useUserStore();
 const makeCall = inject<() => void>("makeCall");
 

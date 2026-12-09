@@ -23,11 +23,14 @@
       </span>
     </Button>
   </div>
-  <!-- the chat the ticket came from, in its channel's look (phase 39) -->
+  <!-- the chat the ticket came from, in its channel's look (phase 39). It stays mounted while
+       another chip or the Activity tab shows, so a half-written reply and its files survive -->
   <TicketChat
-    v-if="showChat && chat"
+    v-if="chat"
+    v-show="showChat"
     :key="chat.ticket"
     :chat="chat"
+    :shown="showChat"
     @reload="ticketChat?.reload()"
   />
   <div v-if="!showChat" class="flex min-h-0 flex-1 flex-col">
@@ -145,13 +148,17 @@ const chat = computed(() => {
 
 type Kind = "chat" | "all" | "email" | "comment" | "call";
 const kind = ref<Kind>("all");
-// a ticket from a chat shows the chat first; emails, comments and calls are a chip away
+// a ticket from a chat shows the chat first; emails, comments and calls are a chip away.
+// A chip the person chose, or a Reply or Comment they opened, while the chat was still
+// loading stays: only another ticket starts afresh.
 const chose = ref(false);
 watch(
-  () => chat.value?.ticket,
-  (now, before) => {
-    if (now !== before) chose.value = false;
-    if (!chose.value) kind.value = now ? "chat" : "all";
+  [() => String(ticket.value?.doc?.name || ""), () => chat.value?.ticket],
+  ([name, now], before) => {
+    if (!before || name !== before[0]) chose.value = false;
+    if (chose.value) return;
+    kind.value =
+      now && !showEmailBox.value && !showCommentBox.value ? "chat" : "all";
   },
   { immediate: true }
 );

@@ -14,12 +14,16 @@ export function makeTicketChat(ticket: () => string) {
   const loading = ref(false);
   const error = ref("");
   let asked = 0;
+  let last = "";
 
   async function reload() {
     const name = ticket();
     if (!name) return;
     const mine = ++asked;
     if (answer.value && answer.value.for !== name) answer.value = null;
+    // another ticket's failure isn't this one's
+    if (name !== last) error.value = "";
+    last = name;
     loading.value = true;
     try {
       const got = (await call("helpdesk.api.messages.get_ticket_chat", {
@@ -30,7 +34,7 @@ export function makeTicketChat(ticket: () => string) {
       error.value = "";
     } catch (err) {
       if (mine !== asked) return;
-      error.value = errorText(err, __("The chat didn't load."));
+      error.value = errorText(err, __("Check your connection."));
     } finally {
       if (mine === asked) loading.value = false;
     }
