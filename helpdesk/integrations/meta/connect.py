@@ -204,6 +204,7 @@ def select_page(project: str, page_id: str):
     page = next((p for p in user_pages(connection) if p["id"] == page_id), None)
     if not page:
         frappe.throw(_("That Page isn't one you can post to. Pick another."))
+    require_page_not_connected_elsewhere(project, page_id)
     instagram = page.get("instagram_business_account") or {}
     connection.update(
         {
@@ -222,6 +223,23 @@ def select_page(project: str, page_id: str):
     if not connection.ads_allowed:
         remove_encrypted_password(CONNECTION, project, "user_access_token")
     return connection
+
+
+def require_page_not_connected_elsewhere(project: str, page_id: str):
+    """One Page, one project: the report adds up a client's connections, so a Page on two
+    projects is counted twice, and its posts could go out from either."""
+    other = frappe.db.get_value(
+        CONNECTION,
+        {"facebook_page_id": page_id, "name": ["!=", project]},
+        "project",
+    )
+    if other:
+        title = frappe.db.get_value("Project", other, "project_name") or other
+        frappe.throw(
+            _(
+                "This Page is already connected on the project {0}. Use that project, or disconnect it there first."
+            ).format(title)
+        )
 
 
 def list_ad_accounts(project: str) -> list[dict]:

@@ -17,6 +17,7 @@ from helpdesk.test_utils import (
     enable_meta,
     hold_commits,
     make_approved_post,
+    make_content_project,
     make_department,
     make_dm_head,
     make_meta_connection,
@@ -228,6 +229,31 @@ class TestMetaConnect(MetaCase):
                 raise_exception=False,
             )
         )
+
+    def test_a_page_connected_on_another_project_is_refused(self):
+        create_customer("Meta Publish Other Client")
+        other = make_content_project("Meta Publish Other Client")
+        make_meta_connection(other)
+        self.sign_in()
+        with FakeGraph(OAUTH).patch():
+            with self.assertRaises(frappe.ValidationError) as caught:
+                run_as_user(
+                    MANAGER, lambda: meta_api.select_page(self.project, "page-1")
+                )
+        self.assertIn("already connected", str(caught.exception))
+        self.assertEqual(
+            frappe.db.get_value("HD Meta Connection", self.project, "status"),
+            "Pending",
+        )
+
+    def test_connecting_the_same_project_again_keeps_its_page(self):
+        self.connect()
+        self.sign_in()
+        with FakeGraph(OAUTH).patch():
+            summary = run_as_user(
+                MANAGER, lambda: meta_api.select_page(self.project, "page-1")
+            )
+        self.assertEqual(summary["status"], "Connected")
 
     def test_a_page_the_person_cannot_post_to_is_refused(self):
         self.sign_in()
