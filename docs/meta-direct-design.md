@@ -5,10 +5,6 @@ from this design while building). Plan: the design repo's `phases/phase-36.md`, 
 Steps 36.1 (reliability) and 36.3 (WhatsApp, section 9) are built too. What is built, in short: `docs/messages.md`,
 "Phase 36".
 
-**On main:** this design was written on the copilot branch, where phases 33 to 35 (`inbox_media`, `inbox_purposes`,
-company knowledge) exist. Main has 36.1 to 36.5 without them; what that changes is in `docs/messages.md`, "Phase 36",
-"On main".
-
 **The goal of 36.2:** prepare the code so that WhatsApp, Messenger, Instagram and the website chat can each be
 connected straight to TBO Support (36.3 to 36.5), while Chatwoot keeps working exactly as today. **36.2 changes no
 behaviour.** Chatwoot becomes one connection among others, behind the same two doors:
