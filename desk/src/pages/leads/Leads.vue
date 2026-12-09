@@ -597,36 +597,22 @@
                             <span
                               class="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px] text-ink-gray-6"
                             >
-                              <span v-if="row.company_name" class="truncate">{{
-                                row.company_name
-                              }}</span>
-                              <template v-if="departmentLabel(row)">
-                                <span aria-hidden="true">·</span>
-                                <span>
-                                  <span class="sr-only">{{
-                                    __("Department")
+                              <template
+                                v-for="(part, index) in rowDetails(row)"
+                                :key="part.key"
+                              >
+                                <span v-if="index" aria-hidden="true">·</span>
+                                <span
+                                  :class="{
+                                    truncate: part.truncate,
+                                    'tabular-nums': part.numbers,
+                                  }"
+                                >
+                                  <span v-if="part.sr" class="sr-only">{{
+                                    part.sr
                                   }}</span>
-                                  {{ departmentLabel(row) }}
+                                  {{ part.text }}
                                 </span>
-                              </template>
-                              <template v-if="row.segment">
-                                <span aria-hidden="true">·</span>
-                                <span>{{ row.segment }}</span>
-                              </template>
-                              <template v-if="categoryLabel(row)">
-                                <span aria-hidden="true">·</span>
-                                <span>
-                                  <span class="sr-only">{{
-                                    __("Category")
-                                  }}</span>
-                                  {{ categoryLabel(row) }}
-                                </span>
-                              </template>
-                              <template v-if="row.mobile_no || row.email_id">
-                                <span aria-hidden="true">·</span>
-                                <span class="truncate tabular-nums">{{
-                                  row.mobile_no || row.email_id
-                                }}</span>
                               </template>
                             </span>
                           </div>
@@ -2054,6 +2040,22 @@ watch(
 function createdNotOwned(row: LeadRow) {
   const me = authStore.userId;
   return !!row.created_by && row.created_by === me && row.lead_owner !== me;
+}
+
+/** The line under a lead's name, only the parts it has, so a separator never leads it. */
+function rowDetails(row: LeadRow) {
+  return [
+    { key: "company", text: row.company_name, truncate: true },
+    { key: "department", text: departmentLabel(row), sr: __("Department") },
+    { key: "segment", text: row.segment },
+    { key: "category", text: categoryLabel(row), sr: __("Category") },
+    {
+      key: "contact",
+      text: row.mobile_no || row.email_id,
+      truncate: true,
+      numbers: true,
+    },
+  ].filter((part) => part.text);
 }
 
 // the redesign's table: uppercase headings on the light band, pills for the stage
