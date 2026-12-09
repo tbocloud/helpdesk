@@ -2,7 +2,7 @@
 asks their site, times are that site's clock, and a saved API secret is only sent to the
 site it was given for."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -96,7 +96,7 @@ class TestCallBackTimes(FrappeTestCase):
         )
 
     def test_a_moment_from_the_browser_becomes_the_sites_clock_time(self):
-        in_an_hour = datetime.now(UTC) + timedelta(hours=1)
+        in_an_hour = datetime.now(timezone.utc) + timedelta(hours=1)
 
         wall = leads_api.erp_wall_time(in_an_hour.isoformat().replace("+00:00", "Z"))
 
@@ -110,7 +110,7 @@ class TestCallBackTimes(FrappeTestCase):
         self.assertEqual(leads_api.erp_wall_time(soon), soon)
 
     def test_a_time_already_past_there_is_refused(self):
-        past = datetime.now(UTC) - timedelta(minutes=30)
+        past = datetime.now(timezone.utc) - timedelta(minutes=30)
         with self.assertRaises(frappe.ValidationError):
             leads_api.erp_wall_time(past.isoformat())
         with self.assertRaises(frappe.ValidationError):
