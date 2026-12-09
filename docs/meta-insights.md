@@ -15,7 +15,8 @@ Tests: `helpdesk/tests/test_meta_insights.py` (the sync),
 
 ## Switching it on
 
-1. Meta App Review approves `read_insights` and `instagram_manage_insights`, with a screen
+1. Meta App Review approves `read_insights`, `instagram_manage_insights` and
+   `pages_read_user_content` (Meta lists a Page's posts only with it), with a screen
    recording of the Client report (the hub showing a Page's and an account's numbers).
 2. A System Manager turns on **Settings → Meta → Enable reach reports**
    (`HD Meta Settings.insights_enabled`). Until then nobody is asked for the permissions:
@@ -25,7 +26,10 @@ Tests: `helpdesk/tests/test_meta_insights.py` (the sync),
 
 The insights permissions are asked for like the ads ones (`connect.INSIGHTS_SCOPES`,
 `connect.scopes()`) but are **not required**: a client who declines them still connects
-and publishes; `HD Meta Connection.insights_allowed` stays off.
+and publishes; `HD Meta Connection.insights_allowed` stays off. `pages_read_user_content`
+(`connect.POST_LIST_SCOPES`) is asked for with them but doesn't count for
+`insights_allowed`: without it only the Facebook posts are missing (Meta answers the post
+list with "(#10) This endpoint requires the 'pages_read_user_content' permission").
 
 ## Data
 
@@ -52,6 +56,12 @@ last day it read; days filled in later have 0 and the report ignores them.
 
 Nothing runs while the switch is off. An expired token marks the connection Expired, as
 publishing does. Errors go to `insights_error`, which the report shows.
+
+A sync runs in parts: followers, Facebook days, Facebook posts, Instagram days, Instagram
+posts (`InsightsSync.run_step`). A part Meta refuses (a missing permission) is named in
+`insights_error` and the other parts still run; an expired token or Meta being down stops
+the sync, since every part would fail the same way. Followers come first: they are one
+cheap call and the report's headline number.
 
 ### What is asked of Meta
 

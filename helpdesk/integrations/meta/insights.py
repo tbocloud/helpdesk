@@ -157,13 +157,13 @@ def sync_connection(project: str, days: int = NIGHTLY_DAYS):
     if not can_sync(connection):
         return
     sync = InsightsSync(connection)
-    error = None
     try:
         sync.run(days)
     except MetaError as e:
         if e.token_expired:
             connection.mark(EXPIRED, e.user_message)
-        error = e.user_message
+        sync.refused.append(e.user_message)
+    error = " ".join(dict.fromkeys(sync.refused)) or None
     if sync.skipped and not error:
         error = _("Meta no longer gives these numbers: {0}").format(
             ", ".join(sorted(sync.skipped))
@@ -188,18 +188,37 @@ class InsightsSync:
         self.graph = graph_for(connection)
         # metric names Meta refused, for the connection's insights error
         self.skipped: set[str] = set()
+        # what Meta refused a whole step for (a missing permission), for the same error
+        self.refused: list[str] = []
         self._published: dict[str, dict[str, str]] | None = None
 
     def run(self, days: int):
         last = getdate(add_days(today(), -1))
         first = getdate(add_days(last, -(days - 1)))
         since = getdate(add_days(today(), -max(days, POST_REFRESH_DAYS)))
-        self.sync_page_days(first, last)
-        self.sync_facebook_posts(since)
+        steps = [
+            lambda: self.record_followers(last),
+            lambda: self.sync_page_days(first, last),
+            lambda: self.sync_facebook_posts(since),
+        ]
         if self.connection.instagram_user_id:
-            self.sync_instagram_days(first, last)
-            self.sync_instagram_posts(since)
-        self.record_followers(last)
+            steps += [
+                lambda: self.sync_instagram_days(first, last),
+                lambda: self.sync_instagram_posts(since),
+            ]
+        for step in steps:
+            self.run_step(step)
+
+    def run_step(self, step):
+        """One part of the sync. A part Meta refuses (a permission the client didn't
+        give) is noted and the others still run; an expired token or Meta being down
+        stops the sync, since every other part would fail the same way."""
+        try:
+            step()
+        except MetaError as e:
+            if e.token_expired or e.transient:
+                raise
+            self.refused.append(e.user_message)
 
     # -- days
 

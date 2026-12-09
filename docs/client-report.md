@@ -2,7 +2,9 @@
 
 One report per client for the Digital Marketing team: how the client's social accounts did
 and what the content calendar delivered, for a week, a month or any period, compared with
-the period before, with a one-click PDF to send to the client. It replaces the Reach report
+the period before, with a one-click PDF to send to the client. A period still running is
+compared over the days that have numbers (they end yesterday): "This week" on a Wednesday
+is Monday and Tuesday against the two days before, not against a whole week. It replaces the Reach report
 (the page and its PDF); the reach numbers themselves are still synced as
 [meta-insights.md](meta-insights.md) says.
 
