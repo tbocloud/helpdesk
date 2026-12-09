@@ -55,11 +55,17 @@ import LucideBan from "~icons/lucide/ban";
 import LucideCalendar from "~icons/lucide/calendar";
 import LucideCheck from "~icons/lucide/check";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucideCircleX from "~icons/lucide/circle-x";
 import LucideClock from "~icons/lucide/clock";
 import LucideEye from "~icons/lucide/eye";
 import LucidePencil from "~icons/lucide/pencil";
 import LucideSend from "~icons/lucide/send";
-import { isMissed, stageColor, type ContentPost } from "../constants";
+import {
+  isMissed,
+  MANAGER_REJECTED,
+  stageColor,
+  type ContentPost,
+} from "../constants";
 
 // sm: tinted chip for tables; md: bordered split pill for entry cards
 const props = withDefaults(
@@ -95,6 +101,12 @@ const stage = computed(() => {
       classes: "bg-warning-soft text-warning",
       iconClass: "text-warning",
       icon: LucidePencil,
+    };
+  if (status === MANAGER_REJECTED)
+    return {
+      classes: "bg-danger-soft text-danger",
+      iconClass: "text-danger",
+      icon: LucideCircleX,
     };
   switch (stageColor(status)) {
     case "violet":

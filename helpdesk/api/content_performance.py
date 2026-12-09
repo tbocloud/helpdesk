@@ -42,6 +42,7 @@ APPROVAL_STAGES = {
         "Design",
         "Internal Review",
         "Manager Approved",
+        "Manager Rejected",
     ),
     "with_client": (CLIENT_REVIEW,),
     "changes_requested": (CHANGES_REQUESTED,),

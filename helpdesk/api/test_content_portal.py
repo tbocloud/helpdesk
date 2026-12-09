@@ -11,9 +11,11 @@ from helpdesk.api import content_portal
 from helpdesk.test_utils import (
     add_contact_in_customer,
     create_customer,
+    get_reminder_messages,
     hold_commits,
     make_content_post,
     make_portal_contact,
+    make_tasky_user,
     set_content_settings,
 )
 
@@ -21,6 +23,7 @@ CUSTOMER = "Al Noor Trading LLC"
 OTHER_CUSTOMER = "Gulf Star Logistics"
 CLIENT_EMAIL = "fatima.rashid@alnoor-portal.example"
 SHARED_EMAIL = "marketing@shared-portal.example"
+WRITER = ("writer@agency-portal.example", "Nisha Writer")
 
 
 class TestContentPortal(FrappeTestCase):
@@ -342,22 +345,41 @@ class TestManagerApproval(FrappeTestCase):
         self.assertFalse(post.manager_decision)
 
     def test_manager_rejects_with_a_reason_and_the_post_stays_with_the_team(self):
+        make_tasky_user(*WRITER)
         post = self.post("Eid offer")
+        post.db_set("writer", WRITER[0])
         self.send(post)
         with self.manager_session():
             with self.assertRaises(frappe.ValidationError):
                 content_portal.reject(post.name, " ")
             self.assertEqual(
                 content_portal.reject(post.name, "Wrong offer")["status"],
-                "Changes Requested",
+                "Manager Rejected",
             )
             # decided: it can't be approved or rejected again
             with self.assertRaises(frappe.ValidationError):
                 content_portal.approve(post.name)
 
         post.reload()
+        self.assertEqual(post.status, "Manager Rejected")
         self.assertEqual(post.manager_decision, "Rejected")
         self.assertEqual(post.manager_feedback, "Wrong offer")
+        # unlike Changes Requested, the writer's part doesn't reopen and they aren't told
+        self.assertFalse(
+            [
+                m
+                for m in get_reminder_messages(WRITER[0], post.name)
+                if "Manager Rejected" in m
+            ]
+        )
+        # the portal email lists it as not approved, with the reason
+        self.assertEqual(
+            [
+                (p.name, p.status)
+                for p in content_portal.get_portal_access(CUSTOMER)["not_approved"]
+            ],
+            [(post.name, "Manager Rejected")],
+        )
         client = {"email": CLIENT_EMAIL, "customers": [CUSTOMER], "branches": []}
         self.assertEqual(content_portal.get_portal_posts(CUSTOMER, client), [])
         with patch.object(content_portal, "get_session", return_value=client):
