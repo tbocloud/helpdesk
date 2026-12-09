@@ -243,6 +243,35 @@ class TestTheReplyWindow(MessagesCase):
             get_datetime(kept(self.mid + 1).sent_at) + timedelta(hours=24),
         )
 
+    def test_a_deadline_another_job_wrote_meanwhile_is_kept(self):
+        # CodeRabbit on #444: this job loaded the chat before another job set a later deadline
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with patch(chatwoot_bridge.__name__ + ".is_ai_configured", return_value=False):
+            self.send(
+                content="The newest",
+                msg_created_at=epoch(now - timedelta(minutes=10)),
+                channel="Channel::Whatsapp",
+            )
+        later = get_datetime(self.row().window_closes_at)
+        stale = frappe.get_doc(chat_messages.CONVERSATION, self.row().name)
+        stale.window_closes_at = None
+
+        class Loaded:
+            row = stale
+
+            def set_values(self, values):
+                frappe.db.set_value(chat_messages.CONVERSATION, stale.name, values)
+
+        older = frappe._dict(
+            kind="Text",
+            direction="In",
+            sender_type="Customer",
+            content="An older one",
+            sent_at=later - timedelta(hours=24, minutes=20),
+        )
+        chat_messages.touch(Loaded(), older, [])
+        self.assertEqual(get_datetime(self.row().window_closes_at), later)
+
 
 class TestDelivery(MessagesCase):
     def setUp(self):

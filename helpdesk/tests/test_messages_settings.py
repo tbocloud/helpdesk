@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from helpdesk import chat_messages, chatwoot_bridge
 from helpdesk.test_utils import (
@@ -280,6 +280,39 @@ class TestResponseTarget(SettingsCase):
         self.assertEqual(kept(self.mid + 1).content, "One more thing")
         self.assertIsNone(self.row().waiting_since)
         self.assertEqual(self.row().waiting_on, "Customer")
+
+    def test_a_message_at_the_same_moment_as_a_persons_reply_starts_no_wait(self):
+        from frappe.utils.data import convert_utc_to_system_timezone
+
+        from helpdesk.api import messages
+
+        # CodeRabbit on #444: an equal time skipped the look for the person's reply
+        moment = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+        moment -= timedelta(minutes=1)
+        local = convert_utc_to_system_timezone(moment).replace(tzinfo=None)
+        frappe.db.set_value(
+            CONVERSATION,
+            self.chat,
+            "customer_last_message_at",
+            add_to_date(local, minutes=-5),
+        )
+        messages.send_message(self.chat, "Hello, I'm here")
+        reply = frappe.get_all(
+            MESSAGE,
+            filters={"conversation": self.chat, "sender_type": "Staff"},
+            pluck="name",
+        )[0]
+        frappe.db.set_value(MESSAGE, reply, "sent_at", local)
+        frappe.db.set_value(CONVERSATION, self.chat, "last_message_at", local)
+        self.send(
+            message_id=self.mid + 1,
+            inbox_id=6,
+            channel=CHANNELS[6],
+            content="Sent the same second",
+            msg_created_at=epoch(moment),
+        )
+        self.assertEqual(get_datetime(kept(self.mid + 1).sent_at), local)
+        self.assertIsNone(self.row().waiting_since)
 
     def test_a_chat_with_a_person_over_the_target_shows_in_the_list_and_sidebar(self):
         from helpdesk.api import messages

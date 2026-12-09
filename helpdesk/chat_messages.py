@@ -681,6 +681,24 @@ def touch(conversation, doc, files: list[dict], time_known: bool = True):
     if doc.kind in ("Note", "Activity"):
         return
     row = conversation.row
+    if row.get("name"):
+        # what is compared below is read again under the row's lock: two webhook jobs of one chat
+        # may both have loaded it before either wrote, and the later write would undo the other's
+        row.update(
+            frappe.db.get_value(
+                CONVERSATION,
+                row.name,
+                [
+                    "last_message_at",
+                    "customer_last_message_at",
+                    "waiting_since",
+                    "window_closes_at",
+                ],
+                as_dict=True,
+                for_update=True,
+            )
+            or {}
+        )
     when = get_datetime(doc.sent_at)
     last = (
         get_datetime(row.get("last_message_at")) if row.get("last_message_at") else None
@@ -702,10 +720,11 @@ def touch(conversation, doc, files: list[dict], time_known: bool = True):
             if newest:
                 values["waiting_on"] = "Us"
             if not row.get("waiting_since") and (
-                newest or not person_replied_since(row, when)
+                (not last or when > last) or not person_replied_since(row, when)
             ):
                 # the response target counts from the first message no person has answered; a
-                # late message that a person's reply already followed starts no wait
+                # late message that a person's reply already followed starts no wait. A message
+                # at the same moment as the newest one may still be answered by it: looked up
                 values["waiting_since"] = when
         if time_known and (row.get("channel") or "") in WINDOW_CHANNELS:
             # the window follows the customer's newest known time. A message whose time Chatwoot
