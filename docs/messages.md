@@ -480,16 +480,86 @@ blocked contact's messages would not reach TBO Support at all).
 
 **How the owner tests phase 32:** `docs/messages-test-guide.md`.
 
+## Phase 33: company knowledge (built)
+
+TBO's own, current facts for the AI's replies, found by meaning. Plan: section 6; the owner took decisions 5
+(the AI gives a price only from an item marked so) and 11 (HR keeps vacancies here; CVs stay on the ticket).
+
+**The items** (HD Company Knowledge, one fact each):
+- **kind:** About TBO, Service, Product, Offer, Price, Office hours and contact, Vacancy, Campaign, FAQ or Policy;
+- **title** and **text** (plain words: the AI answers only from the text);
+- **for which purposes:** Sales, Jobs, Support, Accounts, or All (phase 34's purposes take these names);
+- **valid from / to:** an item counts from its first day to its last, then drops out by itself;
+- **AI may give this price:** off by default;
+- **links** (web page, Instagram post or reel, Facebook post, ad). *Pick a published post* lists the posts the
+  content calendar published on Facebook or Instagram, and fills in the live link and the Meta ID;
+- **a file the AI may send** (a public file, for example a brochure PDF; the AI may give its link);
+- **the team that keeps it current** and a **review by** day;
+- **Draft or Published:** only published, current items are searched.
+
+**Who** (`company_knowledge.can_edit`, `can_read`; no names or roles in the code):
+- System and Agent Managers, and the members of the **Knowledge editors** team, add and change items;
+- everyone who works Messages reads them and may ask the AI;
+- the records follow the same rule through the REST API and the desk (`permission_query`, `has_permission` in
+  hooks.py).
+
+**The page** (`/helpdesk/company-knowledge`, Support → Company knowledge;
+`desk/src/pages/company-knowledge/`):
+- the items by kind, with the views *All*, *Expiring soon* (ends within 14 days), *Needs review* (review day come,
+  or ended while still published) and *Drafts*; ended and due items show in red;
+- the editor; readers see the same form, read-only;
+- **Ask the AI:** type a customer's question and see the reply the TBO Chat AI would give, the items it used, the
+  items it was given, and whether the safety filter cut something. The same prompt, rules and filter as a real reply;
+  nothing is sent;
+- managers: *Rebuild search* (every published item and article again, in a job).
+
+**Search by meaning** (`helpdesk/company_knowledge.py`):
+- each published item, and each published knowledge base article, is split into passages of about a paragraph
+  (HD Knowledge Passage);
+- each passage gets a vector from the AI job **`knowledge_search`** (AI models → Company knowledge → Search by
+  meaning; `ai_engine.embed`, OpenAI's embeddings API, also through the gateway). Usage, cost, speed and errors are
+  logged as for any job;
+- the vectors are kept on the hub and compared in Python (fine for a few thousand passages). A customer's question
+  is turned into a vector to search with, and never kept: only company knowledge and the knowledge base are;
+- keywords count beside the meaning (70% meaning, 30% keywords), so exact names still match;
+- **no embedding model chosen, or it fails:** keyword search only;
+- a saved item or article is searched again in a job; an unchanged passage keeps its vector. An ended item counts no
+  more on the day after its last day, also before the nightly refresh (`company_knowledge.refresh`) removes it;
+- the nightly refresh also adds what is missing: new sources, and vectors of a newly chosen model.
+
+**The AI's rule** (TBO Chat replies):
+- **Switch:** Settings → TBO Chat (HD Chatwoot Settings) → *Company knowledge* → **Company knowledge in AI
+  replies** (off by default). Off, the prompt and the replies are as before;
+- on, the bridge adds the items found for the customer's last messages to the reply's articles
+  (`ChatConversation.find_articles` → `company_knowledge.add_to_articles`), shows them in the chat's data with
+  "AI may give this price: yes/no" (`build_prompt`), and the rules join the channel's note
+  (`conversation.knowledge_rules`): answer about TBO only from the items, name the items used, a price only from an
+  item that allows it;
+- **the checks** (`conversation.safe_text`, `cited`):
+  - an answer must name an item or article it was given, else it is never sent;
+  - a sentence with an amount is kept only when every number in it is stated by a given item marked *AI may give
+    this price*; any other price is removed;
+  - links survive only to the given articles and the items' links and file;
+  - promises are removed as before, price or not;
+- the reply's AI job is `inbox_reply` once it has left "coming", else `chat` (`company_knowledge.reply_job`).
+
+**Content:** marketing and HR fill the items before the switch goes on. The owner's 20 typical questions are the
+test for done-when 1 and 2 (Ask the AI); the tests use a fake embedding model with typical questions.
+
+**Code:** `helpdesk/company_knowledge.py`, `helpdesk/api/company_knowledge.py`, `ai_engine.embed`, the doctypes HD
+Company Knowledge, HD Company Knowledge Link and HD Knowledge Passage, two fields on HD Chatwoot Settings.
+
+**Tests:** `helpdesk/tests/test_company_knowledge.py`.
+
 ## Phase 36: TBO Support talks to Meta directly
 
 The plan: the design repo's `phases/phase-36.md` (approved 1 Dec 2026). Chatwoot is switched off one channel at a
 time; until a channel moves, Chatwoot carries it as today. The design of step 36.2 (one message shape in, one sender
 out), the reviewer's decisions and what changed while building are in [meta-direct-design.md](meta-direct-design.md).
 
-**On main (9 Dec 2026):** 36.1 to 36.5 and 36.6a (Chatwoot's history copied), without phases 33 to 35 (company
-knowledge, purposes, voice notes and pictures read by the AI). 36.6b (Chatwoot out of the code) follows in its own
-pull request. Two changes for main: "I'll answer" takes a
-direct chat over without asking Chatwoot (our own row is its status), and a Messenger or Instagram file is copied
+**On main (9 Dec 2026):** 36.1 to 36.5, 36.6a (Chatwoot's history copied) and phase 33 (company knowledge), without
+phases 34 and 35 (purposes, voice notes and pictures read by the AI), which follow in their own pull requests, as
+does 36.6b (Chatwoot out of the code). Two changes for main: "I'll answer" takes a direct chat over without asking Chatwoot (our own row is its status), and a Messenger or Instagram file is copied
 from Meta's media servers only (https), each redirect checked before it is followed, as for TBO Chat's own files.
 The ticket page's chat (phase 39) follows the same reply window as the Messages screen: a person may still reply
 while Meta's Human Agent tag allows it, and a direct Instagram or Facebook chat past its window says to reply by email.

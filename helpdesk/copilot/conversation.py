@@ -837,13 +837,60 @@ PROMISES = re.compile(
 MONEY = re.compile(_MONEY, re.I)
 
 
-def promises(sentence: str) -> bool:
+NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def amounts(text: str) -> set[str]:
+    """The numbers in `text`, written alike: 1,500.00 and 1500 are the same amount."""
+    found = set()
+    for number in NUMBER.findall(text or ""):
+        try:
+            value = float(number.replace(",", ""))
+        except ValueError:
+            continue
+        found.add(str(int(value)) if value.is_integer() else str(value))
+    return found
+
+
+def promises(sentence: str, prices: set[str] | frozenset = frozenset()) -> bool:
     """A sentence that commits TBO to something, or states an amount (a question about the
-    customer's own figures is never held back for its amount)."""
+    customer's own figures is never held back for its amount). `prices` are the amounts of the
+    company knowledge items that allow them (decision 5, phase 33): a sentence whose every number
+    is one of them may state it; a promise is held back all the same."""
     text = sentence.replace("\u2019", "'").replace("\u2018", "'")
     if PROMISES.search(text):
         return True
-    return not text.rstrip().endswith(("?", "\u061f")) and bool(MONEY.search(text))
+    if text.rstrip().endswith(("?", "\u061f")) or not MONEY.search(text):
+        return False
+    return not (prices and amounts(text) <= prices)
+
+
+def given_prices(articles: list[dict]) -> set[str]:
+    """The amounts the AI may state: those of the given items marked "AI may give this price"."""
+    return {
+        amount
+        for a in articles
+        if a.get("price_allowed")
+        for amount in a.get("prices") or ()
+    }
+
+
+# the TBO Chat reply's rules when company knowledge is given (phase 33, docs/messages.md)
+KNOWLEDGE_RULES = (
+    "Company knowledge items are given in the chat's data: TBO's own, current facts. Answer a question about "
+    "TBO (its services, products, offers, prices, vacancies, hours or contact) only from those items, as from an "
+    'article: next "answer", with the item\'s name (for example KN-00012) in sources. Say nothing about TBO '
+    'that no item says. State a price or amount only from an item marked "AI may give this price: yes", exactly '
+    "as the item writes it; for any other price, hand over. Give only the links an item lists."
+)
+
+
+def knowledge_rules(articles: list[dict]) -> str:
+    """KNOWLEDGE_RULES after the channel's note when a company knowledge item is among the
+    articles; '' otherwise, so the prompt is as before."""
+    if not any(a.get("source") == "Company knowledge" for a in articles):
+        return ""
+    return "\n\n" + KNOWLEDGE_RULES
 
 
 def cited(answer: dict, articles: list[dict]) -> list[dict]:
@@ -861,13 +908,15 @@ def cited(answer: dict, articles: list[dict]) -> list[dict]:
 
 
 def safe_text(text: str, articles: list[dict]) -> str:
-    """What may reach the customer unreviewed: links only to the given articles, no sentence that promises."""
+    """What may reach the customer unreviewed: links only to the given articles, no sentence that
+    promises, and an amount only from a company knowledge item that allows it."""
     from helpdesk.chatwoot_bridge import remove_unknown_urls
 
     text = remove_unknown_urls(text, articles)
     text = re.sub(r"\*\*|__", "", text)  # the chat shows plain text
     sentences = re.split(r"(?<=[.!?؟])\s+", text)
-    kept = [s for s in sentences if s and not promises(s)]
+    prices = given_prices(articles)
+    kept = [s for s in sentences if s and not promises(s, prices)]
     return " ".join(kept).strip()[:MAX_TEXT]
 
 
@@ -1661,7 +1710,7 @@ def chatwoot_decision(row, chat_prompt: str, articles: list[dict]) -> dict | Non
         }
     message = "\n\n".join(
         [
-            TBO_CHAT_NOTE,
+            TBO_CHAT_NOTE + knowledge_rules(articles),
             "Fields so far: "
             + json.dumps(
                 {f: doc.get(f) for f in FIELDS if doc.get(f)}, ensure_ascii=False

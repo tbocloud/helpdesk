@@ -20,7 +20,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Job",
-   "options": "triage\ndraft\nsummary\ntask\nchat\nassistant\ninvestigate\nfix\nreview\ndesktop_simple\ndesktop_medium\ndesktop_hard\ndesktop_very_hard\ninbox_reply\ninbox_purpose\ninbox_voice\ninbox_files",
+   "options": "triage\ndraft\nsummary\ntask\nchat\nassistant\ninvestigate\nfix\nreview\ndesktop_simple\ndesktop_medium\ndesktop_hard\ndesktop_very_hard\ninbox_reply\ninbox_purpose\ninbox_voice\ninbox_files\nknowledge_search",
    "reqd": 1
   },
   {

@@ -681,12 +681,16 @@ def try_job(job: str) -> dict:
 
     started = monotonic()
     try:
-        ai_engine.complete(
-            provider,
-            "Reply with the single word OK.",
-            "Connection test",
-            budgets=(ai_engine.TEST_TOKEN_BUDGET,),
-        )
+        if job in ai_engine.EMBEDDING_JOBS:
+            # an embedding model makes vectors, not answers
+            ai_engine.embed_with(provider, ["Connection test"], job=job)
+        else:
+            ai_engine.complete(
+                provider,
+                "Reply with the single word OK.",
+                "Connection test",
+                budgets=(ai_engine.TEST_TOKEN_BUDGET,),
+            )
     except ai_engine.AIProviderError as e:
         return {
             "ok": False,

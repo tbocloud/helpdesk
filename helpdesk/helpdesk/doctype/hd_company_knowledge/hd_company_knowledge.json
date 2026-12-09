@@ -1,0 +1,201 @@
+{
+	"actions": [],
+	"autoname": "KN-.#####",
+	"creation": "2026-11-30 12:00:00.000000",
+	"description": "One fact of TBO's own (an offer, a price, a vacancy, office hours…) for the AI's replies and staff (docs/messages.md, company knowledge).",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"kind",
+		"title",
+		"status",
+		"column_break_main",
+		"purposes",
+		"price_allowed",
+		"validity_section",
+		"valid_from",
+		"column_break_validity",
+		"valid_to",
+		"text_section",
+		"text",
+		"links_section",
+		"links",
+		"send_file",
+		"upkeep_section",
+		"team",
+		"column_break_upkeep",
+		"review_on",
+		"indexed_on"
+	],
+	"fields": [
+		{
+			"fieldname": "kind",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Kind",
+			"options": "About TBO\nService\nProduct\nOffer\nPrice\nOffice hours and contact\nVacancy\nCampaign\nFAQ\nPolicy",
+			"reqd": 1
+		},
+		{
+			"fieldname": "title",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Title",
+			"length": 140,
+			"reqd": 1
+		},
+		{
+			"default": "Draft",
+			"description": "Only Published items are searched and given to the AI.",
+			"fieldname": "status",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Status",
+			"options": "Draft\nPublished"
+		},
+		{
+			"fieldname": "column_break_main",
+			"fieldtype": "Column Break"
+		},
+		{
+			"default": "All",
+			"description": "Sales, Jobs, Support, Accounts, separated by commas; All (or blank) for every purpose.",
+			"fieldname": "purposes",
+			"fieldtype": "Data",
+			"label": "For Which Purposes"
+		},
+		{
+			"default": "0",
+			"description": "Off: the AI never states a price or amount from this item, and the safety filter removes any it writes (decision 5).",
+			"fieldname": "price_allowed",
+			"fieldtype": "Check",
+			"label": "AI May Give This Price"
+		},
+		{
+			"fieldname": "validity_section",
+			"fieldtype": "Section Break",
+			"label": "When It Applies"
+		},
+		{
+			"fieldname": "valid_from",
+			"fieldtype": "Date",
+			"label": "Valid From"
+		},
+		{
+			"fieldname": "column_break_validity",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "After this day the item drops out of search and the AI's replies by itself.",
+			"fieldname": "valid_to",
+			"fieldtype": "Date",
+			"in_list_view": 1,
+			"label": "Valid To"
+		},
+		{
+			"fieldname": "text_section",
+			"fieldtype": "Section Break",
+			"label": "What The AI May Say"
+		},
+		{
+			"description": "Plain words, one fact. The AI answers only from this text.",
+			"fieldname": "text",
+			"fieldtype": "Text",
+			"label": "Text"
+		},
+		{
+			"fieldname": "links_section",
+			"fieldtype": "Section Break",
+			"label": "Links And File"
+		},
+		{
+			"fieldname": "links",
+			"fieldtype": "Table",
+			"label": "Links",
+			"options": "HD Company Knowledge Link"
+		},
+		{
+			"description": "A public file, for example a brochure PDF: the AI may give its link.",
+			"fieldname": "send_file",
+			"fieldtype": "Attach",
+			"label": "File The AI May Send"
+		},
+		{
+			"fieldname": "upkeep_section",
+			"fieldtype": "Section Break",
+			"label": "Kept Current By"
+		},
+		{
+			"description": "The team that keeps this item current.",
+			"fieldname": "team",
+			"fieldtype": "Link",
+			"label": "Team",
+			"options": "HD Team"
+		},
+		{
+			"fieldname": "column_break_upkeep",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "From this day the item shows under Needs review, in red.",
+			"fieldname": "review_on",
+			"fieldtype": "Date",
+			"label": "Review By"
+		},
+		{
+			"fieldname": "indexed_on",
+			"fieldtype": "Datetime",
+			"label": "Searchable Since",
+			"no_copy": 1,
+			"read_only": 1
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-11-30 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Company Knowledge",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Agent Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Agent"
+		}
+	],
+	"search_fields": "kind,status",
+	"show_title_field_in_link": 1,
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "title",
+	"track_changes": 1
+}

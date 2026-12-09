@@ -710,7 +710,13 @@ class TestEveryApplication(ModelsCase):
 
         self.assertEqual(
             [a["name"] for a in result["applications"]],
-            ["TBO Support", "Copilot worker", "Desktop app", "Inbox"],
+            [
+                "TBO Support",
+                "Copilot worker",
+                "Desktop app",
+                "Inbox",
+                "Company knowledge",
+            ],
         )
         jobs = {j["job"]: j for j in result["jobs"]}
         simple = jobs["desktop_simple"]
@@ -729,6 +735,10 @@ class TestEveryApplication(ModelsCase):
         self.assertFalse(inbox["coming"])
         # TBO Support's jobs still follow the sections
         self.assertEqual(jobs["triage"]["primary"]["model"], "gpt-test-model")
+        # search by meaning takes an embedding model of its own, never a section's chat model
+        search = jobs["knowledge_search"]
+        self.assertTrue(search["own_only"])
+        self.assertIsNone(search["primary"])
 
     def test_a_desktop_level_takes_a_model_and_a_backup_only(self):
         result = ai_models.save_job(
