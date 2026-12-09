@@ -554,18 +554,6 @@ class TestTheTimeMetaGivesDecides(WhatsAppCase):
         self.assertFalse(direct.newer_message(row, {"id": first.chatwoot_message_id}))
         self.assertEqual([m["text"]["body"] for m in self.graph.sent()], ["Got it."])
 
-    def test_the_receptionists_check_reads_the_time_too(self):
-        from helpdesk import ai_receptionist
-
-        now = int(time.time())
-        newer = wa_message(self.number, text={"body": "Second"}, timestamp=now)
-        older = wa_message(self.number, text={"body": "First"}, timestamp=now - 30)
-        self.deliver([newer])
-        self.deliver([older])
-        chat = self.chat()
-        late = self.kept(older["id"])[0].chatwoot_message_id
-        self.assertTrue(ai_receptionist.newer_message(chat, {"id": late}))
-
 
 class TestFilesFromMeta(WhatsAppCase):
     def picture(self, media_id="MEDIA-1", **body):
@@ -1093,8 +1081,6 @@ class TestOneMessageAllTheWay(WhatsAppCase):
     receptionist's answer sent back by the WhatsApp sender."""
 
     def test_kept_ticketed_and_answered_on_whatsapp(self):
-        from helpdesk import ai_receptionist
-
         message = wa_message(
             self.number, text={"body": "Hi, we need ERPNext for 20 users"}
         )
@@ -1116,7 +1102,7 @@ class TestOneMessageAllTheWay(WhatsAppCase):
             (ticket.custom_section, ticket.custom_came_in_by), ("Messages", "WhatsApp")
         )
         # the receptionist's answer, sent by the WhatsApp sender to the customer's number
-        expected = ai_receptionist.DISCLOSURE + "\n\nWe implement ERPNext for traders."
+        expected = "We implement ERPNext for traders."
         self.assertEqual(
             [(m["to"], m["text"]["body"]) for m in self.graph.sent()],
             [(self.number, expected)],

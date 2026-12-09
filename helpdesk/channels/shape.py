@@ -5,7 +5,7 @@
 
 It is the message as Chatwoot's webhook sends it, because every reader of Messages already reads
 it: `chat_messages.keep`, the bridge's transcript and prompts, and the AI receptionist. TBO
-Support also rebuilds it from its own rows (`ai_receptionist.stored_messages`). Each adapter fills
+Support also rebuilds it from its own rows (`channels.direct.kept_messages`). Each adapter fills
 these fields; Chatwoot's webhook already has them. Only the fields below are read.
 """
 
