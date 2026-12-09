@@ -404,9 +404,12 @@ def refused_words(code: str) -> str:
 
 
 def activity_for(reply: dict) -> dict:
+    """A plain message for one line of text; a card for anything more, also for one line of
+    paragraphs or points, which a plain Teams message may run together (the owner, 9 Dec 2026)."""
     if (
         not any(reply.get(k) for k in ("actions", "facts", "links", "inputs", "title"))
         and len(reply.get("lines") or []) == 1
+        and "\n" not in str(reply["lines"][0]).strip()
     ):
         return {"type": "message", "text": reply["lines"][0]}
     return {
@@ -1076,6 +1079,29 @@ CARD_INPUTS = ("reason", "person")
 STYLES = {"positive": "positive", "destructive": "destructive"}
 
 
+def text_blocks(line: str) -> list[dict]:
+    """One line of a reply as Teams draws it easy to read: each paragraph its own text, and each
+    point ("- " or "• ") its own line under it with a bullet, close to its neighbours. Not left
+    to Teams' Markdown, which runs lines together on some of its apps."""
+    blocks, gap = [], "Small"
+    for part in str(line).split("\n"):
+        text = part.strip()
+        if not text:
+            gap = "Medium"  # an empty line: a paragraph break
+            continue
+        point = text[:2] in ("- ", "• ", "* ")
+        blocks.append(
+            {
+                "type": "TextBlock",
+                "text": "• " + text[2:].strip() if point else text,
+                "wrap": True,
+                "spacing": "None" if point and blocks and gap == "Small" else gap,
+            }
+        )
+        gap = "Small"
+    return blocks
+
+
 def adaptive(reply: dict) -> dict:
     """An engine reply as an Adaptive Card 1.5 with Universal Actions (Action.Execute)."""
     body = []
@@ -1091,9 +1117,7 @@ def adaptive(reply: dict) -> dict:
             }
         )
     for line in reply.get("lines") or []:
-        body.append(
-            {"type": "TextBlock", "text": line, "wrap": True, "spacing": "Small"}
-        )
+        body.extend(text_blocks(line))
     if reply.get("facts"):
         body.append(
             {

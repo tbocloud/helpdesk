@@ -367,6 +367,8 @@ One engine for the **TBO Copilot bot in Teams** (personal chat) and the **TBO Co
 | my_work | Their open tasks, the open pull requests of those tasks, their open tickets and what waits for their decision, in one card: what is assigned to them (their open ToDos, matched exactly) that they may still read |
 | memory | "remember: keep it short", "remember that I look after the helpdesk_client releases", "what do you remember about me?", "forget that" (the last thing), "forget about …", "forget everything"; read without the model when said in so many words |
 
+**Easy to read (Phase 43, `copilot/style.py`; the owner, 9 Dec 2026).** Every reply, the code's and the AI's, in Teams, the panel and the customer chat: the answer first in one short sentence, then short paragraphs, and two or more items, steps or choices one per line starting with "- " (`style.points`, `style.with_points`; the AI prompts carry `style.READABLE`). Teams draws each paragraph and each point as its own text block (`teams.text_blocks`), and the panel keeps the lines. A site named by one of its domains (teams.teambackoffice.com) is answered with the site Press knows, and the card says so ("… is the site … in Press (one of its domains)"); the AI is told never to say it assumed or guessed a site, bench group or app.
+
 **Replies written for the person (Phase 41, `colleague.py`).** After the code gathered the facts, the AI writes the reply (`call_haiku(job="assistant")`, purpose *Copilot assistant* on the AI models page; it started on the chat purpose's model): from the cards only, to what they asked, in their language, short, following what they asked Copilot to remember. It goes first; the code's cards with buttons, inputs, tables or links follow it, and its plain sentences are left out. The AI's words never act. The code's own sentences stay when the writing fails, when it names a ticket, task, pull request, commit, site or number the message, the cards and the memory don't hold (`unknown_refs`: whole references, so "#31" is not "#312"; the help's examples are no facts), and when HDS Copilot Settings → **Copilot writes its replies** is off. Both AI calls are on the message's `cost_usd`. Not in the ticket's chat (Phase 11), which keeps the code's sentences.
 
 **A memory for each person (Phase 41, `person_memory.py`, **HDS Copilot Memory**, one per person for Teams and the panel).** The summary of their chat (the AI writes it again every 20 messages, in the background, from whole messages up to 16,000 characters, and the rest wait for the next one; after a failure it waits an hour; one that finishes after "forget everything" is dropped), the last 20 things they talked about (tickets, tasks, pull requests, sites, apps, newest first; how "it" finds the right one: a reply without a ticket number goes to the ticket they were just on, else to the one ticket they talked about in the last 24 hours, and with two Copilot asks which), and what they asked it to remember (how it answers, never who may do what: "always approve my fixes" is refused). Their current work (tasks, pull requests, tickets, decisions) is looked up at each message and never stored. Keys, tokens and passwords are cut before anything is saved. System Managers only can open the DocType; a person sees theirs by asking. Removed with `assistant.prune` after 90 days without a message; "forget everything" empties it and the summary starts again from then.
@@ -684,7 +686,9 @@ runs is what the approver saw.
 - `actions.decide(name, user, approve, note, via)`: first decision wins; the requester may not decide
   their own; a risky action refuses anyone but Infrastructure Senior and the Leaders; an expired request is refused and marked
   Expired. Buttons `action_approve` / `action_reject` in the assistant's `_press`; the panel calls
-  `api.copilot_actions.decide_action` (a reason is needed to reject).
+  `api.copilot_actions.decide_action` (a reason is needed to reject). A rejection or an expiry is
+  sent to everyone who asked (`actions.tell_askers`, Phase 43: a changed card tells nobody), with
+  who, when and the reason; only people of the support team, never a service account.
 - The caller runs the action after Approve: `actions.approved_for(kind, payload, user)` finds the
   live approval of exactly that payload for that person; `actions.mark_executed(name, ok, log)` keeps
   the outcome (Executed / Failed). Every record expires **60 minutes** after it was asked, run or not,
@@ -875,13 +879,32 @@ is the guard**:
 - **One deploy at a time per bench group** (the owner, 4 Dec 2026: two people asked for the same
   deploy, two cards went out and Press ran two deploys of TBO Team v16 at once):
   - **The same app on the same site is one card.** While a deploy request is open (pending, or
-    approved and not run yet), anyone asking for apps it already takes to sites it already moves
+    approved and not run yet) or Press is deploying it (Executed and **Following**, Phase 43: the
+    owner, 9 Dec 2026), anyone asking for apps it already takes to sites it already moves
     gets no second card: `press_tools.covers` (a whole-group request covers each of its sites,
     "every app with new code" covers each app). This is checked before "no new code" (an app
     being deployed may show none). They are added to the request (`also_asked_by`, written under
     the row's lock), hear "*Name* already asked for the same at 10:52; it is waiting for *X* to
-    approve", and get its outcome, a rejection or an expiry included. The desktop API answers
-    with that request and `joined: true`.
+    approve" (while it runs: "*X* approved it at 11:00, and Press is deploying it now"), and get
+    its outcome. The card they got is linked to the request (`action_approval`), so it changes
+    with it, as the asker's does. A running deploy is joined only while Press has no newer commit
+    of the apps asked than the ones it took (`press_tools.remember_taken` keeps them in the cache
+    while it is followed; `newer_than_taken`): newer code is its own card. The desktop API
+    answers with that request and `joined: true`.
+  - **Everyone who asked hears a rejection or an expiry** (Phase 43): the asker and everyone who
+    joined (`actions.tell_askers`), with who decided, when, and the reason given ("Reason: …"),
+    or "Nobody approved or rejected it within 60 minutes, so it expired. Ask again if you still
+    need it."
+  - **Press already deploying when asked in chat** (Phase 43, a deploy started in Press, outside
+    Copilot): with no Copilot request to join, but Press showing the group busy
+    (`press_tools.press_busy`: `deploy_in_progress` or `has_running_release_pipeline`), nobody is
+    asked to approve. The person hears the group is deploying now and that Copilot tells them
+    when it ends. Their message keeps what they asked in its `action` (`press_tools.watch`; no new
+    field), and `press_tools.tell_deploy_watchers` (with `follow_started_deploys`, every minute)
+    tells them once Press is free: **Deploy finished**, with the apps of theirs that still have
+    new code and **Ask to deploy it** (it asks as if they had typed it), or that their site still
+    runs an older build; after two hours, **Still deploying**. The desktop app keeps today's card,
+    which waits for Press (`request_action` expects an approval back).
   - **Another app or another site is its own card.** When it partly meets an open request (the
     same app to a site both name), its card says so: "helpdesk is also in *Name*'s open request
     TBO-ACT-…".

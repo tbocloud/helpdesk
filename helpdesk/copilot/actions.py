@@ -30,6 +30,8 @@ PENDING, APPROVED, REJECTED, EXPIRED, EXECUTED, FAILED = (
     "Executed",
     "Failed",
 )
+# a deploy Press took, followed by Copilot until Press has finished it (press_tools.FOLLOWING)
+FOLLOWING = "Following"
 EXPIRES_MINUTES = 60  # an approval not acted on in an hour is void: ask again
 REMIND_MINUTES = 15
 ESCALATE_MINUTES = 45
@@ -77,20 +79,31 @@ def also_asked(approval) -> list[str]:
     return [u for u in (approval.get("also_asked_by") or "").splitlines() if u.strip()]
 
 
-def add_asker(approval, user: str) -> bool | None:
+def joinable(row, running: bool = False) -> bool:
+    """Whether someone asking for the same may still join `row`: it waits for a decision or for its
+    run. `running`: a deploy Press took and Copilot follows to its end joins too (the owner, 9 Dec
+    2026: no second card for a deploy already approved and running)."""
+    if not row:
+        return False
+    if running:
+        return row.status == EXECUTED and row.get("deploy_end") == FOLLOWING
+    return row.status in (PENDING, APPROVED) and not is_expired(row)
+
+
+def add_asker(approval, user: str, running: bool = False) -> bool | None:
     """`user` asked for exactly what `approval` already covers: no second card; they are added and
     hear how it went. False when they asked it themselves or are on it already; None when the
-    request ended (decided, run or expired) before the lock was taken, so they would hear nothing:
-    the caller treats the ask as a new one. The status and the list are read and written under
-    the row's lock, so two people joining at once both stay on it."""
+    request ended (decided, run or expired; `running`: Press finished it) before the lock was
+    taken, so they would hear nothing: the caller treats the ask as a new one. The status and the
+    list are read and written under the row's lock, so two people joining at once both stay on it."""
     row = frappe.db.get_value(
         ACTION,
         approval.name,
-        ["status", "expires_at", "also_asked_by", "waiting_since"],
+        ["status", "expires_at", "also_asked_by", "waiting_since", "deploy_end"],
         as_dict=True,
         for_update=True,
     )
-    if not row or row.status not in (PENDING, APPROVED) or is_expired(row):
+    if not joinable(row, running):
         return None
     # what the person is told comes from the row as it is now
     approval.status, approval.waiting_since = row.status, row.waiting_since
@@ -105,19 +118,22 @@ def add_asker(approval, user: str) -> bool | None:
     return True
 
 
-def tell_also_asked(approval, text: str):
-    """The people who joined a request hear how it ended when it is rejected or expires (a deploy's
-    outcome reaches them through press_tools._report)."""
+def tell_askers(approval):
+    """Everyone who asked (the person who asked first, then the people who joined) hears that the
+    request was rejected or expired, with who and why: its card in their chat changes too, but a
+    changed card tells nobody (the owner, 9 Dec 2026). Only people of the support team: a request
+    a service account made (the watcher, the desktop app's sign-in) has nobody to read it. A run's
+    outcome reaches them through press_tools._report."""
     from helpdesk.copilot import assistant
 
     locked(approval, "also_asked_by")
-    for person in also_asked(approval):
+    for person in askers(approval):
+        if not assistant.is_agent(person):
+            continue
         try:
             assistant.send(
                 person,
-                assistant.text_card(
-                    _("{0}: {1}").format(approval.title, text), "warning"
-                ),
+                decided_card(approval),
                 action_approval=approval.name,
                 ticket=approval.ticket,
             )
@@ -402,17 +418,7 @@ def decide(name: str, user: str, approve: bool, note: str = "", via: str = "Web"
     refresh_cards(name)
     _follow_up(approval)
     if not approve:
-        tell_also_asked(
-            approval,
-            " ".join(
-                part
-                for part in (
-                    _("Rejected by {0}.").format(frappe.utils.get_fullname(user)),
-                    (note or "").strip(),
-                )
-                if part
-            ),
-        )
+        tell_askers(approval)
     if approve and approval.kind in EXECUTORS:
         frappe.enqueue(
             EXECUTORS[approval.kind],
@@ -430,12 +436,7 @@ def expire(approval):
     )
     refresh_cards(approval.name)
     _follow_up(approval)
-    tell_also_asked(
-        approval,
-        _("Not decided within {0} minutes, so it expired; ask again.").format(
-            EXPIRES_MINUTES
-        ),
-    )
+    tell_askers(approval)
 
 
 # --- executing ---------------------------------------------------------------------------
@@ -615,13 +616,21 @@ def decided_card(approval) -> dict:
         EXECUTED: _("Approved and run"),
         FAILED: _("Approved, but it failed"),
     }.get(approval.status, approval.status)
-    lines = [_("{0} by {1}{2}").format(status, who, f" at {when}" if when else "")]
+    lines = [_("{0} by {1}{2}.").format(status, who, f" at {when}" if when else "")]
+    note = (approval.note or "").strip()
     if approval.status == EXPIRED:
         lines = [
-            _("Not decided within {0} minutes; ask again.").format(EXPIRES_MINUTES)
+            _(
+                "Nobody approved or rejected it within {0} minutes, so it expired."
+            ).format(EXPIRES_MINUTES),
+            _("Ask again if you still need it."),
         ]
-    if approval.note:
-        lines.append(approval.note)
+        if note == _("Not decided in time"):
+            note = ""  # expire's own words: the lines above say it
+    if note:
+        lines.append(
+            _("Reason: {0}").format(note) if approval.status == REJECTED else note
+        )
     if approval.execution_log:
         lines.append(approval.execution_log[:300])
     return make_card(

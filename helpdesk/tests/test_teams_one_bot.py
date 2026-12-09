@@ -370,9 +370,10 @@ class TestTheSendersUseTheBot(SendersCase):
         ):
             error_alerts.post_error_digest()
         (body,) = self.posts_to(TEAM)
-        self.assertIn(
-            "One bot digest test error",
-            body["attachments"][0]["content"]["body"][0]["text"],
+        # each error its own line under the heading (the owner, 9 Dec 2026: easy to read)
+        self.assertEqual(
+            [b["text"] for b in body["attachments"][0]["content"]["body"]][1:],
+            ["• 2 × One bot digest test error"],
         )
         self.http_post.assert_not_called()
 
