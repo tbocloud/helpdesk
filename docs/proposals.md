@@ -548,7 +548,11 @@ when an HD Customer has its name, `custom_crm_lead` kept. The ERP site checks th
 make it now and keeps it on the lead's Project step (`link_project` with no plan); when it refuses,
 the project just made is deleted, so nothing is left behind (it refuses while an approved plan,
 or a content lead's accepted proposal, is what makes the project). Pressing it again finds the
-same project. The UAT sign-off tests the plan's SRS, so on such a project the card shows the ERP
+same project. All three *Create project* paths (lead, plan, proposal) look the project up only in
+the division being worked in (`proposals.this_division`, none for a Super Admin's "every
+division"): each division's ERP site numbers its own leads, plans and proposals, so another
+division's project with the same name on its CRM link is never taken over (it would have given
+that person its sign-offs through the lead). The UAT sign-off tests the plan's SRS, so on such a project the card shows the ERP
 site's note instead of a UAT button, and the UAT step can be skipped from its menu (a UAT without
 an SRS is a follow-up to TASK-2026-01777).
 
