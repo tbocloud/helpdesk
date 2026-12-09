@@ -278,6 +278,16 @@
                       {{ __("Waiting for manager") }}
                     </span>
                     <span
+                      v-else-if="
+                        post.status === MANAGER_REJECTED ||
+                        post.manager_decision === 'Rejected'
+                      "
+                      class="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-xs text-danger"
+                    >
+                      <LucideCircleX class="size-3" aria-hidden="true" />
+                      {{ __("Rejected") }}
+                    </span>
+                    <span
                       v-else
                       class="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-xs text-danger"
                     >
@@ -370,7 +380,8 @@ import LucideExternalLink from "~icons/lucide/external-link";
 import LucideHourglass from "~icons/lucide/hourglass";
 import LucideMail from "~icons/lucide/mail";
 import LucidePencil from "~icons/lucide/pencil";
-import { copyOf } from "../constants";
+import LucideCircleX from "~icons/lucide/circle-x";
+import { copyOf, MANAGER_REJECTED } from "../constants";
 import BranchSelect from "./BranchSelect.vue";
 
 interface ReadyPost {
@@ -382,7 +393,8 @@ interface ReadyPost {
 }
 
 interface NotApprovedPost extends ReadyPost {
-  status: "Internal Review" | "Changes Requested";
+  status: "Internal Review" | "Changes Requested" | "Manager Rejected";
+  manager_decision?: string | null;
   manager_feedback?: string | null;
 }
 

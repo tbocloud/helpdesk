@@ -30,6 +30,8 @@ STAGES = {
     "Manager Approved": "review",
     "Client Review": "review",
     "Changes Requested": "review",
+    # the manager rejected it; it waits on the team to rework it
+    "Manager Rejected": "review",
     "Approved": "ready",
     "Scheduled": "ready",
     "Published": "published",

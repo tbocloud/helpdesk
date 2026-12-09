@@ -496,6 +496,7 @@ import {
 } from "frappe-ui";
 import { computed, reactive, ref, watch } from "vue";
 import LucideCircleCheck from "~icons/lucide/circle-check";
+import LucideCircleX from "~icons/lucide/circle-x";
 import LucideDownload from "~icons/lucide/download";
 import LucideFileText from "~icons/lucide/file-text";
 import LucidePaperclip from "~icons/lucide/paperclip";
@@ -506,6 +507,7 @@ import LucideMessageSquareWarning from "~icons/lucide/message-square-warning";
 import LucideSparkles from "~icons/lucide/sparkles";
 import LucideExternalLink from "~icons/lucide/external-link";
 import {
+  MANAGER_REJECTED,
   STATUSES,
   htmlToText,
   joinMalayalamSigns,
@@ -812,6 +814,14 @@ function revertAi() {
 
 const approvalNote = computed(() => {
   if (isNew.value) return null;
+  if (form.status === MANAGER_REJECTED) {
+    return {
+      icon: LucideCircleX,
+      tone: "bg-danger-soft text-danger",
+      title: __("The manager rejected it"),
+      body: approval.manager_feedback,
+    };
+  }
   if (form.status === "Changes Requested" && approval.manager_feedback) {
     return {
       icon: LucideMessageSquareWarning,

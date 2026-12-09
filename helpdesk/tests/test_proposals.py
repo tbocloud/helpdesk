@@ -12,6 +12,7 @@ from helpdesk.test_utils import (
     create_agent,
     enable_leads,
     hold_commits,
+    make_project,
     make_team,
 )
 
@@ -514,6 +515,25 @@ class TestProposals(FrappeTestCase):
         self.assertEqual(
             frappe.db.count("Project", {"custom_crm_lead": "CRM-LEAD-9"}), 1
         )
+
+    def test_another_divisions_project_for_a_lead_of_the_same_name_is_not_taken(self):
+        # each division's ERP site numbers its own leads, so names repeat across them
+        theirs = make_project("Other Division Project").name
+        frappe.db.set_value(
+            "Project", theirs, {"custom_crm_lead": "CRM-LEAD-7", "division": "IND"}
+        )
+        self.crm.lead_answers["get_lead"] = {
+            "lead": {
+                "name": "CRM-LEAD-7",
+                "company_name": "Gulf Traders",
+                "lead_owner": "Administrator",
+            }
+        }
+        self.crm.lead_answers["link_project"] = {"steps": [], "next": None}
+        frappe.set_user("Administrator")
+        with patch("helpdesk.api.proposals.active_division", return_value="KSA"):
+            project = proposals_api.create_project_from_lead("CRM-LEAD-7")["project"]
+        self.assertNotEqual(project, theirs)
 
     def test_a_project_the_erp_site_refuses_is_not_left_behind(self):
         self.crm.lead_answers["get_lead"] = {

@@ -162,7 +162,7 @@ copy, decides) may fill in its checklist, and nobody else; a BD only their own l
 | Method | Arguments | Returns |
 | --- | --- | --- |
 | `get_lead_checklists` | `lead` | `{lead, lead_name, lead_type, checklists: [{name, title, purpose, reminder, ready, sections, answers, meetings: [{no, label, notes, meeting, saved_on, saved_by_name}], saved_on, ticked, total}]}`; the type's checklists and any saved one of another type |
-| `get_lead_checklist_status` | `lead` | `{complete, meetings}`: every checklist of the lead's type saved with every item covered, and the most meetings any was saved at; from the hub alone (no ERP call) |
+| `get_lead_checklist_status` | `lead` | `{complete, meetings}`: every checklist of the lead's type saved with every item covered, and the most meetings any was saved at; refused unless the person may open the lead |
 | `save_lead_checklist` (POST) | `lead, checklist, answers, meeting_no` (1 for the first), `notes` (that meeting's), `meeting?` (the HD Meeting) | the saved checklist's `answers, meetings, saved_on, ticked, total`; `meeting` is kept only when that meeting is with this lead |
 | `download_lead_checklist` | `checklist, lead?, meeting_no?, view?` | an A4 PDF, see [The PDFs](#the-pdfs); the print-ready page where wkhtmltopdf is missing |
 | `list_lead_checklists` | `search, checklist, start, page_length` (≤ 100) | `{rows, total, checklists}`, latest first. System Managers and Agent Managers see all; anyone else the ones they filled in or last changed |

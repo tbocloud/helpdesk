@@ -43,6 +43,8 @@ CLIENT_REVIEW = "Client Review"
 # a manager approved it in the content portal; it waits to be sent to the client
 INTERNAL_REVIEW = "Internal Review"
 MANAGER_APPROVED = "Manager Approved"
+# a manager rejected it outright: it stays with the team, its parts not reopened
+MANAGER_REJECTED = "Manager Rejected"
 # what the manager decided in the portal (`manager_decision`)
 MANAGER_APPROVED_DECISION = "Approved"
 MANAGER_CHANGES_DECISION = "Changes Requested"
@@ -72,8 +74,9 @@ DONE_TASK_STATUSES = ("Completed", "Cancelled")
 CLOSE_TASKS_AS = {"Published": "Completed", "Cancelled": "Cancelled"}
 # a finished task moves an early post forward (never back)
 STAGES = ("Idea", "Drafting", "Design", INTERNAL_REVIEW)
-# a post can go to a manager while it's being made, or after someone asked for changes
-MANAGER_SENDABLE = (*STAGES, MANAGER_APPROVED, "Changes Requested")
+# a post can go to a manager while it's being made, after someone asked for changes, or
+# reworked after a manager rejected it
+MANAGER_SENDABLE = (*STAGES, MANAGER_APPROVED, "Changes Requested", MANAGER_REJECTED)
 NEXT_STATUS_AFTER = {
     "Writer": "Design",
     "Designer": "Internal Review",
@@ -635,6 +638,9 @@ class HDContentPost(Document):
         if self.status == MANAGER_APPROVED:
             users.append(self.manager_requested_by or self.owner)
             message = _("{0} ({1}) was approved by the manager: send it to the client.")
+        if self.status == MANAGER_REJECTED:
+            users.append(self.manager_requested_by or self.owner)
+            message = _("{0} ({1}) was rejected by the manager.")
         # ERP Employees can't read the post, so they don't hear its title or customer
         users = self.task_people(
             [u for u in dict.fromkeys(users) if u and u != frappe.session.user]
@@ -937,19 +943,29 @@ class HDContentPost(Document):
         )
 
     def reject_as_manager(self, email: str, reason: str):
-        """The manager's outright no: the post goes back to the team marked Rejected, with
-        why. It stays on the board, to be reworked and sent to a manager again."""
+        """The manager's outright no: the post is Manager Rejected, with why. Its parts
+        don't reopen and the writer, designer and video editor aren't told; whoever sent it
+        hears. It stays on the board, and can be reworked and sent to a manager again."""
         self.send_back_as_manager(
             email,
             reason,
             MANAGER_REJECTED_DECISION,
             _("Manager rejected in the content portal ({0}): {1}"),
+            MANAGER_REJECTED,
         )
 
-    def send_back_as_manager(self, email: str, notes: str, decision: str, note: str):
-        """Changes Requested (which reopens the creative parts) with the manager's notes."""
+    def send_back_as_manager(
+        self,
+        email: str,
+        notes: str,
+        decision: str,
+        note: str,
+        status: str = "Changes Requested",
+    ):
+        """Back to the team with the manager's notes: Changes Requested (which reopens the
+        creative parts), or Manager Rejected."""
         self.ensure_awaiting_manager()
-        self.status = "Changes Requested"
+        self.status = status
         self.record_manager_decision(email, decision)
         self.manager_feedback = notes
         self.save(ignore_permissions=True)

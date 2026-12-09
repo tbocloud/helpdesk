@@ -768,7 +768,8 @@ How it's enforced:
 ## Approval: the manager, then the client
 
 Statuses run Idea → Drafting → Design → Internal Review → (**Manager Approved**, see below) →
-Client Review → Approved → Scheduled → Published (Changes Requested and Cancelled on the side).
+Client Review → Approved → Scheduled → Published (Changes Requested, **Manager Rejected** and
+Cancelled on the side).
 The client's yes makes a post **Approved**, and the digital marketer hears it's their turn.
 
 **Head Review was removed (owner's request, 2026-12-08):** posts need the manager's and the
@@ -860,15 +861,26 @@ A manager can approve posts in the content portal before they go to the client.
    the client's. **Approve selected** (`approve_many`) skips posts the manager can no
    longer see (say another manager sent one back) instead of failing the batch.
    **Request changes** (`request_changes` dispatches the same way;
-   `HDContentPost.request_changes_as_manager`, notes required) and **Reject**
-   (`content_portal.reject`, `HDContentPost.reject_as_manager`, reason required; the
-   owner chose to keep a rejected post with the team rather than cancel it) both go
-   through `send_back_as_manager` → **Changes Requested**, with
-   the notes in `manager_feedback` (read-only, Manager Approval section; never in
-   `CLIENT_FIELDS`, so the client never sees it), `manager_decided_by`/`_on`, an Info
-   comment, and a bell/Teams note to the writer, designer, video editor and whoever sent it.
-   The entry's dialog (`PostDialog.vue`) shows "The manager asked for changes" with the
-   notes, and the standup line quotes them. `manager_feedback` is cleared by a new manager
+   `HDContentPost.request_changes_as_manager`, notes required) goes through
+   `send_back_as_manager` → **Changes Requested**, with the notes in `manager_feedback`
+   (read-only, Manager Approval section; never in `CLIENT_FIELDS`, so the client never sees
+   it), `manager_decided_by`/`_on`, an Info comment, and a bell/Teams note to the writer,
+   designer, video editor and whoever sent it. The entry's dialog (`PostDialog.vue`) shows
+   "The manager asked for changes" with the notes, and the standup line quotes them.
+   **Reject** (`content_portal.reject`, `HDContentPost.reject_as_manager`, reason required)
+   goes through the same method to its own status, **Manager Rejected** (owner's request,
+   2026-12-09), with the reason in `manager_feedback` and `manager_decision` Rejected. Unlike
+   Changes Requested it reopens nothing: it isn't in `NEXT_PERSON` or `REOPENS_PARTS`, so the
+   writer, designer and video editor aren't told and their parts don't come back on In
+   progress, the tasks view or the stand-up; only whoever sent it hears ("… was rejected by
+   the manager."). It stays on the board (not closed: missed alerts and reminders still
+   count it), red with a circle-x pill, "Manager rejected" chip and filter, and the dialog
+   shows "The manager rejected it" with the reason. The team can rework it and send it to
+   a manager again (`MANAGER_SENDABLE`). The client never sees it (not in
+   `CLIENT_STATUSES`); the portal shows the manager "Rejected" with the reason. The
+   delivery report counts it under review and the client report under in production. Posts
+   rejected before this stay Changes Requested with `manager_decision` Rejected (the owner
+   chose not to move them), and still read as rejected everywhere. `manager_feedback` is cleared by a new manager
    round (`send_to_manager`), a manager approval and entering Client Review, so when set it
    is always the latest feedback and wins over the client's. The post leaves
    the manager's list once sent back (it's no longer Internal Review); the card updates in
@@ -880,125 +892,9 @@ A manager can approve posts in the content portal before they go to the client.
    all. Sending moves the ticked ones to Client Review (`send_portal_access(..., posts)`) and
    the client sees them; with none ticked, or none in the period, it only sends the link.
    Below it, **Not approved by the manager** lists the period's posts the manager hasn't
-   approved (`not_approved`, `manager_not_approved`: Internal Review, or Changes Requested
-   with `manager_feedback`), each marked Waiting for manager or Changes requested with the
-   notes (a rejected one too). They can't be ticked: they stay with the team until the manager approves them.
-   Only editors move posts (others get an empty list). The manager stops seeing a post once
-   it reaches the client. (The board's selection bar has no portal email button: the dialog
-   is the one place to send entries to the client.)
-
-**Board (2026-12-08):** each card shows who decided what (`ApprovalChips.vue`, from
-`managerApproval` and `clientApproval` in `constants.ts`): Waiting for manager (Internal
-Review with an open request: `manager_requested_by` set, no decision), Manager
-approved, Manager asked for changes, Manager rejected, Client asked for changes (Changes
-Requested with no manager decision), Awaiting client, Client
-approved. They are large on the expanded card and small on the compact rows. A card the
-client or the manager approved gets a strong green background (`entry-approved`, after
-Missed, Published and Cancelled, before the "isn't approved yet" warning); a manager-rejected card
-is red. The filter row adds **Manager approved**, **Manager rejected**, **Manager
-changes** and **Client changes** chips (`APPROVAL_CHIPS`, keys `approval:<key>`), shown
-when the period has any.
-
-**Storage:** the managers' emails reuse the `HD Customer Branch Approver` row (email, name)
-as `HD Content Post.manager_approvers`; its readers for branches filter on the parent type, so
-posts never count as branches.
-
-**Not enforced:** sending to a manager is optional. A post can still go from Internal Review
-straight to Client Review, and an editor can set Manager Approved in the status select (no
-`manager_decided_by` then). Tasks never move a Manager Approved post (it isn't one of the
-early `STAGES`).
-
-**Elsewhere:** Manager Approved is amber "in review" on the board, calendar and status pill,
-under In review in the delivery report, in production on the In progress page ("Sending to
-the client"), and the Tasks view says parts wait on "sending to the client". It shows no
-client approval chip.
-
-## Manager approval, before the client (owner's request, 2026-12-07)
-
-A manager can approve posts in the content portal before they go to the client.
-
-1. **Board:** editors (`canEditContent`) get a checkbox on every card in Idea, Drafting,
-   Design, Internal Review, Manager Approved or Changes Requested (`MANAGER_SENDABLE`, the
-   same list in `constants.ts` and `hd_content_post.py`). Picking any shows a sticky bar at
-   the bottom: "N entries selected", Clear and **Send for manager approval**. A **Select all**
-   checkbox at the end of the filter row picks every listed entry that can be sent (ticked,
-   half-ticked or empty; folded earlier days aren't included). The same row has a chip per
-   approval stage (Internal Review, Manager Approved, Client Review, Changes Requested, Head
-   Review; `STATUS_CHIPS`, shown when the period has any), so picking a stage and then Select
-   all picks just that stage's entries. The selection lives in `ContentCalendar.vue` (`v-model:selected` on `ContentBoard`), so
-   cancelling the dialog keeps it and a successful send clears it; a reload drops picks
-   that are gone or can no longer be sent.
-2. **Dialog** (`ManagerApprovalDialog.vue`): lists the picked posts and takes **several
-   emails** (`EmailMultiSelect`, agents or any typed address), with the managers asked
-   lately as one-click chips (`content_portal.get_manager_access`, the last 8 distinct).
-3. **Send** (`content_portal.send_for_manager_approval(posts, emails)`, all posts or none):
-   each post's `manager_approvers` table is replaced with the emails, `manager_requested_by`
-   is set, an earlier manager decision is cleared and the post moves to **Internal Review**
-   (`HDContentPost.send_to_manager`, which refuses other statuses). Each manager gets the
-   **Manager approval email** (Settings → Content, placeholders `{posts}`, `{sent_by}`,
-   `{otp}`, `{otp_expiry_hours}`, `{portal_link}`) with a sign-in code. Every portal code,
-   the client's too, works for **24 hours** (`OTP_TTL_SECONDS`; people open the email hours
-   later). The link carries the account it is about (`&customer=`, kept after the code is
-   entered), so an address that is both a manager and a client contact lands on the right
-   list: the manager email on Manager approval, the client email on that customer or branch. A manager who got
-   a code under a minute ago gets no second email (the shared resend wait); the desk says
-   so, and they still see the new posts when they sign in.
-4. **Portal:** a manager signs in at `/content-portal` with that email and the code like a
-   client (`request_code`/`verify_code` accept an email with posts waiting on it). The
-   account picker's first entry is **Manager approval** (`MANAGER_ACCOUNT`), listing the
-   posts sent to them in Internal Review or Manager Approved, each with its client. The page
-   is the client's page in a manager mode (`DATA.manager`): the same cards, filters, select
-   all and **Approve** / **Approve selected**, **Request changes** and **Reject** in place
-   of Comment (2026-12-08). Request changes and Reject share one dialog (a note is
-   required); a rejected card reads "Rejected" with "You rejected it:" and the reason.
-   Approved cards (Manager Approved on, for a client Approved on) are tinted green and
-   sent-back ones red, on both the manager's and the client's page. With posts waiting on
-   them, the manager's page opens on **All
-   months · Awaiting review** (the client's still opens on the current month): posts sent
-   for approval can be dated in any month. A post without copy is named by its post type,
-   then its ID, on both pages. A **Customer** picker beside the month ("All customers" or one
-   client or branch, each with its count) narrows the list, tiles, filter counts and select
-   all to that client; it filters in the page, since each post already carries its client. On both
-   pages, once the last post in the chosen filter is decided (say Approve selected empties
-   "Awaiting review"), the list falls back to All instead of showing an empty view.
-5. **Approve** (`approve`/`approve_many` dispatch on status: Internal Review is the
-   manager's, Client Review the client's) → **Manager Approved**, with `manager_decided_by`
-   and `manager_decided_on`, an Info comment, and a bell/Teams note to whoever sent it.
-   Every decision is stored in `manager_decision` (Approved, Changes Requested or Rejected;
-   cleared by `send_to_manager`; patch `content_post_manager_decision` fills it for posts
-   decided before it existed). A manager sees and decides on a post only while the round
-   is open (`HDContentPost.manager_round_open`: Manager Approved, or Internal Review with
-   no decision yet; `manager_posts`, `session_sees` and `ensure_awaiting_manager` all use
-   it): a post they sent back stays out of their sight when the rework lands in Internal
-   Review again, until someone sends it to a manager again. A send-back counts only while
-   its notes stand (`sent_back_by_manager`, the client page's `or_filters`, the board's
-   `managerApproval`); entering Client Review clears them, so a later client send-back is
-   the client's. **Approve selected** (`approve_many`) skips posts the manager can no
-   longer see (say another manager sent one back) instead of failing the batch.
-   **Request changes** (`request_changes` dispatches the same way;
-   `HDContentPost.request_changes_as_manager`, notes required) and **Reject**
-   (`content_portal.reject`, `HDContentPost.reject_as_manager`, reason required; the
-   owner chose to keep a rejected post with the team rather than cancel it) both go
-   through `send_back_as_manager` → **Changes Requested**, with
-   the notes in `manager_feedback` (read-only, Manager Approval section; never in
-   `CLIENT_FIELDS`, so the client never sees it), `manager_decided_by`/`_on`, an Info
-   comment, and a bell/Teams note to the writer, designer, video editor and whoever sent it.
-   The entry's dialog (`PostDialog.vue`) shows "The manager asked for changes" with the
-   notes, and the standup line quotes them. `manager_feedback` is cleared by a new manager
-   round (`send_to_manager`), a manager approval and entering Client Review, so when set it
-   is always the latest feedback and wins over the head's and the client's. The post leaves
-   the manager's list once sent back (it's no longer Internal Review); the card updates in
-   place until the page reloads.
-6. **Then the client:** **Send portal email** (the header button) picks the customer, branch
-   and address as before, and lists that client's **Manager Approved entries publishing in
-   the period the calendar shows** (`get_portal_access(customer, branch, start, end)` →
-   `ready`, from the server so the board's filters can't hide any), all ticked, with Select
-   all. Sending moves the ticked ones to Client Review (`send_portal_access(..., posts)`) and
-   the client sees them; with none ticked, or none in the period, it only sends the link.
-   Below it, **Not approved by the manager** lists the period's posts the manager hasn't
-   approved (`not_approved`, `manager_not_approved`: Internal Review, or Changes Requested
-   with `manager_feedback`), each marked Waiting for manager or Changes requested with the
-   notes (a rejected one too). They can't be ticked: they stay with the team until the manager approves them.
+   approved (`not_approved`, `manager_not_approved`: Internal Review, Changes Requested
+   with `manager_feedback`, or Manager Rejected), each marked Waiting for manager, Rejected
+   or Changes requested, with the notes. They can't be ticked: they stay with the team until the manager approves them.
    Only editors move posts (others get an empty list). The manager stops seeing a post once
    it reaches the client. (The board's selection bar has no portal email button: the dialog
    is the one place to send entries to the client.)

@@ -13,6 +13,7 @@ from frappe.utils import cint, cstr, escape_html
 from frappe.utils.html_utils import sanitize_html
 
 from helpdesk.api.leads import MAX_PHOTO_BASE64, clear_cached_reads
+from helpdesk.divisions import active_division
 from helpdesk.integrations.crm.leads import call, call_if_deployed, require_leads
 
 PROPOSALS = "tbo_smart.api.hub_proposals"
@@ -299,7 +300,9 @@ def create_project_from_plan(plan: str) -> dict:
     project, created = ensure_project(
         data.get("hub_project")
         or frappe.db.get_value(
-            "Project", {"custom_crm_plan": data.get("plan") or plan}, "name"
+            "Project",
+            {"custom_crm_plan": data.get("plan") or plan, **this_division()},
+            "name",
         ),
         {"custom_crm_lead": data.get("lead"), "custom_crm_plan": data.get("plan")},
         project_name=data["project_name"],
@@ -357,7 +360,9 @@ def create_project_from_proposal(proposal: str) -> dict:
     code = data.get("proposal") or proposal
     project, _created = ensure_project(
         data.get("hub_project")
-        or frappe.db.get_value("Project", {"custom_crm_proposal": code}, "name"),
+        or frappe.db.get_value(
+            "Project", {"custom_crm_proposal": code, **this_division()}, "name"
+        ),
         {
             "custom_crm_lead": data.get("lead"),
             "custom_crm_proposal": code,
@@ -403,6 +408,7 @@ def create_project_from_lead(lead: str) -> dict:
             "custom_crm_lead": lead,
             "custom_crm_plan": ("is", "not set"),
             "custom_crm_proposal": ("is", "not set"),
+            **this_division(),
         },
         "name",
     )
@@ -426,6 +432,13 @@ def create_project_from_lead(lead: str) -> dict:
             frappe.delete_doc("Project", project, ignore_permissions=True, force=True)
         raise
     return {"project": project, "chain": chain}
+
+
+def this_division() -> dict:
+    """The filter for projects of the division being worked in: ERP names (leads, plans,
+    proposals) repeat across the divisions' ERP sites, so another division's project with
+    the same CRM link is not this one's. A new project takes the same division."""
+    return {"division": active_division() or ("is", "not set")}
 
 
 def project_url(project: str) -> str:

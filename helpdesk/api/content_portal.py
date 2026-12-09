@@ -37,6 +37,7 @@ from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     INTERNAL_REVIEW,
     MANAGER_APPROVED,
     MANAGER_CHANGES_DECISION,
+    MANAGER_REJECTED,
     MANAGER_REJECTED_DECISION,
 )
 from helpdesk.helpdesk.doctype.hd_customer.hd_customer import add_customer_contact
@@ -634,11 +635,14 @@ def manager_not_approved(
     customer: str, branch: str | None, start: str | None, end: str | None
 ) -> list[dict]:
     """The posts sent to a manager in the period that the manager hasn't approved: still
-    in Internal Review, or sent back with their notes; none for someone who can't change posts."""
+    in Internal Review, sent back with their notes, or Manager Rejected; none for someone
+    who can't change posts."""
     if not can_edit_content():
         return []
     filters = account_filters(
-        customer, branch, ("in", (INTERNAL_REVIEW, "Changes Requested"))
+        customer,
+        branch,
+        ("in", (INTERNAL_REVIEW, "Changes Requested", MANAGER_REJECTED)),
     )
     if start and end:
         filters["publish_on"] = ("between", [start, end])
@@ -670,6 +674,7 @@ def manager_not_approved(
             and not p.manager_decision
         )
         or (p.status == "Changes Requested" and p.manager_feedback)
+        or p.status == MANAGER_REJECTED
     ]
 
 

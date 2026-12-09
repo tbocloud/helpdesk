@@ -59,8 +59,8 @@ def get_lead_checklists(lead: str) -> dict:
 def get_lead_checklist_status(lead: str) -> dict:
     """Whether the lead's checklists are all saved and every box ticked, and how many
     meetings they have been filled in over: the lead page opens the checklist for a later
-    meeting only while something is left. Read from the hub alone (no ERP call)."""
-    require_leads()
+    meeting only while something is left. Only for a lead the person may open."""
+    read_lead(lead)
     rows = frappe.get_all(
         DOCTYPE,
         filters=site_filters(lead),

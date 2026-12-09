@@ -27,6 +27,7 @@ export const STATUSES = [
   "Manager Approved",
   "Client Review",
   "Changes Requested",
+  "Manager Rejected",
   "Approved",
   "Scheduled",
   "Published",
@@ -35,6 +36,8 @@ export const STATUSES = [
 
 // a manager approves a post in the content portal before it goes to the client
 export const MANAGER_APPROVED = "Manager Approved";
+// a manager rejected it outright: it stays with the team, its parts not reopened
+export const MANAGER_REJECTED = "Manager Rejected";
 // statuses a post can be sent to a manager from (MANAGER_SENDABLE in hd_content_post.py)
 export const MANAGER_SENDABLE = [
   "Idea",
@@ -43,6 +46,7 @@ export const MANAGER_SENDABLE = [
   "Internal Review",
   MANAGER_APPROVED,
   "Changes Requested",
+  MANAGER_REJECTED,
 ];
 
 // Calendar colour by workflow stage (always shown alongside the status text)
@@ -55,6 +59,7 @@ export function stageColor(status: string) {
       MANAGER_APPROVED,
       "Client Review",
       "Changes Requested",
+      MANAGER_REJECTED,
     ].includes(status)
   )
     return "amber";
@@ -83,15 +88,16 @@ export type ApprovalFields = Pick<
 
 // What the manager's approval looks like on a post, from `manager_decision` (reset each
 // time the post goes to a manager): waiting in Internal Review while a request is open
-// (sent, not decided); sent back with changes or rejected while the post is Changes
-// Requested and their notes stand (going to the client clears them); approved from
-// Manager Approved on. Nothing for posts never sent to a manager, back in the team's
+// (sent, not decided); rejected while the post is Manager Rejected; sent back with changes
+// (or rejected, before Manager Rejected existed) while the post is Changes Requested and
+// their notes stand (going to the client clears them); approved from Manager Approved on. Nothing for posts never sent to a manager, back in the team's
 // hands, or cancelled.
 export function managerApproval(post: ApprovalFields): ManagerApproval | null {
   if (post.status === "Internal Review")
     return post.manager_requested_by && !post.manager_decision
       ? "waiting"
       : null;
+  if (post.status === MANAGER_REJECTED) return "rejected";
   if (post.status === "Changes Requested") {
     if (!post.manager_feedback) return null;
     if (post.manager_decision === "Rejected") return "rejected";
@@ -168,7 +174,7 @@ export interface RolePerson {
   due?: string | null;
 }
 
-export type TeamRole = typeof TEAM_ROLES[number]["field"];
+export type TeamRole = (typeof TEAM_ROLES)[number]["field"];
 
 // each role keeps its colour across the board's role boxes and the Tasks view's cards;
 // full class strings so Tailwind's scanner keeps them

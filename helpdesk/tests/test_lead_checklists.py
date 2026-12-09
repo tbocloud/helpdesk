@@ -325,12 +325,14 @@ class TestLeadChecklists(FrappeTestCase):
                 self.save({})
             with self.assertRaises(frappe.PermissionError):
                 api.download_lead_checklist(ERPNEXT, lead=LEAD)
+            with self.assertRaises(frappe.PermissionError):
+                api.get_lead_checklist_status(LEAD)
 
     def test_the_status_says_whether_anything_is_left(self):
+        self.lead(lead_type=BOTH_TYPE)
         self.assertEqual(
             api.get_lead_checklist_status(LEAD), {"complete": False, "meetings": 0}
         )
-        self.lead(lead_type=BOTH_TYPE)
         everything = {
             item["id"]: {"notes": "Yes"}
             for section in api.translated(ERPNEXT)["sections"]

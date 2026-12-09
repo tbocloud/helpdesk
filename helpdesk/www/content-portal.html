@@ -593,12 +593,15 @@ _("Content Calendar") }}{% endblock %} {% block style %}
       const MANAGER = DATA.manager;
       const AWAITING = MANAGER ? "Internal Review" : "Client Review";
       const APPROVED = ["Manager Approved", "Approved", "Scheduled"];
+      // sent back to the team: changes asked for, or the manager's outright rejection
+      const SENT_BACK = ["Changes Requested", "Manager Rejected"];
       const accountLabel = (a) => (DATA.account_labels || {})[a] || a;
       const STATUS = {
         "Internal Review": { label: {{ _('Awaiting your approval')|tojson }}, tone: "warning", icon: "clock" },
         "Manager Approved": { label: {{ _('Approved')|tojson }}, tone: "info", icon: "check" },
         "Client Review": { label: {{ _('Awaiting your review')|tojson }}, tone: "warning", icon: "clock" },
         "Changes Requested": { label: {{ _('Changes requested')|tojson }}, tone: "danger", icon: "pencil" },
+        "Manager Rejected": { label: {{ _('Rejected')|tojson }}, tone: "danger", icon: "x" },
         "Approved": { label: {{ _('Approved')|tojson }}, tone: "info", icon: "check" },
         "Scheduled": { label: {{ _('Scheduled')|tojson }}, tone: "info", icon: "calendar" },
         "Published": { label: {{ _('Published')|tojson }}, tone: "success", icon: "send" },
@@ -606,7 +609,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
       const FILTERS = [
         { key: "all", label: {{ _('All')|tojson }}, match: () => true },
         { key: "review", label: {{ _('Awaiting review')|tojson }}, match: (p) => p.status === AWAITING },
-        { key: "changes", label: {{ _('Changes requested')|tojson }}, match: (p) => p.status === "Changes Requested" },
+        { key: "changes", label: {{ _('Changes requested')|tojson }}, match: (p) => SENT_BACK.includes(p.status) },
         { key: "approved", label: {{ _('Approved')|tojson }}, match: (p) => APPROVED.includes(p.status) },
         { key: "published", label: {{ _('Published')|tojson }}, match: (p) => p.status === "Published" },
       ];
@@ -746,7 +749,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
           : STATUS[p.status] || { label: p.status, tone: "info", icon: "clock" };
         const tint = APPROVED.includes(p.status) || p.status === "Published"
           ? "tone-success"
-          : p.status === "Changes Requested" ? "tone-danger" : "";
+          : SENT_BACK.includes(p.status) ? "tone-danger" : "";
         const awaiting = p.status === AWAITING;
         const images = (p.images || []).map((f, i) => `
           <div class="shot">
@@ -767,7 +770,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
             <div class="caption">${p.caption || ""}</div>
             ${p.hashtags ? `<p class="tags">${esc(p.hashtags)}</p>` : ""}
             ${images ? `<div class="images">${images}</div>` : ""}
-            ${p.status === "Changes Requested" && (MANAGER ? p.manager_feedback : p.client_feedback) ? `<div class="note"><b>${rejected ? {{ _("You rejected it:")|tojson }} : {{ _("You asked for:")|tojson }}}</b> ${esc(MANAGER ? p.manager_feedback : p.client_feedback)}</div>` : ""}
+            ${SENT_BACK.includes(p.status) && (MANAGER ? p.manager_feedback : p.client_feedback) ? `<div class="note"><b>${rejected ? {{ _("You rejected it:")|tojson }} : {{ _("You asked for:")|tojson }}}</b> ${esc(MANAGER ? p.manager_feedback : p.client_feedback)}</div>` : ""}
             ${p.status === "Published" && /^https?:\/\//i.test(p.published_url || "") ? `<p class="meta" style="margin-top:10px;"><a href="${esc(p.published_url)}" target="_blank" rel="noopener">${icon("link")} {{ _("View the live post") }}</a></p>` : ""}
             <div class="actions">
               ${awaiting ? `
