@@ -46,10 +46,18 @@ def pull_approval_decisions() -> int:
     posts = frappe.get_all(
         "HD Content Post",
         filters={"status": "Client Review", "client_approval_ref": ("is", "set")},
-        fields=["name", "client_approval_ref", "client_connection"],
+        fields=[
+            "name",
+            "client_approval_ref",
+            "client_connection",
+            "client_review_since",
+            "sent_for_approval_on",
+        ],
     )
     by_connection: dict[str, dict[str, str]] = {}
     for post in posts:
+        if not pushed_this_round(post):
+            continue
         by_connection.setdefault(post.client_connection, {})[
             post.client_approval_ref
         ] = post.name
@@ -102,6 +110,18 @@ def pull_approval_decisions() -> int:
                     message=frappe.get_traceback(),
                 )
     return applied
+
+
+def pushed_this_round(post) -> bool:
+    """Whether the ERP's record was reset to Pending since the post last went to the client.
+    Until then it still holds the decision on the earlier version, which mustn't be applied
+    to this one (an old Approved would skip the client; an old Changes Requested would bounce
+    the post back on every resend). Both times are this site's, so clocks don't matter."""
+    if not post.client_review_since:
+        return True
+    return bool(post.sent_for_approval_on) and get_datetime(
+        post.sent_for_approval_on
+    ) >= get_datetime(post.client_review_since)
 
 
 def apply_decision(post_name: str, decision: dict):

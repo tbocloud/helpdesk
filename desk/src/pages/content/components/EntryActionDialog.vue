@@ -150,6 +150,8 @@ const props = defineProps<{
   post: ContentPost | null;
   action: EntryAction | null;
   role?: TeamRole;
+  // postpone: start on this time (where the post was dragged on the calendar)
+  publishOn?: string;
 }>();
 const open = defineModel<boolean>("open", { default: false });
 const emit = defineEmits<{ (e: "done"): void }>();
@@ -281,6 +283,11 @@ watch(open, (isOpen) => {
           e?.messages?.[0] ||
           __("Couldn't load who is on this role. Close and try again.");
       });
+  }
+  if (props.publishOn) {
+    date.value = dayjs(props.publishOn).format("YYYY-MM-DD");
+    time.value = dayjs(props.publishOn).format("HH:mm");
+    return;
   }
   const next = dayjs(props.post.publish_on || undefined).add(1, "day");
   date.value = next.format("YYYY-MM-DD");

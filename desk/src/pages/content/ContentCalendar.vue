@@ -614,6 +614,7 @@
       :post="actionPost"
       :action="actionKind"
       :role="actionRole"
+      :publish-on="actionPublishOn"
       @done="refresh"
     />
     <SharePortalDialog
@@ -679,6 +680,7 @@ import {
   type ContentOccasion,
   type ContentPost,
   type EntryAction,
+  CLOSED_STATUSES,
   isMissed,
   platformsOf,
   clientApproval,
@@ -1266,31 +1268,24 @@ function clearFilters() {
   });
 }
 
-// Dragging a post to another day or time reschedules it; roll back if the server refuses
-async function onReschedule(event: {
+// Dragging a post to another day or time is a postpone: the calendar snaps back and the
+// Postpone dialog opens on the new time, so it asks for a reason and is counted like any other
+function onReschedule(event: {
   id?: string | number;
   fromDate?: string;
   fromTime?: string;
 }) {
-  const publishOn = dayjs(
-    `${event.fromDate} ${event.fromTime || "10:00"}`
-  ).format("YYYY-MM-DD HH:mm:ss");
-  try {
-    await call("frappe.client.set_value", {
-      doctype: "HD Content Post",
-      name: String(event.id),
-      fieldname: "publish_on",
-      value: publishOn,
-    });
-    toast.success(
-      __("Rescheduled to {0}", dayjs(publishOn).format("D MMM, h:mm A"))
-    );
-  } catch (e: any) {
-    toast.error(e?.messages?.[0] || __("Couldn't reschedule this post"));
-  } finally {
-    posts.reload();
-    contentTasks.reload();
+  posts.reload();
+  const post = (posts.data ?? []).find(
+    (p: ContentPost) => p.name === String(event.id)
+  );
+  if (!post || !event.fromDate) return;
+  if (CLOSED_STATUSES.includes(post.status)) {
+    toast.error(__("A {0} post can't be postponed", __(post.status)));
+    return;
   }
+  openAction(post, "postpone");
+  actionPublishOn.value = `${event.fromDate} ${event.fromTime || "10:00"}`;
 }
 
 // --- dialog ---
@@ -1338,8 +1333,11 @@ const actionOpen = ref(false);
 const actionPost = ref<ContentPost | null>(null);
 const actionKind = ref<EntryAction | null>(null);
 const actionRole = ref<TeamRole | undefined>();
+// the time a post was dragged to, for the Postpone dialog
+const actionPublishOn = ref("");
 
 function openAction(post: ContentPost, action: EntryAction, role?: TeamRole) {
+  actionPublishOn.value = "";
   actionPost.value = post;
   actionKind.value = action;
   actionRole.value = role;

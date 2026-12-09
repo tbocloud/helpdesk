@@ -601,9 +601,16 @@ const toInput = (v?: string) => (v ? dayjs(v).format("YYYY-MM-DDTHH:mm") : "");
 const toServer = (v: string) =>
   v ? dayjs(v).format("YYYY-MM-DD HH:mm:ss") : null;
 
+// what the post held when it was opened: a save sends only what changed since, so it
+// can't put back a status or link that moved meanwhile (Meta publishing, the client)
+let loaded: Record<string, unknown> = {};
+let loadRequest = 0;
+
 watch(open, async (isOpen) => {
   if (!isOpen) return;
   error.value = "";
+  loaded = {};
+  const request = ++loadRequest;
   Object.assign(form, EMPTY, { publish_on: toInput(props.post?.publish_on) });
   Object.assign(team, emptyTeam());
   platforms.value = [EMPTY.channel];
@@ -623,6 +630,8 @@ watch(open, async (isOpen) => {
       doctype: "HD Content Post",
       name: props.post!.name,
     });
+    // closed, or another post opened, while this one loaded
+    if (request !== loadRequest || !open.value) return;
     for (const key of Object.keys(EMPTY)) form[key] = doc[key] ?? "";
     // 0 hours shows as an empty box, the same as never estimated
     for (const role of TEAM_ROLES)
@@ -639,8 +648,9 @@ watch(open, async (isOpen) => {
     // Text Editor stores HTML; the dialog edits plain text
     form.caption = htmlToText(doc.caption);
     for (const key of Object.keys(approval)) approval[key] = doc[key] ?? "";
+    loaded = formValues();
   } finally {
-    loading.value = false;
+    if (request === loadRequest) loading.value = false;
   }
 });
 
@@ -872,7 +882,41 @@ async function save() {
     return;
   }
   saving.value = true;
-  const values = {
+  const values = formValues();
+  try {
+    if (isNew.value) {
+      await call("frappe.client.insert", {
+        doc: { doctype: "HD Content Post", ...values },
+      });
+      toast.success(__("Post created"));
+    } else {
+      const changed = Object.fromEntries(
+        Object.entries(values).filter(
+          ([key, value]) =>
+            JSON.stringify(value) !== JSON.stringify(loaded[key])
+        )
+      );
+      if (Object.keys(changed).length)
+        await call("frappe.client.set_value", {
+          doctype: "HD Content Post",
+          name: props.post!.name,
+          fieldname: changed,
+        });
+      toast.success(__("Post saved"));
+    }
+    open.value = false;
+    emit("saved");
+  } catch (e: any) {
+    error.value =
+      e?.messages?.[0] || e?.message || __("Couldn't save the post");
+  } finally {
+    saving.value = false;
+  }
+}
+
+// the post as the form would save it
+function formValues(): Record<string, unknown> {
+  return {
     ...form,
     branch: form.branch || null,
     title: copyPoints(form.title).trim(),
@@ -889,27 +933,5 @@ async function save() {
       team[r.field].slice(1).map((user) => ({ role: r.field, user }))
     ),
   };
-  try {
-    if (isNew.value) {
-      await call("frappe.client.insert", {
-        doc: { doctype: "HD Content Post", ...values },
-      });
-      toast.success(__("Post created"));
-    } else {
-      await call("frappe.client.set_value", {
-        doctype: "HD Content Post",
-        name: props.post!.name,
-        fieldname: values,
-      });
-      toast.success(__("Post saved"));
-    }
-    open.value = false;
-    emit("saved");
-  } catch (e: any) {
-    error.value =
-      e?.messages?.[0] || e?.message || __("Couldn't save the post");
-  } finally {
-    saving.value = false;
-  }
 }
 </script>
