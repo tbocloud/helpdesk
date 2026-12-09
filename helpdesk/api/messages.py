@@ -17,7 +17,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime, get_fullname, now_datetime, strip_html
 
-from helpdesk import chat_messages
+from helpdesk import channels, chat_messages
 from helpdesk.utils import (
     add_assignment,
     agent_only,
@@ -30,6 +30,8 @@ MAX_TEXT = 4096
 MAX_FILES = 10
 PAGE = 30
 MESSAGES_SHOWN = 200
+# deliveries that failed this many days back show on the screen, for admins (phase 36.1)
+FAILED_SHOWN_DAYS = 7
 STATES = {"Pending": "AI talking", "Open": "With a person", "Resolved": "Closed"}
 MESSAGE_FIELDS = [
     "name",
@@ -117,6 +119,8 @@ def get_conversations(
             chat.last_message,
             chat.last_message_at,
             chat.window_closes_at,
+            chat.connection,
+            chat.messaging_account,
             chat.waiting_since,
             chat.spam,
             ticket.status.as_("ticket_status"),
@@ -164,13 +168,14 @@ def get_conversations(
         .run(as_dict=True)
     )
     more = len(rows) > size
+    tagged = chat_messages.tagged_accounts()
     return {
-        "data": [_row(r) for r in rows[:size]],
+        "data": [_row(r, tagged) for r in rows[:size]],
         "next_cursor": start + size if more else None,
     }
 
 
-def _row(r) -> dict:
+def _row(r, tagged: set[str] | None = None) -> dict:
     from helpdesk.chatwoot_bridge import CHANNEL_LABELS
 
     assignees = []
@@ -193,7 +198,12 @@ def _row(r) -> dict:
         "unread": bool(r.unread),
         "last_message": r.last_message or "",
         "last_message_at": r.last_message_at,
-        "window": _window(r.channel, r.window_closes_at),
+        "window": _window(
+            r.channel,
+            r.window_closes_at,
+            chat_messages.people_until(r, tagged),
+            direct=channels.is_direct(r),
+        ),
         # waiting for a person's reply: minutes, and whether over the response target
         "waiting_minutes": waited,
         "overdue": overdue,
@@ -201,12 +211,25 @@ def _row(r) -> dict:
     }
 
 
-def _window(channel: str | None, closes_at) -> dict | None:
-    """The 24-hour reply window of WhatsApp, Instagram and Facebook; None for other channels."""
+def _window(
+    channel: str | None, closes_at, people_until=None, direct: bool = False
+) -> dict | None:
+    """The 24-hour reply window of WhatsApp, Instagram and Facebook; None for other channels.
+    `people`: closed, but a person may still reply until `people_until` (Messenger and Instagram
+    straight from Meta, with the Human Agent tag; chat_messages.people_until). `direct`: TBO
+    Support carries the chat (no Chatwoot)."""
     if (channel or "") not in chat_messages.WINDOW_CHANNELS:
         return None
-    open_ = bool(closes_at) and get_datetime(closes_at) > now_datetime()
-    return {"open": open_, "closes_at": closes_at}
+    now = now_datetime()
+    open_ = bool(closes_at) and get_datetime(closes_at) > now
+    people = not open_ and bool(people_until) and get_datetime(people_until) > now
+    return {
+        "open": open_,
+        "closes_at": closes_at,
+        "people": people,
+        "people_until": people_until if people else None,
+        "direct": bool(direct),
+    }
 
 
 # --- one conversation -------------------------------------------------------------------------------
@@ -599,26 +622,32 @@ def send_message(
         text = _signed(text)
     if len(text) > MAX_TEXT:
         frappe.throw(_("A message is at most {0} characters.").format(MAX_TEXT))
-    window = _window(chat.row.channel, chat.row.window_closes_at)
-    if not private and window and not window["open"]:
-        frappe.throw(
-            _(
-                "The 24-hour window closed, so this channel takes only an approved template now."
-            )
-        )
+    window = _window(
+        chat.row.channel,
+        chat.row.window_closes_at,
+        chat_messages.people_until(chat.row),
+        direct=channels.is_direct(chat.row),
+    )
+    if not private and window and not window["open"] and not window["people"]:
+        frappe.throw(_window_closed_text(chat.row, window))
     if not private:
         _take_over(chat)
-    if uploads:
-        posted = chat.client.post_files(
-            chat.conversation_id,
-            text,
-            [(f.file_name, content, mime) for f, content, mime in uploads],
-            private=private,
-        )
+        # a person's reply: after the 24 hours, Messenger and Instagram take it with the Human
+        # Agent tag (helpdesk/channels/messenger_platform.py); the AI's and automatic ones never
+        chat.person_replying = True
+    sent = [(f.file_name, content, mime) for f, content, mime in uploads] or None
+    if private:
+        # an internal note: it never reaches the customer (on a direct channel it stays here)
+        posted = chat.sender.note(chat, text, files=sent)
+    elif sent:
+        posted = chat.sender.send_files(chat, text, sent)
     else:
-        posted = chat.client.post_message(chat.conversation_id, text, private=private)
+        posted = chat.sender.send_text(chat, text)
     if posted is None:
-        frappe.throw(_("TBO Chat didn't take the message. Try again in a moment."))
+        frappe.throw(
+            chat.sender.last_error
+            or _("TBO Chat didn't take the message. Try again in a moment.")
+        )
     # what Chatwoot answers is the message; what we sent fills in anything it leaves out
     message = {
         "content": text,
@@ -641,6 +670,20 @@ def send_message(
             {"attached_to_doctype": chat_messages.MESSAGE, "attached_to_name": kept},
         )
     return {"message": kept}
+
+
+def _window_closed_text(row, window: dict) -> str:
+    if row.channel == "Channel::Whatsapp" or not window["direct"]:
+        return _(
+            "The 24-hour window closed, so this channel takes only an approved template now."
+        )
+    if chat_messages.people_until(row):
+        return _(
+            "More than 7 days have passed since the customer last wrote, so this channel takes no more replies. Reply by email."
+        )
+    return _(
+        "More than 24 hours have passed since the customer last wrote, so this channel takes no more replies. Reply by email."
+    )
 
 
 def _signed(text: str) -> str:
@@ -756,8 +799,8 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
         frappe.throw(_("Fill in every blank of the template."))
     content = whatsapp_outreach.render(chosen, values)
     _take_over(chat)
-    posted = chat.client.post_template(
-        chat.conversation_id,
+    posted = chat.sender.send_template(
+        chat,
         content,
         {
             "name": chosen.template_name,
@@ -769,7 +812,10 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
         },
     )
     if not posted:
-        frappe.throw(_("TBO Chat didn't take the template. Try again in a moment."))
+        frappe.throw(
+            chat.sender.last_error
+            or _("TBO Chat didn't take the template. Try again in a moment.")
+        )
     kept = chat_messages.keep(
         chat,
         {"content": content, "message_type": "outgoing", **posted},
@@ -793,8 +839,12 @@ def take_over(name: str) -> dict:
 def _take_over(chat):
     if chat.row.status == "Pending":
         # as the bridge's user, not the bot: a person has the chat now. Only once TBO Chat took
-        # it: else the chat stays with the AI, and the person tries again
-        if chat.client.toggle_status(chat.conversation_id, "open") is None:
+        # it: else the chat stays with the AI, and the person tries again. A chat straight from
+        # Meta or the website has no one to tell: our own row is its status
+        if (
+            not channels.is_direct(chat.row)
+            and chat.sender.set_status(chat, "open") is None
+        ):
             frappe.throw(
                 _("TBO Chat didn't hand the chat over. Try again in a moment.")
             )
@@ -897,3 +947,21 @@ def load_inboxes() -> dict:
             _("Only System Managers can load the inboxes."), frappe.PermissionError
         )
     return chat_messages.load_inboxes()
+
+
+@frappe.whitelist()
+@agent_only
+def get_failed_events() -> dict:
+    """For those who may read HD Chatwoot Event (admins): how many TBO Chat deliveries were not
+    processed in the last days, among them those whose job was lost three times (phase 36.1), so
+    a person looks at them. Zero for everyone else."""
+    from frappe.utils import add_days
+
+    from helpdesk.chatwoot_bridge import EVENT, FAILED
+
+    _require_use()
+    if not frappe.has_permission(EVENT, "read"):
+        return {"failed": 0, "days": FAILED_SHOWN_DAYS}
+    since = add_days(now_datetime(), -FAILED_SHOWN_DAYS)
+    failed = frappe.db.count(EVENT, {"status": FAILED, "creation": [">", since]})
+    return {"failed": failed, "days": FAILED_SHOWN_DAYS}

@@ -36,7 +36,7 @@ export type TicketChat = {
     contact_phone: string;
     state: string;
     /** the 24-hour reply window of WhatsApp, Instagram and Facebook */
-    window: { open: boolean; closes_at: string | null } | null;
+    window: import("@/pages/messages/replyWindow").ReplyWindow | null;
   };
   contact: { name: string; email: string; phone: string };
   messages: ChatMessage[];

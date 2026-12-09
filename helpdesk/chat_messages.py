@@ -30,6 +30,7 @@ from frappe.utils import (
     get_datetime,
     now_datetime,
 )
+from frappe.utils.background_jobs import get_queues_timeout
 
 MESSAGE = "HD Chat Message"
 CONVERSATION = "HD Chat Conversation"
@@ -38,6 +39,11 @@ SETTINGS = "HD Chatwoot Settings"
 # channels whose free-form replies are allowed only within 24 hours of the customer's last message
 WINDOW_CHANNELS = ("Channel::Whatsapp", "Channel::FacebookPage", "Channel::Instagram")
 WINDOW_HOURS = 24
+# after the 24 hours, a person (never the AI) may still reply on Messenger and Instagram straight
+# from Meta, with Meta's HUMAN_AGENT tag, for 7 days from the customer's last message, once Meta
+# approved the tag for the app (HD Messaging Account → Human Agent tag approved; phase 36.4)
+PEOPLE_DAYS = 7
+PEOPLE_CONNECTIONS = ("Messenger", "Instagram")
 SENDERS = {"contact": "Customer", "user": "Staff", "agent_bot": "AI"}
 # Chatwoot's delivery statuses, in the order they happen; Failed can follow any of them
 STATUSES = {
@@ -69,6 +75,9 @@ CHUNK = 64 * 1024
 MB = 1024 * 1024
 TICKET = "HD Ticket"
 MESSAGES, SUPPORT = "Messages", "Support"
+# phase 36.1: the jobs that keep and answer customers' messages, on their own workers when the
+# server runs them (docs/messages.md, "Phase 36")
+MESSAGES_QUEUE = "messages"
 # HD Ticket's "Came In By" for each Chatwoot channel
 CAME_IN_BY = {
     "Channel::Whatsapp": "WhatsApp",
@@ -82,6 +91,13 @@ CAME_IN_BY = {
 }
 # support@ reaches TBO Support through its own email account: its TBO Chat inbox stays out
 EMAIL_CHANNEL = "Channel::Email"
+
+
+def job_queue() -> str:
+    """The queue of the jobs that keep and answer customers' messages: `messages` when the server
+    runs workers for it (a `workers` entry in common_site_config.json), else `short`. Frappe
+    refuses a queue it doesn't know, and a queue without a worker never runs."""
+    return MESSAGES_QUEUE if MESSAGES_QUEUE in get_queues_timeout() else "short"
 
 
 def enabled(settings=None) -> bool:
@@ -139,20 +155,26 @@ def tickets_for_all(settings=None) -> bool:
 # --- channels: which inboxes feed Messages (docs/messages.md, step 7) ------------------------------
 
 
-def inbox_rows(settings) -> dict:
-    """The Channels table by inbox id."""
+def inbox_rows(settings, direct: bool | None = None) -> dict:
+    """The Channels table by inbox id: all of it, or only TBO Chat's inboxes (`direct=False`) or
+    only the accounts TBO Support connects to directly (`direct=True`, phase 36)."""
     return {
         cint(row.get("inbox_id")): row
         for row in settings.get("inboxes") or []
         if cint(row.get("inbox_id"))
+        and (direct is None or bool(row.get("messaging_account")) == direct)
     }
 
 
 def inbox_switch(settings, inbox_id, channel: str | None, field: str) -> bool:
-    """An inbox's "In Messages" or "AI replies". With the table empty, every inbox but email
-    (support@ is TBO Support's own email account). Once the table has rows it is the list: an
-    inbox missing from it is off until Load inboxes adds it."""
-    rows = inbox_rows(settings)
+    """An inbox's "In Messages" or "AI replies". A direct account's row says it. For TBO Chat's
+    inboxes: with none in the table, every inbox but email (support@ is TBO Support's own email
+    account); once TBO Chat's inboxes are loaded, the table is the list: an inbox missing from it
+    is off until Load inboxes adds it. A direct account's row never changes that rule."""
+    direct = inbox_rows(settings, direct=True).get(cint(inbox_id))
+    if direct:
+        return bool(cint(direct.get(field)))
+    rows = inbox_rows(settings, direct=False)
     if not rows:
         return (channel or "") != EMAIL_CHANNEL
     row = rows.get(cint(inbox_id))
@@ -190,12 +212,20 @@ def row_in_messages(settings, row) -> bool:
 
 def inbox_condition(chat, settings):
     """The same rule as a query condition on HD Chat Conversation (`chat`)."""
-    rows = inbox_rows(settings)
+    rows = inbox_rows(settings, direct=False)
     if not rows:
         # NULL spelled out: a row without a channel is no email inbox
-        return chat.channel.isnull() | (chat.channel != EMAIL_CHANNEL)
-    chosen = [inbox for inbox, row in rows.items() if cint(row.get("in_messages"))]
-    return chat.inbox_id.isin(chosen or [0])
+        condition = chat.channel.isnull() | (chat.channel != EMAIL_CHANNEL)
+    else:
+        chosen = [inbox for inbox, row in rows.items() if cint(row.get("in_messages"))]
+        condition = chat.inbox_id.isin(chosen or [0])
+    direct = inbox_rows(settings, direct=True)
+    if not direct:
+        return condition
+    chosen = [inbox for inbox, row in direct.items() if cint(row.get("in_messages"))]
+    return (condition & chat.inbox_id.notin(list(direct))) | chat.inbox_id.isin(
+        chosen or [0]
+    )
 
 
 def load_inboxes(settings=None) -> dict:
@@ -213,7 +243,7 @@ def load_inboxes(settings=None) -> dict:
         frappe.throw(
             _("TBO Chat did not answer. Check the Chatwoot URL, account and token.")
         )
-    known = inbox_rows(settings)
+    known = inbox_rows(settings, direct=False)
     rows, added = [], 0
     for inbox in sorted(
         (i for i in found if isinstance(i, dict) and cint(i.get("id"))),
@@ -234,7 +264,23 @@ def load_inboxes(settings=None) -> dict:
         )
         added += not row
     removed = len(set(known) - {row["inbox_id"] for row in rows})
-    settings.set("inboxes", rows)
+    # the accounts TBO Support connects to directly are not TBO Chat's: they stay as they are
+    direct = [
+        {
+            field: row.get(field)
+            for field in (
+                "inbox_id",
+                "inbox_name",
+                "channel_type",
+                "in_messages",
+                "ai_replies",
+                "messaging_account",
+            )
+        }
+        for row in settings.inboxes
+        if row.messaging_account
+    ]
+    settings.set("inboxes", rows + direct)
     settings.save(ignore_permissions=True)
     return {
         "found": len(rows),
@@ -357,7 +403,7 @@ def close_as_spam(chat, user: str):
             )
         return
     if chat.row.status != "Resolved":
-        chat.client.toggle_status(chat.conversation_id, "resolved")
+        chat.sender.set_status(chat, "resolved")
         chat.set_values({"status": "Resolved"})
 
 
@@ -451,6 +497,34 @@ def staff_member(message: dict) -> str | None:
     return frappe.db.get_value("User", {"name": email, "enabled": 1}) or None
 
 
+def tagged_accounts() -> set[str]:
+    """The enabled Messenger and Instagram accounts Meta approved the Human Agent tag for."""
+    return set(
+        frappe.get_all(
+            "HD Messaging Account",
+            filters={
+                "enabled": 1,
+                "human_agent_tag": 1,
+                "connection": ["in", PEOPLE_CONNECTIONS],
+            },
+            pluck="name",
+        )
+    )
+
+
+def people_until(row, tagged: set[str] | None = None):
+    """Until when a person may still reply after the 24-hour window (PEOPLE_DAYS), or None when
+    the chat has no such time. `row` is the chat's HD Chat Conversation; `tagged` the accounts of
+    `tagged_accounts`, when the caller already has them."""
+    closes = row.get("window_closes_at")
+    account = row.get("messaging_account")
+    if not closes or not account or row.get("connection") not in PEOPLE_CONNECTIONS:
+        return None
+    if account not in (tagged_accounts() if tagged is None else tagged):
+        return None
+    return add_to_date(get_datetime(closes), days=PEOPLE_DAYS - 1)
+
+
 def sent_at(message: dict):
     """When the message was sent, to show and order it: now when Chatwoot didn't say. Never the
     reply window's start (`parse_sent_at`)."""
@@ -505,6 +579,9 @@ def file_rows(message: dict) -> list[dict]:
         )
         url = str(attachment.get("data_url") or attachment.get("external_url") or "")
         row = {"file_type": file_type, "source_url": url[:1000], "note": ""}
+        if attachment.get("file_name"):
+            # the customer's own name for a file a direct channel holds by id (a WhatsApp document)
+            row["file_name"] = safe_name(str(attachment["file_name"]))
         if file_type == "Story":
             # Meta does not allow keeping a story's media: only that the customer mentioned us
             row["source_url"] = ""
@@ -522,6 +599,33 @@ def file_rows(message: dict) -> list[dict]:
             row["note"] = str(attachment.get("fallback_title") or "")[:500]
         rows.append(row)
     return rows
+
+
+def ad_text(referral) -> str:
+    """One line for the ad (or post) a customer's message came from: a click-to-WhatsApp ad's
+    headline, text, address and id (phase 36.3, `content_attributes.referral`)."""
+    if not isinstance(referral, dict):
+        return ""
+    what = _("our post") if referral.get("source_type") == "post" else _("our ad")
+    said = " — ".join(
+        " ".join(str(referral.get(field)).split())
+        for field in ("headline", "body")
+        if referral.get(field)
+    )
+    where = ", ".join(
+        part
+        for part in (
+            str(referral.get("source_url") or ""),
+            _("id {0}").format(referral["source_id"])
+            if referral.get("source_id")
+            else "",
+        )
+        if part
+    )
+    if not (said or where):
+        return ""
+    line = _("From {0}: {1}").format(what, said or _("no headline"))
+    return (f"{line} ({where})" if where else line)[:1000]
 
 
 def preview(text: str, files: list[dict]) -> str:
@@ -577,12 +681,19 @@ def keep(
             "conversation": conversation.row.name,
             "hd_ticket": conversation.row.hd_ticket or None,
             "chatwoot_message_id": mid,
+            # a direct channel's own id (phase 36): its duplicates and delivery ticks find it
+            "channel_message_id": str(message.get("channel_message_id") or "")[:255],
             "direction": direction_of(message),
             "sender_type": sender_type or sender_of(message),
             "author": author or staff_member(message),
             "kind": kind or kind_of(message),
             "content": str(message.get("content") or "").strip(),
             "reply_to": reply_to(message) or None,
+            # the ad the customer came from (a direct channel's referral, phase 36.3)
+            "from_ad": ad_text(
+                (message.get("content_attributes") or {}).get("referral")
+            )
+            or None,
             "sent_at": stamp or now_datetime(),
             "status": status,
             "error": error,
@@ -596,7 +707,7 @@ def keep(
     if any(row["file_type"] in COPY_TYPES and row["source_url"] for row in files):
         frappe.enqueue(
             "helpdesk.chat_messages.copy_files",
-            queue="short",
+            queue=job_queue(),
             message=doc.name,
             enqueue_after_commit=True,
             now=frappe.flags.in_test,
@@ -764,15 +875,64 @@ def copy_files(message: str):
         doc.save(ignore_permissions=True)
 
 
+# Messenger's and Instagram's files come from Meta's own servers (phase 36.4): only these hosts,
+# over https
+META_MEDIA_HOSTS = ("lookaside.fbsbx.com", "lookaside.facebook.com", "cdn.fbsbx.com")
+META_MEDIA_DOMAINS = (".fbcdn.net", ".cdninstagram.com")
+
+
+def is_meta_media(url: str) -> bool:
+    """Whether `url` is Meta's media server, over https."""
+    parsed = urlparse(url)
+    name = (parsed.hostname or "").lower()
+    return parsed.scheme == "https" and (
+        name in META_MEDIA_HOSTS or name.endswith(META_MEDIA_DOMAINS)
+    )
+
+
+# a file a direct channel holds by its id (phase 36.3) and what fetches it: (content, name)
+MEDIA_FETCHERS = {
+    "whatsapp-media:": "helpdesk.channels.whatsapp.fetch_media",
+    # a website visitor's upload, held on their HD Website Visitor (phase 36.5)
+    "website-file:": "helpdesk.channels.website.fetch_upload",
+}
+
+
+def fetcher_for(url: str):
+    prefix = next((p for p in MEDIA_FETCHERS if (url or "").startswith(p)), None)
+    return frappe.get_attr(MEDIA_FETCHERS[prefix]) if prefix else None
+
+
 def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]:
     """(note, (file url, name, size) or None)."""
     url = row.source_url
-    if not host or urlparse(url).hostname != host:
-        # only files TBO Chat itself serves; never an address a message could point anywhere
+    fetcher = fetcher_for(url)
+    if fetcher:
+        try:
+            data, name = fetcher(doc, row, limit)
+        except FileTooBig:
+            return _("Not copied: bigger than {0} MB.").format(limit // MB), None
+        except MediaNotFetched as e:
+            return _("Not copied yet: {0}").format(str(e)[:200]), None
+        return save_copy(doc, safe_name(name), data)
+    from_meta = is_meta_media(url)
+    if not from_meta and (not host or urlparse(url).hostname != host):
+        # only files TBO Chat (or Meta, for Messenger and Instagram) serves; never an address a
+        # message could point anywhere
         return _("Not copied: the file isn't served by TBO Chat."), None
     try:
-        data = download(url, limit, file_hosts(host))
+        if from_meta:
+            data = download(url, limit, allowed=is_meta_media)
+        else:
+            data = download(url, limit, file_hosts(host))
     except RedirectRefused:
+        if from_meta:
+            return (
+                _(
+                    "Not copied: Meta sent it to an address it isn't allowed to come from."
+                ),
+                None,
+            )
         return (
             _(
                 "Not copied: TBO Chat sent it to an address it isn't allowed to come from."
@@ -788,7 +948,13 @@ def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]
         )
     except requests.RequestException as e:
         return _("Not copied yet: {0}").format(str(e)[:200]), None
-    name = file_name(url, row.file_type, doc.chatwoot_message_id)
+    return save_copy(doc, file_name(url, row.file_type, doc.chatwoot_message_id), data)
+
+
+def save_copy(doc, name: str, data: bytes) -> tuple[str, tuple | None]:
+    """The file kept privately on the message: (note, (file url, name, size) or None). A file
+    Frappe won't keep (a broken picture or PDF fails its checks) is noted, never fails the job."""
+    frappe.db.savepoint("chat_file_copy")
     try:
         saved = frappe.get_doc(
             {
@@ -801,8 +967,16 @@ def copy_one(doc, row, host: str | None, limit: int) -> tuple[str, tuple | None]
             }
         ).insert(ignore_permissions=True)
     except frappe.ValidationError as e:
+        frappe.db.rollback(save_point="chat_file_copy")
         frappe.clear_last_message()
         return _("Not copied: {0}").format(str(e)[:200]), None
+    except Exception as e:  # noqa: BLE001 - the file's own checks (pictures, PDFs) may raise anything
+        frappe.db.rollback(save_point="chat_file_copy")
+        frappe.clear_last_message()
+        return (
+            _("Not copied: the file is damaged ({0}).").format(type(e).__name__),
+            None,
+        )
     return "", (saved.file_url, name, len(data))
 
 
@@ -814,6 +988,10 @@ class RedirectRefused(Exception):
     pass
 
 
+class MediaNotFetched(Exception):
+    """A direct channel couldn't give the file; the text says why, in words."""
+
+
 def file_hosts(host: str) -> set[str]:
     """Where a file may come from: TBO Chat itself, and the hosts its storage sends files from
     when that is elsewhere (site config `chat_file_hosts`, for example an S3 bucket's host)."""
@@ -823,18 +1001,36 @@ def file_hosts(host: str) -> set[str]:
     return {host, *(str(h).strip().lower() for h in extra if str(h).strip())}
 
 
-def download(url: str, limit: int, hosts: set[str]) -> bytes:
-    """The file's bytes, following at most MAX_REDIRECTS redirects, each to one of `hosts` only."""
+def download(
+    url: str,
+    limit: int,
+    hosts: set[str] | None = None,
+    headers: dict | None = None,
+    allowed=None,
+) -> bytes:
+    """The file's bytes, following at most MAX_REDIRECTS redirects, each only to an address
+    `allowed` takes (by default one of `hosts`). `headers` carry a direct channel's token
+    (phase 36.3): they go only to addresses `allowed` takes."""
+    if allowed is None:
+
+        def allowed(address: str) -> bool:
+            parsed = urlparse(address)
+            return parsed.scheme in ("http", "https") and parsed.hostname in (
+                hosts or set()
+            )
+
+    options = {"headers": headers} if headers else {}
     for _hop in range(MAX_REDIRECTS + 1):
         with requests.get(
-            url, stream=True, timeout=DOWNLOAD_TIMEOUT, allow_redirects=False
+            url,
+            stream=True,
+            timeout=DOWNLOAD_TIMEOUT,
+            allow_redirects=False,
+            **options,
         ) as response:
             if response.is_redirect:
                 url = urljoin(url, response.headers.get("Location") or "")
-                if (
-                    urlparse(url).scheme not in ("http", "https")
-                    or urlparse(url).hostname not in hosts
-                ):
+                if not allowed(url):
                     raise RedirectRefused
                 continue
             response.raise_for_status()
@@ -851,9 +1047,14 @@ def download(url: str, limit: int, hosts: set[str]) -> bytes:
 
 
 def file_name(url: str, file_type: str, message_id) -> str:
-    name = unquote(urlparse(url).path.rsplit("/", 1)[-1]).strip()
-    name = "".join(ch for ch in name if ch.isalnum() or ch in "._- ")[:120].strip(" .")
+    name = safe_name(unquote(urlparse(url).path.rsplit("/", 1)[-1]))
     return name or f"{file_type.lower()}-{message_id}"
+
+
+def safe_name(name: str) -> str:
+    """A file name with only letters, digits and . _ - and spaces."""
+    name = "".join(ch for ch in str(name or "").strip() if ch.isalnum() or ch in "._- ")
+    return name[:120].strip(" .")
 
 
 # --- Move to Support ------------------------------------------------------------------------------

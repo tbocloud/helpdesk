@@ -21,6 +21,11 @@ per message or change, which also absorbs Chatwoot's retries and the same event
 arriving from both the account and the bot webhook) and processed in the
 background by `process_event`. Calls to Chatwoot never raise: a failure is
 logged and the rest of the processing carries on.
+
+Each event is worked once (phase 36.1): its job is queued under the event's own
+RQ job id, and `process_event` claims the event (Queued → Processing) before any
+work. Every 5 minutes `requeue_lost_events` queues again an event whose job was
+lost (a restart, the time limit), up to 3 tries, then marks it Failed.
 """
 
 import hashlib
@@ -37,18 +42,21 @@ from frappe.utils import (
     add_to_date,
     cint,
     escape_html,
+    format_datetime,
     get_datetime,
     get_url,
     now_datetime,
     strip_html,
     validate_email_address,
 )
+from frappe.utils.background_jobs import is_job_enqueued
 from pypika.functions import Replace
 
-from helpdesk import ai_receptionist, chat_messages, whatsapp_outreach
+from helpdesk import ai_receptionist, channels, chat_messages, whatsapp_outreach
 from helpdesk.ai_engine import call_haiku
 from helpdesk.ai_suggestion import find_related_articles, is_ai_configured
 from helpdesk.api.ticket_ai import html_to_text, text_to_html, truncate
+from helpdesk.channels.chatwoot import ChatwootAdapter
 from helpdesk.consts import CHAT_PLACEHOLDER_DOMAIN
 from helpdesk.utils import get_customers
 
@@ -69,6 +77,16 @@ REQUEST_TIMEOUT = 15
 FILE_TIMEOUT = 120
 # room for a thinking model's second, larger attempt (see call_haiku)
 AI_JOB_TIMEOUT = 360
+# an event's life: Queued (its job waits), Processing (claimed by the job), then one of the last three
+QUEUED, PROCESSING = "Queued", "Processing"
+PROCESSED, IGNORED, FAILED = "Processed", "Ignored", "Failed"
+# phase 36.1: an event still waiting after this long, with no job in RQ, lost its job
+LOST_AFTER_MINUTES = 10
+# the webhook's job and two more from the 5-minute check; then Failed
+MAX_TRIES = 3
+# older events are left alone: answering a customer's message of days ago would confuse them
+LOST_LOOK_BACK_HOURS = 24
+LOST_BATCH = 200
 TICKET_LABEL = "ticket"
 CLOSED = "Closed"
 DEFAULT_MAX_AI_REPLIES = 6
@@ -146,17 +164,25 @@ def resolved_text() -> str:
 
 
 def receive_webhook(source: str, raw: bytes, headers, token: str | None = None) -> dict:
-    """Verify, deduplicate and log one delivery, then process it in the background."""
-    settings = frappe.get_single(SETTINGS)
-    settings.verify_webhook(source, raw, headers, token)
+    """Chatwoot's account or bot webhook (`source`): verify, deduplicate and log the delivery, then
+    process it in the background (channels.chatwoot.ChatwootAdapter)."""
+    return receive(ChatwootAdapter(source), raw, headers, token)
 
-    payload = parse_payload(raw)
-    event = str(payload.get("event") or "")
-    note = ignore_reason(settings, event, payload)
-    if note:
-        return {"ok": True, "ignored": note}
 
-    key = event_key(event, payload, raw)
+def receive(adapter, raw: bytes, headers, token: str | None = None) -> dict:
+    """A delivery of any connection (its adapter, helpdesk/channels): verified, then each event in
+    it deduplicated, logged and processed in the background. Chatwoot sends one event a delivery;
+    Meta may send several, which answer {"ok": True, "deliveries": [...]}."""
+    adapter.verify(raw, headers, token)
+    results = [store_delivery(adapter.source, d) for d in adapter.deliveries(raw)]
+    return results[0] if len(results) == 1 else {"ok": True, "deliveries": results}
+
+
+def store_delivery(source: str, delivery: dict) -> dict:
+    """One event logged as Queued and queued, once: its key makes any copy a duplicate."""
+    if delivery.get("ignored"):
+        return {"ok": True, "ignored": delivery["ignored"]}
+    key = delivery["key"]
     if frappe.db.exists(EVENT, key):
         return {"ok": True, "duplicate": True}
     try:
@@ -164,11 +190,12 @@ def receive_webhook(source: str, raw: bytes, headers, token: str | None = None) 
             {
                 "doctype": EVENT,
                 "event_key": key,
-                "event": event,
+                "event": delivery["event"],
                 "source": source,
-                "conversation_id": conversation_id_of(event, payload),
-                "status": "Queued",
-                "payload": json.dumps(payload),
+                "conversation_id": cint(delivery.get("conversation_id")),
+                "status": QUEUED,
+                "tries": 1,
+                "payload": json.dumps(delivery["payload"]),
             }
         ).insert(ignore_permissions=True)
     except frappe.DuplicateEntryError:
@@ -176,16 +203,32 @@ def receive_webhook(source: str, raw: bytes, headers, token: str | None = None) 
         frappe.clear_last_message()
         return {"ok": True, "duplicate": True}
 
+    queue_event(row.name)
+    return {"ok": True, "queued": row.name}
+
+
+def queue_event(name: str, now: bool | None = None):
+    """`process_event` in the background, on the messages queue, after the commit. The job's id is
+    the event's own, so RQ never holds two waiting jobs for one event (`deduplicate`), and the
+    5-minute check can ask whether RQ still has it (`requeue_lost_events`)."""
+    now = frappe.flags.in_test if now is None else now
     frappe.enqueue(
         "helpdesk.chatwoot_bridge.process_event",
-        queue="short",
+        queue=chat_messages.job_queue(),
         timeout=AI_JOB_TIMEOUT,
         # not "event": frappe.enqueue has its own parameter by that name
-        event_name=row.name,
+        event_name=name,
+        job_id=event_job_id(name),
+        # a job run at once has nothing in RQ to compare with
+        deduplicate=not now,
         enqueue_after_commit=True,
-        now=frappe.flags.in_test,
+        now=now,
     )
-    return {"ok": True, "queued": row.name}
+
+
+def event_job_id(name: str) -> str:
+    """The RQ job id of an event's job (Frappe adds the site's name to it)."""
+    return f"chatwoot-event-{name}"
 
 
 def parse_payload(raw: bytes) -> dict:
@@ -279,10 +322,12 @@ def sender_type_of(message: dict) -> str:
 
 
 def process_event(event_name: str):
-    """Background job: apply one logged delivery; a failure is recorded, never retried blindly."""
-    doc = frappe.get_doc(EVENT, event_name)
-    if doc.status != "Queued":
+    """Background job: apply one logged delivery; a failure is recorded, never retried blindly.
+    The event is claimed first, so a second job for it (queued again by the 5-minute check while
+    the first one still ran somewhere) does nothing."""
+    if not claim_event(event_name):
         return
+    doc = frappe.get_doc(EVENT, event_name)
     previous_user = frappe.session.user
     # the job inherits Guest from the webhook; tickets and contacts need a real user
     frappe.set_user("Administrator")  # see above - nosemgrep
@@ -294,17 +339,106 @@ def process_event(event_name: str):
     doc.db_set({"status": status, "error": error})
 
 
+def claim_event(name: str) -> bool:
+    """Queued → Processing in one UPDATE: of two jobs for the same event, only the one whose UPDATE
+    changed the row goes on (the other's waits for the row lock, then finds it Processing). The
+    claim is committed at once, so a retry's rollback (apply_event) never undoes it; a job that
+    dies after this leaves the event Processing, which the 5-minute check finds. Its time is the
+    event's `modified`."""
+    event = frappe.qb.DocType(EVENT)
+    (
+        frappe.qb.update(event)
+        .set(event.status, PROCESSING)
+        .set(event.modified, now_datetime())
+        .where(event.name == name)
+        .where(event.status == QUEUED)
+    ).run()
+    if not changed_one_row():
+        return False
+    frappe.db.commit()  # nosemgrep - the claim must stand whatever the work after it does
+    return True
+
+
+def changed_one_row() -> bool:
+    """Whether the UPDATE just run changed exactly one row (DB-API's rowcount, MariaDB and
+    Postgres alike, on Frappe v15 and v16)."""
+    return frappe.db._cursor.rowcount == 1
+
+
+def requeue_lost_events() -> int:
+    """Every 5 minutes: an event whose job was lost (a deploy or Redis restart, the job's time
+    limit) is queued again; after MAX_TRIES jobs it is Failed, with an Error Log, and the Messages
+    screen shows it to admins. Lost means: older than 10 minutes, still Queued or Processing for
+    longer than the job's time limit, and RQ no longer holds its job (one waiting in a long queue,
+    as in a burst, is left alone). Events of the last day only, and nothing while the bridge is
+    off. Returns how many were queued."""
+    if not is_enabled():
+        return 0
+    now = now_datetime()
+    event = frappe.qb.DocType(EVENT)
+    rows = (
+        frappe.qb.from_(event)
+        .select(event.name, event.status, event.tries, event.modified)
+        .where(event.creation < add_to_date(now, minutes=-LOST_AFTER_MINUTES))
+        .where(event.creation > add_to_date(now, hours=-LOST_LOOK_BACK_HOURS))
+        .where(
+            (event.status == QUEUED)
+            | (
+                (event.status == PROCESSING)
+                & (event.modified < add_to_date(now, seconds=-AI_JOB_TIMEOUT))
+            )
+        )
+        .orderby(event.creation)
+        .limit(LOST_BATCH)
+        .run(as_dict=True)
+    )
+    queued = 0
+    for row in rows:
+        if is_job_enqueued(event_job_id(row.name)):
+            continue
+        tries = max(cint(row.tries), 1)
+        if tries >= MAX_TRIES:
+            give_up(row, tries)
+        elif take_back(row, {"status": QUEUED, "tries": tries + 1}):
+            queue_event(row.name)
+            queued += 1
+    return queued
+
+
+def take_back(row, values: dict) -> bool:
+    """The lost event's new values, only while it is as the check read it (a job that claimed or
+    finished it meanwhile wins)."""
+    event = frappe.qb.DocType(EVENT)
+    query = frappe.qb.update(event).set(event.modified, now_datetime())
+    for field, value in values.items():
+        query = query.set(getattr(event, field), value)
+    query.where(event.name == row.name).where(event.status == row.status).where(
+        event.modified == row.modified
+    ).run()
+    return changed_one_row()
+
+
+def give_up(row, tries: int):
+    """The event is Failed, for a person to look at: its message was neither kept nor answered."""
+    error = _(
+        "Its job was lost {0} times (a restart or the time limit), so it was not processed."
+    ).format(tries)
+    if take_back(row, {"status": FAILED, "error": error}):
+        frappe.log_error(
+            title=_("TBO Chat event {0} was not processed").format(row.name),
+            message=error,
+            reference_doctype=EVENT,
+            reference_name=row.name,
+        )
+
+
 def apply_event(doc) -> tuple[str, str | None]:
     """The event's outcome and, when it failed, the traceback."""
     for attempt in (1, 2):
         frappe.db.savepoint("chatwoot_event")
         try:
-            handled = ChatwootEvent(
-                frappe.get_single(SETTINGS),
-                doc.event,
-                frappe.parse_json(doc.payload or "{}"),
-            ).handle()
-            return ("Processed" if handled else "Ignored"), None
+            handled = handle_event(doc)
+            return (PROCESSED if handled else IGNORED), None
         except SIBLING_RACE_ERRORS:
             if attempt == 2:
                 return fail_event(doc)
@@ -316,6 +450,17 @@ def apply_event(doc) -> tuple[str, str | None]:
             return fail_event(doc)
 
 
+def handle_event(doc) -> bool:
+    """The logged delivery in the shape (its connection's adapter; Chatwoot's already is), each
+    event of it handled by ChatwootEvent. Returns whether anything we track changed."""
+    settings = frappe.get_single(SETTINGS)
+    payload = frappe.parse_json(doc.payload or "{}")
+    handled = False
+    for event, shaped in channels.adapter_for(doc.source).to_shape(doc.event, payload):
+        handled = ChatwootEvent(settings, event, shaped).handle() or handled
+    return handled
+
+
 def fail_event(doc) -> tuple[str, str]:
     frappe.db.rollback(save_point="chatwoot_event")
     frappe.log_error(
@@ -323,7 +468,7 @@ def fail_event(doc) -> tuple[str, str]:
         reference_doctype=EVENT,
         reference_name=doc.name,
     )
-    return "Failed", frappe.get_traceback()
+    return FAILED, frappe.get_traceback()
 
 
 def start_fresh_transaction():
@@ -412,7 +557,11 @@ class ChatwootEvent:
             self.settings, conversation.row.inbox_id, conversation.row.channel
         ):
             # as with "AI answers new chats first" off; without the bot, nothing to hand over
-            return conversation.hand_off() if conversation.client.bot_token else False
+            return (
+                conversation.hand_off()
+                if conversation.sender.can_answer_as_ai
+                else False
+            )
         return conversation.first_reply(self.payload)
 
 
@@ -428,10 +577,22 @@ class ChatConversation:
         # what the last post_agent_reply did: "posted", "template", "emailed", "noted" (the ticket
         # says it could not be delivered) or "" (nothing went out)
         self.last_outcome = ""
+        self._sender = None
+        # a person's reply is being sent: after the 24 hours, Messenger and Instagram straight
+        # from Meta take it with the Human Agent tag (messenger_platform), never anything else
+        self.person_replying = False
 
     @property
     def conversation_id(self) -> int:
         return cint(self.row.conversation_id)
+
+    @property
+    def sender(self):
+        """What sends on the chat's connection: Chatwoot, or the channel itself (phase 36.2,
+        helpdesk/channels)."""
+        if self._sender is None:
+            self._sender = channels.sender_for(self)
+        return self._sender
 
     @classmethod
     def for_ticket(cls, ticket: str) -> "ChatConversation | None":
@@ -480,6 +641,7 @@ class ChatConversation:
                 "contact_email",
                 "contact_phone",
                 "chatwoot_contact_id",
+                "channel_customer_id",
                 "identity_verified",
                 "contact",
                 "hd_customer",
@@ -500,6 +662,11 @@ class ChatConversation:
             self.row.inbox_id = cint(details["inbox_id"])
         if sender.get("id"):
             self.row.chatwoot_contact_id = cint(sender["id"])
+        # the customer's id on the channel (a WhatsApp number, a Facebook or Instagram id): when
+        # the channel moves from Chatwoot (phase 36), the customer's chat goes on in this row
+        source_id = str((details.get("contact_inbox") or {}).get("source_id") or "")
+        if source_id.strip():
+            self.row.channel_customer_id = source_id.strip()[:140]
         if (sender.get("name") or "").strip():
             self.row.contact_name = sender["name"].strip()[:140]
         email = validate_email_address((sender.get("email") or "").strip())
@@ -568,12 +735,11 @@ class ChatConversation:
         if self.row.hd_ticket:
             return True
         ticket = self.create_ticket(subject, summary, messages)
-        self.client.post_message(
-            self.conversation_id,
+        self.sender.note(
+            self,
             _("TBO Support ticket #{0} created: {1}").format(
                 ticket, get_url(f"/helpdesk/tickets/{ticket}")
             ),
-            private=True,
         )
         return True
 
@@ -609,13 +775,12 @@ class ChatConversation:
         ]
         if len(remaining) != len(normalize_labels(labels)):
             # otherwise the next change to the chat would open a ticket nobody asked for
-            self.client.set_labels(self.conversation_id, remaining)
-        self.client.post_message(
-            self.conversation_id,
+            self.sender.set_labels(self, remaining)
+        self.sender.note(
+            self,
             _(
                 'Ticket #{0} is closed, so new messages are not added to it. Add the label "{1}" to open a new ticket.'
             ).format(ticket, TICKET_LABEL),
-            private=True,
         )
 
     def add_customer_message(self, message: dict) -> bool:
@@ -655,7 +820,7 @@ class ChatConversation:
     # --- AI first reply ---
 
     def first_reply(self, message: dict) -> bool:
-        if not self.client.bot_token:
+        if not self.sender.can_answer_as_ai:
             # without the bot, people answer in Chatwoot as usual
             return False
         self.answering = message
@@ -668,12 +833,8 @@ class ChatConversation:
         if cint(self.row.ai_reply_count) >= max_replies:
             return self.hand_off(handoff_text())
 
-        message_id = cint(message.get("id"))
         messages = self.fetch_messages() or [message]
-        if any(
-            message_type_of(m) == "incoming" and cint(m.get("id")) > message_id
-            for m in messages
-        ):
+        if self.newer_message_came(message, messages):
             # a newer message is on its way; its job answers with the fuller chat
             return False
         if not ai_receptionist.within_limits(self.settings, self.row):
@@ -700,6 +861,20 @@ class ChatConversation:
             )
             return self.hand_off(failure_text())
         return self.act_on(decision, messages)
+
+    def newer_message_came(self, message: dict, messages: list[dict]) -> bool:
+        """Whether the customer wrote after `message`. Chatwoot numbers messages as they reach
+        it; on a direct channel the time Meta gives decides, the number only breaking a tie
+        (phase 36.3: a retried older message gets the higher number)."""
+        if channels.is_direct(self.row):
+            from helpdesk.channels import direct
+
+            return direct.newer_message(self.row.name, message)
+        message_id = cint(message.get("id"))
+        return any(
+            message_type_of(m) == "incoming" and cint(m.get("id")) > message_id
+            for m in messages
+        )
 
     def act_on(self, decision: dict, messages: list[dict]) -> bool:
         self.lock()
@@ -736,10 +911,10 @@ class ChatConversation:
         """The chat leaves the bot: open for people, and on the hand-off team when one is set."""
         if text:
             self.post_as_ai(text)
-        self.client.toggle_status(self.conversation_id, "open", as_bot=True)
+        self.sender.set_status(self, "open", as_ai=True)
         if cint(self.settings.handoff_team_id):
-            self.client.assign_team(
-                self.conversation_id, cint(self.settings.handoff_team_id), as_bot=True
+            self.sender.assign_team(
+                self, cint(self.settings.handoff_team_id), as_ai=True
             )
         self.set_values({"status": "Open"})
         return True
@@ -749,7 +924,12 @@ class ChatConversation:
         chat's window has closed, never on a chat moved to Support. None when not posted."""
         if not text or not ai_receptionist.may_write(self, self.answering):
             return None
-        return self.client.post_message(self.conversation_id, text, as_bot=True)
+        posted = self.sender.send_text(self, text, as_ai=True)
+        if channels.is_direct(self.row):
+            # Chatwoot's copy of the AI's message comes back by webhook and is kept then; a
+            # direct channel sends no copy, so it is kept now
+            self.keep_posted(posted, None, "AI")
+        return posted
 
     def find_articles(self, messages: list[dict]) -> list[dict]:
         customer_text = [
@@ -910,7 +1090,23 @@ class ChatConversation:
             str(name),
             update_modified=False,
         )
+        self.note_ad(str(name), message)
         return str(name)
+
+    def note_ad(self, ticket: str, message: dict):
+        """The ad the customer came from, on the ticket (phase 36.3: WhatsApp's referral)."""
+        ad = chat_messages.ad_text(
+            (message.get("content_attributes") or {}).get("referral")
+        )
+        if ad:
+            frappe.get_doc(
+                {
+                    "doctype": "HD Ticket Comment",
+                    "reference_ticket": ticket,
+                    "content": f"<p>{escape_html(ad)}</p>",
+                    "commented_by": "Administrator",
+                }
+            ).insert(ignore_permissions=True)
 
     def may_reopen(self, ticket) -> bool:
         """A Resolved ticket within the reopen window; a Closed one never reopens."""
@@ -989,11 +1185,15 @@ class ChatConversation:
             parts.append(f"<p><strong>{escape_html(_('Chat transcript'))}</strong></p>")
             parts.append(text_to_html(transcript))
         channel = CHANNEL_LABELS.get(self.row.channel or "", self.row.channel or "")
-        origin = _("Raised from TBO Chat conversation #{0}").format(
-            self.conversation_id
-        )
-        link = f"{self.settings.base_url}/app/accounts/{cint(self.settings.account_id)}/conversations/{self.conversation_id}"
-        note = f'<a href="{escape_html(link)}">{escape_html(origin)}</a>'
+        if channels.is_direct(self.row):
+            # no TBO Chat page to link to: the chat is in Messages
+            note = escape_html(_("Raised from a chat in Messages"))
+        else:
+            origin = _("Raised from TBO Chat conversation #{0}").format(
+                self.conversation_id
+            )
+            link = f"{self.settings.base_url}/app/accounts/{cint(self.settings.account_id)}/conversations/{self.conversation_id}"
+            note = f'<a href="{escape_html(link)}">{escape_html(origin)}</a>'
         if channel:
             note += f" ({escape_html(channel)})"
         if not self.row.identity_verified:
@@ -1041,9 +1241,14 @@ class ChatConversation:
         text = html_to_chat_text(content)
         if not text:
             return False
-        if self.window_closed():
+        person = sender_type == "Staff"
+        if self.window_closed() and not (person and self.people_may_reply()):
             return self.deliver_after_window(text, author, sender_type, email_text)
-        posted = self.client.post_message(self.conversation_id, text)
+        self.person_replying = person
+        try:
+            posted = self.sender.send_text(self, text)
+        finally:
+            self.person_replying = False
         if posted is None:
             return False
         self.keep_posted(posted, author, sender_type)
@@ -1058,7 +1263,7 @@ class ChatConversation:
                 ai_receptionist.ask_if_fixed(self)
             else:
                 self.post_agent_reply(resolved_text(), sender_type="System")
-        self.client.toggle_status(self.conversation_id, "resolved")
+        self.sender.set_status(self, "resolved")
         self.set_values({"status": "Resolved"})
 
     # --- after the 24-hour window (WhatsApp, Instagram, Facebook; docs/messages.md) ---
@@ -1072,6 +1277,12 @@ class ChatConversation:
             and bool(closes)
             and get_datetime(closes) <= now_datetime()
         )
+
+    def people_may_reply(self) -> bool:
+        """After the 24 hours, a person may still reply on Messenger and Instagram straight from
+        Meta for 7 days, with the Human Agent tag (phase 36.4; chat_messages.people_until)."""
+        until = chat_messages.people_until(self.row)
+        return bool(until) and get_datetime(until) > now_datetime()
 
     def deliver_after_window(
         self,
@@ -1093,8 +1304,8 @@ class ChatConversation:
                 whatsapp_outreach.clean_value(text),
             ]
             content = whatsapp_outreach.render(template, values)
-            posted = self.client.post_template(
-                self.conversation_id,
+            posted = self.sender.send_template(
+                self,
                 content,
                 {
                     "name": template.template_name,
@@ -1140,15 +1351,21 @@ class ChatConversation:
         if not self.row.hd_ticket:
             return
         channel = CHANNEL_LABELS.get(self.row.channel or "", self.row.channel or "")
-        why = (
-            _(
+        if self.row.channel == "Channel::Whatsapp":
+            why = _(
                 "the 24-hour window closed and no ticket update template is set (Settings → TBO Chat)"
             )
-            if self.row.channel == "Channel::Whatsapp"
-            else _(
+        elif not channels.is_direct(self.row):
+            why = _(
                 "the 24-hour window closed; reply by email, or from TBO Chat within 7 days"
             )
-        )
+        elif self.people_may_reply():
+            # an automatic message: only a person's reply may use the Human Agent tag
+            why = _(
+                "the 24-hour window closed; a person may still reply here or in Messages until {0}"
+            ).format(format_datetime(chat_messages.people_until(self.row)))
+        else:
+            why = _("the 24-hour window closed; reply by email")
         # Instagram and Facebook allow nothing automatic after the window (docs/messages.md)
         heading = (
             ""
@@ -1185,12 +1402,10 @@ class ChatConversation:
 
     def fetch_messages(self) -> list[dict]:
         """The latest messages, oldest first; empty when Chatwoot can't be reached."""
-        data = self.client.get_messages(self.conversation_id)
-        messages = (data or {}).get("payload") if isinstance(data, dict) else data
-        if not isinstance(messages, list):
-            return []
-        messages = [m for m in messages if isinstance(m, dict)]
-        messages.sort(key=lambda m: cint(m.get("id")))
+        messages = [m for m in self.sender.history(self) if isinstance(m, dict)]
+        if not channels.is_direct(self.row):
+            # a direct chat's kept messages come in the order they were sent already
+            messages.sort(key=lambda m: cint(m.get("id")))
         return messages[-MAX_TRANSCRIPT_MESSAGES:]
 
 
@@ -1516,7 +1731,7 @@ def on_communication_insert(doc, method=None):
             return
         frappe.enqueue(
             "helpdesk.chatwoot_bridge.post_agent_reply",
-            queue="short",
+            queue=chat_messages.job_queue(),
             communication=doc.name,
             enqueue_after_commit=True,
             now=frappe.flags.in_test,
@@ -1546,7 +1761,7 @@ def on_ticket_update(doc, method=None):
         if conversation:
             frappe.enqueue(
                 "helpdesk.chatwoot_bridge.announce_resolution",
-                queue="short",
+                queue=chat_messages.job_queue(),
                 conversation=conversation,
                 enqueue_after_commit=True,
                 now=frappe.flags.in_test,

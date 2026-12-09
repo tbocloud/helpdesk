@@ -1,0 +1,194 @@
+{
+	"actions": [],
+	"autoname": "field:account_name",
+	"creation": "2026-12-03 12:00:00.000000",
+	"description": "A WhatsApp number, Facebook Page, Instagram account or website that TBO Support connects to directly, without TBO Chat (phase 36). One row per account; its secrets are Password fields.",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"account_name",
+		"connection",
+		"enabled",
+		"column_break_account",
+		"channel_account",
+		"inbox_id",
+		"whatsapp_section",
+		"waba_id",
+		"display_number",
+		"webhook_url",
+		"column_break_whatsapp",
+		"access_token",
+		"app_secret",
+		"verify_token",
+		"human_agent_tag",
+		"section_website",
+		"website_addresses",
+		"website_greeting",
+		"column_break_website",
+		"website_script"
+	],
+	"fields": [
+		{
+			"fieldname": "account_name",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Name",
+			"reqd": 1,
+			"unique": 1
+		},
+		{
+			"fieldname": "connection",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Connection",
+			"options": "WhatsApp\nMessenger\nInstagram\nWebsite",
+			"reqd": 1
+		},
+		{
+			"default": "0",
+			"description": "Off: nothing is received or sent on this account.",
+			"fieldname": "enabled",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Enabled"
+		},
+		{
+			"fieldname": "column_break_account",
+			"fieldtype": "Column Break"
+		},
+		{
+			"description": "WhatsApp: the number's Phone Number ID. Messenger: the Facebook Page's ID. Instagram: the Instagram professional account's ID (the account linked to the Page). Website: made on the first save.",
+			"fieldname": "channel_account",
+			"fieldtype": "Data",
+			"label": "Our Account on the Channel",
+			"reqd": 1
+		},
+		{
+			"description": "Its row in HD Chatwoot Settings → Channels, where In Messages and AI replies are set.",
+			"fieldname": "inbox_id",
+			"fieldtype": "Int",
+			"label": "Channels Row",
+			"no_copy": 1,
+			"read_only": 1
+		},
+		{
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
+			"description": "From Meta (WhatsApp Manager, Meta Business Settings) and the app's settings. The token, the app secret and the verify token are kept encrypted and never shown again.",
+			"fieldname": "whatsapp_section",
+			"fieldtype": "Section Break",
+			"label": "Meta"
+		},
+		{
+			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"description": "Meta: WhatsApp → API Setup. Its approved templates are read from it.",
+			"fieldname": "waba_id",
+			"fieldtype": "Data",
+			"label": "WhatsApp Business Account ID"
+		},
+		{
+			"depends_on": "eval:doc.connection=='WhatsApp'",
+			"description": "The number customers write to, as they see it, for example +91 98765 43210.",
+			"fieldname": "display_number",
+			"fieldtype": "Data",
+			"label": "Display Number"
+		},
+		{
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
+			"description": "Meta's callback URL for this site and channel: give it with the verify token in Meta (docs/messages.md, 36.3 and 36.4).",
+			"fieldname": "webhook_url",
+			"fieldtype": "Data",
+			"label": "Webhook URL",
+			"no_copy": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_whatsapp",
+			"fieldtype": "Column Break"
+		},
+		{
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
+			"description": "WhatsApp: the system user's permanent token. Messenger and Instagram: the Page's token, made by a system user in Meta Business Settings so that it never expires.",
+			"fieldname": "access_token",
+			"fieldtype": "Password",
+			"label": "Permanent Token",
+			"length": 1000
+		},
+		{
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
+			"description": "The Meta app's secret (App settings → Basic): every delivery from Meta is checked with it.",
+			"fieldname": "app_secret",
+			"fieldtype": "Password",
+			"label": "App Secret"
+		},
+		{
+			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
+			"description": "Any long random text you choose; give Meta the same when you set the webhook.",
+			"fieldname": "verify_token",
+			"fieldtype": "Password",
+			"label": "Webhook Verify Token"
+		},
+		{
+			"fieldname": "human_agent_tag",
+			"fieldtype": "Check",
+			"label": "Human Agent tag approved",
+			"depends_on": "eval:in_list(['Messenger', 'Instagram'], doc.connection)",
+			"description": "Tick once Meta has approved the app's Human Agent feature (App Review): a person may then still reply for 7 days after the customer's last message, with Meta's HUMAN_AGENT tag. The AI and automatic messages never use it."
+		},
+		{
+			"fieldname": "section_website",
+			"fieldtype": "Section Break",
+			"label": "Website",
+			"depends_on": "eval:doc.connection=='Website'"
+		},
+		{
+			"fieldname": "website_addresses",
+			"fieldtype": "Small Text",
+			"label": "Website Addresses",
+			"depends_on": "eval:doc.connection=='Website'",
+			"description": "One address per line, like https://teambackoffice.com. The chat bubble works only on these (and on this site, for testing)."
+		},
+		{
+			"fieldname": "website_greeting",
+			"fieldtype": "Small Text",
+			"label": "Greeting",
+			"depends_on": "eval:doc.connection=='Website'",
+			"description": "The bubble's first line. Empty: \"Hi! Ask us anything. We usually answer within a few minutes.\""
+		},
+		{
+			"fieldname": "column_break_website",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "website_script",
+			"fieldtype": "Code",
+			"label": "Script for the Website",
+			"read_only": 1,
+			"options": "HTML",
+			"depends_on": "eval:doc.connection=='Website'",
+			"description": "Paste this line on every page of the website, before </body>. The key in it is public: it only names this account."
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-07 15:30:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Messaging Account",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"export": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"write": 1
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "account_name"
+}

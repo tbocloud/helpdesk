@@ -480,6 +480,499 @@ blocked contact's messages would not reach TBO Support at all).
 
 **How the owner tests phase 32:** `docs/messages-test-guide.md`.
 
+## Phase 36: TBO Support talks to Meta directly
+
+The plan: the design repo's `phases/phase-36.md` (approved 1 Dec 2026). Chatwoot is switched off one channel at a
+time; until a channel moves, Chatwoot carries it as today. The design of step 36.2 (one message shape in, one sender
+out), the reviewer's decisions and what changed while building are in [meta-direct-design.md](meta-direct-design.md).
+
+**On main (9 Dec 2026):** 36.1 to 36.5, without phases 33 to 35 (company knowledge, purposes, voice notes and
+pictures read by the AI) and without 36.6 (Chatwoot's history copied). Two changes for main: "I'll answer" takes a
+direct chat over without asking Chatwoot (our own row is its status), and a Messenger or Instagram file is copied
+from Meta's media servers only (https), each redirect checked before it is followed, as for TBO Chat's own files.
+The ticket page's chat (phase 39) follows the same reply window as the Messages screen: a person may still reply
+while Meta's Human Agent tag allows it, and a direct Instagram or Facebook chat past its window says to reply by email.
+
+### 36.1 Reliability (built)
+
+No setting: nothing a person sees changes, apart from the admins' line on the Messages screen when something was
+lost.
+
+**A queue of its own** (`chat_messages.job_queue`):
+- the jobs that keep and answer customers' messages go to a **`messages`** queue when the server runs one, else to
+  **`short`**, as before:
+  - each TBO Chat delivery (`chatwoot_bridge.process_event`), which keeps the message and gives the AI's answer;
+  - the copy of a customer's files (`chat_messages.copy_files`);
+  - a person's reply on a chat ticket (`post_agent_reply`) and the message when the ticket is resolved
+    (`announce_resolution`);
+- "runs one" means `common_site_config.json` has a `workers` entry named `messages` (Frappe's
+  `get_queues_timeout()` lists it). Frappe refuses a queue it doesn't know, and a queue without a worker never
+  runs, so nothing changes until DevOps adds both.
+
+**For DevOps: the server side.**
+1. In `sites/common_site_config.json`:
+   ```json
+   "workers": {
+     "messages": {"timeout": 300, "background_workers": 2}
+   }
+   ```
+   (the TBO Chat job sets its own 6-minute limit; the others use the queue's 300 seconds, as on `short`).
+2. A worker for it: on a bench run by supervisor, `bench setup supervisor` then `sudo supervisorctl reread` and
+   `sudo supervisorctl update` add a `<bench>-frappe-messages-worker` program (`bench worker --queue messages`), with
+   `background_workers` processes. On a dev bench, `bench setup procfile` adds it to the Procfile.
+3. Restart the bench (`bench restart`): each process reads the queue list once.
+
+**Add the config only together with the worker.** With the entry and no worker, message jobs wait in `messages`
+forever, and the 5-minute check below leaves them alone, since RQ still holds them. To undo, remove the entry and
+restart: new jobs go to `short`; jobs already waiting in `messages` need its worker to finish them. On Press, ask
+whether a bench can run an extra worker queue; if it can't, leave the entry out and add workers to `short` instead.
+
+**Each event worked once:**
+- the delivery's job is queued under the event's own RQ job id (`chatwoot_bridge.event_job_id`), with Frappe's
+  `deduplicate`: RQ never holds two waiting jobs for one event;
+- the job **claims the event** before any work (`claim_event`): one UPDATE from *Queued* to *Processing* where it
+  is still *Queued*, committed at once. Of two jobs for the same event only the one whose UPDATE changed the row
+  goes on; the other does nothing. The claim's time is the event's *modified*;
+- then, as before, *Processed*, *Ignored* or *Failed* (with an Error Log).
+
+**Nothing left behind** (`chatwoot_bridge.requeue_lost_events`, every 5 minutes, while the bridge is on):
+- **lost** means an event of the last 24 hours, older than 10 minutes, still *Queued* (its job never ran) or
+  *Processing* for longer than the job's 6-minute limit (its job died), and whose job **RQ no longer holds**. An
+  event whose job still waits in a long queue (a burst) or still runs is left alone;
+- a lost event is **queued again**; HD Chatwoot Event's **Tries** counts its jobs (1 from the webhook);
+- after **3 tries** it is **Failed**, with the note "Its job was lost 3 times…" and an Error Log ("TBO Chat event …
+  was not processed");
+- events older than 24 hours are left alone: answering a customer's message of days ago would confuse them, and
+  WhatsApp's window has closed. Events kept before 36.1 count as one try;
+- *Processed*, *Ignored* and *Failed* events are never touched;
+- a job a stopped worker was running stays "started" in RQ until RQ's own clean-up marks it failed (after its time
+  limit); the check queues it again after that.
+
+**Shown to admins:** the Messages screen shows admins (who may read HD Chatwoot Event) a red line: "N messages from
+TBO Chat were not processed in the last 7 days. Open the list.", which opens the event list filtered on *Failed*
+(`api/messages.get_failed_events`). It counts every failed event: lost ones and those whose processing raised an
+error.
+
+**Not built:** the load test (200 messages in one minute on demo-tbo with a fake AI). It needs demo-tbo and the
+`messages` worker there, after this is deployed.
+
+**Code:** `helpdesk/chat_messages.py` (`job_queue`), `helpdesk/chatwoot_bridge.py` (`queue_event`, `claim_event`,
+`requeue_lost_events`), `helpdesk/api/messages.py` (`get_failed_events`), `desk/src/pages/messages/Messages.vue`,
+HD Chatwoot Event (the *Processing* status and *Tries*; needs a migrate), `hooks.py`.
+
+**Tests:** `helpdesk/tests/test_message_jobs.py`.
+
+### 36.2 One message shape in, one sender out (built)
+
+**No change in behaviour:** Chatwoot carries every chat as before, call for call. What changed is underneath, so
+that WhatsApp, Messenger, Instagram and the website chat can each be connected directly (36.3 to 36.5).
+
+**One shape in** (`helpdesk/channels/shape.py`): every message reaches Messages as Chatwoot's webhook sends it, the
+shape the whole section already reads. Each connection has an **adapter** that turns its webhook into that shape:
+- Chatwoot's (`channels.chatwoot.ChatwootAdapter`): the signature check, what needs no work and the event key, as
+  before; its payload already is the shape;
+- the direct channels' adapters come in 36.3 to 36.5, with what they share already built
+  (`channels/direct.py`: `customer_message`, `receipt`, `open_conversation`);
+- every connection's deliveries go into the same log (HD Chatwoot Event) and the same queue, claim and 5-minute check
+  (36.1). A delivery holding several messages (Meta's) logs each (`chatwoot_bridge.receive`).
+
+**One sender out** (`channels.sender_for(chat)`): staff replies, internal notes, files, templates, the AI's replies,
+the hand-over, Copilot's progress lines, the resolve message, status changes and WhatsApp outreach all go through
+the chat's sender:
+- **Chatwoot's** (`ChatwootSender`) makes exactly the calls TBO Support made before;
+- **a direct channel's** (`DirectSender`, written per channel from 36.3) numbers each message it sends and keeps the
+  channel's own id on it, so delivery ticks find it. **An internal note is never sent to a direct channel**: it stays
+  in TBO Support. Status, teams and labels are our own row's: nothing to tell the channel;
+- a direct connection whose sender isn't there yet sends nothing, and the Messages screen says why.
+
+**A chat's connection** (HD Chat Conversation):
+- **Connection**: empty means Chatwoot, so every existing chat stays Chatwoot's with no data patch;
+- **Messaging Account** and **Customer's ID on the Channel**: one conversation per customer and account, reopened
+  as Chatwoot reopens one;
+- Chatwoot's webhooks now fill the customer's id on the channel when they carry it (`contact_inbox.source_id`). When
+  a channel moves, the customer's first direct message takes over their Chatwoot chat by that id (on WhatsApp also
+  by the stored number), so their history and ticket go on in the same chat;
+- direct conversations and messages are numbered from 1,000,000,000 (a database sequence, `hd_chat_number_seq`, made
+  on install and migrate), above Chatwoot's numbers, in the same columns;
+- HD Chat Message keeps the channel's own message id (**Channel Message ID**).
+
+**HD Messaging Account** (new, System Manager): one row per WhatsApp number, Facebook Page, Instagram account or
+website TBO Support connects to directly, off by default. Each adds its own row to HD Chatwoot Settings → Channels,
+switched off (In Messages, AI replies); *Load inboxes* keeps these rows, and they never change the rule for TBO
+Chat's inboxes. Each channel's settings and secrets (Password fields) come with it in 36.3 to 36.5.
+
+**For DevOps:** a migrate (new doctype, new fields, the sequence). Nothing to set up.
+
+**Code:** `helpdesk/channels/` (`__init__.py`, `shape.py`, `chatwoot.py`, `direct.py`); the bridge's
+`ChatConversation.sender`, `receive`, `store_delivery` and `handle_event`; `ai_receptionist`, `api/messages`,
+`chat_messages` and `whatsapp_outreach` through the sender; HD Messaging Account; new fields on HD Chat
+Conversation, HD Chat Message, HD Chatwoot Inbox and HD Chatwoot Event.
+
+**Tests:** `helpdesk/tests/test_channels.py`: each Chatwoot sender call against the client call it replaces; a
+test-only direct channel (`connect_fake_channel`, `send_fake_channel` in `test_utils`) giving the same kept message,
+ticket and AI answer as Chatwoot; notes never reaching a direct sender; one conversation per customer; duplicates,
+batches, the takeover, delivery ticks, and a connection without its sender. The modules of phases 32 to 36.1 run
+unchanged.
+
+### 36.3 WhatsApp straight from Meta (built)
+
+Customers' WhatsApp messages come from Meta's WhatsApp Cloud API straight into TBO Support, and replies go straight
+back; Chatwoot keeps carrying every other channel, and the WhatsApp number until its webhook is moved (below).
+Everything after the message comes in is as for a chat through Chatwoot: kept, a Messages ticket, the AI
+receptionist.
+
+**Settings: HD Messaging Account** (desk `/app/hd-messaging-account`, System Manager only), one per WhatsApp number:
+- **Our Account on the Channel**: the number's **Phone Number ID** (not the phone number);
+- **WhatsApp Business Account ID**, **Display Number** (for people), and, in Password fields, the **Permanent Token**,
+  the **App Secret** and a **Webhook Verify Token** you make up;
+- **Webhook URL**: shown, read-only: `https://<site>/api/method/helpdesk.api.meta_messages.whatsapp`;
+- **Off until switched on**. Switching it on checks the ids are digits and the WhatsApp Business Account ID, the token,
+  the app secret and the verify token are there. The secrets are kept encrypted: the form shows asterisks, and no
+  call returns them;
+- its row in HD Chatwoot Settings → **Channels** starts with *In Messages* and *AI replies* off: tick them. Like a
+  TBO Chat inbox, the account works only with HD Chatwoot Settings' *Enabled* and *Messages section* on.
+
+**The webhook** (`helpdesk/api/meta_messages.py`, read by `helpdesk/channels/whatsapp.py`):
+- **GET** (Meta's check of the address): `hub.mode=subscribe` and a `hub.verify_token` equal to an enabled account's
+  verify token (compared in constant time) answer `hub.challenge` as plain text; anything else is 403;
+- **POST** (a delivery): the `X-Hub-Signature-256` header must be the HMAC-SHA256 of the exact body with the app
+  secret of an enabled account (constant time) **before anything in it is read**; else refused (401). Only the
+  numbers of the accounts whose secret signed it are read; another number is ignored. A body over 3 MB is refused
+  (413);
+- each message and each delivery tick becomes one HD Chatwoot Event (source *whatsapp*, keys `wa:<wamid>` and
+  `wa-status:<wamid>:<status>`): Meta's retries are duplicates, and 36.1's queue, claim and 5-minute check cover
+  them. Meta gets its 200 at once; it retries a delivery for up to 7 days while it doesn't.
+
+**What comes in** (`whatsapp.read_message`, then `channels.direct.customer_message`):
+
+| Meta sends | Kept as |
+|---|---|
+| text | the text |
+| image, sticker / audio, voice note / video / document | a file row Image / Audio / Video / File, `source_url = whatsapp-media:<id>`; the caption is the text; a document keeps its file name |
+| location | a Location row (its map link) and "name, address" as the text |
+| contacts | a Contact row per card: "name, phone, email" |
+| reaction | the emoji, replying to the message it reacts to; a reaction taken back is not kept |
+| button (a template's quick reply) / interactive (button or list reply) | the button's title; its payload in `content_attributes.button_payload` |
+| `context` | *Reply To*: the message it answers, when we kept it |
+| `referral` (a click-to-WhatsApp ad or post) | **From an Ad** on the message ("From our ad: headline — text (link, id)") and a note on the Messages ticket |
+| unsupported, or a kind not listed | a line saying WhatsApp didn't pass it on |
+| system (the customer changed number) | not kept |
+
+- **The customer's name** is their WhatsApp profile name (`contacts[].profile.name`), their number `+<wa_id>`.
+- **One chat per number and account**, as Chatwoot does (36.2): the first direct message of a customer **takes over
+  their old Chatwoot chat** on WhatsApp, found by their WhatsApp number (`channel_customer_id`), else by the phone
+  Chatwoot stored; a resolved chat reopens (with the AI where the account's AI replies are on).
+- **Meta's time decides which message is newer** (decision 2): a message keeps Meta's `timestamp` as its *Sent At*,
+  and on a direct chat "a newer message has come" (the AI's first reply, the receptionist) compares *Sent At* first,
+  the number only breaking a tie. A retried older message then never gets an answer meant for the newer one.
+
+**Delivery ticks:** `statuses[]` sent, delivered, read and failed move our message's *Status* forward only; a failed
+one keeps Meta's reason in words (*Why It Failed*), for example "More than 24 hours have passed since the customer
+last wrote: WhatsApp takes only an approved template now."
+
+**Files** (`whatsapp.fetch_media`, from `chat_messages.copy_files`):
+- the copy job asks Meta for the file's address (`GET /<media id>`, good for 5 minutes), checks it, and downloads
+  it with the token, within *Largest file* (HD Chatwoot Settings; Meta's own size is checked before any download);
+- **the token goes only to Meta's media servers, over https**: `lookaside.fbsbx.com`, `lookaside.facebook.com` and
+  `*.fbcdn.net`. Any other address, or a redirect that ends elsewhere, is not read: "Not copied yet: its address
+  isn't Meta's";
+- the file is named from Meta's type (`image-<n>.jpg`, `audio-<n>.ogg`) or the document's own name;
+- a file Frappe won't keep (a damaged picture or PDF fails Frappe's checks) is now noted on the row ("Not copied:
+  the file is damaged") instead of failing the copy job; this holds for Chatwoot's files too;
+
+**Sending** (`whatsapp.WhatsAppSender`, through the chat's sender as every connection's):
+- **text** to the customer's number; over WhatsApp's 4,096 characters it goes in parts;
+- **templates**: name, language and the blanks in order (`{{1}}`, `{{2}}`…; a named blank by its name): the reply
+  box's templates, the ticket update template after the 24 hours, and outreach;
+- **files**: uploaded to `/<phone number id>/media`, then sent by their media id: JPEG and PNG pictures (5 MB),
+  audio (AAC, AMR, MP3, MP4, Ogg; 16 MB), MP4 and 3GPP video (16 MB), anything else as a document (100 MB). Every
+  file is checked before anything is sent. The text is the caption of the first picture, video or document, else it
+  goes first on its own;
+- **notes never reach Meta** (DirectSender.note);
+- the token goes in the Authorization header, never in an address;
+- **Meta's refusals in words** (`whatsapp.error_words`) on the Messages screen, a failed tick and an Error Log
+  ("WhatsApp didn't take a message"):
+
+| Code | In words |
+|---|---|
+| 131047 | More than 24 hours have passed since the customer last wrote: only an approved template now |
+| 131026 | This number can't receive WhatsApp messages |
+| 130429, 131056 | Too many messages (for the number, or to this customer): tried again and still refused |
+| 131048, 131049, 131050 | Limited for spam reports; held back by Meta's marketing limit; the customer stopped marketing messages |
+| 131030 | The test number may only write to the numbers added to it in Meta |
+| 132000, 132001, 132005, 132007, 132012, 132015, 132016 | The template's blanks, language, length, content rules, format, paused or switched off |
+| 190, 10, 200 | The token expired or lacks `whatsapp_business_messaging` / `whatsapp_business_management` |
+| others | "Meta said: …" |
+
+- **Tried again after a wait** (2 s, then 5 s; `graph.retrying`): Meta's busy codes (130429, 131056, 131000, 131016,
+  133004, and the Graph API's own temporary ones) and its server errors. A message whose send got no answer at all
+  is **never sent again**: Meta may have sent it ("it may or may not have gone out").
+
+**Templates and outreach:**
+- WhatsApp outreach sends from the account when HD Chatwoot Settings → **WhatsApp inbox ID** is the account's
+  **Channels Row** number (Settings → TBO Chat → WhatsApp outreach); otherwise it goes through Chatwoot as before;
+- the lead's chat is found or made in TBO Support (`start_chat`: nothing is asked of Meta, an old Chatwoot chat is
+  taken over by the number; the ids the ERP remembers are Chatwoot's and are not needed), the message is kept in
+  Messages at once, and its ticks reach the ERP as before;
+- the approved templates are read from Meta (`/<WhatsApp Business Account ID>/message_templates`, every page) on
+  *Read from TBO Chat* in that settings page and **every day** (`whatsapp_outreach.refresh_templates`), into the same
+  template table the reply box and outreach use.
+
+**Not built:** the Messages chat thread doesn't show the ad line yet (the ticket and the AI have it); Meta's other
+webhook fields (template status, account updates) are not read; several WhatsApp accounts share one template table.
+
+**For DevOps:** a migrate (new fields on HD Messaging Account and HD Chat Message). The webhook is public by design:
+Meta can't sign in, so every call must prove itself (verify token or signature).
+
+**Code:** `helpdesk/channels/whatsapp.py`, `helpdesk/api/meta_messages.py`, `integrations/meta/graph.py` (`call`,
+`retrying`), `chat_messages` (`copy_one`'s media fetchers, `download`, `save_copy`, `ad_text`), the bridge's
+`newer_message_came` and `note_ad`, `channels.direct.newer_message`, `whatsapp_outreach` (`inbox_ready`,
+`keep_direct`, `refresh_templates`).
+
+**Tests:** `helpdesk/tests/test_whatsapp_direct.py` (deliveries shaped like Meta's documented examples, anonymised;
+a fake Graph API and media download): the GET check, signatures, every kind and tick, duplicates, the takeover,
+Meta's time, files (hosts, redirects, sizes), each send with the words and the retries, templates' pages, outreach,
+the settings, "I'll answer" on a direct chat, and one message all the way through (kept, ticket, the
+receptionist's answer sent on WhatsApp).
+
+#### The owner's steps in Meta for demo-tbo
+
+Never paste a token or secret into chat, a ticket or a document: only into the HD Messaging Account form.
+
+1. **Deploy and migrate** demo-tbo with this code. In HD Chatwoot Settings, *Enabled* and *Messages section* are on.
+2. **The test number.** developers.facebook.com → My Apps → the Meta app that carries TBO's WhatsApp (the one
+   Chatwoot uses) → **WhatsApp → API Setup**. Meta's free test number is there. Write down its **Phone number ID**
+   and the **WhatsApp Business Account ID** under it. Under *To*, add the phones that may get test messages (up to
+   5; each confirms with a code).
+3. **A permanent token.** business.facebook.com → Business settings → Users → **System users** → the existing one or
+   *Add* (Admin) → **Assign assets**: the app (full control) and the WhatsApp account (full control; for the test
+   number, its test WhatsApp Business Account) → **Generate new token**: the app, expiry **Never**, permissions
+   **`whatsapp_business_messaging`** and **`whatsapp_business_management`** → copy it (Meta shows it once). If the
+   test account can't be assigned, API Setup's temporary token (24 hours) is enough for a first try.
+4. **The app secret.** developers.facebook.com → the app → App settings → Basic → **App secret** → Show → copy.
+5. **The account in TBO Support.** demo-tbo → `/app/hd-messaging-account/new`: Name (e.g. *WhatsApp test*),
+   Connection **WhatsApp**, *Our Account on the Channel* = the **Phone number ID**, the WhatsApp Business Account ID,
+   the display number, the token, the app secret, and a **verify token** you make up (long and random) → tick
+   **Enabled** → Save. Note its **Webhook URL** and **Channels Row**.
+6. **Channels.** HD Chatwoot Settings → Channels → the account's row: tick **In Messages**, and **AI replies** if the
+   AI should answer.
+7. **Point the test number at demo-tbo, and only it**, once its account is saved and *Enabled*. Meta sends a number's
+   messages to the first callback it finds: the **number's own**, then the WhatsApp Business Account's override, then
+   the app's own callback. Chatwoot sets a callback on each number it connects, so the number's own wins, and an
+   override on the account (`/<WABA_ID>/subscribed_apps`) moves nothing (Arun, 7 Dec 2026). The app's own callback
+   is Chatwoot's and carries the live number: don't change it. Change the number's (a terminal, or Graph API
+   Explorer with the token). The app must be subscribed to the account (`GET .../<TEST_WABA_ID>/subscribed_apps`
+   lists it); a Chatwoot number already is. First note the number's callback now, for the way back: it is under
+   `phone_number` in the answer.
+   ```
+   curl "https://graph.facebook.com/v27.0/<PHONE_NUMBER_ID>?fields=webhook_configuration" \
+     -H "Authorization: Bearer <PERMANENT_TOKEN>"
+   curl -X POST "https://graph.facebook.com/v27.0/<PHONE_NUMBER_ID>" \
+     -H "Authorization: Bearer <PERMANENT_TOKEN>" -H "Content-Type: application/json" \
+     -d '{"webhook_configuration": {"override_callback_uri": "<Webhook URL>", "verify_token": "<the verify token>"}}'
+   ```
+   The answer is `{"success": true}`, and the first command then shows the Webhook URL under `phone_number`.
+   Checked against Meta's page "Override callback URL"
+   (developers.facebook.com/docs/whatsapp/embedded-signup/webhooks/override, 7 Dec 2026). Only message webhooks
+   (`messages` and the like, with their ticks) follow it; template status and account webhooks always go to the
+   app's own callback, which is fine: TBO Support reads the approved templates from Meta itself.
+   **Back to Chatwoot:** the same `POST` with the callback noted and Chatwoot's verify token for that inbox, typed
+   straight into the command. Or `{"webhook_configuration": {"override_callback_uri": ""}}` removes the number's own
+   callback, and Meta falls back to the account's override, if any, then the app's callback: only when the first
+   command showed Chatwoot's address there too. **Never `DELETE`** `/<WABA_ID>/subscribed_apps`: it unsubscribes the
+   app from the account entirely.
+8. **The `messages` field.** The app → WhatsApp → Configuration → Webhook fields → **messages → Subscribe** (on
+   already for Chatwoot's app: check it).
+9. **Try it** from one of the added phones: a text, a picture, a voice note, a location, a reply to our message, a
+   reaction. Each shows in Messages (WhatsApp) with its ticket; the AI answers on the phone where it is on; a reply
+   from Messages arrives with its ticks; after 24 hours of silence only a template goes.
+10. **Outreach and templates (optional).** Settings → TBO Chat → WhatsApp outreach: *WhatsApp inbox ID* = the
+   account's Channels Row → *Read from TBO Chat* reads the approved templates from Meta (the test account has
+   `hello_world`).
+
+#### Moving the live number from Chatwoot (later, at night, after a backup)
+
+1. A second HD Messaging Account for the live number: its Phone number ID and WhatsApp Business Account ID, the same
+   app's secret, the system user's permanent token (assigned the live WhatsApp account), a new verify token;
+   Enabled; its Channels row ticked. On the live hub this is the owner's step (guidance only).
+2. Move **only the live number's own callback**, as in step 7, with the live hub's Webhook URL: note it with the
+   `GET`, then `POST /v27.0/<LIVE_PHONE_NUMBER_ID>` with `webhook_configuration`. Meta then sends the number's messages
+   to TBO Support; the app's own callback stays Chatwoot's, so nothing else moves.
+3. Check a message from a phone arrives, in the customer's old chat (the takeover).
+4. Outreach: *WhatsApp inbox ID* = the new account's Channels Row, then *Read from TBO Chat*.
+5. **The way back:** as in step 7, put the live number's noted callback back (Chatwoot's verify token typed straight
+   into the command); **never `DELETE`** `/<LIVE_WABA_ID>/subscribed_apps` (that unsubscribes the app from the
+   account). Then switch the account off and set *WhatsApp inbox ID* back to Chatwoot's inbox. What came in meanwhile stays in TBO
+   Support.
+
+### 36.4 Facebook Messenger and Instagram straight from Meta (built)
+
+Customers' Facebook Messenger and Instagram messages come from Meta straight into TBO Support, and replies go
+straight back. Both come through Meta's Messenger Platform with the Facebook Page's token: the Instagram account is
+the Instagram professional account linked to the Page (Facebook Login; Meta no longer lets new apps use Instagram
+Login). Chatwoot keeps carrying both until their webhooks are moved (below). As with WhatsApp, everything after the
+message comes in is as for a chat through Chatwoot. The owner's decisions (4 Dec 2026): Instagram through the Facebook app; after
+the 24 hours a person may reply for 7 days, once Meta approves the Human Agent tag; a reply typed in Meta Business
+Suite or the Instagram app is kept, and the AI stops.
+
+**Settings: HD Messaging Account** (desk `/app/hd-messaging-account`, System Manager only), one per Facebook Page
+(*Connection* Messenger) and one per Instagram account (*Connection* Instagram):
+- **Our Account on the Channel**: the **Page ID**, or the **Instagram account ID** (the professional account linked to
+  the Page);
+- in Password fields: the **Page token** (a system user's token for the Page, which doesn't expire; the Instagram
+  account uses its Page's), the **App Secret** and a **Webhook Verify Token** you make up;
+- **Human Agent tag approved**: tick it only once Meta has approved the app's *Human Agent* permission (App Review,
+  which needs Business Verification). Until then nothing goes out after the 24 hours;
+- **Webhook URL** (read-only): `https://<site>/api/method/helpdesk.api.meta_messages.messenger` for Messenger,
+  `…meta_messages.instagram` for Instagram. In the Meta app, the *Page* webhook (Messenger) and the *Instagram*
+  webhook take these addresses, with their message fields (messages, postbacks, reactions, deliveries and reads,
+  referrals, and Messenger's message echoes); the Page is subscribed to the app;
+- **Off until switched on**. Switching it on checks the id is digits and the token, the app secret and the verify
+  token are there. The secrets are kept encrypted, as WhatsApp's;
+- its row in HD Chatwoot Settings → **Channels** starts with *In Messages* and *AI replies* off: tick them.
+
+**The webhook** (`helpdesk/api/meta_messages.py`, read by `helpdesk/channels/messenger_platform.py`), as WhatsApp's:
+- **GET**: a `hub.verify_token` equal to the verify token of an enabled account **of that channel** answers the
+  challenge; anything else is 403;
+- **POST**: the `X-Hub-Signature-256` signature must be that of an enabled account of that channel, before anything
+  is read (a WhatsApp app's secret never opens Messenger). Only the Pages or Instagram accounts whose secret signed it
+  are read. Over 3 MB is refused (413);
+- each item of `entry[].messaging` becomes one HD Chatwoot Event (source *messenger* or *instagram*; keys
+  `ms:<mid>` / `ig:<mid>`, ticks `ms-status:<mid>:<status>`, a Messenger read `ms-read:<customer>:<time>`), queued
+  like WhatsApp's.
+
+**What comes in** (`messenger_platform.read_message`, then `channels.direct.customer_message`):
+
+| Meta sends | Kept as |
+|---|---|
+| text | the text |
+| image / audio / video / file | a file row Image / Audio / Video / File by its address on Meta's servers, copied by the copy job (no token; only `*.fbcdn.net`, `*.cdninstagram.com`, `lookaside.fbsbx.com`, `lookaside.facebook.com` and `cdn.fbsbx.com`, over https) |
+| a shared post or reel, a link | a Share row with its title and address |
+| a story that mentions us | a Story row: its media isn't kept (Meta's rule) |
+| a reply to our story | the text, after "(A reply to our story)" |
+| `reply_to` | *Reply To*: the message it answers, when we kept it |
+| reaction | the emoji, replying to the message it reacts to; a reaction taken back is not kept |
+| a button tap (postback) / a quick reply | the button's title / the text; the payload in `content_attributes.button_payload` |
+| an ad's `referral` (click-to-Messenger or click-to-Instagram), on the message or just before it | **From an Ad** ("From our ad: <ad title> (id <ad id>)"), as WhatsApp's; an m.me link is not an ad |
+| a message the customer took back, other events | not kept |
+
+- **The customer's name** comes from Meta's profile, asked once per chat and never holding the message up: Messenger's
+  first and last name (the app needs *Business Asset User Profile Access*), Instagram's name, else `@username`. When
+  Meta gives none: "Facebook user" or "Instagram user".
+- **One chat per customer and account**: the first direct message takes over the customer's old Chatwoot chat on that
+  channel, found by their id on the channel. On Messenger the id is the one Chatwoot kept; on Instagram through the
+  Facebook app it may differ, so an old Instagram chat may start afresh.
+- **A reply typed outside TBO Support** (Meta Business Suite, the Instagram app) comes back as an echo: it is kept as a
+  staff reply without a name, and the chat goes to *Open*, so the AI stops answering it (decision 3). The echo of our
+  own message is skipped.
+- **Delivery ticks**: Messenger says which messages were delivered; a read covers every message of ours up to a time
+  (Messenger) or up to a message (Instagram). Ticks move forward only.
+
+**Sending** (`MessengerSender`, `InstagramSender`):
+- **text**: Messenger 2,000 characters, Instagram 1,000 bytes a message; a longer text goes in parts, cut at a line
+  break or a space;
+- **files**: Messenger takes each file uploaded with its message (25 MB). Instagram fetches the file from a link:
+  PNG and JPEG pictures (8 MB), audio, MP4/MOV/AVI/WebM/Ogg video and PDFs (25 MB); any other kind isn't sent
+  ("Instagram takes only pictures, voice notes, videos and PDFs"). The file is a private copy attached to the
+  account, served by `helpdesk.api.meta_messages.file` through a signed link that works for 15 minutes, and removed a
+  day later (daily clean-up);
+- **no templates**; **notes never reach Meta**;
+- **the 24 hours**: within them a reply goes as a reply (`RESPONSE`). After them, **only a person's reply** (the
+  Messages reply box, or a reply on the ticket) goes, with Meta's `HUMAN_AGENT` tag, until 7 days after the
+  customer's last message, and only when *Human Agent tag approved* is ticked. Never the AI, never an automatic
+  message (the resolved notice, "Is it fixed?"): those go by email or stay a note on the ticket, as before;
+- **Meta's refusals in words** (`messenger_platform.error_words`) on the Messages screen and in an Error Log
+  ("Facebook didn't take a message" / "Instagram didn't take a message"):
+
+| Code | In words |
+|---|---|
+| 10 / 2018278, 2534022 | More than 24 hours have passed since the customer last wrote (a person may reply for 7 days only once Meta approves the Human Agent tag) |
+| 200 / 2018028 | The app may message only people with a role on it until it is live and approved |
+| 551, 1545041, 2018108 | This person isn't receiving messages from us right now |
+| 2018109 | The file is too big |
+| 2018008 | Meta couldn't fetch the file from TBO Support |
+| 613, 2018338 | Too many messages, or too many with the Human Agent tag: tried again, still refused |
+| 190 | Meta refused the Page token: add a new one |
+| 10, 200 (others) | The Page token needs pages_messaging (and Instagram messaging for Instagram) |
+
+**The Messages screen:** in the 7 days the window badge is orange, "People only: N d left", and the reply box says
+"Only a person may reply now, until <time> (Meta's Human Agent tag); the AI doesn't." After them, or without the tag,
+the reply box closes with "reply by email".
+
+**Moving a Page from Chatwoot:** add the account (off), tick its Channels row, then point the Meta app's webhook at
+the address above and switch the account on. Meta has one webhook address per app for Pages and one for Instagram:
+moving it moves every Page of that app. Test first with the test app in development mode, a test Page and its linked
+Instagram account, and testers who have a role on the app (until App Review, Meta lets the app message only them).
+
+**Not in 36.4:** comments on posts and private replies, Instagram Login, typing dots, the persistent menu and ice
+breakers.
+
+### 36.5 Website chat straight to TBO Support (built)
+
+Our own chat bubble for a website: one script line on the site, and the visitor's chat comes straight into TBO
+Support; replies go straight back. No Chatwoot, no outside service. As with WhatsApp, everything after the message
+comes in is as for a chat through Chatwoot: kept, a Messages ticket, the AI receptionist. The owner's decisions
+(4 Dec 2026): a staff reply the visitor hasn't seen is emailed after 2 minutes; a browser remembers its chat for 30
+days; no recognition of signed-in customers for now.
+
+**Settings: HD Messaging Account** (desk `/app/hd-messaging-account`, System Manager only), one per website:
+- **Connection** *Website*. **Our Account on the Channel** is made on the first save: a random public key that names
+  the account in the bubble's calls (not a secret: it is in the website's page);
+- **Website Addresses**: the site's addresses, one per line (`https://www.example.com`). They are kept as origins
+  (https, no path); only a local address may be `http`, for testing. The bubble works only on these addresses (and on
+  TBO Support itself, for the test page). Switching the account on needs at least one;
+- **Greeting** (optional): the first line the bubble shows; empty shows "Hi! Ask us anything. We usually answer
+  within a few minutes.";
+- **Script for the Website** (read-only): the one line to paste on the website, before `</body>`:
+  `<script src="https://<site>/assets/helpdesk/js/tbo-chat.js" data-key="<key>" async></script>`;
+- its row in HD Chatwoot Settings → **Channels** starts with *In Messages* and *AI replies* off: tick them, as for
+  WhatsApp. HD Chatwoot Settings' *Enabled* and *Messages section* must be on.
+
+**Trying it before the website has the line:** a System Manager opens
+`https://<site>/api/method/helpdesk.api.website_chat.test_page?key=<key>`, a page of TBO Support with the bubble on it,
+working as it will on the website.
+
+**What the visitor sees** (`helpdesk/public/js/tbo-chat.js`: plain JavaScript in its own shadow DOM, so the site's
+styles don't touch it and it doesn't touch the site's):
+- a round button, bottom right ("Chat with us"). Opened the first time: the greeting and a short form, name and
+  email; then the chat;
+- their messages, ours (with the first name of whoever answered) and the AI's ("TBO AI"). Notes are never shown;
+- a paperclip ("Send a picture or PDF", 10 MB at most), with the typed text as its caption;
+- new messages every 4 seconds while it is open; while closed, every 30 seconds, with a red dot when something new
+  came;
+- the chat is remembered in the browser for 30 days after the visitor was last seen; after that, or in another
+  browser, they start a new chat (the old one stays in TBO Support).
+
+**What staff see:** the chat in Messages like any other, under the website account's name, and its ticket. A reply is
+typed as for WhatsApp; it isn't sent anywhere: it is kept, and the bubble fetches it. Our files reach the visitor as
+links that expire after an hour (the bubble gets fresh links with every fetch).
+
+**A reply the visitor hasn't seen** (checked every minute): a staff reply (not the AI's, not a note) that the visitor
+hasn't fetched 2 minutes after it was kept is emailed to the address they gave, once, from the site's outgoing email
+account, with **Continue the chat**: a link to the page the chat started on, which opens the same chat in that
+browser. The link works once, for 7 days; using it gives that browser a new secret, so an older copy of the link
+opens nothing. Replies older than 24 hours aren't emailed any more.
+
+**Safety:**
+- every call names the account's key, and the browser's *Origin* must be one of its addresses; the answer allows
+  that address only. The calls are simple cross-site requests (no preflight), with the visitor's id and secret in the
+  body, never in the address;
+- the visitor's secret is random (32 bytes); TBO Support keeps only its hash (HD Website Visitor), compared in
+  constant time;
+- limits per IP address and per visitor (`LIMITS` in `helpdesk/channels/website.py`: new chats 10 an hour per
+  address; messages 15 a minute and 300 a day per visitor; files 20 a day), a hidden trap field that only robots fill
+  in (answered as if kept; nothing is kept), 4,000 characters a message;
+- files are known by their first bytes, never their name: PNG, JPEG, GIF, WebP and PDF only. A visitor's file is kept
+  private, attached to them, and copied onto their message by the same job as WhatsApp's; a file link serves a picture
+  or a PDF only, never a page that could run a script;
+- the bubble shows every message as text, never as HTML.
+
+**Clean-up** (daily): a visitor's uploads once their message has its own copy (after a day), and visitors forgotten
+30 days ago. Their chats and tickets stay.
+
+**Not in 36.5:** recognising a signed-in customer (a signed token from their ERP), typing dots, and a visitor's
+history across browsers.
+
 ## Phase 39: each channel's own look (built)
 
 A chat shows in the colours and bubble shapes its customer sees, so staff know the channel at a glance. The owner
