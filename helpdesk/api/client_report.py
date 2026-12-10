@@ -311,10 +311,7 @@ def delivery_sections(social: dict, first) -> dict:
     return {
         "compared": compared_with(first, len(social["days"])),
         "summary": delivery_summary(social),
-        "totals": {
-            field: change_pct(social["platforms"], field)
-            for field in ("reach", "engagements")
-        },
+        "cards": kpi_cards(social),
         "bars": [reach_bars(platform, social) for platform in social["series"]],
         "weeks": weekly_follows(social),
         "interactions": interaction_shares(social["platforms"]),
@@ -323,6 +320,73 @@ def delivery_sections(social: dict, first) -> dict:
         "audience": audience_tables(social["audience"].get("Instagram") or {}),
         "top_posts": pdf_posts(social["by_engagement"]),
     }
+
+
+def kpi_cards(social: dict) -> list[dict]:
+    """The PDF's four number cards, as the page has them: the total with its change on
+    the period before, a line on what it is, and each platform's part with its own
+    change."""
+    platforms = social["platforms"]
+
+    def split(value, field=None):
+        return [
+            {
+                "platform": p["platform"],
+                "value": value(p),
+                "change": change_pct([p], field) if field else None,
+            }
+            for p in platforms
+        ]
+
+    def total(field):
+        return sum(p["current"][field] for p in platforms)
+
+    with_followers = [p for p in platforms if p["followers"] is not None]
+    counted = [p for p in platforms if p["follows_counted"]]
+    net = sum(p["current"]["net_follows"] for p in counted)
+    rate = social["engagement_rate"]
+    return [
+        {
+            "label": _("Total followers"),
+            "value": f"{sum(p['followers'] for p in with_followers):,}"
+            if with_followers
+            else "—",
+            "change": None,
+            "sub": _("{0} new followers in the period").format(f"{net:+,}")
+            if counted
+            else _("Instagram gives follows only from 100 followers."),
+            "split": split(
+                lambda p: "—" if p["followers"] is None else f"{p['followers']:,}"
+            ),
+        },
+        {
+            "label": _("Reach"),
+            "value": f"{total('reach'):,}",
+            "change": change_pct(platforms, "reach"),
+            "sub": _("Views: {0}").format(f"{total('views'):,}"),
+            "split": split(lambda p: f"{p['current']['reach']:,}", "reach"),
+        },
+        {
+            "label": _("Engagements"),
+            "value": f"{total('engagements'):,}",
+            "change": change_pct(platforms, "engagements"),
+            "sub": _("Likes, comments, shares and saves"),
+            "split": split(lambda p: f"{p['current']['engagements']:,}", "engagements"),
+        },
+        {
+            "label": _("Engagement rate"),
+            "value": "—" if rate is None else f"{rate}%",
+            "change": None,
+            "sub": _("No post in this period has reach from Meta yet.")
+            if rate is None
+            else _("Interactions on posts per person they reached"),
+            "split": split(
+                lambda p: "—"
+                if p["engagement_rate"] is None
+                else f"{p['engagement_rate']}%"
+            ),
+        },
+    ]
 
 
 def change_pct(platforms: list[dict], field: str) -> int | None:
