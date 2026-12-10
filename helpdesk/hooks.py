@@ -356,6 +356,9 @@ doc_events = {
             "helpdesk.inbox_purposes.on_ticket_insert",
         ],
         "on_update": [
+            # a chat only its team sees isn't given back to anyone else (before the "*" hooks'
+            # assignment rule; docs/messages.md)
+            "helpdesk.inbox_purposes.on_ticket_update",
             "helpdesk.chatwoot_bridge.on_ticket_update",
             # a ticket the customer gave to a person: its chat asks "Is it fixed?" (testing fixes 2)
             "helpdesk.copilot.conversation.on_ticket_update",

@@ -574,8 +574,6 @@ def place(ticket: str, team: str | None, purpose, person: str | None, values, by
     from helpdesk.automation import as_automation_user
 
     give(ticket, person, replace_people=bool(by), team=team)
-    if purpose:
-        drop_finished_outsiders(ticket, purpose.name)
     doc = frappe.get_doc(TICKET, str(ticket))
     if team:
         values["agent_group"] = team
@@ -643,12 +641,20 @@ def drop_outsiders(ticket: str, team: str, people_too: bool = False):
             cancel_todo(ticket, todo)
 
 
+def on_ticket_update(doc, method=None):
+    """Every save of a ticket of a purpose only its team sees, before Frappe's assignment rule
+    (a ticket's own hooks run before the `*` ones): `drop_finished_outsiders`."""
+    if doc.get("custom_purpose") and purposes_switched_on():
+        drop_finished_outsiders(doc.name, doc.custom_purpose)
+
+
 def drop_finished_outsiders(ticket: str, purpose: str):
     """A ticket of a purpose only its team sees: the finished assignments (Closed) of people who
     may not see it are withdrawn (Cancelled). Frappe's assignment rule reopens every Closed one
-    when the ticket is saved under a rule whose close condition isn't met, at the move or any
-    later save, and an open assignment lets its person see the chat. Quietly: they finished it,
-    and a Closed one isn't in the ticket's assignment list."""
+    when the ticket is saved under a rule whose close condition isn't met, and a rule whose close
+    condition is met closes every ToDo, withdrawn ones too; an open assignment lets its person
+    see the chat. So this runs at every save, before the rule. Quietly: they finished it, and a
+    Closed one isn't in the ticket's assignment list."""
     private = private_teams()
     if purpose not in private:
         return

@@ -612,8 +612,9 @@ Language, Name and Company given) and the ticket (**Purpose**, **Purpose the AI 
   assignment to someone outside it goes anyway (it would keep a chat only that team sees open to them); when a
   person changes the purpose, everyone outside the new team's assignment goes too. Each is withdrawn by its own ToDo.
   On a purpose only its team sees, the **finished** (Closed) assignments of everyone else who may not see it are
-  withdrawn too, quietly: Frappe's assignment rule reopens every Closed one whenever the ticket is saved, which would
-  open the chat to them again (`inbox_purposes.drop_finished_outsiders`).
+  withdrawn too, quietly, at every save of the ticket before Frappe's assignment rule runs: the rule reopens every
+  Closed one, and a rule with a close condition closes withdrawn ones too, which would open the chat to them again
+  after a close and reopen (`inbox_purposes.on_ticket_update`).
 - **Salespeople** may take Messages chats: the Sales wall still keeps Support tickets and tasks from them
   (`tasky/permissions.check_sales_assignment`), but a Messages ticket is worked in Messages, which the sales team uses.
 - **Who works Messages:** with purposes on, the members of every purpose's team too (`chat_messages.can_use`).

@@ -1237,6 +1237,38 @@ class TestJobs(PurposesCase):
         # the team's own stays theirs
         self.assertNotEqual(frappe.db.get_value("ToDo", hrs, "status"), "Cancelled")
 
+    def test_a_withdrawn_assignment_stays_withdrawn_through_close_and_reopen(self):
+        # review of #463: a rule whose close condition is met closes every ToDo, withdrawn ones
+        # too, and the next save reopens them all
+        from helpdesk.test_utils import make_ticket
+
+        rule = frappe.get_doc(
+            "Assignment Rule",
+            frappe.db.get_value("HD Team", self.hr_team, "assignment_rule"),
+        )
+        rule.close_condition = "status == 'Closed'"
+        rule.save(ignore_permissions=True)
+        ticket = make_ticket(subject="A job question")
+        name = str(getattr(ticket, "name", ticket))
+        fronts = self.finished(name, self.front)
+        inbox_purposes.place(
+            name,
+            self.hr_team,
+            inbox_purposes.get(self.jobs),
+            self.hr,
+            {"custom_purpose": self.jobs},
+        )
+        for status in ("Closed", "Open"):
+            doc = frappe.get_doc("HD Ticket", name)
+            doc.status = status
+            doc.save(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value("ToDo", fronts, "status"), "Cancelled")
+        self.assertFalse(
+            frappe.has_permission(
+                "HD Ticket", doc=frappe.get_doc("HD Ticket", name), user=self.front
+            )
+        )
+
     def test_a_finished_assignment_stays_for_a_purpose_every_team_sees(self):
         from helpdesk.test_utils import make_ticket
 
