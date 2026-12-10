@@ -124,9 +124,12 @@ with the page.
 
 **Download PDF** sends the Delivery report's own PDF
 (`client_report.export_delivery_pdf(customer, from_date, to_date)`, template
-`helpdesk/templates/delivery_report_pdf.html`, the same check as the page): the summary
-sentence and what it is compared with; per platform and both together, followers, new
-followers, reach, views and engagements with their change, the engagement rate; daily reach
+`helpdesk/templates/delivery_report_pdf.html`, the same check as the page), laid out
+like the page (owner's feedback, 2026-12-10: the plain tables weren't attractive): a brand
+header band with the client, period, accounts and the summary sentence; the page's four
+number cards (`kpi_cards`: Total followers, Reach, Engagements, Engagement rate, each with
+its change chip, ▲/▼ and the sign, and each platform's part); then cards with Instagram
+pink and Facebook blue; daily reach
 as bars per platform; new followers per week; engagement rate by post format; what people
 did; profile actions with why a number is N/A; the best-time grid in four shades with the
 rate in each cell; the Instagram audience by age, gender and the 10 largest cities; the top
