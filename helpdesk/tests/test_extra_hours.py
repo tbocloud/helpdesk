@@ -19,6 +19,10 @@ PM = ("pm.extra@extra-hours.example", "Anjali Pillai")
 LEAD = ("lead.extra@extra-hours.example", "Rahul Nair")
 COORDINATOR = ("coord.extra@extra-hours.example", "Divya Menon")
 DEV = ("dev.extra@extra-hours.example", "Meera Joseph")
+# the Project Manager role, on the team as a plain member: decides extra hours only
+TEAM_PM = ("team.pm.extra@extra-hours.example", "Arjun Menon")
+# the Project Manager role, not on the team
+OTHER_PM = ("other.pm.extra@extra-hours.example", "Sneha Varghese")
 WHY = "The client's chart of accounts had 300 more ledgers than agreed"
 
 
@@ -32,7 +36,8 @@ class TestExtraHours(FrappeTestCase):
         self.yesterday = self.today - timedelta(days=1)
         self.addCleanup(frappe.set_user, "Administrator")
 
-        make_tasky_user(*PM, roles=("Project Manager",))
+        for user in (PM, TEAM_PM, OTHER_PM):
+            make_tasky_user(*user, roles=("Project Manager",))
         for user in (LEAD, COORDINATOR, DEV):
             make_tasky_user(*user)
         self.project = make_project(
@@ -41,6 +46,7 @@ class TestExtraHours(FrappeTestCase):
                 (LEAD[0], "Developer"),
                 (COORDINATOR[0], "Project Coordinator"),
                 (DEV[0], "Developer"),
+                (TEAM_PM[0], "Developer"),
             ],
             owner=PM[0],
         ).name
@@ -176,6 +182,50 @@ class TestExtraHours(FrappeTestCase):
         )
         self.assertGreaterEqual(approved.from_time, first_today.to_time)
         self.assertTrue(self.told(DEV[0]))
+
+    def test_a_project_manager_on_the_team_decides_extra_hours(self):
+        self.over()
+        detail = run_as_user(
+            TEAM_PM[0], lambda: tasky.get_project_detail(project=self.project)
+        )
+        self.assertTrue(detail["can_decide_extra_hours"])
+        self.assertFalse(detail["can_manage"])
+        # the role alone, off the team, isn't enough
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(
+                OTHER_PM[0],
+                lambda: tasky.approve_task(task=self.task, approve_extra_hours=1),
+            )
+
+        result = run_as_user(
+            TEAM_PM[0],
+            lambda: tasky.approve_task(task=self.task, approve_extra_hours=1),
+        )
+
+        self.assertEqual(result["status"], "Completed")
+        self.assertEqual(self.logged(), {self.yesterday: 3, self.today: 1.5})
+
+    def test_a_project_manager_on_the_team_declines_extra_hours(self):
+        self.over()
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(
+                OTHER_PM[0],
+                lambda: tasky.decline_extra_hours(self.task, "Not agreed"),
+            )
+
+        result = run_as_user(
+            TEAM_PM[0],
+            lambda: tasky.decline_extra_hours(self.task, "Out of scope; raise a CR"),
+        )
+
+        self.assertEqual(result["status"], "Completed")
+        self.assertEqual(self.logged(), {self.yesterday: 3, self.today: 1})
+
+    def test_a_project_manager_on_the_team_doesnt_approve_other_reviews(self):
+        # no hours over the estimate: signing off stays with whoever runs the tasks
+        frappe.db.set_value("Task", self.task, "status", "Pending Review")
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(TEAM_PM[0], lambda: tasky.approve_task(task=self.task))
 
     def test_the_board_card_knows_the_hours_waiting(self):
         # its one-click Approve opens the task instead, where the reason shows
