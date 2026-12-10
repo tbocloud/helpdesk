@@ -77,7 +77,7 @@
           </p>
           <p class="pl-6 text-p-sm text-ink-gray-5">
             {{
-              canManage
+              canDecideExtraHours
                 ? __(
                     "Approve logs them for {0}; Decline completes the task without them.",
                     detail.extra_hours_by_name || __("the assignee")
@@ -421,6 +421,10 @@ const projectLoaded = computed(
 const canManage = computed(
   () => projectLoaded.value && !!projectAccess.data?.can_manage
 );
+// approves or declines hours over a task's estimate (docs/extra-hours.md)
+const canDecideExtraHours = computed(
+  () => projectLoaded.value && !!projectAccess.data?.can_decide_extra_hours
+);
 // runs the project's tasks: managers, the lead and coordinators
 const canCoordinate = computed(
   () => projectLoaded.value && !!projectAccess.data?.can_coordinate
@@ -574,7 +578,6 @@ const dialogActions = computed(() => {
         iconLeft: LucideUndo2,
         onClick: () => handOff(sendingBackTask),
       });
-      // hours over the estimate are the project manager's or lead's to decide
       if (!d.extra_hours) {
         actions.push({
           label: __("Approve"),
@@ -582,21 +585,26 @@ const dialogActions = computed(() => {
           variant: "subtle",
           onClick: () => approve(d, pendingRating.value),
         });
-      } else if (canManage.value) {
-        actions.push(
-          {
-            label: __("Decline extra hours"),
-            onClick: () => handOff(decliningTask),
-          },
-          {
-            label: __("Approve with {0} h extra", String(d.extra_hours)),
-            iconLeft: LucideCheckCheck,
-            variant: "subtle",
-            onClick: () => approve(d, pendingRating.value, true),
-          }
-        );
       }
     }
+  }
+  // hours over the estimate are the project manager's to decide, including a Project
+  // Manager on the team who doesn't otherwise run its tasks
+  if (isPendingReview(d) && d.extra_hours && canDecideExtraHours.value) {
+    actions.push(
+      {
+        label: __("Decline extra hours"),
+        onClick: () => handOff(decliningTask),
+      },
+      {
+        label: __("Approve with {0} h extra", String(d.extra_hours)),
+        iconLeft: LucideCheckCheck,
+        variant: "subtle",
+        onClick: () => approve(d, pendingRating.value, true),
+      }
+    );
+  }
+  if (canCoordinate.value) {
     // a task a schedule created already repeats; schedules are the managers' and lead's
     if (canManage.value && !d.custom_recurring_task) {
       actions.push({

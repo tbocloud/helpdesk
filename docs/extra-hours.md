@@ -38,9 +38,20 @@ A task without an estimate (0) has no limit.
 
 ## Who decides
 
-Only the **project's manager or lead** (`can_manage_project`: its owners and listed managers,
-its lead, and tasky admins; for a task without a project, tasky admins). A Project Coordinator
-still reviews tasks but can't approve or decline extra hours (403).
+The **project's manager or lead**, or **a Project Manager on its team**
+(`permissions.can_decide_extra_hours`: `can_manage_project`, i.e. its owners and listed managers,
+its lead and tasky admins, plus anyone with the Project Manager user role listed on the team in any
+project role; for a task without a project, tasky admins). A Project Coordinator still reviews
+tasks but can't approve or decline extra hours (403); the Project Manager role off the team can't
+either.
+
+A Project Manager on the team gets only this: no other manager powers, and a review without hours
+over the estimate stays with whoever coordinates the project. `approve_task` and
+`decline_extra_hours` check the task through `_get_reviewed_task`: with extra hours waiting it
+asks `extra_hours.require_manager` (not `can_coordinate_project`) and then saves without the Task's
+write permission, which a plain team member doesn't have on others' tasks. `get_project_detail`
+returns `can_decide_extra_hours` for the task dialog (2026-12-10: a Project Manager listed as a
+plain member couldn't approve overtime).
 
 - **Approve** (`approve_task(task, rating, approve_extra_hours=1)`): the held hours are logged on
   their own days as timesheets of the person who worked them (their `owner`, which reports and
@@ -68,10 +79,10 @@ still reviews tasks but can't approve or decline extra hours (403).
   review." and a required **Why the extra hours?** field. The success toast says how much was
   logged and how much waits.
 - **Task dialog** (`TaskDetailDialog.vue`): a task with hours waiting shows them, the
-  explanation and who asked. For the project's manager or lead the review actions are **Send
-  back**, **Decline extra hours** (`DeclineExtraHoursDialog.vue`, a required note) and
-  **Approve with 0.5 h extra**; a coordinator sees Send back and "The project's manager or lead
-  decides them".
+  explanation and who asked. Whoever may decide them (`can_decide_extra_hours`) gets **Decline
+  extra hours** (`DeclineExtraHoursDialog.vue`, a required note) and **Approve with 0.5 h
+  extra**, after **Send back** for those who coordinate the project; a coordinator sees Send back
+  and "The project's manager or lead decides them".
 - **Mobile app** (`helpdesk.api.mobile.complete_task`): takes `extra_hours_reason`. Until the
   app sends it, completing over the estimate from the app shows the server's message; approving
   extra hours from the app's review list is refused with the same "open it" message.
@@ -83,6 +94,8 @@ limit; over it needs an explanation and nothing is logged without one; the estim
 logged (earliest days first) and the rest held, the task in review, the reviewers told with the
 hours; one-click approve refused, a coordinator refused, the lead's approval logging the held
 hours as the worker's own timesheet right after that day's earlier hours, the worker told;
+a Project Manager on the team approving and declining them (one off the team refused) but not
+signing off a review without extra hours;
 the board card carrying the hours waiting, their reason and who asked;
 decline needs a note, is refused for a coordinator, logs nothing more and completes; sent back,
 the held hours come along with the next completion and are asked for again.
