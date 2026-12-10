@@ -275,7 +275,8 @@ def get_conversation(name: str) -> dict:
     row = chat.row
     messages = frappe.get_all(
         chat_messages.MESSAGE,
-        filters={"conversation": row.name},
+        # an earlier ticket only another team sees stays out (phase 34)
+        filters=inbox_purposes.message_filters(row.name),
         fields=MESSAGE_FIELDS,
         order_by=NEWEST_FIRST,
         limit=MESSAGES_SHOWN,
@@ -425,7 +426,7 @@ def _ticket_card(ticket: str | None) -> dict | None:
 
 
 def _earlier_tickets(row) -> list[dict]:
-    """The contact's other Messages tickets, newest first."""
+    """The contact's other Messages tickets the person may see, newest first."""
     filters = {
         "custom_section": chat_messages.MESSAGES,
         "name": ["!=", row.hd_ticket or ""],
@@ -442,6 +443,10 @@ def _earlier_tickets(row) -> list[dict]:
             "in",
             [t for t in conversations if t and t != row.hd_ticket] or [""],
         ]
+    hidden = inbox_purposes.hidden_purposes()
+    if hidden:
+        # a purpose only another team sees (a job chat): not even its subject
+        filters["custom_purpose"] = ["not in", hidden]
     return [
         {"name": str(t.name), "subject": t.subject, "status": t.status}
         for t in frappe.get_all(
@@ -529,7 +534,9 @@ def _ticket_conversation(ticket: str):
 
 def _ticket_messages(conversation: str, ticket: str) -> tuple[list, bool]:
     """Oldest first: from this ticket's first message on (up to TICKET_MESSAGES_SHOWN, the newest
-    kept), and up to EARLIER_SHOWN before it. Also whether older ones were left out."""
+    kept), and up to EARLIER_SHOWN before it. Also whether older ones were left out. An earlier
+    ticket's messages only another team sees stay out (phase 34)."""
+    base = inbox_purposes.message_filters(conversation)
     first = frappe.get_all(
         chat_messages.MESSAGE,
         filters={"conversation": conversation, "hd_ticket": ticket},
@@ -540,7 +547,7 @@ def _ticket_messages(conversation: str, ticket: str) -> tuple[list, bool]:
     if not first or not first[0].sent_at:
         latest = frappe.get_all(
             chat_messages.MESSAGE,
-            filters={"conversation": conversation},
+            filters=base,
             fields=MESSAGE_FIELDS,
             order_by=NEWEST_FIRST,
             limit=MESSAGES_SHOWN + 1,
@@ -550,7 +557,7 @@ def _ticket_messages(conversation: str, ticket: str) -> tuple[list, bool]:
     since = first[0].sent_at
     later = frappe.get_all(
         chat_messages.MESSAGE,
-        filters={"conversation": conversation, "sent_at": [">=", since]},
+        filters={**base, "sent_at": [">=", since]},
         fields=MESSAGE_FIELDS,
         order_by=NEWEST_FIRST,
         limit=TICKET_MESSAGES_SHOWN,
@@ -561,7 +568,7 @@ def _ticket_messages(conversation: str, ticket: str) -> tuple[list, bool]:
         return later, True
     earlier = frappe.get_all(
         chat_messages.MESSAGE,
-        filters={"conversation": conversation, "sent_at": ["<", since]},
+        filters={**base, "sent_at": ["<", since]},
         fields=MESSAGE_FIELDS,
         order_by=NEWEST_FIRST,
         limit=EARLIER_SHOWN + 1,

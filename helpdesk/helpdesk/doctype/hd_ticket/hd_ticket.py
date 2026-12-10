@@ -1873,12 +1873,13 @@ def has_permission(doc, user=None):
     # this matches _get_base_visibility, which their list query uses
     if user in (doc.contact, doc.raised_by, doc.owner):
         return True
+    # a purpose only its team sees (a job chat and its CV, phase 34): that team and its person,
+    # not the customer's managers either (the applicant, above, still opens their own)
+    if not inbox_purposes.may_see_ticket(doc, user):
+        return False
     if _is_customer_manager(doc.customer, user):
         return True
     if not is_agent(user) or sees_no_tickets(user):
-        return False
-    # a purpose only its team sees (a job chat and its CV, phase 34): that team and its person
-    if not inbox_purposes.may_see_ticket(doc, user):
         return False
     return _agent_has_permission(doc, user)
 
@@ -2011,7 +2012,11 @@ def _customer_query(user: str) -> str:
     query = _get_base_visibility(user)
     managed_customers = _get_managed_customers(user)
     if managed_customers:
-        query += " OR " + _build_in_clause("customer", managed_customers)
+        # without the tickets of a purpose only its team sees (phase 34); their own stay above
+        managed = inbox_purposes.ticket_condition(
+            user, _build_in_clause("customer", managed_customers)
+        )
+        query += f" OR ({managed})"
     return query
 
 

@@ -554,7 +554,7 @@ def place(ticket: str, team: str | None, purpose, person: str | None, values, by
     person, re-routes it). Saved as the automation user, or as `by`."""
     from helpdesk.automation import as_automation_user
 
-    give(ticket, person, replace_people=bool(by))
+    give(ticket, person, replace_people=bool(by), team=team)
     doc = frappe.get_doc(TICKET, str(ticket))
     if team:
         values["agent_group"] = team
@@ -575,14 +575,24 @@ def place(ticket: str, team: str | None, purpose, person: str | None, values, by
             doc.save(ignore_permissions=True)
 
 
-def give(ticket: str, person: str | None, replace_people: bool = False):
+def give(
+    ticket: str,
+    person: str | None,
+    replace_people: bool = False,
+    team: str | None = None,
+):
     """`person` takes the ticket; the assignments a rule or the automation made go. A person's
     own assignment (I'll answer, Assign) stays unless `replace_people`. Without anyone to give it
-    to, the ticket keeps who it has."""
+    to, the ticket keeps who it has, but for a rule's or the automation's assignment to someone
+    outside `team` (the chat moved to it): that would keep a chat only `team` sees open to them."""
     from helpdesk.automation import automation_user
     from helpdesk.utils import add_assignment, remove_assignment
 
-    if not person or (not replace_people and person_has_it(ticket)):
+    if not person:
+        if team:
+            drop_machine_outsiders(ticket, team)
+        return
+    if not replace_people and person_has_it(ticket):
         return
     todos = open_todos(ticket)
     for todo in todos:
@@ -602,6 +612,27 @@ def give(ticket: str, person: str | None, replace_people: bool = False):
         )
 
 
+def drop_machine_outsiders(ticket: str, team: str):
+    """The assignments a rule or the automation made to people not in `team` go; a person's own
+    (I'll answer, Assign) stays."""
+    from helpdesk.utils import remove_assignment
+
+    machines = machine_users()
+    members = set(frappe.get_all(MEMBER, filters={"parent": team}, pluck="user"))
+    for todo in open_todos(ticket):
+        made_by_machine = todo.assignment_rule or todo.assigned_by in machines
+        if made_by_machine and todo.allocated_to not in members:
+            remove_assignment(
+                TICKET, str(ticket), todo.allocated_to, ignore_permissions=True
+            )
+
+
+def machine_users() -> set[str]:
+    from helpdesk.automation import automation_user
+
+    return {automation_user(), "Administrator"}
+
+
 def open_todos(ticket: str) -> list:
     return frappe.get_all(
         "ToDo",
@@ -617,9 +648,7 @@ def open_todos(ticket: str) -> list:
 def person_has_it(ticket: str) -> bool:
     """A person gave the ticket to someone (I'll answer, Assign): not a team's rule, not the
     automation."""
-    from helpdesk.automation import automation_user
-
-    machines = {automation_user(), "Administrator"}
+    machines = machine_users()
     return any(
         not t.assignment_rule and t.assigned_by not in machines
         for t in open_todos(ticket)
@@ -995,8 +1024,12 @@ def keep_files(conversation, ticket: str | None = None) -> int:
     """The customer's files of this ticket (a CV) kept on the ticket too, for a purpose that keeps
     them. Each once. Returns how many were added."""
     ticket = str(ticket or conversation.row.hd_ticket or "")
-    purpose = get(conversation.row.get("purpose"))
-    if not ticket or not purpose or not cint(purpose.keeps_cv):
+    if not ticket or not for_chats(conversation.settings):
+        return 0
+    # the purpose of the ticket the files go on: the chat may have moved on to another ticket and
+    # purpose by the time a file's job runs
+    purpose = get(frappe.db.get_value(TICKET, ticket, "custom_purpose"))
+    if not purpose or not cint(purpose.keeps_cv):
         return 0
     message = frappe.qb.DocType(chat_messages.MESSAGE)
     item = frappe.qb.DocType("HD Chat Message File")
@@ -1044,12 +1077,12 @@ def files_copied(message_doc):
         return
     from helpdesk.chatwoot_bridge import ChatConversation
 
-    row = frappe.get_doc(chat_messages.CONVERSATION, message_doc.conversation)
-    if not row.get("purpose"):
+    settings = frappe.get_cached_doc(SETTINGS)
+    if not for_chats(settings):
+        # purposes switched off: only the message's own copy, as before phase 34
         return
-    keep_files(
-        ChatConversation(row, frappe.get_cached_doc(SETTINGS)), message_doc.hd_ticket
-    )
+    row = frappe.get_doc(chat_messages.CONVERSATION, message_doc.conversation)
+    keep_files(ChatConversation(row, settings), message_doc.hd_ticket)
 
 
 def private_teams() -> dict:
@@ -1146,6 +1179,54 @@ def hidden_sql(hidden: list[str], field: str) -> str:
     )
 
 
+def hidden_tickets(tickets, user: str | None = None) -> list[str]:
+    """Of `tickets`, those of a purpose only another team sees that aren't the person's. Their
+    messages stay hidden from them even once the chat has moved on to another ticket and purpose
+    (a job chat's earlier ticket, under a later sales one)."""
+    user = user or frappe.session.user
+    tickets = sorted({str(t) for t in tickets or [] if t})
+    if not tickets:
+        return []
+    hidden = hidden_purposes(user)
+    if not hidden:
+        return []
+    rows = frappe.get_all(
+        TICKET,
+        filters={"name": ["in", tickets], "custom_purpose": ["in", hidden]},
+        fields=["name", "custom_purpose", "_assign"],
+    )
+    return sorted(str(r.name) for r in rows if not may_see_ticket(r, user))
+
+
+def hidden_tickets_of(conversation: str, user: str | None = None) -> list[str]:
+    """The tickets of a conversation's messages the person may not see (`hidden_tickets`)."""
+    user = user or frappe.session.user
+    if not conversation or not hidden_purposes(user):
+        return []
+    tickets = frappe.get_all(
+        chat_messages.MESSAGE,
+        filters={"conversation": conversation, "hd_ticket": ["is", "set"]},
+        pluck="hd_ticket",
+        distinct=True,
+    )
+    return hidden_tickets(tickets, user)
+
+
+def message_filters(conversation: str, user: str | None = None) -> dict:
+    """frappe.get_all filters for a conversation's messages the person may see."""
+    filters = {"conversation": conversation}
+    hidden = hidden_tickets_of(conversation, user)
+    if hidden:
+        filters["hd_ticket"] = ["not in", hidden]
+    return filters
+
+
+def may_see_message(doc, user: str | None = None) -> bool:
+    """HD Chat Message's own rule: its ticket's purpose, as well as its chat's."""
+    ticket = doc.get("hd_ticket")
+    return not ticket or not hidden_tickets([ticket], user)
+
+
 def ticket_condition(user: str, query: str | None) -> str | None:
     """HD Ticket's list query for agents, without the tickets of purposes only another team sees
     (their own assignments stay; a ticket they raised still opens, by has_permission)."""
@@ -1176,9 +1257,12 @@ def message_condition(user: str) -> str | None:
     if not hidden:
         return None
     names = ", ".join(frappe.db.escape(p) for p in hidden)
+    # by its chat's purpose, and by its own ticket's (an earlier ticket of a chat that moved on)
     return (
         "`tabHD Chat Message`.conversation not in (select `name` from `tabHD Chat Conversation` "
-        f"where `purpose` in ({names}) and not {assigned_sql(user, '`hd_ticket`')})"
+        f"where `purpose` in ({names}) and not {assigned_sql(user, '`hd_ticket`')}) "
+        "and ifnull(`tabHD Chat Message`.hd_ticket, '') not in (select `name` from `tabHD Ticket` "
+        f"where `custom_purpose` in ({names}) and not {assigned_sql(user, '`name`')})"
     )
 
 

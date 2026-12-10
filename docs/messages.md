@@ -602,7 +602,8 @@ Language, Name and Company given) and the ticket (**Purpose**, **Purpose the AI 
   *Same person for a returning contact* (30 days), if that person is working today. Otherwise the team's **least busy
   person working today**, Active before Away (an active agent, not on leave, not Unavailable).
 - The assignment the front desk's rule made gives way. A person's own (I'll answer, Assign) stays, and so does the
-  team: the AI never moves a chat someone took.
+  team: the AI never moves a chat someone took. With nobody free in the new team, a rule's or the automation's
+  assignment to someone outside it goes anyway (it would keep a chat only that team sees open to them).
 - **Salespeople** may take Messages chats: the Sales wall still keeps Support tickets and tasks from them
   (`tasky/permissions.check_sales_assignment`), but a Messages ticket is worked in Messages, which the sales team uses.
 - **Who works Messages:** with purposes on, the members of every purpose's team too (`chat_messages.can_use`).
@@ -635,11 +636,15 @@ the move at once (their choice confirms it).
 ### Jobs: the CV, for the team only
 
 - A purpose that **keeps the CV**: the customer's files (copied into private Files, step 1) are attached to the ticket
-  as well (`keep_files`, also after `chat_messages.copy_files`).
+  as well (`keep_files`, also after `chat_messages.copy_files`), by the purpose of the ticket they came in on, and only
+  while purposes are on.
 - A purpose **only its team sees**: its chats (Messages, the REST API), their messages and files, and their tickets
   (HD Ticket's list and record permissions) are seen only by that team's members (blank team: the front desk), the
   person who has the chat and System Managers (`hidden_purposes`, `may_see_chat`, `may_see_ticket`,
-  `ticket_condition`), while purposes are on. The customer who raised a ticket still sees their own.
+  `ticket_condition`), while purposes are on. The customer who raised a ticket still sees their own; the customer's
+  other managers don't. Each message goes by its own ticket too (`hidden_tickets`, `message_filters`,
+  `may_see_message`): when a job chat's ticket has closed and the chat goes on as a sales one, the job ticket's
+  messages and files stay the team's, in Messages, on the ticket page, in the REST API and in *Earlier tickets*.
 - Vacancies come from company knowledge (kind *Vacancy*, purpose *Jobs*); no ERP Job Applicant (decision 11).
 
 ### The AI receptionist per purpose (`ai_receptionist.take_turn`)

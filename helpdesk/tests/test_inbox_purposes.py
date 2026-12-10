@@ -810,6 +810,169 @@ class TestJobs(PurposesCase):
         self.assertEqual(inbox_purposes.hidden_purposes(self.front), [])
         self.assertIsNone(inbox_purposes.ticket_condition(self.front, None))
 
+    def later_sales_ticket(self) -> tuple[str, str]:
+        """A job chat whose ticket closed, then a sales question on the same chat: (the job
+        ticket, the sales ticket)."""
+        self.job_chat()
+        jobs_ticket = str(self.row().hd_ticket)
+        frappe.db.set_value(
+            "HD Ticket",
+            jobs_ticket,
+            {"status": "Closed", "status_category": "Resolved"},
+        )
+        self.sales_chat(message_id=self.mid + 1)
+        sales_ticket = str(self.row().hd_ticket)
+        self.assertNotEqual(jobs_ticket, sales_ticket)
+        self.assertEqual(self.row().purpose, self.sales)
+        return jobs_ticket, sales_ticket
+
+    def test_an_earlier_job_ticket_stays_hidden_after_the_chat_moves_on(self):
+        # review of #458: the chat's purpose is Sales now; the job ticket's messages stay HR's
+        jobs_ticket, sales_ticket = self.later_sales_ticket()
+        url = self.cv()
+        job_message = frappe.get_doc(
+            chat_messages.MESSAGE, {"chatwoot_message_id": self.mid}
+        )
+        file = frappe.get_doc("File", {"file_url": url})
+        try:
+            frappe.set_user(self.front)
+            texts = [
+                m["text"] for m in api.get_conversation(self.row().name)["messages"]
+            ]
+            self.assertIn("Hi, we need ERPNext for 20 users", texts)
+            self.assertNotIn("Do you have a vacancy for an accountant?", texts)
+            self.assertFalse(
+                frappe.has_permission(
+                    chat_messages.MESSAGE, doc=job_message, user=self.front
+                )
+            )
+            self.assertFalse(frappe.has_permission("File", doc=file, user=self.front))
+            listed = frappe.get_list(
+                chat_messages.MESSAGE,
+                filters={"conversation": self.row().name},
+                pluck="name",
+                limit=0,
+            )
+            self.assertNotIn(job_message.name, listed)
+            self.assertTrue(listed)
+            self.assertNotIn(
+                jobs_ticket,
+                [t["name"] for t in api.get_conversation(self.row().name)["earlier"]],
+            )
+            # the ticket page's chat of the sales ticket leaves the job ticket out too
+            frappe.set_user(self.bde)
+            chat = api.get_ticket_chat(sales_ticket)["chat"]
+            self.assertNotIn(
+                "Do you have a vacancy for an accountant?",
+                [m["text"] for m in chat["messages"]],
+            )
+            # HR still sees all of it
+            frappe.set_user(self.hr)
+            texts = [
+                m["text"] for m in api.get_conversation(self.row().name)["messages"]
+            ]
+            self.assertIn("Do you have a vacancy for an accountant?", texts)
+        finally:
+            frappe.set_user("Administrator")
+
+    def test_a_customers_manager_doesnt_see_a_job_ticket_of_theirs(self):
+        # review of #458: the purpose's rule comes before a customer manager's access
+        from helpdesk.test_utils import (
+            add_contact_in_customer,
+            create_contact,
+            create_customer,
+            make_customer_ticket,
+        )
+
+        manager = create_contact("Mona", f"mona-{self.cid}@example.com")
+        customer = create_customer(f"Gulf Jobs {self.cid}")
+        add_contact_in_customer(customer, manager["contact"], is_manager=True)
+        self.job_chat()
+        jobs_ticket = str(self.row().hd_ticket)
+        frappe.db.set_value("HD Ticket", jobs_ticket, "customer", customer.name)
+        other = make_customer_ticket(customer.name, "An ERP question")
+        doc = frappe.get_doc("HD Ticket", jobs_ticket)
+        user = manager["user"]
+        self.assertFalse(frappe.has_permission("HD Ticket", doc=doc, user=user))
+        self.assertTrue(
+            frappe.has_permission(
+                "HD Ticket", doc=frappe.get_doc("HD Ticket", other), user=user
+            )
+        )
+        try:
+            frappe.set_user(user)
+            names = frappe.get_list("HD Ticket", pluck="name", limit=0)
+        finally:
+            frappe.set_user("Administrator")
+        self.assertNotIn(jobs_ticket, [str(n) for n in names])
+        self.assertIn(str(other), [str(n) for n in names])
+
+    def test_a_machines_assignment_outside_the_new_team_goes(self):
+        # review of #458: routed to HR with nobody free there, the front desk's rule's
+        # assignment goes; a person's own stays
+        from helpdesk.test_utils import make_ticket
+        from helpdesk.utils import add_assignment
+
+        def assigned(name):
+            return frappe.get_all(
+                "ToDo",
+                filters={
+                    "reference_type": "HD Ticket",
+                    "reference_name": name,
+                    "status": "Open",
+                },
+                pluck="allocated_to",
+            )
+
+        jobs = inbox_purposes.get(self.jobs)
+        for by, stays in (("Administrator", False), (self.bde, True)):
+            ticket = make_ticket(subject=f"A job question {by}")
+            name = str(getattr(ticket, "name", ticket))
+            add_assignment(
+                {"assign_to": [self.front], "doctype": "HD Ticket", "name": name},
+                ignore_permissions=True,
+            )
+            frappe.db.set_value(
+                "ToDo",
+                {"reference_type": "HD Ticket", "reference_name": name},
+                "assigned_by",
+                by,
+            )
+            inbox_purposes.place(
+                name, self.hr_team, jobs, None, {"custom_purpose": self.jobs}
+            )
+            self.assertEqual(self.front in assigned(name), stays, by)
+
+    def test_files_are_kept_by_the_purpose_of_their_ticket(self):
+        # review of #458: a job ticket's CV is kept on it, though the chat is a sales one now
+        jobs_ticket, _sales = self.later_sales_ticket()
+        url = self.cv()
+        inbox_purposes.files_copied(
+            frappe.get_doc(chat_messages.MESSAGE, {"chatwoot_message_id": self.mid})
+        )
+        self.assertIn(
+            url,
+            frappe.get_all(
+                "File",
+                filters={
+                    "attached_to_doctype": "HD Ticket",
+                    "attached_to_name": jobs_ticket,
+                },
+                pluck="file_url",
+            ),
+        )
+
+    def test_with_purposes_off_no_cv_is_kept_on_the_ticket(self):
+        # review of #458: switched off, the message's own copy only
+        self.job_chat()
+        self.cv()
+        self.settings(purposes_on=0)
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+        inbox_purposes.files_copied(
+            frappe.get_doc(chat_messages.MESSAGE, {"chatwoot_message_id": self.mid})
+        )
+        self.assertEqual(self.ticket_files(), [])
+
     def listed(self) -> list[str]:
         return [r["name"] for r in api.get_conversations(view="team")["data"]] + [
             r["name"] for r in api.get_conversations(view="waiting")["data"]

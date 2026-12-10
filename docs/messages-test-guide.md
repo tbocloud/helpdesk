@@ -278,13 +278,17 @@ It gives the accuracy and each miss. Only then switch a purpose to **Automatic**
 - out of office hours the AI still answers and adds "Our team is away now and back tomorrow at 9:30."
 
 **8. Jobs.** In the job chat, send a PDF CV: it is on the ticket too (the ticket's attachments). A tester who is not
-in HR doesn't see the chat in Messages and can't open its ticket; HR's testers and you (System Manager) can.
+in HR doesn't see the chat in Messages and can't open its ticket; HR's testers and you (System Manager) can. Then
+close the job ticket and, from the same phone, ask for a quote: the chat becomes a sales one, and the non-HR tester
+now sees it, but not the job questions or the CV from before; HR still sees everything.
 
-**9. Email** (if set in step 3): send a sales email to the general address: its ticket goes to the Sales team and
-person, with *Purpose* set; it stays in Support's ticket list, as email tickets always do.
+**9. Email** (if set in step 3): send a sales email to the general address: its ticket goes to the Sales team,
+with *Purpose* set, and to a person who may take Support tickets (never a Sales-only member; with none free, it stays
+unassigned on the team); it stays in Support's ticket list, as email tickets always do.
 
 **10. Off.** Set a purpose's AI to *Off*: its chats go to its team, and the AI says nothing. Untick *Read each chat's
-purpose*: everything is as in parts D and E.
+purpose*: everything is as in parts D and E, and a CV sent now stays only on its message. On a phone, *Create lead*
+is in the chat's header.
 
 ## Reporting
 

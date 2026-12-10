@@ -162,20 +162,26 @@ def message_permission_query(user: str | None = None) -> str | None:
 
 
 def has_permission(doc, ptype: str | None = None, user: str | None = None) -> bool:
-    from helpdesk.inbox_purposes import may_see_chat
+    from helpdesk.inbox_purposes import may_see_chat, may_see_message
 
     user = user or frappe.session.user
     if not may_read(user):
         return False
-    row = doc
-    if doc.get("doctype") == MESSAGE and doc.get("conversation"):
-        row = (
-            frappe.db.get_value(
-                CONVERSATION, doc.conversation, ["purpose", "hd_ticket"], as_dict=True
-            )
-            or frappe._dict()
+    if doc.get("doctype") != MESSAGE:
+        return may_see_chat(doc, user)
+    row = (
+        frappe.db.get_value(
+            CONVERSATION,
+            doc.get("conversation"),
+            ["purpose", "hd_ticket"],
+            as_dict=True,
         )
-    return may_see_chat(row, user)
+        if doc.get("conversation")
+        else None
+    ) or frappe._dict()
+    # its chat's purpose, and its own ticket's: an earlier ticket only its team saw stays theirs
+    # after the chat moved on (its files follow, through File's attached-to check)
+    return may_see_chat(row, user) and may_see_message(doc, user)
 
 
 def tickets_for_all(settings=None) -> bool:
