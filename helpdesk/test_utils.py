@@ -4339,6 +4339,12 @@ def enable_leads(teams: tuple[str, ...] = ()):
     frappe.cache.delete_keys("hd_leads:")
 
 
+def disable_leads():
+    """Turns the CRM connection off in Settings → CRM, so nothing may ask the ERP site."""
+    frappe.db.set_single_value("HD CRM Settings", "enabled", 0)
+    frappe.cache.delete_keys("hd_leads:")
+
+
 def lead_product(name: str, intro_line: str = "", is_active: int = 1) -> dict:
     """A product / brand of a lead department, as the ERP site lists it."""
     return {

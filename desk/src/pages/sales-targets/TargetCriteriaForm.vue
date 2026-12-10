@@ -275,6 +275,54 @@
           <LucideUserCheck class="size-4" />
         </template>
       </Button>
+      <!-- one person's saved targets can be taken back, e.g. given to the wrong person -->
+      <template v-if="savedFor">
+        <div
+          v-if="confirmingRemove"
+          class="flex flex-col gap-2 rounded-lg bg-danger-soft px-3 py-2.5"
+          role="alertdialog"
+          :aria-label="__('Remove targets')"
+        >
+          <p class="text-p-sm text-danger">
+            {{
+              __(
+                "Remove {0}'s targets for {1}? They won't see them any more.",
+                savedFor.full_name,
+                monthTitle(month)
+              )
+            }}
+          </p>
+          <div class="grid grid-cols-2 gap-2">
+            <Button
+              variant="solid"
+              :label="__('Keep them')"
+              :disabled="removing"
+              @click="confirmingRemove = false"
+            />
+            <Button
+              variant="outline"
+              theme="red"
+              :label="__('Yes, remove')"
+              :loading="removing"
+              :disabled="removing"
+              @click="removeTargets"
+            />
+          </div>
+        </div>
+        <Button
+          v-else
+          variant="ghost"
+          theme="red"
+          class="w-full"
+          :label="__('Remove targets')"
+          :disabled="saving"
+          @click="confirmingRemove = true"
+        >
+          <template #prefix>
+            <LucideTrash2 class="size-4" />
+          </template>
+        </Button>
+      </template>
     </div>
   </form>
 </template>
@@ -290,6 +338,7 @@ import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideInfo from "~icons/lucide/info";
 import LucideListPlus from "~icons/lucide/list-plus";
 import LucidePlus from "~icons/lucide/plus";
+import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideUserCheck from "~icons/lucide/user-check";
 import LucideX from "~icons/lucide/x";
 import KpiStatus from "./KpiStatus.vue";
@@ -326,7 +375,7 @@ const props = defineProps<{
   /** their progress for the month, counted from their leads (null: none to show) */
   progress: Progress | null;
 }>();
-const emit = defineEmits<{ assigned: [] }>();
+const emit = defineEmits<{ assigned: []; removed: [] }>();
 
 // the server keeps to as many (helpdesk.sales_targets.MAX_CRITERIA)
 const MAX_CRITERIA = 30;
@@ -565,6 +614,39 @@ async function assign() {
     );
   } finally {
     saving.value = false;
+  }
+}
+
+// ---------- removing ----------
+
+const confirmingRemove = ref(false);
+const removing = ref(false);
+
+async function removeTargets() {
+  if (!props.savedFor || removing.value) return;
+  error.value = "";
+  removing.value = true;
+  try {
+    await call("helpdesk.api.sales_targets.remove_targets", {
+      month: props.month,
+      employee: props.savedFor.user,
+    });
+    toast.success(
+      __(
+        "Targets for {0} removed from {1}",
+        monthTitle(props.month),
+        props.savedFor.full_name
+      )
+    );
+    emit("removed");
+  } catch (e) {
+    error.value = errorText(
+      e,
+      __("Couldn't remove the targets. Check your connection and try again.")
+    );
+  } finally {
+    removing.value = false;
+    confirmingRemove.value = false;
   }
 }
 </script>

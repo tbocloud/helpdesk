@@ -10,6 +10,7 @@ from helpdesk.integrations.crm.leads import LeadsUnavailableError
 from helpdesk.sales_targets import can_assign_targets, has_own_targets, measured
 from helpdesk.test_utils import (
     FakeCRM,
+    disable_leads,
     enable_leads,
     hold_commits,
     make_division,
@@ -128,6 +129,25 @@ class TestSalesTargetProgress(FrappeTestCase):
         self.assertEqual(progress["state"], "unavailable")
         self.assertTrue(progress["reason"])
 
+    def test_leads_turned_off_say_so_without_asking_the_erp_site(self):
+        disable_leads()
+        progress = api.get_progress(THIS_MONTH, employee=PERSON, fresh=1)
+        self.assertEqual(progress["state"], "unavailable")
+        self.assertIn("Settings", progress["reason"])
+        self.assertEqual(self.crm.lead_calls, [])
+
+    def test_a_failed_read_leaves_no_toast_behind(self):
+        def refuse(*args, **kwargs):
+            # the connection queues its own message (a key that won't decrypt) first
+            frappe.msgprint("Failed to decrypt key HD CRM Settings.api_secret")
+            raise LeadsUnavailableError("Leads aren't connected yet.")
+
+        frappe.local.message_log = []
+        with patch.object(api, "call", side_effect=refuse):
+            progress = api.get_progress(THIS_MONTH, employee=PERSON, fresh=1)
+        self.assertEqual(progress["state"], "unavailable")
+        self.assertEqual(frappe.local.message_log, [])
+
     def test_only_a_head_reads_someone_elses_progress(self):
         frappe.set_user(OTHER)
         with self.assertRaises(frappe.PermissionError):
@@ -177,6 +197,20 @@ class TestSalesKPI(FrappeTestCase):
             api.confirm_kpi(THIS_MONTH, PERSON, "Sales KPI", 1)
         with self.assertRaises(frappe.ValidationError):
             api.confirm_kpi(THIS_MONTH, PERSON, "Client Meeting", 1)
+
+    def test_the_head_removes_a_persons_targets_for_the_month(self):
+        result = api.remove_targets(THIS_MONTH, PERSON)
+        self.assertEqual(result, {"month": THIS_MONTH, "removed": PERSON})
+        self.assertFalse(frappe.db.exists("HD Sales Target", f"{PERSON}::{THIS_MONTH}"))
+        # nothing left to remove
+        with self.assertRaises(frappe.DoesNotExistError):
+            api.remove_targets(THIS_MONTH, PERSON)
+
+    def test_only_a_head_removes_targets(self):
+        frappe.set_user(PERSON)
+        with self.assertRaises(frappe.PermissionError):
+            api.remove_targets(THIS_MONTH, PERSON)
+        self.assertTrue(frappe.db.exists("HD Sales Target", f"{PERSON}::{THIS_MONTH}"))
 
     def test_reassigning_keeps_a_kpi_done_unless_it_was_reworded(self):
         frappe.set_user(PERSON)
