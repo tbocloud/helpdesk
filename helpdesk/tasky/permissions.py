@@ -194,6 +194,14 @@ def check_sales_assignment(todo):
     )
     if not (todo.is_new() or reassigned) or not is_sales_employee(todo.allocated_to):
         return
+    if (
+        todo.reference_type == "HD Ticket"
+        and frappe.db.get_value("HD Ticket", todo.reference_name, "custom_section")
+        == "Messages"
+    ):
+        # a Messages chat (a sales enquiry, phase 34) is worked in Messages, which the sales
+        # team uses; its ticket stays out of their lists as before
+        return
     name = frappe.utils.get_fullname(todo.allocated_to)
     if todo.reference_type == "Task":
         frappe.throw(

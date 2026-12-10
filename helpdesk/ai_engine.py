@@ -8,6 +8,7 @@ import contextlib
 import importlib
 import json
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from time import monotonic, perf_counter
 from types import SimpleNamespace
@@ -236,6 +237,9 @@ REQUEST_TIMEOUT = 120
 CALL_SECONDS = 240
 # an attempt with less time left than this isn't started
 MIN_ATTEMPT_SECONDS = 5
+# a caller's own time limit (time_budget), as a monotonic() value: the AI receptionist's 20
+# seconds on Messenger
+BUDGET_END: ContextVar[float | None] = ContextVar("ai_budget_end", default=None)
 # failover replaces the SDK's own retries, which would outlast the time left
 SDK_MAX_RETRIES = 0
 TEST_TOKEN_BUDGET = 64
@@ -339,6 +343,25 @@ class AIProviderError(Exception):
         status = f"HTTP {self.status}: " if self.status else ""
         reason = _(REASONS.get(self.kind, self.kind))
         return f"{reason} ({status}{self.detail})" if self.detail else reason
+
+
+class TimeBudgetSpent(Exception):
+    """The caller's own time limit (`time_budget`) ran out before an answer. The caller's limit,
+    not the provider's failure: the provider isn't shown as failing, nor the managers alerted."""
+
+
+@contextlib.contextmanager
+def time_budget(seconds: float | None):
+    """call_haiku in this block gives up after `seconds` from now (TimeBudgetSpent); None: only
+    its own CALL_SECONDS."""
+    if seconds is None:
+        yield
+        return
+    token = BUDGET_END.set(monotonic() + max(seconds, 0))
+    try:
+        yield
+    finally:
+        BUDGET_END.reset(token)
 
 
 class _Usage:
@@ -448,10 +471,10 @@ APPLICATIONS = (
     },
     {
         "name": "Inbox",
-        "note": "Facebook, Instagram, WhatsApp, the website chat and email (phases 32 to 35). The AI receptionist answers TBO Chat; the other purposes arrive with their phases.",
+        "note": "Facebook, Instagram, WhatsApp, the website chat and email (phases 32 to 35). The AI receptionist answers TBO Chat; the purpose reader routes each chat (phase 34); voice notes and pictures arrive with phase 35.",
         "purposes": ("inbox_reply", "inbox_purpose", "inbox_voice", "inbox_files"),
         # the purposes shown before their phase builds them (True: all of them)
-        "coming": ("inbox_purpose", "inbox_voice", "inbox_files"),
+        "coming": ("inbox_voice", "inbox_files"),
     },
     {
         "name": "Company knowledge",
@@ -1636,6 +1659,9 @@ def _answer(
 
     error = None
     deadline = monotonic() + CALL_SECONDS
+    budget_end = BUDGET_END.get()
+    if budget_end is not None:
+        deadline = min(deadline, budget_end)
     for index, provider in enumerate(ready):
         try:
             text, usage = complete(
@@ -1649,6 +1675,13 @@ def _answer(
                 images=images,
             )
         except AIProviderError as e:
+            if (
+                budget_end is not None
+                and e.kind == "timeout"
+                and budget_end - monotonic() < MIN_ATTEMPT_SECONDS
+            ):
+                # the caller's time ran out, not the provider: nothing recorded, nobody alerted
+                raise TimeBudgetSpent(str(e)) from e
             error = e
             if not emergency and gateway_unusable(e):
                 return _emergency(system_prompt, user_message, ticket_name, job, images)

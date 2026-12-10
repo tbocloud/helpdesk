@@ -57,6 +57,7 @@ from helpdesk import (
     channels,
     chat_messages,
     company_knowledge,
+    inbox_purposes,
     whatsapp_outreach,
 )
 from helpdesk.ai_engine import call_haiku
@@ -542,6 +543,9 @@ class ChatwootEvent:
         if in_messages and chat_messages.tickets_for_all(self.settings):
             # the Messages section: every conversation has a ticket, and the AI still answers first
             conversation.open_messages_ticket(self.payload)
+            # phase 34: the purpose read and routed, and the AI receptionist per purpose
+            if inbox_purposes.handle(conversation, self.payload):
+                return True
             if conversation.row.status == "Pending":
                 return self.answer_first(conversation)
             return True

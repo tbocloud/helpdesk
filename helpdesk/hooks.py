@@ -222,6 +222,8 @@ scheduler_events = {
     ],
     "hourly": [
         "helpdesk.triage.fail_stuck_triages",
+        # the monthly WhatsApp warning counts people's replies and templates too (phase 34)
+        "helpdesk.ai_receptionist.check_whatsapp_month",
         "helpdesk.integrations.crm.users.sync_users_job",
         "helpdesk.helpdesk.doctype.hd_content_post.hd_content_post.send_missed_post_alerts",
         # Monday from 08:00 Riyadh time, once: the Copilot pilot's weekly email
@@ -345,6 +347,8 @@ doc_events = {
             "helpdesk.copilot.runs.on_ticket_insert",
             # the project coordinators hear of every new ticket (Phase 22, copilot/people.py)
             "helpdesk.copilot.people.on_ticket_insert",
+            # a general address's email is routed by its purpose (phase 34, docs/messages.md)
+            "helpdesk.inbox_purposes.on_ticket_insert",
         ],
         "on_update": [
             "helpdesk.chatwoot_bridge.on_ticket_update",
@@ -417,7 +421,7 @@ permission_query_conditions = {
     "HD Meeting": "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.permission_query",
     # Messages' chats: managers and the Messages team only (docs/messages.md)
     "HD Chat Conversation": "helpdesk.chat_messages.permission_query",
-    "HD Chat Message": "helpdesk.chat_messages.permission_query",
+    "HD Chat Message": "helpdesk.chat_messages.message_permission_query",
     # company knowledge: its editors and the people who work Messages (docs/messages.md)
     "HD Company Knowledge": "helpdesk.company_knowledge.permission_query",
 }

@@ -44,6 +44,8 @@ SENDMAIL = "helpdesk.channels.website.frappe.sendmail"
 class WebsiteCase(TicketsCase):
     def setUp(self):
         super().setUp()
+        # nothing read by the AI here: phase 34's switch off
+        enable_chatwoot_bridge(purposes_on=0)
         frappe.cache().delete_keys("website-chat:")
         self.addCleanup(frappe.cache().delete_keys, "website-chat:")
         self.account = self.connect(f"Website {self.cid}")

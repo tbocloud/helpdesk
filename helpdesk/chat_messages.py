@@ -117,16 +117,22 @@ def is_manager(user: str | None = None) -> bool:
 
 def can_use(user: str | None = None) -> bool:
     """The Messages screen is open to managers and the front-desk team's members, while the
-    Messages section is on (the teams per purpose come with phase 34)."""
+    Messages section is on; with purposes on (phase 34), also to the members of each purpose's
+    team (sales, HR, marketing...)."""
     settings = frappe.get_cached_doc(SETTINGS)
     if not enabled(settings):
         return False
     user = user or frappe.session.user
     if is_manager(user):
         return True
-    team = settings.get("messages_team")
-    return bool(team) and bool(
-        frappe.db.exists("HD Team Member", {"parent": team, "user": user})
+    teams = [settings.get("messages_team")]
+    if cint(settings.get("purposes_on")):
+        from helpdesk.inbox_purposes import purpose_teams
+
+        teams += purpose_teams()
+    teams = [t for t in teams if t]
+    return bool(teams) and bool(
+        frappe.db.exists("HD Team Member", {"parent": ["in", teams], "user": user})
     )
 
 
@@ -139,11 +145,43 @@ def may_read(user: str | None = None) -> bool:
 
 
 def permission_query(user: str | None = None) -> str | None:
-    return None if may_read(user) else "1 = 0"
+    """HD Chat Conversation: none but for those who may read; a purpose only its team sees
+    (phase 34, a job chat) stays with that team."""
+    from helpdesk.inbox_purposes import chat_condition
+
+    user = user or frappe.session.user
+    return chat_condition(user) if may_read(user) else "1 = 0"
+
+
+def message_permission_query(user: str | None = None) -> str | None:
+    """HD Chat Message: the same, by its conversation."""
+    from helpdesk.inbox_purposes import message_condition
+
+    user = user or frappe.session.user
+    return message_condition(user) if may_read(user) else "1 = 0"
 
 
 def has_permission(doc, ptype: str | None = None, user: str | None = None) -> bool:
-    return may_read(user)
+    from helpdesk.inbox_purposes import may_see_chat, may_see_message
+
+    user = user or frappe.session.user
+    if not may_read(user):
+        return False
+    if doc.get("doctype") != MESSAGE:
+        return may_see_chat(doc, user)
+    row = (
+        frappe.db.get_value(
+            CONVERSATION,
+            doc.get("conversation"),
+            ["purpose", "hd_ticket"],
+            as_dict=True,
+        )
+        if doc.get("conversation")
+        else None
+    ) or frappe._dict()
+    # its chat's purpose, and its own ticket's: an earlier ticket only its team saw stays theirs
+    # after the chat moved on (its files follow, through File's attached-to check)
+    return may_see_chat(row, user) and may_see_message(doc, user)
 
 
 def tickets_for_all(settings=None) -> bool:
@@ -465,9 +503,15 @@ def sender_of(message: dict) -> str:
     """Customer, AI, Staff or System."""
     from helpdesk.chatwoot_bridge import sender_type_of
 
-    if message_type(message) == "activity":
+    kind = message_type(message)
+    if kind == "activity":
         return "System"
-    return SENDERS.get(sender_type_of(message), "Staff")
+    sender = sender_type_of(message)
+    if not sender and kind == "incoming":
+        # Chatwoot's webhook leaves "type" out of a contact's sender (a WhatsApp message on
+        # demo-tbo, 4 Dec 2026): an incoming message is the customer's, as is_customer_message reads
+        return "Customer"
+    return SENDERS.get(sender, "Staff")
 
 
 def kind_of(message: dict) -> str:
@@ -876,6 +920,10 @@ def copy_files(message: str):
     doc = frappe.get_doc(MESSAGE, message)
     if copy_rows(doc):
         doc.save(ignore_permissions=True)
+        # a job chat's CV goes on its ticket too (phase 34)
+        from helpdesk.inbox_purposes import files_copied
+
+        files_copied(doc)
 
 
 def copy_rows(doc) -> bool:

@@ -17,7 +17,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime, get_fullname, now_datetime, strip_html
 
-from helpdesk import channels, chat_messages
+from helpdesk import ai_receptionist, channels, chat_messages, inbox_purposes
 from helpdesk.utils import (
     add_assignment,
     agent_only,
@@ -77,6 +77,11 @@ def _chat(name: str):
     if not chat_messages.row_in_messages(settings, row):
         # its inbox is left out of Messages (HD Chatwoot Settings → Channels)
         frappe.throw(_("This conversation's inbox isn't in Messages."))
+    if not inbox_purposes.may_see_chat(row):
+        # a purpose only its team sees (a job chat, phase 34)
+        frappe.throw(
+            _("This conversation is for another team only."), frappe.PermissionError
+        )
     return ChatConversation(row, settings)
 
 
@@ -124,6 +129,10 @@ def get_conversations(
             chat.messaging_account,
             chat.waiting_since,
             chat.spam,
+            chat.purpose,
+            chat.purpose_unsure,
+            chat.ai_draft,
+            chat.ai_suggestion,
             ticket.status.as_("ticket_status"),
             ticket.agent_group,
             ticket._assign,
@@ -133,6 +142,16 @@ def get_conversations(
         # and only the inboxes in Messages (Channels)
         .where(chat_messages.inbox_condition(chat, _settings()))
     )
+    hidden = inbox_purposes.hidden_purposes()
+    if hidden:
+        # a purpose only another team sees (a job chat): only the chats the person has
+        query = query.where(
+            chat.purpose.isnull()
+            | chat.purpose.notin(hidden)
+            | ticket.name.isin(
+                assigned_names_query("HD Ticket", frappe.session.user, finished=False)
+            )
+        )
     if view == "spam":
         query = query.where(chat.spam == 1)
     else:
@@ -209,7 +228,18 @@ def _row(r, tagged: set[str] | None = None) -> dict:
         "waiting_minutes": waited,
         "overdue": overdue,
         "spam": bool(r.spam),
+        # phase 34: the chat's purpose, "AI unsure", and an AI draft or suggestion waiting
+        "purpose": _purpose_label(r.get("purpose")),
+        "purpose_unsure": bool(r.get("purpose_unsure")),
+        "ai_draft": bool(r.get("ai_draft")),
+        "ai_suggestion": r.get("ai_suggestion") or "",
     }
+
+
+def _purpose_label(name: str | None) -> str:
+    if not name:
+        return ""
+    return frappe.db.get_value(inbox_purposes.PURPOSE, name, "purpose_name") or name
 
 
 def _window(
@@ -245,7 +275,8 @@ def get_conversation(name: str) -> dict:
     row = chat.row
     messages = frappe.get_all(
         chat_messages.MESSAGE,
-        filters={"conversation": row.name},
+        # an earlier ticket only another team sees stays out (phase 34)
+        filters=inbox_purposes.message_filters(row.name),
         fields=MESSAGE_FIELDS,
         order_by=NEWEST_FIRST,
         limit=MESSAGES_SHOWN,
@@ -269,6 +300,9 @@ def get_conversation(name: str) -> dict:
         "messages": [_message(m, files.get(m.name, [])) for m in messages],
         "can_move_to_support": bool(row.hd_ticket) and not row.spam,
         "spam": _spam_card(row),
+        # phase 34: the purpose, the AI's draft and suggestion, the lead (None while off)
+        "purpose": inbox_purposes.describe(chat),
+        "draft": row.get("ai_draft") or "",
     }
 
 
@@ -391,8 +425,13 @@ def _ticket_card(ticket: str | None) -> dict | None:
     }
 
 
+EARLIER_TICKETS_SHOWN = 5
+# read, to leave out those only another team sees
+EARLIER_TICKETS_READ = 50
+
+
 def _earlier_tickets(row) -> list[dict]:
-    """The contact's other Messages tickets, newest first."""
+    """The contact's other Messages tickets the person may see, newest first."""
     filters = {
         "custom_section": chat_messages.MESSAGES,
         "name": ["!=", row.hd_ticket or ""],
@@ -409,16 +448,20 @@ def _earlier_tickets(row) -> list[dict]:
             "in",
             [t for t in conversations if t and t != row.hd_ticket] or [""],
         ]
+    tickets = frappe.get_all(
+        "HD Ticket",
+        filters=filters,
+        fields=["name", "subject", "status", "custom_purpose", "_assign"],
+        order_by="creation desc",
+        limit=EARLIER_TICKETS_READ,
+    )
     return [
         {"name": str(t.name), "subject": t.subject, "status": t.status}
-        for t in frappe.get_all(
-            "HD Ticket",
-            filters=filters,
-            fields=["name", "subject", "status"],
-            order_by="creation desc",
-            limit=5,
-        )
-    ]
+        # a purpose only another team sees (a job chat): not even its subject, unless it is
+        # theirs (the ticket's own rule, its assignment included)
+        for t in tickets
+        if inbox_purposes.may_see_ticket(t)
+    ][:EARLIER_TICKETS_SHOWN]
 
 
 # --- the ticket page's chat (phase 39) --------------------------------------------------------------
@@ -431,7 +474,8 @@ def get_ticket_chat(ticket: str) -> dict:
     page: the whole chat, earlier tickets' part included, with where this ticket starts
     (`starts_at`), and how a person replies from there (`reply`).
 
-    Whoever may read the ticket may read its chat, whether or not they use the Messages screen.
+    Whoever may read the ticket may read its chat, whether or not they use the Messages screen; a
+    purpose only its team sees (phase 34, a job chat) stays hidden from everyone else (`hidden`).
     `chat` is None for a ticket with no kept chat, or while the Messages section is off (nothing
     new is kept then)."""
     ticket = str(ticket or "")
@@ -440,12 +484,14 @@ def get_ticket_chat(ticket: str) -> dict:
             _("Ticket {0} was not found.").format(ticket), frappe.DoesNotExistError
         )
     frappe.has_permission("HD Ticket", "read", doc=ticket, throw=True)
-    nothing = {"chat": None}
+    nothing = {"chat": None, "hidden": False}
     if not chat_messages.enabled():
         return nothing
     row = _ticket_conversation(ticket)
     if not row:
         return nothing
+    if not inbox_purposes.may_see_chat(row):
+        return {"chat": None, "hidden": True}
     messages, more = _ticket_messages(row.name, ticket)
     if not messages:
         return nothing
@@ -473,6 +519,7 @@ def get_ticket_chat(ticket: str) -> dict:
             "why_no_reply": why,
             "open_in_messages": reply == "messages",
         },
+        "hidden": False,
     }
 
 
@@ -492,7 +539,9 @@ def _ticket_conversation(ticket: str):
 
 def _ticket_messages(conversation: str, ticket: str) -> tuple[list, bool]:
     """Oldest first: from this ticket's first message on (up to TICKET_MESSAGES_SHOWN, the newest
-    kept), and up to EARLIER_SHOWN before it. Also whether older ones were left out."""
+    kept), and up to EARLIER_SHOWN before it. Also whether older ones were left out. An earlier
+    ticket's messages only another team sees stay out (phase 34)."""
+    base = inbox_purposes.message_filters(conversation)
     first = frappe.get_all(
         chat_messages.MESSAGE,
         filters={"conversation": conversation, "hd_ticket": ticket},
@@ -503,7 +552,7 @@ def _ticket_messages(conversation: str, ticket: str) -> tuple[list, bool]:
     if not first or not first[0].sent_at:
         latest = frappe.get_all(
             chat_messages.MESSAGE,
-            filters={"conversation": conversation},
+            filters=base,
             fields=MESSAGE_FIELDS,
             order_by=NEWEST_FIRST,
             limit=MESSAGES_SHOWN + 1,
@@ -513,7 +562,7 @@ def _ticket_messages(conversation: str, ticket: str) -> tuple[list, bool]:
     since = first[0].sent_at
     later = frappe.get_all(
         chat_messages.MESSAGE,
-        filters={"conversation": conversation, "sent_at": [">=", since]},
+        filters={**base, "sent_at": [">=", since]},
         fields=MESSAGE_FIELDS,
         order_by=NEWEST_FIRST,
         limit=TICKET_MESSAGES_SHOWN,
@@ -524,7 +573,7 @@ def _ticket_messages(conversation: str, ticket: str) -> tuple[list, bool]:
         return later, True
     earlier = frappe.get_all(
         chat_messages.MESSAGE,
-        filters={"conversation": conversation, "sent_at": ["<", since]},
+        filters={**base, "sent_at": ["<", since]},
         fields=MESSAGE_FIELDS,
         order_by=NEWEST_FIRST,
         limit=EARLIER_SHOWN + 1,
@@ -620,6 +669,7 @@ def send_message(
     if not text and not uploads:
         frappe.throw(_("Write a message or add a file first."))
     private = bool(cint(private))
+    typed = text
     if not private:
         # the signature counts towards the limit: the channel takes the whole text
         text = _signed(text)
@@ -651,6 +701,8 @@ def send_message(
             chat.sender.last_error
             or _("TBO Chat didn't take the message. Try again in a moment.")
         )
+    # Suggest mode's measure: the reply beside the AI's draft (sent as drafted, edited, not used)
+    draft_use = None if private else ai_receptionist.draft_use(chat, typed)
     # what Chatwoot answers is the message; what we sent fills in anything it leaves out
     message = {
         "content": text,
@@ -665,6 +717,14 @@ def send_message(
         sender_type="Staff",
         files=[_file_row(f, content, mime) for f, content, mime in uploads] or None,
     )
+    if draft_use and kept:
+        frappe.db.set_value(
+            chat_messages.MESSAGE,
+            kept,
+            "ai_draft_use",
+            draft_use,
+            update_modified=False,
+        )
     # the files belong to the message from now on (and its readers may open them)
     for f, _content, _mime in uploads:
         frappe.db.set_value(
@@ -952,6 +1012,141 @@ def load_inboxes() -> dict:
     return chat_messages.load_inboxes()
 
 
+# --- phase 34: purposes and the AI receptionist's tools (docs/messages.md, Phase 34) ---------------
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def ai_draft(name: str) -> dict:
+    """*AI draft*: the AI receptionist's reply for this chat now, with its purpose's instructions
+    and knowledge, for the person to edit and send. Never sent by itself."""
+    from helpdesk.ai_suggestion import is_ai_configured
+
+    _require_use()
+    chat = _chat(name)
+    if not is_ai_configured():
+        frappe.throw(_("AI isn't set up. Add an API key in Settings → AI providers."))
+    if not ai_receptionist.reserve_month_answer(chat.settings):
+        frappe.throw(_("The AI receptionist reached its monthly cap."))
+    text = ai_receptionist.make_draft(chat)
+    if text is None:
+        # no draft: the month's answer it took goes back
+        ai_receptionist.release_month_answer()
+        frappe.throw(
+            _("The AI couldn't draft a reply just now. Try again in a moment.")
+        )
+    return {"draft": text}
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def set_purpose(name: str, purpose: str) -> dict:
+    """A person changes the chat's purpose: it goes to that purpose's team and person, and spam
+    or Move to Support happen at once."""
+    _require_use()
+    chat = _chat(name)
+    _require_purposes(chat)
+    _require_ticket_write(chat)
+    return inbox_purposes.set_purpose(chat, purpose, frappe.session.user)
+
+
+def _require_ticket_write(chat):
+    """The ticket's own rules, as on the ticket page (and `assign`), before a tool changes its
+    team, people, status or lead."""
+    ticket = chat.row.hd_ticket
+    if ticket and not frappe.has_permission("HD Ticket", "write", doc=str(ticket)):
+        frappe.throw(
+            _("You may not change ticket {0}.").format(ticket), frappe.PermissionError
+        )
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def read_again(name: str) -> dict:
+    """*Read again*: the AI reads the ticket's first messages for the purpose again and routes
+    the chat as it finds."""
+    _require_use()
+    chat = _chat(name)
+    _require_purposes(chat)
+    if not chat.row.hd_ticket:
+        frappe.throw(_("This chat has no ticket yet."))
+    _require_ticket_write(chat)
+    chat.set_values({"purpose_set_by": None})
+    reading = inbox_purposes.read_chat(
+        chat, str(chat.row.hd_ticket), by=frappe.session.user
+    )
+    if reading is None:
+        frappe.throw(
+            _("The AI couldn't read the purpose just now. Try again in a moment.")
+        )
+    return {"purpose": inbox_purposes.describe(chat)}
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def accept_suggestion(name: str) -> dict:
+    """Suggest mode's one click: do what the AI suggests (Move to Support, Close as spam, Create
+    lead)."""
+    _require_use()
+    chat = _chat(name)
+    _require_ticket_write(chat)
+    done = inbox_purposes.accept_suggestion(chat, frappe.session.user)
+    return {"done": done}
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def dismiss_suggestion(name: str) -> dict:
+    _require_use()
+    chat = _chat(name)
+    chat.set_values({"ai_suggestion": None})
+    return {"done": None}
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def create_lead(name: str) -> dict:
+    """*Create lead*: the ERP lead for a sales chat, owned by the person of the purpose's team who
+    has it; an existing lead with the same phone or email is linked instead."""
+    _require_use()
+    chat = _chat(name)
+    _require_ticket_write(chat)
+    try:
+        return inbox_purposes.make_lead(chat, by=frappe.session.user)
+    except inbox_purposes.LeadNotMade as e:
+        frappe.throw(_("No lead made: {0}").format(str(e)))
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def summarise(name: str) -> dict:
+    """*Summarise*: the chat in a few lines (the bridge's `summarise`), for the person."""
+    _require_use()
+    chat = _chat(name)
+    # without an earlier ticket's messages only another team sees (a job chat, now a sales one)
+    hidden = inbox_purposes.hidden_tickets_of(chat.row.name)
+    subject, summary = chat.summarise(
+        ai_receptionist.stored_messages(chat, without_tickets=hidden)
+    )
+    return {"subject": subject, "summary": summary}
+
+
+@frappe.whitelist()
+@agent_only
+def get_report(from_date: str | None = None, to_date: str | None = None) -> dict:
+    """The Messages report per purpose and channel (managers)."""
+    from frappe.utils import add_days, nowdate
+
+    _require_use()
+    if not chat_messages.is_manager():
+        frappe.throw(
+            _("Only managers see the Messages report."), frappe.PermissionError
+        )
+    to_date = to_date or nowdate()
+    from_date = from_date or add_days(to_date, -6)
+    return inbox_purposes.report(from_date, to_date)
+
+
 @frappe.whitelist()
 @agent_only
 def get_failed_events() -> dict:
@@ -968,3 +1163,10 @@ def get_failed_events() -> dict:
     since = add_days(now_datetime(), -FAILED_SHOWN_DAYS)
     failed = frappe.db.count(EVENT, {"status": FAILED, "creation": [">", since]})
     return {"failed": failed, "days": FAILED_SHOWN_DAYS}
+
+
+def _require_purposes(chat):
+    if not inbox_purposes.on(chat.settings):
+        frappe.throw(
+            _("Purposes are off (HD Chatwoot Settings → Read each chat's purpose).")
+        )
