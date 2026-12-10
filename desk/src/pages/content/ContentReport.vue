@@ -226,7 +226,8 @@
                   :title="__('Engagement rate by day')"
                   :hint="
                     __(
-                      'Engagements per person reached that day, in percent; a day with no reach shows 0'
+                      'Engagements per person reached that day, in percent; days that reached fewer than {0} people are left out',
+                      String(MIN_RATE_REACH)
                     )
                   "
                 >
@@ -863,6 +864,8 @@ const GENDERS: Record<string, { label: string; color: string }> = {
   U: { label: __("Not given"), color: "--ink-gray-4" },
 };
 const TOP_CITIES = 6;
+// the fewest people a day must reach for its engagement rate to be drawn
+const MIN_RATE_REACH = 20;
 const PROFILE_ACTIONS = [
   {
     field: "profile_visits" as const,
@@ -902,7 +905,8 @@ const DEFINITIONS = [
   {
     term: __("Engagement rate"),
     text: __(
-      "The period's posts' interactions per person they reached, in percent. By day, it is the day's engagements per person reached that day."
+      "The period's posts' interactions per person they reached, in percent. By day, it is the day's engagements per person reached that day, for days that reached at least {0} people: on a day that reached almost nobody, a few interactions on older posts would read as hundreds of percent.",
+      String(MIN_RATE_REACH)
     ),
   },
   {
@@ -998,7 +1002,7 @@ function sum(values: number[]) {
   return values.reduce((n, v) => n + v, 0);
 }
 function hasAny(lines: WeekLine[]) {
-  return lines.some((line) => line.values.some((v) => v > 0));
+  return lines.some((line) => line.values.some((v) => (v ?? 0) > 0));
 }
 /** a share in percent with one decimal; 0 when there is nothing to divide */
 function rate(part: number, whole: number) {
@@ -1153,12 +1157,16 @@ const dailyReach = computed<WeekLine[]>(() =>
     color: PLATFORM_COLORS[p.platform],
   }))
 );
+// Meta's daily engagements count every interaction on the account, also on older posts,
+// so a day that reached 1 person with 6 interactions read as 600%: such days are a gap
 const dailyRate = computed<WeekLine[]>(() =>
   platforms.value.map((p) => {
     const s = series(p.platform);
     return {
       name: __(p.platform),
-      values: (s?.engagements ?? []).map((n, i) => rate(n, s.reach[i])),
+      values: (s?.engagements ?? []).map((n, i) =>
+        s.reach[i] >= MIN_RATE_REACH ? rate(n, s.reach[i]) : null
+      ),
       color: PLATFORM_COLORS[p.platform],
     };
   })
