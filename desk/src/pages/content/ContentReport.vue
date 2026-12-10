@@ -978,13 +978,11 @@ const EmptyChart = defineComponent({
 
 // -- the client, the period and the report
 
-const state = useSocialReport([
+const state = useSocialReport(
+  ["last_28_days", "this_week", "last_week", "this_month", "last_month"],
   "last_28_days",
-  "this_week",
-  "last_week",
-  "this_month",
-  "last_month",
-]);
+  "helpdesk.api.client_report.export_delivery_pdf"
+);
 const { report, data, social, accounts, syncable, syncing } = toRefs(state);
 
 const platforms = computed(() => social.value?.platforms ?? []);

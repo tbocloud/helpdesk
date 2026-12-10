@@ -330,6 +330,50 @@ class TestAccess(ClientReportCase):
             self.assertIn(text, html)
         self.assertTrue(frappe.response.filename.endswith(".html"))
 
+    def test_delivery_report_pdf(self):
+        frappe.db.set_value(
+            connect.CONNECTION,
+            self.project,
+            "audience",
+            json.dumps({"Instagram": {"gender": {"F": 30, "M": 10}}}),
+        )
+        with patch("shutil.which", return_value=None):
+            run_as_user(
+                HEAD,
+                lambda: client_report.export_delivery_pdf(
+                    CUSTOMER, str(self.first), str(self.last)
+                ),
+            )
+        html = frappe.response.filecontent
+        for text in (
+            "Delivery report",
+            "The accounts reached 2,800 people",
+            "Daily reach on Instagram",
+            "New followers per week",
+            "Engagement rate by post format",
+            "What people did",
+            "Profile actions",
+            "Best time to post",
+            "Women",
+            "75%",
+            "Top posts",
+            "Metric definitions",
+        ):
+            self.assertIn(text, html)
+        # the calendar is the Client report's, not this one's
+        self.assertNotIn("Content calendar", html)
+        self.assertTrue(frappe.response.filename.startswith("delivery-report-"))
+
+    def test_delivery_report_pdf_follows_the_same_check(self):
+        self.assertRaises(
+            frappe.PermissionError,
+            run_as_user,
+            MEMBER,
+            lambda: client_report.export_delivery_pdf(
+                OTHER, str(self.first), str(self.last)
+            ),
+        )
+
     def test_the_pdf_follows_the_same_check(self):
         self.assertRaises(
             frappe.PermissionError,

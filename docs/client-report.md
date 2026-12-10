@@ -120,7 +120,19 @@ report (owner's mockup, 2026-12-10). It **replaced** the on-time / late / overdu
 page: the calendar's delivery numbers stay on the Client report and the Performance page,
 and the Desk query report `Content Delivery` (`execute`) stays. Its Excel and PDF exports
 (`content_delivery.export_xlsx` / `export_pdf`, `content_delivery_pdf.html`) were removed
-with the page; **Download PDF** here sends the Client report PDF.
+with the page.
+
+**Download PDF** sends the Delivery report's own PDF
+(`client_report.export_delivery_pdf(customer, from_date, to_date)`, template
+`helpdesk/templates/delivery_report_pdf.html`, the same check as the page): the summary
+sentence and what it is compared with; per platform and both together, followers, new
+followers, reach, views and engagements with their change, the engagement rate; daily reach
+as bars per platform; new followers per week; engagement rate by post format; what people
+did; profile actions with why a number is N/A; the best-time grid in four shades with the
+rate in each cell; the Instagram audience by age, gender and the 10 largest cities; the top
+15 posts by engagements; the definitions. The engagement rate by day and the follower
+growth line are left out (the weekly table says the same in print). The page picks its
+endpoint with `useSocialReport`'s third argument.
 
 Same people, client list and API (`client_report.get_client_report`) as the Client
 report. Periods: **Last 28 days** (the default; the 28 days to yesterday), This week, Last
@@ -153,5 +165,3 @@ until then they show N/A with the reason (`platform_unavailable`).
 - The report in the client portal, each client seeing only their own (phase 2).
 - YouTube and Google Business Profile (phases 3 and 4).
 - A branch's own report: a customer's branches are added together.
-- The Delivery report's own PDF: it sends the Client report's, which has no audience, best
-  time or per-format rates.
