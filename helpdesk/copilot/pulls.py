@@ -9,12 +9,20 @@ request stays with the people.
 
     Reviewing ──(CodeRabbit or CI found something; round < 3)──► Fixing ──(the worker's round)──► Reviewing
     Reviewing ──(CI green; CodeRabbit looked at this commit and left nothing open, or skipped)──►
-    Ready for approval ──(Approve: one person who wrote none of it)──► Approved ──(merge)──► Merged
+    Ready for approval ──(Approve: a Merge Approver who wrote none of it)──► Approved ──(merge)──► Merged
     ... ──► With the developer (3 rounds, a round that fixed nothing, no CI) / Rejected / Closed
+
+Who approves (Phase 42, `who_approves`): only the Merge Approvers (Copilot People), never an author,
+once CodeRabbit and CI are clean. With none set, the developer who asked gets a Merge card at once
+and after each new commit (`offer`): their Merge merges the head whatever CI and CodeRabbit say
+(GitHub's own rules still apply), the review and fix rounds go on until they press it, and the
+Leaders are told what was skipped. A sensitive change then goes to a Senior who wrote none of it,
+once clean. Only a Merge Approver may skip CodeRabbit.
 
 After the merge the release of that commit (releases.py) runs its sandbox check and, approved by
 this record's card, deploys now or tonight by risk (`approved_release`). Copilot never merges
-without the approval, never force-pushes, and its worker pushes only to the pull request's branch.
+without the approval (or the developer's own Merge when no Merge Approver is set), never
+force-pushes, and its worker pushes only to the pull request's branch.
 """
 
 import contextlib
@@ -210,16 +218,22 @@ def take(
     _comment_task(
         rec,
         _(
-            "{0} handed pull request #{1} to Copilot: it fixes what CodeRabbit and CI find, asks one approver, then merges and deploys."
+            "{0} handed pull request #{1} to Copilot: it fixes what CodeRabbit and CI find, a Merge Approver approves it (with none set, the developer may merge it themselves at any time), then it merges and deploys."
         ).format(get_fullname(user), number),
     )
+    from helpdesk.copilot import people
+
     tell(
         rec,
         [user],
         _("Copilot takes pull request #{0} live").format(number),
         [
             _(
-                "It fixes what CodeRabbit and CI find (at most {0} rounds), then asks one approver; on Approve it merges, runs the sandbox check and deploys."
+                "It fixes what CodeRabbit and CI find (at most {0} rounds), then a Merge Approver approves it; then it merges, runs the sandbox check and deploys."
+            ).format(MAX_ROUNDS)
+            if people.merge_approvers()
+            else _(
+                "No Merge Approver is set: you may merge it yourself from Copilot's card at any time, whatever CI and CodeRabbit say, and the Leaders are told. Until you do, Copilot fixes what they find (at most {0} rounds); after the merge the release runs its sandbox check and deploys."
             ).format(MAX_ROUNDS)
         ],
         skip_button=True,
@@ -242,6 +256,10 @@ def _answer(rec) -> dict:
 
 
 def next_step(rec) -> str:
+    if self_merge(rec) and awaits_decision(rec):
+        return _(
+            "No Merge Approver is set: {0} may merge it from Copilot's card now; meanwhile Copilot keeps fixing what CodeRabbit and CI find."
+        ).format(get_fullname(rec.developer))
     texts = {
         "Reviewing": _("Copilot waits for CodeRabbit and CI on the latest commit."),
         "Fixing": _(
@@ -283,27 +301,46 @@ def _people(rec) -> list[str]:
 
 
 def tell(rec, people, title: str, lines=(), skip_button: bool = False, tone="default"):
-    """A card to each person (Teams when the bot reaches them, else the panel), and the task."""
+    """A card to each person (Teams when the bot reaches them, else the panel), and the task.
+    `skip_button`: the Merge Approvers get the card too, with "Merge without CodeRabbit"; nobody
+    else is offered it (Phase 42)."""
     from helpdesk.copilot import assistant
+    from helpdesk.copilot import people as copilot_people
 
-    actions = []
+    skippers = []
     if skip_button and not rec.skip_coderabbit and rec.state in ("Reviewing", "Fixing"):
-        actions.append(
-            assistant.button(
-                _("Merge without CodeRabbit"), "pr_skip_review", pull_request=rec.name
-            )
+        skippers = copilot_people.merge_approvers()
+
+    def reply(actions):
+        return assistant.card(
+            f"#{rec.number} · {title}",
+            list(lines),
+            facts=[
+                (_("Pull request"), f"{rec.repo}#{rec.number}"),
+                (_("Task"), rec.task),
+            ],
+            links=[(_("Open the pull request"), rec.url)],
+            actions=actions,
+            tone=tone,
         )
-    reply = assistant.card(
-        f"#{rec.number} · {title}",
-        list(lines),
-        facts=[(_("Pull request"), f"{rec.repo}#{rec.number}"), (_("Task"), rec.task)],
-        links=[(_("Open the pull request"), rec.url)],
-        actions=actions,
-        tone=tone,
+
+    plain = reply([])
+    with_skip = (
+        reply(
+            [
+                assistant.button(
+                    _("Merge without CodeRabbit"),
+                    "pr_skip_review",
+                    pull_request=rec.name,
+                )
+            ]
+        )
+        if skippers
+        else plain
     )
-    for person in people:
+    for person in dict.fromkeys([*people, *skippers]):
         try:
-            assistant.send(person, reply)
+            assistant.send(person, with_skip if person in skippers else plain)
         except Exception:
             frappe.log_error(title=f"Copilot could not tell {person} about {rec.name}")
     _comment_task(rec, " ".join([title, *lines]))
@@ -395,6 +432,7 @@ def evaluate(name: str):
     head = (pull.get("head") or {}).get("sha") or ""
     if head != rec.head_sha:
         rec.db_set("head_sha", head, update_modified=False)
+    offered = rec.payload_hash != payload_hash(rec) and offer(rec)
     checks = github.checks(rec.repo, head)
     if checks["pending"]:
         return rec
@@ -449,7 +487,7 @@ def evaluate(name: str):
             github.comment(rec.repo, rec.number, "@coderabbitai review")
             rec.db_set("coderabbit_asked_at", now_datetime(), update_modified=False)
         return rec
-    ask_approval(rec)
+    ask_approval(rec, card_sent=offered)
     return rec
 
 
@@ -766,23 +804,130 @@ def authors(rec) -> set[str]:
     return found
 
 
-def ask_approval(rec):
-    from helpdesk.copilot import approvals, people, risk
+def who_approves(rec, needs_senior: bool) -> dict:
+    """Who may decide this pull request (Phase 42): {"users", "self", "senior"}.
+    - The Merge Approvers who wrote none of it (a sensitive change too: they decide it alone).
+    - With none set, the developer who asked: they merge it themselves ("self"), whatever CI and
+      CodeRabbit say.
+    - With none set and a sensitive change, the Seniors who wrote none of it ("senior"); never
+      the Leaders standing in for them.
+    Empty "users": nobody may; the Leaders are told."""
+    from helpdesk.copilot import people
+
+    merge_approvers = people.merge_approvers()
+    if merge_approvers:
+        excluded = authors(rec)
+        return {
+            "users": [u for u in merge_approvers if u not in excluded],
+            "self": False,
+            "senior": False,
+        }
+    if needs_senior:
+        excluded = authors(rec)
+        return {
+            "users": [u for u in people.set_seniors() if u not in excluded],
+            "self": False,
+            "senior": True,
+        }
+    if not rec.developer:
+        return {"users": [], "self": False, "senior": False}
+    return {"users": [rec.developer], "self": True, "senior": False}
+
+
+def self_merge(rec) -> bool:
+    """The card waits for the developer's own Merge: no Merge Approver was set when it was sent
+    (they are an author, so nobody else's card goes to them)."""
+    return bool(rec.assigned_to) and rec.assigned_to == rec.developer
+
+
+def awaits_decision(rec) -> bool:
+    """Its card may be pressed: ready for approval, or (no Merge Approver set) the developer's
+    Merge card while Copilot still reviews and fixes."""
+    return rec.state == "Ready for approval" or (
+        rec.state in ("Reviewing", "Fixing") and self_merge(rec)
+    )
+
+
+def offer(rec) -> bool:
+    """A new head (Phase 42): with no Merge Approver set and the change not sensitive, the
+    developer's Merge card at once, whatever CI and CodeRabbit say; the review and fix rounds go
+    on until they press it. Every new head is assessed again and pins the card's hash, so an older
+    card is refused. True when the card was sent."""
+    from helpdesk.copilot import risk
 
     assessed = risk.assess(github.pull_files(rec.repo, rec.number))
     needs_senior = bool(assessed["sensitive"])
-    excluded = authors(rec)
-    found = people.resolve(
-        people.FIX_APPROVER,
-        rec.customer,
-        exclude=excluded,
-        allowed=set(approvals.seniors()) if needs_senior else None,
+    mine = not needs_senior and who_approves(rec, False)["self"]
+    rec.db_set(
+        {
+            "needs_senior": int(needs_senior),
+            "risk_level": assessed["level"],
+            "risk_reasons": "\n".join(assessed["reasons"])[:1000],
+            "assigned_to": rec.developer if mine else None,
+            "assigned_at": now_datetime() if mine else None,
+            "reminded_at": None,
+            "payload_hash": payload_hash(rec),
+        },
+        update_modified=False,
     )
+    rec.reload()
+    if mine:
+        send_card(rec, rec.developer)
+    return mine
+
+
+def checks_now(rec) -> dict:
+    """CI and CodeRabbit on the head Copilot knows, as they stand now: what a developer's own
+    Merge skips (Phase 42)."""
+    head = rec.head_sha or ""
+    found = {"commit": head[:7], "ci": _("unknown"), "coderabbit": _("unknown")}
+    with contextlib.suppress(GitHubError):
+        ci = github.checks(rec.repo, head)
+        found["ci"] = (
+            _("failing ({0})").format(", ".join(ci["failing"][:3]))
+            if ci["failing"]
+            else _("still running")
+            if ci["pending"]
+            else _("passed")
+            if ci["total"]
+            else _("none")
+        )
+    if rec.skip_coderabbit:
+        found["coderabbit"] = _("skipped by {0}").format(
+            get_fullname(rec.skip_requested_by)
+        )
+        return found
+    with contextlib.suppress(GitHubError):
+        reviewed, threads = _coderabbit(rec, head)
+        found["coderabbit"] = (
+            _("{0} open comment(s)").format(len(threads))
+            if threads
+            else _("nothing open")
+            if reviewed
+            else _("not reviewed yet")
+        )
+    return found
+
+
+def ask_approval(rec, card_sent: bool = False):
+    """CodeRabbit and CI are clean: the card to whoever may decide it (`who_approves`). Asked
+    again by `refresh` when nobody could, or the one asked no longer may; the Leaders are told
+    only the first time nobody may. `card_sent`: the developer's Merge card for this head has
+    just gone (`offer`)."""
+    from helpdesk.copilot import approvals, people, risk
+
+    told_before = rec.state == "Ready for approval" and not rec.assigned_to
+
+    assessed = risk.assess(github.pull_files(rec.repo, rec.number))
+    needs_senior = bool(assessed["sensitive"])
+    who = who_approves(rec, needs_senior)
 
     def load(user: str):
         return frappe.db.count(PR, {"assigned_to": user, "state": "Ready for approval"})
 
-    approver = min(found["users"], key=load) if found["users"] else None
+    # those working first, the fewest cards waiting; all away: to them anyway, and it waits
+    candidates = people.working(who["users"]) or who["users"]
+    approver = min(candidates, key=load) if candidates else None
     rec.db_set(
         {
             "state": "Ready for approval",
@@ -798,20 +943,30 @@ def ask_approval(rec):
     )
     rec.reload()
     if not approver:
-        tell(
-            rec,
-            approvals.leaders(),
-            _("Nobody may approve pull request #{0}").format(rec.number),
-            [_("Set a Fix Approver (or a Senior) in Copilot People.")],
-            tone="warning",
-        )
+        if not told_before:
+            tell(
+                rec,
+                approvals.leaders(),
+                _("Nobody may approve pull request #{0}").format(rec.number),
+                [_("Set a Merge Approver in Copilot People.")],
+                tone="warning",
+            )
         return rec
-    send_card(rec, approver)
+    if not (who["self"] and card_sent):
+        send_card(rec, approver)
     tell(
         rec,
-        _people(rec),
+        [p for p in _people(rec) if p != approver],
         _("Ready for approval"),
-        [_("CodeRabbit and CI are clean; {0} decides.").format(get_fullname(approver))],
+        [
+            _(
+                "CodeRabbit and CI are clean; no Merge Approver is set, so {0} merges it."
+            ).format(get_fullname(approver))
+            if who["self"]
+            else _("CodeRabbit and CI are clean; {0} decides.").format(
+                get_fullname(approver)
+            )
+        ],
     )
     return rec
 
@@ -820,18 +975,32 @@ def card(rec) -> dict:
     from helpdesk.copilot import assistant
 
     last = frappe.parse_json(rec.last_round or "{}") or {}
-    lines = [
-        _("{0} asked Copilot to take it live {1}.").format(
-            get_fullname(rec.developer) if rec.developer else _("The developer"),
-            _("now") if rec.when == "Now" else _("tonight"),
-        ),
-        _("CI is green on {0}.").format((rec.head_sha or "")[:12]),
-        _("CodeRabbit was skipped at {0}'s request.").format(
-            get_fullname(rec.skip_requested_by)
-        )
-        if rec.skip_coderabbit
-        else _("CodeRabbit reviewed this commit and left nothing open."),
-    ]
+    mine = self_merge(rec)
+    commit = (rec.head_sha or "")[:7]
+    if mine:
+        now = checks_now(rec)
+        lines = [
+            _("No Merge Approver is set: you may merge it."),
+            _("Commit {0}: CI {1}; CodeRabbit: {2}.").format(
+                now["commit"], now["ci"], now["coderabbit"]
+            ),
+            _(
+                "Merge merges this commit whatever CI and CodeRabbit say; GitHub's own rules for the repository still apply. Meanwhile Copilot keeps fixing what they find."
+            ),
+        ]
+    else:
+        lines = [
+            _("{0} asked Copilot to take it live {1}.").format(
+                get_fullname(rec.developer) if rec.developer else _("The developer"),
+                _("now") if rec.when == "Now" else _("tonight"),
+            ),
+            _("CI passed on commit {0}.").format(commit),
+            _("CodeRabbit skipped by {0}.").format(get_fullname(rec.skip_requested_by))
+            if rec.skip_coderabbit
+            else _("CodeRabbit reviewed {0} with nothing open.").format(commit),
+        ]
+    if rec.needs_senior:
+        lines.append(_("This change is sensitive."))
     if rec.rounds:
         lines.append(
             _("Copilot fixed what they found in {0} round(s): {1} change(s).").format(
@@ -842,19 +1011,24 @@ def card(rec) -> dict:
         lines.append(
             _("Risk: {0}").format("; ".join(rec.risk_reasons.splitlines()[:4]))
         )
-    if rec.note:
+    if rec.note and not mine:
         lines.append(_("The developer's note: {0}").format(rec.note))
-    return assistant.card(
-        _("Take pull request #{0} live: {1}").format(rec.number, rec.title),
-        lines,
-        facts=[
-            (_("Repository"), rec.repo),
-            (_("Into"), rec.base_branch),
-            (_("Task"), rec.task),
-            (_("Risk"), rec.risk_level),
-        ],
-        links=[(_("Open the pull request"), rec.url)],
-        actions=[
+    if mine:
+        lines.append(
+            _("The Leaders are told when you merge it, with what was skipped.")
+        )
+    decide_buttons = (
+        [
+            assistant.button(
+                _("Merge"),
+                "pr_approve",
+                "positive",
+                pull_request=rec.name,
+                hash=rec.payload_hash,
+            )
+        ]
+        if mine
+        else [
             assistant.button(
                 _("Approve"),
                 "pr_approve",
@@ -869,8 +1043,24 @@ def card(rec) -> dict:
                 pull_request=rec.name,
                 hash=rec.payload_hash,
             ),
+        ]
+    )
+    return assistant.card(
+        _("Merge pull request #{0} yourself: {1}").format(rec.number, rec.title)
+        if mine
+        else _("Take pull request #{0} live: {1}").format(rec.number, rec.title),
+        lines,
+        facts=[
+            (_("Repository"), rec.repo),
+            (_("Into"), rec.base_branch),
+            (_("Task"), rec.task),
+            (_("Risk"), rec.risk_level),
         ],
-        inputs=[{"id": "reason", "label": _("Why (for Reject)"), "multiline": True}],
+        links=[(_("Open the pull request"), rec.url)],
+        actions=decide_buttons,
+        inputs=[]
+        if mine
+        else [{"id": "reason", "label": _("Why (for Reject)"), "multiline": True}],
         tone="warning" if rec.needs_senior else "default",
     )
 
@@ -885,24 +1075,23 @@ def send_card(rec, person: str):
 
 
 def may_decide(rec, user: str) -> str | None:
-    from helpdesk.copilot import approvals, people
-
+    """Why `user` may not decide it, or None (Phase 42, `who_approves`, as Copilot People stands
+    now): a Merge Approver who wrote none of it; with none set, the developer who asked (or a
+    Senior who wrote none of it, for a sensitive change)."""
+    who = who_approves(rec, bool(rec.needs_senior))
+    if user in who["users"]:
+        return None
+    if who["self"]:
+        return _("No Merge Approver is set: only {0}, who asked, may merge it.").format(
+            get_fullname(rec.developer)
+        )
     if user in authors(rec):
         return _("You wrote part of this change, so someone else must approve it.")
-    if rec.needs_senior and user not in approvals.seniors():
+    if who["senior"]:
         return _("This change needs a Senior: {0}").format(
             (rec.risk_reasons or "").splitlines()[0] if rec.risk_reasons else ""
         )
-    allowed = (
-        people.may_approve(rec.customer)
-        | set(approvals.seniors())
-        | set(approvals.managers())
-    )
-    if user not in allowed:
-        return _(
-            "Only the people Copilot People puts on this customer's fixes may decide it."
-        )
-    return None
+    return _("Only a Merge Approver (Copilot People) may decide it.")
 
 
 def decide(
@@ -916,19 +1105,24 @@ def decide(
     """Approve (Copilot merges and deploys) or reject (with a reason); the first decision wins."""
     frappe.db.get_value(PR, name, "state", for_update=True)
     rec = frappe.get_doc(PR, name)
-    if rec.state != "Ready for approval":
+    if not awaits_decision(rec):
         frappe.throw(
             _("This pull request is not waiting for an approval ({0}).").format(
                 rec.state
             )
         )
-    if expected_hash and expected_hash != rec.payload_hash:
+    # the card's commit is the head Copilot knows now (a fix round or a push after the card
+    # moves it), so a Merge or an Approve never takes a commit nobody saw on a card
+    current = payload_hash(rec)
+    if rec.payload_hash != current or (expected_hash and expected_hash != current):
         frappe.throw(_("The pull request changed after you saw it; look at it again."))
     if reason := may_decide(rec, user):
         frappe.throw(reason, frappe.PermissionError)
     note = (note or "").strip()
     if not approve and not note:
         frappe.throw(_("Say why, so the developer can act on it."))
+    mine = approve and user == rec.developer  # no Merge Approver set: their own Merge
+    skipped = checks_now(rec) if mine else None  # what the Leaders hear was skipped
     rec.db_set(
         {
             "state": "Approved" if approve else "Rejected",
@@ -951,11 +1145,41 @@ def decide(
         return {"state": "Rejected"}
     tell(
         rec,
-        _people(rec),
-        _("{0} approved it").format(get_fullname(user)),
+        [p for p in _people(rec) if not (mine and p == user)],
+        _("{0} pressed Merge (no Merge Approver set)").format(get_fullname(user))
+        if mine
+        else _("{0} approved it").format(get_fullname(user)),
         [_("Copilot merges it now.")],
     )
-    return {"state": merge(rec)}
+    state = merge(rec)
+    if mine:
+        from helpdesk.copilot import approvals
+
+        tell(
+            rec,
+            approvals.leaders(),
+            _("{0} merged {1}#{2} themselves (no Merge Approver set)").format(
+                get_fullname(user), rec.repo, rec.number
+            )
+            if state == "Merged"
+            else _(
+                "{0} chose to merge {1}#{2} themselves (no Merge Approver set)"
+            ).format(get_fullname(user), rec.repo, rec.number),
+            [
+                _(
+                    "Commit {0} when they pressed Merge: CI {1}; CodeRabbit: {2}."
+                ).format(skipped["commit"], skipped["ci"], skipped["coderabbit"]),
+                _("Merged.")
+                if state == "Merged"
+                else _("Not merged yet: {0}").format(
+                    frappe.db.get_value(PR, rec.name, "merge_error")
+                    or next_step(frappe.get_doc(PR, rec.name))
+                ),
+                _("Set a Merge Approver in Copilot People to approve them instead."),
+            ],
+            tone="warning",
+        )
+    return {"state": state}
 
 
 def press_button(user: str, channel: str, verb: str, data: dict, inputs: dict) -> dict:
@@ -990,13 +1214,14 @@ def press_button(user: str, channel: str, verb: str, data: dict, inputs: dict) -
 
 
 def skip_review(name: str, user: str):
-    """The developer (or anyone who may change the task) asks Copilot not to wait for CodeRabbit."""
+    """A Merge Approver tells Copilot not to wait for CodeRabbit (Phase 42): nobody else, so with
+    none set every pull request waits for CodeRabbit."""
+    from helpdesk.copilot import people
+
     rec = frappe.get_doc(PR, name)
-    if user not in _people(rec) and not (
-        rec.task and frappe.has_permission(TASK, "write", rec.task, user=user)
-    ):
+    if user not in people.merge_approvers():
         frappe.throw(
-            _("Only the developer or someone on the task may ask this."),
+            _("Only a Merge Approver (Copilot People) may merge without CodeRabbit."),
             frappe.PermissionError,
         )
     if rec.state not in ("Reviewing", "Fixing"):
@@ -1005,7 +1230,7 @@ def skip_review(name: str, user: str):
     _comment_task(
         rec,
         _(
-            "{0} asked Copilot to merge pull request #{1} without waiting for CodeRabbit."
+            "{0} (Merge Approver) told Copilot to merge pull request #{1} without waiting for CodeRabbit."
         ).format(get_fullname(user), rec.number),
     )
     if rec.state == "Reviewing":
@@ -1054,20 +1279,27 @@ def merge(rec) -> str:
             [_("Copilot looks again and asks again.")],
         )
         return "Reviewing"
-    checks = github.checks(rec.repo, head)
-    if checks["pending"]:
-        return "Approved"
-    if checks["failing"]:
-        rec.db_set(
-            "merge_error",
-            _("checks failing: {0}").format(", ".join(checks["failing"])),
-            update_modified=False,
-        )
-        return "Approved"
+    # the developer's own Merge (no Merge Approver set, Phase 42): whatever CI says; only GitHub's
+    # own rules (a required check or review: "blocked") hold it
+    mine = bool(rec.decided_by) and rec.decided_by == rec.developer
+    if not mine:
+        checks = github.checks(rec.repo, head)
+        if checks["pending"]:
+            return "Approved"
+        if checks["failing"]:
+            rec.db_set(
+                "merge_error",
+                _("checks failing: {0}").format(", ".join(checks["failing"])),
+                update_modified=False,
+            )
+            return "Approved"
     state = pull.get("mergeable_state") or ""
-    if state in ("", "unknown", "unstable"):
+    if state in ("", "unknown") or (state == "unstable" and not mine):
         return "Approved"
-    if state != "clean":
+    if state not in (
+        "clean",
+        "unstable",
+    ):  # unstable: failing checks GitHub does not require
         reason = _merge_state_reason(state)
         if rec.merge_error != reason:
             tell(
@@ -1087,6 +1319,19 @@ def merge(rec) -> str:
             title=f"{pull.get('title') or rec.title} (#{rec.number})",
         )
     except GitHubError as e:
+        if mine and rec.merge_error != e.message[:500]:
+            tell(
+                rec,
+                [rec.developer],
+                _("GitHub refused the merge"),
+                [
+                    e.message[:500],
+                    _(
+                        "GitHub's own rules for {0} apply even without a Merge Approver; Copilot tries again at its next look."
+                    ).format(rec.repo),
+                ],
+                tone="warning",
+            )
         rec.db_set("merge_error", e.message[:500], update_modified=False)
         return "Approved"
     rec.db_set(
@@ -1224,11 +1469,17 @@ def refresh():
                         "worker_id": None,
                     },
                 )
-            elif row.state == "Ready for approval" and row.assigned_to:
+            elif row.state == "Ready for approval":
                 since = get_datetime(row.reminded_at or row.assigned_at)
                 if since < add_to_date(now, hours=-REMIND_HOURS):
-                    send_card(frappe.get_doc(PR, row.name), row.assigned_to)
-                    frappe.db.set_value(PR, row.name, "reminded_at", now)
+                    rec = frappe.get_doc(PR, row.name)
+                    if row.assigned_to and not may_decide(rec, row.assigned_to):
+                        send_card(rec, row.assigned_to)
+                        frappe.db.set_value(PR, row.name, "reminded_at", now)
+                    else:
+                        # nobody could decide it, or Copilot People changed since (a Merge
+                        # Approver set or removed): ask again; the Leaders heard it once
+                        ask_approval(rec)
             frappe.db.commit()  # one pull request at a time - nosemgrep
         except GitHubError:
             frappe.db.rollback()

@@ -570,12 +570,12 @@ def _merge_cards(user: str, chat, repo: str, number: int, pull: dict) -> list[di
     )
     if rec:
         doc = frappe.get_doc(pulls.PR, rec)
-        if doc.state == "Ready for approval" and not pulls.may_decide(doc, user):
+        if pulls.awaits_decision(doc) and not pulls.may_decide(doc, user):
             return [pulls.card(doc)]
         return [
             assistant.text_card(
                 _(
-                    "Copilot follows {0} #{1}: {2} It merges only after one approver who wrote none of it says yes."
+                    "Copilot follows {0} #{1}: {2} It merges only after a Merge Approver who wrote none of it says yes (with none set, the developer who asked may merge it from its card)."
                 ).format(person_memory.short_repo(repo), number, pulls.next_step(doc))
             )
         ]
@@ -623,7 +623,7 @@ def _merge_cards(user: str, chat, repo: str, number: int, pull: dict) -> list[di
             ),
             [
                 _(
-                    "Copilot fixes what CodeRabbit and CI find (at most {0} rounds), then asks one approver who wrote none of it; on Approve it merges, runs the sandbox check and deploys tonight."
+                    "Copilot fixes what CodeRabbit and CI find (at most {0} rounds), then asks a Merge Approver who wrote none of it; on Approve it merges, runs the sandbox check and deploys tonight. With no Merge Approver set you may merge it yourself from its card at any time; the Leaders are told."
                 ).format(pulls.MAX_ROUNDS),
                 _('The same as "Ask to go live" on {0} in the desktop app.').format(
                     task

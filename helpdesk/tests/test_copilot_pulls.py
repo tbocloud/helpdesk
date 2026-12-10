@@ -2,8 +2,9 @@
 # For license information, please see license.txt
 
 """Copilot takes a developer's pull request live (Phase 26): only when the developer asks; it fixes
-what CodeRabbit and CI find (at most three rounds), asks one approver who wrote none of it, merges the
-approved commit, and the release that follows deploys without another card."""
+what CodeRabbit and CI find (at most three rounds), asks a Merge Approver who wrote none of it (Phase
+42; with none set the developer may merge it themselves at once), merges the approved commit, and the
+release that follows deploys without another card."""
 
 import json
 from unittest.mock import patch
@@ -14,6 +15,7 @@ from frappe.utils import add_to_date, now_datetime
 
 from helpdesk.api.copilot_worker import WORKER_ROLE, claim_job, ensure_role
 from helpdesk.copilot import go_live, pulls
+from helpdesk.copilot.github import GitHubError
 from helpdesk.test_utils import (
     create_agent,
     create_customer,
@@ -164,6 +166,11 @@ class PullCase(FrappeTestCase):
         frappe.db.set_value("User", self.developer, "email", "dev@example.com")
         self.approver = create_agent("pulls.approver@example.com").name
         self.senior = create_agent("pulls.senior@example.com").name
+        # Phase 42: a Fix Approver, a Leader and an Agent Manager never decide a pull request
+        self.fix_approver = create_agent("pulls.fixer@example.com").name
+        self.leader = create_agent("pulls.leader@example.com").name
+        self.manager = create_agent("pulls.manager@example.com").name
+        frappe.get_doc("User", self.manager).add_roles("Agent Manager")
         self.customer = create_customer("Pulls Co").name
         project = make_customer_project(
             self.customer, "Pulls Co support", members=[(self.developer, "Developer")]
@@ -186,15 +193,7 @@ class PullCase(FrappeTestCase):
             releases_enabled=1,
             release_repositories=REPO,
             copilot_takes_prs=1,
-            copilot_people=[
-                {
-                    "role": "Fix Approver",
-                    "person": self.approver,
-                    "level": "Main",
-                    "active": 1,
-                },
-                {"role": "Senior", "person": self.senior, "level": "Main", "active": 1},
-            ],
+            copilot_people=self.people(merge_approver=True),
         )
         self.gh = FakeGitHub().install(self)
         self.sent = []
@@ -216,6 +215,21 @@ class PullCase(FrappeTestCase):
             patcher = patch(target, **kw)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def people(self, merge_approver=False, senior=True):
+        rows = [
+            ("Fix Approver", self.fix_approver),
+            ("Leader", self.leader),
+            *([("Merge Approver", self.approver)] if merge_approver else []),
+            *([("Senior", self.senior)] if senior else []),
+        ]
+        return [
+            {"role": role, "person": person, "level": "Main", "active": 1}
+            for role, person in rows
+        ]
+
+    def cards(self, person) -> list[dict]:
+        return [r for p, r in self.sent if p == person]
 
     def take(self, when="tonight"):
         frappe.set_user(self.developer)
@@ -445,16 +459,31 @@ class TestApproval(PullCase):
         self.take(when="now")
         return self.rec()
 
-    def test_clean_asks_one_approver_who_wrote_none_of_it(self):
+    def test_clean_asks_a_merge_approver_never_a_fix_approver_or_an_author(self):
         rec = self.clean()
         self.assertEqual(
             (rec.state, rec.assigned_to), ("Ready for approval", self.approver)
         )
-        self.assertTrue(
-            any("Take pull request #7 live" in t for t in self.told(self.approver))
+        card = next(
+            t for t in self.told(self.approver) if "Take pull request #7 live" in t
+        )
+        self.assertIn("CI passed on commit aaaaaaa.", card)
+        self.assertIn("CodeRabbit reviewed aaaaaaa with nothing open.", card)
+        for person in (self.developer, self.fix_approver, self.senior, self.leader):
+            self.assertFalse(
+                any("Take pull request" in t for t in self.told(person)), person
+            )
+        # the developer, an author, never gets a Merge card while a Merge Approver is set
+        self.assertFalse(
+            any(
+                "Merge pull request #7 yourself" in t for t in self.told(self.developer)
+            )
+        )
+        self.assertFalse(
+            any("No Merge Approver is set" in t for t in self.told(self.developer))
         )
 
-    def test_a_sensitive_change_needs_a_senior(self):
+    def test_a_merge_approver_decides_a_sensitive_change_alone(self):
         self.gh.files = [
             {
                 "filename": "demo_alpha/accounts/ledger.py",
@@ -463,9 +492,33 @@ class TestApproval(PullCase):
             }
         ]
         rec = self.clean()
-        self.assertEqual((rec.needs_senior, rec.assigned_to), (1, self.senior))
+        self.assertEqual((rec.needs_senior, rec.assigned_to), (1, self.approver))
+        self.assertTrue(
+            any("This change is sensitive." in t for t in self.told(self.approver))
+        )
         with self.assertRaises(frappe.PermissionError):
-            pulls.decide(rec.name, self.approver, True)
+            pulls.decide(rec.name, self.senior, True)
+        out = pulls.decide(rec.name, self.approver, True)
+        self.assertEqual(out["state"], "Merged")
+
+    def test_only_a_merge_approver_may_decide_or_skip(self):
+        rec = self.clean()
+        for person in (
+            self.developer,
+            self.fix_approver,
+            self.senior,
+            self.leader,
+            self.manager,
+        ):
+            with self.assertRaises(frappe.PermissionError, msg=person):
+                pulls.decide(rec.name, person, True)
+            with self.assertRaises(frappe.PermissionError, msg=person):
+                pulls.decide(rec.name, person, False, note="not this way")
+            with self.assertRaises(frappe.PermissionError, msg=person):
+                pulls.skip_review(rec.name, person)
+        self.assertEqual(
+            frappe.db.get_value(pulls.PR, rec.name, "state"), "Ready for approval"
+        )
 
     def test_the_developer_cannot_approve_and_approve_merges_the_head(self):
         rec = self.clean()
@@ -492,20 +545,219 @@ class TestApproval(PullCase):
         self.assertEqual(frappe.db.get_value(pulls.PR, rec.name, "state"), "Rejected")
         self.assertTrue(any("rejected" in t for t in self.told(self.developer)))
 
-    def test_merge_without_coderabbit_on_the_developers_request(self):
+    def test_only_a_merge_approver_may_merge_without_coderabbit(self):
         self.gh.add(task=self.task)
         self.take()
         rec = self.rec()
         self.assertEqual(rec.state, "Reviewing")  # waiting for CodeRabbit
+        # the button is on the Merge Approver's copy of Copilot's card only
+        verbs = lambda person: [  # noqa: E731
+            b.get("verb") for r in self.cards(person) for b in r.get("actions") or []
+        ]
+        self.assertIn("pr_skip_review", verbs(self.approver))
+        self.assertNotIn("pr_skip_review", verbs(self.developer))
         out = pulls.press_button(
             self.developer, "Teams", "pr_skip_review", {"pull_request": rec.name}, {}
+        )
+        self.assertIn("Only a Merge Approver", out["replies"][0]["lines"][0])
+        self.assertFalse(frappe.db.get_value(pulls.PR, rec.name, "skip_coderabbit"))
+        out = pulls.press_button(
+            self.approver, "Teams", "pr_skip_review", {"pull_request": rec.name}, {}
         )
         self.assertIn("not wait for CodeRabbit", out["replies"][0]["lines"][0])
         rec.reload()
         self.assertEqual(
-            (rec.state, rec.skip_requested_by), ("Ready for approval", self.developer)
+            (rec.state, rec.skip_requested_by), ("Ready for approval", self.approver)
         )
-        self.assertTrue(any("skipped at" in t for t in self.told(self.approver)))
+        self.assertTrue(
+            any("CodeRabbit skipped by" in t for t in self.told(self.approver))
+        )
+        comments = frappe.get_all(
+            "Comment",
+            filters={"reference_doctype": "Task", "reference_name": self.task},
+            pluck="content",
+        )
+        self.assertTrue(any("(Merge Approver) told Copilot" in c for c in comments))
+
+
+class TestNoMergeApprover(PullCase):
+    """Phase 42, the owner's decision of 10 Dec 2026: with no Merge Approver set, the developer who
+    asked may merge it themselves at once, whatever CI and CodeRabbit say; the Leaders are told."""
+
+    def setUp(self):
+        super().setUp()
+        make_copilot_settings(copilot_people=self.people())
+
+    def merge_cards(self, person=None):
+        return [
+            r
+            for r in self.cards(person or self.developer)
+            if "yourself" in (r.get("title") or "")
+        ]
+
+    def press(self, person, rec, verb="pr_approve"):
+        return pulls.press_button(
+            person,
+            "Teams",
+            verb,
+            {"pull_request": rec.name, "hash": rec.payload_hash},
+            {},
+        )["replies"][0]["lines"][0]
+
+    def test_the_developer_gets_a_merge_card_at_once_with_ci_still_running(self):
+        self.gh.add(task=self.task)
+        self.gh.checks_of[HEAD] = {
+            "green": False,
+            "total": 1,
+            "pending": ["tests"],
+            "failing": [],
+            "partial": False,
+        }
+        self.take()
+        rec = self.rec()
+        self.assertEqual((rec.state, rec.assigned_to), ("Reviewing", self.developer))
+        [card] = self.merge_cards()
+        text = " ".join(card["lines"])
+        self.assertIn("No Merge Approver is set: you may merge it.", text)
+        self.assertIn("CI still running", text)
+        self.assertIn("CodeRabbit: not reviewed yet", text)
+        self.assertEqual(
+            [b.get("verb") for b in card["actions"]], ["pr_approve"]
+        )  # Merge only
+        for person in (self.fix_approver, self.senior, self.leader, self.manager):
+            self.assertFalse(self.cards(person), person)
+        self.assertIn("may merge it", pulls.next_step(rec))
+        # a new commit: a new card, and the older one is refused
+        old_hash = rec.payload_hash
+        self.gh.pulls[7]["head"]["sha"] = "b" * 40
+        pulls.evaluate(rec.name)
+        self.assertEqual(len(self.merge_cards()), 2)
+        self.assertIn("bbbbbbb", " ".join(self.merge_cards()[-1]["lines"]))
+        with self.assertRaises(frappe.ValidationError):
+            pulls.decide(rec.name, self.developer, True, expected_hash=old_hash)
+        self.assertFalse(self.gh.merged)
+
+    def test_their_merge_merges_despite_failing_ci_and_open_comments(self):
+        self.gh.add(task=self.task)
+        self.gh.red(HEAD)
+        self.gh.reviewed(HEAD)
+        self.gh.thread()
+        self.gh.pulls[7][
+            "mergeable_state"
+        ] = "unstable"  # failing checks GitHub does not require
+        self.take()
+        rec = self.rec()
+        self.assertEqual((rec.state, rec.assigned_to), ("Fixing", self.developer))
+        job = pulls.claim("w1")
+        # nobody else may press it, and nobody may skip CodeRabbit
+        for person in (
+            self.fix_approver,
+            self.senior,
+            self.leader,
+            self.manager,
+            self.approver,
+        ):
+            with self.assertRaises(frappe.PermissionError, msg=person):
+                pulls.decide(rec.name, person, True)
+        for person in (self.developer, self.leader):
+            self.assertIn(
+                "Only a Merge Approver", self.press(person, rec, "pr_skip_review")
+            )
+        self.assertEqual(self.press(self.developer, rec), "Done: Merged.")
+        self.assertEqual(self.gh.merged, [(7, HEAD)])
+        rec.reload()
+        self.assertEqual((rec.state, rec.decided_by), ("Merged", self.developer))
+        # the round still running stops
+        self.assertEqual(
+            pulls.heartbeat(rec.name, job["lease_token"])["action"], "cancel"
+        )
+        [notice] = [t for t in self.told(self.leader) if "themselves" in t]
+        self.assertIn(f"merged {REPO}#7 themselves (no Merge Approver set)", notice)
+        self.assertIn("Commit aaaaaaa", notice)
+        self.assertIn("CI failing (tests)", notice)
+        self.assertIn("CodeRabbit: 1 open comment(s)", notice)
+        self.assertFalse(
+            [r for r in self.cards(self.leader) if r.get("actions")]
+        )  # a notice, not a card
+
+    def test_a_github_refusal_is_told_to_the_developer(self):
+        self.gh.add(task=self.task)
+        self.take()
+        rec = self.rec()
+        refusal = 'Repository rule violations found: required status check "tests" is expected.'
+
+        def refuse(*args, **kwargs):
+            raise GitHubError(405, refusal)
+
+        from helpdesk.copilot import github
+
+        with patch.object(github, "merge", side_effect=refuse):
+            self.assertEqual(self.press(self.developer, rec), "Done: Approved.")
+            pulls.refresh()  # the next look tries again, and says it once
+        rec.reload()
+        self.assertEqual((rec.state, rec.merge_error), ("Approved", refusal))
+        told = [t for t in self.told(self.developer) if "GitHub refused the merge" in t]
+        self.assertEqual(len(told), 1)
+        self.assertIn(refusal, told[0])
+        self.assertTrue(
+            any("chose to merge" in t and refusal in t for t in self.told(self.leader))
+        )
+        self.assertFalse(self.gh.merged)
+
+    def test_a_sensitive_change_goes_to_a_senior_who_wrote_none_of_it(self):
+        self.gh.files = [
+            {
+                "filename": "demo_alpha/accounts/ledger.py",
+                "additions": 5,
+                "deletions": 0,
+            }
+        ]
+        self.gh.add(task=self.task)
+        self.gh.reviewed(HEAD)
+        self.take(when="now")
+        rec = self.rec()
+        self.assertFalse(self.merge_cards())
+        self.assertEqual(
+            (rec.state, rec.needs_senior, rec.assigned_to),
+            ("Ready for approval", 1, self.senior),
+        )
+        with self.assertRaises(frappe.PermissionError):
+            pulls.decide(rec.name, self.developer, True)
+        self.assertEqual(pulls.decide(rec.name, self.senior, True)["state"], "Merged")
+
+    def test_with_no_senior_it_waits_and_the_leaders_are_told_once(self):
+        make_copilot_settings(copilot_people=self.people(senior=False))
+        self.gh.files = [
+            {
+                "filename": "demo_alpha/accounts/ledger.py",
+                "additions": 5,
+                "deletions": 0,
+            }
+        ]
+        self.gh.add(task=self.task)
+        self.gh.reviewed(HEAD)
+        self.take(when="now")
+        rec = self.rec()
+        self.assertEqual((rec.state, rec.assigned_to), ("Ready for approval", None))
+        nobody = lambda: [  # noqa: E731
+            t for t in self.told(self.leader) if "Nobody may approve" in t
+        ]
+        self.assertEqual(len(nobody()), 1)
+        self.assertIn("Set a Merge Approver in Copilot People.", nobody()[0])
+        earlier = add_to_date(now_datetime(), hours=-(pulls.REMIND_HOURS + 1))
+        rec.db_set("assigned_at", earlier)
+        pulls.refresh()
+        self.assertEqual(len(nobody()), 1)
+        # a Merge Approver is set: the next look gives it to them
+        make_copilot_settings(copilot_people=self.people(merge_approver=True))
+        rec.db_set("assigned_at", earlier)
+        pulls.refresh()
+        self.assertEqual(
+            frappe.db.get_value(pulls.PR, rec.name, "assigned_to"), self.approver
+        )
+        self.assertTrue(
+            any("Take pull request #7 live" in t for t in self.told(self.approver))
+        )
 
 
 class FakeRelease:

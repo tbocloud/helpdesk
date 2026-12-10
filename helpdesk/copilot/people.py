@@ -61,6 +61,7 @@ OPEN_CATEGORIES = ("Open", "Paused")
 
 DEVELOPER = "Developer"
 FIX_APPROVER = "Fix Approver"
+MERGE_APPROVER = "Merge Approver"
 COORDINATOR = "Project Coordinator"
 SENIOR = "Senior"
 LEADER = "Leader"
@@ -71,6 +72,7 @@ DEPLOY = "Deploy Notices"
 ROLES = (
     DEVELOPER,
     FIX_APPROVER,
+    MERGE_APPROVER,
     COORDINATOR,
     SENIOR,
     LEADER,
@@ -82,7 +84,16 @@ ROLES = (
 CUSTOMER_ROLES = (DEVELOPER, FIX_APPROVER, COORDINATOR)
 LEVELS = ("Main", "Fallback 1", "Fallback 2", "Fallback 3")
 # roles whose people act in TBO Support (approve, assign, take tickets): only active agents count
-ACTING = (DEVELOPER, FIX_APPROVER, COORDINATOR, SENIOR, LEADER, INFRA, INFRA_SENIOR)
+ACTING = (
+    DEVELOPER,
+    FIX_APPROVER,
+    MERGE_APPROVER,
+    COORDINATOR,
+    SENIOR,
+    LEADER,
+    INFRA,
+    INFRA_SENIOR,
+)
 
 # where Copilot looks for each role, in order: (role, "customer" or "common")
 CHAINS = {
@@ -103,6 +114,9 @@ CHAINS = {
         (SENIOR, "common"),
         (LEADER, "common"),
     ),
+    # every merge to main of a pull request Copilot takes live (Phase 42): only the Merge
+    # Approvers, never a fall-back; with none set the developer may merge it themselves (pulls.py)
+    MERGE_APPROVER: ((MERGE_APPROVER, "common"),),
     COORDINATOR: (
         (COORDINATOR, "customer"),
         (COORDINATOR, "common"),
@@ -405,6 +419,18 @@ def seniors() -> list[str]:
     Agent Managers)."""
     found = [u for group in groups(SENIOR, "common") for u in group["users"]]
     return found or leaders()
+
+
+def set_seniors() -> list[str]:
+    """Only the people set as Senior: not the Leaders who stand in when none is."""
+    return [u for group in groups(SENIOR, "common") for u in group["users"]]
+
+
+def merge_approvers() -> list[str]:
+    """Everyone set as Merge Approver, working or not (Phase 42). Empty: none is set, and a
+    developer may merge their own pull request from Copilot's card, whatever CI and CodeRabbit
+    say (pulls.py)."""
+    return [u for group in groups(MERGE_APPROVER, "common") for u in group["users"]]
 
 
 def stand_in_approvers() -> list[str]:
@@ -1835,6 +1861,9 @@ def _warnings(customers: list[str]) -> list[str]:
         ),
         SENIOR: _(
             "No Senior: the Leaders decide sensitive fixes, corrections and Deploy Now."
+        ),
+        MERGE_APPROVER: _(
+            "No Merge Approver: a developer who asks Copilot to take their pull request live may merge it themselves at once, without waiting for CI or CodeRabbit (a sensitive one goes to a Senior), and the Leaders are told what was skipped."
         ),
         INFRA: _(
             "No Infrastructure people: Press, AWS and repair actions and the watcher go to Infrastructure Senior, else a Leader."

@@ -1077,7 +1077,7 @@ What changed so a few people can use TBO Copilot for a week (TASK-2026-00024; th
 
 | Column | Holds |
 |---|---|
-| Role | Developer, Fix Approver, Project Coordinator, Senior, Leader, Infrastructure, Infrastructure Senior, Risk Alerts, Deploy Notices |
+| Role | Developer, Fix Approver, Merge Approver, Project Coordinator, Senior, Leader, Infrastructure, Infrastructure Senior, Risk Alerts, Deploy Notices |
 | Person | a user |
 | Level | Main, Fallback 1, Fallback 2, Fallback 3 |
 | Active | off pauses the row without removing it |
@@ -1089,6 +1089,7 @@ A customer's own table holds only Developer, Fix Approver and Project Coordinato
 |---|---|
 | Developer | being assigned the customer's tickets beside its Ticket Owner (its own, then the common Seniors, then the common Developers; the Ticket Owner is never a developer, the owner's rule of 28 Nov 2026), fix and hand-over tasks, approval cards, Copilot's news on the ticket, the digest |
 | Fix Approver | approving the customer's fixes; the common rows stand in for every customer after the customer's own people |
+| Merge Approver (settings page only, Phase 42) | approving every pull request Copilot takes live ("Ask to go live", "merge it" in Teams), never one they wrote; the only people who may press **Merge without CodeRabbit**. With none set, the developer who asked may merge it themselves from Copilot's card at once, without waiting for CI or CodeRabbit (a sensitive change goes to a Senior), and the Leaders are told what was skipped |
 | Project Coordinator | every new ticket, choosing a person when no developer can take a ticket, "Talk to a person", risk alerts, writing in the ticket chat |
 | Senior | being a customer's ticket's developer when none of its own Developers works (before the common Developers), sensitive fixes, corrections, releases that need a senior, Deploy Now, letting a release through without green CI |
 | Leader | the last resort for everything: escalations, approvals nobody else can take, "Copilot needs a person", failed deploys, the AI budget and worker alerts, the weekly pilot email. With no Leader set, the Agent Managers (the settings page warns) |
@@ -1102,6 +1103,7 @@ A customer's own table holds only Developer, Fix Approver and Project Coordinato
 | Developer (a ticket's developer, `people.TICKET_STEPS`) | the customer's Developers → the common Seniors → the common Developers (beside the ticket owner; with no owner or backup working, the Project Coordinators choose → Leader) |
 | A ticket that is an alert (`people.ALERT_STEPS`) | Infrastructure → Infrastructure Senior → nobody working: the Project Coordinators choose (the internal customer's, else the common ones) → Leader |
 | Fix Approver | the customer's Developers → the common Developers → the common Fix Approvers → Senior → Leader (never Project Coordinators: they assign and are told, Phase 24) |
+| Merge Approver | none: never a fall-back (with none set, the developer who asked merges it, see Phase 26 below) |
 | Project Coordinator | Leader |
 | Senior | Leader |
 | Infrastructure | Infrastructure Senior → Leader |
@@ -1184,14 +1186,31 @@ branch no customer site runs. GitHub that cannot be asked: the release flow answ
    what it fixed (with the commit) and what not (why). The hub replies on each CodeRabbit thread, resolves the fixed
    ones, asks CodeRabbit again and tells the developer. A round that fixed nothing, a failed round or **3 rounds**: back
    to the developer.
-3. **Merge without CodeRabbit**: the button on Copilot's cards to the developer (`pr_skip_review`), for the developer
-   or anyone who may change the task; then only CI counts, and the approval card says who asked.
-4. **Ready for approval** (`pulls.ask_approval`): one card to the customer's Fix Approver chain (Copilot People),
-   never an author (the developer, the task's assignees, users with a commit's email; Copilot's own commits are not an
-   author's), a Senior when `risk.assess` finds the change sensitive; bound to the head commit (`payload_hash`).
-   Reminders every 4 hours. Reject needs a reason.
+3. **Merge without CodeRabbit** (`pr_skip_review`): only a **Merge Approver** may press it (Phase 42); only their
+   copies of Copilot's cards carry the button, and the task gets a comment naming who pressed it. Then only CI counts,
+   and the approval card says "CodeRabbit skipped by …". With no Merge Approver set, nobody can skip CodeRabbit.
+4. **Ready for approval** (`pulls.ask_approval`, `pulls.who_approves`, Phase 42): one card to a **Merge Approver**
+   (Copilot People, settings page), never an author (the developer, the task's assignees, users with a commit's email;
+   Copilot's own commits are not an author's), with no fall-back. Among those working, the one with the fewest cards
+   waiting; all away: to them anyway. The card says what was checked ("CI passed on commit abc1234", "CodeRabbit
+   reviewed abc1234 with nothing open" or "CodeRabbit skipped by …") and shows a sensitive change (`risk.assess`); a
+   Merge Approver decides it alone. Bound to the head commit (`payload_hash`): a card for an older head is refused.
+   Reminders every 4 hours; reminders ask again when Copilot People changed and the person asked may no longer
+   decide. Reject needs a reason.
+   - **No Merge Approver set** (the owner's decision of 10 Dec 2026): the developer who asked gets a **Merge** card at
+     once, and again after each new commit (`pulls.offer`), without waiting for CI, CodeRabbit or the fix rounds;
+     Copilot keeps reviewing and fixing until they press it. The card says "No Merge Approver is set: you may merge
+     it." and where CI and CodeRabbit stand. Their **Merge** merges that commit whatever CI and CodeRabbit say; only
+     GitHub's own rules (a required check or review) can hold it, and then the developer is told GitHub's reason. The
+     Leaders get a notice (not a card): "<name> merged <repo>#<n> themselves (no Merge Approver set)", with the commit
+     and what was skipped (CI passed, failing, still running or none; CodeRabbit nothing open, open comments or not
+     reviewed yet).
+   - **No Merge Approver set and a sensitive change**: once clean, the card goes to a Senior who wrote none of it
+     (only people set as Senior, not the Leaders standing in). With no such Senior it waits and the Leaders are told
+     once: "Set a Merge Approver in Copilot People"; the 4-hourly look asks again once someone is set.
 5. **Approved → Merged** (`pulls.merge`): the approved head pinned; new commits after the approval go back to
-   Reviewing and ask again; failing checks or a merge GitHub refuses wait and say why.
+   Reviewing and ask again; failing checks or a merge GitHub refuses wait and say why (the developer's own Merge does
+   not wait for CI; GitHub's refusal is told to them).
 6. **The release** of the merged commit (Releases, above) runs its CI gate and sandbox check, then
    `releases.ask_approval` → `pulls.approved_release`: a release made only of pull requests Copilot merged with an
    approval is scheduled without another card, **now** for low or medium risk when the developer asked for now,

@@ -235,7 +235,7 @@
    "label": "People"
   },
   {
-   "description": "Developer and Fix Approver are usually set on each customer. Here: Project Coordinator (customers without their own), Fix Approver (stand-ins for every customer, after the customer's own people), Senior (sensitive fixes, corrections, releases that need a senior, Deploy Now), Leader (the last resort for everything; with none, the Agent Managers), Infrastructure and Infrastructure Senior (Press, AWS and repair actions, the watcher), Risk Alerts and Deploy Notices (for information)",
+   "description": "Developer and Fix Approver are usually set on each customer. Here: Project Coordinator (customers without their own), Fix Approver (stand-ins for every customer, after the customer's own people), Merge Approver (every pull request Copilot merges to main; empty: the developer who asked may merge it themselves at once, without waiting for CI or CodeRabbit, a sensitive one goes to a Senior, and the Leaders are told), Senior (sensitive fixes, corrections, releases that need a senior, Deploy Now), Leader (the last resort for everything; with none, the Agent Managers), Infrastructure and Infrastructure Senior (Press, AWS and repair actions, the watcher), Risk Alerts and Deploy Notices (for information)",
    "fieldname": "copilot_people",
    "fieldtype": "Table",
    "label": "People",
@@ -865,12 +865,12 @@
    "fieldtype": "Check",
    "default": "1",
    "label": "Copilot Takes Developers' Pull Requests Live",
-   "description": "When a developer asks to go live (desktop app) while the task's pull request is open: Copilot fixes what CodeRabbit and CI find (3 rounds at most), asks one approver, then merges and deploys through the release. Only pull requests the developer hands to Copilot; repositories in the pipeline only."
+   "description": "When a developer asks to go live (desktop app) while the task's pull request is open: Copilot fixes what CodeRabbit and CI find (3 rounds at most), asks a Merge Approver (Copilot People; with none set the developer may merge it themselves), then merges and deploys through the release. Only pull requests the developer hands to Copilot; repositories in the pipeline only."
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-08 12:00:00.000000",
+ "modified": "2026-12-10 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HDS Copilot Settings",

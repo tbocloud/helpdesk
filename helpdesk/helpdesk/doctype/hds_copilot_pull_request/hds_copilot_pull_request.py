@@ -6,7 +6,7 @@ from frappe.model.document import Document
 
 class HDSCopilotPullRequest(Document):
     """A developer's pull request handed to Copilot to take live (Phase 26): Copilot fixes what
-    CodeRabbit and CI find, asks one approver, merges and deploys. Written only through
-    helpdesk.copilot.pulls."""
+    CodeRabbit and CI find, asks a Merge Approver (Phase 42), merges and deploys. Written only
+    through helpdesk.copilot.pulls."""
 
     pass

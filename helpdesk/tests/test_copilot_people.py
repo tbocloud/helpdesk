@@ -267,6 +267,21 @@ class TestCopilotPeople(FrappeTestCase):
         self.assertEqual(people.leaders(), people.agent_managers())
         self.assertTrue(any("No Leader" in w for w in people.overview()["warnings"]))
 
+    def test_no_merge_approver_is_warned_and_has_no_fall_back(self):
+        # Phase 42: a role set on the settings page only, never filled by a fall-back; the overview
+        # says what happens without one
+        self.settings()
+        self.assertEqual(people.merge_approvers(), [])
+        self.assertTrue(
+            any("No Merge Approver" in w for w in people.overview()["warnings"])
+        )
+        self.settings(rows=[*self.COMMON_ROWS, row(people.MERGE_APPROVER, FIRST[0])])
+        self.assertEqual(people.merge_approvers(), [FIRST[0]])
+        self.assertNotIn(FIRST[0], people.set_seniors())
+        self.assertFalse(
+            any("No Merge Approver" in w for w in people.overview()["warnings"])
+        )
+
     def test_with_no_senior_the_leaders_act_as_seniors(self):
         self.settings(rows=[r for r in self.COMMON_ROWS if r["role"] != people.SENIOR])
         self.assertEqual(people.seniors(), [LEAD[0]])

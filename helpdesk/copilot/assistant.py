@@ -546,9 +546,21 @@ def decisions_waiting(user: str, ticket: str | None = None) -> list[dict]:
                 "title": _("The release of {0} {1}").format(row.repository, row.branch),
             }
         )
+    # ready for approval, or (no Merge Approver set, Phase 42) the developer's own Merge card
+    # while Copilot still reviews and fixes
     for row in frappe.get_all(
         pulls.PR,
         filters={"state": "Ready for approval", "assigned_to": user},
+        fields=["name", "repo", "number"],
+        order_by="creation asc",
+        limit=10,
+    ) + frappe.get_all(
+        pulls.PR,
+        filters={
+            "state": ["in", ("Reviewing", "Fixing")],
+            "assigned_to": user,
+            "developer": user,
+        },
         fields=["name", "repo", "number"],
         order_by="creation asc",
         limit=10,
@@ -1151,7 +1163,7 @@ def help_card() -> dict:
                 '"Report a problem: …" tells the TBO Copilot team what went wrong; it becomes a task for them.'
             ),
             _(
-                'Ask about a pull request by its link or "helpdesk_client #6"; "merge it" hands it to Copilot, which merges only after one approver who wrote none of it.'
+                'Ask about a pull request by its link or "helpdesk_client #6"; "merge it" hands it to Copilot, which merges only after a Merge Approver who wrote none of it says yes (with none set, you may merge it yourself from its card).'
             ),
             _('"Any updates to deploy on demo-tbo?" lists the apps with new code.'),
             _(
