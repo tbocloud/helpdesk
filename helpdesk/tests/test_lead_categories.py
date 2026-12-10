@@ -145,6 +145,8 @@ class TestLeadCategories(FrappeTestCase):
             "district": "Kozhikode",
         }
         self.crm.lead_answers["create_lead"] = {"lead": {"name": "L-1"}}
+        if isinstance(data, dict):
+            data = {"email_id": "lead@example.com", "mobile_no": "9876543210", **data}
         leads_api.create_lead(data)
         self.assertEqual(self.last_params("create_lead")["data"], data)
 

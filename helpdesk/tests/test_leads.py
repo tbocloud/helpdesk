@@ -449,7 +449,13 @@ class TestLeads(FrappeTestCase):
 
     def test_writes_are_posted_with_the_acting_user(self):
         self.as_bde()
-        leads_api.create_lead({"lead_name": "Asha Traders"})
+        leads_api.create_lead(
+            {
+                "email_id": "asha.traders@example.com",
+                "mobile_no": "9806902473",
+                "lead_name": "Asha Traders",
+            }
+        )
         leads_api.update_lead("CRM-LEAD-0001", '{"mobile_no": "+91 98450 00000"}')
         leads_api.set_stage("CRM-LEAD-0001", "Qualified", note=" Met them ")
         leads_api.add_note("CRM-LEAD-0001", "Call back after Diwali")
@@ -459,7 +465,14 @@ class TestLeads(FrappeTestCase):
         self.assertTrue(
             all(params["acting_user"] == BDE for _post, params in calls.values())
         )
-        self.assertEqual(calls["create_lead"][1]["data"], {"lead_name": "Asha Traders"})
+        self.assertEqual(
+            calls["create_lead"][1]["data"],
+            {
+                "email_id": "asha.traders@example.com",
+                "mobile_no": "9806902473",
+                "lead_name": "Asha Traders",
+            },
+        )
         self.assertEqual(
             calls["update_lead"][1]["data"], {"mobile_no": "+91 98450 00000"}
         )

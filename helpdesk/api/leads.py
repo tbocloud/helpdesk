@@ -226,6 +226,8 @@ def list_leads(
     due_from: str | None = None,
     due_to: str | None = None,
     stage_counts: int | str | None = 0,
+    # the leads handed over from another department (a manager's list)
+    handed_over: bool | int | str | None = None,
 ) -> dict:
     """A page of leads. With `stage_counts` the ERP site also counts the list per stage, its
     stage filter left out ({stage_counts: {stage: leads}}; missing from an older TBO Smart). `view` called lists the leads called at least once, last called first
@@ -297,6 +299,7 @@ def list_leads(
         start=max(cint(start), 0),
         page_length=min(max(cint(page_length) or 20, 1), MAX_PAGE),
         stage_counts=1 if cint(stage_counts) else None,
+        handed_over=1 if cint(handed_over) else None,
     )
     result = read_or_copy(
         lambda: call("list_leads", **params), lambda: list_from_copy(params)
@@ -329,6 +332,7 @@ EXPORT_PARAMS = (
     "due",
     "due_from",
     "due_to",
+    "handed_over",
 )
 
 
@@ -1232,8 +1236,14 @@ def create_lead(data: dict | str, allow_duplicate: int | str = 0) -> dict:
     person confirms with `allow_duplicate`, and one whose number another lead has always
     (docs/leads.md, "One lead per number")."""
     require_leads()
+    data = parse_data(data)
+    # a new lead needs both ways to reach them (the form says so first)
+    if not (data.get("email_id") or "").strip():
+        frappe.throw(_("Give the email address."), title=_("Email"))
+    if not (data.get("mobile_no") or "").strip():
+        frappe.throw(_("Give the mobile number."), title=_("Mobile"))
     extra = {"allow_duplicate": 1} if cint(allow_duplicate) else {}
-    result = call("create_lead", post=True, data=parse_data(data), **extra) or {}
+    result = call("create_lead", post=True, data=data, **extra) or {}
     clear_cached_reads()
     return result
 
@@ -1518,6 +1528,50 @@ def add_note(name: str, note: str) -> dict:
     if not note:
         frappe.throw(_("Write the note first."))
     return call("add_note", post=True, name=name, note=note) or {}
+
+
+# --- handover to another department (TBO Smart's sales/handover.py) -------------
+
+
+@frappe.whitelist()
+def get_handover_choices(name: str) -> dict:
+    """{available, can_hand_over, departments: [{name, lead_type, members}]}: where the
+    signed-in person may hand the lead over to. `available` is false while the ERP site's
+    TBO Smart is older than handovers."""
+    require_leads()
+    answer = call_if_deployed("get_handover_choices", name=name)
+    if answer is None:
+        return {"available": False, "can_hand_over": False, "departments": []}
+    return {"available": True, **answer}
+
+
+@frappe.whitelist(methods=["POST"])
+def handover_lead(name: str, department: str, owner: str, reason: str) -> dict:
+    """Hands the lead over to `department`, owned by `owner` (one of its members), for
+    `reason` (required). The ERP site checks who may: the lead's owner, a head of its
+    department or a manager. Returns the lead as get_lead does, or {handed_over} when the
+    person can't see it any more."""
+    require_leads()
+    if not (reason or "").strip():
+        frappe.throw(_("Say why the lead is handed over."))
+    result = call_if_deployed(
+        "handover_lead",
+        post=True,
+        permission_message=_(
+            "Only the lead's owner, a head of its department or a manager can hand it over."
+        ),
+        name=name,
+        department=(department or "").strip(),
+        owner=(owner or "").strip(),
+        reason=reason.strip(),
+    )
+    if result is None:
+        frappe.throw(
+            _("The ERP site can't hand leads over yet. It needs the latest TBO Smart."),
+            LeadsUnavailableError,
+        )
+    clear_cached_reads()
+    return add_whatsapp_box(result) if result.get("lead") else result
 
 
 # --- AI runs leads: the AI proposes, a person decides and sends -----------------
