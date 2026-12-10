@@ -97,6 +97,7 @@ def get_model_cost(model: str) -> dict:
                 "output_cost_per_1m",
                 "cache_read_cost_per_1m",
                 "cache_write_cost_per_1m",
+                "audio_cost_per_minute",
             ],
             as_dict=True,
         )
@@ -106,6 +107,8 @@ def get_model_cost(model: str) -> dict:
                 "output": row.output_cost_per_1m or 0,
                 "cache_read": row.cache_read_cost_per_1m or 0,
                 "cache_write": row.cache_write_cost_per_1m or 0,
+                # a speech-to-text model priced by the minute (whisper-1), else 0
+                "audio_minute": row.audio_cost_per_minute or 0,
             }
     except Exception:
         pass
@@ -366,11 +369,13 @@ def time_budget(seconds: float | None):
 
 class _Usage:
     """Duck-typed usage object so OpenAI-shaped counts flow through the same
-    estimate_cost/log_usage plumbing as the Anthropic SDK's."""
+    estimate_cost/log_usage plumbing as the Anthropic SDK's. `audio_seconds` is a voice note's
+    length, for a speech-to-text model priced by the minute."""
 
-    def __init__(self, input_tokens=0, output_tokens=0):
+    def __init__(self, input_tokens=0, output_tokens=0, audio_seconds=0):
         self.input_tokens = input_tokens or 0
         self.output_tokens = output_tokens or 0
+        self.audio_seconds = audio_seconds or 0
 
 
 def redact(text: str, key: str | None = None) -> str:
@@ -471,10 +476,11 @@ APPLICATIONS = (
     },
     {
         "name": "Inbox",
-        "note": "Facebook, Instagram, WhatsApp, the website chat and email (phases 32 to 35). The AI receptionist answers TBO Chat; the purpose reader routes each chat (phase 34); voice notes and pictures arrive with phase 35.",
+        "note": "Facebook, Instagram, WhatsApp, the website chat and email (phases 32 to 35). The AI receptionist answers TBO Chat; the purpose reader routes each chat (phase 34). Voice notes take a speech-to-text model of their own (OpenAI's transcriptions API, also through the gateway), for example gpt-4o-transcribe or whisper-1; pictures and files take a model that reads pictures (phase 35).",
         "purposes": ("inbox_reply", "inbox_purpose", "inbox_voice", "inbox_files"),
-        # the purposes shown before their phase builds them (True: all of them)
-        "coming": ("inbox_voice", "inbox_files"),
+        # every Inbox purpose is built (phases 32 to 35): none is "coming" any more
+        # a speech-to-text model or none: a section's chat model hears no audio
+        "own_models": ("inbox_voice",),
     },
     {
         "name": "Company knowledge",
@@ -507,7 +513,10 @@ PURPOSE_LABELS = {
 JOBS = tuple(job for app in APPLICATIONS for job in app["purposes"])
 WORKER_JOBS = ("investigate", "fix", "review")
 OWN_MODEL_JOBS = tuple(
-    job for app in APPLICATIONS if app.get("own_models_only") for job in app["purposes"]
+    job
+    for app in APPLICATIONS
+    for job in app["purposes"]
+    if app.get("own_models_only") or job in (app.get("own_models") or ())
 )
 # shown on the page before their phase builds them; no model can be chosen yet
 COMING_JOBS = tuple(
@@ -982,14 +991,27 @@ def _openai_chat(
     )
 
 
+PDF_TYPE = "application/pdf"
+
+
 def _openai_content(user_message: str, images: list[dict] | None):
-    """The user message, with `images` ([{media_type, data (base64)}]) as data URLs."""
+    """The user message, with `images` ([{media_type, data (base64)}]) as data URLs. A PDF
+    (media_type application/pdf, phase 35's scanned documents) goes as a file part, which OpenAI's
+    newer models and the gateway read."""
     if not images:
         return user_message
     return [
         {"type": "text", "text": user_message},
         *(
             {
+                "type": "file",
+                "file": {
+                    "filename": image.get("name") or "document.pdf",
+                    "file_data": f"data:{PDF_TYPE};base64,{image['data']}",
+                },
+            }
+            if image["media_type"] == PDF_TYPE
+            else {
                 "type": "image_url",
                 "image_url": {
                     "url": f"data:{image['media_type']};base64,{image['data']}"
@@ -1006,7 +1028,8 @@ def _anthropic_content(user_message: str, images: list[dict] | None):
     return [
         *(
             {
-                "type": "image",
+                # a PDF is a document block; a picture an image block
+                "type": "document" if image["media_type"] == PDF_TYPE else "image",
                 "source": {
                     "type": "base64",
                     "media_type": image["media_type"],
@@ -1240,6 +1263,176 @@ def _openai_embeddings(provider: AIProvider, texts: list[str], timeout: float):
     return vectors, _Usage(usage.get("prompt_tokens") or usage.get("total_tokens"), 0)
 
 
+# --- speech to text: voice notes (phase 35, docs/messages.md) ---
+
+# the purposes that turn audio into text: their model speaks OpenAI's transcriptions API
+TRANSCRIPTION_JOBS = ("inbox_voice",)
+TRANSCRIBE_TIMEOUT = 180
+# OpenAI's own limit for one file; the gateway's providers take the same or more
+MAX_AUDIO_BYTES = 25 * 1024 * 1024
+AUDIO_TYPES = {
+    "ogg": "audio/ogg",
+    "oga": "audio/ogg",
+    "opus": "audio/ogg",
+    "mp3": "audio/mpeg",
+    "mpga": "audio/mpeg",
+    "mpeg": "audio/mpeg",
+    "m4a": "audio/mp4",
+    "mp4": "audio/mp4",
+    "aac": "audio/aac",
+    "wav": "audio/wav",
+    "webm": "audio/webm",
+    "flac": "audio/flac",
+    "amr": "audio/amr",
+}
+
+
+def transcribe(
+    audio: bytes, file_name: str, job: str = "inbox_voice", seconds: float = 0
+) -> dict | None:
+    """The text of a voice note from the job's speech-to-text model: {text, language, model}.
+    None when the job has no model that hears audio (none chosen, or its provider doesn't speak
+    OpenAI's transcriptions API). Tries the model, then its backup, as `embed` does; raises the
+    last AIProviderError when every one fails. `seconds` is the note's length when known, for a
+    model priced by the minute that doesn't say it."""
+    providers = [p for p in get_providers(job) if p.speaks_openai]
+    if not audio or not providers:
+        return None
+    ready = [p for p in providers if not circuit_open(p)]
+    if not ready:
+        raise AIProviderError(providers[0], "paused", "")
+    error = None
+    for index, provider in enumerate(ready):
+        try:
+            result = transcribe_with(
+                provider,
+                audio,
+                file_name,
+                job=job,
+                fallback=provider is not providers[0],
+                seconds=seconds,
+            )
+        except AIProviderError as e:
+            error = e
+            record_failure(e, ready[index + 1] if index + 1 < len(ready) else None)
+            if not e.fails_over:
+                raise
+            continue
+        record_success(provider)
+        return {**result, "model": provider.model}
+    raise error
+
+
+def transcribe_with(
+    provider: AIProvider,
+    audio: bytes,
+    file_name: str,
+    job: str | None = None,
+    fallback: bool = False,
+    seconds: float = 0,
+) -> dict:
+    """One provider's transcript, {text, language}; the request is a usage row, and a failed one
+    a Failed row, like a chat call."""
+    if not provider.speaks_openai:
+        raise AIProviderError(
+            provider, "config", "this provider has no OpenAI-style speech-to-text API"
+        )
+    began = perf_counter()
+    try:
+        text, language, usage = _openai_transcription(
+            provider, audio, file_name, TRANSCRIBE_TIMEOUT
+        )
+    except AIProviderError as e:
+        keep_failed_attempt(
+            provider,
+            e,
+            job=job,
+            fallback=fallback,
+            duration_ms=round((perf_counter() - began) * 1000),
+        )
+        raise
+    if not usage.audio_seconds:
+        usage.audio_seconds = seconds or 0
+    log_usage(
+        provider.model,
+        usage,
+        provider=provider.slot,
+        job=job,
+        fallback=fallback,
+        duration_ms=round((perf_counter() - began) * 1000),
+    )
+    return {"text": text, "language": language}
+
+
+def _openai_transcription(
+    provider: AIProvider, audio: bytes, file_name: str, timeout: float
+):
+    """One /audio/transcriptions call (a multipart form), through requests as `_openai_chat`.
+    Returns (text, language or '', _Usage). The answer is plain JSON, which every model takes;
+    the language comes only from a provider that sends it."""
+    import requests
+
+    extension = (file_name.rsplit(".", 1)[-1] if "." in file_name else "").lower()
+    try:
+        response = requests.post(
+            f"{provider.base_url}/audio/transcriptions",
+            data={"model": provider.model, "response_format": "json"},
+            files={
+                "file": (
+                    file_name,
+                    audio,
+                    AUDIO_TYPES.get(extension, "application/octet-stream"),
+                )
+            },
+            headers={"Authorization": f"Bearer {provider.api_key}"},
+            timeout=timeout,
+        )
+    except requests.RequestException as e:
+        # only the kind: the text can hold the request
+        raise AIProviderError(provider, "timeout", type(e).__name__) from None
+    if not response.ok:
+        try:
+            detail = error_detail(response.json())
+        except ValueError:
+            detail = ""
+        status = response.status_code
+        raise AIProviderError(
+            provider, classify(status, detail), detail or response.reason, status
+        )
+    try:
+        data = response.json()
+        text = str(data["text"] or "").strip()
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise AIProviderError(
+            provider, "server", "the answer had no transcript"
+        ) from None
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    seconds = usage.get("seconds") if usage.get("type") == "duration" else None
+    return (
+        text,
+        str(data.get("language") or "")[:20],
+        _Usage(
+            usage.get("input_tokens") or usage.get("prompt_tokens"),
+            usage.get("output_tokens") or usage.get("completion_tokens"),
+            flt(seconds or data.get("duration")),
+        ),
+    )
+
+
+def silent_wav(seconds: float = 1.0, rate: int = 8000) -> bytes:
+    """A short, silent WAV for trying a speech-to-text model on the AI models page."""
+    import io
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(rate)
+        audio.writeframes(b"\0\0" * int(rate * seconds))
+    return buffer.getvalue()
+
+
 # --- failover state: circuit breaker, status and alerts (Redis, site-prefixed) ---
 
 
@@ -1438,7 +1631,13 @@ def estimate_cost(model: str, usage) -> float:
     cache_write_cost = (
         getattr(usage, "cache_creation_input_tokens", 0) / 1_000_000
     ) * costs["cache_write"]
-    return round(input_cost + output_cost + cache_read_cost + cache_write_cost, 6)
+    # a voice note's minutes, for a model priced by the minute (phase 35); only the engine's own
+    # usage object carries them
+    seconds = usage.audio_seconds if isinstance(usage, _Usage) else 0
+    audio_cost = flt(seconds) / 60 * costs.get("audio_minute", 0)
+    return round(
+        input_cost + output_cost + cache_read_cost + cache_write_cost + audio_cost, 6
+    )
 
 
 def log_usage(
@@ -1615,7 +1814,14 @@ def invents_numbers(text: str, known: set[str]) -> bool:
     return bool(set(NUMBER.findall(text)) - known)
 
 
-def call_haiku(system_prompt, user_message, ticket_name=None, job=None, images=None):
+def call_haiku(
+    system_prompt,
+    user_message,
+    ticket_name=None,
+    job=None,
+    images=None,
+    models_of=None,
+):
     """The cheap, always-on AI call behind triage, drafts and summaries.
 
     Tries the primary provider, then the fallback (docs/ai-providers.md), and
@@ -1627,13 +1833,16 @@ def call_haiku(system_prompt, user_message, ticket_name=None, job=None, images=N
             ticket_name: Optional ticket name for usage logging
             job: The AI job (JOBS): its row in Models per job picks each section's model
             images: Optional [{media_type, data (base64)}] the model looks at too
+            models_of: Another job whose models answer, when `job` has none that can (a voice
+                    note's English is written by the AI receptionist's models); the usage is
+                    still counted as `job`
 
     Returns:
             dict with keys: response (parsed JSON), usage (token counts), cost (USD)
     """
-    providers = get_providers(job)
+    providers = get_providers(models_of or job)
     if not providers:
-        used_up = limit_reached(job)
+        used_up = limit_reached(models_of or job)
         if used_up:
             frappe.throw(
                 _(
@@ -1644,12 +1853,29 @@ def call_haiku(system_prompt, user_message, ticket_name=None, job=None, images=N
     from helpdesk import ai_gateway
 
     if providers[0].slot == ai_gateway.SLOT and not ai_gateway.alive():
-        return _emergency(system_prompt, user_message, ticket_name, job, images)
-    return _answer(providers, system_prompt, user_message, ticket_name, job, images)
+        return _emergency(
+            system_prompt, user_message, ticket_name, job, images, models_of
+        )
+    return _answer(
+        providers,
+        system_prompt,
+        user_message,
+        ticket_name,
+        job,
+        images,
+        models_of=models_of,
+    )
 
 
 def _answer(
-    providers, system_prompt, user_message, ticket_name, job, images, emergency=False
+    providers,
+    system_prompt,
+    user_message,
+    ticket_name,
+    job,
+    images,
+    emergency=False,
+    models_of=None,
 ):
     """The first provider that answers, in order; each failure is recorded and alerted."""
     ready = [provider for provider in providers if not circuit_open(provider)]
@@ -1684,7 +1910,9 @@ def _answer(
                 raise TimeBudgetSpent(str(e)) from e
             error = e
             if not emergency and gateway_unusable(e):
-                return _emergency(system_prompt, user_message, ticket_name, job, images)
+                return _emergency(
+                    system_prompt, user_message, ticket_name, job, images, models_of
+                )
             record_failure(e, ready[index + 1] if index + 1 < len(ready) else None)
             if not e.fails_over:
                 raise
@@ -1706,12 +1934,12 @@ def _answer(
     raise error
 
 
-def _emergency(system_prompt, user_message, ticket_name, job, images):
+def _emergency(system_prompt, user_message, ticket_name, job, images, models_of=None):
     """The gateway can't be used: TBO Support's sections answer with its own keys (the owner's
     decision for Phase 37), and the managers are told once in 6 hours."""
     from helpdesk import ai_gateway
 
-    chain = within_limits(section_chain(job))
+    chain = within_limits(section_chain(models_of or job))
     ai_gateway.mark_down(emergency=bool(chain))
     if not chain:
         frappe.throw(

@@ -49,7 +49,9 @@ Each purpose gets a model and a backup. A new application or purpose is one entr
 | Copilot worker | investigate, fix, review | follows the sections, as before |
 | Desktop app | `desktop_simple`, `desktop_medium`, `desktop_hard`, `desktop_very_hard` (Simple … Very hard) | nothing: the gateway's own models answer (`OWN_MODEL_JOBS`) |
 | Inbox | `inbox_reply` (AI receptionist, TBO Chat's replies; phase 32) | follows the sections, as before |
-| Inbox | `inbox_purpose`, `inbox_voice`, `inbox_files` | waits for phases 34–35 (`COMING_JOBS`); no model can be chosen yet |
+| Inbox | `inbox_voice` (Voice notes; phase 35) | not used: it takes a speech-to-text model of its own (`OWN_MODEL_JOBS`), one that speaks OpenAI's transcriptions API, for example `gpt-4o-transcribe` or `whisper-1`, also through the gateway (docs/messages.md, phase 35) |
+| Inbox | `inbox_files` (Pictures and files; phase 35) | follows the sections, as before; its model must read pictures (and PDFs, for scans) |
+| Inbox | `inbox_purpose` (Purpose of a message; phase 34) | follows the sections, as before |
 | Company knowledge | `knowledge_search` (Search by meaning) | keyword search only: it takes an embedding model of its own (`OWN_MODEL_JOBS`), never a section's chat model (docs/messages.md, company knowledge) |
 
 - **Desktop levels:** a level takes only a model and a backup; the section settings don't apply to it. The desktop
@@ -85,7 +87,9 @@ Each purpose gets a model and a backup. A new application or purpose is one entr
   - `ai_provider`: a section or a provider account;
   - `listed`: allowed for jobs;
   - `monthly_token_limit`: in millions, 0 means none;
-  - its prices.
+  - its prices: per 1M input and output tokens, and, for a speech-to-text model priced by the minute
+    (whisper-1), `audio_cost_per_minute` ("Audio, $ per minute" in the model's dialog). A voice note's
+    cost is its minutes at that price plus its tokens at the token prices.
 - **This month's use** (`ai_engine.month_tokens`) is the input, cached input and output tokens in
   the usage log since the 1st, TBO Support's calls and the worker's. It is cached for 5 minutes.
   A used-up first model stops its job even when its provider is switched off.
@@ -118,7 +122,8 @@ Each purpose gets a model and a backup. A new application or purpose is one entr
   - a model whose provider the worker has no key for goes to the backup.
 
 **Also on this view**
-- **Try:** one tiny call with the job's first model.
+- **Try:** one tiny call with the job's first model: an embedding model embeds a word, a speech-to-text
+  model hears a second of silence (`ai_engine.silent_wav`).
 - **Change history:** HDS Model Change records the job, the setting, the old and new values, and
   who changed it.
 - **Guard** (`ai_models.guard`): only for `investigate`, `fix` and `review`. If the job's new

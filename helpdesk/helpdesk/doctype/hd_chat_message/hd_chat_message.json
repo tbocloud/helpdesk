@@ -19,7 +19,10 @@
 		"content",
 		"reply_to",
 		"files",
+		"shared_items",
+		"shared_link",
 		"from_ad",
+		"answer_after_reading",
 		"delivery_section",
 		"sent_at",
 		"status",
@@ -130,10 +133,33 @@
 			"read_only": 1
 		},
 		{
+			"description": "Company knowledge items of our post, reel or ad the customer shared or linked (phase 35, Shared posts).",
+			"fieldname": "shared_items",
+			"fieldtype": "Small Text",
+			"label": "Our Post Shared (Items)",
+			"read_only": 1
+		},
+		{
+			"description": "The link or Meta ID that matched our post.",
+			"fieldname": "shared_link",
+			"fieldtype": "Small Text",
+			"label": "Shared Link",
+			"read_only": 1
+		},
+		{
 			"description": "The ad (or post) the customer came from: a click-to-WhatsApp ad's headline, text, address and id.",
 			"fieldname": "from_ad",
 			"fieldtype": "Small Text",
 			"label": "From an Ad",
+			"read_only": 1
+		},
+		{
+			"default": "0",
+			"description": "The AI answers this chat once the message's voice note or file is read.",
+			"fieldname": "answer_after_reading",
+			"fieldtype": "Check",
+			"hidden": 1,
+			"label": "Answer After Reading",
 			"read_only": 1
 		},
 		{

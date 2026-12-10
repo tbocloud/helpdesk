@@ -31,7 +31,6 @@ from helpdesk.test_utils import (
     enable_chatwoot_bridge,
     make_chat_conversation,
     make_image_bytes,
-    make_pdf,
     meta_refusal,
     wa_delivery,
     wa_message,
@@ -40,6 +39,7 @@ from helpdesk.test_utils import (
 )
 from helpdesk.tests.test_chat_messages import TicketsCase
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, CALL_AI
+from helpdesk.tests.test_inbox_media import make_pdf
 from helpdesk.tests.test_inbox_purposes import (
     SUMMARY_AI,
     FakeAI,
@@ -147,8 +147,10 @@ class WhatsAppFakes:
 class WhatsAppCase(WhatsAppFakes, TicketsCase):
     def setUp(self):
         super().setUp()
-        # nothing read by the AI here: phase 34's switch off
-        enable_chatwoot_bridge(purposes_on=0)
+        # nothing read by the AI here: phase 35's and 34's switches off
+        enable_chatwoot_bridge(
+            voice_notes=0, pictures_and_files=0, shared_posts=0, purposes_on=0
+        )
         self.use_whatsapp()
 
 
@@ -396,7 +398,9 @@ class TestWhatComesIn(WhatsAppCase):
         )
         self.assertIn("doesn't pass on", self.kept(message["id"])[0].content)
 
-    def test_an_ads_details_go_on_the_message_and_the_ticket(self):
+    def test_an_ads_details_go_on_the_ticket_and_to_the_ai(self):
+        from helpdesk import inbox_media
+
         message = self.says(
             text={"body": "Hi, is this offer still on?"},
             referral={
@@ -422,6 +426,8 @@ class TestWhatComesIn(WhatsAppCase):
             pluck="content",
         )
         self.assertIn(f"<p>{line}</p>", notes)
+        # the purpose reader and the replies read every message through text_for_ai
+        self.assertIn(f"[{line}]", inbox_media.text_for_ai(kept))
 
 
 class TestDeliveryTicks(WhatsAppCase):

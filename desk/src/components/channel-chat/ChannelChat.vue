@@ -126,6 +126,12 @@
               {{ row.m.text }}
             </div>
             <ChatMessageFiles :files="row.m.files" />
+            <div v-if="row.m.shared && row.m.shared.length" class="chl-card">
+              <span class="chl-meta">{{ __("Shared our post") }}</span>
+              <span class="font-medium">{{
+                row.m.shared.map((item) => item.title).join(", ")
+              }}</span>
+            </div>
             <!-- WhatsApp: the time and the ticks in the bubble's corner -->
             <div
               v-if="look.timeInside"
@@ -855,6 +861,22 @@ Ticks.props = ["status", "withWord"];
   font-size: 12px;
   color: var(--chl-failed);
 }
+.chl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--chl-card-border);
+  background: var(--chl-card-bg);
+  color: var(--chl-ink);
+  font-size: 12px;
+  line-height: 16px;
+}
+.chl-card .chl-meta {
+  color: var(--chl-meta);
+}
 .chl-file {
   display: inline-flex;
   max-width: 100%;
@@ -874,6 +896,13 @@ Ticks.props = ["status", "withWord"];
 .chl-file-size {
   flex-shrink: 0;
   font-size: 11px;
+  color: var(--chl-meta);
+}
+.chl-tag {
+  background: var(--chl-card-bg);
+  color: var(--chl-ink);
+}
+.chl-tag .chl-quiet {
   color: var(--chl-meta);
 }
 .chl audio {

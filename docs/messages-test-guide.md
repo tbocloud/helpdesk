@@ -1,4 +1,4 @@
-# Phases 32–34 test guide: Messages, Support → Customer chats, purposes and the AI receptionist
+# Phases 32–35 test guide: Messages, Support → Customer chats, purposes, the AI receptionist, voice notes and files
 
 For the owner. It checks each *Done when* item of phase 32 (the plan's section 5) on the **demo hub (demo-tbo,
 https://demo-tbo.tbocloud.in)**, connected to a separate Chatwoot account **"TBO Test"** with **Meta's free WhatsApp
@@ -291,6 +291,54 @@ unassigned on the team); it stays in Support's ticket list, as email tickets alw
 **10. Off.** Set a purpose's AI to *Off*: its chats go to its team, and the AI says nothing. Untick *Read each chat's
 purpose*: everything is as in parts D and E, and a CV sent now stays only on its message. On a phone, *Create lead*
 is in the chat's header.
+
+## Part G: phase 35, voice notes, pictures, files and shared posts
+
+What each item does is in `docs/messages.md`, "Phase 35". Use the WhatsApp test number (parts A–C) and, if you
+have one, a test Instagram account. Nothing here changes the live channels.
+
+### Setup
+1. **AI models → Model list:** add a speech-to-text model on a provider (or the gateway), for example
+   `gpt-4o-transcribe` (priced per 1M tokens) or `whisper-1` (put its price in *Audio, $ per minute*), and tick
+   *Allowed for jobs*.
+2. **AI models → Inbox:** choose it for **Voice notes** and press *Try* (it sends a second of silence; you should see
+   "answered in … s"). For **Pictures and files**, keep the sections or choose a model that reads pictures.
+3. **Settings → TBO Chat → Voice notes, pictures and files:** tick **Voice notes**, **Pictures and files** and
+   **Shared posts**. Optionally set **CV facts for** to an HR team.
+4. **Company knowledge:** an item of kind *Campaign*, published, with a link to one of our Instagram posts (pick a
+   published post, or paste its link and Meta ID).
+
+### 1. Voice notes in each language (decision 4)
+- From the phone, send a voice note in **English**, then in **Malayalam**, **Arabic** and **Hindi**.
+- **You should see:** in Messages, under the player, "Turning into text…", then the text with its language; for
+  Malayalam, Arabic and Hindi, "In English: …" under it. The AI's reply answers what was said, in the customer's
+  language.
+- **The language test:** about 20 real notes per language, each marked usable or not. Try a second model if one
+  language is weak, and choose the model per the results (the done-when item 1).
+
+### 2. Pictures and PDFs
+- Send an ERPNext error screenshot, a visiting card, a receipt, and a PDF (one with text and one scanned).
+- **You should see:** under each, *What the AI read: …* (open it): what it is, its description and its text; the
+  scan's text read from its first pages. The AI's reply takes them into account.
+- Send a CV as a PDF: *CV, for HR* shows its key facts. With **CV facts for** set, someone in Messages but not in that
+  team sees "its key facts are shown to the HR team" instead.
+
+### 3. Our shared post
+- On Instagram, share the campaign's post into the chat; on WhatsApp, paste its link.
+- **You should see:** "Shared our post: *the item's title*" under the message, and the AI answering from that
+  campaign's items (Ask the AI shows the same items).
+- A post that isn't ours is not matched.
+
+### 4. Limits and switches
+- Set **Longest voice note** to 1 and send a 2-minute note: the chat says it is longer than 1 minute; nothing is
+  sent to the AI. Set it back to 5.
+- Untick **Voice notes** and send a note: it plays, with no text and no AI call. Tick it again.
+- **AI models → Inbox:** *Voice notes* and *Pictures and files* show their calls, errors and cost.
+
+### 5. The clean-up (decision 8)
+- **Settings → TBO Chat:** tick **Delete customers' old files** (12 months). On demo-tbo nothing is that old: the
+  job changes nothing until a year has passed. (The unit tests cover deleting.) Tick it on live only when the owner
+  says so.
 
 ## Reporting
 

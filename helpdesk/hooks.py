@@ -105,6 +105,8 @@ scheduler_events = {
             # the TBO AI gateway while every AI call goes through it (Phase 37): the managers are
             # told when it stops answering and when it answers again
             "helpdesk.ai_gateway.watch",
+            # a voice note or file whose reading never finished: the AI answers the chat anyway
+            "helpdesk.inbox_media.finish_stale",
             # a TBO Chat delivery whose job was lost (a restart, the time limit) is queued again,
             # up to 3 tries, then Failed (docs/messages.md, phase 36.1)
             "helpdesk.chatwoot_bridge.requeue_lost_events",
@@ -216,6 +218,9 @@ scheduler_events = {
         "helpdesk.integrations.meta.insights.sync_all",
         # expired company knowledge drops out; new sources and missing vectors are indexed
         "helpdesk.company_knowledge.refresh",
+        # customers' files and voice notes past the months kept are deleted; the text stays
+        # (off by default; docs/messages.md, phase 35)
+        "helpdesk.inbox_media.clean_up_files",
         # the approved WhatsApp templates from Meta, while outreach sends from a WhatsApp account
         # connected directly (docs/messages.md, phase 36.3)
         "helpdesk.whatsapp_outreach.refresh_templates",
