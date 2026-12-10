@@ -7,7 +7,7 @@ from frappe.utils import add_days, add_months, cint, get_fullname, getdate, nowd
 
 from helpdesk.api.leads import READ_TTL, cached_read
 from helpdesk.divisions import DIVISION, active_division, is_division_sales_user
-from helpdesk.integrations.crm.leads import LeadsError, call
+from helpdesk.integrations.crm.leads import LeadsError, call, leads_on
 from helpdesk.sales_targets import (
     MEASURES,
     VALUE_TYPES,
@@ -77,6 +77,18 @@ def assign_targets(month: str, employees, criteria) -> dict:
     for employee in employees:
         save_target(employee, start, criteria)
     return {"month": start.strftime("%Y-%m"), "assigned": len(employees)}
+
+
+@frappe.whitelist(methods=["POST"])
+def remove_targets(month: str, employee: str) -> dict:
+    """Sales Heads and Division Admins: take back one person's targets for the month, such
+    as ones given to the wrong person or month."""
+    require_target_person(employee)
+    start = month_start(month)
+    target = target_doc(employee, start)
+    # a Division Admin holds no write permission on targets; require_target_person checked
+    frappe.delete_doc(TARGET, target.name, ignore_permissions=True)
+    return {"month": start.strftime("%Y-%m"), "removed": employee}
 
 
 @frappe.whitelist()
@@ -226,6 +238,15 @@ def progress_for(employee: str, start, criteria: list[dict], fresh=0) -> dict:
     result = {"state": "counted", **when, "month_over": to_date == end, "criteria": {}}
     if not measures:
         return result
+    if not leads_on():
+        return {
+            "state": "unavailable",
+            "reason": _(
+                "Leads aren't connected yet. Ask an admin to set up Settings → CRM."
+            ),
+        }
+    # messages the read queues (the connection's own included) are dropped on failure
+    queued = len(frappe.local.message_log)
     try:
         totals = read_figures("get_overview", employee, when, fresh).get("totals") or {}
         money = (
@@ -236,7 +257,7 @@ def progress_for(employee: str, start, criteria: list[dict], fresh=0) -> dict:
         )
     except LeadsError as e:
         # the reason goes on the card, not in a toast as well
-        frappe.clear_last_message()
+        del frappe.local.message_log[queued:]
         return {"state": "unavailable", "reason": str(e)}
     for criterion in criteria:
         if criterion.get("measure"):

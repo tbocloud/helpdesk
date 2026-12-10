@@ -50,6 +50,21 @@ class TestScoring(FrappeTestCase):
             td.score(on_time, "week")["score"], td.score(late, "week")["score"]
         )
 
+    def test_the_ai_gets_won_value_as_money_and_may_copy_it(self):
+        with patch.object(td, "reporting_currency", return_value="INR"):
+            figures = td.money_for_ai({"won": 1, "won_value": 645000.0})
+        self.assertNotIn("645000.0", json.dumps(figures))
+        self.assertIn("645", figures["won_value"])
+        self.assertEqual(figures["won"], 1)
+        # a sentence with the amount as given keeps every number known
+        facts = {"totals": {"sales": figures}}
+        line = f"The team won 1 lead worth {figures['won_value']}."
+        answer = td.clean_analysis({"summary": line}, facts)
+        self.assertEqual(answer["summary"], line)
+        # nothing won: nothing to write as money
+        self.assertIsNone(td.money_for_ai(None))
+        self.assertEqual(td.money_for_ai({"won_value": 0}), {"won_value": 0})
+
     def test_hours_alone_score_nothing(self):
         result = td.score(score_stats(hours=120), "week")
         self.assertEqual(result["score"], 0)
