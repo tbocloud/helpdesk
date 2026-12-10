@@ -1193,6 +1193,97 @@ class TestJobs(PurposesCase):
             )
         )
 
+    def finished(self, ticket: str, user: str) -> str:
+        """A finished assignment (Closed) of `user` on the ticket."""
+        return (
+            frappe.get_doc(
+                {
+                    "doctype": "ToDo",
+                    "allocated_to": user,
+                    "reference_type": "HD Ticket",
+                    "reference_name": ticket,
+                    "status": "Closed",
+                    "description": "An earlier step, done",
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+        )
+
+    def test_a_finished_assignment_outside_the_team_isnt_reopened(self):
+        # Frappe's assignment rule reopens every finished assignment when the ticket is saved:
+        # the front desk's would open the job chat to them again
+        from helpdesk.test_utils import make_ticket
+
+        ticket = make_ticket(subject="A job question")
+        name = str(getattr(ticket, "name", ticket))
+        fronts = self.finished(name, self.front)
+        hrs = self.finished(name, self.hr)
+        inbox_purposes.place(
+            name,
+            self.hr_team,
+            inbox_purposes.get(self.jobs),
+            self.hr,
+            {"custom_purpose": self.jobs},
+        )
+        # and at any later save
+        frappe.get_doc("HD Ticket", name).save(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value("ToDo", fronts, "status"), "Cancelled")
+        self.assertFalse(
+            frappe.has_permission(
+                "HD Ticket", doc=frappe.get_doc("HD Ticket", name), user=self.front
+            )
+        )
+        # the team's own stays theirs
+        self.assertNotEqual(frappe.db.get_value("ToDo", hrs, "status"), "Cancelled")
+
+    def test_a_withdrawn_assignment_stays_withdrawn_through_close_and_reopen(self):
+        # review of #463: a rule whose close condition is met closes every ToDo, withdrawn ones
+        # too, and the next save reopens them all
+        from helpdesk.test_utils import make_ticket
+
+        rule = frappe.get_doc(
+            "Assignment Rule",
+            frappe.db.get_value("HD Team", self.hr_team, "assignment_rule"),
+        )
+        rule.close_condition = "status == 'Closed'"
+        rule.save(ignore_permissions=True)
+        ticket = make_ticket(subject="A job question")
+        name = str(getattr(ticket, "name", ticket))
+        fronts = self.finished(name, self.front)
+        inbox_purposes.place(
+            name,
+            self.hr_team,
+            inbox_purposes.get(self.jobs),
+            self.hr,
+            {"custom_purpose": self.jobs},
+        )
+        for status in ("Closed", "Open"):
+            doc = frappe.get_doc("HD Ticket", name)
+            doc.status = status
+            doc.save(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value("ToDo", fronts, "status"), "Cancelled")
+        self.assertFalse(
+            frappe.has_permission(
+                "HD Ticket", doc=frappe.get_doc("HD Ticket", name), user=self.front
+            )
+        )
+
+    def test_a_finished_assignment_stays_for_a_purpose_every_team_sees(self):
+        from helpdesk.test_utils import make_ticket
+
+        ticket = make_ticket(subject="An ERPNext question")
+        name = str(getattr(ticket, "name", ticket))
+        fronts = self.finished(name, self.front)
+        inbox_purposes.place(
+            name,
+            self.sales_team,
+            inbox_purposes.get(self.sales),
+            self.bde,
+            {"custom_purpose": self.sales},
+        )
+        self.assertNotEqual(frappe.db.get_value("ToDo", fronts, "status"), "Cancelled")
+
     def test_a_cv_is_kept_without_a_ticket_for_every_conversation(self):
         # review of #458: purposes on, a person may still set Jobs on a chat's ticket
         self.job_chat()
