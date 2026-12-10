@@ -910,7 +910,12 @@ def answer_now(conversation: str) -> bool:
         return False
     event = ChatwootEvent(settings, "message_created", as_payload(latest[0]))
     if by_purpose:
-        return inbox_purposes.handle(chat, event.payload)
+        if inbox_purposes.handle(chat, event.payload):
+            return True
+        # nothing was read (the routing rolled back): answered as without purposes, as the
+        # bridge does, while the bot still has the chat
+        if chat.row.status != "Pending":
+            return False
     return event.answer_first(chat)
 
 
