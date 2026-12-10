@@ -270,6 +270,28 @@ class TestTheSettings(PurposesCase):
         ticket = frappe.get_doc("HD Ticket", self.row().hd_ticket)
         self.assertEqual((ticket.agent_group, ticket.custom_purpose), (self.team, None))
 
+    def test_a_removed_email_account_doesnt_stop_switching_off(self):
+        # review of #458: off, a stale account saves; on, it's refused
+        settings = frappe.get_single("HD Chatwoot Settings")
+        settings.purposes_on = 0
+        settings.purpose_email_accounts = f"Gone {self.cid}"
+        settings.save(ignore_permissions=True)
+        settings.purposes_on = 1
+        with self.assertRaises(frappe.ValidationError):
+            settings.save(ignore_permissions=True)
+
+    def test_the_switch_shows_without_a_ticket_for_every_conversation(self):
+        # review of #458: a manager can always switch purposes off
+        import os
+
+        path = os.path.join(
+            os.path.dirname(chat_messages.__file__),
+            "helpdesk/doctype/hd_chatwoot_settings/hd_chatwoot_settings.json",
+        )
+        with open(path) as f:
+            fields = {d["fieldname"]: d for d in json.load(f)["fields"]}
+        self.assertFalse(fields["purposes_on"].get("depends_on"))
+
     def test_the_purpose_reader_left_coming(self):
         from helpdesk import ai_engine
 
@@ -346,6 +368,53 @@ class TestReading(PurposesCase):
         )
         self.assertFalse(row.purpose)
         self.assertTrue(self.public_posts())
+
+    def test_a_routing_failure_answers_as_without_purposes_even_with_the_fallback_off(
+        self,
+    ):
+        # review of #458: the rollback leaves no purpose, so the bridge answers first as before,
+        # not the fallback purpose's Off mode (a person without an AI word)
+        frappe.db.set_value(PURPOSE, self.other, "ai_mode", "Off")
+        with patch.object(
+            inbox_purposes, "route", side_effect=frappe.ValidationError("broken")
+        ):
+            self.sales_chat()
+        self.assertFalse(self.row().purpose)
+        self.assertTrue(self.public_posts())
+
+    def test_read_again_sees_the_newest_messages(self):
+        # review of #458: five greetings, then the question that makes the purpose clear
+        for i in range(5):
+            self.say(
+                f"Hello {i}",
+                read=reading("", 0),
+                answer=reply("Hi! How can we help?"),
+                message_id=self.mid + i,
+            )
+        self.say(
+            "We want a quote for ERPNext",
+            read=reading("", 0),
+            answer=reply("Happy to help."),
+            message_id=self.mid + 5,
+        )
+        ticket = str(self.row().hd_ticket)
+        first = inbox_purposes.ticket_texts(self.chat(), ticket)
+        again = inbox_purposes.ticket_texts(self.chat(), ticket, again=True)
+        self.assertNotIn("quote", " ".join(first))
+        self.assertIn("quote", " ".join(again))
+        self.assertIn("Hello 0", " ".join(again))
+        self.assertEqual(len(again), inbox_purposes.READ_MESSAGES)
+
+    def test_a_new_reading_replaces_the_old_suggestion(self):
+        # review of #458: an Off purpose read later leaves no earlier suggestion to "Do it"
+        self.sales_chat()
+        frappe.db.set_value(PURPOSE, self.sales, "ai_mode", "Off")
+        chat = self.chat()
+        chat.set_values({"ai_suggestion": "close_spam"})
+        inbox_purposes.apply_reading(
+            chat, str(chat.row.hd_ticket), reading(self.sales, 90)
+        )
+        self.assertFalse(self.row().ai_suggestion)
 
     def test_an_unsure_chat_is_read_again_from_the_next_message(self):
         self.say("Hello", read=reading("", 0), answer=reply("Hi! How can we help?"))
@@ -1359,6 +1428,35 @@ class TestOfficeHours(PurposesCase):
     def test_the_office_must_open_before_it_closes(self):
         with self.assertRaises(frappe.ValidationError):
             enable_chatwoot_bridge(office_opens="18:00:00", office_closes="09:30:00")
+
+    def test_a_queued_email_is_not_read_once_switched_off(self):
+        # review of #458: the job checks the switch and the address again before the AI
+        self.settings(purposes_on=0, purpose_email_accounts=self.account)
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+        ticket, _ai = self.email()
+        ai = FakeAI(read=reading(self.sales, 90))
+        with patch(CALL_AI, ai):
+            inbox_purposes.route_email(ticket.name)
+        self.assertEqual(ai.jobs(), [])
+        self.settings(purposes_on=1, purpose_email_accounts=self.other_account)
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+        with patch(CALL_AI, ai):
+            inbox_purposes.route_email(ticket.name)
+        self.assertEqual(ai.jobs(), [])
+        self.assertIsNone(
+            frappe.db.get_value("HD Ticket", ticket.name, "custom_purpose")
+        )
+
+    def test_an_email_never_goes_to_the_sales_team_but_keeps_its_route(self):
+        # review of #458: an email stays a Support ticket, which the Sales team can't take
+        seller = make_sales_employee(f"seller-{self.cid}@example.com", "Sam Seller")
+        frappe.db.delete("HD Team Member", {"parent": self.sales_team})
+        make_team(self.sales_team, [seller])
+        ticket, _ai = self.email()
+        self.assertEqual(
+            (ticket.custom_purpose, ticket.agent_group), (self.sales, self.sales_team)
+        )
+        self.assertNotIn(seller, json.loads(ticket._assign or "[]"))
 
 
 class TestMeasuring(PurposesCase):

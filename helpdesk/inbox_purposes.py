@@ -59,6 +59,8 @@ DEFAULT_RETURNING_DAYS = 30
 # messages, up to this many reads per ticket
 READS = 3
 READ_MESSAGES = 5
+# read again, the newest of those READ_MESSAGES (the rest: the opening)
+READ_NEWEST = 3
 READ_MESSAGE_CHARS = 600
 MAX_ASK_FOR = 8
 READ_SAVEPOINT = "inbox_purpose"
@@ -339,6 +341,10 @@ def handle(conversation, message: dict) -> bool:
                 )
             )
             conversation.row.reload()
+            if not conversation.row.get("purpose"):
+                # nothing was read: the chat goes on as it would without purposes (the bridge's
+                # answer_first), not by the fallback purpose's mode
+                return False
     if conversation.in_support() or cint(conversation.row.get("spam")):
         # moved to Support (the AI said its last line) or closed as spam: nothing more to say
         return True
@@ -414,20 +420,28 @@ def staff_replied(ticket: str) -> bool:
     )
 
 
-def ticket_texts(conversation, ticket: str) -> list[str]:
-    """The ticket's first customer messages, as text for the AI (ai_receptionist.message_text)."""
-    return [
-        ai_receptionist.message_text(m)
-        for m in ai_receptionist.stored_messages(
-            conversation, ticket=ticket, incoming_only=True, first=READ_MESSAGES
+def ticket_texts(conversation, ticket: str, again: bool = False) -> list[str]:
+    """The ticket's first customer messages, as text for the AI (ai_receptionist.message_text).
+    Read again (`again`), the opening's first two and the newest three: the newer messages are
+    what may make the purpose clear."""
+    messages = ai_receptionist.stored_messages(
+        conversation, ticket=ticket, incoming_only=True, first=READ_MESSAGES
+    )
+    if again and len(messages) == READ_MESSAGES:
+        newest = ai_receptionist.stored_messages(
+            conversation, ticket=ticket, incoming_only=True, limit=READ_MESSAGES
         )
-    ]
+        # with at least READ_MESSAGES messages, the first two and the last three never overlap
+        keep = READ_MESSAGES - READ_NEWEST
+        messages = messages[:keep] + newest[-READ_NEWEST:]
+    return [ai_receptionist.message_text(m) for m in messages]
 
 
 def read_chat(conversation, ticket: str, by: str | None = None) -> dict | None:
     """Reads the chat's purpose for `ticket` and applies it (`apply_reading`). `by`: the person
     who pressed Read again."""
     row = conversation.row
+    again = row.get("purpose_ticket") == ticket and cint(row.get("purpose_reads")) > 0
     if row.get("purpose_ticket") != ticket:
         # a new topic, a new ticket: what was read for the earlier one no longer counts
         conversation.set_values(
@@ -446,7 +460,7 @@ def read_chat(conversation, ticket: str, by: str | None = None) -> dict | None:
             }
         )
     try:
-        reading = read_text(ticket_texts(conversation, ticket))
+        reading = read_text(ticket_texts(conversation, ticket, again=again))
     except Exception:  # noqa: BLE001 - an unread purpose leaves the chat with the front desk
         frappe.log_error(
             title=_("The purpose of TBO Chat conversation {0} wasn't read").format(
@@ -474,6 +488,8 @@ def apply_reading(
         "purpose_sure": sure,
         "purpose_unsure": int(unsure),
         "purpose": None if unsure else guess.name,
+        # what an earlier reading suggested no longer stands: the new purpose suggests afresh
+        "ai_suggestion": None,
     }
     for key, field in (
         ("language", "language"),
@@ -670,19 +686,29 @@ def available(users) -> set[str]:
     return working - set(on_leave(None, users)) - get_agents_by_category("Unavailable")
 
 
-def team_person(team: str | None) -> str | None:
+def team_person(team: str | None, support: bool = False) -> str | None:
     """The team's least busy member working today, Active before Away (the team's round robin,
-    as `ticket_assignment` picks)."""
+    as `ticket_assignment` picks). `support`: a Support ticket (a general address's email), which
+    the Sales team can't be given (tasky/permissions.check_sales_assignment)."""
     from helpdesk.overrides.assignment_rule import get_agents_by_category
     from helpdesk.ticket_assignment import least_busy
 
     if not team:
         return None
     members = frappe.get_all(MEMBER, filters={"parent": team}, pluck="user")
+    if support:
+        members = support_people(members)
     working = available(members)
     away = get_agents_by_category("Away")
     pool = [u for u in members if u in working]
     return least_busy([u for u in pool if u not in away] or pool)
+
+
+def support_people(users) -> list[str]:
+    """Those of `users` who may be given a Support ticket: not the Sales team."""
+    from helpdesk.tasky.permissions import is_sales_employee
+
+    return [u for u in users if u and not is_sales_employee(u)]
 
 
 def contact_conversations(row) -> list[str]:
@@ -1354,6 +1380,10 @@ def route_email(ticket: str):
     doc = frappe.get_doc(TICKET, str(ticket))
     if doc.status_category == "Resolved" or doc.get("custom_ai_purpose"):
         return
+    settings = frappe.get_cached_doc(SETTINGS)
+    if not on(settings) or doc.get("email_account") not in email_accounts(settings):
+        # switched off, or the address left the list, since the email was queued: not read
+        return
     try:
         reading = read_text([doc.subject or "", html_to_text(doc.description or "")])
     except Exception:  # noqa: BLE001 - the ticket keeps its usual route
@@ -1361,7 +1391,6 @@ def route_email(ticket: str):
             title=_("The purpose of ticket {0} wasn't read").format(doc.name)
         )
         return
-    settings = frappe.get_cached_doc(SETTINGS)
     guess = get(reading["purpose"]) if reading and reading.get("purpose") else None
     sure = cint(reading["sure"]) if reading and guess else 0
     purpose = guess if guess and sure >= sure_enough(settings) else None
@@ -1385,7 +1414,9 @@ def route_email(ticket: str):
             ai_receptionist.note(doc.name, _("The AI suggests: spam. Close it if so."))
         return
     team = team_of(purpose or fallback(), settings)
-    person = returning_email_person(doc, settings) or team_person(team)
+    # an email stays a Support ticket: its person must be one who may take Support tickets;
+    # nobody free, and the team and purpose are still written
+    person = returning_email_person(doc, settings) or team_person(team, support=True)
     if person_has_it(doc.name):
         team = person = None
     place(doc.name, team, purpose, person, values)
@@ -1420,7 +1451,10 @@ def returning_email_person(doc, settings=None) -> str | None:
         .run(pluck=True)
     )
     person = found[0] if found else None
-    return person if person and person in available([person]) else None
+    if not person or not support_people([person]):
+        # an email stays a Support ticket, which the Sales team can't be given
+        return None
+    return person if person in available([person]) else None
 
 
 # --- measuring -------------------------------------------------------------------------------------------

@@ -9,7 +9,7 @@ import time
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import get_time
+from frappe.utils import cint, get_time
 
 # Chatwoot signs "{timestamp}.{body}"; an older signature is a replay, not a retry
 MAX_SIGNATURE_AGE = 5 * 60
@@ -31,10 +31,16 @@ class HDChatwootSettings(Document):
             for line in (self.purpose_email_accounts or "").splitlines()
             if line.strip()
         ]
+        self.purpose_email_accounts = "\n".join(dict.fromkeys(accounts))
+        if not cint(self.purposes_on):
+            # switched off, a removed or renamed account doesn't stop the save (nor switching off)
+            return self.check_office_hours()
         unknown = [a for a in accounts if not frappe.db.exists("Email Account", a)]
         if unknown:
             frappe.throw(_("No Email Account named {0}.").format(", ".join(unknown)))
-        self.purpose_email_accounts = "\n".join(dict.fromkeys(accounts))
+        self.check_office_hours()
+
+    def check_office_hours(self):
         if (
             self.office_opens
             and self.office_closes

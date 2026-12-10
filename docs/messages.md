@@ -558,9 +558,11 @@ recommended decisions 2 (the starting set of purposes, as settings; the people i
 sales chat makes an ERP lead owned by the TBO Support sales person in the chat) and 6 (office hours are the company's;
 outside them the AI still answers from knowledge and says when people are back).
 
-**Switch:** HD Chatwoot Settings → *Purposes and the AI receptionist* → **Read each chat's purpose** (off by default;
-it needs *A ticket for every conversation*). Off, nothing changes: chats go to the front desk and the AI answers as in
-step 8. Every purpose's AI also starts **Off**.
+**Switch:** HD Chatwoot Settings → *Purposes and the AI receptionist* → **Read each chat's purpose** (off by default).
+Chats are read only while *A ticket for every conversation* is on; the general addresses' email (below) is routed
+either way. The switch always shows, so a manager can switch it all off. Off, nothing changes: chats go to the front
+desk and the AI answers as in step 8. Every purpose's AI also starts **Off**. If routing fails, the chat stays with
+the front desk and is answered as without purposes (the bridge's first answer), not by the fallback purpose's mode.
 
 ### Purposes are settings (HD Inbox Purpose)
 
@@ -592,7 +594,9 @@ Language, Name and Company given) and the ticket (**Purpose**, **Purpose the AI 
 - **Not sure** (below *Sure enough*, 70%, a purpose that isn't one, or no answer): the chat stays with the front desk,
   marked **AI unsure** (a badge, and a note on the ticket). The AI works by the fallback purpose (*Other*).
 - **Read again** from the next customer messages while it is unsure or *Other*, at most 3 reads per ticket, until a
-  person replied or chose the purpose. A new ticket (a new topic) is read afresh.
+  person replied or chose the purpose. A new ticket (a new topic) is read afresh. The first reading takes the first
+  five customer messages; a reading again takes the first two and the newest three, since the newer ones may make the
+  purpose clear. A new reading replaces what an earlier one suggested.
 - Each message is read through `ai_receptionist.message_text` (phase 35 adds voice notes and pictures there).
 
 ### Routing (`inbox_purposes.route`)
@@ -701,7 +705,9 @@ people are back ("Our team is away now and back tomorrow at 9:30."), once in 12 
 
 *Email accounts routed by purpose* (one Email Account per line): a new ticket from one of them is read
 (`inbox_purposes.route_email`, after the commit) and routed the same way: its team, type, priority and person (a
-returning sender's person, else the team's). It stays a Support-section ticket, as email always was. Spam is closed
+returning sender's person, else the team's, never the Sales team, who can't take Support tickets; with nobody free,
+the team and purpose are still set). The job checks the switch and the address again before reading. It stays a
+Support-section ticket, as email always was. Spam is closed
 (Automatic) or noted (Suggest); a support question stays with the customer's own people; unsure goes to the front desk
 with a note.
 
