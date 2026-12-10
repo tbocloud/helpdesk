@@ -1191,6 +1191,24 @@ class TestTheReceptionist(PurposesCase):
         self.assertTrue(self.public_posts()[0].endswith(ai_receptionist.HOLDING))
         self.assertEqual(self.row().status, "Open")
 
+    def test_messenger_gets_a_holding_line_when_the_ai_took_too_long(self):
+        # review of #458: asked in time, answered after Meta's 20 seconds: the holding line
+        asked = []
+
+        def budget(conversation, seconds):
+            asked.append(seconds)
+            # in time before the AI is asked, late after it answers; Meta's 30 s still open
+            return (
+                seconds != ai_receptionist.MESSENGER_BUDGET_SECONDS
+                or asked.count(seconds) == 1
+            )
+
+        with patch.object(ai_receptionist, "within_budget", side_effect=budget):
+            ai = self.sales_chat(channel="Channel::FacebookPage", seconds_ago=5)
+        self.assertIn("inbox_reply", ai.jobs())
+        self.assertTrue(self.public_posts()[0].endswith(ai_receptionist.HOLDING))
+        self.assertEqual(self.row().status, "Open")
+
     def test_messenger_gets_nothing_after_thirty_seconds(self):
         self.sales_chat(channel="Channel::FacebookPage", seconds_ago=40)
         self.assertEqual(self.public_posts(), [])
@@ -1209,6 +1227,29 @@ class TestTheReceptionist(PurposesCase):
             self.sales_chat(message_id=self.mid + 1)
         titles = [c.kwargs.get("title") for c in told.call_args_list]
         self.assertEqual(titles.count("WhatsApp replies this month reached 800"), 1)
+
+
+class TestTheWhatsAppMonth(PurposesCase):
+    def test_the_hourly_check_counts_peoples_replies_too(self):
+        # review of #458: with the AI off, people's replies and templates still warn
+        frappe.cache().delete_value(
+            f"{ai_receptionist.WHATSAPP_TOLD_KEY}{nowdate()[:7]}"
+        )
+        with patch.object(
+            ai_receptionist, "whatsapp_month_count", return_value=800
+        ), patch.object(frappe, "log_error") as told:
+            self.assertTrue(ai_receptionist.check_whatsapp_month())
+            self.assertFalse(ai_receptionist.check_whatsapp_month())
+        self.assertEqual(told.call_count, 1)
+        frappe.cache().delete_value(
+            f"{ai_receptionist.WHATSAPP_TOLD_KEY}{nowdate()[:7]}"
+        )
+
+    def test_not_while_messages_is_off(self):
+        frappe.db.set_single_value("HD Chatwoot Settings", "messages_section", 0)
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+        with patch.object(ai_receptionist, "whatsapp_month_count", return_value=900):
+            self.assertFalse(ai_receptionist.check_whatsapp_month())
 
 
 class TestSuggestMode(PurposesCase):
@@ -1274,6 +1315,18 @@ class TestStaffTools(PurposesCase):
             )
         self.assertEqual(self.api.calls, before)
         self.assertIn(f"Purpose of this chat: {self.sales}", ai.prompt("inbox_reply"))
+
+    def test_an_empty_draft_is_no_draft(self):
+        # review of #458: nothing left to draft is the API's recoverable error, not ""
+        frappe.db.set_value(PURPOSE, self.sales, "ai_mode", "Off")
+        self.sales_chat()
+        ai = FakeAI(answer=reply(""))
+        with patch(CALL_AI, ai), patch(
+            "helpdesk.ai_suggestion.is_ai_configured", return_value=True
+        ), patch.object(ai_receptionist, "release_month_answer") as gave_back:
+            with self.assertRaises(frappe.ValidationError):
+                api.ai_draft(self.row().name)
+        gave_back.assert_called_once()
 
     def test_changing_the_purpose_routes_the_chat_again(self):
         jobs = self.purpose("Jobs", team=self.hr_team)

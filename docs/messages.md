@@ -685,19 +685,23 @@ the weekly off); blank, the default SLA's hours. Out of hours the AI still answe
 people are back ("Our team is away now and back tomorrow at 9:30."), once in 12 hours; a hand-over says it too.
 
 **Meta's limits:**
-- **Messenger:** no answer within 20 seconds of the customer's message: a short holding line and a person; after 30
-  seconds, no automatic message at all.
+- **Messenger:** no answer within 20 seconds of the customer's message: a short holding line and a person, also
+  when the AI was asked in time but answered later; after 30 seconds, no automatic message at all.
 - **WhatsApp:** the window and limits of step 8 still apply; an Error Log once a month when our WhatsApp replies reach
-  *Warn at WhatsApp replies a month* (800 of Meta's 1,000 free).
+  *Warn at WhatsApp replies a month* (800 of Meta's 1,000 free). Checked after each AI reply and every hour
+  (`ai_receptionist.check_whatsapp_month`), so people's replies and templates count too.
 - The AI never uses the human-agent tag.
 
 ### Staff tools (Messages)
 
 - **Purpose** bar: the purpose (or *AI unsure*), how sure the AI was or who set it, the AI's mode; **change the
   purpose** (re-routes the chat: team, type, priority and person, replacing the assignments), **Read again**.
-- **AI draft** in the reply box; a Suggest-mode draft fills an empty box.
-- The AI's **suggestion** with *Do it*; **Create lead**; **Summarise** (the chat in a few lines); *Mark as spam* and
-  *Move to Support* as before.
+- **AI draft** in the reply box; a Suggest-mode draft fills an empty box. A draft that comes after the person typed
+  is offered beside the box (*Use the draft*), never put over their words. No text left (an answer the knowledge
+  didn't support): no draft, and the month's answer goes back.
+- The AI's **suggestion** with *Do it*; **Create lead** (beside the chat, and in the header on a phone);
+  **Summarise** (the chat in a few lines); *Mark as spam* and *Move to Support* as before.
+- The purpose can't be set back to *Not set*; another purpose replaces it.
 - Beside the chat: the name, company, language and details from the chat, and the ERP lead.
 - The list shows the purpose, *AI unsure*, *AI draft* and the suggestion.
 

@@ -894,6 +894,15 @@ def answer(conversation, message: dict, purpose) -> bool:
     if row.status != "Pending" or conversation.in_support():
         # a person or another job took the chat over while the AI was thinking
         return False
+    if not within_budget(conversation, MESSENGER_BUDGET_SECONDS):
+        # the AI took too long for Messenger: the holding line and a person while Meta's 30
+        # seconds last (say() checks them), as when it isn't asked at all
+        return hand_over(
+            conversation,
+            purpose,
+            _("no answer within Messenger's 20 seconds"),
+            text=_(HOLDING),
+        )
     collected = keep_details(conversation, purpose, decision["details"])
     if decision["next"] == "handover" or not decision["text"]:
         return hand_over(
@@ -1209,7 +1218,8 @@ def make_draft(conversation, purpose=None) -> str | None:
     conversation.set_values({"ai_draft": text or None, "ai_draft_at": now_datetime()})
     if text:
         ai_models.record_event("Draft made", None, job=JOB)
-    return text
+    # no text (an answer the knowledge didn't support): no draft, so the callers' failure path
+    return text or None
 
 
 def draft_use(conversation, sent: str) -> str | None:
@@ -1261,13 +1271,20 @@ def whatsapp_month_count() -> int:
 
 def warn_whatsapp_month(conversation) -> bool:
     """An Error Log once a month when WhatsApp replies reach the warning (800 of Meta's 1,000
-    free). Returns whether it was told now."""
+    free), after an AI reply on WhatsApp. Returns whether it was told now."""
     if (conversation.row.channel or "") != WHATSAPP:
         return False
-    warning = (
-        cint(conversation.settings.get("whatsapp_month_warning"))
-        or DEFAULT_WHATSAPP_WARNING
-    )
+    return check_whatsapp_month(conversation.settings)
+
+
+def check_whatsapp_month(settings=None) -> bool:
+    """The monthly WhatsApp warning, whoever sent the replies. Also hourly (hooks.py): people's
+    replies and templates count too, and with purposes whose AI is Off or Suggest they never pass
+    through an AI reply."""
+    settings = settings or frappe.get_cached_doc(chat_messages.SETTINGS)
+    if not chat_messages.enabled(settings):
+        return False
+    warning = cint(settings.get("whatsapp_month_warning")) or DEFAULT_WHATSAPP_WARNING
     count = whatsapp_month_count()
     if count < warning:
         return False

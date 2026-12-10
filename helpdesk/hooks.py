@@ -222,6 +222,8 @@ scheduler_events = {
     ],
     "hourly": [
         "helpdesk.triage.fail_stuck_triages",
+        # the monthly WhatsApp warning counts people's replies and templates too (phase 34)
+        "helpdesk.ai_receptionist.check_whatsapp_month",
         "helpdesk.integrations.crm.users.sync_users_job",
         "helpdesk.helpdesk.doctype.hd_content_post.hd_content_post.send_missed_post_alerts",
         # Monday from 08:00 Riyadh time, once: the Copilot pilot's weekly email
