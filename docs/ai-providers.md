@@ -61,6 +61,11 @@ attempt gets the smaller of 120 seconds and the time left, and none starts with 
 seconds left. That keeps the whole failover inside triage's 300-second job timeout, so a
 killed job never hides it.
 
+A caller can set a shorter limit of its own with `ai_engine.time_budget(seconds)`: the AI
+receptionist's 20 seconds on Messenger (docs/messages.md, phase 34). When that runs out, the
+call raises `TimeBudgetSpent`: the caller's limit, not the provider's failure, so the
+provider isn't shown as failing and nobody is alerted.
+
 Both get the thinking-model budget retry: 4096 tokens, then 8192 once when the first answer
 ran out of tokens with no text (`finish_reason: length` / `stop_reason: max_tokens`). A legacy
 `OpenAI Compatible` endpoint gets neither the budget nor JSON mode, since such servers may

@@ -751,10 +751,18 @@ def needs_person(text: str) -> bool:
 
 def within_budget(conversation, seconds: int) -> bool:
     """Messenger only: the customer's message being answered is younger than `seconds`."""
+    left = seconds_left(conversation, seconds)
+    return left is None or left >= 0
+
+
+def seconds_left(conversation, seconds: int) -> float | None:
+    """Messenger only: what is left of `seconds` since the customer's message being answered
+    (negative once past). None elsewhere, or with no message being answered (a staff draft)."""
     message = conversation.answering
     if (conversation.row.channel or "") != MESSENGER or not message:
-        return True
-    return now_datetime() - chat_messages.sent_at(message) <= timedelta(seconds=seconds)
+        return None
+    spent = now_datetime() - chat_messages.sent_at(message)
+    return (timedelta(seconds=seconds) - spent).total_seconds()
 
 
 def say(conversation, text: str):
@@ -879,8 +887,20 @@ def answer(conversation, message: dict, purpose) -> bool:
             _("no answer within Messenger's 20 seconds"),
             text=_(HOLDING),
         )
+    from helpdesk.ai_engine import TimeBudgetSpent
+
     try:
         decision = decide(conversation, purpose)
+    except TimeBudgetSpent:
+        # Messenger's 20 seconds ran out while the AI thought: the holding line and a person,
+        # while Meta's 30 seconds last (say() checks them)
+        release_month_answer()
+        return hand_over(
+            conversation,
+            purpose,
+            _("no answer within Messenger's 20 seconds"),
+            text=_(HOLDING),
+        )
     except Exception:  # noqa: BLE001 - whatever failed, the customer gets a person
         # no usable answer came back: the month's answer it took goes back
         release_month_answer()
@@ -1077,7 +1097,7 @@ def decide(conversation, purpose, messages: list[dict] | None = None) -> dict:
     text, sources, details, reason}. An answer naming nothing it was given becomes a hand-over.
     Raises when the AI's answer can't be read."""
     from helpdesk import ai_models, inbox_purposes
-    from helpdesk.ai_engine import call_haiku
+    from helpdesk.ai_engine import call_haiku, time_budget
     from helpdesk.chatwoot_bridge import CHANNEL_LABELS
     from helpdesk.copilot import conversation as engine
 
@@ -1128,7 +1148,9 @@ def decide(conversation, purpose, messages: list[dict] | None = None) -> dict:
         conversation.build_prompt(messages, articles),
         ">>>",
     ]
-    result = call_haiku(RECEPTIONIST_PROMPT, "\n\n".join(lines), job=JOB)
+    # on Messenger the AI gets only what is left of the 20 seconds (TimeBudgetSpent after)
+    with time_budget(seconds_left(conversation, MESSENGER_BUDGET_SECONDS)):
+        result = call_haiku(RECEPTIONIST_PROMPT, "\n\n".join(lines), job=JOB)
     model = result.get("model")
     found = result.get("response")
     if not isinstance(found, dict) or found.get("parse_error"):

@@ -1209,6 +1209,41 @@ class TestTheReceptionist(PurposesCase):
         self.assertTrue(self.public_posts()[0].endswith(ai_receptionist.HOLDING))
         self.assertEqual(self.row().status, "Open")
 
+    def test_messenger_bounds_the_ais_call_by_the_twenty_seconds(self):
+        # review of #458: the time left of the 20 seconds bounds the call; spent, the holding line
+        from helpdesk import ai_engine
+
+        budgets = []
+
+        def slow_ai(
+            system_prompt, user_message, ticket_name=None, job=None, images=None
+        ):
+            if job != "inbox_reply":
+                return FakeAI(reading(self.sales, 92))(
+                    system_prompt, user_message, job=job
+                )
+            budgets.append(ai_engine.BUDGET_END.get())
+            raise ai_engine.TimeBudgetSpent("no time left")
+
+        with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, slow_ai), patch(
+            SUMMARY_AI, slow_ai
+        ):
+            send_chatwoot_webhook(
+                "bot",
+                make_chatwoot_payload(
+                    "message_created",
+                    content="Hi, we need ERPNext for 20 users",
+                    conversation_id=self.cid,
+                    message_id=self.mid,
+                    channel="Channel::FacebookPage",
+                    phone=PHONE,
+                ),
+            )
+        self.assertEqual(len(budgets), 1)
+        self.assertIsNotNone(budgets[0])
+        self.assertTrue(self.public_posts()[0].endswith(ai_receptionist.HOLDING))
+        self.assertEqual(self.row().status, "Open")
+
     def test_messenger_gets_nothing_after_thirty_seconds(self):
         self.sales_chat(channel="Channel::FacebookPage", seconds_ago=40)
         self.assertEqual(self.public_posts(), [])

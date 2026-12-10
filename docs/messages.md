@@ -686,7 +686,9 @@ people are back ("Our team is away now and back tomorrow at 9:30."), once in 12 
 
 **Meta's limits:**
 - **Messenger:** no answer within 20 seconds of the customer's message: a short holding line and a person, also
-  when the AI was asked in time but answered later; after 30 seconds, no automatic message at all.
+  when the AI was asked in time but answered later. The AI's call itself gets only what is left of the 20 seconds
+  (`ai_engine.time_budget`), so a slow provider can't hold the chat past them; after 30 seconds, no automatic
+  message at all.
 - **WhatsApp:** the window and limits of step 8 still apply; an Error Log once a month when our WhatsApp replies reach
   *Warn at WhatsApp replies a month* (800 of Meta's 1,000 free). Checked after each AI reply and every hour
   (`ai_receptionist.check_whatsapp_month`), so people's replies and templates count too.

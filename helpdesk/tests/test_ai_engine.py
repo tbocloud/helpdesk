@@ -310,6 +310,29 @@ class TestFailover(AIProviderCase):
 
         self.assertEqual(ai_engine.provider_down("OpenAI")["kind"], "server")
 
+    def test_a_callers_time_budget_ends_the_call_without_blaming_the_provider(self):
+        # review of #458: Messenger's 20 seconds bound the AI's call itself
+        client_cls = patch_anthropic_sdk(self, anthropic_answer('{"a": 1}'))
+        clock = {"now": 1000.0}
+
+        def used_all_its_time(*args, **kwargs):
+            clock["now"] += kwargs["timeout"]
+            raise requests.Timeout("read timed out")
+
+        with patch.object(ai_engine, "monotonic", lambda: clock["now"]), patch(
+            POST, side_effect=used_all_its_time
+        ) as post:
+            with ai_engine.time_budget(15), self.assertRaises(
+                ai_engine.TimeBudgetSpent
+            ):
+                self.call()
+
+        self.assertEqual(post.call_args.kwargs["timeout"], 15)
+        # the fallback isn't tried with no time left, and nobody is told a provider is down
+        client_cls.return_value.messages.create.assert_not_called()
+        self.assertFalse(ai_engine.provider_down("OpenAI"))
+        self.assertIsNone(ai_engine.BUDGET_END.get())
+
     def test_a_timeout_fails_over(self):
         patch_anthropic_sdk(self, anthropic_answer('{"a": 1}'))
         with patch(POST, side_effect=requests.Timeout("read timed out")):
