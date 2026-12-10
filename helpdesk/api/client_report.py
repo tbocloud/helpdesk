@@ -5,9 +5,11 @@ calendar delivered, for a period against the one before, with a PDF for the clie
 Who sees a client follows the content calendar: the content team's leads see every
 client, the rest of the team the clients whose projects they are on."""
 
+from datetime import timedelta
+
 import frappe
 from frappe import _
-from frappe.utils import formatdate, getdate
+from frappe.utils import add_days, formatdate, getdate
 
 from helpdesk.api.content_performance import client_delivery
 from helpdesk.api.meta_insights import build_report, clean_period, visible_connections
@@ -23,6 +25,10 @@ from helpdesk.utils import send_report_pdf
 PDF_POSTS = 15
 # tallest bar of the PDF's daily reach, in pixels
 BAR_HEIGHT = 80
+# rows of the Delivery report PDF's top cities
+PDF_CITIES = 10
+# the best-time grid's shades, from the faintest
+HEAT_LEVELS = 4
 # a change on the period before this big, either way, is a highlight
 NOTABLE_CHANGE = 10
 # the on-time rate that reads as good, and the one under which it needs attention
@@ -113,11 +119,37 @@ def export_pdf(customer: str, from_date: str, to_date: str):
     )
 
 
+@frappe.whitelist()
+def export_delivery_pdf(customer: str, from_date: str, to_date: str):
+    """The Delivery report (the client's Instagram and Facebook insights) as a PDF
+    download: the page's sections in its order, as tables where the page draws charts."""
+    require_client(customer)
+    first, last = clean_period(from_date, to_date)
+    connections = client_connections(customer)
+    social = build_report(connections, first, last) if connections else None
+    send_report_pdf(
+        "helpdesk/templates/delivery_report_pdf.html",
+        {
+            "title": _("Delivery report"),
+            "customer": customer,
+            "accounts": account_names(connections),
+            "period": _("{0} to {1}").format(formatdate(first), formatdate(last)),
+            "social": social,
+            "pdf": delivery_sections(social, first) if social else None,
+        },
+        f"delivery-report-{frappe.scrub(customer)}-{first}-to-{last}",
+    )
+
+
 # ---------------------------------------------------------------------- the report --
 
 
+def client_connections(customer: str) -> list:
+    return [c for c in visible_connections() if c.customer == customer]
+
+
 def build(customer: str, first, last) -> dict:
-    connections = [c for c in visible_connections() if c.customer == customer]
+    connections = client_connections(customer)
     social = build_report(connections, first, last) if connections else None
     calendar = client_delivery(customer, first, last)
     return {
@@ -268,3 +300,208 @@ def reach_bars(platform: str, social: dict) -> dict:
 
 def pdf_posts(posts: list[dict]) -> list[dict]:
     return [{**post, "posted": formatdate(post["posted_on"])} for post in posts]
+
+
+# ------------------------------------------------------------ the Delivery report PDF --
+
+
+def delivery_sections(social: dict, first) -> dict:
+    """What the Delivery report PDF shows beyond `build_report`, worked out the way the
+    page does (docs/client-report.md#delivery-report)."""
+    return {
+        "compared": compared_with(first, len(social["days"])),
+        "summary": delivery_summary(social),
+        "totals": {
+            field: change_pct(social["platforms"], field)
+            for field in ("reach", "engagements")
+        },
+        "bars": [reach_bars(platform, social) for platform in social["series"]],
+        "weeks": weekly_follows(social),
+        "interactions": interaction_shares(social["platforms"]),
+        "profile_notes": profile_notes(social["platforms"]),
+        "best_times": best_time_grid(social["best_times"]),
+        "audience": audience_tables(social["audience"].get("Instagram") or {}),
+        "top_posts": pdf_posts(social["by_engagement"]),
+    }
+
+
+def change_pct(platforms: list[dict], field: str) -> int | None:
+    """The change on the period before, over the platforms that have numbers then: one
+    connected since would otherwise read as growth."""
+    compared = [p for p in platforms if p["previous"]]
+    before = sum(p["previous"][field] for p in compared)
+    if not before:
+        return None
+    now = sum(p["current"][field] for p in compared)
+    return round((now - before) * 100 / before)
+
+
+def compared_with(first, days: int) -> str:
+    if not days:
+        return ""
+    return _("compared with {0} to {1}").format(
+        formatdate(add_days(first, -days)), formatdate(add_days(first, -1))
+    )
+
+
+def delivery_summary(social: dict) -> str:
+    """The page's one-sentence summary: reach and its change, the platform that gave
+    most of it, the top post."""
+    platforms = social["platforms"]
+    reach = sum(p["current"]["reach"] for p in platforms)
+    pct = change_pct(platforms, "reach")
+    parts = [
+        _("The accounts reached {0} people.").format(f"{reach:,}")
+        if pct is None
+        else _("The accounts reached {0} people, {1}% on the previous period.").format(
+            f"{reach:,}", f"{pct:+d}"
+        )
+    ]
+    if len(platforms) > 1 and reach:
+        lead = max(platforms, key=lambda p: p["current"]["reach"])
+        parts.append(
+            _("{0} gave {1}% of it.").format(
+                _(lead["platform"]), round(lead["current"]["reach"] * 100 / reach)
+            )
+        )
+    top = social["by_engagement"][0] if social["by_engagement"] else None
+    if top and top["interactions"]:
+        parts.append(
+            _("The top post, on {0}, had {1} engagements.").format(
+                _(top["platform"]), f"{top['interactions']:,}"
+            )
+        )
+    return " ".join(parts)
+
+
+def weekly_follows(social: dict) -> dict:
+    """Follows per Monday-to-Sunday week, for the platforms Meta counts them on."""
+    platforms = [p["platform"] for p in social["platforms"] if p["follows_counted"]]
+    weeks: dict = {}
+    for i, day in enumerate(social["days"]):
+        day = getdate(day)
+        row = weeks.setdefault(
+            day - timedelta(days=day.weekday()), {p: 0 for p in platforms}
+        )
+        for platform in platforms:
+            row[platform] += social["series"][platform]["follows"][i]
+    return {
+        "platforms": platforms,
+        "rows": [
+            {"week": formatdate(monday), "values": [row[p] for p in platforms]}
+            for monday, row in weeks.items()
+        ],
+    }
+
+
+def interaction_shares(platforms: list[dict]) -> list[dict]:
+    """Each kind of interaction on the period's posts, per platform, with its share of
+    that platform's interactions. Facebook counts no saves."""
+    rows = []
+    for field, label in (
+        ("likes", _("Likes")),
+        ("comments", _("Comments")),
+        ("shares", _("Shares")),
+        ("saves", _("Saves")),
+    ):
+        cells = []
+        for p in platforms:
+            c = p["content"]
+            whole = c["likes"] + c["comments"] + c["shares"] + c["saves"]
+            cells.append(
+                {
+                    "missing": field == "saves" and p["platform"] == "Facebook",
+                    "count": c[field],
+                    "share": round(c[field] * 100 / whole) if whole else 0,
+                }
+            )
+        rows.append({"label": label, "cells": cells})
+    return rows
+
+
+def best_time_grid(best: dict) -> dict:
+    """`best_times` as a weekday by time-of-day grid, each cell with its shade (0 to
+    HEAT_LEVELS - 1, from the best rate), and the best slot."""
+    hours = best["slot_hours"]
+    slots = range(24 // hours)
+    found = {(s["weekday"], s["slot"]): s for s in best["slots"]}
+    top = max((s["rate"] for s in best["slots"]), default=0)
+    weekdays = [_("Mon"), _("Tue"), _("Wed"), _("Thu"), _("Fri"), _("Sat"), _("Sun")]
+
+    def cell(found_slot):
+        if not found_slot:
+            return None
+        level = (
+            min(HEAT_LEVELS - 1, int(found_slot["rate"] * HEAT_LEVELS / top))
+            if top
+            else 0
+        )
+        return {**found_slot, "level": level}
+
+    winner = max(best["slots"], key=lambda s: s["rate"], default=None)
+    return {
+        "since": formatdate(best["since"]),
+        "hours": [f"{slot * hours:02d}" for slot in slots],
+        "rows": [
+            {
+                "day": weekdays[weekday],
+                "cells": [cell(found.get((weekday, slot))) for slot in slots],
+            }
+            for weekday in range(7)
+        ],
+        "best": winner
+        and {
+            **winner,
+            "day": weekdays[winner["weekday"]],
+            "time": f"{winner['slot'] * hours:02d}:00–{(winner['slot'] + 1) * hours:02d}:00",
+        },
+    }
+
+
+def audience_tables(audience: dict) -> list[dict]:
+    """The Instagram followers by age, gender and city, each with its share; the cities
+    are the PDF_CITIES largest."""
+    genders = {"F": _("Women"), "M": _("Men"), "U": _("Not given")}
+    tables = []
+    for key, title in (
+        ("age", _("Age")),
+        ("gender", _("Gender")),
+        ("city", _("Top cities")),
+    ):
+        values = audience.get(key) or {}
+        whole = sum(values.values())
+        items = (
+            sorted(values.items())
+            if key == "age"
+            else sorted(values.items(), key=lambda item: -item[1])
+        )
+        if key == "city":
+            items = items[:PDF_CITIES]
+        tables.append(
+            {
+                "title": title,
+                "rows": [
+                    {
+                        "label": genders.get(label, label)
+                        if key == "gender"
+                        else label,
+                        "count": count,
+                        "share": round(count * 100 / whole) if whole else 0,
+                    }
+                    for label, count in items
+                ],
+            }
+        )
+    return tables
+
+
+def profile_notes(platforms: list[dict]) -> list[str]:
+    """Why a profile action is N/A, once per reason: the same reason on both platforms
+    (messages switched off) is said once."""
+    notes: dict[str, list[str]] = {}
+    for p in platforms:
+        for field in ("profile_visits", "link_clicks", "messages"):
+            reason = p["unavailable"].get(field)
+            if reason and _(p["platform"]) not in notes.setdefault(reason, []):
+                notes[reason].append(_(p["platform"]))
+    return [f"{' and '.join(names)}: {reason}" for reason, names in notes.items()]

@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ title|e }}</title>
+    <style>
+      @page {
+        size: A4 landscape;
+        margin: 14mm;
+      }
+      body {
+        font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+        color: #1f2430;
+        font-size: 10px;
+        margin: 0;
+      }
+      h1 {
+        font-size: 18px;
+        margin: 0 0 2px;
+      }
+      h2 {
+        font-size: 12px;
+        margin: 18px 0 6px;
+        page-break-after: avoid;
+      }
+      h3 {
+        font-size: 10px;
+        margin: 0 0 4px;
+      }
+      .meta {
+        color: #5d6472;
+        margin: 0 0 4px;
+      }
+      .summary {
+        font-size: 12px;
+        margin: 10px 0 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      tr {
+        page-break-inside: avoid;
+      }
+      th {
+        text-align: left;
+        font-weight: 600;
+        color: #5d6472;
+        border-bottom: 1.5px solid #c9cdd6;
+        padding: 5px 6px;
+      }
+      td {
+        border-bottom: 1px solid #e4e6eb;
+        padding: 5px 6px;
+        vertical-align: top;
+      }
+      th.num,
+      td.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .note {
+        color: #5d6472;
+      }
+      .empty {
+        color: #5d6472;
+        padding: 12px 0;
+      }
+      .caption {
+        max-width: 340px;
+      }
+      /* daily reach as bars: one cell per day, the bar sits on the bottom */
+      table.bars {
+        table-layout: fixed;
+      }
+      table.bars td {
+        border: none;
+        padding: 0 1px;
+        vertical-align: bottom;
+        height: 84px;
+      }
+      table.bars td div {
+        background: #17657f;
+      }
+      table.bars tr.labels td {
+        height: auto;
+        color: #8a90a0;
+        font-size: 8px;
+        text-align: center;
+        padding-top: 2px;
+      }
+      /* the best-time grid: four shades of the brand teal, the rate in every cell */
+      table.heat td {
+        border: 1px solid #fff;
+        text-align: center;
+        padding: 4px 2px;
+        font-variant-numeric: tabular-nums;
+      }
+      table.heat td.day {
+        text-align: left;
+        color: #5d6472;
+        font-weight: 600;
+      }
+      table.heat td.none {
+        background: #f3f4f6;
+        color: #a0a5b1;
+      }
+      .heat-0 {
+        background: #e3eff3;
+      }
+      .heat-1 {
+        background: #bad6df;
+      }
+      .heat-2 {
+        background: #6aa0b2;
+        color: #fff;
+      }
+      .heat-3 {
+        background: #17657f;
+        color: #fff;
+      }
+      /* side by side: wkhtmltopdf's old WebKit has no flexbox, so a borderless table */
+      table.layout > tbody > tr > td.cell {
+        border: none;
+        padding: 0 16px 0 0;
+        vertical-align: top;
+      }
+      table.layout > tbody > tr > td.cell:last-child {
+        padding-right: 0;
+      }
+      table.heat {
+        table-layout: fixed;
+      }
+      table.heat td.day:first-child {
+        width: 40px;
+      }
+      dl {
+        margin: 0;
+      }
+      dt {
+        font-weight: 600;
+        margin-top: 6px;
+      }
+      dd {
+        margin: 0;
+        color: #5d6472;
+      }
+      .foot {
+        margin-top: 14px;
+        color: #8a90a0;
+        font-size: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    {% macro count(value) -%} {{ "{:,}".format(value or 0) }} {%- endmacro %} {%
+    macro change(p, field) -%} {% if p.previous and p.previous[field] -%}
+    <span class="note"
+      >({{ "%+d"|format(((p.current[field] - p.previous[field]) * 100 /
+      p.previous[field])|round|int) }}%)</span
+    >
+    {%- endif %} {%- endmacro %} {% macro total_change(pct) -%} {% if pct is not
+    none %}<span class="note">({{ "%+d"|format(pct) }}%)</span>{% endif %} {%-
+    endmacro %}
+    <h1>{{ title|e }}</h1>
+    <p class="meta">{{ customer|e }} · {{ period|e }}</p>
+    <p class="meta">
+      {{ accounts|e if accounts else _("No social media account connected.") }}
+    </p>
+
+    {% if not social %}
+    <p class="empty">
+      {{ _("No social media account is connected for this client, so there is
+      nothing to report.") }}
+    </p>
+    {% else %} {% set platforms = social.platforms %}
+    <p class="meta">
+      {{ _("Instagram and Facebook insights") }} · {{ pdf.compared|e }}
+    </p>
+    <p class="summary">{{ pdf.summary|e }}</p>
+
+    <h2>{{ _("The period") }}</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>{{ _("Platform") }}</th>
+          <th class="num">{{ _("Followers") }}</th>
+          <th class="num">{{ _("New followers") }}</th>
+          <th class="num">{{ _("Reach") }}</th>
+          <th class="num">{{ _("Views") }}</th>
+          <th class="num">{{ _("Engagements") }}</th>
+          <th class="num">{{ _("Engagement rate") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in platforms %}
+        <tr>
+          <td>{{ _(p.platform) }}</td>
+          <td class="num">
+            {{ count(p.followers) if p.followers is not none else "—" }}
+          </td>
+          <td class="num">
+            {{ "{:+,}".format(p.current.net_follows) if p.follows_counted else
+            _("N/A") }}
+          </td>
+          <td class="num">
+            {{ count(p.current.reach) }} {{ change(p, "reach") }}
+          </td>
+          <td class="num">
+            {{ count(p.current.views) }} {{ change(p, "views") }}
+          </td>
+          <td class="num">
+            {{ count(p.current.engagements) }} {{ change(p, "engagements") }}
+          </td>
+          <td class="num">
+            {{ (p.engagement_rate ~ "%") if p.engagement_rate is not none else
+            "—" }}
+          </td>
+        </tr>
+        {% endfor %} {% if platforms|length > 1 %}
+        <tr>
+          <td><b>{{ _("Both") }}</b></td>
+          <td class="num">
+            <b
+              >{{
+              count(platforms|selectattr("followers")|sum(attribute="followers"))
+              }}</b
+            >
+          </td>
+          <td class="num"></td>
+          <td class="num">
+            <b>{{ count(platforms|sum(attribute="current.reach")) }}</b>
+            {{ total_change(pdf.totals.reach) }}
+          </td>
+          <td class="num">
+            <b>{{ count(platforms|sum(attribute="current.views")) }}</b>
+          </td>
+          <td class="num">
+            <b>{{ count(platforms|sum(attribute="current.engagements")) }}</b>
+            {{ total_change(pdf.totals.engagements) }}
+          </td>
+          <td class="num">
+            <b
+              >{{ (social.engagement_rate ~ "%") if social.engagement_rate is
+              not none else "—" }}</b
+            >
+          </td>
+        </tr>
+        {% endif %}
+      </tbody>
+    </table>
+    <p class="note">
+      {{ _("In brackets: the change on the period of the same length before.
+      Reach is added up day by day, so a person reached on two days counts
+      twice. The engagement rate is the period's posts' interactions per person
+      they reached.") }} {% for p in platforms if not p.follows_counted %} {{
+      _("New followers on Instagram: Meta gives them only from 100 followers.")
+      }} {% endfor %}
+    </p>
+
+    {% for p in pdf.bars %}
+    <h2>{{ _("Daily reach on {0}").format(_(p.platform)) }}</h2>
+    {% if p.top %}
+    <table class="bars">
+      <tr>
+        {% for bar in p.bars %}
+        <td title="{{ bar.label|e }}: {{ bar.value }}">
+          <div style="height: {{ bar.height }}px"></div>
+        </td>
+        {% endfor %}
+      </tr>
+      <tr class="labels">
+        {% for bar in p.bars %}
+        <td>
+          {{ bar.label|e if loop.first or loop.last or bar.marked else "" }}
+        </td>
+        {% endfor %}
+      </tr>
+    </table>
+    <p class="note">{{ _("Highest day: {0}").format("{:,}".format(p.top)) }}</p>
+    {% else %}
+    <p class="empty">{{ _("No reach recorded in this period.") }}</p>
+    {% endif %} {% endfor %}
+
+    <table class="layout">
+      <tr>
+        <td class="cell" style="width: 50%">
+          <h2>{{ _("New followers per week") }}</h2>
+          {% if pdf.weeks.platforms %}
+          <table>
+            <thead>
+              <tr>
+                <th>{{ _("Week of") }}</th>
+                {% for platform in pdf.weeks.platforms %}
+                <th class="num">{{ _(platform) }}</th>
+                {% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in pdf.weeks.rows %}
+              <tr>
+                <td>{{ row.week|e }}</td>
+                {% for value in row["values"] %}
+                <td class="num">{{ count(value) }}</td>
+                {% endfor %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <p class="empty">
+            {{ _("Instagram gives follows only from 100 followers.") }}
+          </p>
+          {% endif %}
+        </td>
+        <td class="cell" style="width: 50%">
+          <h2>{{ _("Engagement rate by post format") }}</h2>
+          {% if social.formats %}
+          <table>
+            <thead>
+              <tr>
+                <th>{{ _("Platform") }}</th>
+                <th>{{ _("Format") }}</th>
+                <th class="num">{{ _("Posts") }}</th>
+                <th class="num">{{ _("Reach") }}</th>
+                <th class="num">{{ _("Rate") }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for f in social.formats %}
+              <tr>
+                <td>{{ _(f.platform) }}</td>
+                <td>{{ _(f.kind) }}</td>
+                <td class="num">{{ f.posts }}</td>
+                <td class="num">{{ count(f.reach) }}</td>
+                <td class="num">{{ f.rate }}%</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <p class="empty">{{ _("No posts reached anyone.") }}</p>
+          {% endif %}
+        </td>
+      </tr>
+    </table>
+
+    <table class="layout">
+      <tr>
+        <td class="cell" style="width: 50%">
+          <h2>{{ _("What people did") }}</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>{{ _("Interaction") }}</th>
+                {% for p in platforms %}
+                <th class="num">{{ _(p.platform) }}</th>
+                {% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in pdf.interactions %}
+              <tr>
+                <td>{{ row.label }}</td>
+                {% for cell in row.cells %}
+                <td class="num">
+                  {% if cell.missing %}{{ _("N/A") }}{% else %}{{
+                  count(cell.count) }}
+                  <span class="note">· {{ cell.share }}%</span>{% endif %}
+                </td>
+                {% endfor %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <p class="note">
+            {{ _("Facebook's likes are its reactions; only Instagram counts
+            saves.") }}
+          </p>
+        </td>
+        <td class="cell" style="width: 50%">
+          <h2>{{ _("Profile actions") }}</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>{{ _("Action") }}</th>
+                {% for p in platforms %}
+                <th class="num">{{ _(p.platform) }}</th>
+                {% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for field, label in (("profile_visits", _("Profile visits")),
+              ("link_clicks", _("Website clicks")), ("messages", _("Messages")))
+              %}
+              <tr>
+                <td>{{ label }}</td>
+                {% for p in platforms %}
+                <td class="num">
+                  {{ _("N/A") if field in p.unavailable else
+                  count(p.current[field]) }}
+                </td>
+                {% endfor %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <p class="note">
+            {% for note in pdf.profile_notes %}{{ note|e }} {% endfor %}
+          </p>
+        </td>
+      </tr>
+    </table>
+
+    <h2>{{ _("Best time to post") }}</h2>
+    {% set best = pdf.best_times %} {% if best.best %}
+    <table class="heat">
+      <tr>
+        <td></td>
+        {% for hour in best.hours %}
+        <td class="day" style="text-align: center">{{ hour }}</td>
+        {% endfor %}
+      </tr>
+      {% for row in best.rows %}
+      <tr>
+        <td class="day">{{ row.day }}</td>
+        {% for cell in row.cells %} {% if cell %}
+        <td class="heat-{{ cell.level }}">{{ cell.rate }}%</td>
+        {% else %}
+        <td class="none">·</td>
+        {% endif %} {% endfor %}
+      </tr>
+      {% endfor %}
+    </table>
+    <p class="note">
+      {{ _("The average engagement rate of the posts made in each slot since
+      {0}, in this site's time zone. Best so far: {1} {2}, {3}%
+      ({4}).").format(best.since, best.best.day, best.best.time, best.best.rate,
+      (_("1 post") if best.best.posts == 1 else _("{0}
+      posts").format(best.best.posts)))|e }}
+    </p>
+    {% else %}
+    <p class="empty">{{ _("No posts reached anyone in the last 90 days.") }}</p>
+    {% endif %}
+
+    <h2>{{ _("Audience (Instagram followers)") }}</h2>
+    {% if social.audience.Instagram %}
+    <table class="layout">
+      <tr>
+        {% for table in pdf.audience %}
+        <td class="cell" style="width: 33%">
+          <h3>{{ table.title }}</h3>
+          {% if table.rows %}
+          <table>
+            <tbody>
+              {% for row in table.rows %}
+              <tr>
+                <td>{{ row.label|e }}</td>
+                <td class="num">{{ count(row.count) }}</td>
+                <td class="num">{{ row.share }}%</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <p class="empty">{{ _("Not given by Meta.") }}</p>
+          {% endif %}
+        </td>
+        {% endfor %}
+      </tr>
+    </table>
+    {% else %}
+    <p class="empty">
+      {{ (social.audience_unavailable.Instagram or _("Instagram hasn't given
+      this yet."))|e }}
+    </p>
+    {% endif %} {% if social.audience_unavailable.Facebook %}
+    <p class="note">{{ social.audience_unavailable.Facebook|e }}</p>
+    {% endif %}
+
+    <h2>{{ _("Top posts") }}</h2>
+    {% if pdf.top_posts %}
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>{{ _("Post") }}</th>
+          <th>{{ _("Platform") }}</th>
+          <th>{{ _("Format") }}</th>
+          <th>{{ _("Posted") }}</th>
+          <th class="num">{{ _("Reach") }}</th>
+          <th class="num">{{ _("Engagements") }}</th>
+          <th class="num">{{ _("Eng. rate") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for post in pdf.top_posts %}
+        <tr>
+          <td>{{ loop.index }}</td>
+          <td class="caption">
+            {{ (post.caption or _("No caption"))|truncate(110)|e }}{% if
+            post.permalink %}<br /><span class="note"
+              >{{ post.permalink|e }}</span
+            >{% endif %}
+          </td>
+          <td>{{ _(post.platform) }}</td>
+          <td>{{ _(post.kind or "Other") }}</td>
+          <td>{{ post.posted|e }}</td>
+          <td class="num">{{ count(post.reach) }}</td>
+          <td class="num">{{ count(post.interactions) }}</td>
+          <td class="num">
+            {{ ("%.1f%%"|format(post.interactions * 100 / post.reach)) if
+            post.reach else "—" }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">{{ _("No posts in this period.") }}</p>
+    {% endif %}
+
+    <h2>{{ _("Metric definitions and notes") }}</h2>
+    <dl>
+      <dt>{{ _("Reach") }}</dt>
+      <dd>
+        {{ _("People who saw the account's content, counted each day on each
+        platform; the same person on both platforms counts twice.") }}
+      </dd>
+      <dt>{{ _("Engagements") }}</dt>
+      <dd>
+        {{ _("Likes (Facebook's reactions), comments, shares and saves on the
+        whole account, each day.") }}
+      </dd>
+      <dt>{{ _("Profile actions") }}</dt>
+      <dd>
+        {{ _("Profile visits and website clicks as each platform counts them.
+        Messages are the messages people sent, once the client allowed Meta to
+        share them.") }}
+      </dd>
+      <dt>{{ _("Audience") }}</dt>
+      <dd>
+        {{ _("Instagram followers this month, for accounts with 100 followers or
+        more; Meta gives the top 45 cities only. Meta no longer gives Facebook's
+        audience.") }}
+      </dd>
+      <dt>{{ _("Impressions") }}</dt>
+      <dd>{{ (social.unavailable.impressions or "")|e }}</dd>
+    </dl>
+    {% endif %}
+
+    <p class="foot">
+      {{ _("Social numbers from Meta. Generated {0} by
+      {1}").format(generated_on, generated_by)|e }}
+    </p>
+    {% if auto_print %}
+    <script>
+      window.addEventListener("load", function () {
+        window.print();
+      });
+    </script>
+    {% endif %}
+  </body>
+</html>
