@@ -574,6 +574,8 @@ def place(ticket: str, team: str | None, purpose, person: str | None, values, by
     from helpdesk.automation import as_automation_user
 
     give(ticket, person, replace_people=bool(by), team=team)
+    if purpose:
+        drop_finished_outsiders(ticket, purpose.name)
     doc = frappe.get_doc(TICKET, str(ticket))
     if team:
         values["agent_group"] = team
@@ -639,6 +641,35 @@ def drop_outsiders(ticket: str, team: str, people_too: bool = False):
         made_by_machine = todo.assignment_rule or todo.assigned_by in machines
         if (people_too or made_by_machine) and todo.allocated_to not in members:
             cancel_todo(ticket, todo)
+
+
+def drop_finished_outsiders(ticket: str, purpose: str):
+    """A ticket of a purpose only its team sees: the finished assignments (Closed) of people who
+    may not see it are withdrawn (Cancelled). Frappe's assignment rule reopens every Closed one
+    when the ticket is saved under a rule whose close condition isn't met, at the move or any
+    later save, and an open assignment lets its person see the chat. Quietly: they finished it,
+    and a Closed one isn't in the ticket's assignment list."""
+    private = private_teams()
+    if purpose not in private:
+        return
+    members = set(
+        frappe.get_all(MEMBER, filters={"parent": private[purpose]}, pluck="user")
+        if private[purpose]
+        else []
+    )
+    finished = frappe.get_all(
+        "ToDo",
+        filters={
+            "reference_type": TICKET,
+            "reference_name": str(ticket),
+            "status": "Closed",
+        },
+        fields=["name", "allocated_to"],
+    )
+    for todo in finished:
+        if todo.allocated_to in members or sees_every_purpose(todo.allocated_to):
+            continue
+        frappe.db.set_value("ToDo", todo.name, "status", "Cancelled")
 
 
 def cancel_todo(ticket: str, todo):
