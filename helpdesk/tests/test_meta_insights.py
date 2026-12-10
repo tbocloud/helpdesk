@@ -17,6 +17,7 @@ from helpdesk.test_utils import (
     create_customer,
     enable_meta,
     enable_meta_insights,
+    enable_meta_messages,
     hold_commits,
     insights_graph_routes,
     make_approved_post,
@@ -117,6 +118,18 @@ class TestConnecting(MetaInsightsCase):
         self.assertFalse(connection.insights_allowed)
         self.assertEqual(connection.status, "Pending")
 
+    def test_messages_are_asked_for_only_when_switched_on(self):
+        self.assertNotIn("pages_messaging", connect.scopes())
+        enable_meta_messages()
+        self.assertEqual(connect.scopes()[-3:], connect.MESSAGING_SCOPES)
+        connection = self.sign_in(
+            *connect.SCOPES, *connect.INSIGHTS_SCOPES, *connect.MESSAGING_SCOPES
+        )
+        self.assertTrue(connection.messages_allowed)
+        connection = self.sign_in(*connect.SCOPES, *connect.INSIGHTS_SCOPES)
+        self.assertFalse(connection.messages_allowed)
+        self.assertTrue(connection.insights_allowed)
+
     def test_picking_the_page_fills_in_90_days(self):
         make_insights_connection(
             self.project, status="Pending", user_access_token="user-token"
@@ -144,6 +157,8 @@ class TestSync(MetaInsightsCase):
             {"reach": 1200, "views": 3000, "engagements": 150, "followers": 5400},
         )
         self.assertEqual((facebook.follows, facebook.unfollows), (12, 2))
+        # Page views and contact or button clicks stand in for Instagram's two
+        self.assertEqual((facebook.profile_visits, facebook.link_clicks), (90, 7))
         instagram = frappe.get_doc(insights.DAILY, f"{self.project}-Instagram-{day}")
         self.assertEqual(
             (instagram.reach, instagram.engaged_accounts, instagram.engagements),
@@ -166,6 +181,87 @@ class TestSync(MetaInsightsCase):
         connection = frappe.get_doc(connect.CONNECTION, self.project)
         self.assertTrue(connection.insights_synced_on)
         self.assertFalse(connection.insights_error)
+
+    def test_the_instagram_audience_is_kept(self):
+        routes = insights_graph_routes(yesterday())
+        day_numbers = routes["GET ig-1/insights"]
+        audience = {
+            "age": {"25-34": 120, "18-24": 80},
+            "gender": {"F": 130, "M": 70},
+            "city": {"Kochi, Kerala": 90},
+        }
+
+        def instagram(params):
+            if params.get("metric") != insights.AUDIENCE_METRIC:
+                return day_numbers
+            results = [
+                {"dimension_values": ["THIS_MONTH", value], "value": count}
+                for value, count in audience[params["breakdown"]].items()
+            ]
+            return {
+                "data": [
+                    {
+                        "name": insights.AUDIENCE_METRIC,
+                        "total_value": {"breakdowns": [{"results": results}]},
+                    }
+                ]
+            }
+
+        routes["GET ig-1/insights"] = instagram
+        graph = self.sync(routes)
+        kept = json.loads(
+            frappe.db.get_value(connect.CONNECTION, self.project, "audience")
+        )
+        self.assertEqual(kept, {"Instagram": audience})
+        asked = [
+            p for _m, _p, p in graph.calls if p.get("metric") == "follower_demographics"
+        ]
+        # Meta needs a timeframe for it
+        self.assertEqual({p["timeframe"] for p in asked}, {"this_month"})
+
+    def test_messages_are_counted_per_day(self):
+        frappe.db.set_value(connect.CONNECTION, self.project, "messages_allowed", 1)
+        day = yesterday()
+        at = f"{day}T06:00:00+0000"
+
+        def thread(*senders):
+            return {
+                "data": [
+                    {
+                        "id": "thread-1",
+                        "updated_time": at,
+                        "messages": {
+                            "data": [
+                                {"created_time": at, "from": {"id": sender}}
+                                for sender in senders
+                            ]
+                        },
+                    }
+                ]
+            }
+
+        routes = insights_graph_routes(day)
+        # the Page's and the account's own replies aren't counted
+        routes["GET page-1/conversations"] = lambda params: (
+            thread("person-1", "person-2", "page-1")
+            if params["platform"] == "MESSENGER"
+            else thread("fan-9", "ig-1")
+        )
+        self.sync(routes)
+
+        def messages(platform, on):
+            return frappe.db.get_value(
+                insights.DAILY, f"{self.project}-{platform}-{on}", "messages"
+            )
+
+        self.assertEqual(messages("Facebook", day), 2)
+        self.assertEqual(messages("Instagram", day), 1)
+        # a day of the sync with none is a real 0
+        self.assertEqual(messages("Facebook", add_days(day, -1)), 0)
+
+    def test_without_the_messaging_permissions_no_inbox_is_read(self):
+        graph = self.sync()
+        self.assertFalse([p for p in graph.paths() if p.endswith("conversations")])
 
     def test_a_second_sync_updates_the_same_rows(self):
         self.sync()

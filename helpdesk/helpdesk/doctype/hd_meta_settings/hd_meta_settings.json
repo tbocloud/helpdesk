@@ -60,6 +60,14 @@
 			"label": "OAuth Redirect URL",
 			"read_only": 1,
 			"description": "Add this under Facebook Login > Settings > Valid OAuth Redirect URIs."
+		},
+		{
+			"fieldname": "messages_enabled",
+			"fieldtype": "Check",
+			"label": "Enable Message Counts",
+			"default": "0",
+			"depends_on": "insights_enabled",
+			"description": "Also asks clients for the messaging permissions and counts the messages their Page and Instagram receive each day, for the Delivery report. Needs App Review for pages_messaging, pages_manage_metadata and instagram_manage_messages, and a verified business."
 		}
 	],
 	"actions": [],
@@ -68,7 +76,7 @@
 	"engine": "InnoDB",
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-22 12:00:00.000000",
+	"modified": "2026-12-10 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meta Settings",
@@ -81,6 +89,7 @@
 		"app_id",
 		"ads_enabled",
 		"insights_enabled",
+		"messages_enabled",
 		"app_secret",
 		"graph_api_version",
 		"redirect_url"

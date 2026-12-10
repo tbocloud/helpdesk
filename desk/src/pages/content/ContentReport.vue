@@ -21,38 +21,35 @@
           </div>
           <p class="hidden text-[14px] text-ink-gray-6 md:block">
             {{
-              __("How each client's posts went out: on time, late or not yet.")
+              __(
+                "How the client's Instagram and Facebook did: reach, engagement, followers and the posts that worked."
+              )
             }}
           </p>
         </div>
       </template>
       <template #right-header>
         <Button
+          v-if="syncable.length"
           size="md"
-          :label="__('Download PDF')"
-          :tooltip="
-            __(
-              'Download this report as a PDF with the current dates and customer'
-            )
-          "
-          :disabled="!rows.length"
-          @click="downloadReport('export_pdf')"
+          :label="__('Sync now')"
+          :tooltip="__('Read the last 90 days from Meta again')"
+          :loading="syncing"
+          @click="state.syncNow"
         >
           <template #prefix
-            ><LucideFileText class="size-[18px]" aria-hidden="true"
+            ><LucideRefreshCw class="size-[18px]" aria-hidden="true"
           /></template>
         </Button>
         <Button
           size="md"
-          :label="__('Export to Excel')"
-          :tooltip="
-            __('Download this report with the current dates and customer')
-          "
-          :disabled="!rows.length"
-          @click="downloadReport('export_xlsx')"
+          :label="__('Download PDF')"
+          :tooltip="__('Download this report as a PDF to send to the client')"
+          :disabled="!data?.report"
+          @click="state.downloadPdf"
         >
           <template #prefix
-            ><LucideDownload class="size-[18px]" aria-hidden="true"
+            ><LucideFileText class="size-[18px]" aria-hidden="true"
           /></template>
         </Button>
       </template>
@@ -60,702 +57,1300 @@
 
     <div class="relative flex-1 overflow-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
-        <div
-          class="flex flex-wrap items-end gap-3 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-4 md:px-4"
-        >
-          <div class="w-full sm:w-44">
-            <FormControl
-              v-model="filters.from_date"
-              type="date"
-              size="md"
-              :label="__('From')"
-            />
-          </div>
-          <div class="w-full sm:w-44">
-            <FormControl
-              v-model="filters.to_date"
-              type="date"
-              size="md"
-              :label="__('To')"
-            />
-          </div>
-          <div class="w-full sm:w-64">
-            <Link
-              v-model="filters.customer"
-              doctype="HD Customer"
-              :label="__('Customer')"
-              :placeholder="__('All customers')"
-            />
-          </div>
-          <span class="pb-2.5 text-[13px] text-ink-gray-6">{{
-            periodLabel
-          }}</span>
-        </div>
+        <SocialReportFilters :state="state" />
 
         <div
           v-if="report.error"
           class="flex items-center justify-between gap-3 rounded-xl bg-danger-soft px-4 py-3.5 text-[13px] text-danger"
           role="alert"
         >
-          {{ report.error?.messages?.[0] || __("Couldn't load the report.") }}
+          {{ errorText(report.error, __("Couldn't load the report.")) }}
           <Button size="sm" :label="__('Retry')" @click="report.reload()" />
         </div>
 
         <div
-          v-else-if="report.loading && !report.data"
-          class="grid grid-cols-1 gap-5 lg:grid-cols-3"
+          v-else-if="report.loading && !data"
+          class="grid grid-cols-2 gap-3 lg:grid-cols-4"
           aria-busy="true"
         >
           <div
-            v-for="i in 3"
+            v-for="i in 4"
             :key="i"
-            class="h-56 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-36 animate-pulse rounded-xl bg-surface-gray-3"
+          />
+          <div
+            v-for="i in 2"
+            :key="`chart-${i}`"
+            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3"
           />
         </div>
 
-        <p
-          v-else-if="!rows.length"
-          class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-14 text-center text-p-sm text-ink-gray-6"
-        >
-          {{ __("No posts planned in this period.") }}
-        </p>
-
-        <div
-          v-else
-          class="flex flex-col gap-5 transition-opacity"
-          :class="report.loading ? 'opacity-60' : ''"
-        >
-          <!-- the headline: how delivery went, at a glance -->
-          <section
-            class="grid grid-cols-1 gap-5 rounded-xl border border-outline-gray-2 bg-surface-base p-4 lg:grid-cols-[auto_minmax(0,1fr)]"
+        <template v-else-if="data">
+          <p
+            v-if="!data.clients.length"
+            class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-14 text-center text-p-sm text-ink-gray-6"
           >
-            <div class="flex flex-wrap items-center gap-6">
-              <DeliveryDonut
-                :counts="segments"
-                :center="pctText(pct(total.on_time + total.late, due))"
-                :caption="__('delivered')"
-              />
-              <div class="flex min-w-[12rem] flex-col gap-3">
-                <div>
-                  <h2 class="text-base font-semibold text-ink-gray-9">
-                    {{ __("Delivery health") }}
-                  </h2>
-                  <p class="text-p-sm text-ink-gray-6">
+            {{
+              __(
+                "No clients to report on yet. A client shows here once it has a post in the content calendar or a connected Meta account."
+              )
+            }}
+          </p>
+
+          <div
+            v-else-if="data.report"
+            class="flex flex-col gap-4 transition-opacity"
+            :class="report.loading ? 'opacity-60' : ''"
+          >
+            <MetaAccountNotices
+              :accounts="accounts"
+              :has-social="!!social"
+              :insights-enabled="data.insights_enabled"
+              :no-social-text="
+                __(
+                  'No social media account is connected for this client, so there is nothing to report. Connect Meta from the client\'s project, on its Meta tab.'
+                )
+              "
+            />
+
+            <template v-if="social">
+              <!-- the period, and what it comes to in one sentence -->
+              <section
+                class="flex flex-col gap-1 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+                :aria-labelledby="ids.summary"
+              >
+                <h2
+                  :id="ids.summary"
+                  class="text-base font-semibold text-ink-gray-9"
+                >
+                  {{ __("Instagram and Facebook insights") }}
+                </h2>
+                <p class="text-sm text-ink-gray-6">
+                  {{ state.periodLabel }}
+                  <template v-if="social.days.length">
+                    ·
                     {{
                       __(
-                        "{0} of {1} posts due are published",
-                        String(total.published),
-                        String(due)
+                        "compared with the previous {0} days",
+                        String(social.days.length)
                       )
                     }}
-                  </p>
-                </div>
-                <ul class="flex flex-col gap-1.5" :aria-label="__('Legend')">
-                  <li
-                    v-for="s in SEGMENTS"
-                    :key="s.key"
-                    class="grid grid-cols-[auto_1fr_auto_auto] items-center gap-2 text-sm"
-                  >
-                    <span
-                      class="size-2.5 rounded-sm"
-                      :class="s.dot"
-                      aria-hidden="true"
-                    />
-                    <span class="text-ink-gray-7">{{ s.label }}</span>
-                    <b class="font-semibold tabular-nums text-ink-gray-9">{{
-                      segments[s.key]
-                    }}</b>
-                    <span
-                      class="w-10 text-right text-xs tabular-nums text-ink-gray-6"
-                      >{{ pctText(pct(segments[s.key], total.planned)) }}</span
-                    >
-                  </li>
-                </ul>
-              </div>
-            </div>
+                  </template>
+                </p>
+                <p class="mt-1 text-p-sm text-ink-gray-8">{{ summaryText }}</p>
+              </section>
 
-            <div class="grid grid-cols-2 gap-3 md:grid-cols-3">
-              <div
-                v-for="k in kpis"
-                :key="k.label"
-                class="flex items-start gap-3 rounded-xl p-4"
-                :class="k.bg"
-              >
-                <span
-                  class="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-surface-base"
-                  :class="k.ink"
-                  aria-hidden="true"
+              <!-- the four numbers, both platforms added up and split underneath -->
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <section
+                  v-for="kpi in kpis"
+                  :key="kpi.label"
+                  class="flex flex-col gap-2 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
                 >
-                  <component :is="k.icon" class="size-[18px]" />
-                </span>
-                <div class="min-w-0">
-                  <div class="text-xs font-medium" :class="k.ink">
-                    {{ k.label }}
-                  </div>
-                  <div
-                    class="text-[28px] font-bold leading-tight tracking-[-0.02em] tabular-nums text-ink-gray-9"
+                  <h3
+                    class="text-[11px] font-bold uppercase tracking-[0.06em] text-ink-gray-7"
                   >
-                    {{ k.value }}
-                  </div>
-                  <div class="truncate text-xs text-ink-gray-6">
-                    {{ k.sub }}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <div class="grid grid-cols-1 gap-5 xl:grid-cols-3">
-            <section
-              class="rounded-xl border border-outline-gray-2 bg-surface-base p-4 xl:col-span-2"
-            >
-              <header
-                class="mb-3 flex flex-wrap items-start justify-between gap-2"
-              >
-                <div>
-                  <h2 class="text-base font-semibold text-ink-gray-9">
-                    {{ __("Delivery by customer") }}
-                  </h2>
-                  <p class="text-p-sm text-ink-gray-6">
-                    {{ __("Every planned post, split by how it went") }}
+                    {{ kpi.label }}
+                  </h3>
+                  <p
+                    class="text-3xl font-bold tabular-nums tracking-[-0.02em] text-ink-gray-9"
+                  >
+                    {{ kpi.value }}
                   </p>
-                </div>
-                <ul
-                  class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-gray-6"
-                  :aria-label="__('Legend')"
-                >
-                  <li
-                    v-for="s in SEGMENTS"
-                    :key="s.key"
-                    class="flex items-center gap-1.5"
-                  >
-                    <span
-                      class="size-2.5 rounded-sm"
-                      :class="s.dot"
-                      aria-hidden="true"
-                    />
-                    {{ s.label }}
-                  </li>
-                </ul>
-              </header>
-              <DeliveryByCustomerChart
-                :rows="chartRows"
-                :selected="filters.customer || null"
-                @select="filters.customer = $event"
-              />
-            </section>
-
-            <section
-              class="rounded-xl border border-outline-gray-2 bg-surface-base p-4"
-            >
-              <h2 class="text-base font-semibold text-ink-gray-9">
-                {{ __("Where posts are now") }}
-              </h2>
-              <p class="mb-4 text-p-sm text-ink-gray-6">
-                {{ __("Planned posts by workflow stage") }}
-              </p>
-              <ul class="flex flex-col gap-4">
-                <li v-for="s in stages" :key="s.key">
-                  <div class="mb-1.5 flex items-center gap-2 text-sm">
-                    <span
-                      class="flex size-6 items-center justify-center rounded-md"
-                      :class="[s.bg, s.ink]"
-                      aria-hidden="true"
-                    >
-                      <component :is="s.icon" class="size-3.5" />
-                    </span>
-                    <span class="flex-1 text-ink-gray-8">{{ s.label }}</span>
-                    <b class="font-semibold tabular-nums text-ink-gray-9">{{
-                      s.count
-                    }}</b>
-                    <span
-                      class="w-10 text-right text-xs tabular-nums text-ink-gray-6"
-                      >{{ pctText(pct(s.count, total.planned)) }}</span
-                    >
-                  </div>
+                  <p v-if="kpi.sub" class="text-xs text-ink-gray-6">
+                    {{ kpi.sub }}
+                  </p>
                   <div
-                    class="h-2 overflow-hidden rounded-full bg-surface-gray-2"
-                    role="meter"
-                    :aria-valuenow="s.count"
-                    aria-valuemin="0"
-                    :aria-valuemax="total.planned"
-                    :aria-label="s.label"
+                    v-if="kpi.split.length > 1 && kpi.splitTotal"
+                    class="flex h-1.5 overflow-hidden rounded-full bg-surface-gray-2"
+                    aria-hidden="true"
                   >
-                    <div
-                      class="h-full rounded-full"
-                      :class="s.fill"
+                    <span
+                      v-for="part in kpi.split"
+                      :key="part.platform"
                       :style="{
-                        width: `${pct(s.count, total.planned) ?? 0}%`,
+                        width: `${percent(part.share, kpi.splitTotal)}%`,
+                        background: cssColor(PLATFORM_COLORS[part.platform]),
                       }"
                     />
                   </div>
-                  <p class="mt-1 text-xs text-ink-gray-6">{{ s.hint }}</p>
-                </li>
-              </ul>
-            </section>
-          </div>
-
-          <!-- per customer, with a health call -->
-          <section
-            class="overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
-          >
-            <header class="border-b border-outline-gray-2 p-5">
-              <h2 class="text-base font-semibold text-ink-gray-9">
-                {{ __("Customers") }}
-              </h2>
-              <p class="text-p-sm text-ink-gray-6">
-                {{ __("Click a customer to see only their numbers") }}
-              </p>
-            </header>
-            <div class="overflow-x-auto">
-              <table class="w-full min-w-[900px] text-[13px]">
-                <thead>
-                  <tr
-                    class="h-11 border-b border-outline-gray-2 bg-surface-gray-1 text-left text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
-                  >
-                    <th scope="col" class="pl-4 pr-3 md:pl-4">
-                      {{ __("Customer") }}
-                    </th>
-                    <th scope="col" class="px-3">
-                      {{ __("Health") }}
-                    </th>
-                    <th scope="col" class="w-56 px-3">
-                      {{ __("Delivery") }}
-                    </th>
-                    <th
-                      v-for="col in NUMERIC"
-                      :key="col.key"
-                      scope="col"
-                      class="whitespace-nowrap px-3 text-right last:pr-4 md:last:pr-5"
+                  <ul class="mt-auto flex flex-col gap-1">
+                    <li
+                      v-for="part in kpi.split"
+                      :key="part.platform"
+                      class="flex items-center gap-1.5 text-xs text-ink-gray-7"
                     >
-                      {{ col.label }}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="row in rows"
-                    :key="row.customer"
-                    class="cursor-pointer border-b border-outline-gray-1 last:border-b-0"
-                    :class="
-                      row.customer === filters.customer
-                        ? 'bg-brand-soft'
-                        : 'hover:bg-surface-gray-1'
-                    "
-                    tabindex="0"
-                    @click="toggleCustomer(row.customer)"
-                    @keydown.enter="toggleCustomer(row.customer)"
-                  >
-                    <td class="py-3 pl-4 pr-3 md:pl-4">
-                      <span
-                        class="flex min-w-0 items-center gap-3 font-semibold text-ink-gray-9"
-                      >
-                        <PersonAvatar :name="row.customer" size="md" neutral />
-                        <span class="truncate">{{ row.customer }}</span>
+                      <ChannelIcon
+                        :channel="part.platform"
+                        class="size-3.5 shrink-0"
+                      />
+                      <span class="min-w-0 flex-1 truncate">
+                        {{ __(part.platform) }}
+                        <span class="font-mono tabular-nums text-ink-gray-9">{{
+                          part.value
+                        }}</span>
                       </span>
-                    </td>
-                    <td class="px-3 py-3">
                       <span
-                        class="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold"
-                        :class="health(row).classes"
+                        v-if="part.change"
+                        class="inline-flex items-center gap-0.5 rounded px-1 py-px font-mono text-[11px] tabular-nums"
+                        :class="CHANGE_CLASSES[part.change.direction]"
                       >
                         <component
-                          :is="health(row).icon"
-                          class="size-3.5"
+                          :is="CHANGE_ICONS[part.change.direction]"
+                          class="size-3"
                           aria-hidden="true"
                         />
-                        {{ health(row).label }}
+                        {{ part.change.text }}
                       </span>
-                    </td>
-                    <td class="px-3 py-3">
-                      <div
-                        class="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-gray-3"
-                        role="img"
-                        :aria-label="segmentLabel(row)"
-                        :title="segmentLabel(row)"
+                    </li>
+                  </ul>
+                </section>
+              </div>
+
+              <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <ChartCard
+                  :title="__('Daily reach by platform')"
+                  :hint="__('People who saw the content each day')"
+                >
+                  <WeekLineChart
+                    v-if="hasAny(dailyReach)"
+                    :days="social.days"
+                    :series="dailyReach"
+                    :label="__('Daily reach by platform')"
+                    :day-format="dayFormat"
+                  />
+                  <EmptyChart v-else :text="__('No reach in this period.')" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Engagement rate by day')"
+                  :hint="
+                    __(
+                      'Engagements per person reached that day, in percent; a day with no reach shows 0'
+                    )
+                  "
+                >
+                  <WeekLineChart
+                    v-if="hasAny(dailyRate)"
+                    :days="social.days"
+                    :series="dailyRate"
+                    :label="__('Engagement rate by day, in percent')"
+                    :day-format="dayFormat"
+                  />
+                  <EmptyChart v-else :text="__('No reach in this period.')" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Follower growth')"
+                  :hint="
+                    __('Follows minus unfollows, added up from the first day')
+                  "
+                  :note="growth.length ? followsNote : ''"
+                >
+                  <WeekLineChart
+                    v-if="growth.length"
+                    :days="social.days"
+                    :series="growth"
+                    :label="__('Follower growth')"
+                    :day-format="dayFormat"
+                  />
+                  <EmptyChart v-else :text="followsNote" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('New followers per week')"
+                  :hint="__('Follows each week, Monday to Sunday')"
+                  :note="weekly.series.length ? followsNote : ''"
+                >
+                  <BarChart
+                    v-if="weekly.series.length"
+                    :categories="weekly.categories"
+                    :series="weekly.series"
+                    :label="__('New followers per week')"
+                  />
+                  <EmptyChart v-else :text="followsNote" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Engagement rate by post format')"
+                  :hint="
+                    __(
+                      'Interactions per person reached, over the period\'s posts of each format'
+                    )
+                  "
+                >
+                  <BarChart
+                    v-if="formats.categories.length"
+                    :categories="formats.categories"
+                    :series="formats.series"
+                    :label="__('Engagement rate by post format, in percent')"
+                    unit="%"
+                    horizontal
+                    :height="formats.height"
+                  />
+                  <EmptyChart v-else :text="__('No posts reached anyone.')" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('What people did')"
+                  :hint="__('Each kind of interaction on the period\'s posts')"
+                  :note="
+                    __(
+                      'The share of each platform\'s interactions. Facebook\'s likes are its reactions; only Instagram counts saves.'
+                    )
+                  "
+                >
+                  <table class="w-full text-sm">
+                    <thead>
+                      <tr class="text-left text-xs text-ink-gray-6">
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Interaction") }}
+                        </th>
+                        <th
+                          v-for="p in platforms"
+                          :key="p.platform"
+                          scope="col"
+                          class="pb-2 font-medium"
+                        >
+                          <span class="inline-flex items-center gap-1.5">
+                            <ChannelIcon
+                              :channel="p.platform"
+                              class="size-3.5"
+                            />
+                            {{ __(p.platform) }}
+                          </span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="action in interactions"
+                        :key="action.label"
+                        class="border-t border-outline-gray-1"
                       >
-                        <div
-                          v-for="s in SEGMENTS"
-                          :key="s.key"
-                          :class="s.dot"
-                          :style="{
-                            width: `${
-                              row.planned
-                                ? (rowSegment(row, s.key) / row.planned) * 100
-                                : 0
-                            }%`,
-                          }"
+                        <th
+                          scope="row"
+                          class="py-2 pr-3 text-left font-normal text-ink-gray-8"
+                        >
+                          {{ action.label }}
+                        </th>
+                        <td
+                          v-for="cell in action.cells"
+                          :key="cell.platform"
+                          class="py-2 pr-3 align-middle"
+                        >
+                          <span
+                            v-if="cell.na"
+                            class="text-xs text-ink-gray-5"
+                            :title="cell.na"
+                            >{{ __("N/A") }}</span
+                          >
+                          <div v-else class="flex flex-col gap-1">
+                            <span
+                              class="font-mono text-xs tabular-nums text-ink-gray-9"
+                            >
+                              {{ formatCount(cell.count) }}
+                              <span class="text-ink-gray-6"
+                                >· {{ cell.share }}%</span
+                              >
+                            </span>
+                            <span
+                              class="h-1 rounded-full bg-surface-gray-2"
+                              aria-hidden="true"
+                            >
+                              <span
+                                class="block h-full rounded-full"
+                                :style="{
+                                  width: `${cell.share}%`,
+                                  background: cssColor(
+                                    PLATFORM_COLORS[cell.platform]
+                                  ),
+                                }"
+                              />
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Profile actions')"
+                  :hint="__('What people did on the profile, not on a post')"
+                >
+                  <table class="w-full text-sm">
+                    <thead>
+                      <tr class="text-left text-xs text-ink-gray-6">
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Action") }}
+                        </th>
+                        <th
+                          v-for="p in platforms"
+                          :key="p.platform"
+                          scope="col"
+                          class="pb-2 text-right font-medium"
+                        >
+                          <span class="inline-flex items-center gap-1.5">
+                            <ChannelIcon
+                              :channel="p.platform"
+                              class="size-3.5"
+                            />
+                            {{ __(p.platform) }}
+                          </span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="action in PROFILE_ACTIONS"
+                        :key="action.field"
+                        class="border-t border-outline-gray-1"
+                      >
+                        <th
+                          scope="row"
+                          class="py-2.5 pr-3 text-left font-normal text-ink-gray-8"
+                        >
+                          <span class="inline-flex items-center gap-2">
+                            <component
+                              :is="action.icon"
+                              class="size-4 text-ink-gray-6"
+                              aria-hidden="true"
+                            />
+                            {{ action.label }}
+                          </span>
+                        </th>
+                        <td
+                          v-for="p in platforms"
+                          :key="p.platform"
+                          class="py-2.5 text-right font-mono tabular-nums"
+                        >
+                          <span
+                            v-if="p.unavailable[action.field]"
+                            class="text-ink-gray-5"
+                            :title="p.unavailable[action.field]"
+                            >{{ __("N/A") }}</span
+                          >
+                          <span v-else class="text-ink-gray-9">{{
+                            formatCount(p.current[action.field])
+                          }}</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <ul
+                    v-if="profileNotes.length"
+                    class="flex flex-col gap-1 text-xs text-ink-gray-6"
+                  >
+                    <li v-for="note in profileNotes" :key="note">
+                      {{ note }}
+                    </li>
+                  </ul>
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Best time to post')"
+                  :hint="bestTimeHint"
+                >
+                  <div v-if="bestTime.best" class="flex flex-col gap-2">
+                    <div class="overflow-x-auto">
+                      <table
+                        class="w-full border-separate border-spacing-0.5"
+                        :aria-label="__('Engagement rate by weekday and time')"
+                      >
+                        <thead>
+                          <tr>
+                            <td />
+                            <th
+                              v-for="slot in bestTime.slots"
+                              :key="slot"
+                              scope="col"
+                              class="pb-1 text-center text-2xs font-medium text-ink-gray-6"
+                            >
+                              {{ slotLabel(slot) }}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr
+                            v-for="(row, weekday) in bestTime.grid"
+                            :key="weekday"
+                          >
+                            <th
+                              scope="row"
+                              class="pr-2 text-left text-xs font-medium text-ink-gray-7"
+                            >
+                              {{ WEEKDAYS[weekday] }}
+                            </th>
+                            <td
+                              v-for="(cell, slot) in row"
+                              :key="slot"
+                              class="h-7 min-w-[2.25rem] rounded text-center font-mono text-2xs tabular-nums"
+                              :class="
+                                cell
+                                  ? HEAT_LEVELS[cell.level].ink
+                                  : 'bg-surface-gray-1 text-ink-gray-4'
+                              "
+                              :style="
+                                cell
+                                  ? { background: HEAT_LEVELS[cell.level].fill }
+                                  : undefined
+                              "
+                              :title="
+                                cell
+                                  ? __(
+                                      '{0} posts, {1}% engagement rate',
+                                      String(cell.posts),
+                                      String(cell.rate)
+                                    )
+                                  : __('No posts')
+                              "
+                            >
+                              {{ cell ? `${cell.rate}%` : "·" }}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <p class="text-xs text-ink-gray-7">
+                      {{
+                        __(
+                          "Best so far: {0} {1}, {2}% over {3} posts. A slot with few posts is a hint, not a rule.",
+                          WEEKDAYS[bestTime.best.weekday],
+                          slotLabel(bestTime.best.slot, true),
+                          String(bestTime.best.rate),
+                          String(bestTime.best.posts)
+                        )
+                      }}
+                    </p>
+                  </div>
+                  <EmptyChart
+                    v-else
+                    :text="__('No posts reached anyone in the last 90 days.')"
+                  />
+                </ChartCard>
+              </div>
+
+              <!-- who follows: Instagram only, Meta no longer gives Facebook's -->
+              <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                <ChartCard
+                  v-for="donut in audienceDonuts"
+                  :key="donut.title"
+                  :title="donut.title"
+                  :hint="__('Instagram followers')"
+                  :note="audienceNote"
+                >
+                  <div
+                    v-if="donut.parts.length"
+                    class="flex flex-wrap items-center gap-4"
+                  >
+                    <DonutChart
+                      :parts="donut.parts"
+                      :value="donut.value"
+                      :caption="donut.caption"
+                      :label="donut.title"
+                      small
+                    />
+                    <ul class="flex min-w-0 flex-1 flex-col gap-1">
+                      <li
+                        v-for="part in donut.parts"
+                        :key="part.label"
+                        class="flex items-center gap-2 text-xs text-ink-gray-7"
+                      >
+                        <span
+                          class="size-2.5 shrink-0 rounded-sm"
+                          :style="{ background: cssColor(part.color) }"
+                          aria-hidden="true"
                         />
-                      </div>
-                    </td>
-                    <td
-                      v-for="col in NUMERIC"
-                      :key="col.key"
-                      class="px-3 py-3 text-right tabular-nums last:pr-4 md:last:pr-5"
+                        <span class="min-w-0 flex-1 truncate">{{
+                          part.label
+                        }}</span>
+                        <span class="font-mono tabular-nums text-ink-gray-9"
+                          >{{ percent(part.value, donut.total) }}%</span
+                        >
+                      </li>
+                    </ul>
+                  </div>
+                  <EmptyChart v-else :text="audienceMissing" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Top cities')"
+                  :hint="__('Instagram followers')"
+                  :note="audienceNote"
+                >
+                  <ol v-if="cities.length" class="flex flex-col gap-2">
+                    <li
+                      v-for="city in cities"
+                      :key="city.label"
+                      class="flex flex-col gap-1"
                     >
                       <span
-                        v-if="col.tone && col.tone(row)"
-                        class="inline-block min-w-[2rem] rounded-md px-1.5 py-0.5 text-center font-semibold"
-                        :class="col.tone(row)"
-                        >{{ col.format(row) }}</span
+                        class="flex items-center justify-between gap-2 text-xs"
                       >
-                      <span v-else class="text-ink-gray-8">{{
-                        col.format(row)
-                      }}</span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
+                        <span class="min-w-0 truncate text-ink-gray-8">{{
+                          city.label
+                        }}</span>
+                        <span class="font-mono tabular-nums text-ink-gray-9"
+                          >{{ formatCount(city.value) }} ·
+                          {{ city.share }}%</span
+                        >
+                      </span>
+                      <span
+                        class="h-1 rounded-full bg-surface-gray-2"
+                        aria-hidden="true"
+                      >
+                        <span
+                          class="block h-full rounded-full bg-brand"
+                          :style="{ width: `${city.bar}%` }"
+                        />
+                      </span>
+                    </li>
+                  </ol>
+                  <EmptyChart v-else :text="audienceMissing" />
+                </ChartCard>
+              </div>
+
+              <section
+                class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+                :aria-labelledby="ids.posts"
+              >
+                <div class="flex flex-col gap-0.5">
+                  <h2
+                    :id="ids.posts"
+                    class="text-base font-semibold text-ink-gray-9"
+                  >
+                    {{ __("Top posts") }}
+                  </h2>
+                  <p class="text-xs text-ink-gray-6">
+                    {{ __("The period's posts, most engagements first") }}
+                  </p>
+                </div>
+                <div v-if="social.by_engagement.length" class="overflow-x-auto">
+                  <table class="w-full min-w-[720px] text-sm">
+                    <thead>
+                      <tr class="text-left text-xs text-ink-gray-6">
+                        <th scope="col" class="w-8 pb-2 font-medium">#</th>
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Post") }}
+                        </th>
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Platform") }}
+                        </th>
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Format") }}
+                        </th>
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Posted") }}
+                        </th>
+                        <th scope="col" class="pb-2 text-right font-medium">
+                          {{ __("Reach") }}
+                        </th>
+                        <th scope="col" class="pb-2 text-right font-medium">
+                          {{ __("Engagements") }}
+                        </th>
+                        <th scope="col" class="pb-2 text-right font-medium">
+                          {{ __("Eng. rate") }}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="(post, i) in social.by_engagement"
+                        :key="post.name"
+                        class="border-t border-outline-gray-1"
+                      >
+                        <td
+                          class="py-2 font-mono text-xs tabular-nums text-ink-gray-6"
+                        >
+                          {{ i + 1 }}
+                        </td>
+                        <td class="max-w-[320px] py-2 pr-3">
+                          <div class="flex items-center gap-2.5">
+                            <img
+                              v-if="post.thumbnail_url"
+                              :src="post.thumbnail_url"
+                              alt=""
+                              class="size-9 shrink-0 rounded-md object-cover"
+                              loading="lazy"
+                            />
+                            <span
+                              v-else
+                              class="grid size-9 shrink-0 place-items-center rounded-md bg-surface-gray-2"
+                              aria-hidden="true"
+                            >
+                              <LucideImage class="size-4 text-ink-gray-5" />
+                            </span>
+                            <a
+                              v-if="post.permalink"
+                              :href="post.permalink"
+                              target="_blank"
+                              rel="noopener"
+                              class="line-clamp-2 rounded text-ink-gray-8 hover:text-brand-ink hover:underline"
+                              >{{ postTitle(post) }}</a
+                            >
+                            <span v-else class="line-clamp-2 text-ink-gray-8">{{
+                              postTitle(post)
+                            }}</span>
+                          </div>
+                        </td>
+                        <td class="py-2 pr-3">
+                          <span
+                            class="inline-flex items-center gap-1.5 text-ink-gray-8"
+                          >
+                            <ChannelIcon
+                              :channel="post.platform"
+                              class="size-3.5"
+                            />
+                            {{ __(post.platform) }}
+                          </span>
+                        </td>
+                        <td class="py-2 pr-3 text-ink-gray-7">
+                          {{ post.kind ? __(post.kind) : "—" }}
+                        </td>
+                        <td class="whitespace-nowrap py-2 pr-3 text-ink-gray-7">
+                          {{ dayjs(post.posted_on).format("D MMM, HH:mm") }}
+                        </td>
+                        <td
+                          class="py-2 text-right font-mono tabular-nums text-ink-gray-9"
+                        >
+                          {{ formatCount(post.reach) }}
+                        </td>
+                        <td
+                          class="py-2 text-right font-mono tabular-nums text-ink-gray-9"
+                        >
+                          {{ formatCount(post.interactions) }}
+                        </td>
+                        <td
+                          class="py-2 text-right font-mono tabular-nums text-ink-gray-9"
+                        >
+                          {{
+                            post.reach
+                              ? `${rate(post.interactions, post.reach)}%`
+                              : "—"
+                          }}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p v-else class="py-8 text-center text-p-sm text-ink-gray-6">
+                  {{ __("No posts in this period.") }}
+                </p>
+              </section>
+
+              <details
+                class="group rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+              >
+                <summary
+                  class="flex cursor-pointer list-none items-center gap-2 rounded text-base font-semibold text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                >
+                  <LucideChevronRight
+                    class="size-4 text-ink-gray-6 transition-transform group-open:rotate-90"
+                    aria-hidden="true"
+                  />
+                  {{ __("Metric definitions and notes") }}
+                </summary>
+                <dl
+                  class="mt-3 grid grid-cols-1 gap-x-6 gap-y-3 text-p-sm md:grid-cols-2"
+                >
+                  <div v-for="item in DEFINITIONS" :key="item.term">
+                    <dt class="font-medium text-ink-gray-9">{{ item.term }}</dt>
+                    <dd class="text-ink-gray-7">{{ item.text }}</dd>
+                  </div>
+                </dl>
+              </details>
+            </template>
+          </div>
+        </template>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { Link } from "@/components";
 import LayoutHeader from "@/components/LayoutHeader.vue";
-import PersonAvatar from "@/components/PersonAvatar.vue";
-import DeliveryByCustomerChart from "@/pages/performance/components/DeliveryByCustomerChart.vue";
-import type { Timing } from "@/pages/performance/performanceMeta";
+import DonutChart, {
+  type DonutPart,
+} from "@/pages/sales-dashboard/DonutChart.vue";
+import WeekLineChart, {
+  type WeekLine,
+} from "@/pages/sales-dashboard/WeekLineChart.vue";
+import { cssColor, percent } from "@/pages/sales-dashboard/salesDashboard";
 import { __ } from "@/translation";
-import { Button, createResource, dayjs, FormControl } from "frappe-ui";
-import { computed, reactive, watch } from "vue";
-import LucideCalendarCheck from "~icons/lucide/calendar-check";
+import { errorText } from "@/utils";
+import { Button, dayjs } from "frappe-ui";
+import { computed, defineComponent, h, toRefs, useId } from "vue";
 import LucideChevronRight from "~icons/lucide/chevron-right";
-import LucideCircleAlert from "~icons/lucide/circle-alert";
-import LucideCircleCheck from "~icons/lucide/circle-check";
-import LucideDownload from "~icons/lucide/download";
-import LucideEye from "~icons/lucide/eye";
 import LucideFileText from "~icons/lucide/file-text";
-import LucideHourglass from "~icons/lucide/hourglass";
-import LucideLightbulb from "~icons/lucide/lightbulb";
-import LucideSend from "~icons/lucide/send";
-import LucideTimer from "~icons/lucide/timer";
-import LucideTriangleAlert from "~icons/lucide/triangle-alert";
-import DeliveryDonut from "./components/DeliveryDonut.vue";
+import LucideImage from "~icons/lucide/image";
+import LucideLink from "~icons/lucide/link";
+import LucideMessageCircle from "~icons/lucide/message-circle";
+import LucideMinus from "~icons/lucide/minus";
+import LucideRefreshCw from "~icons/lucide/refresh-cw";
+import LucideTrendingDown from "~icons/lucide/trending-down";
+import LucideTrendingUp from "~icons/lucide/trending-up";
+import LucideUserRound from "~icons/lucide/user-round";
+import { formatCount } from "./boost";
+import BarChart, { type BarSeries } from "./components/BarChart.vue";
+import ChannelIcon from "./components/ChannelIcon.vue";
+import MetaAccountNotices from "./components/MetaAccountNotices.vue";
+import SocialReportFilters from "./components/SocialReportFilters.vue";
+import {
+  mondayOf,
+  type Platform,
+  type PlatformSummary,
+  type Post,
+  type Totals,
+} from "./socialReport";
+import { useSocialReport } from "./useSocialReport";
 
-interface Row {
-  customer: string;
-  // from the customer's monthly package; null when it has none
-  promised: number | null;
-  planned: number;
-  published: number;
-  on_time: number;
-  on_time_pct: number | null;
-  late: number;
-  overdue: number;
-  upcoming: number;
-  awaiting_client: number;
-  avg_approval_hours: number | null;
-  // every timed approval, so totals average over approvals, not over customers
-  approval_count: number;
-  approval_hours: number;
-  // decided on the server, so the page and the downloads always agree
-  health: string;
-  health_key: "nothing-due" | "behind" | "at-risk" | "on-track";
-  stages: Record<"planning" | "review" | "ready" | "published", number>;
-}
-
-// the four ways a planned post can stand; they add up to the plan
-const SEGMENTS: { key: Timing; label: string; dot: string }[] = [
-  { key: "On time", label: __("Published on time"), dot: "bg-success" },
-  { key: "Late", label: __("Published late"), dot: "bg-warning" },
-  { key: "Missed", label: __("Overdue"), dot: "bg-danger" },
-  { key: "Upcoming", label: __("Not due yet"), dot: "bg-surface-gray-5" },
-];
-
-const pct = (part: number, whole: number) =>
-  whole ? Math.round((part / whole) * 100) : null;
-const pctText = (v: number | null) => (v == null ? "—" : `${v}%`);
-
-function rowSegment(row: Row, key: Timing) {
-  return {
-    "On time": row.on_time,
-    Late: row.late ?? row.published - row.on_time,
-    Missed: row.overdue,
-    Upcoming: row.upcoming ?? 0,
-  }[key];
-}
-const segmentLabel = (row: Row) =>
-  SEGMENTS.map((s) => `${s.label}: ${rowSegment(row, s.key)}`).join(", ");
-
-function onTimeTone(row: Row) {
-  if (!row.published) return "";
-  if ((row.on_time_pct ?? 0) >= 80) return "bg-success-soft text-success";
-  if ((row.on_time_pct ?? 0) >= 50) return "bg-warning-soft text-warning";
-  return "bg-danger-soft text-danger";
-}
-
-const NUMERIC: {
-  key: string;
-  label: string;
-  format: (r: Row) => string;
-  tone?: (r: Row) => string;
-}[] = [
-  {
-    key: "promised",
-    label: __("Promised"),
-    format: (r) => (r.promised == null ? "—" : String(r.promised)),
-  },
-  {
-    key: "planned",
-    label: __("Planned"),
-    format: (r) => String(r.planned),
-    // fewer posts planned than the package promises
-    tone: (r) =>
-      r.promised != null && r.planned < r.promised
-        ? "bg-warning-soft text-warning"
-        : "",
-  },
-  {
-    key: "published",
-    label: __("Published"),
-    format: (r) => String(r.published),
-  },
-  {
-    key: "on_time_pct",
-    label: __("On time"),
-    format: (r) => (r.published ? `${r.on_time_pct ?? 0}%` : "—"),
-    tone: onTimeTone,
-  },
-  {
-    key: "overdue",
-    label: __("Overdue"),
-    format: (r) => String(r.overdue),
-    tone: (r) => (r.overdue ? "bg-danger-soft text-danger" : ""),
-  },
-  {
-    key: "awaiting_client",
-    label: __("Awaiting client"),
-    format: (r) => String(r.awaiting_client),
-    tone: (r) => (r.awaiting_client ? "bg-warning-soft text-warning" : ""),
-  },
-  {
-    key: "avg_approval_hours",
-    label: __("Avg approval"),
-    format: (r) =>
-      r.avg_approval_hours == null ? "—" : `${r.avg_approval_hours} h`,
-  },
-];
-
-const HEALTH_STYLE: Record<
-  Row["health_key"],
-  { classes: string; icon: unknown }
-> = {
-  "nothing-due": {
-    classes: "bg-surface-gray-2 text-ink-gray-6",
-    icon: LucideHourglass,
-  },
-  behind: { classes: "bg-danger-soft text-danger", icon: LucideCircleAlert },
-  "at-risk": {
-    classes: "bg-warning-soft text-warning",
-    icon: LucideTriangleAlert,
-  },
-  "on-track": {
-    classes: "bg-success-soft text-success",
-    icon: LucideCircleCheck,
-  },
+// each platform keeps its own colour on every chart, and a legend or icon names it
+const PLATFORM_COLORS: Record<Platform, string> = {
+  Instagram: "--channel-instagram",
+  Facebook: "--channel-facebook",
 };
+type Direction = "up" | "down" | "flat";
+// a change is said with an arrow and a sign too, never by its colour alone
+const CHANGE_CLASSES: Record<Direction, string> = {
+  up: "bg-success-soft text-success",
+  down: "bg-danger-soft text-danger",
+  flat: "bg-surface-gray-2 text-ink-gray-7",
+};
+const CHANGE_ICONS = {
+  up: LucideTrendingUp,
+  down: LucideTrendingDown,
+  flat: LucideMinus,
+};
+const WEEKDAYS = [
+  __("Mon"),
+  __("Tue"),
+  __("Wed"),
+  __("Thu"),
+  __("Fri"),
+  __("Sat"),
+  __("Sun"),
+];
+// four steps of the brand colour; every cell also shows its number
+const HEAT_LEVELS = [
+  {
+    fill: "color-mix(in srgb, var(--brand) 12%, transparent)",
+    ink: "text-ink-gray-8",
+  },
+  {
+    fill: "color-mix(in srgb, var(--brand) 30%, transparent)",
+    ink: "text-ink-gray-9",
+  },
+  {
+    fill: "color-mix(in srgb, var(--brand) 65%, transparent)",
+    ink: "text-brand-on",
+  },
+  { fill: "var(--brand)", ink: "text-brand-on" },
+];
+// age bands in the order Meta gives them, coloured from the card palette
+const AGE_COLORS = [
+  "--cc-blue",
+  "--cc-violet",
+  "--cc-cyan",
+  "--cc-green",
+  "--cc-amber",
+  "--cc-orange",
+  "--cc-pink",
+];
+const GENDERS: Record<string, { label: string; color: string }> = {
+  F: { label: __("Women"), color: "--cc-pink" },
+  M: { label: __("Men"), color: "--cc-blue" },
+  U: { label: __("Not given"), color: "--ink-gray-4" },
+};
+const TOP_CITIES = 6;
+const PROFILE_ACTIONS = [
+  {
+    field: "profile_visits" as const,
+    label: __("Profile visits"),
+    icon: LucideUserRound,
+  },
+  {
+    field: "link_clicks" as const,
+    label: __("Website clicks"),
+    icon: LucideLink,
+  },
+  {
+    field: "messages" as const,
+    label: __("Messages"),
+    icon: LucideMessageCircle,
+  },
+];
+const DEFINITIONS = [
+  {
+    term: __("Followers"),
+    text: __(
+      "The accounts' followers on the last day Meta gave. New followers are follows minus unfollows in the period; Instagram counts them only from 100 followers."
+    ),
+  },
+  {
+    term: __("Reach"),
+    text: __(
+      "People who saw the account's content, counted each day on each platform; the same person on both platforms counts twice."
+    ),
+  },
+  {
+    term: __("Engagements"),
+    text: __(
+      "Likes (Facebook's reactions), comments, shares and saves on the whole account, each day."
+    ),
+  },
+  {
+    term: __("Engagement rate"),
+    text: __(
+      "The period's posts' interactions per person they reached, in percent. By day, it is the day's engagements per person reached that day."
+    ),
+  },
+  {
+    term: __("Profile actions"),
+    text: __(
+      "Profile visits and website clicks as each platform counts them. Messages are the messages people sent, once the client allowed Meta to share them."
+    ),
+  },
+  {
+    term: __("Best time to post"),
+    text: __(
+      "The last 90 days' posts by the weekday and three hours they went out, in this site's time zone. Empty cells had no posts."
+    ),
+  },
+  {
+    term: __("Audience"),
+    text: __(
+      "Instagram followers this month, for accounts with 100 followers or more; Meta gives the top 45 cities only. Meta no longer gives Facebook's audience."
+    ),
+  },
+  {
+    term: __("Change"),
+    text: __(
+      "Against the same number of days just before. A platform with no numbers then shows no change."
+    ),
+  },
+];
 
-function health(row: Row) {
-  return { label: row.health, ...HEALTH_STYLE[row.health_key] };
-}
+const ids = { summary: useId(), posts: useId() };
 
-const filters = reactive({
-  from_date: dayjs().startOf("month").format("YYYY-MM-DD"),
-  to_date: dayjs().endOf("month").format("YYYY-MM-DD"),
-  customer: "",
+// a card with a heading, a line on what it shows, and a note on what's missing
+const ChartCard = defineComponent({
+  props: { title: String, hint: String, note: String },
+  setup(props, { slots }) {
+    const id = useId();
+    return () =>
+      h(
+        "section",
+        {
+          class:
+            "flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4",
+          "aria-labelledby": id,
+        },
+        [
+          h("div", { class: "flex flex-col gap-0.5" }, [
+            h(
+              "h2",
+              { id, class: "text-base font-semibold text-ink-gray-9" },
+              props.title
+            ),
+            props.hint &&
+              h("p", { class: "text-xs text-ink-gray-6" }, props.hint),
+          ]),
+          slots.default?.(),
+          props.note &&
+            h("p", { class: "text-xs text-ink-gray-6" }, props.note),
+        ]
+      );
+  },
+});
+const EmptyChart = defineComponent({
+  props: { text: String },
+  setup: (props) => () =>
+    h(
+      "p",
+      {
+        class:
+          "grid h-56 place-items-center rounded-lg bg-surface-gray-1 px-6 text-center text-p-sm text-ink-gray-6",
+      },
+      props.text
+    ),
 });
 
-const periodLabel = computed(() => {
-  const from = dayjs(filters.from_date);
-  const to = dayjs(filters.to_date);
-  if (!from.isValid() || !to.isValid()) return "";
-  return `${from.format("D MMM")} – ${to.format("D MMM YYYY")}`;
-});
+// -- the client, the period and the report
 
-// Frappe's report API checks the report's roles, so this works without desk access
-const report = createResource({
-  url: "frappe.desk.query_report.run",
-  makeParams: () => ({
-    report_name: "Content Delivery",
-    filters: {
-      from_date: filters.from_date,
-      to_date: filters.to_date,
-      ...(filters.customer ? { customer: filters.customer } : {}),
-    },
-  }),
-  auto: true,
-});
+const state = useSocialReport([
+  "last_28_days",
+  "this_week",
+  "last_week",
+  "this_month",
+  "last_month",
+]);
+const { report, data, social, accounts, syncable, syncing } = toRefs(state);
 
-watch(filters, () => report.reload());
+const platforms = computed(() => social.value?.platforms ?? []);
+const days = computed(() => social.value?.days ?? []);
+const dayFormat = computed(() => (days.value.length > 14 ? "D MMM" : "ddd"));
 
-function toggleCustomer(customer: string) {
-  filters.customer = filters.customer === customer ? "" : customer;
+function series(platform: Platform) {
+  return social.value!.series[platform];
+}
+function sum(values: number[]) {
+  return values.reduce((n, v) => n + v, 0);
+}
+function hasAny(lines: WeekLine[]) {
+  return lines.some((line) => line.values.some((v) => v > 0));
+}
+/** a share in percent with one decimal; 0 when there is nothing to divide */
+function rate(part: number, whole: number) {
+  return whole ? Math.round((part / whole) * 1000) / 10 : 0;
+}
+function signed(n: number) {
+  return `${n > 0 ? "+" : ""}${formatCount(n)}`;
+}
+function direction(n: number): Direction {
+  return n > 0 ? "up" : n < 0 ? "down" : "flat";
 }
 
-function downloadReport(method: "export_xlsx" | "export_pdf") {
-  const params = new URLSearchParams({
-    from_date: filters.from_date,
-    to_date: filters.to_date,
-  });
-  if (filters.customer) params.set("customer", filters.customer);
-  window.open(
-    `/api/method/helpdesk.helpdesk.report.content_delivery.content_delivery.${method}?${params}`,
-    "_blank"
-  );
+// -- the four numbers
+
+// only against a period with numbers: a platform connected since would read as growth
+function change(p: PlatformSummary, field: keyof Totals) {
+  const before = p.previous?.[field];
+  if (!before) return null;
+  const pct = Math.round(((p.current[field] - before) / before) * 100);
+  return { direction: direction(pct), text: `${pct > 0 ? "+" : ""}${pct}%` };
+}
+function totalChange(field: keyof Totals) {
+  const compared = platforms.value.filter((p) => p.previous);
+  const before = sum(compared.map((p) => p.previous?.[field] ?? 0));
+  if (!before) return null;
+  const now = sum(compared.map((p) => p.current[field]));
+  return Math.round(((now - before) / before) * 100);
 }
 
-// the report adds a total row; the headline shows totals instead
-const rows = computed<Row[]>(() =>
-  (report.data?.result ?? []).filter(
-    (r: any) => r && !Array.isArray(r) && r.customer
-  )
+function totalsKpi(field: "reach" | "engagements", label: string) {
+  const split = platforms.value.map((p) => ({
+    platform: p.platform,
+    share: p.current[field],
+    value: formatCount(p.current[field]),
+    change: change(p, field),
+  }));
+  const whole = sum(split.map((s) => s.share));
+  const pct = totalChange(field);
+  return {
+    label,
+    value: formatCount(whole),
+    sub:
+      pct == null
+        ? __("Nothing to compare with yet")
+        : __("{0}% on the previous period", `${pct > 0 ? "+" : ""}${pct}`),
+    split,
+    splitTotal: whole,
+  };
+}
+
+// follows come from Facebook always, from Instagram only past 100 followers
+const counted = computed(() =>
+  platforms.value.filter((p) => p.follows_counted)
+);
+const followsNote = computed(() =>
+  counted.value.length < platforms.value.length
+    ? __("Instagram gives follows only from 100 followers.")
+    : ""
 );
 
-const total = computed(() => {
-  const sum = (fn: (r: Row) => number) =>
-    rows.value.reduce((n, r) => n + (fn(r) || 0), 0);
-  return {
-    planned: sum((r) => r.planned),
-    published: sum((r) => r.published),
-    on_time: sum((r) => r.on_time),
-    late: sum((r) => rowSegment(r, "Late")),
-    overdue: sum((r) => r.overdue),
-    upcoming: sum((r) => r.upcoming ?? 0),
-    awaiting: sum((r) => r.awaiting_client),
-    stages: {
-      planning: sum((r) => r.stages?.planning),
-      review: sum((r) => r.stages?.review),
-      ready: sum((r) => r.stages?.ready),
-      published: sum((r) => r.stages?.published),
+const kpis = computed(() => {
+  const withFollowers = platforms.value.filter((p) => p.followers != null);
+  const followers = sum(withFollowers.map((p) => p.followers ?? 0));
+  const net = sum(counted.value.map((p) => p.current.net_follows));
+  const before = sum(counted.value.map((p) => p.followers_before ?? 0));
+  const engagementRate = social.value?.engagement_rate;
+  return [
+    {
+      label: __("Total followers"),
+      value: withFollowers.length ? formatCount(followers) : "—",
+      sub: !counted.value.length
+        ? followsNote.value
+        : before
+        ? __(
+            "{0} new followers, {1}% growth in the period",
+            signed(net),
+            String(rate(net, before))
+          )
+        : __("{0} new followers in the period", signed(net)),
+      split: platforms.value.map((p) => ({
+        platform: p.platform,
+        share: p.followers ?? 0,
+        value: p.followers == null ? "—" : formatCount(p.followers),
+        change: p.follows_counted
+          ? {
+              direction: direction(p.current.net_follows),
+              text: signed(p.current.net_follows),
+            }
+          : null,
+      })),
+      splitTotal: followers,
     },
-  };
+    totalsKpi("reach", __("Reach")),
+    totalsKpi("engagements", __("Engagements")),
+    {
+      // over the posts, so it isn't engagements divided by reach above
+      label: __("Engagement rate"),
+      value: engagementRate == null ? "—" : `${engagementRate}%`,
+      sub: __("Interactions on posts per person they reached"),
+      split: platforms.value.map((p) => ({
+        platform: p.platform,
+        share: 0,
+        value: p.engagement_rate == null ? "—" : `${p.engagement_rate}%`,
+        change: null,
+      })),
+      splitTotal: 0,
+    },
+  ];
 });
-const due = computed(() => total.value.planned - total.value.upcoming);
 
-const segments = computed<Record<Timing, number>>(() => ({
-  "On time": total.value.on_time,
-  Late: total.value.late,
-  Missed: total.value.overdue,
-  Upcoming: total.value.upcoming,
-}));
-
-// the average over every timed approval, as in the downloads
-const avgApproval = computed(() => {
-  const count = rows.value.reduce((n, r) => n + (r.approval_count || 0), 0);
-  if (!count) return null;
-  const hours = rows.value.reduce((n, r) => n + (r.approval_hours || 0), 0);
-  return Math.round((hours / count) * 10) / 10;
+const summaryText = computed(() => {
+  const reach = sum(platforms.value.map((p) => p.current.reach));
+  const pct = totalChange("reach");
+  const parts = [
+    pct == null
+      ? __("The accounts reached {0} people.", formatCount(reach))
+      : __(
+          "The accounts reached {0} people, {1}% on the previous period.",
+          formatCount(reach),
+          `${pct > 0 ? "+" : ""}${pct}`
+        ),
+  ];
+  const lead = [...platforms.value].sort(
+    (a, b) => b.current.reach - a.current.reach
+  )[0];
+  if (platforms.value.length > 1 && reach)
+    parts.push(
+      __(
+        "{0} gave {1}% of it.",
+        __(lead.platform),
+        String(percent(lead.current.reach, reach))
+      )
+    );
+  const top = social.value?.by_engagement[0];
+  if (top?.interactions)
+    parts.push(
+      __(
+        "The top post, on {0}, had {1} engagements.",
+        __(top.platform),
+        formatCount(top.interactions)
+      )
+    );
+  return parts.join(" ");
 });
 
-const kpis = computed(() => [
-  {
-    label: __("Planned"),
-    value: String(total.value.planned),
-    sub: __("{0} customers", String(rows.value.length)),
-    icon: LucideCalendarCheck,
-    bg: "bg-info-soft",
-    ink: "text-info",
-  },
-  {
-    label: __("Published"),
-    value: String(total.value.published),
-    sub: __("{0} of posts due", pctText(pct(total.value.published, due.value))),
-    icon: LucideSend,
-    bg: "bg-success-soft",
-    ink: "text-success",
-  },
-  {
-    label: __("On time"),
-    value: pctText(pct(total.value.on_time, total.value.published)),
-    sub: __("{0} published late", String(total.value.late)),
-    icon: LucideCircleCheck,
-    bg: "bg-brand-soft",
-    ink: "text-brand-ink",
-  },
-  {
-    label: __("Overdue"),
-    value: String(total.value.overdue),
-    sub: total.value.overdue
-      ? __("due and not published")
-      : __("nothing overdue"),
-    icon: LucideCircleAlert,
-    bg: total.value.overdue ? "bg-danger-soft" : "bg-surface-gray-1",
-    ink: total.value.overdue ? "text-danger" : "text-ink-gray-6",
-  },
-  {
-    label: __("Awaiting client"),
-    value: String(total.value.awaiting),
-    sub: __("in client review now"),
-    icon: LucideEye,
-    bg: "bg-warning-soft",
-    ink: "text-warning",
-  },
-  {
-    label: __("Avg approval"),
-    value: avgApproval.value == null ? "—" : `${avgApproval.value} h`,
-    sub: __("sent to client → decision"),
-    icon: LucideTimer,
-    bg: "bg-surface-gray-1",
-    ink: "text-ink-gray-7",
-  },
-]);
+// -- the daily charts
 
-const stages = computed(() => [
-  {
-    key: "planning",
-    label: __("Planning"),
-    hint: __("Idea, drafting or design"),
-    count: total.value.stages.planning,
-    icon: LucideLightbulb,
-    bg: "bg-info-soft",
-    ink: "text-info",
-    fill: "bg-info",
-  },
-  {
-    key: "review",
-    label: __("In review"),
-    hint: __("Internal, client or head review, or changes asked"),
-    count: total.value.stages.review,
-    icon: LucideEye,
-    bg: "bg-warning-soft",
-    ink: "text-warning",
-    fill: "bg-warning",
-  },
-  {
-    key: "ready",
-    label: __("Ready"),
-    hint: __("Approved or scheduled"),
-    count: total.value.stages.ready,
-    icon: LucideCalendarCheck,
-    bg: "bg-brand-soft",
-    ink: "text-brand-ink",
-    fill: "bg-brand",
-  },
-  {
-    key: "published",
-    label: __("Published"),
-    hint: __("Live on the channel"),
-    count: total.value.stages.published,
-    icon: LucideSend,
-    bg: "bg-success-soft",
-    ink: "text-success",
-    fill: "bg-success",
-  },
-]);
-
-const chartRows = computed(() =>
-  rows.value.map((r) => ({
-    customer: r.customer,
-    posts: r.planned,
-    on_time: r.on_time,
-    published: r.published,
-    missed: r.overdue,
-    upcoming: r.upcoming ?? 0,
+const dailyReach = computed<WeekLine[]>(() =>
+  platforms.value.map((p) => ({
+    name: __(p.platform),
+    values: series(p.platform)?.reach ?? [],
+    color: PLATFORM_COLORS[p.platform],
   }))
 );
+const dailyRate = computed<WeekLine[]>(() =>
+  platforms.value.map((p) => {
+    const s = series(p.platform);
+    return {
+      name: __(p.platform),
+      values: (s?.engagements ?? []).map((n, i) => rate(n, s.reach[i])),
+      color: PLATFORM_COLORS[p.platform],
+    };
+  })
+);
+const growth = computed<WeekLine[]>(() =>
+  counted.value.map((p) => {
+    const s = series(p.platform);
+    let running = 0;
+    return {
+      name: __(p.platform),
+      values: s.follows.map((n, i) => (running += n - s.unfollows[i])),
+      color: PLATFORM_COLORS[p.platform],
+    };
+  })
+);
+const weekly = computed(() => {
+  const weekOf = days.value.map((day) =>
+    mondayOf(dayjs(day)).format("YYYY-MM-DD")
+  );
+  const weeks = [...new Set(weekOf)];
+  return {
+    categories: weeks.map((week) => dayjs(week).format("D MMM")),
+    series: counted.value.map<BarSeries>((p) => {
+      const values = weeks.map(() => 0);
+      series(p.platform).follows.forEach(
+        (n, i) => (values[weeks.indexOf(weekOf[i])] += n)
+      );
+      return {
+        name: __(p.platform),
+        values,
+        color: PLATFORM_COLORS[p.platform],
+      };
+    }),
+  };
+});
+
+// -- the posts
+
+const formats = computed(() => {
+  const rows = social.value?.formats ?? [];
+  const kinds = [...new Set(rows.map((r) => r.kind))];
+  const shown = platforms.value.filter((p) =>
+    rows.some((r) => r.platform === p.platform)
+  );
+  return {
+    categories: kinds.map((kind) => __(kind)),
+    series: shown.map<BarSeries>((p) => ({
+      name: __(p.platform),
+      values: kinds.map(
+        (kind) =>
+          rows.find((r) => r.platform === p.platform && r.kind === kind)
+            ?.rate ?? 0
+      ),
+      color: PLATFORM_COLORS[p.platform],
+    })),
+    height: kinds.length * shown.length > 6 ? "h-72" : "h-56",
+  };
+});
+
+const interactions = computed(() =>
+  (
+    [
+      [__("Likes"), "likes"],
+      [__("Comments"), "comments"],
+      [__("Shares"), "shares"],
+      [__("Saves"), "saves"],
+    ] as const
+  ).map(([label, field]) => ({
+    label,
+    cells: platforms.value.map((p) => {
+      const c = p.content;
+      return {
+        platform: p.platform,
+        na:
+          field === "saves" && p.platform === "Facebook"
+            ? __("Facebook doesn't count saves")
+            : "",
+        count: c[field],
+        share: percent(c[field], c.likes + c.comments + c.shares + c.saves),
+      };
+    }),
+  }))
+);
+
+function postTitle(post: Post) {
+  return post.caption?.trim() || __("Untitled {0}", __(post.kind || "post"));
+}
+
+// N/A cells say why on hover; the reasons are written out too, once each
+const profileNotes = computed(() => [
+  ...new Set(
+    platforms.value.flatMap((p) =>
+      PROFILE_ACTIONS.filter((a) => p.unavailable[a.field]).map(
+        (a) => `${__(p.platform)}, ${a.label}: ${p.unavailable[a.field]}`
+      )
+    )
+  ),
+]);
+
+// -- best time to post
+
+function slotLabel(slot: number, range = false) {
+  const hours = social.value?.best_times.slot_hours ?? 3;
+  const from = dayjs()
+    .startOf("day")
+    .add(slot * hours, "hour");
+  return range
+    ? `${from.format("HH:mm")}–${from.add(hours, "hour").format("HH:mm")}`
+    : from.format("HH");
+}
+const bestTime = computed(() => {
+  const times = social.value?.best_times;
+  const slots = [...Array(Math.ceil(24 / (times?.slot_hours ?? 3))).keys()];
+  const found = times?.slots ?? [];
+  const top = Math.max(0, ...found.map((s) => s.rate));
+  const grid = WEEKDAYS.map((_, weekday) =>
+    slots.map((slot) => {
+      const cell = found.find((s) => s.weekday === weekday && s.slot === slot);
+      if (!cell) return null;
+      return {
+        ...cell,
+        level: top ? Math.min(3, Math.floor((cell.rate / top) * 4)) : 0,
+      };
+    })
+  );
+  const best = [...found].sort((a, b) => b.rate - a.rate)[0] ?? null;
+  return { slots, grid, best };
+});
+const bestTimeHint = computed(() => {
+  const since = social.value?.best_times.since;
+  return since
+    ? __(
+        "The average engagement rate of the posts made in each slot since {0}",
+        dayjs(since).format("D MMM YYYY")
+      )
+    : "";
+});
+
+// -- the audience
+
+const audience = computed(() => social.value?.audience.Instagram ?? null);
+const audienceMissing = computed(
+  () =>
+    social.value?.audience_unavailable.Instagram ??
+    __("Instagram hasn't given this yet.")
+);
+const audienceNote = computed(
+  () => social.value?.audience_unavailable.Facebook
+);
+
+function entries(values: Record<string, number> | undefined) {
+  return Object.entries(values ?? {});
+}
+const audienceDonuts = computed(() => {
+  const age = entries(audience.value?.age)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map<DonutPart>(([label, value], i) => ({
+      label,
+      value,
+      color: AGE_COLORS[i % AGE_COLORS.length],
+    }));
+  const gender = entries(audience.value?.gender).map<DonutPart>(
+    ([key, value]) => ({
+      label: GENDERS[key]?.label ?? key,
+      value,
+      color: GENDERS[key]?.color ?? "--ink-gray-4",
+    })
+  );
+  return [
+    { title: __("Audience by age"), parts: age },
+    { title: __("Audience by gender"), parts: gender },
+  ].map((donut) => {
+    const total = sum(donut.parts.map((p) => p.value));
+    const top = [...donut.parts].sort((a, b) => b.value - a.value)[0];
+    return {
+      ...donut,
+      total,
+      value: top ? `${percent(top.value, total)}%` : "",
+      caption: top?.label ?? "",
+    };
+  });
+});
+const cities = computed(() => {
+  const all = entries(audience.value?.city).sort(([, a], [, b]) => b - a);
+  const total = sum(all.map(([, v]) => v));
+  const top = all[0]?.[1] ?? 0;
+  return all.slice(0, TOP_CITIES).map(([label, value]) => ({
+    // Meta writes "Kochi, Kerala"; the city is enough here
+    label: label.split(",")[0],
+    value,
+    share: percent(value, total),
+    bar: percent(value, top),
+  }));
+});
 </script>

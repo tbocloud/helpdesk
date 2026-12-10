@@ -117,6 +117,18 @@
               )
             }}
           </p>
+          <Switch
+            v-model="form.messages_enabled"
+            :label="__('Count messages')"
+            :disabled="!form.insights_enabled"
+          />
+          <p class="text-p-sm text-ink-gray-6">
+            {{
+              __(
+                "Counts the messages each client's Page and Instagram receive, for the Delivery report. Turn this on only after App Review has approved pages_messaging, pages_manage_metadata and instagram_manage_messages (Meta also needs a verified business). Clients already connected must connect again to allow them."
+              )
+            }}
+          </p>
         </SettingsSection>
 
         <SettingsSection
@@ -214,6 +226,7 @@ interface SettingsData {
     enabled: number;
     ads_enabled: number;
     insights_enabled: number;
+    messages_enabled: number;
     app_id: string;
     graph_api_version: string;
   };
@@ -241,6 +254,7 @@ function load(data: SettingsData) {
     enabled: Boolean(data.settings.enabled),
     ads_enabled: Boolean(data.settings.ads_enabled),
     insights_enabled: Boolean(data.settings.insights_enabled),
+    messages_enabled: Boolean(data.settings.messages_enabled),
   };
   form.value = f;
   initial.value = JSON.stringify(f);
@@ -274,6 +288,7 @@ const save = createResource({
       enabled: form.value?.enabled ? 1 : 0,
       ads_enabled: form.value?.ads_enabled ? 1 : 0,
       insights_enabled: form.value?.insights_enabled ? 1 : 0,
+      messages_enabled: form.value?.messages_enabled ? 1 : 0,
     };
     const secretEdit = secretValue(edit.value);
     if (secretEdit !== undefined) values.app_secret = secretEdit;

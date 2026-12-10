@@ -9,7 +9,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, cstr, date_diff, getdate, today
+from frappe.utils import add_days, cint, cstr, date_diff, get_datetime, getdate, today
 
 from helpdesk.content_team import in_content_team
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
@@ -22,12 +22,22 @@ from helpdesk.tasky.permissions import can_handle_credentials
 PLATFORMS = (insights.FACEBOOK, insights.INSTAGRAM)
 # the per-day numbers the chart can show
 DAY_FIELDS = ("reach", "views", "engagements")
-# the per-day numbers added up for the period; the last two come from Instagram only
-TOTAL_FIELDS = (*DAY_FIELDS, "profile_visits", "link_clicks")
-INSTAGRAM_ONLY = {
-    "profile_visits": insights.INSTAGRAM_METRICS["profile_visits"],
-    "link_clicks": insights.INSTAGRAM_METRICS["link_clicks"],
+# the per-day numbers added up for the period
+ACTION_FIELDS = ("profile_visits", "link_clicks", "messages")
+TOTAL_FIELDS = (*DAY_FIELDS, *ACTION_FIELDS)
+# the per-day numbers the Delivery report draws
+SERIES_FIELDS = (*DAY_FIELDS, "follows", "unfollows", "messages")
+# Meta's metric behind each number a platform may refuse, so a refusal reads N/A
+REFUSABLE = {
+    platform: {field: metrics[field] for field in ("profile_visits", "link_clicks")}
+    for platform, metrics in (
+        (insights.FACEBOOK, insights.PAGE_METRICS),
+        (insights.INSTAGRAM, insights.INSTAGRAM_METRICS),
+    )
 }
+# the Delivery report's "best time to post": posts of this many days, in 3-hour slots
+BEST_TIME_DAYS = 90
+SLOT_HOURS = 3
 # Instagram gives follows and unfollows only from this many followers on
 FOLLOWS_FROM = 100
 VIDEO_KINDS = ("Video", "Reel")
@@ -78,6 +88,8 @@ def visible_connections(user: str | None = None) -> list[dict]:
             "insights_synced_on",
             "insights_error",
             "insights_unavailable",
+            "messages_allowed",
+            "audience",
         ],
         order_by="customer asc, facebook_page_name asc",
     )
@@ -90,6 +102,8 @@ def visible_connections(user: str | None = None) -> list[dict]:
             cstr(row.insights_synced_on) if row.insights_synced_on else None
         )
         row.insights_unavailable = json.loads(row.insights_unavailable or "[]")
+        row.messages_allowed = bool(row.messages_allowed)
+        row.audience = json.loads(row.audience or "{}")
         row.can_sync = can_handle_credentials(row.project, user)
     return rows
 
@@ -183,7 +197,10 @@ def build_report(connections: list[dict], first, last) -> dict:
         for i in range(max(date_diff(shown_last, first) + 1, 0))
     ]
     summaries = [
-        platform_summary(platform, days_rows, posts, first, previous_first)
+        {
+            **platform_summary(platform, days_rows, posts, first, previous_first),
+            "unavailable": platform_unavailable(platform, connections),
+        }
         for platform in platforms
     ]
     return {
@@ -193,12 +210,22 @@ def build_report(connections: list[dict], first, last) -> dict:
             platform: daily_series(platform, days_rows, days) for platform in platforms
         },
         "posts": [post_payload(p) for p in posts[:TOP_POSTS]],
+        "by_engagement": [
+            post_payload(p)
+            for p in sorted(posts, key=lambda p: cint(p.interactions), reverse=True)[
+                :TOP_POSTS
+            ]
+        ],
+        "formats": format_rates(posts),
+        "best_times": best_times(projects, last),
+        "audience": merged_audience(connections),
+        "audience_unavailable": audience_unavailable(connections),
         "lowest": [post_payload(p) for p in lowest_posts(posts)],
         "post_count": len(posts),
         "content": content_totals(posts),
         "kinds": kind_summary(posts),
         "engagement_rate": engagement_rate(posts),
-        "unavailable": unavailable(connections, summaries),
+        "unavailable": unavailable(summaries),
     }
 
 
@@ -265,7 +292,7 @@ def daily_series(platform, days_rows, days) -> dict:
     by_day = {r.day: r for r in days_rows if r.platform == platform}
     return {
         field: [cint((by_day.get(day) or {}).get(field)) for day in days]
-        for field in DAY_FIELDS
+        for field in SERIES_FIELDS
     }
 
 
@@ -301,27 +328,129 @@ def lowest_posts(posts) -> list:
     return sorted(counted, key=lambda p: (cint(p.reach), p.posted_on))[:LOWEST_POSTS]
 
 
-def unavailable(connections, summaries) -> dict:
-    """{number: why the report can't give it}. A number only one platform gives is
-    named only when that platform can't give it either."""
+def unavailable(summaries) -> dict:
+    """{number: why the report can't give it}: impressions always, and a number no
+    connected platform gives."""
     reasons = {
         "impressions": _(
             "Meta retired impressions in 2025 (Instagram in April, Pages in November); "
             "Views replace them."
         )
     }
-    instagram = next(
-        (s for s in summaries if s["platform"] == insights.INSTAGRAM), None
-    )
-    refused = {m for c in connections for m in c.insights_unavailable}
-    for field, metric in INSTAGRAM_ONLY.items():
-        if not instagram:
-            reasons[field] = _(
-                "Only Instagram gives this number, and no Instagram account is connected."
-            )
-        elif metric in refused:
-            reasons[field] = _("Meta no longer gives this number.")
+    for field in ACTION_FIELDS:
+        missing = [s["unavailable"].get(field) for s in summaries]
+        if missing and all(missing):
+            reasons[field] = missing[0]
     return reasons
+
+
+def platform_unavailable(platform: str, connections) -> dict:
+    """{number: why this platform can't give it}, so the page shows N/A, not a 0."""
+    refused = {m for c in connections for m in c.insights_unavailable}
+    reasons = {
+        field: _("Meta didn't give this number in the last sync.")
+        for field, metric in REFUSABLE[platform].items()
+        if metric in refused
+    }
+    if not any(c.messages_allowed for c in connections):
+        reasons["messages"] = (
+            _(
+                "The client hasn't allowed Meta to share messages. Connect Meta again "
+                "and allow them."
+            )
+            if connect.messages_enabled()
+            else _("Message counts are switched off in Settings → Meta.")
+        )
+    return reasons
+
+
+def merged_audience(connections) -> dict:
+    """{platform: {age|gender|city: {value: followers}}}, a client's accounts added up."""
+    merged: dict = {}
+    for connection in connections:
+        for platform, breakdowns in connection.audience.items():
+            for breakdown, counts in breakdowns.items():
+                into = merged.setdefault(platform, {}).setdefault(breakdown, {})
+                for value, count in counts.items():
+                    into[value] = into.get(value, 0) + cint(count)
+    return merged
+
+
+def audience_unavailable(connections) -> dict:
+    """{platform: why its audience isn't shown}."""
+    reasons = {
+        insights.FACEBOOK: _(
+            "Meta stopped giving a Facebook Page's audience: age and gender in March "
+            "2024, cities in November 2025."
+        )
+    }
+    if not any(c.instagram_username for c in connections):
+        reasons[insights.INSTAGRAM] = _("No Instagram account is connected.")
+    elif not any(c.audience.get(insights.INSTAGRAM) for c in connections):
+        reasons[insights.INSTAGRAM] = _(
+            "Meta gives an Instagram audience from 100 followers, after the next sync."
+        )
+    return reasons
+
+
+def format_rates(posts) -> list[dict]:
+    """Each platform's kinds of post, by engagement rate: interactions per person
+    reached, over that kind's posts."""
+    groups: dict = {}
+    for post in posts:
+        key = (post.platform, post.kind or "Other")
+        group = groups.setdefault(
+            key,
+            {
+                "platform": key[0],
+                "kind": key[1],
+                "posts": 0,
+                "reach": 0,
+                "interactions": 0,
+            },
+        )
+        group["posts"] += 1
+        group["reach"] += cint(post.reach)
+        group["interactions"] += cint(post.interactions)
+    rows = [g for g in groups.values() if g["reach"]]
+    for row in rows:
+        row["rate"] = round(row["interactions"] * 100 / row["reach"], 1)
+    return sorted(rows, key=lambda r: r["rate"], reverse=True)
+
+
+def best_times(projects: list[str], last) -> dict:
+    """The average engagement rate of the posts made in each weekday and 3-hour slot,
+    over the 90 days before `last` (one period has too few posts to tell)."""
+    since = getdate(add_days(last, -(BEST_TIME_DAYS - 1)))
+    posts = frappe.get_all(
+        insights.POSTS,
+        filters={
+            "project": ["in", projects],
+            "posted_on": ["between", [f"{since} 00:00:00", f"{last} 23:59:59"]],
+            "reach": [">", 0],
+        },
+        fields=["posted_on", "reach", "interactions"],
+    )
+    slots: dict = {}
+    for post in posts:
+        posted = get_datetime(post.posted_on)
+        key = (posted.weekday(), posted.hour // SLOT_HOURS)
+        slot = slots.setdefault(key, {"posts": 0, "rate_sum": 0.0})
+        slot["posts"] += 1
+        slot["rate_sum"] += cint(post.interactions) * 100 / cint(post.reach)
+    return {
+        "since": str(since),
+        "slot_hours": SLOT_HOURS,
+        "slots": [
+            {
+                "weekday": weekday,
+                "slot": slot,
+                "posts": values["posts"],
+                "rate": round(values["rate_sum"] / values["posts"], 1),
+            }
+            for (weekday, slot), values in sorted(slots.items())
+        ],
+    }
 
 
 def kind_summary(posts) -> list[dict]:

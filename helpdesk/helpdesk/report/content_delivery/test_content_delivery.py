@@ -1,13 +1,11 @@
 # Copyright (c) 2026, Frappe Technologies and Contributors
 # See license.txt
 
-import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, getdate, now_datetime
 
 from helpdesk.helpdesk.report.content_delivery.content_delivery import (
     execute,
-    get_totals,
     health_key,
     percent,
     round_half_up,
@@ -43,17 +41,7 @@ def report_row(**values) -> dict:
 
 
 class TestDeliveryMath(FrappeTestCase):
-    """The downloads round and average the way the page does."""
-
-    def test_total_approval_averages_over_approvals_not_customers(self):
-        # 100 posts with one 200 h approval, and 2 posts with two 2 h approvals:
-        # three approvals of 204 h in all, so 68 h, not ~196 h weighted by posts
-        rows = [
-            report_row(planned=100, approval_count=1, approval_hours=200),
-            report_row(planned=2, approval_count=2, approval_hours=4),
-        ]
-        self.assertEqual(get_totals(rows)["avg_approval_hours"], 68.0)
-        self.assertIsNone(get_totals([report_row(planned=3)])["avg_approval_hours"])
+    """The report rounds the way the page did."""
 
     def test_rounds_half_up_like_the_page(self):
         self.assertEqual(round_half_up(12.5), 13)
@@ -142,73 +130,3 @@ class TestContentDelivery(FrappeTestCase):
         self.assertEqual(row["stages"]["published"], 1)
         self.assertEqual(row["stages"]["review"], 1)
         self.assertEqual(chart["type"], "bar")
-
-    def test_export_has_the_report_rows_and_a_total(self):
-        import io
-
-        import openpyxl
-
-        from helpdesk.helpdesk.report.content_delivery.content_delivery import (
-            export_xlsx,
-        )
-
-        day = add_to_date(now_datetime(), days=2)
-        for title in ("First", "Second"):
-            make_content_post(title, CUSTOMER, status="Drafting", publish_on=day)
-        date = str(getdate(day))
-
-        frappe.response.clear()
-        export_xlsx(from_date=date, to_date=date, customer=CUSTOMER)
-        sheet = openpyxl.load_workbook(io.BytesIO(frappe.response.filecontent)).active
-        # Excel reports the file as damaged when a sheet name is longer than 31
-        self.assertLessEqual(len(sheet.title), 31)
-        rows = list(sheet.iter_rows(values_only=True))
-        header = rows.index(next(r for r in rows if r[0] == "Customer"))
-        # the same headline the page shows comes first
-        self.assertIn("0 of 0 posts due are published", rows[header - 5][0])
-        self.assertEqual(
-            rows[header][:4], ("Customer", "Health", "Promised", "Planned")
-        )
-        values = dict(zip(rows[header], rows[header + 1]))
-        self.assertEqual(values["Customer"], CUSTOMER)
-        self.assertEqual(values["Planned"], 2)
-        self.assertEqual(values["Not Due Yet"], 2)
-        self.assertEqual(values["Health"], "Nothing due yet")
-        # no monthly package, so nothing promised
-        self.assertIsNone(values["Promised"])
-        # nothing published yet: no on-time rate, rather than 0%
-        self.assertIsNone(values["On Time %"])
-        self.assertEqual(rows[-1][0], "Total")
-        self.assertEqual(dict(zip(rows[header], rows[-1]))["Planned"], 2)
-
-    def test_pdf_has_the_report_rows(self):
-        from unittest.mock import patch
-
-        from helpdesk.helpdesk.report.content_delivery.content_delivery import (
-            export_pdf,
-        )
-
-        day = add_to_date(now_datetime(), days=2)
-        make_content_post("Teaser", CUSTOMER, status="Drafting", publish_on=day)
-        date = str(getdate(day))
-
-        # without wkhtmltopdf: a page the browser prints to PDF
-        with patch("shutil.which", return_value=None):
-            frappe.response.clear()
-            export_pdf(from_date=date, to_date=date, customer=CUSTOMER)
-        self.assertEqual(frappe.response.type, "download")
-        self.assertIn(CUSTOMER, frappe.response.filecontent)
-        self.assertIn("window.print", frappe.response.filecontent)
-        # styled by the health key, so the colours work in any language
-        self.assertIn("health-nothing-due", frappe.response.filecontent)
-
-        # with it: a real PDF
-        with (
-            patch("shutil.which", return_value="/usr/bin/wkhtmltopdf"),
-            patch("frappe.utils.pdf.get_pdf", return_value=b"%PDF-1.4") as get_pdf,
-        ):
-            frappe.response.clear()
-            export_pdf(from_date=date, to_date=date, customer=CUSTOMER)
-        self.assertEqual(frappe.response.type, "pdf")
-        self.assertTrue(frappe.response.filename.endswith(".pdf"))
-        self.assertIn(CUSTOMER, get_pdf.call_args.args[0])

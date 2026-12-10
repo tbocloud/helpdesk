@@ -187,8 +187,7 @@
         </tr>
       </thead>
       <tbody>
-        {% for p in social.platforms %} {% set instagram = p.platform ==
-        "Instagram" %}
+        {% for p in social.platforms %}
         <tr>
           <td>{{ _(p.platform) }}</td>
           <td class="num">
@@ -213,9 +212,8 @@
           </td>
           {% for field in ("profile_visits", "link_clicks") %}
           <td class="num">
-            {% if instagram and field not in unavailable %} {{
-            count(p.current[field]) }} {{ change(p, field) }} {% else %} {{
-            _("N/A") }} {% endif %}
+            {% if field not in p.unavailable %} {{ count(p.current[field]) }} {{
+            change(p, field) }} {% else %} {{ _("N/A") }} {% endif %}
           </td>
           {% endfor %}
         </tr>
@@ -228,11 +226,10 @@
       twice.") }}
     </p>
     <p class="note">
-      {{ _("Impressions: {0}").format(unavailable.impressions)|e }} {% for
-      field, label in (("profile_visits", _("Profile visits")), ("link_clicks",
-      _("Link clicks"))) %} {{ label }}: {{ (unavailable[field] if field in
-      unavailable else _("Instagram only; Facebook Pages don't give it
-      here."))|e }} {% endfor %} {% for p in social.platforms if not
+      {{ _("Impressions: {0}").format(unavailable.impressions)|e }} {{
+      _("Profile visits are Instagram profile visits and Facebook Page views;
+      link clicks are Instagram website taps and clicks on the Facebook Page's
+      contact info and action button.") }} {% for p in social.platforms if not
       p.follows_counted %} {{ _("New followers on Instagram: Meta gives them
       only from 100 followers.") }} {% endfor %}
     </p>

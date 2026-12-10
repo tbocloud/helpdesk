@@ -21,6 +21,7 @@ PLAIN_FIELDS = (
     "enabled",
     "ads_enabled",
     "insights_enabled",
+    "messages_enabled",
     "app_id",
     "graph_api_version",
 )

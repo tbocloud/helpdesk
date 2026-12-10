@@ -43,6 +43,13 @@ INSIGHTS_SCOPES = ("read_insights", "instagram_manage_insights")
 # asked for with them: Meta lists a Page's posts only with it ("(#10) This endpoint
 # requires the 'pages_read_user_content' permission"); without it the rest still syncs
 POST_LIST_SCOPES = ("pages_read_user_content",)
+# added behind HD Meta Settings > Enable Message Counts, to count the messages a client's
+# Page and Instagram receive (Meta's Conversations API); a client may decline them
+MESSAGING_SCOPES = (
+    "pages_messaging",
+    "pages_manage_metadata",
+    "instagram_manage_messages",
+)
 # the ad account's account_status, in words
 ACCOUNT_STATUS = {
     1: "Active",
@@ -66,13 +73,21 @@ def insights_enabled() -> bool:
     return bool(frappe.db.get_single_value(SETTINGS, "insights_enabled"))
 
 
+def messages_enabled() -> bool:
+    """Message counts are part of the reach reports, so they need both switches."""
+    return insights_enabled() and bool(
+        frappe.db.get_single_value(SETTINGS, "messages_enabled")
+    )
+
+
 def scopes() -> tuple[str, ...]:
-    """What the sign-in asks for: the posting permissions, plus the ads and insights
-    ones when they are switched on in the settings."""
+    """What the sign-in asks for: the posting permissions, plus the ads, insights and
+    messaging ones when they are switched on in the settings."""
     return (
         SCOPES
         + (ADS_SCOPES if ads_enabled() else ())
         + (INSIGHTS_SCOPES + POST_LIST_SCOPES if insights_enabled() else ())
+        + (MESSAGING_SCOPES if messages_enabled() else ())
     )
 
 
@@ -134,6 +149,9 @@ def finish_login(code: str, state: str, session_user: str) -> str:
     # a client who declines only the ads permissions still gets Phase 1 publishing
     ads_allowed = ads_enabled() and all(s in granted for s in ADS_SCOPES)
     insights_allowed = insights_enabled() and all(s in granted for s in INSIGHTS_SCOPES)
+    messages_allowed = messages_enabled() and all(
+        s in granted for s in MESSAGING_SCOPES
+    )
     if missing:
         frappe.throw(
             _(
@@ -148,6 +166,7 @@ def finish_login(code: str, state: str, session_user: str) -> str:
             "user_access_token": token,
             "ads_allowed": int(ads_allowed),
             "insights_allowed": int(insights_allowed),
+            "messages_allowed": int(messages_allowed),
             "granted_scopes": ", ".join(granted),
             "connected_by": user,
         }

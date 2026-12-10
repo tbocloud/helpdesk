@@ -10,15 +10,12 @@ import frappe
 from frappe import _
 from frappe.utils import (
     add_days,
-    formatdate,
     get_datetime,
     get_first_day,
     get_last_day,
     getdate,
     now_datetime,
 )
-
-from helpdesk.utils import send_report_pdf
 
 # where a post is in the workflow, grouped the way the calendar colours them
 STAGES = {
@@ -248,123 +245,3 @@ def get_chart(rows: list[dict]) -> dict | None:
         "type": "bar",
         "barOptions": {"spaceRatio": 0.4},
     }
-
-
-@frappe.whitelist()
-def export_xlsx(from_date: str, to_date: str, customer: str | None = None):
-    """The delivery report as an Excel file, with a total row; same rows the page shows."""
-    from frappe.utils.xlsxutils import make_xlsx
-
-    frappe.has_permission("HD Content Post", "read", throw=True)
-    filters = frappe._dict(from_date=from_date, to_date=to_date, customer=customer)
-    columns = get_columns()
-    rows = get_rows(filters)
-
-    period = _("{0} to {1}").format(formatdate(from_date), formatdate(to_date))
-    data = [
-        [_("Content delivery report")],
-        [period + (f" · {customer}" if customer else "")],
-    ]
-    totals = get_totals(rows)
-    data += [[line] for line in (summary_lines(totals) if rows else [])]
-    data.append([])
-    data.append([c["label"] for c in columns])
-    data += [[row.get(c["fieldname"]) for c in columns] for row in rows]
-    if rows:
-        data.append(total_row(columns, totals))
-
-    # Excel refuses sheet names over 31 characters; the dates are in the file name
-    xlsx = make_xlsx(
-        data, "Content delivery", column_widths=[c["width"] // 7 for c in columns]
-    )
-    suffix = f"-{frappe.scrub(customer)}" if customer else ""
-    frappe.response.filename = f"content-delivery-{from_date}-to-{to_date}{suffix}.xlsx"
-    frappe.response.filecontent = xlsx.getvalue()
-    frappe.response.type = "binary"
-
-
-def get_totals(rows: list[dict]) -> dict:
-    """The page's headline numbers: sums, plus rates worked out from the sums."""
-    keys = (
-        "planned",
-        "published",
-        "on_time",
-        "late",
-        "overdue",
-        "upcoming",
-        "awaiting_client",
-        "planning",
-        "review",
-        "ready",
-    )
-    totals = {key: sum(r[key] for r in rows) for key in keys}
-    totals["promised"] = sum(r["promised"] or 0 for r in rows) or None
-    totals["customer"] = _("Total")
-    totals["health"] = None
-    totals["on_time_pct"] = percent(totals["on_time"], totals["published"])
-    # the average over every timed approval, not an average of customer averages
-    approvals = sum(r["approval_count"] for r in rows)
-    totals["avg_approval_hours"] = (
-        round_half_up(sum(r["approval_hours"] for r in rows) / approvals, 1)
-        if approvals
-        else None
-    )
-    due = totals["planned"] - totals["upcoming"]
-    totals["delivered_pct"] = percent(totals["on_time"] + totals["late"], due)
-    totals["due"] = due
-    return totals
-
-
-def total_row(columns: list[dict], totals: dict) -> list:
-    return [totals.get(c["fieldname"]) for c in columns]
-
-
-def pct_text(value) -> str:
-    return "—" if value is None else f"{value}%"
-
-
-def summary_lines(t: dict) -> list[str]:
-    """The headline the page shows above the table, as plain sentences."""
-    return [
-        _("{0} delivered: {1} of {2} posts due are published.").format(
-            pct_text(t["delivered_pct"]), t["published"], t["due"]
-        ),
-        _("Published on time {0}, late {1}, overdue {2}, not due yet {3}.").format(
-            t["on_time"], t["late"], t["overdue"], t["upcoming"]
-        ),
-        _("On time {0}. Awaiting client {1}. Average approval {2}.").format(
-            pct_text(t["on_time_pct"]),
-            t["awaiting_client"],
-            "—" if t["avg_approval_hours"] is None else f"{t['avg_approval_hours']} h",
-        ),
-        _("Planning {0}, in review {1}, ready {2}, published {3}.").format(
-            t["planning"], t["review"], t["ready"], t["published"]
-        ),
-    ]
-
-
-@frappe.whitelist()
-def export_pdf(from_date: str, to_date: str, customer: str | None = None):
-    """The delivery report as a PDF download (a print-ready page without wkhtmltopdf)."""
-    frappe.has_permission("HD Content Post", "read", throw=True)
-    filters = frappe._dict(from_date=from_date, to_date=to_date, customer=customer)
-    columns = get_columns()
-    rows = get_rows(filters)
-    totals = get_totals(rows)
-    suffix = f"-{frappe.scrub(customer)}" if customer else ""
-    send_report_pdf(
-        "helpdesk/helpdesk/report/content_delivery/content_delivery_pdf.html",
-        {
-            "title": _("Content delivery report"),
-            "period": _("{0} to {1}").format(
-                formatdate(from_date), formatdate(to_date)
-            ),
-            "customer": customer,
-            "columns": [frappe._dict(c) for c in columns],
-            "rows": [[row.get(c["fieldname"]) for c in columns] for row in rows],
-            "total": total_row(columns, totals),
-            "summary": summary_lines(totals) if rows else [],
-            "health_keys": [row["health_key"] for row in rows],
-        },
-        f"content-delivery-{from_date}-to-{to_date}{suffix}",
-    )
