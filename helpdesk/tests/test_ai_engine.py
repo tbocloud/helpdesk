@@ -7,7 +7,10 @@ breaker, alerts and recovery (docs/ai-providers.md). HTTP is always mocked.
     bench --site <test-site> run-tests --module helpdesk.tests.test_ai_engine
 """
 
+import importlib
 import json
+import subprocess
+import sys
 import time
 from unittest.mock import MagicMock, patch
 
@@ -606,3 +609,25 @@ class TestRedact(FrappeTestCase):
         self.assertEqual(ai_engine.classify(429, "Rate limit reached"), "rate_limit")
         self.assertEqual(ai_engine.classify(402, ""), "billing")
         self.assertEqual(ai_engine.classify(400, "bad messages"), "invalid")
+
+
+class TestTheLibraryLoadsOnFirstUse(FrappeTestCase):
+    def test_the_chatwoot_webhooks_load_without_the_anthropic_library(self):
+        """A cold worker must answer Chatwoot within 5 seconds, or Chatwoot hands the chat to
+        people; importing anthropic alone takes about a second."""
+        code = (
+            "import sys, frappe; frappe.init(site=sys.argv[1], sites_path=sys.argv[2]); "
+            "import helpdesk.api.chatwoot; print('anthropic' in sys.modules)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, frappe.local.site, frappe.local.sites_path],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "False")
+
+    def test_its_names_are_the_library_s_own(self):
+        library = importlib.import_module("anthropic")
+        self.assertIs(ai_engine.anthropic.Anthropic, library.Anthropic)
+        self.assertIs(ai_engine.anthropic.APIStatusError, library.APIStatusError)

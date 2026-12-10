@@ -5,13 +5,13 @@
 prompt caching and token tracking (docs/ai-providers.md)."""
 
 import contextlib
+import importlib
 import json
 import re
 from dataclasses import dataclass, field, replace
 from time import monotonic, perf_counter
 from types import SimpleNamespace
 
-import anthropic
 import frappe
 from frappe import _
 from frappe.utils import (
@@ -22,6 +22,26 @@ from frappe.utils import (
     now_datetime,
     nowdate,
 )
+
+
+class _LoadedOnFirstUse:
+    """A library imported the first time one of its names is read.
+
+    Importing `anthropic` takes about a second on a cold worker, and the Chatwoot webhooks reach
+    this module through the event bridge without ever calling a model. Chatwoot gives up after
+    5 seconds and hands the chat to people, so the library loads only when a model is called."""
+
+    def __init__(self, name: str):
+        self._name = name
+        self._module = None
+
+    def __getattr__(self, attribute: str):
+        if self._module is None:
+            self._module = importlib.import_module(self._name)
+        return getattr(self._module, attribute)
+
+
+anthropic = _LoadedOnFirstUse("anthropic")
 
 # Default model constants (can be overridden in HDS Hub Settings)
 HAIKU_MODEL = "claude-haiku-4-5-20251001"
@@ -1676,7 +1696,7 @@ def create_investigation_session(
     tools,
     initial_messages,
     model=None,
-) -> tuple[anthropic.Anthropic, object]:
+) -> "tuple[anthropic.Anthropic, object]":
     """Create an investigation session with Sonnet.
 
     Args:
