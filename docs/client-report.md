@@ -146,7 +146,7 @@ week, This month, Last month, Custom. Each platform keeps its colour on every ch
 | Reach, Engagements | `current` per platform, the split bar, the change on the period before per platform |
 | Engagement rate | the period's posts' rate, overall and per platform (no change shown: the period before has no post rate to compare) |
 | Daily reach by platform | `series[platform].reach` |
-| Engagement rate by day | `series` engagements ÷ reach per day; a day with no reach shows 0 |
+| Engagement rate by day | `series` engagements ÷ reach per day, only for days that reached at least 20 people (`MIN_RATE_REACH`); other days are a gap (`null` in `WeekLineChart`, "—" in the tooltip). Meta's daily engagements count every interaction on the account, older posts too, so a day that reached 1 person with 6 interactions read as 600% |
 | Follower growth | `series` follows − unfollows, added up from the first day; platforms with `follows_counted` |
 | New followers per week | `series` follows per Monday-to-Sunday week |
 | Engagement rate by post format | `formats`: per platform and kind, interactions ÷ reach of the period's posts |
