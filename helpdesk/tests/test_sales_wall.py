@@ -259,7 +259,13 @@ class TestLeadsStillWork(SalesWallCase):
         def work():
             listed = leads_api.list_leads(view="mine")
             lead = leads_api.get_lead("CRM-LEAD-0101")
-            leads_api.create_lead({"email_id": "bina.exports@example.com", "mobile_no": "9836637037", "lead_name": "Bina Exports"})
+            leads_api.create_lead(
+                {
+                    "email_id": "bina.exports@example.com",
+                    "mobile_no": "9836637037",
+                    "lead_name": "Bina Exports",
+                }
+            )
             leads_api.set_stage("CRM-LEAD-0101", "Contacted", note="Called")
             leads_api.add_note("CRM-LEAD-0101", "Wants a demo")
             return listed, lead

@@ -445,7 +445,7 @@ def weekly_follows(social: dict) -> dict:
     for i, day in enumerate(social["days"]):
         day = getdate(day)
         row = weeks.setdefault(
-            day - timedelta(days=day.weekday()), {p: 0 for p in platforms}
+            day - timedelta(days=day.weekday()), {p: 0 for p in platforms}  # noqa: C420
         )
         for platform in platforms:
             row[platform] += social["series"][platform]["follows"][i]
