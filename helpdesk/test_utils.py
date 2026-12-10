@@ -6353,6 +6353,12 @@ def enable_meta_insights():
     frappe.clear_cache(doctype="HD Meta Settings")
 
 
+def enable_meta_messages():
+    """Switches on Enable Message Counts in HD Meta Settings (after enable_meta_insights)."""
+    frappe.db.set_single_value("HD Meta Settings", "messages_enabled", 1)
+    frappe.clear_cache(doctype="HD Meta Settings")
+
+
 def make_insights_connection(project: str, **values):
     """A Connected HD Meta Connection whose client allowed the insights permissions."""
     return make_meta_connection(project, insights_allowed=1, **values)
@@ -6414,6 +6420,8 @@ def insights_graph_routes(day, **overrides) -> dict:
                 series("page_post_engagements", 150),
                 series("page_daily_follows_unique", 12),
                 series("page_daily_unfollows_unique", 2),
+                series("page_views_total", 90),
+                series("page_total_actions", 7),
             ]
         },
         "GET page-1/published_posts": {
@@ -6568,7 +6576,8 @@ class FakeGraph:
     """Stands in for Meta's Graph API: patch `requests` in the graph client with `patch()`.
 
     `routes` maps "METHOD path-suffix" (for example "POST ig-1/media") to a dict, a list of
-    dicts (one per call, the last repeats) or an exception to raise. Every call is kept in
+    dicts (one per call, the last repeats), a function of the call's params that returns
+    one, or an exception to raise. Every call is kept in
     `calls` as (method, path, params), without the access token."""
 
     def __init__(self, routes: dict | None = None):
@@ -6594,6 +6603,8 @@ class FakeGraph:
         )
         if isinstance(route, list):
             route = route.pop(0) if len(route) > 1 else route[0]
+        if callable(route):
+            route = route(params)
         if isinstance(route, Exception):
             raise route
         status = route.get("_status", 200)

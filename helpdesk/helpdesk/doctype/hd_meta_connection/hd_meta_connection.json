@@ -205,6 +205,20 @@
 			"fieldtype": "Small Text",
 			"label": "Insights Unavailable",
 			"read_only": 1
+		},
+		{
+			"fieldname": "messages_allowed",
+			"fieldtype": "Check",
+			"label": "Messages Allowed",
+			"read_only": 1,
+			"description": "The client allowed pages_messaging, pages_manage_metadata and instagram_manage_messages"
+		},
+		{
+			"fieldname": "audience",
+			"fieldtype": "Long Text",
+			"label": "Audience",
+			"read_only": 1,
+			"description": "Instagram followers by age, gender and city at the last sync (JSON)"
 		}
 	],
 	"actions": [],
@@ -213,7 +227,7 @@
 	"engine": "InnoDB",
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-08 12:00:00.000000",
+	"modified": "2026-12-10 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meta Connection",
@@ -250,8 +264,10 @@
 		"insights_section",
 		"insights_allowed",
 		"insights_synced_on",
+		"messages_allowed",
 		"column_break_insights",
 		"insights_error",
-		"insights_unavailable"
+		"insights_unavailable",
+		"audience"
 	]
 }

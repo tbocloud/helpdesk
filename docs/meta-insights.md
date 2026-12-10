@@ -31,13 +31,29 @@ and publishes; `HD Meta Connection.insights_allowed` stays off. `pages_read_user
 `insights_allowed`: without it only the Facebook posts are missing (Meta answers the post
 list with "(#10) This endpoint requires the 'pages_read_user_content' permission").
 
+### Message counts (a second switch)
+
+The Delivery report counts the messages people sent each account. Meta gives them only
+through the Conversations API, which needs more: `pages_messaging`,
+`pages_manage_metadata` and `instagram_manage_messages` (`connect.MESSAGING_SCOPES`)
+approved in App Review, a verified business, and the client's Page role with the
+Messaging task.
+
+1. A System Manager turns on **Settings → Meta → Count messages**
+   (`HD Meta Settings.messages_enabled`; it needs reach reports on).
+2. Clients connect Meta again and allow the messaging permissions;
+   `HD Meta Connection.messages_allowed` records that they did.
+
+Without either, the report shows N/A for messages with the reason (switched off, or the
+client hasn't allowed it). Like the insights ones, these permissions are not required.
+
 ## Data
 
 | Doctype | What |
 | --- | --- |
-| **HD Meta Daily Insight** | One row per project, platform and day, named `<project>-<platform>-<day>` so a re-sync updates it. `reach`, `views`, `engagements`, `engaged_accounts`, `profile_visits` and `link_clicks` (the last three Instagram only), `follows`, `unfollows`, `followers` |
+| **HD Meta Daily Insight** | One row per project, platform and day, named `<project>-<platform>-<day>` so a re-sync updates it. `reach`, `views`, `engagements`, `engaged_accounts` (Instagram only), `profile_visits`, `link_clicks`, `messages`, `follows`, `unfollows`, `followers` |
 | **HD Meta Post Insight** | One row per post, named `<platform>-<Meta id>`. `kind` (Image, Carousel, Video, Reel, Story, Text, Other), `posted_on`, `caption`, `permalink`, `thumbnail_url`, `reach`, `views`, `reactions`, `comments`, `shares`, `saves` (Instagram), `clicks` (Facebook), `interactions`, `content_post` (the calendar post the hub published it from), `insights_note`, `last_synced` |
-| **HD Meta Connection** (new fields) | `insights_allowed`, `insights_synced_on`, `insights_error`, `insights_unavailable` (a JSON list of Meta's names of the metrics it refused in the last sync, so the report shows "N/A" instead of a 0) |
+| **HD Meta Connection** (new fields) | `insights_allowed`, `insights_synced_on`, `insights_error`, `insights_unavailable` (a JSON list of Meta's names of the metrics it refused in the last sync, so the report shows "N/A" instead of a 0), `messages_allowed`, `audience` (JSON: the Instagram followers by age, gender and city, `{"Instagram": {"age": {"18-24": n}, "gender": {"F": n}, "city": {"Kochi, Kerala": n}}}`) |
 
 Both doctypes are System Manager only and read-only in the desk; the API reads them after
 its own check. Rows stay when Meta is disconnected and show again once the project
@@ -58,7 +74,8 @@ Nothing runs while the switch is off. An expired token marks the connection Expi
 publishing does. Errors go to `insights_error`, which the report shows.
 
 A sync runs in parts: followers, Facebook days, Facebook posts, Instagram days, Instagram
-posts (`InsightsSync.run_step`). A part Meta refuses (a missing permission) is named in
+posts, the Instagram audience, and the messages of each platform when `messages_allowed`
+(`InsightsSync.run_step`). A part Meta refuses (a missing permission) is named in
 `insights_error` and the other parts still run; an expired token or Meta being down stops
 the sync, since every part would fail the same way. Followers come first: they are one
 cheap call and the report's headline number.
@@ -70,9 +87,11 @@ a metric.
 
 | Level | Call | Metrics |
 | --- | --- | --- |
-| Page, per day | `GET <page>/insights?period=day&since&until` (90 days a call) | `page_total_media_view_unique` (reach), `page_media_view` (views), `page_post_engagements`, `page_daily_follows_unique`, `page_daily_unfollows_unique` |
+| Page, per day | `GET <page>/insights?period=day&since&until` (90 days a call) | `page_total_media_view_unique` (reach), `page_media_view` (views), `page_post_engagements`, `page_daily_follows_unique`, `page_daily_unfollows_unique`, `page_views_total` (profile visits), `page_total_actions` (taps on the Page's contact details and action button, the report's "website clicks") |
 | Instagram, per day | `GET <ig>/insights?metric_type=total_value&period=day`, one call per day | `reach`, `views`, `accounts_engaged`, `total_interactions`, `profile_views` (profile visits), `website_clicks` (taps on the profile's website link, "link clicks"); `follows_and_unfollows` by `follow_type` asked alone (a breakdown fails a call with other metrics; none under 100 followers) |
 | Followers | `GET <page>?fields=followers_count`, `GET <ig>?fields=followers_count` | total now |
+| Instagram audience | `GET <ig>/insights?metric=follower_demographics&period=lifetime&metric_type=total_value&timeframe=this_month&breakdown=age` (then `gender`, `city`) | followers per value; nothing under 100 followers, the top 45 cities only. Each sync replaces `audience` |
+| Messages | `GET <page>/conversations?platform=MESSENGER` (or `INSTAGRAM`), newest first, with `messages.limit(100){created_time,from}`, stopping at the first conversation older than the range | the messages not sent by the Page or the account, per day; every day of the range is written, zeros too |
 | Facebook posts | `GET <page>/published_posts` (with `shares`, `comments.summary(true)`), then `GET <post>/insights` | `post_total_media_view_unique`, `post_media_view`, `post_clicks`, `post_reactions_by_type_total` (added up) |
 | Instagram posts | `GET <ig>/media`, `GET <ig>/stories`, then `GET <media>/insights` | `reach`, `views`, `likes`, `comments`, `shares`, `saved`, `total_interactions`; Stories only `reach`, `views`, `shares`, `total_interactions` |
 
@@ -92,15 +111,18 @@ Decisions:
   page and the PDF say a person reached on two days counts twice.
 - **Thumbnails are Meta's links**, which expire; the page shows a kind icon when one breaks.
 
-## Who sees it, the page and the PDF
+## Who sees it, the pages and the PDF
 
-In [client-report.md](client-report.md). **Sync now** follows
+The Client report and the Delivery report, both in
+[client-report.md](client-report.md). **Sync now** follows
 `can_handle_credentials(project)`, like connecting Meta.
 
 ## Not done
 
-- Audience demographics (age, gender, city), and Facebook Page demographics.
+- Facebook audience: Meta retired the Page demographics (age and gender in March 2024,
+  city in November 2025), so the report says so instead.
+- Messages from before the client allowed the messaging permissions: the first sync after
+  reads the last 90 days, but conversations Meta no longer lists are gone.
 - Paid reach: boosts keep their own numbers on `HD Meta Boost` (meta-publishing.md, Phase 2).
 - A client-facing view in the portal (client-report.md, phase 2); the PDF is what clients
   get.
-- Facebook Page visits and Facebook link clicks are not read.

@@ -16,6 +16,7 @@
 		"engaged_accounts",
 		"profile_visits",
 		"link_clicks",
+		"messages",
 		"follows",
 		"unfollows",
 		"followers"
@@ -88,13 +89,13 @@
 			"label": "Engaged Accounts"
 		},
 		{
-			"description": "Instagram only: visits to the profile",
+			"description": "Visits to the profile (Instagram) or views of the Page (Facebook)",
 			"fieldname": "profile_visits",
 			"fieldtype": "Int",
 			"label": "Profile Visits"
 		},
 		{
-			"description": "Instagram only: taps on the profile's website link",
+			"description": "Taps on the profile's website link (Instagram) or clicks on the Page's contact info and action button (Facebook)",
 			"fieldname": "link_clicks",
 			"fieldtype": "Int",
 			"label": "Link Clicks"
@@ -114,11 +115,17 @@
 			"fieldname": "followers",
 			"fieldtype": "Int",
 			"label": "Followers"
+		},
+		{
+			"fieldname": "messages",
+			"fieldtype": "Int",
+			"label": "Messages",
+			"description": "Messages people sent the Page (Messenger) or the account (Instagram Direct) that day"
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-08 12:00:00.000000",
+	"modified": "2026-12-10 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meta Daily Insight",

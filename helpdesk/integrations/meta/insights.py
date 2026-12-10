@@ -55,6 +55,10 @@ PAGE_METRICS = {
     "engagements": "page_post_engagements",
     "follows": "page_daily_follows_unique",
     "unfollows": "page_daily_unfollows_unique",
+    # views of the Page, and clicks on its contact info and action button: the nearest
+    # Facebook has to Instagram's profile visits and website taps
+    "profile_visits": "page_views_total",
+    "link_clicks": "page_total_actions",
 }
 # Instagram account insights, metric_type=total_value, asked one day at a time
 INSTAGRAM_METRICS = {
@@ -85,6 +89,16 @@ INSTAGRAM_POST_METRICS = {
     "interactions": "total_interactions",
 }
 STORY_METRICS = ("reach", "views", "shares", "interactions")
+# Instagram followers by age, gender and city (Meta's follower_demographics); Meta needs
+# a timeframe, gives the top 45 of each and nothing below 100 followers. Facebook's were
+# retired (age and gender in March 2024, city in November 2025).
+AUDIENCE_METRIC = "follower_demographics"
+AUDIENCE_BREAKDOWNS = ("age", "gender", "city")
+AUDIENCE_TIMEFRAME = "this_month"
+# the Conversations API's name for each platform's inbox
+INBOXES = {FACEBOOK: "MESSENGER", INSTAGRAM: "INSTAGRAM"}
+# the newest messages read per conversation; a busier thread is undercounted
+MESSAGES_PER_THREAD = 100
 
 
 # --------------------------------------------------------------- who and when --
@@ -205,6 +219,12 @@ class InsightsSync:
             steps += [
                 lambda: self.sync_instagram_days(first, last),
                 lambda: self.sync_instagram_posts(since),
+                self.sync_audience,
+            ]
+        if self.connection.messages_allowed:
+            steps += [
+                lambda platform=platform: self.sync_messages(platform, first, last)
+                for platform in self.platforms()
             ]
         for step in steps:
             self.run_step(step)
@@ -219,6 +239,9 @@ class InsightsSync:
             if e.token_expired or e.transient:
                 raise
             self.refused.append(e.user_message)
+
+    def platforms(self) -> list[str]:
+        return [FACEBOOK] + ([INSTAGRAM] if self.connection.instagram_user_id else [])
 
     # -- days
 
@@ -278,16 +301,11 @@ class InsightsSync:
             if e.transient or e.token_expired:
                 raise
             return {}
-        item = next(
-            (i for i in data or [] if i.get("name") == "follows_and_unfollows"), {}
-        )
-        values = {}
-        for breakdown in (item.get("total_value") or {}).get("breakdowns") or []:
-            for result in breakdown.get("results") or []:
-                kind = (result.get("dimension_values") or [None])[0]
-                if kind in FOLLOW_TYPES:
-                    values[FOLLOW_TYPES[kind]] = cint(result.get("value"))
-        return values
+        return {
+            FOLLOW_TYPES[kind]: count
+            for kind, count in breakdown_counts(data, "follows_and_unfollows").items()
+            if kind in FOLLOW_TYPES
+        }
 
     def record_followers(self, day):
         """Meta only tells today's follower total, so each sync writes it on the last day
@@ -303,6 +321,58 @@ class InsightsSync:
             self.save_day(
                 INSTAGRAM, day, {"followers": cint(account.get("followers_count"))}
             )
+
+    def sync_audience(self):
+        """Instagram followers by age, gender and city, kept on the connection as JSON;
+        cleared when Meta gives nothing (under 100 followers)."""
+        audience = {}
+        for breakdown in AUDIENCE_BREAKDOWNS:
+            try:
+                data = self.graph.get(
+                    f"{self.connection.instagram_user_id}/insights",
+                    metric=AUDIENCE_METRIC,
+                    period="lifetime",
+                    metric_type="total_value",
+                    timeframe=AUDIENCE_TIMEFRAME,
+                    breakdown=breakdown,
+                ).get("data")
+            except MetaError as e:
+                if not refused_metric(e):
+                    raise
+                self.skipped.add(AUDIENCE_METRIC)
+                return
+            counts = breakdown_counts(data, AUDIENCE_METRIC)
+            if counts:
+                audience[breakdown] = counts
+        self.connection.db_set(
+            "audience",
+            json.dumps({INSTAGRAM: audience}) if audience else None,
+            update_modified=False,
+        )
+
+    def sync_messages(self, platform: str, first, last):
+        """Messages people sent the Page (Messenger) or the account (Instagram Direct),
+        per day. Every day read is written, so a day with none is a real 0."""
+        own = {self.connection.facebook_page_id, self.connection.instagram_user_id}
+        threads = self.pages(
+            f"{self.connection.facebook_page_id}/conversations",
+            stop=lambda thread: getdate(thread["updated_time"][:10]) < first,
+            platform=INBOXES[platform],
+            fields="updated_time,"
+            f"messages.limit({MESSAGES_PER_THREAD}){{created_time,from}}",
+        )
+        counts: dict = {}
+        for thread in threads:
+            for message in (thread.get("messages") or {}).get("data") or []:
+                if (message.get("from") or {}).get("id") in own:
+                    continue
+                day = getdate(meta_datetime(message["created_time"]))
+                if first <= day <= last:
+                    counts[day] = counts.get(day, 0) + 1
+        day = first
+        while day <= last:
+            self.save_day(platform, day, {"messages": counts.get(day, 0)})
+            day = getdate(add_days(day, 1))
 
     def save_day(self, platform: str, day, values: dict):
         name = HDMetaDailyInsight.key(self.connection.project, platform, day)
@@ -517,6 +587,19 @@ def instagram_kind(media: dict) -> str:
     return {"IMAGE": "Image", "CAROUSEL_ALBUM": "Carousel", "VIDEO": "Video"}.get(
         media.get("media_type"), "Other"
     )
+
+
+def breakdown_counts(data, metric: str) -> dict[str, int]:
+    """{value: count} of a total_value insight split by one breakdown; the breakdown's
+    value is the last of each result's dimension_values (the first can be the timeframe)."""
+    item = next((i for i in data or [] if i.get("name") == metric), {})
+    counts = {}
+    for breakdown in (item.get("total_value") or {}).get("breakdowns") or []:
+        for result in breakdown.get("results") or []:
+            key = (result.get("dimension_values") or [None])[-1]
+            if key:
+                counts[key] = cint(result.get("value"))
+    return counts
 
 
 def refused_metric(error: MetaError) -> bool:

@@ -83,7 +83,10 @@ settings, `ADS_SCOPES` (`ads_management`, `ads_read`) are asked for too (`connec
 clients without ads keep exactly these Phase 1 ones. With **Enable reach reports** on,
 `INSIGHTS_SCOPES` (`read_insights`, `instagram_manage_insights`) and `POST_LIST_SCOPES`
 (`pages_read_user_content`) are asked for as well, for the
-Client report; declining them doesn't stop the connection (docs/meta-insights.md).
+Client report; declining them doesn't stop the connection (docs/meta-insights.md). With
+**Count messages** on too, `MESSAGING_SCOPES` (`pages_messaging`, `pages_manage_metadata`,
+`instagram_manage_messages`) are asked for, for the Delivery report's message counts; they
+aren't required either.
 
 ## Publishing
 

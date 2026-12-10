@@ -33,7 +33,7 @@
           :label="__('Sync now')"
           :tooltip="__('Read the last 90 days from Meta again')"
           :loading="syncing"
-          @click="syncNow"
+          @click="state.syncNow"
         >
           <template #prefix
             ><LucideRefreshCw class="size-[18px]" aria-hidden="true"
@@ -44,7 +44,7 @@
           :label="__('Download PDF')"
           :tooltip="__('Download this report as a PDF to send to the client')"
           :disabled="!data?.report"
-          @click="downloadPdf"
+          @click="state.downloadPdf"
         >
           <template #prefix
             ><LucideFileText class="size-[18px]" aria-hidden="true"
@@ -55,50 +55,7 @@
 
     <div class="relative flex-1 overflow-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
-        <div
-          class="flex flex-wrap items-end gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
-        >
-          <div class="w-full sm:w-72">
-            <FormControl
-              v-model="filters.customer"
-              type="select"
-              size="md"
-              :label="__('Client')"
-              :options="clientOptions"
-              :disabled="!clientOptions.length"
-            />
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <span class="text-xs text-ink-gray-5">{{ __("Period") }}</span>
-            <TabButtons
-              :model-value="filters.period"
-              :aria-label="__('Period')"
-              :options="periodOptions"
-              @update:model-value="setPeriod"
-            />
-          </div>
-          <template v-if="filters.period === 'custom'">
-            <div class="w-full sm:w-44">
-              <FormControl
-                v-model="filters.from_date"
-                type="date"
-                size="md"
-                :label="__('From')"
-              />
-            </div>
-            <div class="w-full sm:w-44">
-              <FormControl
-                v-model="filters.to_date"
-                type="date"
-                size="md"
-                :label="__('To')"
-              />
-            </div>
-          </template>
-          <span class="pb-2.5 text-[13px] text-ink-gray-6">{{
-            periodLabel
-          }}</span>
-        </div>
+        <SocialReportFilters :state="state" />
 
         <div
           v-if="report.error"
@@ -141,64 +98,16 @@
             class="flex flex-col gap-4 transition-opacity"
             :class="report.loading ? 'opacity-60' : ''"
           >
-            <!-- why some social numbers are missing, and what to do about it -->
-            <p
-              v-if="!social"
-              class="flex items-start gap-2 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3.5 text-p-sm text-ink-gray-7"
-            >
-              <LucideInfo class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              {{
+            <MetaAccountNotices
+              :accounts="accounts"
+              :has-social="!!social"
+              :insights-enabled="data.insights_enabled"
+              :no-social-text="
                 __(
-                  "No social media account is connected for this client, so only the content calendar is reported. Connect Meta from the client's project, on its Meta tab."
+                  'No social media account is connected for this client, so only the content calendar is reported. Connect Meta from the client\'s project, on its Meta tab.'
                 )
-              }}
-            </p>
-            <p
-              v-else-if="!data.insights_enabled"
-              class="flex items-start gap-2 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3.5 text-p-sm text-ink-gray-7"
-            >
-              <LucideInfo class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              {{
-                __(
-                  "Reach reports are off, so no new numbers come from Meta. A System Manager turns them on in Settings → Meta once Meta has approved the insights permissions."
-                )
-              }}
-            </p>
-            <div
-              v-for="account in accountNotices"
-              :key="account.project"
-              class="flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3.5 text-p-sm text-ink-gray-8"
-              :class="
-                account.tone === 'info' ? 'bg-info-soft' : 'bg-warning-soft'
               "
-              :role="account.tone === 'info' ? 'status' : 'alert'"
-            >
-              <span class="flex items-start gap-2">
-                <component
-                  :is="
-                    account.tone === 'info' ? LucideClock : LucideTriangleAlert
-                  "
-                  class="mt-0.5 size-4 shrink-0"
-                  :class="
-                    account.tone === 'info' ? 'text-info' : 'text-warning'
-                  "
-                  aria-hidden="true"
-                />
-                <span>
-                  <b class="font-semibold">{{ account.name }}:</b>
-                  {{ account.text }}
-                </span>
-              </span>
-              <Button
-                v-if="account.fix"
-                size="sm"
-                :label="__('Open the Meta tab')"
-                :route="{
-                  name: 'TaskyMeta',
-                  params: { projectId: account.project },
-                }"
-              />
-            </div>
+            />
 
             <section
               v-if="data.report.highlights.length"
@@ -600,20 +509,10 @@ import WeekLineChart, {
 } from "@/pages/sales-dashboard/WeekLineChart.vue";
 import { __ } from "@/translation";
 import { dateFormat, errorText } from "@/utils";
-import {
-  Button,
-  call,
-  createResource,
-  dayjs,
-  FormControl,
-  TabButtons,
-  toast,
-} from "frappe-ui";
-import { computed, reactive, ref, useId, watch, type Component } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { Button, TabButtons } from "frappe-ui";
+import { computed, reactive, ref, toRefs, useId, type Component } from "vue";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideCircleCheck from "~icons/lucide/circle-check";
-import LucideClock from "~icons/lucide/clock";
 import LucideExternalLink from "~icons/lucide/external-link";
 import LucideEye from "~icons/lucide/eye";
 import LucideFileText from "~icons/lucide/file-text";
@@ -632,99 +531,16 @@ import LucideUserPlus from "~icons/lucide/user-plus";
 import LucideUserRound from "~icons/lucide/user-round";
 import LucideUsers from "~icons/lucide/users";
 import { formatCount } from "./boost";
-
-type Platform = "Facebook" | "Instagram";
-type Metric = "reach" | "views" | "engagements";
-type Period =
-  | "this_week"
-  | "last_week"
-  | "this_month"
-  | "last_month"
-  | "custom";
-type Tone = "good" | "attention" | "info";
-
-interface Account {
-  project: string;
-  facebook_page_name: string | null;
-  instagram_username: string | null;
-  insights_allowed: boolean;
-  insights_synced_on: string | null;
-  insights_error: string | null;
-  can_sync: boolean;
-}
-interface Totals {
-  reach: number;
-  views: number;
-  engagements: number;
-  profile_visits: number;
-  link_clicks: number;
-  net_follows: number;
-}
-interface ContentTotals {
-  posts: number;
-  videos: number;
-  video_views: number;
-  likes: number;
-  comments: number;
-  shares: number;
-  saves: number;
-}
-interface PlatformSummary {
-  platform: Platform;
-  current: Totals;
-  previous: Totals | null;
-  followers: number | null;
-  follows_counted: boolean;
-  content: ContentTotals;
-  engagement_rate: number | null;
-}
-interface Post {
-  name: string;
-  platform: Platform;
-  kind: string | null;
-  posted_on: string;
-  caption: string | null;
-  permalink: string | null;
-  thumbnail_url: string | null;
-  reach: number;
-  interactions: number;
-  content_post: string | null;
-  insights_note: string | null;
-}
-interface Social {
-  platforms: PlatformSummary[];
-  days: string[];
-  series: Record<Platform, Record<Metric, number[]>>;
-  posts: Post[];
-  lowest: Post[];
-  post_count: number;
-  content: ContentTotals;
-  kinds: { kind: string; posts: number; average_reach: number }[];
-  engagement_rate: number | null;
-  unavailable: Partial<Record<string, string>>;
-}
-interface Calendar {
-  summary: {
-    posts: number;
-    published: number;
-    missed: number;
-    upcoming: number;
-    on_time_pct: number | null;
-  };
-  approvals: Record<string, number>;
-  tasks: { pending: number; overdue: number };
-}
-interface ClientReport {
-  insights_enabled: boolean;
-  clients: { customer: string; accounts: number }[];
-  selected: string | null;
-  report: {
-    accounts: Account[];
-    social: Social | null;
-    calendar: Calendar;
-    highlights: { tone: Tone; text: string }[];
-  } | null;
-}
+import MetaAccountNotices from "./components/MetaAccountNotices.vue";
+import SocialReportFilters from "./components/SocialReportFilters.vue";
+import {
+  type Metric,
+  type Platform,
+  type PlatformSummary,
+  type Totals,
+  type Tone,
+} from "./socialReport";
+import { useSocialReport } from "./useSocialReport";
 
 // one accent and a neutral: the legend names each line, so colour is never the only cue
 const PLATFORM_COLORS: Record<Platform, string> = {
@@ -756,8 +572,6 @@ const TONES: Record<Tone, { icon: Component; ink: string; label: string }> = {
 // the server keeps more for the PDF
 const VISIBLE_POSTS = 10;
 
-const route = useRoute();
-const router = useRouter();
 const ids = {
   highlights: useId(),
   daily: useId(),
@@ -766,157 +580,14 @@ const ids = {
   calendar: useId(),
 };
 
-// -- the client and the period
+// -- the client, the period and the report
 
-const periodOptions = computed(() => [
-  { label: __("This week"), value: "this_week" },
-  { label: __("Last week"), value: "last_week" },
-  { label: __("This month"), value: "this_month" },
-  { label: __("Last month"), value: "last_month" },
-  { label: __("Custom"), value: "custom" },
-]);
-
-// weeks run Monday to Sunday, whatever dayjs's locale says
-function mondayOf(day: dayjs.Dayjs) {
-  return day.subtract((day.day() + 6) % 7, "day").startOf("day");
-}
-function periodRange(period: Exclude<Period, "custom">): [string, string] {
-  const today = dayjs();
-  const [from, to] = {
-    this_week: [mondayOf(today), mondayOf(today).add(6, "day")],
-    last_week: [
-      mondayOf(today).subtract(7, "day"),
-      mondayOf(today).subtract(1, "day"),
-    ],
-    this_month: [today.startOf("month"), today.endOf("month")],
-    last_month: [
-      today.subtract(1, "month").startOf("month"),
-      today.subtract(1, "month").endOf("month"),
-    ],
-  }[period];
-  return [from.format("YYYY-MM-DD"), to.format("YYYY-MM-DD")];
-}
-
-// a link keeps its period: ?period=last_week, or ?period=custom&from=…&to=…
-function startFilters() {
-  const asked = String(route.query.period || "");
-  const custom =
-    asked === "custom" &&
-    dayjs(String(route.query.from)).isValid() &&
-    dayjs(String(route.query.to)).isValid();
-  const period = (
-    custom ||
-    periodOptions.value.some((o) => o.value === asked && o.value !== "custom")
-      ? asked
-      : "this_month"
-  ) as Period;
-  const [from_date, to_date] = custom
-    ? [String(route.query.from), String(route.query.to)]
-    : periodRange(period as Exclude<Period, "custom">);
-  return {
-    customer: String(route.query.customer || ""),
-    period,
-    from_date,
-    to_date,
-  };
-}
-const filters = reactive(startFilters());
-
-function setPeriod(period: Period) {
-  filters.period = period;
-  if (period !== "custom")
-    [filters.from_date, filters.to_date] = periodRange(period);
-}
-
-const periodLabel = computed(() => {
-  const from = dayjs(filters.from_date);
-  const to = dayjs(filters.to_date);
-  if (!from.isValid() || !to.isValid()) return "";
-  return `${from.format("D MMM")} – ${to.format("D MMM YYYY")}`;
-});
-
-const report = createResource({
-  url: "helpdesk.api.client_report.get_client_report",
-  makeParams: () => ({
-    from_date: filters.from_date,
-    to_date: filters.to_date,
-    ...(filters.customer ? { customer: filters.customer } : {}),
-  }),
-  auto: true,
-  onSuccess(result: ClientReport) {
-    // the server picks the first client when none was asked for
-    if (result.selected) filters.customer = result.selected;
-    loadedFor = filtersKey();
-  },
-});
-
-// what the shown report was loaded for, so taking the server's pick doesn't load it again
-let loadedFor = "";
-function filtersKey() {
-  return [filters.customer, filters.from_date, filters.to_date].join("|");
-}
-
-watch(filters, () => {
-  router.replace({
-    query: {
-      ...(filters.customer ? { customer: filters.customer } : {}),
-      period: filters.period,
-      ...(filters.period === "custom"
-        ? { from: filters.from_date, to: filters.to_date }
-        : {}),
-    },
-  });
-  if (filtersKey() !== loadedFor) report.reload();
-});
-
-const data = computed(() => report.data as ClientReport | undefined);
-const social = computed(() => data.value?.report?.social ?? null);
+const state = useSocialReport(
+  ["this_week", "last_week", "this_month", "last_month"],
+  "this_month"
+);
+const { report, data, social, accounts, syncable, syncing } = toRefs(state);
 const calendar = computed(() => data.value!.report!.calendar);
-const accounts = computed(() => data.value?.report?.accounts ?? []);
-
-const clientOptions = computed(() =>
-  (data.value?.clients ?? []).map((c) => ({
-    label: c.accounts
-      ? `${c.customer} · ${__("{0} Meta accounts", String(c.accounts))}`
-      : c.customer,
-    value: c.customer,
-  }))
-);
-
-function accountName(a: Account) {
-  return [
-    a.facebook_page_name,
-    a.instagram_username && `@${a.instagram_username}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-// what stops an account's numbers, one line each
-const accountNotices = computed(() =>
-  accounts.value.flatMap((a) => {
-    const notice = (tone: "info" | "attention", text: string, fix = false) => [
-      { project: a.project, name: accountName(a), tone, text, fix },
-    ];
-    if (!a.insights_allowed)
-      return notice(
-        "attention",
-        __(
-          "the client hasn't allowed Meta to share these numbers. Connect Meta again from the project and allow the insights permissions."
-        ),
-        true
-      );
-    if (a.insights_error) return notice("attention", a.insights_error);
-    if (!a.insights_synced_on)
-      return notice(
-        "info",
-        __(
-          "the first sync is running: the last 90 days arrive in a few minutes. Reload then."
-        )
-      );
-    return [];
-  })
-);
 
 // -- the tiles: both platforms added up, the split underneath
 
@@ -954,18 +625,22 @@ function notAvailable(label: string, icon: Component, reason: string) {
   return { label, icon, value: __("N/A"), sub: reason, delta: null };
 }
 
-function instagramOnly(
+// a number each platform gives on its own: one that can't shows N/A beside the other
+function eachPlatform(
   field: "profile_visits" | "link_clicks",
   label: string,
   icon: Component
 ) {
   const reason = social.value?.unavailable[field];
   if (reason) return notAvailable(label, icon, reason);
+  const given = platforms.value.filter((p) => !p.unavailable[field]);
   return {
     label,
     icon,
-    value: formatCount(instagram.value?.current[field] ?? 0),
-    sub: __("Instagram only: Facebook Pages don't give it here"),
+    value: formatCount(given.reduce((n, p) => n + p.current[field], 0)),
+    sub: split((p) =>
+      p.unavailable[field] ? __("N/A") : formatCount(p.current[field])
+    ),
     ...change(field),
   };
 }
@@ -1026,7 +701,7 @@ const tiles = computed(() => {
       icon: LucideHeart,
       ...change("engagements"),
     },
-    instagramOnly("profile_visits", __("Profile visits"), LucideUserRound),
+    eachPlatform("profile_visits", __("Profile visits"), LucideUserRound),
     {
       label: __("Video views"),
       value: formatCount(content?.video_views ?? 0),
@@ -1036,7 +711,7 @@ const tiles = computed(() => {
       icon: LucidePlay,
       delta: null,
     },
-    instagramOnly("link_clicks", __("Link clicks"), LucideLink),
+    eachPlatform("link_clicks", __("Link clicks"), LucideLink),
   ];
 });
 
@@ -1164,39 +839,4 @@ const approvalStages = computed(() =>
 );
 
 // -- actions
-
-const syncable = computed(() =>
-  accounts.value.filter((a) => a.can_sync && a.insights_allowed)
-);
-const syncing = ref(false);
-async function syncNow() {
-  syncing.value = true;
-  try {
-    await Promise.all(
-      syncable.value.map((a) =>
-        call("helpdesk.api.meta_insights.sync_now", { project: a.project })
-      )
-    );
-    toast.success(
-      __("Syncing the last 90 days from Meta. Reload in a few minutes.")
-    );
-  } catch (e) {
-    toast.error(errorText(e, __("Couldn't start the sync.")));
-  } finally {
-    syncing.value = false;
-  }
-}
-
-function downloadPdf() {
-  if (!data.value?.selected) return;
-  const params = new URLSearchParams({
-    customer: data.value.selected,
-    from_date: filters.from_date,
-    to_date: filters.to_date,
-  });
-  window.open(
-    `/api/method/helpdesk.api.client_report.export_pdf?${params}`,
-    "_blank"
-  );
-}
 </script>

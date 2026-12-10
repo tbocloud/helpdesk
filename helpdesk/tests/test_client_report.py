@@ -8,6 +8,7 @@ from helpdesk.api import client_report
 from helpdesk.integrations.meta import connect, insights
 from helpdesk.test_utils import (
     create_customer,
+    enable_meta_messages,
     make_content_post_due,
     make_content_project,
     make_daily_insight,
@@ -154,24 +155,83 @@ class TestSocial(ClientReportCase):
         )
 
     def test_numbers_meta_cannot_give_say_why(self):
-        unavailable = self.report()["report"]["social"]["unavailable"]
-        self.assertIn("Views replace them", unavailable["impressions"])
-        self.assertNotIn("profile_visits", unavailable)
+        social = self.report()["report"]["social"]
+        self.assertIn("Views replace them", social["unavailable"]["impressions"])
+        self.assertNotIn("profile_visits", social["unavailable"])
 
+        # Instagram refused profile views: N/A there, Facebook still counts
         frappe.db.set_value(
             connect.CONNECTION,
             self.project,
             "insights_unavailable",
             json.dumps(["profile_views"]),
         )
+        social = self.report()["report"]["social"]
+        facebook, instagram = social["platforms"]
+        self.assertIn("didn't give", instagram["unavailable"]["profile_visits"])
+        self.assertNotIn("profile_visits", facebook["unavailable"])
+        self.assertNotIn("profile_visits", social["unavailable"])
+
+        # both refused: the number itself is N/A
+        frappe.db.set_value(
+            connect.CONNECTION,
+            self.project,
+            "insights_unavailable",
+            json.dumps(["profile_views", "page_views_total"]),
+        )
         unavailable = self.report()["report"]["social"]["unavailable"]
-        self.assertIn("no longer gives", unavailable["profile_visits"])
+        self.assertIn("didn't give", unavailable["profile_visits"])
         self.assertNotIn("link_clicks", unavailable)
 
-    def test_without_instagram_its_numbers_are_not_available(self):
-        unavailable = self.report(customer=OTHER)["report"]["social"]["unavailable"]
-        self.assertIn("Only Instagram", unavailable["profile_visits"])
-        self.assertIn("Only Instagram", unavailable["link_clicks"])
+    def test_without_instagram_facebook_gives_profile_visits(self):
+        social = self.report(customer=OTHER)["report"]["social"]
+        self.assertNotIn("profile_visits", social["unavailable"])
+        self.assertEqual([p["platform"] for p in social["platforms"]], ["Facebook"])
+
+    def test_the_delivery_report_sections(self):
+        social = self.report()["report"]["social"]
+        self.assertEqual(
+            [p["name"] for p in social["by_engagement"]],
+            ["Instagram-m-1", "Facebook-p-1"],
+        )
+        # interactions per person reached, by platform and kind of post
+        self.assertEqual(
+            [(f["platform"], f["kind"], f["rate"]) for f in social["formats"]],
+            [("Facebook", "Image", 20.0), ("Instagram", "Reel", 10.0)],
+        )
+        weekday = getdate(self.first).weekday()
+        self.assertEqual(
+            [
+                (s["weekday"], s["slot"], s["rate"])
+                for s in social["best_times"]["slots"]
+            ],
+            [(weekday, 3, 10.0), (weekday, 4, 20.0)],
+        )
+        self.assertEqual(social["series"]["Facebook"]["follows"], [3] * 7)
+
+    def test_the_audience_is_instagram_only(self):
+        social = self.report()["report"]["social"]
+        self.assertIn("Facebook", social["audience_unavailable"])
+        self.assertIn("100 followers", social["audience_unavailable"]["Instagram"])
+        frappe.db.set_value(
+            connect.CONNECTION,
+            self.project,
+            "audience",
+            json.dumps({"Instagram": {"age": {"25-34": 120}}}),
+        )
+        social = self.report()["report"]["social"]
+        self.assertEqual(social["audience"], {"Instagram": {"age": {"25-34": 120}}})
+        self.assertNotIn("Instagram", social["audience_unavailable"])
+
+    def test_messages_say_why_they_are_missing(self):
+        def reason():
+            return self.report()["report"]["social"]["unavailable"].get("messages")
+
+        self.assertIn("switched off", reason())
+        enable_meta_messages()
+        self.assertIn("Connect Meta again", reason())
+        frappe.db.set_value(connect.CONNECTION, self.project, "messages_allowed", 1)
+        self.assertIsNone(reason())
 
     def test_instagram_follows_count_from_100_followers(self):
         frappe.db.set_value(
