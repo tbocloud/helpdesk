@@ -16,6 +16,7 @@ from helpdesk.test_utils import (
     make_content_post,
     make_portal_contact,
     make_tasky_user,
+    run_as_user,
     set_content_settings,
 )
 
@@ -24,6 +25,8 @@ OTHER_CUSTOMER = "Gulf Star Logistics"
 CLIENT_EMAIL = "fatima.rashid@alnoor-portal.example"
 SHARED_EMAIL = "marketing@shared-portal.example"
 WRITER = ("writer@agency-portal.example", "Nisha Writer")
+# an agent outside the content team: may open the customer, not change posts
+SUPPORT_AGENT = ("support@agency-portal.example", "Vivek Support")
 
 
 class TestContentPortal(FrappeTestCase):
@@ -438,6 +441,23 @@ class TestManagerApproval(FrappeTestCase):
 
         self.assertEqual(result["approved"], [waiting.name])
 
+    def test_a_rejected_post_cant_be_published_or_approved(self):
+        post = self.post("Eid offer")
+        self.send(post)
+        with self.manager_session():
+            content_portal.reject(post.name, "Wrong offer")
+
+        for status in ("Published", "Approved", "Scheduled"):
+            post = frappe.get_doc("HD Content Post", post.name)
+            post.status = status
+            post.published_url = "https://instagram.example/p/1"
+            with self.assertRaisesRegex(frappe.ValidationError, "rejected"):
+                post.save()
+        # reworked, it goes back to the manager as before
+        post = frappe.get_doc("HD Content Post", post.name)
+        post.status = "Internal Review"
+        post.save()
+
     def test_approval_records_the_decision(self):
         post = self.post("Eid offer")
         self.send(post)
@@ -475,6 +495,12 @@ class TestManagerApproval(FrappeTestCase):
         # and the next portal email shows it as waiting for the client
         access = content_portal.get_portal_access(CUSTOMER)
         self.assertEqual([p.name for p in access["in_review"]], [approved.name])
+        # an agent outside the content team doesn't see the client's posts listed
+        make_tasky_user(*SUPPORT_AGENT)
+        access = run_as_user(
+            SUPPORT_AGENT[0], lambda: content_portal.get_portal_access(CUSTOMER)
+        )
+        self.assertEqual(access["in_review"], [])
 
     def test_portal_email_offers_the_periods_posts_and_sends_the_picked(self):
         picked, other = self.post("Picked"), self.post("Next month", days=40)
