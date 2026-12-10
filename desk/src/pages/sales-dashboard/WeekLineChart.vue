@@ -2,7 +2,7 @@
   <div class="flex flex-col gap-2">
     <!-- the legend: always there for two or more lines, so a line is never told by colour alone -->
     <ul
-      v-if="series.length > 1"
+      v-if="series.length > 1 && !hideLegend"
       class="flex flex-wrap gap-x-4 gap-y-1"
       :aria-label="__('Legend')"
     >
@@ -29,6 +29,7 @@
 import {
   baseOptions,
   categoryAxis,
+  escapeHtml,
   tooltipRow,
   useChartColors,
   valueAxis,
@@ -56,6 +57,10 @@ const props = withDefaults(
     height?: string;
     /** the dayjs format of the days under the chart; a month reads better as dates */
     dayFormat?: string;
+    /** a line under a day's numbers in the tooltip, by the day's index */
+    notes?: string[];
+    /** the page shows the legend itself, beside the chart's title */
+    hideLegend?: boolean;
   }>(),
   { height: "h-56", dayFormat: "ddd" }
 );
@@ -86,7 +91,13 @@ const options = computed(() => {
           .map((line) =>
             tooltipRow(drawColor(line.color), line.name, String(line.values[i]))
           )
-          .join("")}`;
+          .join("")}${
+          props.notes?.[i]
+            ? `<div style="margin-top:4px;opacity:.75">${escapeHtml(
+                props.notes[i]
+              )}</div>`
+            : ""
+        }`;
       },
     },
     xAxis: categoryAxis(c, {

@@ -1309,9 +1309,14 @@ function openPost(name: string) {
   dialogOpen.value = true;
 }
 
-// Missed-post alert emails link to /content?post=<name>
+// Missed-post alert emails link to /content?post=<name>; the Client report links to a
+// client (?customer=) and its tasks (?view=tasks)
 const route = useRoute();
 if (typeof route.query.post === "string") openPost(route.query.post);
+if (typeof route.query.customer === "string")
+  filters.customer = route.query.customer;
+if (VIEWS.some((v) => v.key === route.query.view))
+  view.value = route.query.view as View;
 
 const addOpen = ref(false);
 const addDate = ref("");

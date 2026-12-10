@@ -28,6 +28,10 @@ The person filter (and My posts) also matches the "More people" table (`HD Conte
 which joins it to the query, so the post lists sort on `` `tabHD Content Post`.`publish_on` `` /
 `` `creation` ``: a bare `creation` is ambiguous with the joined table and failed with an Internal
 Server Error (owner's report, 2026-10-14).
+
+A link can open the calendar on a customer (`/content?customer=<name>`) and a view
+(`&view=tasks`, or board, calendar, sheet); the Client report's **Needs attention** cards use
+them. `?post=<name>` opens a post, as before.
 Cancelled posts are hidden unless the status filter asks for them; the Board and Sheet views
 load them and show them behind their own chip. In the Tasks view the person filter keeps the
 tasks assigned to that person, and **My posts** reads **My tasks**.
