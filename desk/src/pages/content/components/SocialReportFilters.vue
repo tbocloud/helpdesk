@@ -45,6 +45,8 @@
     <span class="pb-2.5 text-[13px] text-ink-gray-6">{{
       state.periodLabel
     }}</span>
+    <!-- what the page adds about the period, such as what it is compared with -->
+    <slot />
   </div>
 </template>
 

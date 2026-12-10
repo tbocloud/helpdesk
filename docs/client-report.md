@@ -51,6 +51,43 @@ Days up to yesterday are drawn, since Meta's numbers for today aren't in yet.
 
 ## What it shows
 
+The page follows the owner's mockup (2026-12-10), top to bottom:
+
+1. **Hero** (brand-filled): the title `<client> · <Month> report` (`Week of <day>` for a
+   week, `Report` for Custom), the platforms and the days (`…, so far` while the period is
+   still running, up to yesterday), **Share link** (copies the page's link, which keeps the
+   client and period) and **Download PDF**. **At a glance** is one sentence built from the
+   numbers only: how reach and engagements moved on the period before, and the best post
+   (most reach), its format, platform and reach; without Meta, the calendar's due,
+   published, missed and still to come. Beside it: Reach and Engagements with their change
+   (an arrow and the percentage), and the best post's reach with its platform and format.
+2. **Filter bar** (`SocialReportFilters`, shared with the Delivery report) with, in its slot,
+   *Compared with <dates>* (the same number of days just before) and *Synced from Meta
+   <when>* (the latest `insights_synced_on`).
+3. **Needs attention** (only what is above zero, counted beside the heading): posts that
+   missed their planned day, posts waiting on the client's approval (`with_client`), overdue
+   tasks. Each opens the Content Calendar on the client (`?customer=`), the tasks one on its
+   Tasks view (`?view=tasks`). The mockup's "Send a reminder" isn't offered: the hub has no
+   client reminder yet.
+4. **Audience / Visibility / Engagement**: the account numbers below in three cards, each
+   with its change; Visibility has the Instagram / Facebook reach split as a bar, Engagement
+   the posts' engagement rate and why a profile number is missing.
+5. **<Metric> by day**: Reach, Views or Engagements per platform, a legend with the
+   platforms' icons, and the day's posts in the tooltip ("Reel posted 5:54 pm",
+   `WeekLineChart` `notes`).
+6. **What the posts added up to** and **What works best** (average reach per format, with a
+   tip only when the best format reached at least 1.5× the least per post).
+7. **Top posts**: the 10 with most reach (15 in the PDF): post, platform and time, format,
+   reach, interactions, a link to the post.
+8. **Content calendar**: the posts due as one bar by approval stage with its legend and
+   counts, **Open calendar**, and Due, Published, Still to come, Missed (red when above
+   zero), Open tasks, Overdue tasks (amber when above zero).
+
+Each platform keeps its colour (`--channel-instagram`, `--channel-facebook`) and its icon or
+name beside it; a change is never told by colour alone. The server's highlights and the
+lowest posts are no longer on the page (the hero, Needs attention and Top posts replace
+them); the PDF still has both.
+
 ### Account (Facebook and Instagram added up, the split underneath)
 
 | Tile | From | Not available when |
@@ -74,7 +111,7 @@ for its own N/A.
 Profile visits and link clicks are new fields on `HD Meta Daily Insight`; days synced before
 they existed hold 0 until the next **Sync now** (90 days) reads them again.
 
-### Highlights
+### Highlights (the PDF)
 
 Up to six lines worked out on the server (`client_report.highlights`), each with a tone
 (good, attention, info) and always in words:
@@ -97,7 +134,8 @@ out posts Meta has no numbers for); **What works best** (average reach per kind)
 From the client's calendar posts due in the period (`content_performance.client_delivery`,
 built on `scored_posts` and `summarise`, the same rules as the Performance page):
 
-- **Deliverables**: posts due; **Published**, **On time**, **Missed**, **Upcoming**.
+- **Deliverables**: posts due; **Published**, **On time** (the PDF only), **Missed**,
+  **Upcoming**.
 - **Approvals**: posts by stage: in production (Idea to Manager Approved), waiting on the
   client (Client Review), changes requested, approved or scheduled, published.
 - **Tasks** of those posts: pending (not Completed or Cancelled) and overdue (pending, past
