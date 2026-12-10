@@ -299,7 +299,7 @@
 		},
 		{
 			"default": "0",
-			"description": "Off: nothing changes. On: the AI reads what each new Messages ticket is about (its purpose, HD Inbox Purpose) from the first messages, routes it to the purpose's team and person, and answers per purpose: Off, Suggest or Automatic, set on each purpose (docs/messages.md, Phase 34). Chats are read only while A ticket for every conversation is on; the email accounts below are routed either way. Switching this off stops all of it.",
+			"description": "Off: nothing changes. On: the AI reads what each new Messages ticket is about (its purpose, HD Inbox Purpose) from the first messages, routes it to the purpose's team and person, and answers per purpose: Off, Suggest or Automatic, set on each purpose (docs/messages.md, Phase 34). Chats are read only while A ticket for every conversation is on; the email accounts below are routed either way. Switching this off stops the reading, the routing and the AI's replies by purpose; the monthly WhatsApp warning below still runs while the Messages section is on.",
 			"fieldname": "purposes_on",
 			"fieldtype": "Check",
 			"label": "Read each chat's purpose"
@@ -353,7 +353,7 @@
 		},
 		{
 			"default": "800",
-			"depends_on": "purposes_on",
+			"depends_on": "messages_section",
 			"description": "An Error Log once a month when WhatsApp replies this month reach this many (Meta's free replies: 1,000).",
 			"fieldname": "whatsapp_month_warning",
 			"fieldtype": "Int",
@@ -527,7 +527,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-10 10:00:00.000000",
+	"modified": "2026-12-10 11:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",

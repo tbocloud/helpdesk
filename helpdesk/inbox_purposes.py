@@ -341,9 +341,12 @@ def handle(conversation, message: dict) -> bool:
                 )
             )
             conversation.row.reload()
-            if not conversation.row.get("purpose"):
-                # nothing was read: the chat goes on as it would without purposes (the bridge's
-                # answer_first), not by the fallback purpose's mode
+            row = conversation.row
+            if not row.get("purpose") or row.get("purpose_ticket") != ticket:
+                # nothing was read for this ticket (a new ticket after an earlier one's purpose):
+                # the chat goes on as it would without purposes (the bridge's answer_first), not
+                # by the fallback's or the earlier ticket's mode. A failed re-read of the same
+                # ticket keeps its purpose and mode.
                 return False
     if conversation.in_support() or cint(conversation.row.get("spam")):
         # moved to Support (the AI said its last line) or closed as spam: nothing more to say
@@ -599,23 +602,22 @@ def give(
 ):
     """`person` takes the ticket; the assignments a rule or the automation made go. A person's
     own assignment (I'll answer, Assign) stays unless `replace_people`. Without anyone to give it
-    to, the ticket keeps who it has, but for a rule's or the automation's assignment to someone
-    outside `team` (the chat moved to it): that would keep a chat only `team` sees open to them."""
+    to, the ticket keeps who it has, but for assignments to someone outside `team` (the chat
+    moved to it): a rule's or the automation's go, and with `replace_people` (a person moved it)
+    people's own too. Either would keep a chat only `team` sees open to them."""
     from helpdesk.automation import automation_user
-    from helpdesk.utils import add_assignment, remove_assignment
+    from helpdesk.utils import add_assignment
 
     if not person:
         if team:
-            drop_machine_outsiders(ticket, team)
+            drop_outsiders(ticket, team, people_too=replace_people)
         return
     if not replace_people and person_has_it(ticket):
         return
     todos = open_todos(ticket)
     for todo in todos:
         if todo.allocated_to != person:
-            remove_assignment(
-                TICKET, str(ticket), todo.allocated_to, ignore_permissions=True
-            )
+            cancel_todo(ticket, todo)
     if person not in {t.allocated_to for t in todos}:
         add_assignment(
             {
@@ -628,19 +630,25 @@ def give(
         )
 
 
-def drop_machine_outsiders(ticket: str, team: str):
+def drop_outsiders(ticket: str, team: str, people_too: bool = False):
     """The assignments a rule or the automation made to people not in `team` go; a person's own
-    (I'll answer, Assign) stays."""
-    from helpdesk.utils import remove_assignment
-
+    (I'll answer, Assign) stays, unless `people_too`."""
     machines = machine_users()
     members = set(frappe.get_all(MEMBER, filters={"parent": team}, pluck="user"))
     for todo in open_todos(ticket):
         made_by_machine = todo.assignment_rule or todo.assigned_by in machines
-        if made_by_machine and todo.allocated_to not in members:
-            remove_assignment(
-                TICKET, str(ticket), todo.allocated_to, ignore_permissions=True
-            )
+        if (people_too or made_by_machine) and todo.allocated_to not in members:
+            cancel_todo(ticket, todo)
+
+
+def cancel_todo(ticket: str, todo):
+    """That open assignment (ToDo) withdrawn, by its name: Frappe's remove by person may pick
+    another of their ToDos on the ticket. The ticket's assignment list follows."""
+    from frappe.desk.form.assign_to import set_status
+
+    set_status(
+        TICKET, str(ticket), todo=todo.name, status="Cancelled", ignore_permissions=True
+    )
 
 
 def machine_users() -> set[str]:
@@ -657,7 +665,7 @@ def open_todos(ticket: str) -> list:
             "reference_name": str(ticket),
             "status": "Open",
         },
-        fields=["allocated_to", "assignment_rule", "assigned_by"],
+        fields=["name", "allocated_to", "assignment_rule", "assigned_by"],
     )
 
 
@@ -1050,7 +1058,8 @@ def keep_files(conversation, ticket: str | None = None) -> int:
     """The customer's files of this ticket (a CV) kept on the ticket too, for a purpose that keeps
     them. Each once. Returns how many were added."""
     ticket = str(ticket or conversation.row.hd_ticket or "")
-    if not ticket or not for_chats(conversation.settings):
+    # purposes on, even without a ticket for every conversation: a person may set Jobs on one
+    if not ticket or not on(conversation.settings):
         return 0
     # the purpose of the ticket the files go on: the chat may have moved on to another ticket and
     # purpose by the time a file's job runs
@@ -1104,7 +1113,7 @@ def files_copied(message_doc):
     from helpdesk.chatwoot_bridge import ChatConversation
 
     settings = frappe.get_cached_doc(SETTINGS)
-    if not for_chats(settings):
+    if not on(settings):
         # purposes switched off: only the message's own copy, as before phase 34
         return
     row = frappe.get_doc(chat_messages.CONVERSATION, message_doc.conversation)
@@ -1255,15 +1264,25 @@ def may_see_message(doc, user: str | None = None) -> bool:
 
 def ticket_condition(user: str, query: str | None) -> str | None:
     """HD Ticket's list query for agents, without the tickets of purposes only another team sees
-    (their own assignments stay; a ticket they raised still opens, by has_permission)."""
+    (those assigned to them, and those they own or raised, stay: has_permission opens them)."""
     hidden = hidden_purposes(user)
     if not hidden:
         return query
     clause = (
         f"({hidden_sql(hidden, '`tabHD Ticket`.custom_purpose')} "
-        f"or {assigned_sql(user, '`tabHD Ticket`.`name`')})"
+        f"or {assigned_sql(user, '`tabHD Ticket`.`name`')} or {own_sql(user)})"
     )
     return f"({query}) and {clause}" if query else clause
+
+
+def own_sql(user: str) -> str:
+    """The tickets the person owns, raised or is the contact of: has_permission opens them, so
+    the lists keep them too."""
+    u = frappe.db.escape(user)
+    return (
+        f"(`tabHD Ticket`.owner = {u} or `tabHD Ticket`.contact = {u} "
+        f"or `tabHD Ticket`.raised_by = {u})"
+    )
 
 
 def chat_condition(user: str) -> str | None:
@@ -1390,6 +1409,15 @@ def route_email(ticket: str):
         frappe.log_error(
             title=_("The purpose of ticket {0} wasn't read").format(doc.name)
         )
+        return
+    # the AI took its time: a manager may have switched purposes off or taken the address off
+    # the list, or staff resolved the ticket, meanwhile. Then nothing is written or closed (the
+    # ticket's row stays locked until the job commits)
+    settings = frappe.get_doc(SETTINGS)
+    if not on(settings) or doc.get("email_account") not in email_accounts(settings):
+        return
+    status = frappe.db.get_value(TICKET, doc.name, "status_category", for_update=True)
+    if status == "Resolved":
         return
     guess = get(reading["purpose"]) if reading and reading.get("purpose") else None
     sure = cint(reading["sure"]) if reading and guess else 0

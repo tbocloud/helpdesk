@@ -244,11 +244,12 @@ about invoice INV-0042", "We sell office chairs", "Win a free iPhone".
 - Change a purpose by hand in the chat's purpose bar: the chat goes to that team and person. **Read again** reads it
   once more.
 
-**2. Suggest mode.** In each chat the reply box holds the AI's draft (blue line "The AI's draft"); nothing went to the
-phone. Send one as it is, edit one, and write your own in a third. *AI draft* makes a fresh one at any time; type in
-the box while it works, and the draft is offered beside the box (*Use the draft*) instead of replacing your words. The AI
-suggests its action where it has one: *Create lead* for the sales chat, *Close as spam* for the spam one; press **Do
-it**.
+**2. Suggest mode.** Set the Sales and Support purposes to Suggest. In each of their chats the reply box holds the
+AI's draft (blue line "The AI's draft"); nothing went to the phone. Send one as it is, edit one, and write your own in a
+third. *AI draft* makes a fresh one at any time; type in the box while it works (or while a new draft comes), and the
+draft is offered beside the box (*Use the draft*) instead of replacing your words. Spam chats get no reply draft: set
+Spam to Suggest and write the spam message again to see its action. The AI suggests its action where it has one:
+*Create lead* for the sales chat, *Close as spam* for the spam one; press **Do it**.
 
 **3. A returning contact reaches the same person.** Reply to a chat from Messages as one tester. Resolve it, then after
 the reopen window (or with another topic, from another chat of the same contact) write again: the new chat goes to

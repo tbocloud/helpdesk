@@ -425,6 +425,11 @@ def _ticket_card(ticket: str | None) -> dict | None:
     }
 
 
+EARLIER_TICKETS_SHOWN = 5
+# read, to leave out those only another team sees
+EARLIER_TICKETS_READ = 50
+
+
 def _earlier_tickets(row) -> list[dict]:
     """The contact's other Messages tickets the person may see, newest first."""
     filters = {
@@ -443,20 +448,20 @@ def _earlier_tickets(row) -> list[dict]:
             "in",
             [t for t in conversations if t and t != row.hd_ticket] or [""],
         ]
-    hidden = inbox_purposes.hidden_purposes()
-    if hidden:
-        # a purpose only another team sees (a job chat): not even its subject
-        filters["custom_purpose"] = ["not in", hidden]
+    tickets = frappe.get_all(
+        "HD Ticket",
+        filters=filters,
+        fields=["name", "subject", "status", "custom_purpose", "_assign"],
+        order_by="creation desc",
+        limit=EARLIER_TICKETS_READ,
+    )
     return [
         {"name": str(t.name), "subject": t.subject, "status": t.status}
-        for t in frappe.get_all(
-            "HD Ticket",
-            filters=filters,
-            fields=["name", "subject", "status"],
-            order_by="creation desc",
-            limit=5,
-        )
-    ]
+        # a purpose only another team sees (a job chat): not even its subject, unless it is
+        # theirs (the ticket's own rule, its assignment included)
+        for t in tickets
+        if inbox_purposes.may_see_ticket(t)
+    ][:EARLIER_TICKETS_SHOWN]
 
 
 # --- the ticket page's chat (phase 39) --------------------------------------------------------------
@@ -1041,7 +1046,18 @@ def set_purpose(name: str, purpose: str) -> dict:
     _require_use()
     chat = _chat(name)
     _require_purposes(chat)
+    _require_ticket_write(chat)
     return inbox_purposes.set_purpose(chat, purpose, frappe.session.user)
+
+
+def _require_ticket_write(chat):
+    """The ticket's own rules, as on the ticket page (and `assign`), before a tool changes its
+    team, people, status or lead."""
+    ticket = chat.row.hd_ticket
+    if ticket and not frappe.has_permission("HD Ticket", "write", doc=str(ticket)):
+        frappe.throw(
+            _("You may not change ticket {0}.").format(ticket), frappe.PermissionError
+        )
 
 
 @frappe.whitelist(methods=["POST"])
@@ -1054,6 +1070,7 @@ def read_again(name: str) -> dict:
     _require_purposes(chat)
     if not chat.row.hd_ticket:
         frappe.throw(_("This chat has no ticket yet."))
+    _require_ticket_write(chat)
     chat.set_values({"purpose_set_by": None})
     reading = inbox_purposes.read_chat(
         chat, str(chat.row.hd_ticket), by=frappe.session.user
@@ -1072,6 +1089,7 @@ def accept_suggestion(name: str) -> dict:
     lead)."""
     _require_use()
     chat = _chat(name)
+    _require_ticket_write(chat)
     done = inbox_purposes.accept_suggestion(chat, frappe.session.user)
     return {"done": done}
 
@@ -1092,6 +1110,7 @@ def create_lead(name: str) -> dict:
     has it; an existing lead with the same phone or email is linked instead."""
     _require_use()
     chat = _chat(name)
+    _require_ticket_write(chat)
     try:
         return inbox_purposes.make_lead(chat, by=frappe.session.user)
     except inbox_purposes.LeadNotMade as e:
@@ -1104,7 +1123,11 @@ def summarise(name: str) -> dict:
     """*Summarise*: the chat in a few lines (the bridge's `summarise`), for the person."""
     _require_use()
     chat = _chat(name)
-    subject, summary = chat.summarise(ai_receptionist.stored_messages(chat))
+    # without an earlier ticket's messages only another team sees (a job chat, now a sales one)
+    hidden = inbox_purposes.hidden_tickets_of(chat.row.name)
+    subject, summary = chat.summarise(
+        ai_receptionist.stored_messages(chat, without_tickets=hidden)
+    )
     return {"subject": subject, "summary": summary}
 
 

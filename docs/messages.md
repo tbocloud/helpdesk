@@ -562,7 +562,9 @@ outside them the AI still answers from knowledge and says when people are back).
 Chats are read only while *A ticket for every conversation* is on; the general addresses' email (below) is routed
 either way. The switch always shows, so a manager can switch it all off. Off, nothing changes: chats go to the front
 desk and the AI answers as in step 8. Every purpose's AI also starts **Off**. If routing fails, the chat stays with
-the front desk and is answered as without purposes (the bridge's first answer), not by the fallback purpose's mode.
+the front desk. A ticket that had no purpose yet (a new chat, or a new ticket after an earlier one's purpose) is answered
+as without purposes (the bridge's first answer), not by the fallback's or the earlier ticket's mode; a failed **Read
+again** of a ticket keeps its purpose, and the AI goes on by that purpose's mode.
 
 ### Purposes are settings (HD Inbox Purpose)
 
@@ -607,7 +609,8 @@ Language, Name and Company given) and the ticket (**Purpose**, **Purpose the AI 
   person working today**, Active before Away (an active agent, not on leave, not Unavailable).
 - The assignment the front desk's rule made gives way. A person's own (I'll answer, Assign) stays, and so does the
   team: the AI never moves a chat someone took. With nobody free in the new team, a rule's or the automation's
-  assignment to someone outside it goes anyway (it would keep a chat only that team sees open to them).
+  assignment to someone outside it goes anyway (it would keep a chat only that team sees open to them); when a
+  person changes the purpose, everyone outside the new team's assignment goes too. Each is withdrawn by its own ToDo.
 - **Salespeople** may take Messages chats: the Sales wall still keeps Support tickets and tasks from them
   (`tasky/permissions.check_sales_assignment`), but a Messages ticket is worked in Messages, which the sales team uses.
 - **Who works Messages:** with purposes on, the members of every purpose's team too (`chat_messages.can_use`).
@@ -641,14 +644,17 @@ the move at once (their choice confirms it).
 
 - A purpose that **keeps the CV**: the customer's files (copied into private Files, step 1) are attached to the ticket
   as well (`keep_files`, also after `chat_messages.copy_files`), by the purpose of the ticket they came in on, and only
-  while purposes are on.
+  while purposes are on (also without *A ticket for every conversation*, for a ticket a person set to Jobs).
 - A purpose **only its team sees**: its chats (Messages, the REST API), their messages and files, and their tickets
   (HD Ticket's list and record permissions) are seen only by that team's members (blank team: the front desk), the
   person who has the chat and System Managers (`hidden_purposes`, `may_see_chat`, `may_see_ticket`,
   `ticket_condition`), while purposes are on. The customer who raised a ticket still sees their own; the customer's
   other managers don't. Each message goes by its own ticket too (`hidden_tickets`, `message_filters`,
   `may_see_message`): when a job chat's ticket has closed and the chat goes on as a sales one, the job ticket's
-  messages and files stay the team's, in Messages, on the ticket page, in the REST API and in *Earlier tickets*.
+  messages and files stay the team's, in Messages, on the ticket page, in the REST API, in *Summarise* and in
+  *Earlier tickets* (which still lists such a ticket for the person it is assigned to). Ticket lists keep the tickets a
+  person owns or raised, as their record permission does. Changing a purpose, **Read again**, **Do it** and *Create
+  lead* need the ticket's write permission, as *Assign* does.
 - Vacancies come from company knowledge (kind *Vacancy*, purpose *Jobs*); no ERP Job Applicant (decision 11).
 
 ### The AI receptionist per purpose (`ai_receptionist.take_turn`)
@@ -691,7 +697,8 @@ people are back ("Our team is away now and back tomorrow at 9:30."), once in 12 
   message at all.
 - **WhatsApp:** the window and limits of step 8 still apply; an Error Log once a month when our WhatsApp replies reach
   *Warn at WhatsApp replies a month* (800 of Meta's 1,000 free). Checked after each AI reply and every hour
-  (`ai_receptionist.check_whatsapp_month`), so people's replies and templates count too.
+  (`ai_receptionist.check_whatsapp_month`), so people's replies and templates count too. It runs while the Messages
+  section is on, with purposes on or off, so its setting shows whenever the section is on.
 - The AI never uses the human-agent tag.
 
 ### Staff tools (Messages)
@@ -712,7 +719,8 @@ people are back ("Our team is away now and back tomorrow at 9:30."), once in 12 
 *Email accounts routed by purpose* (one Email Account per line): a new ticket from one of them is read
 (`inbox_purposes.route_email`, after the commit) and routed the same way: its team, type, priority and person (a
 returning sender's person, else the team's, never the Sales team, who can't take Support tickets; with nobody free,
-the team and purpose are still set). The job checks the switch and the address again before reading. It stays a
+the team and purpose are still set). The job checks the switch and the address again before reading, and once more
+after the AI answers, with the ticket's status: a ticket staff resolved meanwhile is left as it is. It stays a
 Support-section ticket, as email always was. Spam is closed
 (Automatic) or noted (Suggest); a support question stays with the customer's own people; unsure goes to the front desk
 with a note.

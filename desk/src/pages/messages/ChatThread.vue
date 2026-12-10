@@ -756,13 +756,16 @@ async function send() {
   await load(true);
 }
 
-// Suggest mode: the AI's draft fills an empty reply box once; the person edits or sends it
+// Suggest mode: the AI's draft fills an empty reply box once; the person edits or sends it.
+// While they type or write a note, it is offered beside the box instead (laterDraft)
 function offerDraft(text: string) {
   if (!text || text === draftShown) return;
   draftShown = text;
   if (!draft.value.trim() && !asNote.value) {
     draft.value = text;
     fromAI.value = true;
+  } else {
+    laterDraft.value = text;
   }
 }
 

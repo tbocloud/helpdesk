@@ -533,6 +533,7 @@ def stored_messages(
     incoming_only: bool = False,
     first: int | None = None,
     limit: int = 20,
+    without_tickets: list[str] | None = None,
 ) -> list[dict]:
     """The chat's kept messages (HD Chat Message), oldest first, in Chatwoot's shape so the
     prompts and `message_text` read them as they read a webhook's: a ticket's `first` ones, or
@@ -543,6 +544,9 @@ def stored_messages(
     }
     if ticket:
         filters["hd_ticket"] = str(ticket)
+    elif without_tickets:
+        # an earlier ticket only another team sees (inbox_purposes.hidden_tickets_of)
+        filters["hd_ticket"] = ["not in", without_tickets]
     if incoming_only:
         filters["direction"] = "In"
     order = "asc" if first else "desc"

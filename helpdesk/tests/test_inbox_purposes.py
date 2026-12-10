@@ -291,6 +291,10 @@ class TestTheSettings(PurposesCase):
         with open(path) as f:
             fields = {d["fieldname"]: d for d in json.load(f)["fields"]}
         self.assertFalse(fields["purposes_on"].get("depends_on"))
+        # the monthly WhatsApp warning runs with purposes off too: its setting shows
+        self.assertEqual(
+            fields["whatsapp_month_warning"].get("depends_on"), "messages_section"
+        )
 
     def test_the_purpose_reader_left_coming(self):
         from helpdesk import ai_engine
@@ -1042,6 +1046,165 @@ class TestJobs(PurposesCase):
         )
         self.assertEqual(self.ticket_files(), [])
 
+    def test_earlier_tickets_keep_a_job_ticket_given_to_the_person(self):
+        # review of #458: the ticket's own rule, its assignment included
+        from helpdesk.utils import add_assignment
+
+        jobs_ticket, _sales = self.later_sales_ticket()
+        add_assignment(
+            {"assign_to": [self.front], "doctype": "HD Ticket", "name": jobs_ticket},
+            ignore_permissions=True,
+        )
+        try:
+            frappe.set_user(self.front)
+            earlier = api.get_conversation(self.row().name)["earlier"]
+        finally:
+            frappe.set_user("Administrator")
+        self.assertIn(jobs_ticket, [t["name"] for t in earlier])
+
+    def test_summarise_leaves_an_earlier_job_ticket_out(self):
+        # review of #458: the summary reads only the messages the person may see
+        self.later_sales_ticket()
+        ai = FakeAI()
+        try:
+            frappe.set_user(self.front)
+            with patch(SUMMARY_AI, ai), patch(AI_CONFIGURED, return_value=True):
+                api.summarise(self.row().name)
+        finally:
+            frappe.set_user("Administrator")
+        prompt = ai.prompt("summary")
+        self.assertIn("ERPNext for 20 users", prompt)
+        self.assertNotIn("vacancy for an accountant", prompt)
+
+    def test_a_job_ticket_an_agent_raised_stays_in_their_list(self):
+        # review of #458: the list keeps what has_permission opens
+        self.job_chat()
+        ticket = str(self.row().hd_ticket)
+        frappe.db.set_value("HD Ticket", ticket, "raised_by", self.front)
+        try:
+            frappe.set_user(self.front)
+            names = [
+                str(n) for n in frappe.get_list("HD Ticket", pluck="name", limit=0)
+            ]
+        finally:
+            frappe.set_user("Administrator")
+        self.assertIn(ticket, names)
+
+    def test_a_routing_failure_on_a_new_ticket_doesnt_use_the_earlier_purpose(self):
+        # review of #458: the job ticket's purpose, restored by the rollback, isn't the new
+        # ticket's: the chat goes on as without purposes
+        self.job_chat()
+        jobs_ticket = str(self.row().hd_ticket)
+        frappe.db.set_value(
+            "HD Ticket",
+            jobs_ticket,
+            {"status": "Closed", "status_category": "Resolved"},
+        )
+        with patch.object(
+            inbox_purposes, "route", side_effect=frappe.ValidationError("broken")
+        ), patch.object(ai_receptionist, "take_turn") as turn:
+            self.sales_chat(message_id=self.mid + 1)
+        self.assertNotEqual(str(self.row().hd_ticket), jobs_ticket)
+        self.assertEqual(self.row().purpose, self.jobs)
+        turn.assert_not_called()
+
+    def test_a_failed_read_again_keeps_the_tickets_purpose(self):
+        # review of #458: the same ticket's purpose stays, and its mode answers
+        self.job_chat()
+        chat = self.chat()
+        chat.set_values({"purpose_reads": 0})
+        with patch.object(
+            inbox_purposes, "route", side_effect=frappe.ValidationError("broken")
+        ), patch.object(
+            inbox_purposes, "needs_reading", return_value=True
+        ), patch.object(
+            ai_receptionist, "take_turn"
+        ) as turn:
+            self.say(
+                "And the salary?", read=reading(self.jobs, 90), message_id=self.mid + 1
+            )
+        self.assertEqual(self.row().purpose, self.jobs)
+        turn.assert_called_once()
+
+    def test_a_person_moving_the_chat_takes_everyone_outside_the_team_off(self):
+        # review of #458: nobody free in HR, a person's change still takes the others off,
+        # their own assignments too
+        from helpdesk.utils import add_assignment
+
+        self.sales_chat()
+        name = str(self.row().hd_ticket)
+        add_assignment(
+            {"assign_to": [self.front], "doctype": "HD Ticket", "name": name},
+            ignore_permissions=True,
+        )
+        frappe.db.set_value(
+            "ToDo",
+            {"reference_name": name, "allocated_to": self.front},
+            "assigned_by",
+            self.bde,
+        )
+        with patch.object(
+            inbox_purposes, "team_person", return_value=None
+        ), patch.object(inbox_purposes, "returning_person", return_value=None):
+            api.set_purpose(self.row().name, self.jobs)
+        self.assertEqual(
+            frappe.db.get_value("HD Ticket", name, "agent_group"), self.hr_team
+        )
+        self.assertNotIn(self.front, self.assignees())
+        self.assertNotIn(self.bde, self.assignees())
+
+    def test_the_open_assignment_itself_is_withdrawn(self):
+        # review of #458: Frappe's remove by person may pick a finished ToDo of theirs
+        from helpdesk.test_utils import make_ticket
+        from helpdesk.utils import add_assignment
+
+        ticket = make_ticket(subject="A job question")
+        name = str(getattr(ticket, "name", ticket))
+        add_assignment(
+            {"assign_to": [self.front], "doctype": "HD Ticket", "name": name},
+            ignore_permissions=True,
+        )
+        done = frappe.get_doc(
+            {
+                "doctype": "ToDo",
+                "allocated_to": self.front,
+                "reference_type": "HD Ticket",
+                "reference_name": name,
+                "status": "Closed",
+                "description": "An earlier step, done",
+            }
+        ).insert(ignore_permissions=True)
+        # the finished one was edited after the open one was made
+        frappe.db.set_value(
+            "ToDo",
+            done.name,
+            "modified",
+            now_datetime() + timedelta(minutes=5),
+            update_modified=False,
+        )
+        # the clean-up itself: the move's team rule may reopen finished ToDos on its own
+        inbox_purposes.drop_outsiders(name, self.hr_team)
+        self.assertEqual(frappe.db.get_value("ToDo", done.name, "status"), "Closed")
+        self.assertFalse(
+            frappe.db.exists(
+                "ToDo",
+                {"reference_name": name, "allocated_to": self.front, "status": "Open"},
+            )
+        )
+
+    def test_a_cv_is_kept_without_a_ticket_for_every_conversation(self):
+        # review of #458: purposes on, a person may still set Jobs on a chat's ticket
+        self.job_chat()
+        url = self.cv()
+        frappe.db.set_single_value(
+            "HD Chatwoot Settings", "ticket_every_conversation", 0
+        )
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+        inbox_purposes.files_copied(
+            frappe.get_doc(chat_messages.MESSAGE, {"chatwoot_message_id": self.mid})
+        )
+        self.assertEqual(self.ticket_files(), [url])
+
     def listed(self) -> list[str]:
         return [r["name"] for r in api.get_conversations(view="team")["data"]] + [
             r["name"] for r in api.get_conversations(view="waiting")["data"]
@@ -1380,6 +1543,28 @@ class TestStaffTools(PurposesCase):
         # a person's choice is never read again
         self.assertFalse(inbox_purposes.needs_reading(self.chat(), str(ticket.name)))
 
+    def test_the_tools_need_the_tickets_write_permission(self):
+        # review of #458: as Assign does, before the ticket's team, people or status change
+        self.sales_chat()
+        name = self.row().name
+        real = frappe.has_permission
+
+        def no_write(doctype=None, ptype="read", *args, **kwargs):
+            if doctype == "HD Ticket" and ptype == "write":
+                return False
+            return real(doctype, ptype, *args, **kwargs)
+
+        with patch.object(frappe, "has_permission", side_effect=no_write):
+            for tool in (
+                lambda: api.set_purpose(name, self.other),
+                lambda: api.read_again(name),
+                lambda: api.accept_suggestion(name),
+                lambda: api.create_lead(name),
+            ):
+                with self.assertRaises(frappe.PermissionError):
+                    tool()
+        self.assertEqual(self.row().purpose, self.sales)
+
     def test_changing_to_spam_closes_it(self):
         spam = self.purpose("Spam", routing="Close as spam")
         self.sales_chat()
@@ -1491,6 +1676,50 @@ class TestEmail(PurposesCase):
         self.assertIsNone(
             frappe.db.get_value("HD Ticket", ticket.name, "custom_purpose")
         )
+
+    def test_nothing_is_written_when_switched_off_while_the_ai_reads(self):
+        # review of #458: rechecked after the AI, before anything is written or closed
+        spam = self.purpose("Spam", routing="Close as spam", ai_mode="Automatic")
+        ticket, _ai = self.email(account=self.other_account)
+        self.settings(
+            purposes_on=1,
+            purpose_email_accounts=f"{self.account}\n{self.other_account}",
+        )
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+
+        def switched_off_meanwhile(*args, **kwargs):
+            frappe.db.set_single_value("HD Chatwoot Settings", "purposes_on", 0)
+            return FakeAI(read=reading(spam, 95))(*args, **kwargs)
+
+        with patch(CALL_AI, switched_off_meanwhile):
+            inbox_purposes.route_email(ticket.name)
+        doc = frappe.get_doc("HD Ticket", ticket.name)
+        self.assertNotEqual(doc.status, "Closed")
+        self.assertIsNone(doc.custom_purpose)
+
+    def test_a_ticket_resolved_while_the_ai_reads_stays_as_staff_left_it(self):
+        # review of #458: the status is read again, the ticket's row locked
+        spam = self.purpose("Spam", routing="Close as spam", ai_mode="Automatic")
+        ticket, _ai = self.email(account=self.other_account)
+        self.settings(
+            purposes_on=1,
+            purpose_email_accounts=f"{self.account}\n{self.other_account}",
+        )
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+
+        def resolved_meanwhile(*args, **kwargs):
+            frappe.db.set_value(
+                "HD Ticket",
+                ticket.name,
+                {"status": "Resolved", "status_category": "Resolved"},
+            )
+            return FakeAI(read=reading(spam, 95))(*args, **kwargs)
+
+        with patch(CALL_AI, resolved_meanwhile):
+            inbox_purposes.route_email(ticket.name)
+        doc = frappe.get_doc("HD Ticket", ticket.name)
+        self.assertEqual(doc.status, "Resolved")
+        self.assertIsNone(doc.custom_purpose)
 
     def test_an_email_never_goes_to_the_sales_team_but_keeps_its_route(self):
         # review of #458: an email stays a Support ticket, which the Sales team can't take
