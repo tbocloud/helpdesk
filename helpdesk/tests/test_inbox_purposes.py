@@ -1386,6 +1386,35 @@ class TestEmail(PurposesCase):
         ticket, _ai = self.email(read=reading(spam, 95))
         self.assertEqual(ticket.status, "Closed")
 
+    def test_a_queued_email_is_not_read_once_switched_off(self):
+        # review of #458: the job checks the switch and the address again before the AI
+        self.settings(purposes_on=0, purpose_email_accounts=self.account)
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+        ticket, _ai = self.email()
+        ai = FakeAI(read=reading(self.sales, 90))
+        with patch(CALL_AI, ai):
+            inbox_purposes.route_email(ticket.name)
+        self.assertEqual(ai.jobs(), [])
+        self.settings(purposes_on=1, purpose_email_accounts=self.other_account)
+        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
+        with patch(CALL_AI, ai):
+            inbox_purposes.route_email(ticket.name)
+        self.assertEqual(ai.jobs(), [])
+        self.assertIsNone(
+            frappe.db.get_value("HD Ticket", ticket.name, "custom_purpose")
+        )
+
+    def test_an_email_never_goes_to_the_sales_team_but_keeps_its_route(self):
+        # review of #458: an email stays a Support ticket, which the Sales team can't take
+        seller = make_sales_employee(f"seller-{self.cid}@example.com", "Sam Seller")
+        frappe.db.delete("HD Team Member", {"parent": self.sales_team})
+        make_team(self.sales_team, [seller])
+        ticket, _ai = self.email()
+        self.assertEqual(
+            (ticket.custom_purpose, ticket.agent_group), (self.sales, self.sales_team)
+        )
+        self.assertNotIn(seller, json.loads(ticket._assign or "[]"))
+
 
 class TestOfficeHours(PurposesCase):
     def setUp(self):
@@ -1428,35 +1457,6 @@ class TestOfficeHours(PurposesCase):
     def test_the_office_must_open_before_it_closes(self):
         with self.assertRaises(frappe.ValidationError):
             enable_chatwoot_bridge(office_opens="18:00:00", office_closes="09:30:00")
-
-    def test_a_queued_email_is_not_read_once_switched_off(self):
-        # review of #458: the job checks the switch and the address again before the AI
-        self.settings(purposes_on=0, purpose_email_accounts=self.account)
-        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
-        ticket, _ai = self.email()
-        ai = FakeAI(read=reading(self.sales, 90))
-        with patch(CALL_AI, ai):
-            inbox_purposes.route_email(ticket.name)
-        self.assertEqual(ai.jobs(), [])
-        self.settings(purposes_on=1, purpose_email_accounts=self.other_account)
-        frappe.clear_document_cache("HD Chatwoot Settings", "HD Chatwoot Settings")
-        with patch(CALL_AI, ai):
-            inbox_purposes.route_email(ticket.name)
-        self.assertEqual(ai.jobs(), [])
-        self.assertIsNone(
-            frappe.db.get_value("HD Ticket", ticket.name, "custom_purpose")
-        )
-
-    def test_an_email_never_goes_to_the_sales_team_but_keeps_its_route(self):
-        # review of #458: an email stays a Support ticket, which the Sales team can't take
-        seller = make_sales_employee(f"seller-{self.cid}@example.com", "Sam Seller")
-        frappe.db.delete("HD Team Member", {"parent": self.sales_team})
-        make_team(self.sales_team, [seller])
-        ticket, _ai = self.email()
-        self.assertEqual(
-            (ticket.custom_purpose, ticket.agent_group), (self.sales, self.sales_team)
-        )
-        self.assertNotIn(seller, json.loads(ticket._assign or "[]"))
 
 
 class TestMeasuring(PurposesCase):
