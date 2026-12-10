@@ -13,9 +13,12 @@ import frappe
 from frappe import _
 
 from helpdesk.divisions import (
+    DIVISION,
     NoDivisionSiteError,
+    active_division,
     crm_client,
     division_client,
+    division_source,
     division_without_site,
     leads_closed_by_site,
     leads_role,
@@ -32,6 +35,8 @@ NOT_DEPLOYED_HINTS = (
     "no module named",
     "has no attribute",
 )
+# what MariaDB answers when the site's code is newer than its database (no migrate yet)
+NEEDS_MIGRATE_HINTS = ("unknown column", "(1146,")
 
 
 class LeadsError(frappe.ValidationError):
@@ -185,7 +190,11 @@ def call(
     except CRMError:
         fail(
             LeadsUnavailableError(
-                _("Leads aren't connected yet. Ask an admin to set up Settings → CRM.")
+                not_connected_message(
+                    active_division()
+                    if site_division is ACTIVE_DIVISION
+                    else site_division
+                )
             )
         )
     try:
@@ -218,17 +227,24 @@ def download(method: str, api: str = API, **params) -> tuple[bytes, str]:
     except NoDivisionSiteError as e:
         fail(LeadsUnavailableError(str(e)))
     except CRMError:
-        fail(
-            LeadsUnavailableError(
-                _("Leads aren't connected yet. Ask an admin to set up Settings → CRM.")
-            )
-        )
+        fail(LeadsUnavailableError(not_connected_message(active_division())))
     try:
         return client.download(
             f"{api}.{method}", acting_user=frappe.session.user, **params
         )
     except CRMError as e:
         fail(friendly_error(e, client))
+
+
+def not_connected_message(division: str | None) -> str:
+    """Why no client could be made: the division's own site lacks its key or secret (one
+    this site can't decrypt reads as missing), or the CRM connection does."""
+    source = division_source(division) if division else None
+    if source and not source.use_crm_connection:
+        return _(
+            "The {0} division's ERP site isn't connected: its API key or secret is missing. Ask a Super Admin to check it in Settings → Divisions."
+        ).format(frappe.db.get_value(DIVISION, division, "division_name") or division)
+    return _("Leads aren't connected yet. Ask an admin to set up Settings → CRM.")
 
 
 def fail(error: LeadsError):
@@ -278,6 +294,13 @@ def friendly_error(
         )
     if error.status == 403 and "an integration user, not a person" in detail.casefold():
         # the person signed in here holds the ERP site's integration role themselves
+        if user == "Administrator":
+            # Frappe gives Administrator every role, so the role can't be taken away
+            return LeadsError(
+                _(
+                    "Administrator can't work on leads on {0}: the ERP site acts as the person signed in here, and Administrator holds every role there. Sign in with your own account."
+                ).format(site)
+            )
         return LeadsError(
             _(
                 "Your user {0} on {1} has the Hub Integration role, which is only for the hub's API user. Ask an admin to remove it from your user there (keep Sales User or Sales Manager)."
@@ -308,11 +331,22 @@ def friendly_error(
         # the ERP site's own reason, e.g. a missing field or a stage it doesn't allow;
         # never its exception text
         return LeadsError(error.user_message)
+    if error.status >= 500 and needs_migrate(detail):
+        return LeadsUnavailableError(
+            _(
+                "The ERP site ({0}) hasn't finished its last update: its database is missing a change. Ask an admin to run its migrate, then try again."
+            ).format(site)
+        )
     return LeadsUnavailableError(
         _(
             "The ERP site ran into a problem ({0}). Try again; if it keeps happening, tell an admin."
         ).format(error.status)
     )
+
+
+def needs_migrate(detail: str) -> bool:
+    text = detail.casefold()
+    return any(hint in text for hint in NEEDS_MIGRATE_HINTS)
 
 
 def not_deployed(detail: str) -> bool:

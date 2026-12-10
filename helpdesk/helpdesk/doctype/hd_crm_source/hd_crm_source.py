@@ -18,6 +18,7 @@ from helpdesk.integrations.crm.client import (
     CRMClient,
     CRMError,
     check_secret_destination,
+    read_secret,
 )
 
 DOCTYPE = "HD CRM Source"
@@ -307,7 +308,7 @@ class HDCRMSource(Document):
     def client(self) -> CRMClient:
         if self.use_crm_connection:
             return CRMClient.from_settings()
-        secret = self.get_password("api_secret", raise_exception=False)
+        secret = read_secret(self)
         if not (self.site_url and self.api_key and secret):
             raise CRMError(
                 _("Add the site URL, API key and API secret of {0} first.").format(
