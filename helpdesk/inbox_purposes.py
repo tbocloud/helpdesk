@@ -1411,11 +1411,13 @@ def route_email(ticket: str):
         )
         return
     # the AI took its time: a manager may have switched purposes off or taken the address off
-    # the list, or staff resolved the ticket, meanwhile. Then nothing is written or closed (the
-    # ticket's row stays locked until the job commits)
-    settings = frappe.get_doc(SETTINGS)
-    if not on(settings) or doc.get("email_account") not in email_accounts(settings):
+    # the list, or staff resolved the ticket, meanwhile. Then nothing is written or closed. Both
+    # are locking reads: they see what others committed after this job's first read (MariaDB's
+    # REPEATABLE READ), and the rows stay locked until the job commits
+    now = switch_now()
+    if not now or not on(now) or doc.get("email_account") not in email_accounts(now):
         return
+    settings = frappe.get_doc(SETTINGS)
     status = frappe.db.get_value(TICKET, doc.name, "status_category", for_update=True)
     if status == "Resolved":
         return
@@ -1453,6 +1455,25 @@ def route_email(ticket: str):
             doc.name,
             _("AI unsure of this email's purpose. It went to the front desk."),
         )
+
+
+def switch_now() -> frappe._dict:
+    """The switch, the Messages section and the routed addresses as committed now (a locking
+    read of the settings' rows); empty when the settings were never saved."""
+    singles = frappe.qb.DocType("Singles")
+    rows = (
+        frappe.qb.from_(singles)
+        .select(singles.field, singles.value)
+        .where(
+            (singles.doctype == SETTINGS)
+            & singles.field.isin(
+                ["enabled", "messages_section", "purposes_on", "purpose_email_accounts"]
+            )
+        )
+        .for_update()
+        .run(as_dict=True)
+    )
+    return frappe._dict({r.field: r.value for r in rows})
 
 
 def returning_email_person(doc, settings=None) -> str | None:
