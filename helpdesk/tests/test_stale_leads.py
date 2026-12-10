@@ -89,7 +89,7 @@ class TestDuplicateCheck(LeadsWave1Case):
 
     def test_a_repeat_is_created_only_when_confirmed(self):
         frappe.set_user(BDE)
-        leads_api.create_lead({"lead_name": "Asha"})
+        leads_api.create_lead({"email_id": "asha@example.com", "mobile_no": "9884829740", "lead_name": "Asha"})
         leads_api.create_lead({"lead_name": "Asha"}, allow_duplicate="1")
 
         plain, confirmed = (params for _post, params in self.calls("create_lead"))
@@ -105,7 +105,7 @@ class TestDuplicateCheck(LeadsWave1Case):
         )
         frappe.set_user(BDE)
         with self.assertRaises(frappe.ValidationError) as caught:
-            leads_api.create_lead({"lead_name": "Asha"})
+            leads_api.create_lead({"email_id": "asha@example.com", "mobile_no": "9884829740", "lead_name": "Asha"})
         self.assertIn("Possible duplicate", str(caught.exception))
 
 
