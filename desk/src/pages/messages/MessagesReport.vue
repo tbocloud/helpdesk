@@ -78,7 +78,7 @@
               <th class="py-2 pr-3 text-right">{{ __("Leads") }}</th>
               <th class="py-2 pr-3 text-right">{{ __("To Support") }}</th>
               <th class="py-2 pr-3 text-right">
-                {{ __("Purpose changed") }}
+                {{ __("AI misread") }}
               </th>
               <th class="py-2 pr-3">{{ __("AI drafts") }}</th>
             </tr>
@@ -122,7 +122,7 @@
         <p class="mt-3 text-p-sm text-ink-gray-6">
           {{
             __(
-              "Reply times are medians, in minutes, from the customer's first message. Purpose changed: chats whose purpose a person changed, of those the AI read; the bar for Automatic is 90% right on the inbox test set."
+              "Reply times are medians, in minutes, from the customer's first message. AI misread: chats whose final purpose differs from the AI's reading, sure or unsure, of those the AI read; the bar for Automatic is 90% right on the inbox test set."
             )
           }}
         </p>

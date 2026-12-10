@@ -67,6 +67,14 @@
             :loading="busy === 'summary'"
             @click="summarise"
           />
+          <!-- the side column, with the lead, shows on wide screens only -->
+          <Button
+            v-if="purpose?.can_create_lead && !purpose?.lead"
+            class="lg:hidden"
+            :label="__('Create lead')"
+            :loading="busy === 'lead'"
+            @click="createLead"
+          />
           <Button
             v-if="chat.ticket"
             variant="ghost"
@@ -95,7 +103,9 @@
           :disabled="busy === 'purpose'"
           @change="changePurpose"
         >
-          <option value="">{{ __("Not set") }}</option>
+          <option value="" :disabled="!!purpose.purpose">
+            {{ __("Not set") }}
+          </option>
           <option v-for="c in purpose.choices" :key="c.name" :value="c.name">
             {{ c.label }}
           </option>
@@ -108,6 +118,9 @@
         </span>
         <span v-if="purpose.mode" class="text-ink-gray-5">
           · {{ __("AI: {0}", modeLabel(purpose.mode)) }}
+        </span>
+        <span v-if="purpose.lead" class="text-ink-gray-5 lg:hidden">
+          · {{ __("ERP lead {0}", purpose.lead) }}
         </span>
         <Button
           size="sm"
@@ -237,6 +250,30 @@
             class="mb-1 text-xs text-ink-blue-3"
           >
             {{ __("The AI's draft: edit it or send it as it is.") }}
+          </div>
+          <!-- a draft that came while the person typed: offered, not put over their words -->
+          <div
+            v-if="laterDraft"
+            class="mb-2 rounded-lg bg-surface-blue-1 px-3 py-2 text-p-sm text-ink-gray-8"
+            role="status"
+          >
+            <div class="mb-1 text-xs text-ink-gray-6">
+              {{ __("The AI's draft came while you were typing:") }}
+            </div>
+            <div class="whitespace-pre-wrap break-words">{{ laterDraft }}</div>
+            <div class="mt-2 flex gap-2">
+              <Button
+                size="sm"
+                variant="solid"
+                :label="__('Use the draft')"
+                @click="useLaterDraft"
+              />
+              <Button
+                size="sm"
+                :label="__('Dismiss')"
+                @click="laterDraft = ''"
+              />
+            </div>
           </div>
           <div v-if="attachments.length" class="mb-2 flex flex-wrap gap-2">
             <span
@@ -602,6 +639,8 @@ const busy = ref<
 const chosenPurpose = ref("");
 const fromAI = ref(false);
 let draftShown = "";
+// an AI draft that came after the person changed the reply box: offered beside it
+const laterDraft = ref("");
 const attachments = ref<{ file_url: string; file_name: string }[]>([]);
 const templatesOpen = ref(false);
 const templates = ref<
@@ -730,18 +769,33 @@ function offerDraft(text: string) {
 async function aiDraft() {
   busy.value = "draft";
   notice.value = null;
+  laterDraft.value = "";
+  // what the box held when asked: typing meanwhile keeps the person's words
+  const before = draft.value;
+  const noteBefore = asNote.value;
   try {
     const answer = (await call(`${API}.ai_draft`, { name: props.name })) as {
       draft: string;
     };
     draftShown = answer.draft;
-    draft.value = answer.draft;
-    fromAI.value = true;
+    if (draft.value !== before || asNote.value !== noteBefore) {
+      laterDraft.value = answer.draft;
+    } else {
+      draft.value = answer.draft;
+      fromAI.value = true;
+    }
   } catch (err) {
     notice.value = { ok: false, text: errorText(err, __("No draft")) };
   } finally {
     busy.value = "";
   }
+}
+
+function useLaterDraft() {
+  draft.value = laterDraft.value;
+  laterDraft.value = "";
+  asNote.value = false;
+  fromAI.value = true;
 }
 
 async function changePurpose() {

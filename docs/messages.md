@@ -720,7 +720,8 @@ with a note.
 **The Messages report** (`/helpdesk/messages/report`, *Report* in Messages, managers; `api/messages.get_report`), per
 purpose and channel, for tickets opened in the days chosen: chats, **answered by the AI alone**, **handed over and
 why**, the **first reply** and the **first person's reply** (median minutes), **leads**, **moved to Support**,
-**purposes a person changed** (of those the AI read), and the AI's drafts: sent as drafted, edited, not used
+**AI misread** (of the chats the AI read, sure or unsure, those whose final purpose differs from its reading; an
+unsure guess no one replaced isn't counted), and the AI's drafts: sent as drafted, edited, not used
 (HD Chat Message *AI Draft*). WhatsApp replies this month are shown too. Support's reports stay as they are; the inbox
 jobs' cost, speed and errors are on the AI models page.
 

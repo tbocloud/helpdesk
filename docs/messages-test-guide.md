@@ -245,7 +245,8 @@ about invoice INV-0042", "We sell office chairs", "Win a free iPhone".
   once more.
 
 **2. Suggest mode.** In each chat the reply box holds the AI's draft (blue line "The AI's draft"); nothing went to the
-phone. Send one as it is, edit one, and write your own in a third. *AI draft* makes a fresh one at any time. The AI
+phone. Send one as it is, edit one, and write your own in a third. *AI draft* makes a fresh one at any time; type in
+the box while it works, and the draft is offered beside the box (*Use the draft*) instead of replacing your words. The AI
 suggests its action where it has one: *Create lead* for the sales chat, *Close as spam* for the spam one; press **Do
 it**.
 
@@ -260,8 +261,8 @@ linking the chat. Press it again, or start a new sales chat from the same phone:
 one.
 
 **5. The suggest week shows staff accepting most AI drafts.** After a week: **Messages → Report** (managers). Per
-purpose and channel: chats, the AI alone, hand-overs and why, reply times, leads, moves to Support, purposes changed by
-a person, and the drafts sent as drafted, edited and not used.
+purpose and channel: chats, the AI alone, hand-overs and why, reply times, leads, moves to Support, *AI misread* (the
+final purpose differs from the AI's reading), and the drafts sent as drafted, edited and not used.
 
 **6. Purpose accuracy before Automatic** (the bar: 90%). On the server, with the inbox test set from the private design
 repo: `bench --site demo-tbo.tbocloud.in execute helpdesk.inbox_purposes.score_file --kwargs "{'path': '<file>'}"`.

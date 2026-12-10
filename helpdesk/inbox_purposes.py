@@ -1463,8 +1463,8 @@ def returning_email_person(doc, settings=None) -> str | None:
 def report(from_date, to_date) -> dict:
     """The Messages report, per purpose and channel, for tickets opened in the period: chats,
     answered by the AI alone, handed over (and why), the first reply and the first person's
-    reply (median minutes), leads, moves to Support, purposes a person changed, and the AI's
-    drafts in Suggest mode. Support's own reports stay as they are."""
+    reply (median minutes), leads, moves to Support, the AI's misreadings (`purpose_changed`), and
+    the AI's drafts in Suggest mode. Support's own reports stay as they are."""
     start = get_datetime(getdate(from_date))
     end = add_to_date(get_datetime(getdate(to_date)), days=1)
     ticket = frappe.qb.DocType(TICKET)
@@ -1561,6 +1561,8 @@ def summary(purpose: str, channel: str, tickets: list, by_ticket: dict) -> dict:
         )
         if t.custom_ai_purpose:
             read += 1
+            # the AI misread it: the final purpose differs from its reading, sure or unsure (an
+            # unsure guess is still the AI's reading; check 6's accuracy, live)
             changed += (
                 bool(t.custom_purpose) and t.custom_purpose != t.custom_ai_purpose
             )
