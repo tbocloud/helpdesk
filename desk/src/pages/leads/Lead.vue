@@ -86,6 +86,17 @@
                   <LucidePencil class="size-4" aria-hidden="true" />
                 </template>
               </Button>
+              <!-- hand the lead to another department (its owner, a head or a manager) -->
+              <Button
+                v-if="!data?.from_copy && lead?.can_hand_over"
+                size="md"
+                :label="__('Hand over')"
+                @click="showHandover = true"
+              >
+                <template #prefix>
+                  <LucideArrowRightLeft class="size-4" aria-hidden="true" />
+                </template>
+              </Button>
               <!-- Call dials the main number at once; with more numbers, the arrow
                    beside it picks another -->
               <div v-if="canCall" class="flex items-center gap-px">
@@ -516,6 +527,13 @@
       :lead="lead"
       @saved="edited"
     />
+    <HandoverDialog
+      v-if="lead"
+      v-model:open="showHandover"
+      :lead-id="leadId"
+      :current-department="lead.tbo_department"
+      @done="handedOver"
+    />
 
     <Dialog v-model:open="showStage" :title="__('Move stage')" size="md">
       <form
@@ -708,6 +726,8 @@ import LucidePhoneIncoming from "~icons/lucide/phone-incoming";
 import LucidePhoneMissed from "~icons/lucide/phone-missed";
 import LucidePhoneOutgoing from "~icons/lucide/phone-outgoing";
 import LucidePencil from "~icons/lucide/pencil";
+import LucideArrowRightLeft from "~icons/lucide/arrow-right-left";
+import HandoverDialog from "./HandoverDialog.vue";
 import LeadAttachments from "./LeadAttachments.vue";
 import LeadAISuggests from "./LeadAISuggests.vue";
 import LeadNumbers from "./LeadNumbers.vue";
@@ -825,6 +845,12 @@ const sheetCard = ref<InstanceType<typeof LeadSheetCard> | null>(null);
 function edited() {
   detail.reload();
   sheetCard.value?.reload();
+}
+const showHandover = ref(false);
+// handed over: read it again, or back to the list when it isn't the person's to see any more
+function handedOver(result: Record<string, any>) {
+  if (result?.lead) edited();
+  else router.push({ name: "Leads" });
 }
 const showChecklist = ref(false);
 // which meeting the checklist opens at; null: the latest it was filled in at
