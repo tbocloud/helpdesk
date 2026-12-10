@@ -1283,19 +1283,27 @@ that show it (My leads, and every tab for a BD).
 | What happened | Message |
 | --- | --- |
 | No connection saved | Leads aren't connected yet. Ask an admin to set up Settings → CRM. |
+| The active division's own ERP site has no key or secret, or a secret this site can't decrypt | The (division) division's ERP site isn't connected: its API key or secret is missing. Ask a Super Admin to check it in Settings → Divisions. |
 | ERP site unreachable or timed out | Couldn't reach the ERP site (host). Try again in a minute. |
 | 401 | The ERP site refused the hub's API key. Ask an admin to check Settings → CRM. |
+| 403 saying the person signed in is an integration user, as Administrator | Administrator can't work on leads on (host): the ERP site acts as the person signed in here, and Administrator holds every role there. Sign in with your own account. (Anyone else is told to have the Hub Integration role removed from their user there.) |
 | 403 saying only the hub's integration user may act for someone else | The hub's API user (email, when the ERP site says who the key belongs to) on (host) isn't the site's integration user: it needs the role in TBO Smart Settings → Hub integration role there (blank: Hub Integration). Ask an admin to add the role that field names to that user. |
 | 403, 404 or 417 saying the method isn't there or isn't whitelisted | Leads need the latest TBO Smart on the ERP site (host). |
 | 403 saying the person has no sales role or isn't an enabled user, or a 403 with no message | You don't have a sales account on the ERP site yet. Ask an admin to give (email) the Sales User role on (host). |
 | Any other 403 with a message (a refusal of the lead, e.g. "No permission for Lead …") | The ERP site's own message: the person has an account, just not that lead. |
 | Any other 404 | That lead isn't on the ERP site any more, or you can't see it. |
 | Other 4xx with a message | The ERP site's own message (e.g. a missing field, a stage it refuses); never its exception text. |
+| 5xx saying a column or table is missing (the ERP site's code is newer than its database) | The ERP site (host) hasn't finished its last update: its database is missing a change. Ask an admin to run its migrate, then try again. |
 | 5xx, or a 4xx with only an exception | The ERP site ran into a problem (status). Try again; if it keeps happening, tell an admin. |
 
 Setup and reach problems are `LeadsUnavailableError`, the rest `LeadsError` (both
 ValidationError, so the page shows the message with *Try again*). A method the ERP site's
 TBO Smart doesn't have yet is `LeadsNotDeployedError` (a `LeadsUnavailableError`).
+
+A connection's secret is read with `read_secret` (`integrations/crm/client.py`): one this site
+can't decrypt (the site's encryption key changed, e.g. a copied database) reads as missing, and
+Frappe's queued "Failed to decrypt key …" message is dropped, because the page showed it,
+HTML and all, ahead of the hub's own message (2026-12-10).
 
 **Newer parts on an older ERP site:** `get_lead_intake` and `get_proposal_money` go through
 `call_if_deployed`, which answers `None` for `LeadsNotDeployedError` and drops the queued
