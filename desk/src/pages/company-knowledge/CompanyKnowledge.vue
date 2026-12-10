@@ -85,9 +85,19 @@
         >
           {{
             __(
-              "Not in the AI's TBO Chat replies yet: Settings → TBO Chat → Company knowledge in AI replies."
+              "Not in the AI's replies to customers yet. A System Manager turns it on: Company knowledge in AI replies, on the HD Chatwoot Settings page."
             )
           }}
+          <!-- the switch is on the desk form only (System Managers may change it) -->
+          <a
+            v-if="auth.isAdmin"
+            href="/app/hd-chatwoot-settings"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="underline underline-offset-2"
+          >
+            {{ __("Open it") }}
+          </a>
         </p>
         <div class="min-h-0 flex-1 overflow-y-auto">
           <div
@@ -203,6 +213,7 @@
 
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
+import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import {
@@ -226,6 +237,7 @@ const API = "helpdesk.api.company_knowledge";
 
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
 
 const views = [
   { value: "all", label: __("All") },
