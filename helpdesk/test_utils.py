@@ -7743,3 +7743,86 @@ def request_press_approval(target: str, user: str | None = None):
             {"action": "restart_bench", "target": target},
             **({"user": user} if user else {}),
         )
+
+
+def enable_meta_lead_ads(lead_user: str, **values):
+    """Turns on Enable Lead Ads in HD Meta Settings (after enable_meta), making the leads
+    as `lead_user` (a System User is created when missing)."""
+    if not frappe.db.exists("User", lead_user):
+        frappe.get_doc(
+            {
+                "doctype": "User",
+                "email": lead_user,
+                "first_name": "Lead Ads",
+                "send_welcome_email": 0,
+            }
+        ).insert(ignore_permissions=True)
+    settings = frappe.get_doc("HD Meta Settings")
+    settings.update(
+        {"leads_enabled": 1, "lead_user": lead_user, "lead_source": "Meta Lead Ads"}
+    )
+    settings.update(values)
+    settings.save(ignore_permissions=True)
+    frappe.clear_cache(doctype="HD Meta Settings")
+
+
+def leadgen_payload(leadgen_id: str, page_id: str = "page-1") -> dict:
+    """The body of Meta's Page webhook for one new lead ads lead."""
+    return {
+        "object": "page",
+        "entry": [
+            {
+                "id": page_id,
+                "time": 1765440000,
+                "changes": [
+                    {
+                        "field": "leadgen",
+                        "value": {
+                            "leadgen_id": leadgen_id,
+                            "page_id": page_id,
+                            "form_id": "form-1",
+                            "ad_id": "ad-1",
+                            "created_time": 1765440000,
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def call_lead_webhook(
+    payload: dict | None = None,
+    signature: str | None = "sign",
+    secret: str = "app-secret",
+    method: str = "POST",
+    args: dict | None = None,
+):
+    """Calls helpdesk.api.meta.lead_webhook as Meta does; `signature="sign"` signs the body
+    with `secret` (enable_meta's app secret by default)."""
+    from werkzeug.test import EnvironBuilder
+    from werkzeug.wrappers import Request
+
+    from helpdesk.api import meta
+
+    body = json.dumps(payload or {}).encode()
+    headers = {}
+    if signature == "sign":
+        headers["X-Hub-Signature-256"] = wa_signature(body, secret)
+    elif signature:
+        headers["X-Hub-Signature-256"] = signature
+    builder = EnvironBuilder(
+        path="/api/method/helpdesk.api.meta.lead_webhook",
+        method=method,
+        base_url="http://localhost",
+        headers=headers,
+        data=body if method == "POST" else None,
+        content_type="application/json" if method == "POST" else None,
+        query_string=args,
+    )
+    previous = getattr(frappe.local, "request", None)
+    frappe.local.request = Request(builder.get_environ())
+    try:
+        return meta.lead_webhook()
+    finally:
+        frappe.local.request = previous

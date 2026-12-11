@@ -55,7 +55,9 @@ import TboChatSettings from "./Chat/TboChatSettings.vue";
 import LucideMessageCircle from "~icons/lucide/message-circle";
 import LucideMessagesSquare from "~icons/lucide/messages-square";
 import GitHubSettings from "./GitHub/GitHubSettings.vue";
+import MetaLeadAdsSettings from "./Meta/MetaLeadAdsSettings.vue";
 import MetaSettings from "./Meta/MetaSettings.vue";
+import LucideMegaphone from "~icons/lucide/megaphone";
 import LucideShare2 from "~icons/lucide/share-2";
 import AIProviderSettings from "./AI/AIProviderSettings.vue";
 import SalesSettings from "./Sales/SalesSettings.vue";
@@ -320,6 +322,13 @@ export const tabs = computed(() => {
           condition: () => auth.isAdmin,
         },
         {
+          label: __("Lead ads"),
+          icon: markRaw(LucideMegaphone),
+          component: markRaw(MetaLeadAdsSettings),
+          // HD Meta Settings' lead fields through helpdesk.api.meta, which checks System Manager
+          condition: () => auth.isAdmin,
+        },
+        {
           label: __("AI providers"),
           icon: markRaw(LucideBot),
           component: markRaw(AIProviderSettings),
@@ -396,6 +405,7 @@ type TabName =
   | "TBO Chat"
   | "GitHub"
   | "Meta"
+  | "Lead ads"
   | "AI providers"
   | "Sign-off templates"
   | "File storage"

@@ -237,6 +237,8 @@ scheduler_events = {
         "helpdesk.copilot.assistant.send_digest",
         # spend, reach and status of running boosts (docs/meta-publishing.md)
         "helpdesk.integrations.meta.ads.sync_active_boosts",
+        # lead ads leads that failed (ERP site or Meta down), tried again
+        "helpdesk.integrations.meta.lead_ads.retry_failed",
         # Instagram Stories, whose numbers are gone a day after posting
         "helpdesk.integrations.meta.insights.sync_stories",
     ],

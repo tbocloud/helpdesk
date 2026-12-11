@@ -21,6 +21,7 @@ class HDMetaSettings(Document):
     def validate(self):
         self.normalize_version()
         self.require_app()
+        self.require_lead_user()
         self.redirect_url = self.oauth_redirect_url()
 
     def normalize_version(self):
@@ -37,6 +38,24 @@ class HDMetaSettings(Document):
             self.app_id and self.get_password("app_secret", raise_exception=False)
         ):
             frappe.throw(_("App ID and App Secret: add both before turning Meta on."))
+
+    def require_lead_user(self):
+        """The ERP site makes each lead as this person, and refuses Administrator (it holds
+        every role there, the integration one too)."""
+        if not self.leads_enabled:
+            return
+        if not self.lead_user:
+            frappe.throw(
+                _(
+                    "Create Leads As: pick the person the ERP site records the leads as made by."
+                )
+            )
+        if self.lead_user == "Administrator":
+            frappe.throw(
+                _(
+                    "Create Leads As: the ERP site doesn't take leads from Administrator. Pick a person with a sales role there."
+                )
+            )
 
     @staticmethod
     def oauth_redirect_url() -> str:
