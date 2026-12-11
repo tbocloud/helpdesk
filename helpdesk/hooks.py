@@ -277,7 +277,11 @@ user_invitation = {
 }
 
 # the Frappe task form: "Open in TBO Copilot" (testing fixes 7)
-doctype_js = {"Task": "public/js/task_desktop.js"}
+doctype_js = {
+    "Task": "public/js/task_desktop.js",
+    # Connect with Microsoft 365 for support@ and other mailboxes (phase 44)
+    "Email Account": "public/js/email_account.js",
+}
 
 doc_events = {
     # a disabled user keeps no OAuth tokens (helpdesk/offboarding.py) and leaves TBO Chat

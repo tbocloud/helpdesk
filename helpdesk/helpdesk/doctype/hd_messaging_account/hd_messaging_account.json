@@ -31,8 +31,7 @@
 		"connect_mailbox",
 		"email_account",
 		"column_break_email",
-		"mailbox_status",
-		"mailbox_connected_at"
+		"mailbox_status"
 	],
 	"fields": [
 		{
@@ -217,14 +216,6 @@
 			"read_only": 1,
 			"depends_on": "eval:doc.connection=='Email' && doc.mailbox_status",
 			"description": "How the last Connect Mailbox went."
-		},
-		{
-			"fieldname": "mailbox_connected_at",
-			"fieldtype": "Datetime",
-			"label": "Connected Since",
-			"read_only": 1,
-			"depends_on": "eval:doc.connection=='Email' && doc.mailbox_connected_at",
-			"description": "When Connect Mailbox first connected the mailbox. Older mail stays in the mailbox: only mail sent after this opens conversations (replies to them always arrive)."
 		}
 	],
 	"index_web_pages_for_search": 0,

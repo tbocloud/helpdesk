@@ -359,6 +359,30 @@ def get_custom_fields():
     such as a new Task category reaches existing sites without a patch.
     """
     return {
+        # Connect with Microsoft 365 (phase 44, helpdesk/channels/mail_signin.py)
+        "Email Account": [
+            {
+                "fieldname": "hd_mailbox_status",
+                "fieldtype": "Small Text",
+                "label": "Microsoft 365 Sign-in",
+                "read_only": 1,
+                "no_copy": 1,
+                "insert_after": "connected_user",
+                "depends_on": "eval:doc.hd_mailbox_status",
+                "description": "How the last Connect with Microsoft 365 went.",
+            },
+            {
+                "fieldname": "hd_connected_since",
+                "fieldtype": "Datetime",
+                "label": "Connected Since",
+                "read_only": 1,
+                "no_copy": 1,
+                "insert_after": "hd_mailbox_status",
+                "depends_on": "eval:doc.hd_connected_since",
+                "description": "When the Microsoft 365 sign-in started this account reading mail. "
+                "A new mail sent before it stays in the mailbox; replies to threads always come in.",
+            },
+        ],
         "File": [
             {
                 "fieldname": "hd_s3_key",

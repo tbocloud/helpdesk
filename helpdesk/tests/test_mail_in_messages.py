@@ -724,7 +724,6 @@ class TestConnectMailbox(SignInCase):
         account.reload()
         self.assertEqual(account.email_account, self.mailbox)
         self.assertEqual(account.channel_account, self.mailbox)
-        self.assertTrue(account.mailbox_connected_at)
         self.assertIn("Connected", account.mailbox_status)
         self.assertIn(SIGNED_IN, account.mailbox_status)
         inbox = frappe.get_doc("Email Account", account.email_account)
@@ -741,12 +740,19 @@ class TestConnectMailbox(SignInCase):
             [(f.folder_name, f.append_to) for f in inbox.imap_folder],
             [("INBOX", TICKET)],
         )
+        # a new account: its old unread mail stays in the mailbox
+        self.assertTrue(inbox.hd_connected_since)
         cache = frappe.get_doc("Token Cache", f"{inbox.connected_app}-Administrator")
         self.assertFalse(cache.state)
         self.assertEqual(cache.get_password("access_token"), "access-1")
 
     def test_an_email_account_already_there_is_switched_to_the_sign_in(self):
-        make_email_account(self.mailbox, email_account_name=f"Sales {self.cid}")
+        make_email_account(
+            self.mailbox,
+            email_account_name=f"Sales {self.cid}",
+            enable_incoming=1,
+            append_to=TICKET,
+        )
         account = self.mailbox_account()
         _url, query = self.start(account)
         self.come_back(query["state"])
@@ -757,7 +763,11 @@ class TestConnectMailbox(SignInCase):
             "OAuth",
         )
         # it was reading mail already: no first sync to hold back
-        self.assertFalse(account.mailbox_connected_at)
+        self.assertFalse(
+            frappe.db.get_value(
+                "Email Account", account.email_account, "hd_connected_since"
+            )
+        )
 
     def test_a_cancelled_sign_in_is_said_on_the_account(self):
         account = self.mailbox_account()
@@ -858,6 +868,90 @@ class TestConnectMailbox(SignInCase):
         self.assertEqual(settings.mail_redirect_uri, get_url(mail_signin.CALLBACK))
 
 
+class TestSupportMailbox(SignInCase):
+    """support@ is connected from its Email Account and stays in Tickets (decision 1)."""
+
+    def setUp(self):
+        super().setUp()
+        self.support = f"support-{self.cid}@tbo.example"
+        # the hub's support@ today: sending only, TBO Chat reads the mail
+        self.support_inbox = make_email_account(self.support, append_to=TICKET)
+
+    def test_support_signs_in_from_its_email_account_and_takes_over_reading(self):
+        url = mail_signin.connect_email_account(self.support_inbox.name)
+        query = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        self.assertEqual(query["login_hint"], self.support)
+        self.come_back(query["state"])
+
+        self.assertEqual(
+            frappe.local.response["location"],
+            "/app/email-account/" + quote(self.support_inbox.name),
+        )
+        inbox = frappe.get_doc("Email Account", self.support_inbox.name)
+        self.assertEqual(inbox.auth_method, "OAuth")
+        self.assertEqual(inbox.email_server, "outlook.office365.com")
+        self.assertTrue(inbox.enable_incoming and inbox.enable_outgoing)
+        self.assertIn("Connected", inbox.hd_mailbox_status)
+        self.assertIn(SIGNED_IN, inbox.hd_mailbox_status)
+        # it wasn't reading mail: what TBO Chat already handled stays in the mailbox
+        self.assertTrue(inbox.hd_connected_since)
+        self.assertFalse(
+            frappe.db.exists(ACCOUNT, {"mailbox_address": self.support}),
+            "support@ got a Messages account",
+        )
+
+    def test_its_new_mail_opens_a_support_ticket_and_older_mail_stays_out(self):
+        mail_signin.connect_email_account(self.support_inbox.name)
+        state = frappe.db.get_value(
+            "Token Cache", {"connected_app": self.app_of(self.support).name}, "state"
+        )
+        self.come_back(state)
+        frappe.db.set_value(
+            "Email Account",
+            self.support_inbox.name,
+            "hd_connected_since",
+            add_to_date(now_datetime(), hours=-1),
+        )
+        inbox = frappe.get_doc("Email Account", self.support_inbox.name)
+
+        def mail(subject, hours):
+            return CustomInboundMail(
+                raw_mail(
+                    self.support,
+                    subject,
+                    "The invoice won't post.",
+                    date=hours_ago(hours),
+                ),
+                inbox,
+                1,
+                None,
+                TICKET,
+            ).process()
+
+        self.assertIsNone(mail("Handled in TBO Chat", 3))
+        new = mail("ERP is down", 0.1)
+        self.assertEqual(
+            frappe.db.get_value(TICKET, new.reference_name, "custom_section"), "Support"
+        )
+        self.assertIsNone(self.thread(new))
+
+    def test_a_failure_is_said_on_the_email_account(self):
+        mail_signin.connect_email_account(self.support_inbox.name)
+        state = frappe.db.get_value(
+            "Token Cache", {"connected_app": self.app_of(self.support).name}, "state"
+        )
+        self.come_back(state, code=None, error="access_denied")
+        inbox = frappe.get_doc("Email Account", self.support_inbox.name)
+        self.assertIn("access_denied", inbox.hd_mailbox_status)
+        self.assertEqual(inbox.auth_method or "Basic", "Basic")
+        self.assertFalse(inbox.enable_incoming)
+
+    def test_connecting_an_email_account_needs_the_right_to_edit_it(self):
+        frappe.set_user(create_agent(f"agent-{self.cid}@tbo.example").name)
+        with self.assertRaises(frappe.PermissionError):
+            mail_signin.connect_email_account(self.support_inbox.name)
+
+
 class TestTheMailboxAccount(SignInCase):
     def test_an_account_switched_on_waits_for_its_mailbox(self):
         account = self.mailbox_account(address=self.mailbox.upper())
@@ -884,9 +978,9 @@ class TestMailBeforeTheConnection(MailCase):
     def setUp(self):
         super().setUp()
         frappe.db.set_value(
-            ACCOUNT,
-            self.account.name,
-            "mailbox_connected_at",
+            "Email Account",
+            self.inbox.name,
+            "hd_connected_since",
             add_to_date(now_datetime(), hours=-1),
         )
 
@@ -912,7 +1006,9 @@ class TestMailBeforeTheConnection(MailCase):
         self.assertEqual(reply_mail.reference_name, first.reference_name)
 
     def test_an_account_never_connected_by_sign_in_takes_all_its_mail(self):
-        frappe.db.set_value(ACCOUNT, self.account.name, "mailbox_connected_at", None)
+        frappe.db.set_value(
+            "Email Account", self.inbox.name, "hd_connected_since", None
+        )
         self.assertTrue(
             self.receive(subject="An old question", date=hours_ago(3)).reference_name
         )

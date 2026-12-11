@@ -1513,14 +1513,22 @@ of the thread is a Communication on it, and replies go out through the same acco
   The account waits for its mailbox. Tick *In Messages* (and *AI replies* for drafts) on its Channels row. Then press
   **Connect Mailbox** and sign in as the mailbox, or as someone with *Full Access* and *Send As* on it (a shared
   mailbox). Switched on first, the address's mail goes to Messages from the moment it connects, never to Tickets.
+- **support@ (stays in Tickets):** on its Email Account (desk `/app/email-account`), **Connect with Microsoft 365**,
+  then the same sign-in. It gets no messaging account, so its mail keeps opening Support tickets (intake rules, monitor
+  alerts and all). This is how the hub takes support@ over from TBO Chat: switch TBO Chat's email inbox off first, as
+  both would otherwise read the same mail. Any other address whose mail should stay in Tickets is connected the same
+  way; an address with an Email messaging account is connected for Messages wherever the sign-in starts.
 - **Back from Microsoft**, the hub keeps the sign-in's token, makes the address's Email Account (or switches an existing
   one to the sign-in): OAuth, `outlook.office365.com` (IMAP, INBOX → HD Ticket) and `smtp.office365.com`; Frappe tests
-  both connections as it saves it. The account is linked, and *Mailbox Sign-in* on the form says how it went: who
-  signed in and when, or why not (Microsoft's own words if the sign-in was cancelled or refused). A failed connection
-  leaves nothing half made: press *Connect Mailbox* again once it is fixed, and whenever the sign-in needs renewing.
-- **Only new mail:** Frappe takes a new Email Account's unread mail for new mail. A mailbox the sign-in connected for
-  the first time records **Connected Since**; a new mail sent before it stays in the mailbox (replies to threads
-  always come in). Frappe marks the mail it reads as read in the mailbox, as it does for support@.
+  both connections as it saves it. A messaging account is linked to it. The form the sign-in started from says how it
+  went (*Mailbox Sign-in*, or *Microsoft 365 Sign-in* on an Email Account): who signed in and when, or why not
+  (Microsoft's own words if the sign-in was cancelled or refused). A failed connection leaves nothing half made: start
+  it again once it is fixed, and whenever the sign-in needs renewing.
+- **Only new mail:** Frappe takes an inbox's unread mail for new mail, and a first sync reads the last 100-250 mails.
+  So an Email Account the sign-in starts reading mail (a new one, or one with *Enable Incoming* off, as support@ is
+  today) records **Connected Since** on itself, once; a new mail sent before it stays in the mailbox (replies to
+  threads always come in). An account that was reading mail already keeps doing so as before. Frappe marks the mail
+  it reads as read in the mailbox.
 - Each mailbox gets its own Connected App (`TBO Mail: <address>`): Frappe keeps one token per Connected App and person,
   so one admin can connect several mailboxes. All of them come back to the one Redirect URI; a sign-in is taken only by
   the person who started it, and only once.
@@ -1554,8 +1562,8 @@ The ticket page shows the mail itself, never the thread again as a chat.
 **Careful:** unticking *In Messages* hides that address's mail threads from the Messages screen while their tickets stay
 in the Messages section. Before unticking, move the open ones to Support (*Move to Support*), or tick it back.
 
-`bench migrate` (new fields on HD Messaging Account and HD Chatwoot Settings, *Email* in the connection lists, `email`
-in HD Chatwoot Event's sources) and a desk build. Tests: `helpdesk/tests/test_mail_in_messages.py`.
+`bench migrate` (new fields on HD Messaging Account and HD Chatwoot Settings, two on Email Account, *Email* in the
+connection lists, `email` in HD Chatwoot Event's sources) and a desk build. Tests: `helpdesk/tests/test_mail_in_messages.py`.
 
 ## Next steps
 
