@@ -22,7 +22,7 @@ from helpdesk.test_utils import (
     send_chatwoot_webhook,
     set_customer_people,
 )
-from helpdesk.tests.test_chatwoot_bridge import ChatwootCase
+from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, ChatwootCase
 
 MESSAGE = "HD Chat Message"
 DOWNLOAD = "helpdesk.chat_messages.requests.get"
@@ -970,6 +970,87 @@ class TestMessagesScreen(TicketsCase):
         frappe.set_user(member)
         counts = get_nav_counts()
         self.assertEqual((counts["messages"], counts["tickets"]), (1, 0))
+
+
+class TestAChatWithoutATicket(MessagesCase):
+    """A chat without a ticket (one that came before its Channels row was ticked, or while not
+    every conversation gets one) is closed, or given back to the AI, from Messages."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat = make_chat_conversation(
+            self.cid, channel="Channel::Whatsapp", ai_reply_count=6
+        ).name
+
+    def opened(self):
+        from helpdesk.api import messages
+
+        with patch(AI_CONFIGURED, return_value=True):
+            return messages.get_conversation(self.chat)
+
+    def statuses_told(self) -> list[str]:
+        return [c["body"]["status"] for c in self.api.calls_to("/toggle_status")]
+
+    def test_it_is_closed_from_messages(self):
+        from helpdesk.api import messages
+
+        self.assertTrue(self.opened()["can_close"])
+        self.assertEqual(messages.close_chat(self.chat), {"state": "Closed"})
+        self.assertEqual(self.row().status, "Resolved")
+        self.assertEqual(self.statuses_told(), ["resolved"])
+        self.assertFalse(self.opened()["can_close"])
+
+    def test_it_goes_back_to_the_ai_with_a_fresh_count(self):
+        from helpdesk.api import messages
+
+        self.assertTrue(self.opened()["can_give_back"])
+        with patch(AI_CONFIGURED, return_value=True):
+            self.assertEqual(
+                messages.give_back_to_ai(self.chat), {"state": "AI talking"}
+            )
+        row = self.row()
+        # else the AI, which handed over after its replies, would hand over again at once
+        self.assertEqual((row.status, row.ai_reply_count), ("Pending", 0))
+        self.assertEqual(self.statuses_told(), ["pending"])
+        self.assertFalse(self.opened()["can_give_back"])
+
+    def test_only_where_the_ai_answers(self):
+        from helpdesk.api import messages
+
+        enable_chatwoot_bridge(messages_section=1, ai_first_reply=0)
+        self.assertFalse(self.opened()["can_give_back"])
+        with patch(AI_CONFIGURED, return_value=True), self.assertRaises(
+            frappe.ValidationError
+        ):
+            messages.give_back_to_ai(self.chat)
+        self.assertEqual(self.row().status, "Open")
+
+    def test_a_chat_with_a_ticket_goes_with_its_ticket(self):
+        from helpdesk.api import messages
+
+        ticket = make_ticket(subject="A chat's ticket").name
+        frappe.db.set_value(
+            "HD Ticket", ticket, "custom_section", chat_messages.MESSAGES
+        )
+        frappe.db.set_value(chat_messages.CONVERSATION, self.chat, "hd_ticket", ticket)
+        opened = self.opened()
+        self.assertEqual((opened["can_close"], opened["can_give_back"]), (False, False))
+        for action in (messages.close_chat, messages.give_back_to_ai):
+            with patch(AI_CONFIGURED, return_value=True), self.assertRaises(
+                frappe.ValidationError
+            ):
+                action(self.chat)
+        self.assertEqual(self.statuses_told(), [])
+
+    def test_tbo_chat_refusing_leaves_the_chat_as_it_was(self):
+        from helpdesk.api import messages
+
+        self.api.answers["POST /toggle_status"] = None  # TBO Chat answers HTTP 500
+        with patch.object(frappe, "log_error"), self.assertRaises(
+            frappe.ValidationError
+        ):
+            messages.close_chat(self.chat)
+        self.assertEqual(self.row().status, "Open")
 
 
 class TestFilesAndTemplates(TicketsCase):

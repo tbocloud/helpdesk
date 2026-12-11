@@ -52,6 +52,19 @@
             :loading="busy === 'take'"
             @click="takeOver"
           />
+          <!-- a chat without a ticket: closed, or given back to the AI, here -->
+          <Button
+            v-if="data?.can_give_back"
+            :label="__('Back to the AI')"
+            :loading="busy === 'back'"
+            @click="giveBack"
+          />
+          <Button
+            v-if="data?.can_close"
+            :label="__('Close chat')"
+            :loading="busy === 'close'"
+            @click="closeChat"
+          />
           <Button
             v-if="data?.can_move_to_support"
             :label="__('Move to Support')"
@@ -623,6 +636,8 @@ type Data = {
   earlier: { name: string; subject: string; status: string }[];
   messages: ChatMessage[];
   can_move_to_support: boolean;
+  can_close: boolean;
+  can_give_back: boolean;
   spam: { by: string; at: string | null } | null;
   purpose: Purpose | null;
   draft: string;
@@ -1007,6 +1022,42 @@ async function takeOver() {
     emit("changed");
   } catch (err) {
     notice.value = { ok: false, text: errorText(err, __("Not taken over")) };
+  } finally {
+    busy.value = "";
+  }
+  await load();
+}
+
+async function giveBack() {
+  busy.value = "back";
+  notice.value = null;
+  try {
+    await call(`${API}.give_back_to_ai`, { name: props.name });
+    notice.value = {
+      ok: true,
+      text: __("The AI has the chat again; it answers their next message."),
+    };
+    emit("changed");
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not given back")) };
+  } finally {
+    busy.value = "";
+  }
+  await load();
+}
+
+async function closeChat() {
+  busy.value = "close";
+  notice.value = null;
+  try {
+    await call(`${API}.close_chat`, { name: props.name });
+    notice.value = {
+      ok: true,
+      text: __("The chat is closed; their next message opens it again."),
+    };
+    emit("changed");
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not closed")) };
   } finally {
     busy.value = "";
   }

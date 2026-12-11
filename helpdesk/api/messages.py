@@ -324,6 +324,10 @@ def get_conversation(name: str) -> dict:
             for m in messages
         ],
         "can_move_to_support": bool(row.hd_ticket) and not row.spam,
+        # a chat without a ticket is closed, or given back to the AI, here (one with a ticket
+        # goes with its ticket)
+        "can_close": not row.hd_ticket and row.status != "Resolved",
+        "can_give_back": _may_give_back(chat),
         "spam": _spam_card(row),
         # phase 34: the purpose, the AI's draft and suggestion, the lead (None while off)
         "purpose": inbox_purposes.describe(chat),
@@ -1001,6 +1005,79 @@ def _take_over(chat):
             },
             ignore_permissions=True,
         )
+
+
+# --- a chat without a ticket: closed, or given back to the AI, from Messages ------------------------
+# (a chat that came before its Channels row was ticked, or while not every conversation gets a
+# ticket; one with a ticket is closed on its ticket)
+
+
+def _no_ticket(chat):
+    if chat.row.hd_ticket:
+        frappe.throw(_("This chat has a ticket: close it on its ticket."))
+
+
+def _may_give_back(chat) -> bool:
+    """A chat without a ticket that a person has, where the AI may answer: its inbox's AI
+    replies, the AI's first reply and the AI set up, as the bridge's first answer needs."""
+    from helpdesk.chatwoot_bridge import is_ai_configured
+
+    row, settings = chat.row, chat.settings
+    return (
+        not row.hd_ticket
+        and row.status == "Open"
+        and not chat_messages.is_spam(row)
+        and bool(chat.sender.can_answer_as_ai)
+        and chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
+        and bool(cint(settings.get("ai_first_reply")))
+        and is_ai_configured()
+    )
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def close_chat(name: str) -> dict:
+    """ "Close chat": a chat without a ticket closed. The customer's next message opens it
+    again."""
+    _require_use()
+    chat = _chat(name)
+    _no_ticket(chat)
+    if chat.row.status != "Resolved":
+        # a chat straight from Meta or the website has no one to tell: our row is its status
+        if (
+            not channels.is_direct(chat.row)
+            and chat.sender.set_status(chat, "resolved") is None
+        ):
+            frappe.throw(_("TBO Chat didn't close the chat. Try again in a moment."))
+        chat.set_values({"status": "Resolved"})
+    return {"state": STATES["Resolved"]}
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def give_back_to_ai(name: str) -> dict:
+    """ "Back to the AI": a chat without a ticket that a person has goes back to the AI, which
+    answers the customer's next message."""
+    _require_use()
+    chat = _chat(name)
+    _no_ticket(chat)
+    if chat.row.status != "Open":
+        frappe.throw(_("Only a chat with a person goes back to the AI."))
+    if not _may_give_back(chat):
+        frappe.throw(
+            _(
+                "The AI doesn't answer this chat: its inbox's AI replies are off, the AI's "
+                "first reply is off, or the AI isn't set up."
+            )
+        )
+    if (
+        not channels.is_direct(chat.row)
+        and chat.sender.set_status(chat, "pending") is None
+    ):
+        frappe.throw(_("TBO Chat didn't give the chat back. Try again in a moment."))
+    # a fresh count: else an AI that handed over after its replies would hand over again at once
+    chat.set_values({"status": "Pending", "ai_reply_count": 0})
+    return {"state": STATES["Pending"]}
 
 
 def _assignees(ticket) -> list[str]:

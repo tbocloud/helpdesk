@@ -159,6 +159,12 @@ hooks.py): other agents get no rows; managers always may read.
   - delivery under our messages: ✓, ✓✓, ✓✓ Read, or *Failed* with Meta's reason.
 - **Header:** *I'll answer* (the AI stops; the ticket is assigned to the person if nobody has it), *Move to Support*
   (asks first, then opens the ticket), and the ticket link.
+- **A chat without a ticket** (one that came before its Channels row was ticked, or while *A ticket for every
+  conversation* is off) has no ticket to close or give back, so its header has:
+  - **Close chat** (`close_chat`): closed in TBO Chat too; the customer's next message opens it again;
+  - **Back to the AI** (`give_back_to_ai`), on a chat with a person where the AI may answer (its inbox's *AI replies*,
+    the AI's first reply on, the AI set up): the AI answers the customer's next message, its reply count starting
+    afresh. A chat with a ticket goes with its ticket.
 - **Reply box:**
   - a reply, or an internal note;
   - sending a reply takes the chat over from the AI;
