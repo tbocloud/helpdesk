@@ -5,7 +5,6 @@
 // team sees them (authStore.inContentTeam, docs/content-calendar.md)
 export const CONTENT_ROUTES = new Set([
   "ContentCalendar",
-  "ContentReport",
   "ContentClientReport",
   "ContentPlans",
   "Performance",
@@ -80,7 +79,6 @@ export const CONTENT_TEAM_ROUTES = new Set([
   "Leads",
   "Lead",
   "ContentCalendar",
-  "ContentReport",
   "ContentClientReport",
   "Performance",
   "TaskyProjects",

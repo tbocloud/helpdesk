@@ -710,7 +710,7 @@ content: the ERP wall from [departments.md](departments.md) is unchanged.
 For everyone outside the content team:
 
 - **Screens:** the sidebar hides **Content** and **Performance** (the Performance page is the
-  content delivery report), and the router sends `ContentCalendar`, `ContentReport`,
+  content delivery report), and the router sends `ContentCalendar`, `ContentClientReport`,
   `ContentPlans` and `Performance` to Home (`CONTENT_ROUTES` in
   `desk/src/pages/content/contentTeam.ts`, `authStore.inContentTeam` from the `in_content_team`
   flag in `helpdesk.api.auth.get_user`). The work **Calendar** stays: it shows their own Teams

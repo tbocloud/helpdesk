@@ -30,18 +30,6 @@
         </Button>
         <Button
           size="md"
-          :route="{ name: 'ContentReport' }"
-          :title="__('Delivery report')"
-        >
-          <template #prefix>
-            <LucideChartColumn class="size-[18px]" aria-hidden="true" />
-          </template>
-          <span class="sr-only lg:not-sr-only">{{
-            __("Delivery report")
-          }}</span>
-        </Button>
-        <Button
-          size="md"
           :route="{ name: 'ContentClientReport' }"
           :title="__('Client report')"
         >
@@ -654,7 +642,6 @@ import { computed, markRaw, nextTick, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideCalendarDays from "~icons/lucide/calendar-days";
-import LucideChartColumn from "~icons/lucide/chart-column";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
 import LucideChevronRight from "~icons/lucide/chevron-right";

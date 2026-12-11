@@ -67,7 +67,7 @@
 			"label": "Enable Message Counts",
 			"default": "0",
 			"depends_on": "insights_enabled",
-			"description": "Also asks clients for the messaging permissions and counts the messages their Page and Instagram receive each day, for the Delivery report. Needs App Review for pages_messaging, pages_manage_metadata and instagram_manage_messages, and a verified business."
+			"description": "Also asks clients for the messaging permissions and counts the messages their Page and Instagram receive each day, for the Client report. Needs App Review for pages_messaging, pages_manage_metadata and instagram_manage_messages, and a verified business."
 		}
 	],
 	"actions": [],

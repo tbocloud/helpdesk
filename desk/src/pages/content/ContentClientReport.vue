@@ -20,7 +20,7 @@
           <p class="hidden text-[14px] text-ink-gray-6 md:block">
             {{
               __(
-                "How the client's social media accounts did and what the content calendar delivered."
+                "How the client's Instagram and Facebook did and what the content calendar delivered."
               )
             }}
           </p>
@@ -72,12 +72,14 @@
           aria-busy="true"
         >
           <div
-            v-for="i in 8"
+            v-for="i in 4"
             :key="i"
-            class="h-28 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-36 animate-pulse rounded-xl bg-surface-gray-3"
           />
           <div
-            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3 lg:col-span-4"
+            v-for="i in 2"
+            :key="`chart-${i}`"
+            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3"
           />
         </div>
 
@@ -141,280 +143,647 @@
             </section>
 
             <template v-if="social">
+              <!-- the period, and what it comes to in one sentence -->
               <section
-                class="grid grid-cols-2 gap-3 lg:grid-cols-4"
-                :aria-label="__('Account totals')"
+                class="flex flex-col gap-1 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+                :aria-labelledby="ids.summary"
               >
-                <StatTile
-                  v-for="tile in tiles"
-                  :key="tile.label"
-                  :label="tile.label"
-                  :value="tile.value"
-                  :sub="tile.sub"
-                  :icon="tile.icon"
-                  :delta="tile.delta"
-                  :delta-text="tile.deltaText"
-                />
-              </section>
-
-              <section
-                class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
-                :aria-labelledby="ids.daily"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2
-                      :id="ids.daily"
-                      class="text-base font-semibold text-ink-gray-9"
-                    >
-                      {{ __("Day by day") }}
-                    </h2>
-                    <p class="text-p-sm text-ink-gray-6">
-                      {{ metricHint }}
-                    </p>
-                  </div>
-                  <TabButtons
-                    :model-value="metric"
-                    :aria-label="__('Number to show')"
-                    :options="metricOptions"
-                    @update:model-value="metric = $event"
-                  />
-                </div>
-                <WeekLineChart
-                  v-if="social.days.length && hasDaily"
-                  :days="social.days"
-                  :series="chartSeries"
-                  :label="__('{0} per day', currentMetricLabel)"
-                  day-format="D MMM"
-                  area
-                  height="h-64"
-                />
-                <p v-else class="py-14 text-center text-p-sm text-ink-gray-6">
-                  {{ __("No numbers from Meta for these days yet.") }}
-                </p>
-              </section>
-
-              <section
-                class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
-                :aria-labelledby="ids.content"
-              >
-                <div>
-                  <h2
-                    :id="ids.content"
-                    class="text-base font-semibold text-ink-gray-9"
-                  >
-                    {{ __("Content") }}
-                  </h2>
-                  <p class="text-p-sm text-ink-gray-6">
+                <h2
+                  :id="ids.summary"
+                  class="text-base font-semibold text-ink-gray-9"
+                >
+                  {{ __("Instagram and Facebook insights") }}
+                </h2>
+                <p class="text-sm text-ink-gray-6">
+                  {{ state.periodLabel }}
+                  <template v-if="social.days.length">
+                    ·
                     {{
                       __(
-                        "What the period's posts added up to on Facebook and Instagram. Likes on Facebook are all reactions; only Instagram counts saves."
+                        "compared with the previous {0} days",
+                        String(social.days.length)
                       )
                     }}
-                  </p>
-                </div>
-                <dl class="grid grid-cols-3 gap-3 sm:grid-cols-6">
-                  <div
-                    v-for="item in contentCounts"
-                    :key="item.label"
-                    class="flex flex-col gap-0.5 rounded-lg bg-surface-gray-1 px-3 py-2"
-                  >
-                    <dt class="text-xs text-ink-gray-6">{{ item.label }}</dt>
-                    <dd
-                      class="font-mono text-lg font-semibold tabular-nums text-ink-gray-9"
-                    >
-                      {{ item.value }}
-                    </dd>
-                  </div>
-                </dl>
+                  </template>
+                </p>
+                <p class="mt-1 text-p-sm text-ink-gray-8">{{ summaryText }}</p>
               </section>
 
+              <!-- the four numbers, both platforms added up and split underneath -->
               <div
-                class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]"
+                class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
               >
-                <div class="flex min-w-0 flex-col gap-4">
-                  <section
-                    v-for="list in postLists"
-                    :key="list.id"
-                    class="flex min-w-0 flex-col rounded-xl border border-outline-gray-2 bg-surface-base"
-                    :aria-labelledby="list.id"
-                  >
-                    <header class="px-4 pb-2 pt-4">
-                      <h2
-                        :id="list.id"
-                        class="text-base font-semibold text-ink-gray-9"
-                      >
-                        {{ list.title }}
-                      </h2>
-                      <p class="text-p-sm text-ink-gray-6">{{ list.hint }}</p>
-                    </header>
-                    <p
-                      v-if="!list.posts.length"
-                      class="px-4 pb-10 pt-6 text-center text-p-sm text-ink-gray-6"
-                    >
-                      {{ __("Nothing was posted in this period.") }}
-                    </p>
-                    <ul v-else class="divide-y divide-outline-gray-1">
-                      <li
-                        v-for="post in list.posts"
-                        :key="post.name"
-                        class="flex gap-3 px-4 py-3"
-                      >
-                        <div
-                          class="grid size-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface-gray-2"
-                        >
-                          <img
-                            v-if="
-                              post.thumbnail_url && !brokenImages.has(post.name)
-                            "
-                            :src="post.thumbnail_url"
-                            alt=""
-                            class="size-full object-cover"
-                            loading="lazy"
-                            referrerpolicy="no-referrer"
-                            @error="brokenImages.add(post.name)"
-                          />
-                          <component
-                            :is="KIND_ICONS[post.kind] || LucideImage"
-                            v-else
-                            class="size-5 text-ink-gray-5"
-                            aria-hidden="true"
-                          />
-                        </div>
-                        <div class="flex min-w-0 flex-1 flex-col gap-1">
-                          <p class="line-clamp-2 text-p-sm text-ink-gray-9">
-                            {{ post.caption || __("No caption") }}
-                          </p>
-                          <p class="text-xs text-ink-gray-6">
-                            {{ __(post.platform) }} ·
-                            {{ __(post.kind || "Other") }}
-                            ·
-                            {{ dateFormat(post.posted_on, "D MMM, h:mm a") }}
-                            <template v-if="post.content_post">
-                              ·
-                              <router-link
-                                :to="{
-                                  name: 'ContentCalendar',
-                                  query: { post: post.content_post },
-                                }"
-                                class="rounded text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-                                >{{ __("In the calendar") }}</router-link
-                              >
-                            </template>
-                          </p>
-                          <p
-                            v-if="post.insights_note"
-                            class="text-xs text-ink-gray-6"
-                          >
-                            {{ post.insights_note }}
-                          </p>
-                        </div>
-                        <dl
-                          class="grid shrink-0 grid-cols-[auto_auto] content-start gap-x-3 gap-y-0.5 text-right text-xs tabular-nums"
-                        >
-                          <dt class="text-ink-gray-6">{{ __("Reach") }}</dt>
-                          <dd class="font-semibold text-ink-gray-9">
-                            {{ formatCount(post.reach) }}
-                          </dd>
-                          <dt class="text-ink-gray-6">
-                            {{ __("Interactions") }}
-                          </dt>
-                          <dd class="text-ink-gray-8">
-                            {{ formatCount(post.interactions) }}
-                          </dd>
-                        </dl>
-                        <a
-                          v-if="post.permalink"
-                          :href="post.permalink"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          class="grid size-8 shrink-0 place-items-center rounded-lg text-ink-gray-6 hover:bg-surface-gray-2 hover:text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-                          :aria-label="
-                            __('Open the post on {0}', __(post.platform))
-                          "
-                        >
-                          <LucideExternalLink
-                            class="size-4"
-                            aria-hidden="true"
-                          />
-                        </a>
-                      </li>
-                    </ul>
-                  </section>
-                </div>
-
                 <section
-                  class="flex flex-col gap-3 self-start rounded-xl border border-outline-gray-2 bg-surface-base p-4"
-                  :aria-labelledby="ids.kinds"
+                  v-for="kpi in kpis"
+                  :key="kpi.label"
+                  class="flex flex-col gap-2 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
                 >
-                  <div>
-                    <h2
-                      :id="ids.kinds"
-                      class="text-base font-semibold text-ink-gray-9"
-                    >
-                      {{ __("What works best") }}
-                    </h2>
-                    <p class="text-p-sm text-ink-gray-6">
-                      {{ __("Average reach per post, by kind") }}
-                    </p>
-                  </div>
-                  <p
-                    v-if="!social.kinds.length"
-                    class="py-6 text-center text-p-sm text-ink-gray-6"
+                  <h3
+                    class="text-[11px] font-bold uppercase tracking-[0.06em] text-ink-gray-7"
                   >
-                    {{ __("No posts in this period.") }}
+                    {{ kpi.label }}
+                  </h3>
+                  <p
+                    class="text-3xl font-bold tabular-nums tracking-[-0.02em] text-ink-gray-9"
+                  >
+                    {{ kpi.value }}
                   </p>
-                  <ul v-else class="flex flex-col gap-3">
+                  <p v-if="kpi.sub" class="text-xs text-ink-gray-6">
+                    {{ kpi.sub }}
+                  </p>
+                  <div
+                    v-if="kpi.split.length > 1 && kpi.splitTotal"
+                    class="flex h-1.5 overflow-hidden rounded-full bg-surface-gray-2"
+                    aria-hidden="true"
+                  >
+                    <span
+                      v-for="part in kpi.split"
+                      :key="part.platform"
+                      :style="{
+                        width: `${percent(part.share, kpi.splitTotal)}%`,
+                        background: cssColor(PLATFORM_COLORS[part.platform]),
+                      }"
+                    />
+                  </div>
+                  <ul class="mt-auto flex flex-col gap-1">
                     <li
-                      v-for="kind in social.kinds"
-                      :key="kind.kind"
-                      class="flex flex-col gap-1"
+                      v-for="part in kpi.split"
+                      :key="part.platform"
+                      class="flex items-center gap-1.5 text-xs text-ink-gray-7"
                     >
-                      <div
-                        class="flex items-baseline justify-between gap-2 text-sm"
-                      >
-                        <span class="text-ink-gray-8">
-                          {{ __(kind.kind) }}
-                          <span class="text-xs text-ink-gray-6">
-                            · {{ __("{0} posts", String(kind.posts)) }}
-                          </span>
-                        </span>
-                        <b class="font-semibold tabular-nums text-ink-gray-9">{{
-                          formatCount(kind.average_reach)
-                        }}</b>
-                      </div>
+                      <ChannelIcon
+                        :channel="part.platform"
+                        class="size-3.5 shrink-0"
+                      />
+                      <span class="min-w-0 flex-1 truncate">
+                        {{ __(part.platform) }}
+                        <span class="font-mono tabular-nums text-ink-gray-9">{{
+                          part.value
+                        }}</span>
+                      </span>
                       <span
-                        class="h-1.5 overflow-hidden rounded-full bg-surface-gray-2"
-                        aria-hidden="true"
+                        v-if="part.change"
+                        class="inline-flex items-center gap-0.5 rounded px-1 py-px font-mono text-[11px] tabular-nums"
+                        :class="CHANGE_CLASSES[part.change.direction]"
                       >
-                        <span
-                          class="block h-full rounded-full bg-brand"
-                          :style="{
-                            width: `${barWidth(
-                              kind.average_reach,
-                              topKindReach
-                            )}%`,
-                          }"
+                        <component
+                          :is="CHANGE_ICONS[part.change.direction]"
+                          class="size-3"
+                          aria-hidden="true"
                         />
+                        {{ part.change.text }}
                       </span>
                     </li>
                   </ul>
                 </section>
               </div>
+
+              <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <ChartCard
+                  :title="__('Daily reach by platform')"
+                  :hint="__('People who saw the content each day')"
+                >
+                  <WeekLineChart
+                    v-if="hasAny(dailyReach)"
+                    :days="social.days"
+                    :series="dailyReach"
+                    :label="__('Daily reach by platform')"
+                    :day-format="dayFormat"
+                  />
+                  <EmptyChart v-else :text="__('No reach in this period.')" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Engagement rate by day')"
+                  :hint="
+                    __(
+                      'Engagements per person reached that day, in percent; days that reached fewer than {0} people are left out',
+                      String(MIN_RATE_REACH)
+                    )
+                  "
+                >
+                  <WeekLineChart
+                    v-if="hasAny(dailyRate)"
+                    :days="social.days"
+                    :series="dailyRate"
+                    :label="__('Engagement rate by day, in percent')"
+                    :day-format="dayFormat"
+                  />
+                  <EmptyChart v-else :text="__('No reach in this period.')" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Follower growth')"
+                  :hint="
+                    __('Follows minus unfollows, added up from the first day')
+                  "
+                  :note="growth.length ? followsNote : ''"
+                >
+                  <WeekLineChart
+                    v-if="growth.length"
+                    :days="social.days"
+                    :series="growth"
+                    :label="__('Follower growth')"
+                    :day-format="dayFormat"
+                  />
+                  <EmptyChart v-else :text="followsNote" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('New followers per week')"
+                  :hint="__('Follows each week, Monday to Sunday')"
+                  :note="weekly.series.length ? followsNote : ''"
+                >
+                  <BarChart
+                    v-if="weekly.series.length"
+                    :categories="weekly.categories"
+                    :series="weekly.series"
+                    :label="__('New followers per week')"
+                  />
+                  <EmptyChart v-else :text="followsNote" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Engagement rate by post format')"
+                  :hint="
+                    __(
+                      'Interactions per person reached, over the period\'s posts of each format'
+                    )
+                  "
+                >
+                  <BarChart
+                    v-if="formats.categories.length"
+                    :categories="formats.categories"
+                    :series="formats.series"
+                    :label="__('Engagement rate by post format, in percent')"
+                    unit="%"
+                    horizontal
+                    :height="formats.height"
+                  />
+                  <EmptyChart v-else :text="__('No posts reached anyone.')" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('What people did')"
+                  :hint="__('Each kind of interaction on the period\'s posts')"
+                  :note="
+                    __(
+                      'The share of each platform\'s interactions. Facebook\'s likes are its reactions; only Instagram counts saves.'
+                    )
+                  "
+                >
+                  <table class="w-full text-sm">
+                    <thead>
+                      <tr class="text-left text-xs text-ink-gray-6">
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Interaction") }}
+                        </th>
+                        <th
+                          v-for="p in platforms"
+                          :key="p.platform"
+                          scope="col"
+                          class="pb-2 font-medium"
+                        >
+                          <span class="inline-flex items-center gap-1.5">
+                            <ChannelIcon
+                              :channel="p.platform"
+                              class="size-3.5"
+                            />
+                            {{ __(p.platform) }}
+                          </span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="action in interactions"
+                        :key="action.label"
+                        class="border-t border-outline-gray-1"
+                      >
+                        <th
+                          scope="row"
+                          class="py-2 pr-3 text-left font-normal text-ink-gray-8"
+                        >
+                          {{ action.label }}
+                        </th>
+                        <td
+                          v-for="cell in action.cells"
+                          :key="cell.platform"
+                          class="py-2 pr-3 align-middle"
+                        >
+                          <span
+                            v-if="cell.na"
+                            class="text-xs text-ink-gray-5"
+                            :title="cell.na"
+                            >{{ __("N/A") }}</span
+                          >
+                          <div v-else class="flex flex-col gap-1">
+                            <span
+                              class="font-mono text-xs tabular-nums text-ink-gray-9"
+                            >
+                              {{ formatCount(cell.count) }}
+                              <span class="text-ink-gray-6"
+                                >· {{ cell.share }}%</span
+                              >
+                            </span>
+                            <span
+                              class="h-1 rounded-full bg-surface-gray-2"
+                              aria-hidden="true"
+                            >
+                              <span
+                                class="block h-full rounded-full"
+                                :style="{
+                                  width: `${cell.share}%`,
+                                  background: cssColor(
+                                    PLATFORM_COLORS[cell.platform]
+                                  ),
+                                }"
+                              />
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Profile actions')"
+                  :hint="__('What people did on the profile, not on a post')"
+                >
+                  <table class="w-full text-sm">
+                    <thead>
+                      <tr class="text-left text-xs text-ink-gray-6">
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Action") }}
+                        </th>
+                        <th
+                          v-for="p in platforms"
+                          :key="p.platform"
+                          scope="col"
+                          class="pb-2 text-right font-medium"
+                        >
+                          <span class="inline-flex items-center gap-1.5">
+                            <ChannelIcon
+                              :channel="p.platform"
+                              class="size-3.5"
+                            />
+                            {{ __(p.platform) }}
+                          </span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="action in PROFILE_ACTIONS"
+                        :key="action.field"
+                        class="border-t border-outline-gray-1"
+                      >
+                        <th
+                          scope="row"
+                          class="py-2.5 pr-3 text-left font-normal text-ink-gray-8"
+                        >
+                          <span class="inline-flex items-center gap-2">
+                            <component
+                              :is="action.icon"
+                              class="size-4 text-ink-gray-6"
+                              aria-hidden="true"
+                            />
+                            {{ action.label }}
+                          </span>
+                        </th>
+                        <td
+                          v-for="p in platforms"
+                          :key="p.platform"
+                          class="py-2.5 text-right font-mono tabular-nums"
+                        >
+                          <span
+                            v-if="p.unavailable[action.field]"
+                            class="text-ink-gray-5"
+                            :title="p.unavailable[action.field]"
+                            >{{ __("N/A") }}</span
+                          >
+                          <span v-else class="text-ink-gray-9">{{
+                            formatCount(p.current[action.field])
+                          }}</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <ul
+                    v-if="profileNotes.length"
+                    class="flex flex-col gap-1 text-xs text-ink-gray-6"
+                  >
+                    <li v-for="note in profileNotes" :key="note">
+                      {{ note }}
+                    </li>
+                  </ul>
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Best time to post')"
+                  :hint="bestTimeHint"
+                >
+                  <div v-if="bestTime.best" class="flex flex-col gap-2">
+                    <div class="overflow-x-auto">
+                      <table
+                        class="w-full border-separate border-spacing-0.5"
+                        :aria-label="__('Engagement rate by weekday and time')"
+                      >
+                        <thead>
+                          <tr>
+                            <td />
+                            <th
+                              v-for="slot in bestTime.slots"
+                              :key="slot"
+                              scope="col"
+                              class="pb-1 text-center text-2xs font-medium text-ink-gray-6"
+                            >
+                              {{ slotLabel(slot) }}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr
+                            v-for="(row, weekday) in bestTime.grid"
+                            :key="weekday"
+                          >
+                            <th
+                              scope="row"
+                              class="pr-2 text-left text-xs font-medium text-ink-gray-7"
+                            >
+                              {{ WEEKDAYS[weekday] }}
+                            </th>
+                            <td
+                              v-for="(cell, slot) in row"
+                              :key="slot"
+                              class="h-7 min-w-[2.25rem] rounded text-center font-mono text-2xs tabular-nums"
+                              :class="
+                                cell
+                                  ? HEAT_LEVELS[cell.level].ink
+                                  : 'bg-surface-gray-1 text-ink-gray-4'
+                              "
+                              :style="
+                                cell
+                                  ? { background: HEAT_LEVELS[cell.level].fill }
+                                  : undefined
+                              "
+                              :title="
+                                cell
+                                  ? __(
+                                      '{0} posts, {1}% engagement rate',
+                                      String(cell.posts),
+                                      String(cell.rate)
+                                    )
+                                  : __('No posts')
+                              "
+                            >
+                              {{ cell ? `${cell.rate}%` : "·" }}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <p class="text-xs text-ink-gray-7">
+                      {{
+                        __(
+                          "Best so far: {0} {1}, {2}% over {3} posts. A slot with few posts is a hint, not a rule.",
+                          WEEKDAYS[bestTime.best.weekday],
+                          slotLabel(bestTime.best.slot, true),
+                          String(bestTime.best.rate),
+                          String(bestTime.best.posts)
+                        )
+                      }}
+                    </p>
+                  </div>
+                  <EmptyChart
+                    v-else
+                    :text="__('No posts reached anyone in the last 90 days.')"
+                  />
+                </ChartCard>
+              </div>
+
+              <!-- who follows: Instagram only, Meta no longer gives Facebook's -->
+              <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                <ChartCard
+                  v-for="donut in audienceDonuts"
+                  :key="donut.title"
+                  :title="donut.title"
+                  :hint="__('Instagram followers')"
+                  :note="audienceNote"
+                >
+                  <div
+                    v-if="donut.parts.length"
+                    class="flex flex-wrap items-center gap-4"
+                  >
+                    <DonutChart
+                      :parts="donut.parts"
+                      :value="donut.value"
+                      :caption="donut.caption"
+                      :label="donut.title"
+                      small
+                    />
+                    <ul class="flex min-w-0 flex-1 flex-col gap-1">
+                      <li
+                        v-for="part in donut.parts"
+                        :key="part.label"
+                        class="flex items-center gap-2 text-xs text-ink-gray-7"
+                      >
+                        <span
+                          class="size-2.5 shrink-0 rounded-sm"
+                          :style="{ background: cssColor(part.color) }"
+                          aria-hidden="true"
+                        />
+                        <span class="min-w-0 flex-1 truncate">{{
+                          part.label
+                        }}</span>
+                        <span class="font-mono tabular-nums text-ink-gray-9"
+                          >{{ percent(part.value, donut.total) }}%</span
+                        >
+                      </li>
+                    </ul>
+                  </div>
+                  <EmptyChart v-else :text="audienceMissing" />
+                </ChartCard>
+
+                <ChartCard
+                  :title="__('Top cities')"
+                  :hint="__('Instagram followers')"
+                  :note="audienceNote"
+                >
+                  <ol v-if="cities.length" class="flex flex-col gap-2">
+                    <li
+                      v-for="city in cities"
+                      :key="city.label"
+                      class="flex flex-col gap-1"
+                    >
+                      <span
+                        class="flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span class="min-w-0 truncate text-ink-gray-8">{{
+                          city.label
+                        }}</span>
+                        <span class="font-mono tabular-nums text-ink-gray-9"
+                          >{{ formatCount(city.value) }} ·
+                          {{ city.share }}%</span
+                        >
+                      </span>
+                      <span
+                        class="h-1 rounded-full bg-surface-gray-2"
+                        aria-hidden="true"
+                      >
+                        <span
+                          class="block h-full rounded-full bg-brand"
+                          :style="{ width: `${city.bar}%` }"
+                        />
+                      </span>
+                    </li>
+                  </ol>
+                  <EmptyChart v-else :text="audienceMissing" />
+                </ChartCard>
+              </div>
+
+              <section
+                class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+                :aria-labelledby="ids.posts"
+              >
+                <div class="flex flex-col gap-0.5">
+                  <h2
+                    :id="ids.posts"
+                    class="text-base font-semibold text-ink-gray-9"
+                  >
+                    {{ __("Top posts") }}
+                  </h2>
+                  <p class="text-xs text-ink-gray-6">
+                    {{ __("The period's posts, most engagements first") }}
+                  </p>
+                </div>
+                <div v-if="social.by_engagement.length" class="overflow-x-auto">
+                  <table class="w-full min-w-[720px] text-sm">
+                    <thead>
+                      <tr class="text-left text-xs text-ink-gray-6">
+                        <th scope="col" class="w-8 pb-2 font-medium">#</th>
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Post") }}
+                        </th>
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Platform") }}
+                        </th>
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Format") }}
+                        </th>
+                        <th scope="col" class="pb-2 font-medium">
+                          {{ __("Posted") }}
+                        </th>
+                        <th scope="col" class="pb-2 text-right font-medium">
+                          {{ __("Reach") }}
+                        </th>
+                        <th scope="col" class="pb-2 text-right font-medium">
+                          {{ __("Engagements") }}
+                        </th>
+                        <th scope="col" class="pb-2 text-right font-medium">
+                          {{ __("Eng. rate") }}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="(post, i) in social.by_engagement"
+                        :key="post.name"
+                        class="border-t border-outline-gray-1"
+                      >
+                        <td
+                          class="py-2 font-mono text-xs tabular-nums text-ink-gray-6"
+                        >
+                          {{ i + 1 }}
+                        </td>
+                        <td class="max-w-[320px] py-2 pr-3">
+                          <div class="flex items-center gap-2.5">
+                            <img
+                              v-if="post.thumbnail_url"
+                              :src="post.thumbnail_url"
+                              alt=""
+                              class="size-9 shrink-0 rounded-md object-cover"
+                              loading="lazy"
+                            />
+                            <span
+                              v-else
+                              class="grid size-9 shrink-0 place-items-center rounded-md bg-surface-gray-2"
+                              aria-hidden="true"
+                            >
+                              <LucideImage class="size-4 text-ink-gray-5" />
+                            </span>
+                            <a
+                              v-if="post.permalink"
+                              :href="post.permalink"
+                              target="_blank"
+                              rel="noopener"
+                              class="line-clamp-2 rounded text-ink-gray-8 hover:text-brand-ink hover:underline"
+                              >{{ postTitle(post) }}</a
+                            >
+                            <span v-else class="line-clamp-2 text-ink-gray-8">{{
+                              postTitle(post)
+                            }}</span>
+                          </div>
+                        </td>
+                        <td class="py-2 pr-3">
+                          <span
+                            class="inline-flex items-center gap-1.5 text-ink-gray-8"
+                          >
+                            <ChannelIcon
+                              :channel="post.platform"
+                              class="size-3.5"
+                            />
+                            {{ __(post.platform) }}
+                          </span>
+                        </td>
+                        <td class="py-2 pr-3 text-ink-gray-7">
+                          {{ post.kind ? __(post.kind) : "—" }}
+                        </td>
+                        <td class="whitespace-nowrap py-2 pr-3 text-ink-gray-7">
+                          {{ dayjs(post.posted_on).format("D MMM, HH:mm") }}
+                        </td>
+                        <td
+                          class="py-2 text-right font-mono tabular-nums text-ink-gray-9"
+                        >
+                          {{ formatCount(post.reach) }}
+                        </td>
+                        <td
+                          class="py-2 text-right font-mono tabular-nums text-ink-gray-9"
+                        >
+                          {{ formatCount(post.interactions) }}
+                        </td>
+                        <td
+                          class="py-2 text-right font-mono tabular-nums text-ink-gray-9"
+                        >
+                          {{
+                            post.reach
+                              ? `${rate(post.interactions, post.reach)}%`
+                              : "—"
+                          }}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p v-else class="py-8 text-center text-p-sm text-ink-gray-6">
+                  {{ __("No posts in this period.") }}
+                </p>
+              </section>
             </template>
 
             <section
               class="flex flex-col gap-4 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
               :aria-labelledby="ids.calendar"
             >
-              <div>
+              <div class="flex flex-col gap-0.5">
                 <h2
                   :id="ids.calendar"
                   class="text-base font-semibold text-ink-gray-9"
                 >
                   {{ __("Content calendar") }}
                 </h2>
-                <p class="text-p-sm text-ink-gray-6">
+                <p class="text-xs text-ink-gray-6">
                   {{
                     __(
                       "The client's posts due in this period, where they are in approval, and their open tasks."
@@ -467,7 +836,7 @@
                       <span
                         class="block h-full rounded-full bg-brand"
                         :style="{
-                          width: `${barWidth(
+                          width: `${percent(
                             stage.value,
                             calendar.summary.posts
                           )}%`,
@@ -479,21 +848,28 @@
               </div>
             </section>
 
-            <p class="text-xs text-ink-gray-6">
-              <template v-if="social">
-                {{ __("Social numbers from Meta, synced every night.") }}
-                {{
-                  __(
-                    "Reach is added up day by day, so a person reached on two days counts twice. Meta can be up to two days late."
-                  )
-                }}
-              </template>
-              {{
-                __(
-                  "Changes are against the period of the same length just before."
-                )
-              }}
-            </p>
+            <details
+              v-if="social"
+              class="group rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+            >
+              <summary
+                class="flex cursor-pointer list-none items-center gap-2 rounded text-base font-semibold text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+              >
+                <LucideChevronRight
+                  class="size-4 text-ink-gray-6 transition-transform group-open:rotate-90"
+                  aria-hidden="true"
+                />
+                {{ __("Metric definitions and notes") }}
+              </summary>
+              <dl
+                class="mt-3 grid grid-cols-1 gap-x-6 gap-y-3 text-p-sm md:grid-cols-2"
+              >
+                <div v-for="item in DEFINITIONS" :key="item.term">
+                  <dt class="font-medium text-ink-gray-9">{{ item.term }}</dt>
+                  <dd class="text-ink-gray-7">{{ item.text }}</dd>
+                </div>
+              </dl>
+            </details>
           </div>
         </template>
       </div>
@@ -503,57 +879,68 @@
 
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
-import StatTile from "@/components/StatTile.vue";
+import DonutChart, {
+  type DonutPart,
+} from "@/pages/sales-dashboard/DonutChart.vue";
 import WeekLineChart, {
   type WeekLine,
 } from "@/pages/sales-dashboard/WeekLineChart.vue";
+import { cssColor, percent } from "@/pages/sales-dashboard/salesDashboard";
 import { __ } from "@/translation";
-import { dateFormat, errorText } from "@/utils";
-import { Button, TabButtons } from "frappe-ui";
-import { computed, reactive, ref, toRefs, useId, type Component } from "vue";
+import { errorText } from "@/utils";
+import { Button, dayjs } from "frappe-ui";
+import {
+  computed,
+  defineComponent,
+  h,
+  toRefs,
+  useId,
+  type Component,
+} from "vue";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideCircleCheck from "~icons/lucide/circle-check";
-import LucideExternalLink from "~icons/lucide/external-link";
-import LucideEye from "~icons/lucide/eye";
 import LucideFileText from "~icons/lucide/file-text";
-import LucideFilm from "~icons/lucide/film";
-import LucideGalleryHorizontal from "~icons/lucide/gallery-horizontal";
-import LucideHeart from "~icons/lucide/heart";
 import LucideImage from "~icons/lucide/image";
 import LucideInfo from "~icons/lucide/info";
 import LucideLink from "~icons/lucide/link";
-import LucidePlay from "~icons/lucide/play";
-import LucideRadio from "~icons/lucide/radio";
+import LucideMessageCircle from "~icons/lucide/message-circle";
+import LucideMinus from "~icons/lucide/minus";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
-import LucideText from "~icons/lucide/text";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
-import LucideUserPlus from "~icons/lucide/user-plus";
+import LucideTrendingDown from "~icons/lucide/trending-down";
+import LucideTrendingUp from "~icons/lucide/trending-up";
 import LucideUserRound from "~icons/lucide/user-round";
-import LucideUsers from "~icons/lucide/users";
 import { formatCount } from "./boost";
+import BarChart, { type BarSeries } from "./components/BarChart.vue";
+import ChannelIcon from "./components/ChannelIcon.vue";
 import MetaAccountNotices from "./components/MetaAccountNotices.vue";
 import SocialReportFilters from "./components/SocialReportFilters.vue";
 import {
-  type Metric,
+  mondayOf,
   type Platform,
   type PlatformSummary,
-  type Totals,
+  type Post,
   type Tone,
+  type Totals,
 } from "./socialReport";
 import { useSocialReport } from "./useSocialReport";
 
-// one accent and a neutral: the legend names each line, so colour is never the only cue
+// each platform keeps its own colour on every chart, and a legend or icon names it
 const PLATFORM_COLORS: Record<Platform, string> = {
-  Facebook: "--brand",
-  Instagram: "--ink-gray-6",
+  Instagram: "--channel-instagram",
+  Facebook: "--channel-facebook",
 };
-const KIND_ICONS: Record<string, Component> = {
-  Image: LucideImage,
-  Carousel: LucideGalleryHorizontal,
-  Video: LucideFilm,
-  Reel: LucideFilm,
-  Story: LucideRadio,
-  Text: LucideText,
+type Direction = "up" | "down" | "flat";
+// a change is said with an arrow and a sign too, never by its colour alone
+const CHANGE_CLASSES: Record<Direction, string> = {
+  up: "bg-success-soft text-success",
+  down: "bg-danger-soft text-danger",
+  flat: "bg-surface-gray-2 text-ink-gray-7",
+};
+const CHANGE_ICONS = {
+  up: LucideTrendingUp,
+  down: LucideTrendingDown,
+  flat: LucideMinus,
 };
 // a highlight's tone is said in words too, for readers who can't see the icon
 const TONES: Record<Tone, { icon: Component; ink: string; label: string }> = {
@@ -569,235 +956,560 @@ const TONES: Record<Tone, { icon: Component; ink: string; label: string }> = {
   },
   info: { icon: LucideInfo, ink: "text-info", label: __("Note") },
 };
-// the server keeps more for the PDF
-const VISIBLE_POSTS = 10;
+const WEEKDAYS = [
+  __("Mon"),
+  __("Tue"),
+  __("Wed"),
+  __("Thu"),
+  __("Fri"),
+  __("Sat"),
+  __("Sun"),
+];
+// four steps of the brand colour; every cell also shows its number
+const HEAT_LEVELS = [
+  {
+    fill: "color-mix(in srgb, var(--brand) 12%, transparent)",
+    ink: "text-ink-gray-8",
+  },
+  {
+    fill: "color-mix(in srgb, var(--brand) 30%, transparent)",
+    ink: "text-ink-gray-9",
+  },
+  {
+    fill: "color-mix(in srgb, var(--brand) 65%, transparent)",
+    ink: "text-brand-on",
+  },
+  { fill: "var(--brand)", ink: "text-brand-on" },
+];
+// age bands in the order Meta gives them, coloured from the card palette
+const AGE_COLORS = [
+  "--cc-blue",
+  "--cc-violet",
+  "--cc-cyan",
+  "--cc-green",
+  "--cc-amber",
+  "--cc-orange",
+  "--cc-pink",
+];
+const GENDERS: Record<string, { label: string; color: string }> = {
+  F: { label: __("Women"), color: "--cc-pink" },
+  M: { label: __("Men"), color: "--cc-blue" },
+  U: { label: __("Not given"), color: "--ink-gray-4" },
+};
+const TOP_CITIES = 6;
+// the fewest people a day must reach for its engagement rate to be drawn
+const MIN_RATE_REACH = 20;
+const PROFILE_ACTIONS = [
+  {
+    field: "profile_visits" as const,
+    label: __("Profile visits"),
+    icon: LucideUserRound,
+  },
+  {
+    field: "link_clicks" as const,
+    label: __("Website clicks"),
+    icon: LucideLink,
+  },
+  {
+    field: "messages" as const,
+    label: __("Messages"),
+    icon: LucideMessageCircle,
+  },
+];
+const DEFINITIONS = [
+  {
+    term: __("Followers"),
+    text: __(
+      "The accounts' followers on the last day Meta gave. New followers are follows minus unfollows in the period; Instagram counts them only from 100 followers."
+    ),
+  },
+  {
+    term: __("Reach"),
+    text: __(
+      "People who saw the account's content, counted each day on each platform; the same person on both platforms counts twice."
+    ),
+  },
+  {
+    term: __("Views"),
+    text: __(
+      "Times the account's content was played or shown, counted each day on each platform; one person can view it many times. Views replace impressions, which Meta retired."
+    ),
+  },
+  {
+    term: __("Engagements"),
+    text: __(
+      "Likes (Facebook's reactions), comments, shares and saves on the whole account, each day."
+    ),
+  },
+  {
+    term: __("Engagement rate"),
+    text: __(
+      "The period's posts' interactions per person they reached, in percent. By day, it is the day's engagements per person reached that day, for days that reached at least {0} people: on a day that reached almost nobody, a few interactions on older posts would read as hundreds of percent.",
+      String(MIN_RATE_REACH)
+    ),
+  },
+  {
+    term: __("Profile actions"),
+    text: __(
+      "Profile visits and website clicks as each platform counts them. Messages are the messages people sent, once the client allowed Meta to share them."
+    ),
+  },
+  {
+    term: __("Best time to post"),
+    text: __(
+      "The last 90 days' posts by the weekday and three hours they went out, in this site's time zone. Empty cells had no posts."
+    ),
+  },
+  {
+    term: __("Audience"),
+    text: __(
+      "Instagram followers this month, for accounts with 100 followers or more; Meta gives the top 45 cities only. Meta no longer gives Facebook's audience."
+    ),
+  },
+  {
+    term: __("Change"),
+    text: __(
+      "Against the same number of days just before. A platform with no numbers then shows no change."
+    ),
+  },
+  {
+    term: __("Updates"),
+    text: __(
+      "Social numbers come from Meta, synced every night; Meta can be up to two days late."
+    ),
+  },
+];
 
 const ids = {
   highlights: useId(),
-  daily: useId(),
-  content: useId(),
-  kinds: useId(),
+  summary: useId(),
+  posts: useId(),
   calendar: useId(),
 };
+
+// a card with a heading, a line on what it shows, and a note on what's missing
+const ChartCard = defineComponent({
+  props: { title: String, hint: String, note: String },
+  setup(props, { slots }) {
+    const id = useId();
+    return () =>
+      h(
+        "section",
+        {
+          class:
+            "flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4",
+          "aria-labelledby": id,
+        },
+        [
+          h("div", { class: "flex flex-col gap-0.5" }, [
+            h(
+              "h2",
+              { id, class: "text-base font-semibold text-ink-gray-9" },
+              props.title
+            ),
+            props.hint &&
+              h("p", { class: "text-xs text-ink-gray-6" }, props.hint),
+          ]),
+          slots.default?.(),
+          props.note &&
+            h("p", { class: "text-xs text-ink-gray-6" }, props.note),
+        ]
+      );
+  },
+});
+const EmptyChart = defineComponent({
+  props: { text: String },
+  setup: (props) => () =>
+    h(
+      "p",
+      {
+        class:
+          "grid h-56 place-items-center rounded-lg bg-surface-gray-1 px-6 text-center text-p-sm text-ink-gray-6",
+      },
+      props.text
+    ),
+});
 
 // -- the client, the period and the report
 
 const state = useSocialReport(
-  ["this_week", "last_week", "this_month", "last_month"],
+  ["last_28_days", "this_week", "last_week", "this_month", "last_month"],
   "this_month"
 );
 const { report, data, social, accounts, syncable, syncing } = toRefs(state);
 const calendar = computed(() => data.value!.report!.calendar);
 
-// -- the tiles: both platforms added up, the split underneath
-
 const platforms = computed(() => social.value?.platforms ?? []);
-const instagram = computed(() =>
-  platforms.value.find((p) => p.platform === "Instagram")
-);
+const days = computed(() => social.value?.days ?? []);
+const dayFormat = computed(() => (days.value.length > 14 ? "D MMM" : "ddd"));
 
-function sum(field: keyof Totals) {
-  return platforms.value.reduce((n, p) => n + p.current[field], 0);
+function series(platform: Platform) {
+  return social.value!.series[platform];
+}
+function sum(values: number[]) {
+  return values.reduce((n, v) => n + v, 0);
+}
+function hasAny(lines: WeekLine[]) {
+  return lines.some((line) => line.values.some((v) => (v ?? 0) > 0));
+}
+/** a share in percent with one decimal; 0 when there is nothing to divide */
+function rate(part: number, whole: number) {
+  return whole ? Math.round((part / whole) * 1000) / 10 : 0;
+}
+function signed(n: number) {
+  return `${n > 0 ? "+" : ""}${formatCount(n)}`;
+}
+function direction(n: number): Direction {
+  return n > 0 ? "up" : n < 0 ? "down" : "flat";
 }
 
-function split(value: (p: PlatformSummary) => string) {
-  return platforms.value.length > 1
-    ? platforms.value.map((p) => `${__(p.platform)} ${value(p)}`).join(" · ")
-    : undefined;
-}
+// -- the four numbers
 
-// only platforms with numbers in the period before: one connected since would
-// otherwise read as growth
-function change(field: keyof Totals) {
+// only against a period with numbers: a platform connected since would read as growth
+function change(p: PlatformSummary, field: keyof Totals) {
+  const before = p.previous?.[field];
+  if (!before) return null;
+  const pct = Math.round(((p.current[field] - before) / before) * 100);
+  return { direction: direction(pct), text: `${pct > 0 ? "+" : ""}${pct}%` };
+}
+function totalChange(field: keyof Totals) {
   const compared = platforms.value.filter((p) => p.previous);
-  const before = compared.reduce((n, p) => n + (p.previous?.[field] ?? 0), 0);
-  if (!before) return { delta: null, deltaText: undefined };
-  const now = compared.reduce((n, p) => n + p.current[field], 0);
-  const pct = Math.round(((now - before) / before) * 100);
-  return {
-    delta: pct,
-    deltaText: __("{0}% on the period before", `${pct > 0 ? "+" : ""}${pct}`),
-  };
+  const before = sum(compared.map((p) => p.previous?.[field] ?? 0));
+  if (!before) return null;
+  const now = sum(compared.map((p) => p.current[field]));
+  return Math.round(((now - before) / before) * 100);
 }
 
-// a number the report can't give shows N/A and why, never a 0 that isn't true
-function notAvailable(label: string, icon: Component, reason: string) {
-  return { label, icon, value: __("N/A"), sub: reason, delta: null };
-}
-
-// a number each platform gives on its own: one that can't shows N/A beside the other
-function eachPlatform(
-  field: "profile_visits" | "link_clicks",
-  label: string,
-  icon: Component
-) {
-  const reason = social.value?.unavailable[field];
-  if (reason) return notAvailable(label, icon, reason);
-  const given = platforms.value.filter((p) => !p.unavailable[field]);
+function totalsKpi(field: "reach" | "views" | "engagements", label: string) {
+  const split = platforms.value.map((p) => ({
+    platform: p.platform,
+    share: p.current[field],
+    value: formatCount(p.current[field]),
+    change: change(p, field),
+  }));
+  const whole = sum(split.map((s) => s.share));
+  const pct = totalChange(field);
   return {
     label,
-    icon,
-    value: formatCount(given.reduce((n, p) => n + p.current[field], 0)),
-    sub: split((p) =>
-      p.unavailable[field] ? __("N/A") : formatCount(p.current[field])
-    ),
-    ...change(field),
+    value: formatCount(whole),
+    sub:
+      pct == null
+        ? __("Nothing to compare with yet")
+        : __("{0}% on the previous period", `${pct > 0 ? "+" : ""}${pct}`),
+    split,
+    splitTotal: whole,
   };
 }
 
-const tiles = computed(() => {
-  const counted = platforms.value.filter((p) => p.follows_counted);
-  const net = counted.reduce((n, p) => n + p.current.net_follows, 0);
+// follows come from Facebook always, from Instagram only past 100 followers
+const counted = computed(() =>
+  platforms.value.filter((p) => p.follows_counted)
+);
+const followsNote = computed(() =>
+  counted.value.length < platforms.value.length
+    ? __("Instagram gives follows only from 100 followers.")
+    : ""
+);
+
+const kpis = computed(() => {
   const withFollowers = platforms.value.filter((p) => p.followers != null);
-  const followers = withFollowers.reduce((n, p) => n + (p.followers ?? 0), 0);
-  const rate = social.value?.engagement_rate;
-  const content = social.value?.content;
+  const followers = sum(withFollowers.map((p) => p.followers ?? 0));
+  const net = sum(counted.value.map((p) => p.current.net_follows));
+  const before = sum(counted.value.map((p) => p.followers_before ?? 0));
+  const engagementRate = social.value?.engagement_rate;
   return [
     {
-      label: __("Followers"),
+      label: __("Total followers"),
       value: withFollowers.length ? formatCount(followers) : "—",
-      sub: split((p) => (p.followers == null ? "—" : formatCount(p.followers))),
-      icon: LucideUsers,
-      delta: null,
+      sub: !counted.value.length
+        ? followsNote.value
+        : before
+        ? __(
+            "{0} new followers, {1}% growth in the period",
+            signed(net),
+            String(rate(net, before))
+          )
+        : __("{0} new followers in the period", signed(net)),
+      split: platforms.value.map((p) => ({
+        platform: p.platform,
+        share: p.followers ?? 0,
+        value: p.followers == null ? "—" : formatCount(p.followers),
+        change: p.follows_counted
+          ? {
+              direction: direction(p.current.net_follows),
+              text: signed(p.current.net_follows),
+            }
+          : null,
+      })),
+      splitTotal: followers,
     },
-    counted.length
-      ? {
-          label: __("New followers"),
-          value: `${net > 0 ? "+" : ""}${formatCount(net)}`,
-          sub:
-            counted.length < platforms.value.length
-              ? __("Facebook only: Instagram gives follows from 100 followers")
-              : __("Follows minus unfollows"),
-          icon: LucideUserPlus,
-          delta: null,
-        }
-      : notAvailable(
-          __("New followers"),
-          LucideUserPlus,
-          __("Instagram gives follows only from 100 followers")
+    totalsKpi("reach", __("Reach")),
+    totalsKpi("views", __("Views")),
+    totalsKpi("engagements", __("Engagements")),
+    {
+      // over the posts, so it isn't engagements divided by reach above
+      label: __("Engagement rate"),
+      value: engagementRate == null ? "—" : `${engagementRate}%`,
+      sub: __("Interactions on posts per person they reached"),
+      split: platforms.value.map((p) => ({
+        platform: p.platform,
+        share: 0,
+        value: p.engagement_rate == null ? "—" : `${p.engagement_rate}%`,
+        change: null,
+      })),
+      splitTotal: 0,
+    },
+  ];
+});
+
+const summaryText = computed(() => {
+  const reach = sum(platforms.value.map((p) => p.current.reach));
+  const pct = totalChange("reach");
+  const parts = [
+    pct == null
+      ? __("The accounts reached {0} people.", formatCount(reach))
+      : __(
+          "The accounts reached {0} people, {1}% on the previous period.",
+          formatCount(reach),
+          `${pct > 0 ? "+" : ""}${pct}`
         ),
-    {
-      label: __("Reach"),
-      value: formatCount(sum("reach")),
-      sub: split((p) => formatCount(p.current.reach)),
-      icon: LucideRadio,
-      ...change("reach"),
-    },
-    {
-      label: __("Views"),
-      value: formatCount(sum("views")),
-      // Meta retired impressions: the tile says so rather than show a number that isn't there
-      sub: __("Impressions: {0}", social.value?.unavailable.impressions ?? ""),
-      icon: LucideEye,
-      ...change("views"),
-    },
-    {
-      label: __("Engagements"),
-      value: formatCount(sum("engagements")),
-      sub:
-        rate == null
-          ? split((p) => formatCount(p.current.engagements))
-          : __("{0}% of people reached by posts interacted", String(rate)),
-      icon: LucideHeart,
-      ...change("engagements"),
-    },
-    eachPlatform("profile_visits", __("Profile visits"), LucideUserRound),
-    {
-      label: __("Video views"),
-      value: formatCount(content?.video_views ?? 0),
-      sub: content?.videos
-        ? __("{0} Reels and videos", String(content.videos))
-        : __("No Reels or videos in this period"),
-      icon: LucidePlay,
-      delta: null,
-    },
-    eachPlatform("link_clicks", __("Link clicks"), LucideLink),
   ];
+  const lead = [...platforms.value].sort(
+    (a, b) => b.current.reach - a.current.reach
+  )[0];
+  if (platforms.value.length > 1 && reach)
+    parts.push(
+      __(
+        "{0} gave {1}% of it.",
+        __(lead.platform),
+        String(percent(lead.current.reach, reach))
+      )
+    );
+  const top = social.value?.by_engagement[0];
+  if (top?.interactions)
+    parts.push(
+      __(
+        "The top post, on {0}, had {1} engagements.",
+        __(top.platform),
+        formatCount(top.interactions)
+      )
+    );
+  return parts.join(" ");
 });
 
-const contentCounts = computed(() => {
-  const c = social.value?.content;
-  return [
-    { label: __("Posts"), value: formatCount(c?.posts ?? 0) },
-    { label: __("Reels and videos"), value: formatCount(c?.videos ?? 0) },
-    { label: __("Likes"), value: formatCount(c?.likes ?? 0) },
-    { label: __("Comments"), value: formatCount(c?.comments ?? 0) },
-    { label: __("Shares"), value: formatCount(c?.shares ?? 0) },
-    { label: __("Saves"), value: formatCount(c?.saves ?? 0) },
-  ];
-});
+// -- the daily charts
 
-// -- the chart
-
-const metric = ref<Metric>("reach");
-const metricOptions = computed(() => [
-  { label: __("Reach"), value: "reach" },
-  { label: __("Views"), value: "views" },
-  { label: __("Engagements"), value: "engagements" },
-]);
-const currentMetricLabel = computed(
-  () => metricOptions.value.find((o) => o.value === metric.value)?.label ?? ""
-);
-const metricHint = computed(
-  () =>
-    ({
-      reach: __("People who saw the content each day"),
-      views: __("Times the content was played or shown each day"),
-      engagements: __("Likes, comments, shares and saves each day"),
-    }[metric.value])
-);
-
-const chartSeries = computed<WeekLine[]>(() =>
+const dailyReach = computed<WeekLine[]>(() =>
   platforms.value.map((p) => ({
     name: __(p.platform),
-    values: social.value?.series[p.platform]?.[metric.value] ?? [],
+    values: series(p.platform)?.reach ?? [],
     color: PLATFORM_COLORS[p.platform],
   }))
 );
-const hasDaily = computed(() =>
-  chartSeries.value.some((line) => line.values.some((v) => v > 0))
+// Meta's daily engagements count every interaction on the account, also on older posts,
+// so a day that reached 1 person with 6 interactions read as 600%: such days are a gap
+const dailyRate = computed<WeekLine[]>(() =>
+  platforms.value.map((p) => {
+    const s = series(p.platform);
+    return {
+      name: __(p.platform),
+      values: (s?.engagements ?? []).map((n, i) =>
+        s.reach[i] >= MIN_RATE_REACH ? rate(n, s.reach[i]) : null
+      ),
+      color: PLATFORM_COLORS[p.platform],
+    };
+  })
 );
-
-// -- posts
-
-const postLists = computed(() => {
-  const s = social.value;
-  if (!s) return [];
-  const top = s.posts.slice(0, VISIBLE_POSTS);
-  const lists = [
-    {
-      id: `${ids.content}-top`,
-      title: __("Top posts"),
-      hint:
-        s.post_count > top.length
-          ? __(
-              "The {0} of {1} posts that reached most",
-              String(top.length),
-              String(s.post_count)
-            )
-          : __("{0} posts in this period", String(s.post_count)),
-      posts: top,
-    },
-  ];
-  if (s.lowest.length)
-    lists.push({
-      id: `${ids.content}-lowest`,
-      title: __("Lowest posts"),
-      hint: __("The {0} posts that reached fewest", String(s.lowest.length)),
-      posts: s.lowest,
-    });
-  return lists;
+const growth = computed<WeekLine[]>(() =>
+  counted.value.map((p) => {
+    const s = series(p.platform);
+    let running = 0;
+    return {
+      name: __(p.platform),
+      values: s.follows.map((n, i) => (running += n - s.unfollows[i])),
+      color: PLATFORM_COLORS[p.platform],
+    };
+  })
+);
+const weekly = computed(() => {
+  const weekOf = days.value.map((day) =>
+    mondayOf(dayjs(day)).format("YYYY-MM-DD")
+  );
+  const weeks = [...new Set(weekOf)];
+  return {
+    categories: weeks.map((week) => dayjs(week).format("D MMM")),
+    series: counted.value.map<BarSeries>((p) => {
+      const values = weeks.map(() => 0);
+      series(p.platform).follows.forEach(
+        (n, i) => (values[weeks.indexOf(weekOf[i])] += n)
+      );
+      return {
+        name: __(p.platform),
+        values,
+        color: PLATFORM_COLORS[p.platform],
+      };
+    }),
+  };
 });
 
-const topKindReach = computed(() =>
-  Math.max(0, ...(social.value?.kinds ?? []).map((k) => k.average_reach))
+// -- the posts
+
+const formats = computed(() => {
+  const rows = social.value?.formats ?? [];
+  const kinds = [...new Set(rows.map((r) => r.kind))];
+  const shown = platforms.value.filter((p) =>
+    rows.some((r) => r.platform === p.platform)
+  );
+  return {
+    categories: kinds.map((kind) => __(kind)),
+    series: shown.map<BarSeries>((p) => ({
+      name: __(p.platform),
+      values: kinds.map(
+        (kind) =>
+          rows.find((r) => r.platform === p.platform && r.kind === kind)
+            ?.rate ?? 0
+      ),
+      color: PLATFORM_COLORS[p.platform],
+    })),
+    height: kinds.length * shown.length > 6 ? "h-72" : "h-56",
+  };
+});
+
+const interactions = computed(() =>
+  (
+    [
+      [__("Likes"), "likes"],
+      [__("Comments"), "comments"],
+      [__("Shares"), "shares"],
+      [__("Saves"), "saves"],
+    ] as const
+  ).map(([label, field]) => ({
+    label,
+    cells: platforms.value.map((p) => {
+      const c = p.content;
+      return {
+        platform: p.platform,
+        na:
+          field === "saves" && p.platform === "Facebook"
+            ? __("Facebook doesn't count saves")
+            : "",
+        count: c[field],
+        share: percent(c[field], c.likes + c.comments + c.shares + c.saves),
+      };
+    }),
+  }))
 );
-function barWidth(value: number, whole: number) {
-  return whole ? Math.round((value / whole) * 100) : 0;
+
+function postTitle(post: Post) {
+  return post.caption?.trim() || __("Untitled {0}", __(post.kind || "post"));
 }
 
-// thumbnails are Meta's links, which expire; an icon stands in for a broken one
-const brokenImages = reactive(new Set<string>());
+// N/A cells say why on hover; the reasons are written out too, once each
+const profileNotes = computed(() => [
+  ...new Set(
+    platforms.value.flatMap((p) =>
+      PROFILE_ACTIONS.filter((a) => p.unavailable[a.field]).map(
+        (a) => `${__(p.platform)}, ${a.label}: ${p.unavailable[a.field]}`
+      )
+    )
+  ),
+]);
+
+// -- best time to post
+
+function slotLabel(slot: number, range = false) {
+  const hours = social.value?.best_times.slot_hours ?? 3;
+  const from = dayjs()
+    .startOf("day")
+    .add(slot * hours, "hour");
+  return range
+    ? `${from.format("HH:mm")}–${from.add(hours, "hour").format("HH:mm")}`
+    : from.format("HH");
+}
+const bestTime = computed(() => {
+  const times = social.value?.best_times;
+  const slots = [...Array(Math.ceil(24 / (times?.slot_hours ?? 3))).keys()];
+  const found = times?.slots ?? [];
+  const top = Math.max(0, ...found.map((s) => s.rate));
+  const grid = WEEKDAYS.map((_, weekday) =>
+    slots.map((slot) => {
+      const cell = found.find((s) => s.weekday === weekday && s.slot === slot);
+      if (!cell) return null;
+      return {
+        ...cell,
+        level: top ? Math.min(3, Math.floor((cell.rate / top) * 4)) : 0,
+      };
+    })
+  );
+  const best = [...found].sort((a, b) => b.rate - a.rate)[0] ?? null;
+  return { slots, grid, best };
+});
+const bestTimeHint = computed(() => {
+  const since = social.value?.best_times.since;
+  return since
+    ? __(
+        "The average engagement rate of the posts made in each slot since {0}",
+        dayjs(since).format("D MMM YYYY")
+      )
+    : "";
+});
+
+// -- the audience
+
+const audience = computed(() => social.value?.audience.Instagram ?? null);
+const audienceMissing = computed(
+  () =>
+    social.value?.audience_unavailable.Instagram ??
+    __("Instagram hasn't given this yet.")
+);
+const audienceNote = computed(
+  () => social.value?.audience_unavailable.Facebook
+);
+
+function entries(values: Record<string, number> | undefined) {
+  return Object.entries(values ?? {});
+}
+const audienceDonuts = computed(() => {
+  const age = entries(audience.value?.age)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map<DonutPart>(([label, value], i) => ({
+      label,
+      value,
+      color: AGE_COLORS[i % AGE_COLORS.length],
+    }));
+  const gender = entries(audience.value?.gender).map<DonutPart>(
+    ([key, value]) => ({
+      label: GENDERS[key]?.label ?? key,
+      value,
+      color: GENDERS[key]?.color ?? "--ink-gray-4",
+    })
+  );
+  return [
+    { title: __("Audience by age"), parts: age },
+    { title: __("Audience by gender"), parts: gender },
+  ].map((donut) => {
+    const total = sum(donut.parts.map((p) => p.value));
+    const top = [...donut.parts].sort((a, b) => b.value - a.value)[0];
+    return {
+      ...donut,
+      total,
+      value: top ? `${percent(top.value, total)}%` : "",
+      caption: top?.label ?? "",
+    };
+  });
+});
+const cities = computed(() => {
+  const all = entries(audience.value?.city).sort(([, a], [, b]) => b - a);
+  const total = sum(all.map(([, v]) => v));
+  const top = all[0]?.[1] ?? 0;
+  return all.slice(0, TOP_CITIES).map(([label, value]) => ({
+    // Meta writes "Kochi, Kerala"; the city is enough here
+    label: label.split(",")[0],
+    value,
+    share: percent(value, total),
+    bar: percent(value, top),
+  }));
+});
 
 // -- the content calendar
 
@@ -837,6 +1549,4 @@ const approvalStages = computed(() =>
     value: calendar.value.approvals[stage.key] ?? 0,
   }))
 );
-
-// -- actions
 </script>
