@@ -594,7 +594,9 @@ def account_filters(customer: str, branch: str | None, status: str | tuple) -> d
 
 def in_client_review(customer: str, branch: str | None) -> list[dict]:
     """The account's posts already in Client Review, which the client hasn't decided on
-    yet, soonest publishing first."""
+    yet, soonest publishing first; none for someone who can't change posts."""
+    if not can_edit_content():
+        return []
     return frappe.get_all(
         "HD Content Post",
         filters=account_filters(customer, branch, CLIENT_REVIEW),
