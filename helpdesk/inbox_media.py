@@ -912,8 +912,8 @@ def answer_now(conversation: str) -> bool:
     if by_purpose:
         if inbox_purposes.handle(chat, event.payload):
             return True
-        # nothing was read (the routing rolled back): answered as without purposes, as the
-        # bridge does, while the bot still has the chat
+        # only a guard: handle answers every chat it is for (a failed routing by the fallback's
+        # mode), and answer_first gives a Messages chat to a person while purposes are on
         if chat.row.status != "Pending":
             return False
     return event.answer_first(chat)

@@ -571,7 +571,18 @@ class ChatwootEvent:
         return False
 
     def answer_first(self, conversation: "ChatConversation") -> bool:
-        """The AI's first reply, unless the inbox's AI is off (Channels): a person answers then."""
+        """The AI's first reply, unless the inbox's AI is off (Channels): a person answers then.
+        While purposes are on, a Messages chat is the AI receptionist's (inbox_purposes.handle):
+        one that reaches here without its ticket goes to a person, never to the ERP support
+        chat's questions about an error (the owner, 11 Dec 2026)."""
+        if inbox_purposes.on(self.settings) and chat_messages.row_in_messages(
+            self.settings, conversation.row
+        ):
+            return (
+                conversation.hand_off()
+                if conversation.sender.can_answer_as_ai
+                else False
+            )
         if not chat_messages.ai_replies_in(
             self.settings, conversation.row.inbox_id, conversation.row.channel
         ):

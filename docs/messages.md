@@ -563,8 +563,17 @@ Chats are read only while *A ticket for every conversation* is on; the general a
 either way. The switch always shows, so a manager can switch it all off. Off, nothing changes: chats go to the front
 desk and the AI answers as in step 8. Every purpose's AI also starts **Off**. If routing fails, the chat stays with
 the front desk. A ticket that had no purpose yet (a new chat, or a new ticket after an earlier one's purpose) is answered
-as without purposes (the bridge's first answer), not by the fallback's or the earlier ticket's mode; a failed **Read
-again** of a ticket keeps its purpose, and the AI goes on by that purpose's mode.
+by the fallback's mode (*Other*): the earlier ticket's purpose and details, which the rollback brings back, are cleared,
+and the next message is read again. A failed **Read again** of a ticket keeps its purpose, and the AI goes on by that
+purpose's mode.
+
+**Never the ERP support chat on a new contact** (the owner, 11 Dec 2026): with purposes on, a Messages chat is
+answered only by the AI receptionist. One that reaches the bridge's first answer without its Messages ticket (purposes
+on, *A ticket for every conversation* off) goes to a person, not to step 8's engine, which asks about an error, what was
+expected and the steps. Switching to purposes on with the tickets off warns about this (once, when a switch changes). The reader is also told whether the
+sender is a known TBO customer (a real customer, the chat's identity verified): someone new is usually not writing
+about an error, though a customer may write from a new number, so their words still decide. A mail's From proves
+nothing, so mail is read without that line.
 
 ### Purposes are settings (HD Inbox Purpose)
 
