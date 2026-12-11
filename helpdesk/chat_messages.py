@@ -32,6 +32,8 @@ from frappe.utils import (
 )
 from frappe.utils.background_jobs import get_queues_timeout
 
+from helpdesk import channels
+
 MESSAGE = "HD Chat Message"
 CONVERSATION = "HD Chat Conversation"
 SETTINGS = "HD Chatwoot Settings"
@@ -380,9 +382,18 @@ def overdue_count(user: str) -> int:
 
 
 def is_spam(row) -> bool:
-    """The conversation, or another one of the same contact, was marked as spam."""
+    """The conversation, or another one of the same contact, was marked as spam. Each new mail is
+    a thread of its own (phase 44): the sender's address names the contact there."""
     if cint(row.get("spam")):
         return True
+    address = (row.get("contact_email") or "").strip().lower()
+    if row.get("connection") == channels.EMAIL and address:
+        return bool(
+            frappe.db.exists(
+                CONVERSATION,
+                {"connection": channels.EMAIL, "contact_email": address, "spam": 1},
+            )
+        )
     contact = cint(row.get("chatwoot_contact_id"))
     return bool(contact) and bool(
         frappe.db.exists(CONVERSATION, {"chatwoot_contact_id": contact, "spam": 1})
@@ -973,6 +984,8 @@ MEDIA_FETCHERS = {
     "whatsapp-media:": "helpdesk.channels.whatsapp.fetch_media",
     # a website visitor's upload, held on their HD Website Visitor (phase 36.5)
     "website-file:": "helpdesk.channels.website.fetch_upload",
+    # a mail's attachment, kept on its Communication (phase 44)
+    "email-file:": "helpdesk.channels.email.fetch_attachment",
 }
 
 
@@ -1147,6 +1160,7 @@ def move_to_support(ticket: str) -> str:
     ticket, as for any chat ticket, and replies go back on the same channel. The AI receptionist
     says its last line and stops on the chat (helpdesk.ai_receptionist.hand_to_support)."""
     from helpdesk import ai_receptionist, triage
+    from helpdesk.channels import email as mail_channel
     from helpdesk.chatwoot_bridge import ChatConversation
     from helpdesk.copilot import conversation as copilot_chat
     from helpdesk.copilot import people, runs
@@ -1166,8 +1180,10 @@ def move_to_support(ticket: str) -> str:
             .run()
         )
         chat.set_values({"last_synced_message_id": cint(last[0][0] if last else 0)})
-        # Copilot's stage lines reach the chat, as for a ticket the AI raised
-        copilot_chat.tbo_chat_ticket(chat.row.name, doc.name)
+        if not mail_channel.is_mail(chat.row):
+            # Copilot's stage lines reach the chat, as for a ticket the AI raised; never a
+            # mail thread's (phase 44): the ticket goes on as any mail ticket
+            copilot_chat.tbo_chat_ticket(chat.row.name, doc.name)
         # the AI receptionist's last line; it never writes in this chat again
         try:
             ai_receptionist.hand_to_support(chat, doc.name)

@@ -25,7 +25,9 @@
 		"website_addresses",
 		"website_greeting",
 		"column_break_website",
-		"website_script"
+		"website_script",
+		"section_email",
+		"email_account"
 	],
 	"fields": [
 		{
@@ -42,7 +44,7 @@
 			"in_list_view": 1,
 			"in_standard_filter": 1,
 			"label": "Connection",
-			"options": "WhatsApp\nMessenger\nInstagram\nWebsite",
+			"options": "WhatsApp\nMessenger\nInstagram\nWebsite\nEmail",
 			"reqd": 1
 		},
 		{
@@ -62,7 +64,8 @@
 			"fieldname": "channel_account",
 			"fieldtype": "Data",
 			"label": "Our Account on the Channel",
-			"reqd": 1
+			"depends_on": "eval:doc.connection!='Email'",
+			"mandatory_depends_on": "eval:doc.connection!='Email'"
 		},
 		{
 			"description": "Its row in HD Chatwoot Settings → Channels, where In Messages and AI replies are set.",
@@ -167,11 +170,26 @@
 			"options": "HTML",
 			"depends_on": "eval:doc.connection=='Website'",
 			"description": "Paste this line on every page of the website, before </body>. The key in it is public: it only names this account."
+		},
+		{
+			"fieldname": "section_email",
+			"fieldtype": "Section Break",
+			"label": "Email",
+			"depends_on": "eval:doc.connection=='Email'"
+		},
+		{
+			"fieldname": "email_account",
+			"fieldtype": "Link",
+			"label": "Email Account",
+			"options": "Email Account",
+			"depends_on": "eval:doc.connection=='Email'",
+			"mandatory_depends_on": "eval:doc.connection=='Email'",
+			"description": "The address whose new mail goes to Messages (phase 44). It keeps receiving and sending as before; a reply typed in Messages goes out from it, in the mail's thread."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-07 15:30:00.000000",
+	"modified": "2026-12-11 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Messaging Account",

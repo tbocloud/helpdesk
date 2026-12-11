@@ -322,8 +322,14 @@ def handle(conversation, message: dict) -> bool:
     the purpose read and the chat routed when it needs to be, then the AI receptionist's turn by
     the purpose's mode (ai_receptionist.take_turn). False while purposes are off: the chat goes
     on as before."""
+    from helpdesk.channels import email
+
     ticket = conversation.row.hd_ticket
-    if not ticket or not for_chats(conversation.settings):
+    # every mail thread has its ticket, the mail's own (phase 44)
+    if not ticket or not (
+        for_chats(conversation.settings)
+        or (on(conversation.settings) and email.is_mail(conversation.row))
+    ):
         return False
     ticket = str(ticket)
     if needs_reading(conversation, ticket):
@@ -437,7 +443,19 @@ def ticket_texts(conversation, ticket: str, again: bool = False) -> list[str]:
         # with at least READ_MESSAGES messages, the first two and the last three never overlap
         keep = READ_MESSAGES - READ_NEWEST
         messages = messages[:keep] + newest[-READ_NEWEST:]
-    return [ai_receptionist.message_text(m) for m in messages]
+    texts = [ai_receptionist.message_text(m) for m in messages]
+    if is_mail(conversation):
+        # a mail's subject says much of what it is about (phase 44)
+        subject = frappe.db.get_value(TICKET, str(ticket), "subject")
+        if subject:
+            texts.insert(0, f"Subject: {subject}")
+    return texts
+
+
+def is_mail(conversation) -> bool:
+    from helpdesk.channels import email
+
+    return email.is_mail(conversation.row)
 
 
 def read_chat(conversation, ticket: str, by: str | None = None) -> dict | None:
@@ -562,7 +580,8 @@ def route(
     values = {"custom_purpose": purpose.name if purpose else None}
     if ai_purpose and not by:
         values["custom_ai_purpose"] = ai_purpose
-    if subject:
+    if subject and not is_mail(conversation):
+        # a mail keeps its sender's subject: replies go out as Re: it (phase 44)
         values["subject"] = subject
     place(ticket, team, purpose, person, values, by=by)
 

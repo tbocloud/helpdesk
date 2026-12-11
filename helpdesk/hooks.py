@@ -347,6 +347,8 @@ doc_events = {
         "before_insert": "helpdesk.extends.notification_log.before_insert",
     },
     "HD Ticket": {
+        # a new mail to an address in Messages is a Messages ticket from the start (phase 44)
+        "before_insert": "helpdesk.channels.email.on_ticket_before_insert",
         "after_insert": [
             "helpdesk.triage.auto_triage_ticket",
             "helpdesk.copilot.runs.on_ticket_insert",
@@ -377,6 +379,8 @@ doc_events = {
             # a customer's reply to a sign-off's mail (docs/project-signoff.md)
             "helpdesk.helpdesk.doctype.hd_project_signoff.hd_project_signoff.on_communication_insert",
         ],
+        # a mail of a thread in Messages is kept there once it is saved whole (phase 44)
+        "on_update": "helpdesk.channels.email.on_communication_update",
     },
     # customer health (helpdesk/customer_health.py) is cached for 10 minutes; a
     # manager's change to these shows at once, tickets and tasks within the 10

@@ -1477,6 +1477,61 @@ an empty line before).
 
 No new fields: no `bench migrate`; a desk build.
 
+## Phase 44: mail in Messages (built)
+
+The general addresses' mail (for example info@, sales@, careers@) can be worked in the Messages screen, beside the
+chats, instead of in Tickets. The owner's decisions (11 Dec 2026, plan `design/phases/phase-44.md`):
+1. only the general addresses go to Messages; **support@ stays in Tickets** (customers' ERP support belongs to
+   Support). This is a setup choice: an address goes to Messages only once it has an Email messaging account;
+2. **the AI only drafts** on mail; nothing goes out by mail until a person presses Send;
+3. **only mail that arrives after the switch**: a thread that started before stays in Tickets, its new replies too;
+4. a mail shows **its new text only** (the quoted earlier mail and the signature cut off); *Show the whole mail* opens
+   it as received.
+
+The address's Email Account keeps receiving and sending exactly as before: a new mail makes its HD Ticket, each mail
+of the thread is a Communication on it, and replies go out through the same account, `Re:` the thread.
+
+**Settings: HD Messaging Account** (desk `/app/hd-messaging-account`, System Manager only), one per address:
+- **Connection** *Email*; **Email Account**: the address's Email Account. It must exist and, to switch the account
+  on, have *Enable Incoming* ticked;
+- its row in HD Chatwoot Settings → **Channels** starts with *In Messages* and *AI replies* off: tick *In Messages* to
+  bring the address's new mail to Messages, and *AI replies* for the AI's drafts. HD Chatwoot Settings' *Enabled* and
+  *Messages section* must be on;
+- HD Settings' *Enable reply email via agent* must be on (as it is for Tickets), or a reply from Messages is refused
+  in words.
+
+**What happens** (`helpdesk/channels/email.py`):
+- **A new mail** to the address makes a **Messages ticket** from the start (`HD Ticket.before_insert`): on the front
+  desk's team, without the acknowledgement mail, Copilot, triage or the coordinators' notice, as a chat's ticket. Its
+  subject is the mail's.
+- **One conversation per thread** (per ticket): connection *Email*, channel `Channel::Email`. Each mail of the thread,
+  the customer's and a reply sent from the ticket page, is kept as a message of it once Frappe has saved it whole
+  (`Communication.on_update`), with its attachments as the message's files. A mail is kept once however often it is
+  saved.
+- **A reply typed in Messages** goes out as the ticket's reply (`reply_via_agent`), with any files; it is the same
+  Communication the ticket page shows. An internal note stays a note. Templates don't apply to mail.
+- **The AI** never writes to the customer by mail: its posts are refused in code (`ai_receptionist.may_write` and the
+  mail sender, which sends only a person's reply), and a resolved thread gets no "resolved" line. Where the address's
+  *AI replies* are on, the AI drafts the reply for the person: by the purpose's mode while purposes are on (Off or spam:
+  no draft; Suggest or Automatic: a draft), else from the general knowledge.
+- **Purposes** read the subject and the first mails; the mail keeps its sender's subject (a chat's is rewritten).
+- **Spam** marked on one thread holds for the sender's next mails (each new mail is a thread of its own).
+- **Identity:** a mail's From is the sender's word (anyone can write any From), so a mail never unlocks the contact's
+  tickets in the AI's prompts, as a website visitor's typed email doesn't.
+- **Move to Support** sends the ticket back to Tickets; it is then answered there by mail, as any mail ticket
+  (Copilot's stage lines never go into the thread).
+
+**In the Messages screen:** an envelope on the *Email* badge, the subject on the list row and under the name above the
+thread, no 24-hour window, and a search that also finds the subject and the sender's address. A received mail has
+**Show the whole mail**, which opens it as it came, cleaned, in a sandboxed frame (no scripts; links open in a new tab).
+The ticket page shows the mail itself, never the thread again as a chat.
+
+**Careful:** unticking *In Messages* hides that address's mail threads from the Messages screen while their tickets stay
+in the Messages section. Before unticking, move the open ones to Support (*Move to Support*), or tick it back.
+
+`bench migrate` (new fields on HD Messaging Account, *Email* in the connection lists, `email` in HD Chatwoot Event's
+sources) and a desk build. Tests: `helpdesk/tests/test_mail_in_messages.py`.
+
 ## Next steps
 
 1. The owner's test of phase 32, following [messages-test-guide.md](messages-test-guide.md).

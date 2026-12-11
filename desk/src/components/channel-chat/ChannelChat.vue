@@ -126,6 +126,15 @@
               {{ row.m.text }}
             </div>
             <ChatMessageFiles :files="row.m.files" />
+            <!-- a mail (phase 44): only its new text shows; the whole mail opens as received -->
+            <button
+              v-if="row.m.mail"
+              type="button"
+              class="chl-meta mt-1 underline underline-offset-2 hover:no-underline"
+              @click="emit('open-mail', row.m)"
+            >
+              {{ __("Show the whole mail") }}
+            </button>
             <div v-if="row.m.shared && row.m.shared.length" class="chl-card">
               <span class="chl-meta">{{ __("Shared our post") }}</span>
               <span class="font-medium">{{
@@ -219,6 +228,11 @@ const props = withDefaults(
   }>(),
   { startsAt: "", moreEarlier: false, currentTicket: "" }
 );
+
+const emit = defineEmits<{
+  /** "Show the whole mail" on a received mail (phase 44) */
+  (e: "open-mail", message: ChatMessage): void;
+}>();
 
 // a run: one sender's messages in a row, within this many minutes
 const RUN_MINUTES = 10;

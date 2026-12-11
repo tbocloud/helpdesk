@@ -5,8 +5,8 @@
 
 One message shape comes in (`shape.py`: Chatwoot's message, which every part of Messages reads),
 and one sender per connection goes out (`sender_for`). Chatwoot is one connection among others:
-WhatsApp, Messenger, Instagram and the website chat each get theirs in 36.3 to 36.5. Until a
-channel moves, Chatwoot carries it as before.
+WhatsApp, Messenger, Instagram and the website chat each get theirs in 36.3 to 36.5, and an email
+account's mail in phase 44. Until a channel moves, Chatwoot carries it as before.
 """
 
 import frappe
@@ -14,13 +14,14 @@ from frappe import _
 from frappe.utils import cint
 
 CHATWOOT = "Chatwoot"
-WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE = (
+WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE, EMAIL = (
     "WhatsApp",
     "Messenger",
     "Instagram",
     "Website",
+    "Email",
 )
-DIRECT = (WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE)
+DIRECT = (WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE, EMAIL)
 # a chat's `channel` keeps Chatwoot's names whatever carries it, so the 24-hour window, Came In By,
 # the channel badges and the template rules read it as before
 CHANNEL_TYPES = {
@@ -28,6 +29,8 @@ CHANNEL_TYPES = {
     MESSENGER: "Channel::FacebookPage",
     INSTAGRAM: "Channel::Instagram",
     WEBSITE: "Channel::WebWidget",
+    # phase 44: an email account's new mail, one conversation per mail thread
+    EMAIL: "Channel::Email",
 }
 # direct conversations, messages and Channels rows are numbered from here, in the Int columns that
 # hold Chatwoot's numbers (hundreds, and no more once it is off); one database sequence for all
@@ -40,6 +43,7 @@ SENDERS: dict[str, str] = {
     MESSENGER: "helpdesk.channels.messenger_platform.MessengerSender",
     INSTAGRAM: "helpdesk.channels.messenger_platform.InstagramSender",
     WEBSITE: "helpdesk.channels.website.WebsiteSender",
+    EMAIL: "helpdesk.channels.email.EmailSender",
 }
 # HD Chatwoot Event's source: Chatwoot's two webhooks, then each direct connection's adapter
 CHATWOOT_SOURCES = ("account", "bot")
@@ -48,6 +52,7 @@ ADAPTERS: dict[str, str] = {
     "messenger": "helpdesk.channels.messenger_platform.MessengerAdapter",
     "instagram": "helpdesk.channels.messenger_platform.InstagramAdapter",
     "website": "helpdesk.channels.website.WebsiteAdapter",
+    "email": "helpdesk.channels.email.EmailAdapter",
 }
 MESSAGING_ACCOUNT = "HD Messaging Account"
 

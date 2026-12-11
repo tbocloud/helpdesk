@@ -2,8 +2,9 @@
 # For license information, please see license.txt
 
 """A channel TBO Support connects to directly (phase 36, docs/meta-direct-design.md): one row per
-WhatsApp number, Facebook Page, Instagram account or website. 36.3 to 36.5 add each connection's
-settings (its secrets in Password fields, which never go back to the browser).
+WhatsApp number, Facebook Page, Instagram account, website or email address (phase 44). 36.3 to
+36.5 add each connection's settings (its secrets in Password fields, which never go back to the
+browser).
 
 Each account has its row in HD Chatwoot Settings → Channels (`inbox_id`), so the switches In
 Messages and AI replies work for it as for a TBO Chat inbox."""
@@ -33,6 +34,8 @@ class HDMessagingAccount(Document):
             self.check_page()
         if self.connection == channels.WEBSITE:
             self.check_website()
+        if self.connection == channels.EMAIL:
+            self.check_email()
         other = frappe.db.get_value(
             "HD Messaging Account",
             {
@@ -107,6 +110,28 @@ class HDMessagingAccount(Document):
                 _("Add the website's address before switching the account on.")
             )
         self.website_script = website.script_line(self.channel_account)
+
+    def check_email(self):
+        """An email address (phase 44): its Email Account is the account on the channel, and it is
+        switched on only while that account receives mail."""
+        self.email_account = (self.email_account or "").strip()
+        if not self.email_account:
+            frappe.throw(_("Choose the Email Account whose mail goes to Messages."))
+        account = frappe.db.get_value(
+            "Email Account",
+            self.email_account,
+            ["name", "enable_incoming"],
+            as_dict=True,
+        )
+        if not account:
+            frappe.throw(_("No Email Account named {0}.").format(self.email_account))
+        self.channel_account = account.name
+        if self.enabled and not account.enable_incoming:
+            frappe.throw(
+                _(
+                    "{0} doesn't receive mail. Tick Enable Incoming on the Email Account first."
+                ).format(account.name)
+            )
 
     def before_insert(self):
         self.inbox_id = channels.next_number()

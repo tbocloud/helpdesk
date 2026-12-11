@@ -132,8 +132,19 @@ def may_answer(conversation, message: dict) -> bool:
 
 
 def may_write(conversation, message: dict | None = None) -> bool:
-    """Checked at the moment the AI posts anything."""
-    return not stopped(conversation) and window_open(conversation, message)
+    """Checked at the moment the AI posts anything. Never on mail: the AI only drafts there, and
+    a person sends (phase 44, decision 2)."""
+    return (
+        not is_mail(conversation)
+        and not stopped(conversation)
+        and window_open(conversation, message)
+    )
+
+
+def is_mail(conversation) -> bool:
+    from helpdesk.channels import email
+
+    return email.is_mail(conversation.row)
 
 
 # --- the limits -----------------------------------------------------------------------------------
@@ -815,6 +826,8 @@ def take_turn(conversation, message: dict) -> bool:
     if not conversation.sender.can_answer_as_ai:
         # without the bot, people answer in TBO Chat as usual
         return False
+    if is_mail(conversation):
+        return mail_draft(conversation, message)
     if (
         not chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
         or not cint(settings.get("ai_first_reply"))
@@ -836,6 +849,33 @@ def take_turn(conversation, message: dict) -> bool:
         # a person has the chat
         return False
     return answer(conversation, message, purpose)
+
+
+def mail_draft(conversation, message: dict) -> bool:
+    """A customer's mail in Messages (phase 44, decision 2): the AI never writes to the customer
+    by mail; where its address's AI replies are on, it drafts the reply for a person to send. By
+    the purpose's mode while purposes are on (Off, or spam: no draft; Suggest or Automatic: a
+    draft); else a draft from the general knowledge."""
+    from helpdesk import chatwoot_bridge, inbox_purposes
+
+    settings = conversation.settings
+    row = conversation.row
+    if (
+        not chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
+        or not chatwoot_bridge.is_ai_configured()
+    ):
+        return False
+    conversation.answering = message
+    purpose = None
+    if inbox_purposes.on(settings):
+        purpose = purpose_of(conversation)
+        if (
+            not purpose
+            or purpose.ai_mode == inbox_purposes.OFF
+            or purpose.routing == inbox_purposes.SPAM
+        ):
+            return False
+    return suggest_reply(conversation, purpose) is not None
 
 
 def tell_out_of_hours(conversation, purpose) -> bool:
