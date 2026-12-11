@@ -174,7 +174,9 @@ def target_of(address: str):
 # --- back from Microsoft ----------------------------------------------------------------------------
 
 
-@frappe.whitelist(allow_guest=True, methods=["GET"])
+@frappe.whitelist(  # a signed-out person is sent to log in and back: nothing is read for a guest, and the sign-in is found only by its state and the person who started it - nosemgrep
+    allow_guest=True, methods=["GET"]
+)
 def callback(
     code: str | None = None,
     state: str | None = None,
