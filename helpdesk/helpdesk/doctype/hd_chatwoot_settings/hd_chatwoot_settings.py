@@ -18,11 +18,23 @@ ACCOUNT = "account"
 
 
 class HDChatwootSettings(Document):
+    def onload(self):
+        self.show_mail_redirect_uri()
+
     def validate(self):
         self.normalize_base_url()
         self.check_sign_in()
         self.check_whatsapp()
         self.check_purposes()
+        self.show_mail_redirect_uri()
+        self.mail_client_id = (self.mail_client_id or "").strip()
+        self.mail_tenant_id = (self.mail_tenant_id or "").strip()
+
+    def show_mail_redirect_uri(self):
+        """Phase 44: the address to add to the Microsoft app that Connect Mailbox signs in with."""
+        from helpdesk.channels import mail_signin
+
+        self.mail_redirect_uri = mail_signin.redirect_uri()
 
     def check_purposes(self):
         """Phase 34: the general addresses are Email Accounts; the office opens before it closes."""

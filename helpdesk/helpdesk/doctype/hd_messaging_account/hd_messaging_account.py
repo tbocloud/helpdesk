@@ -2,8 +2,9 @@
 # For license information, please see license.txt
 
 """A channel TBO Support connects to directly (phase 36, docs/meta-direct-design.md): one row per
-WhatsApp number, Facebook Page, Instagram account or website. 36.3 to 36.5 add each connection's
-settings (its secrets in Password fields, which never go back to the browser).
+WhatsApp number, Facebook Page, Instagram account, website or email address (phase 44). 36.3 to
+36.5 add each connection's settings (its secrets in Password fields, which never go back to the
+browser).
 
 Each account has its row in HD Chatwoot Settings → Channels (`inbox_id`), so the switches In
 Messages and AI replies work for it as for a TBO Chat inbox."""
@@ -14,6 +15,7 @@ import secrets
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import validate_email_address
 
 from helpdesk import channels
 
@@ -33,6 +35,14 @@ class HDMessagingAccount(Document):
             self.check_page()
         if self.connection == channels.WEBSITE:
             self.check_website()
+        if self.connection == channels.EMAIL:
+            self.check_email()
+        if not self.channel_account:
+            # every channel but mail needs it (mail's is its mailbox or Email Account); the form
+            # asks for it, the server too
+            frappe.throw(
+                _("{0} is required.").format(_(self.meta.get_label("channel_account")))
+            )
         other = frappe.db.get_value(
             "HD Messaging Account",
             {
@@ -107,6 +117,70 @@ class HDMessagingAccount(Document):
                 _("Add the website's address before switching the account on.")
             )
         self.website_script = website.script_line(self.channel_account)
+
+    def check_email(self):
+        """An email address (phase 44): its Email Account is the account on the channel, and it is
+        switched on only while that account receives mail. Until Connect Mailbox makes that
+        account, the mailbox's address stands in for it, and an account switched on waits for its
+        mailbox (switched on first, its mail goes to Messages from the moment it connects)."""
+        self.email_account = (self.email_account or "").strip()
+        self.mailbox_address = (self.mailbox_address or "").strip().lower()
+        if self.mailbox_address and not validate_email_address(self.mailbox_address):
+            frappe.throw(_("{0} isn't an email address.").format(self.mailbox_address))
+        if not self.email_account:
+            if not self.mailbox_address:
+                frappe.throw(
+                    _(
+                        "Add the mailbox address and connect it, or choose an Email Account."
+                    )
+                )
+            self.channel_account = self.mailbox_address
+            self.check_one_account_per_mailbox()
+            return
+        account = frappe.db.get_value(
+            "Email Account",
+            self.email_account,
+            ["name", "email_id", "enable_incoming"],
+            as_dict=True,
+        )
+        if not account:
+            frappe.throw(_("No Email Account named {0}.").format(self.email_account))
+        address = (account.email_id or "").strip().lower()
+        if self.mailbox_address and address != self.mailbox_address:
+            frappe.throw(
+                _(
+                    "The Email Account {0} is for {1}, not {2}. Clear the Email Account to "
+                    "connect another mailbox."
+                ).format(account.name, address, self.mailbox_address)
+            )
+        self.mailbox_address = address
+        self.channel_account = account.name
+        self.check_one_account_per_mailbox()
+        if self.enabled and not account.enable_incoming:
+            frappe.throw(
+                _(
+                    "{0} doesn't receive mail. Tick Enable Incoming on the Email Account first."
+                ).format(account.name)
+            )
+
+    def check_one_account_per_mailbox(self):
+        """Connect Mailbox finds the account by its mailbox."""
+        if not self.mailbox_address:
+            return
+        other = frappe.db.get_value(
+            "HD Messaging Account",
+            {
+                "connection": channels.EMAIL,
+                "mailbox_address": self.mailbox_address,
+                "name": ("!=", self.name),
+            },
+        )
+        if other:
+            frappe.throw(
+                _("{0} is already connected as {1}.").format(
+                    self.mailbox_address, other
+                )
+            )
 
     def before_insert(self):
         self.inbox_id = channels.next_number()

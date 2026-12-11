@@ -75,6 +75,7 @@ const LABELS: Record<string, string> = {
   "Channel::Sms": "SMS",
   "Channel::TwilioSms": "SMS",
   "Channel::Api": "Chat",
+  "Channel::Email": "Email",
 };
 
 export function lookOf(channelKey: string | null | undefined): Look {

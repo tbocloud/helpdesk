@@ -24,6 +24,7 @@ from helpdesk import (
     inbox_media,
     inbox_purposes,
 )
+from helpdesk.channels import email as mail_channel
 from helpdesk.utils import (
     add_assignment,
     agent_only,
@@ -54,6 +55,8 @@ MESSAGE_FIELDS = [
     "chatwoot_message_id",
     "shared_items",
     "copied_from_chatwoot",
+    # a mail's Communication (phase 44): "Show the whole mail"
+    "channel_message_id",
 ]
 NEWEST_FIRST = "sent_at desc, chatwoot_message_id desc"
 # the ticket page's chat (phase 39): this ticket's messages and those after it, and some before
@@ -140,6 +143,8 @@ def get_conversations(
             chat.purpose_unsure,
             chat.ai_draft,
             chat.ai_suggestion,
+            chat.contact_email,
+            ticket.subject,
             ticket.status.as_("ticket_status"),
             ticket.agent_group,
             ticket._assign,
@@ -185,7 +190,10 @@ def get_conversations(
         query = query.where(
             chat.contact_name.like(like)
             | chat.contact_phone.like(like)
+            | chat.contact_email.like(like)
             | chat.last_message.like(like)
+            # a mail's subject (phase 44)
+            | ticket.subject.like(like)
             | (chat.hd_ticket == search)
         )
     rows = (
@@ -209,12 +217,19 @@ def _row(r, tagged: set[str] | None = None) -> dict:
     with contextlib.suppress(ValueError):
         assignees = json.loads(r._assign or "[]")
     overdue, waited = chat_messages.over_target(r, _settings())
+    mail = mail_channel.is_mail(r)
     return {
         "name": r.name,
         "channel": CHANNEL_LABELS.get(r.channel or "", r.channel or ""),
         "channel_key": r.channel or "",
-        "contact_name": r.contact_name or r.contact_phone or _("Customer"),
+        "contact_name": r.contact_name
+        or r.contact_phone
+        or r.get("contact_email")
+        or _("Customer"),
         "contact_phone": r.contact_phone or "",
+        # a mail thread (phase 44): its subject on the row and above the thread
+        "mail": mail,
+        "subject": (r.get("subject") or "") if mail else "",
         "customer": r.hd_customer or "",
         "ticket": r.hd_ticket or "",
         "ticket_status": r.ticket_status or "",
@@ -304,7 +319,10 @@ def get_conversation(name: str) -> dict:
         },
         "ticket": _ticket_card(row.hd_ticket),
         "earlier": _earlier_tickets(row),
-        "messages": [_message(m, files.get(m.name, [])) for m in messages],
+        "messages": [
+            _message(m, files.get(m.name, []), mail=mail_channel.is_mail(row))
+            for m in messages
+        ],
         "can_move_to_support": bool(row.hd_ticket) and not row.spam,
         "spam": _spam_card(row),
         # phase 34: the purpose, the AI's draft and suggestion, the lead (None while off)
@@ -319,7 +337,7 @@ def _card(row) -> dict:
         frappe.db.get_value(
             "HD Ticket",
             row.hd_ticket,
-            ["status", "agent_group", "_assign"],
+            ["status", "agent_group", "_assign", "subject"],
             as_dict=True,
         )
         if row.hd_ticket
@@ -328,6 +346,7 @@ def _card(row) -> dict:
     return _row(
         frappe._dict(
             row.as_dict(),
+            subject=ticket.subject or "",
             ticket_status=ticket.status or "",
             agent_group=ticket.agent_group or "",
             _assign=ticket._assign or "",
@@ -388,7 +407,9 @@ def _files_of(names: list[str]) -> dict:
     return found
 
 
-def _message(m, files: list[dict]) -> dict:
+def _message(m, files: list[dict], mail: bool = False) -> dict:
+    """`mail`: the conversation is a mail thread (phase 44); a received mail then names the
+    message to open as received (`get_mail`)."""
     return {
         "name": m.name,
         "direction": m.direction,
@@ -408,6 +429,7 @@ def _message(m, files: list[dict]) -> dict:
         "shared": inbox_media.shared_view(m.get("shared_items")),
         # copied from Chatwoot's history, not received live (phase 36.6)
         "copied": bool(m.get("copied_from_chatwoot")),
+        "mail": bool(mail and m.direction == "In" and m.get("channel_message_id")),
     }
 
 
@@ -508,7 +530,8 @@ def get_ticket_chat(ticket: str) -> dict:
     if not chat_messages.enabled():
         return nothing
     row = _ticket_conversation(ticket)
-    if not row:
+    if not row or mail_channel.is_mail(row):
+        # a mail thread's mail is the ticket page's own (phase 44)
         return nothing
     if not inbox_purposes.may_see_chat(row):
         return {"chat": None, "hidden": True}
@@ -755,6 +778,40 @@ def send_message(
             {"attached_to_doctype": chat_messages.MESSAGE, "attached_to_name": kept},
         )
     return {"message": kept}
+
+
+@frappe.whitelist()
+@agent_only
+def get_mail(name: str, message: str) -> dict:
+    """A received mail as it came, for "Show the whole mail" (phase 44, decision 4): its HTML,
+    cleaned; the screen shows it in a sandboxed frame."""
+    _require_use()
+    chat = _chat(name)
+    if not mail_channel.is_mail(chat.row):
+        frappe.throw(_("This conversation isn't a mail thread."))
+    filters = inbox_purposes.message_filters(chat.row.name)
+    filters.update({"name": str(message or ""), "direction": "In"})
+    kept = frappe.get_all(
+        chat_messages.MESSAGE, filters=filters, pluck="channel_message_id", limit=1
+    )
+    communication = kept[0] if kept else None
+    mail = (
+        frappe.db.get_value(
+            "Communication",
+            communication,
+            ["reference_doctype", "reference_name"],
+            as_dict=True,
+        )
+        if communication
+        else None
+    )
+    if (
+        not mail
+        or mail.reference_doctype != "HD Ticket"
+        or str(mail.reference_name) != str(chat.row.hd_ticket or "")
+    ):
+        frappe.throw(_("This mail was not found."), frappe.DoesNotExistError)
+    return {"html": mail_channel.whole_mail(communication)}
 
 
 def _window_closed_text(row, window: dict) -> str:

@@ -77,6 +77,12 @@
 		"whatsapp_templates",
 		"channels_section",
 		"inboxes",
+		"mail_signin_section",
+		"mail_client_id",
+		"mail_client_secret",
+		"column_break_mail_signin",
+		"mail_tenant_id",
+		"mail_redirect_uri",
 		"messages_replies_section",
 		"response_target_minutes",
 		"column_break_messages_replies",
@@ -570,6 +576,43 @@
 			"options": "HD Chatwoot Inbox"
 		},
 		{
+			"fieldname": "mail_signin_section",
+			"fieldtype": "Section Break",
+			"label": "Mail Sign-in (Microsoft 365)",
+			"depends_on": "messages_section",
+			"collapsible": 1,
+			"description": "The Microsoft app that Connect Mailbox (on an Email messaging account) signs mailboxes in with. Register it once in Microsoft Entra (App registrations → New registration): add the Redirect URI below as a Web redirect URI; under API permissions add the delegated Office 365 Exchange Online permissions IMAP.AccessAsUser.All and SMTP.Send, and Microsoft Graph offline_access, openid and email; under Certificates & secrets make a client secret. The mailbox needs IMAP and Authenticated SMTP switched on in Microsoft 365. Nothing here is used until someone presses Connect Mailbox."
+		},
+		{
+			"fieldname": "mail_client_id",
+			"fieldtype": "Data",
+			"label": "Application (Client) ID",
+			"description": "From the app's Overview page."
+		},
+		{
+			"fieldname": "mail_client_secret",
+			"fieldtype": "Password",
+			"label": "Client Secret",
+			"description": "The secret's Value (not its ID). Microsoft secrets expire: make a new one before then and paste it here."
+		},
+		{
+			"fieldname": "column_break_mail_signin",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "mail_tenant_id",
+			"fieldtype": "Data",
+			"label": "Directory (Tenant) ID",
+			"description": "From the app's Overview page. Empty: any work or school account may sign in."
+		},
+		{
+			"fieldname": "mail_redirect_uri",
+			"fieldtype": "Data",
+			"label": "Redirect URI",
+			"read_only": 1,
+			"description": "Add this to the Microsoft app as a Web redirect URI."
+		},
+		{
 			"fieldname": "messages_replies_section",
 			"fieldtype": "Section Break",
 			"label": "Messages",
@@ -646,7 +689,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-10 11:00:00.000000",
+	"modified": "2026-12-11 14:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",

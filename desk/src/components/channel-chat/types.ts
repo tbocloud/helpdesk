@@ -41,6 +41,8 @@ export type ChatMessage = {
   ticket?: string;
   // a ticket comment shown as a note (phase 39, the ticket page)
   comment?: string;
+  // a received mail: "Show the whole mail" opens it as it came (phase 44)
+  mail?: boolean;
 };
 
 /** The ticket page's chat (helpdesk.api.messages.get_ticket_chat). */

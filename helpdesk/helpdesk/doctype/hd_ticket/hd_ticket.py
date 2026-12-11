@@ -1050,13 +1050,18 @@ class HDTicket(Document):
     def reaches_customer_without_email(self) -> bool:
         """A reply reaches the customer in the Copilot chat, in TBO Chat, or as a reply on
         their own site's ticket (the ticket sync), so email is not the only way."""
+        from helpdesk import channels
         from helpdesk.chatwoot_bridge import CONVERSATION as TBO_CHAT
         from helpdesk.copilot.conversation import for_ticket
 
+        # a mail thread in Messages (phase 44) is a chat row too, but its customer has only mail
+        chats = frappe.get_all(
+            TBO_CHAT, filters={"hd_ticket": str(self.name)}, pluck="connection"
+        )
         return bool(
             (self.get("custom_qcs_connection") and self.get("custom_client_ticket"))
             or for_ticket(self.name)
-            or frappe.db.exists(TBO_CHAT, {"hd_ticket": str(self.name)})
+            or any(connection != channels.EMAIL for connection in chats)
         )
 
     def _resolve_sender_email(self, email_account_name, from_email_id):

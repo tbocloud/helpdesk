@@ -16,6 +16,14 @@
           <div class="truncate text-lg font-semibold text-ink-gray-9">
             {{ chat.contact_name }}
           </div>
+          <!-- a mail thread's subject (phase 44) -->
+          <div
+            v-if="chat.mail && chat.subject"
+            class="truncate text-base text-ink-gray-7"
+            :title="chat.subject"
+          >
+            {{ chat.subject }}
+          </div>
           <div class="flex flex-wrap items-center gap-1">
             <Badge :label="chat.channel" theme="gray" size="sm" />
             <Badge
@@ -182,6 +190,7 @@
         :messages="messages"
         :channel-key="chat?.channel_key || ''"
         :contact-name="chat?.contact_name || ''"
+        @open-mail="openMail"
       >
         <template #top>
           <div v-if="!data && loading" class="text-p-sm text-ink-gray-5">
@@ -492,6 +501,26 @@
       </template>
     </Dialog>
 
+    <!-- a mail as received (phase 44, decision 4): in a sandboxed frame, no scripts -->
+    <Dialog
+      v-model="mailOpen"
+      :options="{ title: __('The whole mail'), size: '4xl' }"
+    >
+      <template #body-content>
+        <div v-if="mailLoading" class="text-p-sm text-ink-gray-5">
+          {{ __("Loading…") }}
+        </div>
+        <iframe
+          v-else
+          class="h-[65vh] w-full rounded border border-outline-gray-2 bg-white"
+          sandbox="allow-popups allow-popups-to-escape-sandbox"
+          referrerpolicy="no-referrer"
+          :srcdoc="mailHtml"
+          :title="__('The whole mail')"
+        />
+      </template>
+    </Dialog>
+
     <Dialog
       v-model="confirmSpam"
       :options="{
@@ -570,6 +599,9 @@ type Conversation = {
   state: string;
   ticket: string;
   window: ReplyWindow | null;
+  // a mail thread and its subject (phase 44)
+  mail: boolean;
+  subject: string;
 };
 type Data = {
   conversation: Conversation;
@@ -654,6 +686,10 @@ const asNote = ref(false);
 const confirmMove = ref(false);
 const confirmSpam = ref(false);
 const view = ref<InstanceType<typeof ChannelChat> | null>(null);
+// "Show the whole mail" (phase 44)
+const mailOpen = ref(false);
+const mailLoading = ref(false);
+const mailHtml = ref("");
 
 const chat = computed(() => data.value?.conversation || null);
 const purpose = computed(() => data.value?.purpose || null);
@@ -714,6 +750,25 @@ async function load(scroll = false) {
   }
   // a new message scrolls into view only when the person was already at the bottom
   if (scroll || atBottom) await scrollToEnd();
+}
+
+// a received mail as it came (phase 44); its links open in a new tab, outside the frame
+async function openMail(m: ChatMessage) {
+  mailOpen.value = true;
+  mailLoading.value = true;
+  mailHtml.value = "";
+  try {
+    const answer = (await call(`${API}.get_mail`, {
+      name: props.name,
+      message: m.name,
+    })) as { html: string };
+    mailHtml.value = `<base target="_blank">${answer.html || ""}`;
+  } catch (err) {
+    mailOpen.value = false;
+    notice.value = { ok: false, text: errorText(err, __("Not loaded")) };
+  } finally {
+    mailLoading.value = false;
+  }
 }
 
 function isAtBottom() {
