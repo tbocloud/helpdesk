@@ -693,9 +693,14 @@
                 :label="__('Boosted')"
               />
               <template v-if="!CLOSED_STATUSES.includes(post.status)">
-                <!-- a post with the client can't be published until they approve -->
+                <!-- a post with the client can't be published until they approve, nor
+                     one the manager rejected -->
                 <button
-                  v-if="post.status !== 'Client Review' && auth.canEditContent"
+                  v-if="
+                    !['Client Review', MANAGER_REJECTED].includes(
+                      post.status
+                    ) && auth.canEditContent
+                  "
                   type="button"
                   :class="PRIMARY_BTN"
                   @click="emit('action', post, 'publish')"
@@ -863,6 +868,7 @@ import {
   type EntryAction,
   htmlToText,
   isMissed,
+  MANAGER_REJECTED,
   MANAGER_SENDABLE,
   needsApprovalSoon,
   platformsOf,

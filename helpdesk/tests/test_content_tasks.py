@@ -413,6 +413,17 @@ class TestTasksFromPosts(ContentTaskCase):
             )
         )
 
+    def test_finishing_the_writing_skips_design_when_nobody_designs(self):
+        # no designer or video editor: nobody would move it out of Design
+        post = self.post(designer=None)
+        writer_task = frappe.get_doc("Task", self.tasks(post)["Writer"].name)
+
+        writer_task.status = "Completed"
+        writer_task.save(ignore_permissions=True)
+
+        post.reload()
+        self.assertEqual(post.status, "Internal Review")
+
     def test_publishing_completes_and_cancelling_cancels(self):
         published = self.post()
         published.status = "Published"

@@ -25,7 +25,7 @@ DAY_FIELDS = ("reach", "views", "engagements")
 # the per-day numbers added up for the period
 ACTION_FIELDS = ("profile_visits", "link_clicks", "messages")
 TOTAL_FIELDS = (*DAY_FIELDS, *ACTION_FIELDS)
-# the per-day numbers the Delivery report draws
+# the per-day numbers the Client report draws
 SERIES_FIELDS = (*DAY_FIELDS, "follows", "unfollows", "messages")
 # Meta's metric behind each number a platform may refuse, so a refusal reads N/A
 REFUSABLE = {
@@ -35,7 +35,7 @@ REFUSABLE = {
         (insights.INSTAGRAM, insights.INSTAGRAM_METRICS),
     )
 }
-# the Delivery report's "best time to post": posts of this many days, in 3-hour slots
+# the Client report's "best time to post": posts of this many days, in 3-hour slots
 BEST_TIME_DAYS = 90
 SLOT_HOURS = 3
 # Instagram gives follows and unfollows only from this many followers on
@@ -60,9 +60,8 @@ POST_FIELDS = (
     "content_post",
     "insights_note",
 )
-# posts kept, most reach first: the page lists 10, the PDF 15
+# posts kept, most reach first (the highlights' best post) and most interactions first
 TOP_POSTS = 15
-LOWEST_POSTS = 5
 # the longest period one report covers
 MAX_DAYS = 366
 
@@ -149,8 +148,8 @@ def sync_now(project: str) -> dict:
 
 def build_report(connections: list[dict], first, last) -> dict:
     """The period's numbers per platform against the period just before, the days for
-    the chart, the posts by reach and how each kind of post did, for one client's
-    connections added together. `unavailable` names each number the report can't give,
+    the charts, the posts by reach and by interactions and how each format did, for one
+    client's connections added together. `unavailable` names each number the report can't give,
     with the reason, so the page shows "N/A" instead of a 0 that isn't true."""
     projects = [c.project for c in connections]
     # days with numbers end yesterday; later days of the period would only draw zeros
@@ -220,10 +219,7 @@ def build_report(connections: list[dict], first, last) -> dict:
         "best_times": best_times(projects, last),
         "audience": merged_audience(connections),
         "audience_unavailable": audience_unavailable(connections),
-        "lowest": [post_payload(p) for p in lowest_posts(posts)],
-        "post_count": len(posts),
         "content": content_totals(posts),
-        "kinds": kind_summary(posts),
         "engagement_rate": engagement_rate(posts),
         "unavailable": unavailable(summaries),
     }
@@ -317,15 +313,6 @@ def content_totals(posts) -> dict:
         "shares": sum(cint(p.shares) for p in posts),
         "saves": sum(cint(p.saves) for p in posts),
     }
-
-
-def lowest_posts(posts) -> list:
-    """The posts that reached fewest, once there are more than the list holds; posts Meta
-    has no numbers for (a Story with too few viewers) are left out."""
-    if len(posts) <= LOWEST_POSTS:
-        return []
-    counted = [p for p in posts if not p.insights_note]
-    return sorted(counted, key=lambda p: (cint(p.reach), p.posted_on))[:LOWEST_POSTS]
 
 
 def unavailable(summaries) -> dict:
@@ -451,21 +438,6 @@ def best_times(projects: list[str], last) -> dict:
             for (weekday, slot), values in sorted(slots.items())
         ],
     }
-
-
-def kind_summary(posts) -> list[dict]:
-    kinds: dict[str, dict] = {}
-    for post in posts:
-        kind = kinds.setdefault(
-            post.kind or "Other",
-            {"kind": post.kind or "Other", "posts": 0, "reach": 0, "interactions": 0},
-        )
-        kind["posts"] += 1
-        kind["reach"] += cint(post.reach)
-        kind["interactions"] += cint(post.interactions)
-    for kind in kinds.values():
-        kind["average_reach"] = round(kind["reach"] / kind["posts"])
-    return sorted(kinds.values(), key=lambda k: k["average_reach"], reverse=True)
 
 
 def post_payload(post) -> dict:

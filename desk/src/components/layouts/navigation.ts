@@ -547,7 +547,7 @@ export const agentNavAreas: NavArea[] = [
             label: __("Content"),
             icon: LucideCalendarDays,
             to: "ContentCalendar",
-            also: ["ContentReport", "ContentClientReport", "ContentPlans"],
+            also: ["ContentClientReport", "ContentPlans"],
           },
           {
             id: "performance",

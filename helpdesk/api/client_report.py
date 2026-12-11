@@ -21,11 +21,9 @@ from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
 from helpdesk.integrations.meta import connect
 from helpdesk.utils import send_report_pdf
 
-# posts listed in the PDF, which goes to the client
-PDF_POSTS = 15
 # tallest bar of the PDF's daily reach, in pixels
 BAR_HEIGHT = 80
-# rows of the Delivery report PDF's top cities
+# rows of the PDF's top cities
 PDF_CITIES = 10
 # the best-time grid's shades, from the faintest
 HEAT_LEVELS = 4
@@ -98,7 +96,8 @@ def get_client_report(
 
 @frappe.whitelist()
 def export_pdf(customer: str, from_date: str, to_date: str):
-    """The Client report as a PDF download, to send to the client."""
+    """The Client report as a PDF download, to send to the client: the page's sections
+    in its order, as tables where the page draws charts."""
     require_client(customer)
     first, last = clean_period(from_date, to_date)
     report = build(customer, first, last)
@@ -111,33 +110,11 @@ def export_pdf(customer: str, from_date: str, to_date: str):
             "accounts": account_names(report["accounts"]),
             "period": _("{0} to {1}").format(formatdate(first), formatdate(last)),
             "report": report,
-            "bars": [reach_bars(p, social) for p in social["series"]] if social else [],
-            "top_posts": pdf_posts(social["posts"][:PDF_POSTS]) if social else [],
-            "lowest_posts": pdf_posts(social["lowest"]) if social else [],
+            "social": social,
+            "pdf": pdf_sections(social, first) if social else None,
+            "calendar": calendar_rows(report["calendar"]),
         },
         f"client-report-{frappe.scrub(customer)}-{first}-to-{last}",
-    )
-
-
-@frappe.whitelist()
-def export_delivery_pdf(customer: str, from_date: str, to_date: str):
-    """The Delivery report (the client's Instagram and Facebook insights) as a PDF
-    download: the page's sections in its order, as tables where the page draws charts."""
-    require_client(customer)
-    first, last = clean_period(from_date, to_date)
-    connections = client_connections(customer)
-    social = build_report(connections, first, last) if connections else None
-    send_report_pdf(
-        "helpdesk/templates/delivery_report_pdf.html",
-        {
-            "title": _("Delivery report"),
-            "customer": customer,
-            "accounts": account_names(connections),
-            "period": _("{0} to {1}").format(formatdate(first), formatdate(last)),
-            "social": social,
-            "pdf": delivery_sections(social, first) if social else None,
-        },
-        f"delivery-report-{frappe.scrub(customer)}-{first}-to-{last}",
     )
 
 
@@ -302,15 +279,54 @@ def pdf_posts(posts: list[dict]) -> list[dict]:
     return [{**post, "posted": formatdate(post["posted_on"])} for post in posts]
 
 
-# ------------------------------------------------------------ the Delivery report PDF --
+def calendar_rows(calendar: dict) -> dict:
+    """The PDF's content calendar tables, labelled here so the template only loops; no
+    rows when nothing was due. A missed post or an overdue task is marked."""
+    summary, approvals, tasks = (
+        calendar["summary"],
+        calendar["approvals"],
+        calendar["tasks"],
+    )
+    if not summary["posts"]:
+        return {"deliverables": [], "approvals": []}
+    deliverables = [
+        (_("Due in the period"), summary["posts"], False),
+        (_("Published"), summary["published"], False),
+        (_("On their planned day"), summary["on_time"], False),
+        (_("Missed"), summary["missed"], bool(summary["missed"])),
+        (_("Still to come"), summary["upcoming"], False),
+        (_("Open tasks"), tasks["pending"], False),
+        (_("Overdue tasks"), tasks["overdue"], bool(tasks["overdue"])),
+    ]
+    stages = [
+        (_("In production"), "in_production"),
+        (_("Waiting on the client"), "with_client"),
+        (_("Changes requested"), "changes_requested"),
+        (_("Approved or scheduled"), "approved"),
+        (_("Published"), "published"),
+    ]
+    return {
+        "deliverables": [
+            {"label": label, "value": value, "alert": alert}
+            for label, value, alert in deliverables
+        ],
+        "approvals": [
+            {
+                "label": label,
+                "value": approvals.get(key) or 0,
+                "share": round((approvals.get(key) or 0) * 100 / summary["posts"]),
+            }
+            for label, key in stages
+        ],
+    }
 
 
-def delivery_sections(social: dict, first) -> dict:
-    """What the Delivery report PDF shows beyond `build_report`, worked out the way the
-    page does (docs/client-report.md#delivery-report)."""
+def pdf_sections(social: dict, first) -> dict:
+    """What the PDF's social part shows beyond `build_report`, worked out the way the
+    page does (docs/client-report.md#the-pdf)."""
     return {
         "compared": compared_with(first, len(social["days"])),
-        "summary": delivery_summary(social),
+        "summary": summary_sentence(social),
         "cards": kpi_cards(social),
         "bars": [reach_bars(platform, social) for platform in social["series"]],
         "weeks": weekly_follows(social),
@@ -323,7 +339,7 @@ def delivery_sections(social: dict, first) -> dict:
 
 
 def kpi_cards(social: dict) -> list[dict]:
-    """The PDF's four number cards, as the page has them: the total with its change on
+    """The PDF's five number cards, as the page has them: the total with its change on
     the period before, a line on what it is, and each platform's part with its own
     change."""
     platforms = social["platforms"]
@@ -363,8 +379,15 @@ def kpi_cards(social: dict) -> list[dict]:
             "label": _("Reach"),
             "value": f"{total('reach'):,}",
             "change": change_pct(platforms, "reach"),
-            "sub": _("Views: {0}").format(f"{total('views'):,}"),
+            "sub": _("People who saw the content"),
             "split": split(lambda p: f"{p['current']['reach']:,}", "reach"),
+        },
+        {
+            "label": _("Views"),
+            "value": f"{total('views'):,}",
+            "change": change_pct(platforms, "views"),
+            "sub": _("Times the content was played or shown"),
+            "split": split(lambda p: f"{p['current']['views']:,}", "views"),
         },
         {
             "label": _("Engagements"),
@@ -408,7 +431,7 @@ def compared_with(first, days: int) -> str:
     )
 
 
-def delivery_summary(social: dict) -> str:
+def summary_sentence(social: dict) -> str:
     """The page's one-sentence summary: reach and its change, the platform that gave
     most of it, the top post."""
     platforms = social["platforms"]

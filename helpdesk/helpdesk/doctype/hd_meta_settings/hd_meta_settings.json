@@ -67,7 +67,7 @@
 			"label": "Enable Message Counts",
 			"default": "0",
 			"depends_on": "insights_enabled",
-			"description": "Also asks clients for the messaging permissions and counts the messages their Page and Instagram receive each day, for the Delivery report. Needs App Review for pages_messaging, pages_manage_metadata and instagram_manage_messages, and a verified business."
+			"description": "Also asks clients for the messaging permissions and counts the messages their Page and Instagram receive each day, for the Client report. Needs App Review for pages_messaging, pages_manage_metadata and instagram_manage_messages, and a verified business."
 		},
 		{
 			"fieldname": "leads_section",
@@ -97,9 +97,9 @@
 		{
 			"fieldname": "lead_department",
 			"fieldtype": "Data",
-			"label": "Lead Department",
+			"label": "Default Lead Department",
 			"depends_on": "leads_enabled",
-			"description": "The ERP site's lead department the leads go to (its assignment rule picks the owner). Blank: none."
+			"description": "The ERP site's lead department for a project that picks none on its Meta page (its assignment rule picks the owner). Blank: none."
 		},
 		{
 			"fieldname": "lead_source",

@@ -97,6 +97,7 @@ class HDContentPost(Document):
     def validate(self):
         self.guard_editing()
         self.guard_client_approval()
+        self.guard_manager_rejection()
         self.validate_branch()
         self.mend_pasted_malayalam()
         self.clean_team()
@@ -574,8 +575,12 @@ class HDContentPost(Document):
         task.flags.from_content_post = True
 
     def advance_after_task(self, role: str):
-        """A finished part moves an early post to the next stage (writer done: design)."""
+        """A finished part moves an early post to the next stage (writer done: design,
+        or straight to internal review when nobody is on the design parts)."""
         next_status = NEXT_STATUS_AFTER.get(role)
+        if next_status == "Design" and not self.has_design_parts():
+            # nobody would finish Design, so the post would wait there for good
+            next_status = INTERNAL_REVIEW
         if not next_status or self.status not in STAGES:
             return
         if role in DESIGN_ROLES and not self.design_done(self.content_tasks()):
@@ -606,6 +611,10 @@ class HDContentPost(Document):
         }
         if dropping and self.design_done(tasks, dropping):
             self.status = "Internal Review"
+
+    def has_design_parts(self) -> bool:
+        """Someone gets a design or video task on this post."""
+        return any(role in self.wanted_tasks() for role in DESIGN_ROLES)
 
     @staticmethod
     def design_done(tasks: list, dropping: set | None = None) -> bool:
@@ -695,6 +704,19 @@ class HDContentPost(Document):
                     "Only a DM Coordinator can add or change content entries. You can attach files to them."
                 ),
                 frappe.PermissionError,
+            )
+
+    def guard_manager_rejection(self):
+        """A post the manager rejected goes back through them before it's ready: never
+        straight to Approved, Scheduled or Published."""
+        before = self.get_doc_before_save()
+        if not before or before.status != MANAGER_REJECTED:
+            return
+        if self.status in READY_STATUSES:
+            frappe.throw(
+                _(
+                    "The manager rejected {0}, so it can't be {1}. Rework it and send it to the manager again."
+                ).format(self.label, _(self.status))
             )
 
     def guard_client_approval(self):
