@@ -5,9 +5,11 @@
     <title>{{ title|e }}</title>
     <style>
       /* wkhtmltopdf's WebKit has no flexbox or grid: every row of boxes is a table */
+      /* the margins come from wkhtmltopdf's options (client_report.PDF_MARGINS); this
+         one is for the print page where wkhtmltopdf isn't installed */
       @page {
         size: A4 landscape;
-        margin: 12mm;
+        margin: 10mm;
       }
       body {
         font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
@@ -31,7 +33,6 @@
 
       /* the header band, in the brand teal */
       .band {
-        margin-right: 16px;
         background: #17657f;
         color: #fff;
         border-radius: 10px;
@@ -71,13 +72,23 @@
 
       /* boxes side by side: a table with gaps between its cells */
       table.row {
-        border-collapse: separate;
-        border-spacing: 8px 0;
-        margin: 10px 0 0 -8px;
-        width: 100%;
+        margin-top: 10px;
+      }
+      /* the insights start a page, and a row of cards or a card is never cut:
+         wkhtmltopdf leaves gaps when "avoid" is on the cards themselves */
+      table.row.page {
+        page-break-before: always;
+        margin-top: 0;
+      }
+      table.row > tbody > tr,
+      .full {
+        page-break-inside: avoid;
       }
       table.row > tbody > tr > td {
         vertical-align: top;
+      }
+      table.row > tbody > tr > td + td {
+        padding-left: 8px;
       }
       .card {
         border: 1px solid #e4e6eb;
@@ -85,7 +96,6 @@
         border-radius: 8px;
         padding: 10px 12px;
         background: #fff;
-        page-break-inside: avoid;
       }
       .card.ig {
         border-top-color: #b8306f;
@@ -106,10 +116,8 @@
         margin: 0 0 8px;
         font-size: 9px;
       }
-      /* a row of boxes ends one gap short of the page (its cells' outer spacing), so
-         a box on its own ends there too */
       .full {
-        margin: 10px 16px 0 0;
+        margin-top: 10px;
       }
 
       /* the number cards */
@@ -186,7 +194,7 @@
       table.data th.num {
         text-align: right;
       }
-      tr {
+      table.data tr {
         page-break-inside: avoid;
       }
       /* a share as a thin bar under its number */
@@ -234,7 +242,7 @@
       }
       table.heat td {
         text-align: center;
-        padding: 5px 1px;
+        padding: 3px 1px;
         border-radius: 3px;
         font-size: 9px;
         font-variant-numeric: tabular-nums;
@@ -459,7 +467,7 @@
       </tr>
     </table>
 
-    <table class="row">
+    <table class="row page">
       <tr>
         <td style="width: 50%">
           <div class="card">

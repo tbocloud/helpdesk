@@ -130,6 +130,13 @@ the template); the definitions. The engagement rate by day and the follower grow
 left out (the weekly table says the same in print). A client with no Meta connection gets the
 band, the highlights and the content calendar.
 
+**Fitting A4** (2026-12-11): the PDF is A4 landscape with 10mm side margins
+(`PDF_MARGINS`; Frappe keeps 15mm top and bottom when there is no header). The insights
+(new followers per week onwards) start a new page, and every row of cards and every
+full-width card stays whole (`page-break-inside: avoid` on the row or the card's table, not
+on the cards inside a row, which made wkhtmltopdf leave large gaps). A typical month is 3 to
+5 pages.
+
 ## The merge with the Delivery report
 
 On 2026-12-11 the Delivery report page (`ContentReport.vue`), its button on the content

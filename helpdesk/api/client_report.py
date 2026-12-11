@@ -21,6 +21,8 @@ from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
 from helpdesk.integrations.meta import connect
 from helpdesk.utils import send_report_pdf
 
+# the PDF's side margins; Frappe sets top and bottom to 15mm when there is no header
+PDF_MARGINS = {"margin-left": "10mm", "margin-right": "10mm"}
 # tallest bar of the PDF's daily reach, in pixels
 BAR_HEIGHT = 80
 # rows of the PDF's top cities
@@ -115,6 +117,8 @@ def export_pdf(customer: str, from_date: str, to_date: str):
             "calendar": calendar_rows(report["calendar"]),
         },
         f"client-report-{frappe.scrub(customer)}-{first}-to-{last}",
+        # Frappe's default 15mm sides leave the cards too narrow on A4
+        pdf_options=PDF_MARGINS,
     )
 
 
