@@ -317,6 +317,43 @@ class TestMailIn(MailCase):
         second = self.thread(self.receive(subject="Another offer"))
         self.assertEqual(frappe.db.get_value(CONVERSATION, second.name, "spam"), 1)
 
+    def test_not_spam_clears_the_senders_other_threads_too(self):
+        # review: the mark follows the address both ways, or a cleared sender stays spam
+        first = self.thread(self.receive())
+        frappe.db.set_value(CONVERSATION, first.name, "spam", 1)
+        second = self.thread(self.receive(subject="Another offer"))
+        cleared = chat_messages.clear_spam(self.chat(second))
+        self.assertIn(first.name, cleared)
+        self.assertEqual(frappe.db.get_value(CONVERSATION, first.name, "spam"), 0)
+        third = self.thread(self.receive(subject="A real question"))
+        self.assertEqual(frappe.db.get_value(CONVERSATION, third.name, "spam"), 0)
+
+    def test_a_mail_on_a_chats_ticket_makes_no_second_conversation(self):
+        # review: the customer answers an update about their WhatsApp chat by mail, to this
+        # address. Their chat's ticket has no address of its own, and keeps its one conversation
+        from helpdesk.test_utils import make_chat_conversation, make_ticket
+
+        ticket = make_ticket(subject="Chat about training", raised_by=CUSTOMER).name
+        frappe.db.set_value(TICKET, ticket, "custom_section", chat_messages.MESSAGES)
+        make_chat_conversation(
+            self.cid,
+            channel="Channel::Whatsapp",
+            connection="WhatsApp",
+            hd_ticket=ticket,
+        )
+        comm = frappe._dict(
+            reference_name=ticket,
+            email_account=self.inbox.name,
+            sender=CUSTOMER,
+            sender_full_name="Asha Nair",
+        )
+        settings = frappe.get_single("HD Chatwoot Settings")
+        self.assertIsNone(mail_channel.start_thread(settings, comm))
+        # nor a ticket of the address that has its conversation already
+        frappe.db.set_value(TICKET, ticket, "email_account", self.inbox.name)
+        self.assertIsNone(mail_channel.start_thread(settings, comm))
+        self.assertEqual(frappe.db.count(CONVERSATION, {"hd_ticket": ticket}), 1)
+
 
 class TestMailOut(MailCase):
     def test_a_reply_from_messages_goes_out_as_the_tickets_mail_and_is_kept_once(self):
@@ -526,6 +563,18 @@ class TestTheAccount(MailCase):
         quiet = make_email_account(f"quiet-{self.cid}@tbo.example")
         with self.assertRaises(frappe.ValidationError):
             self.connect(quiet.name)
+
+    def test_a_whatsapp_account_needs_its_number_id(self):
+        # review: the form asks for it, and so does the server
+        with self.assertRaises(frappe.ValidationError):
+            frappe.get_doc(
+                {
+                    "doctype": ACCOUNT,
+                    "account_name": f"WhatsApp none {self.cid}",
+                    "connection": "WhatsApp",
+                    "enabled": 0,
+                }
+            ).insert(ignore_permissions=True)
 
     def test_an_email_account_is_needed(self):
         with self.assertRaises(frappe.ValidationError):

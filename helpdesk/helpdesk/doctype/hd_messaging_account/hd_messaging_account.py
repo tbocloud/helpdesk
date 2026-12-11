@@ -37,6 +37,12 @@ class HDMessagingAccount(Document):
             self.check_website()
         if self.connection == channels.EMAIL:
             self.check_email()
+        if not self.channel_account:
+            # every channel but mail needs it (mail's is its mailbox or Email Account); the form
+            # asks for it, the server too
+            frappe.throw(
+                _("{0} is required.").format(_(self.meta.get_label("channel_account")))
+            )
         other = frappe.db.get_value(
             "HD Messaging Account",
             {

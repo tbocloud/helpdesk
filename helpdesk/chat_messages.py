@@ -401,13 +401,24 @@ def is_spam(row) -> bool:
 
 
 def contacts_conversations(row) -> list[str]:
-    """This conversation and the contact's others (one Chatwoot contact can have several)."""
+    """This conversation and the contact's others (one Chatwoot contact can have several; a mail
+    sender has a thread per mail, so marking spam and clearing it reach all of them, as is_spam
+    reads them)."""
     names = {row.name}
     contact = cint(row.get("chatwoot_contact_id"))
     if contact:
         names.update(
             frappe.get_all(
                 CONVERSATION, filters={"chatwoot_contact_id": contact}, pluck="name"
+            )
+        )
+    address = (row.get("contact_email") or "").strip().lower()
+    if row.get("connection") == channels.EMAIL and address:
+        names.update(
+            frappe.get_all(
+                CONVERSATION,
+                filters={"connection": channels.EMAIL, "contact_email": address},
+                pluck="name",
             )
         )
     return sorted(names)

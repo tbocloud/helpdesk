@@ -179,10 +179,14 @@ def start_thread(settings, comm):
 
     if not ticket or ticket.custom_section != chat_messages.MESSAGES:
         return None
-    account = account_for(ticket.email_account or comm.email_account)
+    # the ticket's own address: a chat's ticket (WhatsApp, Instagram...) has none, so a mail
+    # that lands on it (a reply to an update about it) never becomes a second conversation
+    account = account_for(ticket.email_account)
     if not in_messages(settings, account):
         return None
     name = str(ticket.name)
+    if frappe.db.exists(CONVERSATION, {"hd_ticket": name}):
+        return None
     frappe.db.savepoint(THREAD_SAVEPOINT)
     try:
         frappe.get_doc(
