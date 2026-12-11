@@ -219,6 +219,33 @@
 			"label": "Audience",
 			"read_only": 1,
 			"description": "Instagram followers by age, gender and city at the last sync (JSON)"
+		},
+		{
+			"fieldname": "leads_section",
+			"fieldtype": "Section Break",
+			"label": "Lead Ads"
+		},
+		{
+			"fieldname": "leads_allowed",
+			"fieldtype": "Check",
+			"label": "Lead Ads Allowed",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_leads",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "leads_error",
+			"fieldtype": "Small Text",
+			"label": "Lead Ads Error",
+			"read_only": 1
+		},
+		{
+			"fieldname": "lead_department",
+			"fieldtype": "Data",
+			"label": "Lead Department",
+			"description": "The ERP site's lead department this Page's leads go to (its name). Blank: the one in Settings → Lead ads."
 		}
 	],
 	"actions": [],
@@ -227,7 +254,7 @@
 	"engine": "InnoDB",
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-10 12:00:00.000000",
+	"modified": "2026-12-11 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meta Connection",
@@ -268,6 +295,11 @@
 		"column_break_insights",
 		"insights_error",
 		"insights_unavailable",
-		"audience"
+		"audience",
+		"leads_section",
+		"leads_allowed",
+		"lead_department",
+		"column_break_leads",
+		"leads_error"
 	]
 }

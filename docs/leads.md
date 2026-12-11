@@ -1020,6 +1020,9 @@ numbers, old and wrong ones too.
 - *Website form and Meta lead ads:* the enquiry goes on the lead that has the number (or email) as
   a note, and its owner (or the department's heads, when it has no owner) is notified. The Meta
   Lead Log says Duplicate and links that lead.
+- *Meta lead ads through the hub* ([meta-lead-ads.md](meta-lead-ads.md)): the hub adds the form's
+  answers as a note on the lead with the number (or email); its HD Meta Lead says Duplicate and
+  names that lead.
 - *Mobile app:* the 409 comes even with *Create anyway*, with `number_taken: 1` so the app can
   hide that button.
 
