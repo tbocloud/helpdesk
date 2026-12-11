@@ -382,6 +382,10 @@ doc_events = {
         # a mail of a thread in Messages is kept there once it is saved whole (phase 44)
         "on_update": "helpdesk.channels.email.on_communication_update",
     },
+    # a mailbox signed in by Connect Mailbox comes back to our address, not Frappe's (phase 44)
+    "Connected App": {
+        "validate": "helpdesk.channels.mail_signin.keep_redirect_uri",
+    },
     # customer health (helpdesk/customer_health.py) is cached for 10 minutes; a
     # manager's change to these shows at once, tickets and tasks within the 10
     "HD Customer": {

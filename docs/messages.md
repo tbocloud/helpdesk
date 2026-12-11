@@ -1492,13 +1492,38 @@ The address's Email Account keeps receiving and sending exactly as before: a new
 of the thread is a Communication on it, and replies go out through the same account, `Re:` the thread.
 
 **Settings: HD Messaging Account** (desk `/app/hd-messaging-account`, System Manager only), one per address:
-- **Connection** *Email*; **Email Account**: the address's Email Account. It must exist and, to switch the account
-  on, have *Enable Incoming* ticked;
+- **Connection** *Email*, and either **Mailbox Address** (the address, then *Connect Mailbox*, below) or **Email
+  Account** (an Email Account set up by hand, which must have *Enable Incoming* ticked to switch the account on). One
+  messaging account per mailbox; an Email Account linked by hand fills the Mailbox Address from its own;
 - its row in HD Chatwoot Settings → **Channels** starts with *In Messages* and *AI replies* off: tick *In Messages* to
   bring the address's new mail to Messages, and *AI replies* for the AI's drafts. HD Chatwoot Settings' *Enabled* and
   *Messages section* must be on;
 - HD Settings' *Enable reply email via agent* must be on (as it is for Tickets), or a reply from Messages is refused
   in words.
+
+**Connect Mailbox (Microsoft 365 sign-in)**, as TBO Chat's email inbox was connected (`helpdesk/channels/mail_signin.py`):
+- **Once, the Microsoft app** (HD Chatwoot Settings → *Mail Sign-in (Microsoft 365)*, shown while *Keep messages in TBO
+  Support* is on): register an app in Microsoft Entra, add the *Redirect URI* the section shows
+  (`<hub>/api/method/helpdesk.channels.mail_signin.callback`) as a **Web** redirect URI, give it the delegated
+  permissions `IMAP.AccessAsUser.All` and `SMTP.Send` (Office 365 Exchange Online) and `offline_access`, `openid`,
+  `email`, and make a client secret. Paste the *Application (Client) ID*, the secret's **Value** and the *Directory
+  (Tenant) ID* (empty: any work or school account). Microsoft secrets expire: paste a new one before then. The mailbox
+  needs IMAP and Authenticated SMTP switched on in Microsoft 365.
+- **Per address:** a new HD Messaging Account with *Connection* Email, the **Mailbox Address**, *Enabled* ticked; save.
+  The account waits for its mailbox. Tick *In Messages* (and *AI replies* for drafts) on its Channels row. Then press
+  **Connect Mailbox** and sign in as the mailbox, or as someone with *Full Access* and *Send As* on it (a shared
+  mailbox). Switched on first, the address's mail goes to Messages from the moment it connects, never to Tickets.
+- **Back from Microsoft**, the hub keeps the sign-in's token, makes the address's Email Account (or switches an existing
+  one to the sign-in): OAuth, `outlook.office365.com` (IMAP, INBOX → HD Ticket) and `smtp.office365.com`; Frappe tests
+  both connections as it saves it. The account is linked, and *Mailbox Sign-in* on the form says how it went: who
+  signed in and when, or why not (Microsoft's own words if the sign-in was cancelled or refused). A failed connection
+  leaves nothing half made: press *Connect Mailbox* again once it is fixed, and whenever the sign-in needs renewing.
+- **Only new mail:** Frappe takes a new Email Account's unread mail for new mail. A mailbox the sign-in connected for
+  the first time records **Connected Since**; a new mail sent before it stays in the mailbox (replies to threads
+  always come in). Frappe marks the mail it reads as read in the mailbox, as it does for support@.
+- Each mailbox gets its own Connected App (`TBO Mail: <address>`): Frappe keeps one token per Connected App and person,
+  so one admin can connect several mailboxes. All of them come back to the one Redirect URI; a sign-in is taken only by
+  the person who started it, and only once.
 
 **What happens** (`helpdesk/channels/email.py`):
 - **A new mail** to the address makes a **Messages ticket** from the start (`HD Ticket.before_insert`): on the front
@@ -1529,8 +1554,8 @@ The ticket page shows the mail itself, never the thread again as a chat.
 **Careful:** unticking *In Messages* hides that address's mail threads from the Messages screen while their tickets stay
 in the Messages section. Before unticking, move the open ones to Support (*Move to Support*), or tick it back.
 
-`bench migrate` (new fields on HD Messaging Account, *Email* in the connection lists, `email` in HD Chatwoot Event's
-sources) and a desk build. Tests: `helpdesk/tests/test_mail_in_messages.py`.
+`bench migrate` (new fields on HD Messaging Account and HD Chatwoot Settings, *Email* in the connection lists, `email`
+in HD Chatwoot Event's sources) and a desk build. Tests: `helpdesk/tests/test_mail_in_messages.py`.
 
 ## Next steps
 

@@ -6,14 +6,21 @@
 Mail comes in as the mailbox hands it to Frappe (CustomInboundMail with a raw mail), so the ticket,
 its Communication and the hooks run as they do on a site. Sending is caught at frappe.sendmail."""
 
+import time
 from email.message import EmailMessage
+from email.utils import formatdate
+from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qs, quote, urlparse
 
 import frappe
+import jwt
+from frappe.utils import add_to_date, get_url, now_datetime
 
 from helpdesk import ai_receptionist, chat_messages
 from helpdesk.api import messages as messages_api
 from helpdesk.channels import email as mail_channel
+from helpdesk.channels import mail_signin
 from helpdesk.chatwoot_bridge import ChatConversation
 from helpdesk.overrides.email_account import CustomInboundMail
 from helpdesk.test_utils import (
@@ -62,6 +69,7 @@ def raw_mail(
     message_id: str | None = None,
     in_reply_to: str | None = None,
     files: tuple = (),
+    date: str | None = None,
 ) -> bytes:
     mail = EmailMessage()
     mail["From"] = f"Asha Nair <{sender}>"
@@ -70,6 +78,8 @@ def raw_mail(
     mail["Message-ID"] = (
         message_id or f"<{frappe.generate_hash(length=12)}@mail.example>"
     )
+    if date:
+        mail["Date"] = date
     if in_reply_to:
         mail["In-Reply-To"] = in_reply_to
         mail["References"] = in_reply_to
@@ -567,3 +577,342 @@ class TestTheMailText(MailCase):
             "<p>---------- Forwarded message ---------</p><p>The order is late.</p>"
         )
         self.assertIn("The order is late.", text)
+
+
+def hours_ago(hours: float) -> str:
+    """A mail's Date header, `hours` before now."""
+    return formatdate(time.time() - hours * 3600)
+
+
+FETCH_TOKEN = "requests_oauthlib.OAuth2Session.fetch_token"
+SIGNED_IN = "mail-admin@tbo.example"
+
+
+def microsoft_token(**overrides) -> dict:
+    """What Microsoft's token endpoint answers a sign-in with."""
+    return {
+        "token_type": "Bearer",
+        "access_token": "access-1",
+        "refresh_token": "refresh-1",
+        "expires_in": 3600,
+        "scope": " ".join(mail_signin.SCOPES[:2]),
+        "id_token": jwt.encode(
+            {"preferred_username": SIGNED_IN}, "not-checked", algorithm="HS256"
+        ),
+        **overrides,
+    }
+
+
+class SignInCase(MailCase):
+    """Connect Mailbox: Microsoft's side is the authorize link we build and the token answer."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(frappe.local.flags.pop, "commit", None)
+        self.addCleanup(frappe.local.response.pop, "type", None)
+        self.addCleanup(frappe.local.response.pop, "location", None)
+        self.mailbox = f"sales-{self.cid}@tbo.example"
+        self.microsoft_app()
+
+    def microsoft_app(self, client_id="app-id", secret="app-secret", tenant=""):
+        settings = frappe.get_single("HD Chatwoot Settings")
+        settings.mail_client_id = client_id
+        settings.mail_client_secret = secret
+        settings.mail_tenant_id = tenant
+        settings.save(ignore_permissions=True)
+
+    def mailbox_account(self, address=None, **values):
+        return frappe.get_doc(
+            {
+                "doctype": ACCOUNT,
+                "account_name": f"Mailbox {address or self.mailbox}",
+                "connection": "Email",
+                "mailbox_address": address or self.mailbox,
+                "enabled": 1,
+                **values,
+            }
+        ).insert(ignore_permissions=True)
+
+    def start(self, account):
+        """Connect Mailbox pressed: the authorize link and its query."""
+        url = mail_signin.connect(account.name)
+        return url, {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+
+    def come_back(self, state, token=None, **params):
+        """Microsoft sends the person back with a code (or an error)."""
+        params.setdefault("code", "code-1")
+        with patch(FETCH_TOKEN, return_value=token or microsoft_token()) as fetch:
+            mail_signin.callback(state=state, **params)
+        return fetch
+
+    def app_of(self, address=None):
+        return frappe.get_doc(
+            "Connected App",
+            {"provider_name": mail_signin.app_name_for(address or self.mailbox)},
+        )
+
+
+class TestConnectMailbox(SignInCase):
+    def test_connect_opens_microsofts_sign_in_for_the_mailbox(self):
+        account = self.mailbox_account()
+        url, query = self.start(account)
+        self.assertTrue(
+            url.startswith(
+                "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize?"
+            )
+        )
+        self.assertEqual(query["client_id"], "app-id")
+        self.assertEqual(query["redirect_uri"], get_url(mail_signin.CALLBACK))
+        self.assertEqual(query["login_hint"], self.mailbox)
+        self.assertEqual(query["prompt"], "select_account")
+        self.assertEqual(query["scope"].split(), list(mail_signin.SCOPES))
+        app = self.app_of()
+        self.assertEqual(app.redirect_uri, get_url(mail_signin.CALLBACK))
+        self.assertEqual(app.get_password("client_secret"), "app-secret")
+        cache = frappe.get_doc("Token Cache", f"{app.name}-Administrator")
+        self.assertEqual(cache.state, query["state"])
+
+    def test_the_tenant_and_a_second_press_use_the_same_app(self):
+        account = self.mailbox_account()
+        self.start(account)
+        self.microsoft_app(tenant="tenant-1")
+        url, _query = self.start(account)
+        self.assertIn("/tenant-1/oauth2/v2.0/authorize?", url)
+        self.assertEqual(
+            frappe.db.count(
+                "Connected App",
+                {"provider_name": mail_signin.app_name_for(self.mailbox)},
+            ),
+            1,
+        )
+        self.assertIn("/tenant-1/", self.app_of().token_uri)
+
+    def test_a_mailbox_app_keeps_our_return_address_other_apps_keep_frappes(self):
+        self.start(self.mailbox_account())
+        app = self.app_of()
+        app.save(ignore_permissions=True)
+        self.assertEqual(app.redirect_uri, get_url(mail_signin.CALLBACK))
+        other = frappe.get_doc(
+            {"doctype": "Connected App", "provider_name": f"Other {self.cid}"}
+        ).insert(ignore_permissions=True)
+        self.assertIn("connected_app.callback", other.redirect_uri)
+
+    def test_connect_needs_the_microsoft_app_and_the_right_to_edit(self):
+        account = self.mailbox_account()
+        self.microsoft_app(client_id="", secret="")
+        with self.assertRaises(frappe.ValidationError):
+            mail_signin.connect(account.name)
+        self.microsoft_app()
+        agent = create_agent(f"agent-{self.cid}@tbo.example").name
+        frappe.set_user(agent)
+        with self.assertRaises(frappe.PermissionError):
+            mail_signin.connect(account.name)
+
+    def test_coming_back_makes_the_email_account_and_links_it(self):
+        account = self.mailbox_account()
+        _url, query = self.start(account)
+        fetch = self.come_back(query["state"])
+
+        self.assertEqual(fetch.call_args.kwargs["code"], "code-1")
+        self.assertEqual(fetch.call_args.kwargs["client_secret"], "app-secret")
+        self.assertEqual(frappe.local.response["type"], "redirect")
+        self.assertEqual(
+            frappe.local.response["location"],
+            "/app/hd-messaging-account/" + quote(account.name),
+        )
+        self.assertTrue(frappe.local.flags.commit)
+        account.reload()
+        self.assertEqual(account.email_account, self.mailbox)
+        self.assertEqual(account.channel_account, self.mailbox)
+        self.assertTrue(account.mailbox_connected_at)
+        self.assertIn("Connected", account.mailbox_status)
+        self.assertIn(SIGNED_IN, account.mailbox_status)
+        inbox = frappe.get_doc("Email Account", account.email_account)
+        self.assertEqual(inbox.email_id, self.mailbox)
+        self.assertEqual(inbox.auth_method, "OAuth")
+        self.assertEqual(inbox.connected_app, self.app_of().name)
+        self.assertEqual(inbox.connected_user, "Administrator")
+        self.assertEqual(
+            (inbox.email_server, inbox.smtp_server),
+            ("outlook.office365.com", "smtp.office365.com"),
+        )
+        self.assertTrue(inbox.enable_incoming and inbox.enable_outgoing)
+        self.assertEqual(
+            [(f.folder_name, f.append_to) for f in inbox.imap_folder],
+            [("INBOX", TICKET)],
+        )
+        cache = frappe.get_doc("Token Cache", f"{inbox.connected_app}-Administrator")
+        self.assertFalse(cache.state)
+        self.assertEqual(cache.get_password("access_token"), "access-1")
+
+    def test_an_email_account_already_there_is_switched_to_the_sign_in(self):
+        make_email_account(self.mailbox, email_account_name=f"Sales {self.cid}")
+        account = self.mailbox_account()
+        _url, query = self.start(account)
+        self.come_back(query["state"])
+        account.reload()
+        self.assertEqual(account.email_account, f"Sales {self.cid}")
+        self.assertEqual(
+            frappe.db.get_value("Email Account", account.email_account, "auth_method"),
+            "OAuth",
+        )
+        # it was reading mail already: no first sync to hold back
+        self.assertFalse(account.mailbox_connected_at)
+
+    def test_a_cancelled_sign_in_is_said_on_the_account(self):
+        account = self.mailbox_account()
+        _url, query = self.start(account)
+        fetch = self.come_back(
+            query["state"],
+            code=None,
+            error="access_denied",
+            error_description="The user cancelled the sign-in.",
+        )
+        fetch.assert_not_called()
+        account.reload()
+        self.assertFalse(account.email_account)
+        self.assertIn("The user cancelled the sign-in.", account.mailbox_status)
+        self.assertFalse(frappe.db.exists("Email Account", {"email_id": self.mailbox}))
+        self.assertFalse(
+            frappe.db.get_value(
+                "Token Cache", {"connected_app": self.app_of().name}, "state"
+            )
+        )
+
+    def test_microsofts_error_is_kept_as_plain_text(self):
+        account = self.mailbox_account()
+        _url, query = self.start(account)
+        self.come_back(
+            query["state"],
+            code=None,
+            error="access_denied",
+            error_description="<img src=x onerror=alert(1)>Refused",
+        )
+        status = frappe.db.get_value(ACCOUNT, account.name, "mailbox_status")
+        self.assertIn("Refused", status)
+        self.assertNotIn("<", status)
+
+    def test_a_failed_connection_is_said_and_leaves_nothing_half_made(self):
+        account = self.mailbox_account()
+        _url, query = self.start(account)
+        refused = frappe.ValidationError("IMAP: authentication failed")
+        with patch(
+            "frappe.email.doctype.email_account.email_account.EmailAccount.validate",
+            side_effect=refused,
+        ):
+            self.come_back(query["state"])
+        account.reload()
+        self.assertFalse(account.email_account)
+        self.assertIn("IMAP: authentication failed", account.mailbox_status)
+        self.assertFalse(frappe.db.exists("Email Account", {"email_id": self.mailbox}))
+        self.assertEqual(frappe.local.response["type"], "redirect")
+
+    def test_a_failure_after_the_email_account_was_made_takes_it_back(self):
+        account = self.mailbox_account()
+        _url, query = self.start(account)
+        with patch(
+            "helpdesk.helpdesk.doctype.hd_messaging_account.hd_messaging_account."
+            "HDMessagingAccount.check_email",
+            side_effect=frappe.ValidationError("Not this one"),
+        ):
+            self.come_back(query["state"])
+        self.assertIn(
+            "Not this one", frappe.db.get_value(ACCOUNT, account.name, "mailbox_status")
+        )
+        self.assertFalse(frappe.db.exists("Email Account", {"email_id": self.mailbox}))
+        # the token was kept: pressing Connect Mailbox again starts afresh
+        self.assertEqual(
+            frappe.get_doc(
+                "Token Cache", f"{self.app_of().name}-Administrator"
+            ).get_password("access_token"),
+            "access-1",
+        )
+
+    def test_a_wrong_or_used_state_and_another_persons_sign_in_are_refused(self):
+        account = self.mailbox_account()
+        _url, query = self.start(account)
+        with self.assertRaises(frappe.PermissionError):
+            self.come_back("not-the-state")
+        frappe.set_user(create_agent(f"agent-{self.cid}@tbo.example").name)
+        with self.assertRaises(frappe.PermissionError):
+            self.come_back(query["state"])
+        frappe.set_user("Administrator")
+        self.come_back(query["state"])
+        with self.assertRaises(frappe.PermissionError):
+            self.come_back(query["state"])
+
+    def test_a_guest_is_sent_to_log_in_first(self):
+        frappe.set_user("Guest")
+        path = "/api/method/helpdesk.channels.mail_signin.callback?code=c&state=s"
+        with patch.object(
+            frappe.local, "request", SimpleNamespace(full_path=path), create=True
+        ):
+            mail_signin.callback(code="c", state="s")
+        self.assertEqual(frappe.local.response["type"], "redirect")
+        self.assertTrue(frappe.local.response["location"].startswith("/login?"))
+        self.assertIn("redirect-to=", frappe.local.response["location"])
+
+    def test_the_settings_show_the_address_to_give_microsoft(self):
+        settings = frappe.get_single("HD Chatwoot Settings")
+        settings.save(ignore_permissions=True)
+        self.assertEqual(settings.mail_redirect_uri, get_url(mail_signin.CALLBACK))
+
+
+class TestTheMailboxAccount(SignInCase):
+    def test_an_account_switched_on_waits_for_its_mailbox(self):
+        account = self.mailbox_account(address=self.mailbox.upper())
+        self.assertEqual(account.mailbox_address, self.mailbox)
+        self.assertEqual(account.channel_account, self.mailbox)
+        self.assertTrue(account.enabled)
+
+    def test_one_account_per_mailbox(self):
+        self.mailbox_account()
+        with self.assertRaises(frappe.ValidationError):
+            self.mailbox_account(account_name=f"Again {self.cid}")
+
+    def test_the_email_account_must_be_the_mailboxs(self):
+        account = self.mailbox_account()
+        account.email_account = self.inbox.name
+        with self.assertRaises(frappe.ValidationError):
+            account.save(ignore_permissions=True)
+
+    def test_a_hand_made_link_fills_the_mailbox_address(self):
+        self.assertEqual(self.account.mailbox_address, self.address)
+
+
+class TestMailBeforeTheConnection(MailCase):
+    def setUp(self):
+        super().setUp()
+        frappe.db.set_value(
+            ACCOUNT,
+            self.account.name,
+            "mailbox_connected_at",
+            add_to_date(now_datetime(), hours=-1),
+        )
+
+    def test_older_new_mail_stays_in_the_mailbox_newer_comes_in(self):
+        old = CustomInboundMail(
+            raw_mail(self.address, "An old question", "Hello?", date=hours_ago(3)),
+            self.inbox,
+            1,
+        ).process()
+        self.assertIsNone(old)
+        self.assertFalse(frappe.db.exists(TICKET, {"subject": "An old question"}))
+        new = self.receive(subject="A new question", date=hours_ago(0.1))
+        self.assertTrue(self.thread(new))
+
+    def test_a_reply_to_a_thread_always_comes_in(self):
+        first = self.receive(subject="Training", date=hours_ago(0.1))
+        reply_mail = self.receive(
+            subject="Re: Training",
+            body="Tuesday works.",
+            in_reply_to=self.message_id(first),
+            date=hours_ago(3),
+        )
+        self.assertEqual(reply_mail.reference_name, first.reference_name)
+
+    def test_an_account_never_connected_by_sign_in_takes_all_its_mail(self):
+        frappe.db.set_value(ACCOUNT, self.account.name, "mailbox_connected_at", None)
+        self.assertTrue(
+            self.receive(subject="An old question", date=hours_ago(3)).reference_name
+        )
