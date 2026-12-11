@@ -16,7 +16,7 @@ from helpdesk.test_utils import (
     make_chat_conversation,
     make_chatwoot_payload,
     make_ticket,
-    send_chatwoot_webhook,
+    send_chat_event,
 )
 from helpdesk.tests.test_chat_messages import TicketsCase
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, CALL_AI, ChatwootCase
@@ -71,7 +71,7 @@ class TestTheWindow(ReceptionistCase):
         with patch(AI_CONFIGURED, return_value=True), patch(
             CALL_AI, return_value=answer or ai_chat_answer("Hello!")
         ) as ai:
-            send_chatwoot_webhook("bot", payload)
+            send_chat_event(payload)
         return ai
 
     def test_a_message_answered_after_the_window_gets_no_ai_word(self):
@@ -123,7 +123,7 @@ class TestTheWindow(ReceptionistCase):
         with patch(AI_CONFIGURED, return_value=True), patch(
             CALL_AI, return_value=ai_chat_answer("Hello!")
         ) as ai:
-            send_chatwoot_webhook("bot", payload)
+            send_chat_event(payload)
         ai.assert_not_called()
         self.assertEqual(self.api.posted(), [])
 
@@ -268,17 +268,17 @@ class TestMoveToSupport(TicketsCase):
     def move(self, text="The invoice print is wrong", **overrides):
         self.customer_says(text, **overrides)
         self.ticket_name = str(self.row().hd_ticket)
-        self.before = len(self.api.calls_to("/messages"))
+        self.before = len(self.api.messages())
         chat_messages.move_to_support(self.ticket_name)
-        return self.api.calls_to("/messages")[self.before :]
+        return self.api.messages()[self.before :]
 
     def test_the_ai_says_its_last_line_and_stops(self):
         posts = self.move()
         self.assertEqual(
-            [p["body"]["content"] for p in posts],
+            [p["text"] for p in posts],
             ["Our support team has this now and will update you here."],
         )
-        self.assertEqual(posts[0]["token"], "ai-bot-token")
+        self.assertTrue(posts[0]["as_ai"])
         row = self.row()
         self.assertTrue(row.ai_stopped)
         self.assertFalse(row.email_asked)
@@ -344,7 +344,7 @@ class TestMoveToSupport(TicketsCase):
     def test_instagram_asks_once_for_an_email_and_keeps_the_answer(self):
         posts = self.move(channel="Channel::Instagram")
         self.assertEqual(
-            posts[0]["body"]["content"],
+            posts[0]["text"],
             "Our support team has this now and will update you here. "
             + ai_receptionist.email_question(),
         )
@@ -383,7 +383,7 @@ class TestMoveToSupport(TicketsCase):
     def test_a_known_email_is_not_asked_for(self):
         posts = self.move(channel="Channel::FacebookPage", email=UPDATE)
         self.assertEqual(
-            [p["body"]["content"] for p in posts],
+            [p["text"] for p in posts],
             ["Our support team has this now and will update you here."],
         )
         self.assertFalse(self.row().email_asked)
@@ -540,9 +540,9 @@ class TestIsItFixed(FixedCase):
         )
         self.close_window()
         self.resolve()
-        call = self.api.calls_to("/messages")[-1]
+        call = self.api.messages()[-1]
         self.assertEqual(
-            call["body"]["template_params"]["processed_params"],
+            call["template"]["processed_params"],
             {"1": "Anita", "2": ai_receptionist.fixed_question()},
         )
         self.assertTrue(self.row().fixed_asked_at)
@@ -597,7 +597,7 @@ class TestUpdatesAfterTheWindow(FixedCase):
     def setUp(self):
         super().setUp()
         self.close_window()
-        self.before = len(self.api.calls_to("/messages"))
+        self.before = len(self.api.messages())
         sender = patch(
             SENDER_EMAIL,
             return_value=frappe._dict(
@@ -632,7 +632,7 @@ class TestUpdatesAfterTheWindow(FixedCase):
                 "<p>We found the cause.</p>", sender_type="System"
             )
         )
-        self.assertEqual(len(self.api.calls_to("/messages")), self.before)
+        self.assertEqual(len(self.api.messages()), self.before)
         [mail] = self.mailed()
         self.assertIn("We found the cause.", mail["message"])
         self.assertEqual(mail["reference_name"], self.ticket_name)
@@ -649,7 +649,7 @@ class TestUpdatesAfterTheWindow(FixedCase):
                 "<p>We found the cause.</p>", sender_type="System"
             )
         )
-        self.assertEqual(len(self.api.calls_to("/messages")), self.before)
+        self.assertEqual(len(self.api.messages()), self.before)
         self.assertEqual(self.mailed(), [])
         self.assertTrue(
             any(
@@ -697,7 +697,7 @@ class TestUpdatesAfterTheWindow(FixedCase):
     def test_the_resolved_ticket_is_told_by_email_without_the_question(self):
         self.give_email()
         self.resolve()
-        self.assertEqual(len(self.api.calls_to("/messages")), self.before)
+        self.assertEqual(len(self.api.messages()), self.before)
         [mail] = self.mailed()
         self.assertIn("This has been resolved", mail["message"])
         self.assertNotIn("Reply YES or NO", mail["message"])
@@ -709,7 +709,7 @@ class TestUpdatesAfterTheWindow(FixedCase):
         )
         self.give_email()
         self.chat().post_agent_reply("<p>Fixed tonight.</p>", sender_type="System")
-        self.assertEqual(len(self.api.calls_to("/messages")), self.before)
+        self.assertEqual(len(self.api.messages()), self.before)
         self.assertEqual(len(self.mailed()), 1)
 
 

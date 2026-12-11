@@ -1,19 +1,19 @@
 # Copyright (c) 2026, Quark Cyber Systems FZC and contributors
 # For license information, please see license.txt
 
-"""WhatsApp outreach through TBO Chat (docs/whatsapp-outreach.md).
+"""WhatsApp outreach (docs/whatsapp-outreach.md).
 
-The ERP site (TBO Smart) holds the lead and the outbox; this hub holds the Chatwoot
-connection. When a BD approves a WhatsApp first message the ERP queues it, and
-`send_pending` (every minute, and right after an approval) takes the queue, sends each
-message through the WhatsApp inbox and reports back. WhatsApp only lets us start a
+The ERP site (TBO Smart) holds the lead and the outbox; this hub holds the WhatsApp account
+(HD Messaging Account, phase 36.3). When a BD approves a WhatsApp first message the ERP queues it,
+and `send_pending` (every minute, and right after an approval) takes the queue, sends each
+message from the WhatsApp account and reports back. WhatsApp only lets us start a
 conversation with an approved template, so a message goes as free text only while the
 lead's last message is less than 24 hours old (the ERP says so with `window_open`).
 
-Replies and delivery receipts arrive on the bridge's webhooks (verified there, with its HMAC
-check) and are handed here before the support AI sees them: a chat from a lead's number is
-forwarded to the ERP, a chat from anyone else carries on as support. Calls to Chatwoot never
-raise (see ChatwootClient); a failure becomes "failed" or "manual" on the message, in words.
+Replies and delivery receipts arrive on the WhatsApp webhook (verified by its adapter) and are
+handed here before the support AI sees them: a chat from a lead's number is forwarded to the ERP,
+a chat from anyone else carries on as support. Sending never raises; a failure becomes "failed" or
+"manual" on the message, in words.
 """
 
 import re
@@ -44,7 +44,7 @@ APPROVED = "APPROVED"
 
 
 class SendFailure(Exception):
-    """A message TBO Chat did not take; the text is for the person."""
+    """A message WhatsApp did not take; the text is for the person."""
 
 
 class NotReady(SendFailure):
@@ -61,23 +61,17 @@ def get_settings():
 
 
 def inbox_ready(settings=None) -> bool:
-    """TBO Chat is connected and a WhatsApp inbox is chosen; or (phase 36.3) the inbox is a
-    WhatsApp account TBO Support connects to directly, switched on with its token."""
+    """The WhatsApp inbox is a WhatsApp account TBO Support connects to directly (phase 36.3),
+    switched on with its token."""
     from helpdesk import channels
 
     settings = settings or get_settings()
     account = channels.outreach_account(settings)
-    if account:
-        from helpdesk.channels.whatsapp import WhatsAppSender
+    if not account:
+        return False
+    from helpdesk.channels.whatsapp import WhatsAppSender
 
-        return bool(settings.enabled and WhatsAppSender(account).can_answer_as_ai)
-    return bool(
-        settings.enabled
-        and settings.base_url
-        and cint(settings.account_id)
-        and cint(settings.whatsapp_inbox_id)
-        and settings.get_password("api_access_token", raise_exception=False)
-    )
+    return bool(settings.enabled and WhatsAppSender(account).can_answer_as_ai)
 
 
 def auto_send(settings=None) -> bool:
@@ -87,10 +81,20 @@ def auto_send(settings=None) -> bool:
 
 
 def sender(settings=None):
-    """What sends outreach: Chatwoot's WhatsApp inbox until WhatsApp moves (phase 36.3)."""
+    """What sends outreach: the WhatsApp account of the outreach inbox (phase 36.3). Raises
+    NotReady when there is none."""
     from helpdesk import channels
 
-    return channels.outreach_sender(settings or get_settings())
+    found = channels.outreach_sender(settings or get_settings())
+    if found is None:
+        raise NotReady(not_connected_text())
+    return found
+
+
+def not_connected_text() -> str:
+    return _(
+        "Connect a WhatsApp account and set its inbox as the WhatsApp inbox ID first."
+    )
 
 
 def erp(method: str, post: bool = False, **params):
@@ -99,17 +103,13 @@ def erp(method: str, post: bool = False, **params):
 
 
 def conversation_url(settings, conversation_id) -> str | None:
-    from helpdesk import channels
-
-    if conversation_id and channels.outreach_account(settings):
-        # a direct WhatsApp chat lives in Messages only
-        name = frappe.db.get_value(
-            "HD Chat Conversation", {"conversation_id": cint(conversation_id)}
-        )
-        return get_url(f"/helpdesk/messages?c={name}") if name else None
-    if not (conversation_id and settings.base_url and cint(settings.account_id)):
+    """The lead's chat in Messages."""
+    if not conversation_id:
         return None
-    return f"{settings.base_url}/app/accounts/{cint(settings.account_id)}/conversations/{conversation_id}"
+    name = frappe.db.get_value(
+        "HD Chat Conversation", {"conversation_id": cint(conversation_id)}
+    )
+    return get_url(f"/helpdesk/messages?c={name}") if name else None
 
 
 # ---------- templates ----------
@@ -198,21 +198,19 @@ def plan(facts: dict, settings=None, template_name: str | None = None) -> dict:
 
 
 def sync_templates(settings=None) -> dict:
-    """Reads the inbox's approved templates from Chatwoot into the settings table: new ones are
-    added, known ones refreshed (keeping what the owner set), ones no longer approved are put
-    out of use. Returns {found, added, removed}. Raises SendFailure in words when Chatwoot
-    does not answer."""
+    """Reads the WhatsApp account's approved templates from Meta into the settings table: new
+    ones are added, known ones refreshed (keeping what the owner set), ones no longer approved are
+    put out of use. Returns {found, added, removed}. Raises SendFailure in words when Meta does
+    not answer."""
     settings = settings or get_settings()
     if not inbox_ready(settings):
-        raise SendFailure(
-            _("Add the WhatsApp inbox ID and the TBO Chat connection first.")
-        )
+        raise SendFailure(not_connected_text())
     outreach = sender(settings)
     templates = outreach.templates(settings)
     if templates is None:
         raise SendFailure(
             outreach.last_error
-            or _("TBO Chat did not answer. Check the Chatwoot URL, account and token.")
+            or _("Meta did not answer. Check the WhatsApp account's token.")
         )
     approved = {}
     for row in templates:
@@ -246,7 +244,7 @@ def sync_templates(settings=None) -> dict:
 
 
 def body_of(template: dict) -> str:
-    """The BODY text of a Chatwoot message template (Meta's "components")."""
+    """The BODY text of a message template (Meta's "components")."""
     for component in template.get("components") or []:
         if str(component.get("type")).upper() == "BODY":
             return component.get("text") or ""
@@ -254,33 +252,6 @@ def body_of(template: dict) -> str:
 
 
 # ---------- sending ----------
-
-
-def contact_for(api, settings, to: str, name: str, known) -> int:
-    """The Chatwoot contact for this number: the one the ERP remembers, else one found by
-    phone, else a new one. `api` is the ChatwootClient (channels.chatwoot.ChatwootSender's
-    start_chat)."""
-    if known:
-        return cint(known)
-    found = api.search_contacts(to)
-    for contact in (found or {}).get("payload") or []:
-        if contact.get("phone_number") == to:
-            return cint(contact.get("id"))
-    created = api.create_contact(cint(settings.whatsapp_inbox_id), name, to)
-    contact = (created or {}).get("payload") or created or {}
-    contact = contact.get("contact") or contact
-    if not cint(contact.get("id")):
-        raise SendFailure(_("TBO Chat could not add this number as a contact."))
-    return cint(contact["id"])
-
-
-def conversation_for(api, settings, contact_id: int, known) -> int:
-    if known:
-        return cint(known)
-    opened = api.create_conversation(cint(settings.whatsapp_inbox_id), contact_id)
-    if not cint((opened or {}).get("id")):
-        raise SendFailure(_("TBO Chat could not open a WhatsApp conversation."))
-    return cint(opened["id"])
 
 
 def deliver(
@@ -293,7 +264,7 @@ def deliver(
     template_name: str | None = None,
     text: str | None = None,
 ) -> dict:
-    """Sends one message to `to` (+E.164) through the WhatsApp inbox and returns
+    """Sends one message to `to` (+E.164) from the WhatsApp account and returns
     {text, template, contact_id, conversation_id, message_id}. Free text only when the lead
     wrote in the last 24 hours (`facts.window_open`) and no template was asked for; otherwise
     an approved template. Raises SendFailure in words."""
@@ -326,13 +297,13 @@ def deliver(
     if not sent or not sent.get("id"):
         raise SendFailure(
             outreach.last_error
-            or _("TBO Chat did not accept the message. Try again in a minute.")
+            or _("WhatsApp did not accept the message. Try again in a minute.")
         )
     keep_direct(settings, chat, sent, chosen, text, used)
     return {
         "text": text if chosen["mode"] == "text" else chosen["preview"],
         "template": used,
-        # on a direct WhatsApp chat (36.3) there is no contact: empty, and a known one is ignored
+        # a direct WhatsApp chat (36.3) has no contact id: empty, and a known one is ignored
         "contact_id": str(chat.contact_id) if chat.contact_id else "",
         "conversation_id": str(chat.conversation_id),
         "message_id": str(sent["id"]),
@@ -340,8 +311,8 @@ def deliver(
 
 
 def keep_direct(settings, chat, sent: dict, chosen: dict, text, template) -> None:
-    """On a direct WhatsApp chat nothing comes back from the channel (Chatwoot's copy comes by
-    webhook): the message is kept now, so Messages shows it and its delivery ticks find it."""
+    """Nothing comes back from the channel: the message is kept now, so Messages shows it and its
+    delivery ticks find it."""
     from helpdesk import channels, chat_messages
     from helpdesk.chatwoot_bridge import ChatConversation
 
@@ -364,7 +335,7 @@ def keep_direct(settings, chat, sent: dict, chosen: dict, text, template) -> Non
 
 def refresh_templates() -> None:
     """Daily: the approved templates read again from Meta while outreach sends from a WhatsApp
-    account TBO Support connects to directly (phase 36.3; Chatwoot's are read on Refresh)."""
+    account TBO Support connects to directly (phase 36.3)."""
     from helpdesk import channels
 
     settings = get_settings()
@@ -417,7 +388,7 @@ def send_one(settings, row: dict) -> None:
         frappe.log_error(
             title=_("WhatsApp outreach: sending {0} failed").format(row["name"])
         )
-        report.update(state="failed", error=_("TBO Chat could not send it."))
+        report.update(state="failed", error=_("WhatsApp could not send it."))
     try:
         erp("report_whatsapp", post=True, **report)
     except CRMError:
@@ -437,7 +408,7 @@ def send_soon() -> None:
     )
 
 
-# ---------- what Chatwoot sends us ----------
+# ---------- what the WhatsApp webhook brings ----------
 
 
 def inbox_of(payload: dict):

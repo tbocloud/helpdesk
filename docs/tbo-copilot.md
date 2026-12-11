@@ -338,9 +338,9 @@ The Support button in a customer's ERP opens a chat with TBO Copilot instead of 
   Past any limit, the chat hands over to a person instead of answering.
 - **Languages:** the customer's language, English or Arabic, decided by the letters the customer writes (the model's report only when they write neither). Arabic stage texts are built in (`settings.ARABIC_TEMPLATES`, or a Stage Messages row with Language Arabic), and a Copilot fix in an Arabic chat says so in Arabic.
 - **Settings** (HDS Copilot Settings → Customer Chat): on/off, the per-customer rates, the cap and turns, the opening text, and the recording request in English and Arabic.
-- **TBO Chat (Chatwoot) uses the same engine** (`conversation.chatwoot_decision`, called by the bot's first reply in `chatwoot_bridge.py`). The bot's own view of the chat (who wrote, their open tickets, the matching articles, the transcript) is the data. The engine's answer becomes the bridge's decision:
+- **TBO Chat (customers' chats in Messages) uses the same engine** (`conversation.chatwoot_decision`, called by the bot's first reply in `chatwoot_bridge.py`). The bot's own view of the chat (who wrote, their open tickets, the matching articles, the transcript) is the data. The engine's answer becomes the bridge's decision:
   - a question or a knowledge base answer is posted;
-  - a summary raises the ticket at once (there are no buttons in Chatwoot);
+  - a summary raises the ticket at once (a WhatsApp, Messenger or Instagram chat has no buttons);
   - a hand-over opens the chat for people;
   - a recording request asks for a screenshot or a short video instead.
 

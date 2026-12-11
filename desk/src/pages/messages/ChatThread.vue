@@ -242,7 +242,7 @@
                     closedWhen
                   )
                 : __(
-                    "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here; a person may still answer in TBO Chat within 7 days. You can still add an internal note.",
+                    "The 24-hour window closed {0}. This chat was in Chatwoot, which is switched off: it goes on here when the customer writes again. You can still add an internal note.",
                     closedWhen
                   )
             }}
@@ -539,7 +539,7 @@
       :options="{
         title: __('Mark as spam?'),
         message: __(
-          'The ticket closes and the chat closes in TBO Chat. New messages from this contact are still kept, but open no ticket and get no AI reply until someone presses Not spam.'
+          'The ticket and the chat close. New messages from this contact are still kept, but open no ticket and get no AI reply until someone presses Not spam.'
         ),
         actions: [
           {

@@ -520,6 +520,8 @@ class TestTheCustomersChat(WhatsAppCase):
     def test_their_old_chatwoot_chat_is_taken_over_by_their_number(self):
         old = make_chat_conversation(
             self.cid,
+            # a chat Chatwoot carried
+            connection="",
             channel="Channel::Whatsapp",
             channel_customer_id=self.number,
             inbox_id=6,
@@ -534,6 +536,8 @@ class TestTheCustomersChat(WhatsAppCase):
     def test_else_by_the_phone_chatwoot_stored(self):
         old = make_chat_conversation(
             self.cid,
+            # a chat Chatwoot carried
+            connection="",
             channel="Channel::Whatsapp",
             contact_phone=f"+{self.number[:2]} {self.number[2:7]} {self.number[7:]}",
         )

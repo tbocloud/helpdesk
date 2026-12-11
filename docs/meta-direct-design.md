@@ -146,6 +146,9 @@ Labels, team assignment, the bot token and *Load inboxes* exist only in Chatwoot
 screens, so the direct senders do nothing for `set_labels` and `assign_team` (the Messages ticket's team and
 assignment already do that job), and `set_status` only changes our own row.
 
+36.6b took Chatwoot out: `ChatwootSender`, `assign_team`, `set_labels` and rows 7, 8 (labels), 15, 17 and 20 are
+gone. Section 13 says what replaced them.
+
 ### The sender
 
 `helpdesk/channels/__init__.py`: `sender_for(chat)` gives the sender of the chat's connection.
@@ -421,3 +424,34 @@ The copy is built on the design repo's 36.6 design (`docs/messages.md`, "36.6a";
   the report keeps counting.
 - **What 36.6b removes:** the copy itself goes with the Chatwoot client, once Chatwoot is off. The *Copied from
   Chatwoot* tick stays on the messages.
+
+## 13. 36.6b (Chatwoot out of the code) built: what changed from this design
+
+Built on a held branch, deployed only after every channel has moved and the last history copy has run
+(`docs/messages.md`, "36.6b"). Where the building chose:
+
+- **Old Chatwoot chats get a sender too.** A row whose connection is empty or "Chatwoot" gets
+  `direct.ChatwootHistorySender`: it sends nothing, says why in `last_error` (`channels.chatwoot_history_text`) and
+  never lets the AI answer. A note still works, since notes never leave TBO Support. So `sender_for` always gives a
+  sender, and no caller needed a "no sender" branch.
+- **Only direct adapters read deliveries.** `adapter_for` knows WhatsApp, Messenger, Instagram and the website; any
+  other source is refused in words.
+- **The contract is smaller:** `assign_team` and `set_labels` are gone. `hand_off` sends the last line and opens
+  the chat; `release_closed_ticket` unlinks the ticket and adds a note (`ChatConversation.add_note`).
+- **The bridge keeps its name and its shape.** `chatwoot_bridge.py` lost the webhooks, `ChatwootClient` and the
+  label handling. `parse_payload` stays: the WhatsApp and Messenger adapters use it. HD Chatwoot Settings, Event
+  and Inbox keep their names; renaming them is a migration of its own.
+- **Files are fetched only from Meta's servers** (`chat_messages.may_fetch`); there is no Chatwoot host any more.
+- **Outreach** finds the lead's chat by the number (`WhatsAppSender.start_chat`). The ids the ERP remembers from
+  Chatwoot are ignored.
+- **The settings' Chatwoot fields** are removed from the doctype, and the patch `v16_0_3.chatwoot_settings_removed`
+  deletes their saved values (Singles) and secrets (`__Auth`).
+- **Tests without Chatwoot.** `test_utils.use_test_channel(test_case)` replaces `FakeChatwootAPI` and the signed
+  Chatwoot webhooks:
+  - a test chat's delivery goes in through the normal path (`chatwoot_bridge.receive` and the event queue), already
+    in the shape, through `ShapeAdapter`;
+  - `RecordingSender` records what TBO Support sends, and `ChatRecorder` reads it back (`posted`, `statuses`,
+    `sent`, `messages`);
+  - customer message numbers start at 2,000,000,000, after the numbers TBO Support gives its own messages (the
+    database sequence from 1,000,000,000), as on a live channel;
+  - WhatsApp outreach is tested on a direct WhatsApp account with the fake Graph API (36.3).

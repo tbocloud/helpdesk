@@ -1,10 +1,12 @@
 # Messages section (TBO Copilot phase 32)
 
-**Status:** phase 32 built (steps 1–7), waiting for the owner's local test; not released yet. Plan: the design
-repo's `phases/one-inbox-plan.md`, section 5.
+**Status:** on main: phase 32 (the inbox), phases 33 to 35 (company knowledge, purposes, voice notes, pictures and
+files read by the AI) and phase 36 (TBO Support talks to Meta and websites directly; 36.6b took Chatwoot out of the
+code). Plan: the design repo's `phases/one-inbox-plan.md`, section 5, and `phases/phase-36.md`.
 
-TBO Support answers WhatsApp, Instagram, the Facebook Page and the website chat itself. Chatwoot (TBO Chat) stays
-underneath as the connection to Meta: staff work in TBO Support's **Messages** section and don't open Chatwoot.
+TBO Support answers WhatsApp, Instagram, the Facebook Page and the website chat itself, straight from Meta and its own
+website widget (phase 36). Staff work in TBO Support's **Messages** section. Until 36.6b is deployed, a channel that
+has not moved yet still comes through Chatwoot (TBO Chat).
 
 The Messages section is separate from **Support**:
 - Support's tickets and the customers' ERP chats stay where they are.
@@ -36,11 +38,9 @@ With it on:
 - **Files** are copied into private Files by a background job (`chat_messages.copy_files`):
   - **only from TBO Chat:** the file's address must be on Chatwoot's own host (the setting's base URL), so a message
     can never make TBO Support fetch another address;
-  - **redirects:** at most 3 are followed, each only to Chatwoot's host or a host listed in the site config
-    `chat_file_hosts` (for example, the S3 bucket where Chatwoot keeps its files). Any other redirect is refused, and
-    the file keeps a note. At go-live, check that a customer's picture is copied. If it isn't, add the storage's host:
-    `bench --site <site> set-config -p chat_file_hosts '["<bucket host>"]'`;
-  - **size:** at most *Largest file to keep* (25 MB by default); a bigger file keeps a note and Chatwoot's link;
+  - **redirects:** at most 3 are followed, each only to Meta's media servers (36.6b; until then also to Chatwoot's
+    host or a host in the site config `chat_file_hosts`). Any other redirect is refused, and the file keeps a note;
+  - **size:** at most *Largest file to keep* (25 MB by default); a bigger file keeps a note;
   - **Instagram story mentions:** no media is kept, only a note (Meta's rule);
   - **locations:** kept as a map link.
 - **The conversation's list fields** follow each new message, apart from notes and activity lines:
@@ -896,15 +896,16 @@ Message File, HD Chatwoot Settings and HDS Model Pricing.
 ## Phase 36: TBO Support talks to Meta directly
 
 The plan: the design repo's `phases/phase-36.md` (approved 1 Dec 2026). Chatwoot is switched off one channel at a
-time; until a channel moves, Chatwoot carries it as today. The design of step 36.2 (one message shape in, one sender
+time; until a channel moves, Chatwoot carries it as today. Step 36.6b takes Chatwoot out of the code once the last
+channel has moved. The design of step 36.2 (one message shape in, one sender
 out), the reviewer's decisions and what changed while building are in [meta-direct-design.md](meta-direct-design.md).
 
-**On main (9 Dec 2026):** 36.1 to 36.5, 36.6a (Chatwoot's history copied), phase 33 (company knowledge), phase 34
-(purposes and the AI receptionist) and phase 35 (voice notes, pictures, files and shared posts read by the AI), without
-36.6b (Chatwoot out of the code), which follows in its own pull request. On main the receptionist's
-replies and drafts take one of the month's answers before the AI is asked, as TBO Chat's replies do there
-(`reserve_month_answer`), and give it back when the AI gives nothing. Two changes for main: "I'll answer" takes a direct chat over without asking Chatwoot (our own row is its status), and a Messenger or Instagram file is copied
-from Meta's media servers only (https), each redirect checked before it is followed, as for TBO Chat's own files.
+**On main (10 Dec 2026):** 36.1 to 36.6b, phase 33 (company knowledge), phase 34 (purposes and the AI
+receptionist) and phase 35 (voice notes, pictures, files and shared posts read by the AI). Each part came in its own
+pull request: 36.1 to 36.5, then 36.6a, then phases 33 to 35, then 36.6b. On main the receptionist's replies and
+drafts take one of the month's answers before the AI is asked (`reserve_month_answer`), and give it back when the AI
+gives nothing. Main's changes: "I'll answer" takes a direct chat over without asking anyone (our own row is its
+status), and a file is copied from Meta's media servers only (https), each redirect checked before it is followed.
 The ticket page's chat (phase 39) follows the same reply window as the Messages screen: a person may still reply
 while Meta's Human Agent tag allows it, and a direct Instagram or Facebook chat past its window says to reply by email.
 
@@ -1130,7 +1131,7 @@ last wrote: WhatsApp takes only an approved template now."
   taken over by the number; the ids the ERP remembers are Chatwoot's and are not needed), the message is kept in
   Messages at once, and its ticks reach the ERP as before;
 - the approved templates are read from Meta (`/<WhatsApp Business Account ID>/message_templates`, every page) on
-  *Read from TBO Chat* in that settings page and **every day** (`whatsapp_outreach.refresh_templates`), into the same
+  *Read from Meta* in that settings page and **every day** (`whatsapp_outreach.refresh_templates`), into the same
   template table the reply box and outreach use.
 
 **Not built:** the Messages chat thread doesn't show the ad line yet (the ticket and the AI have it); Meta's other
@@ -1202,7 +1203,7 @@ Never paste a token or secret into chat, a ticket or a document: only into the H
    reaction. Each shows in Messages (WhatsApp) with its ticket; the AI answers on the phone where it is on; a reply
    from Messages arrives with its ticks; after 24 hours of silence only a template goes.
 10. **Outreach and templates (optional).** Settings → TBO Chat → WhatsApp outreach: *WhatsApp inbox ID* = the
-   account's Channels Row → *Read from TBO Chat* reads the approved templates from Meta (the test account has
+   account's Channels Row → *Read from Meta* reads the approved templates from Meta (the test account has
    `hello_world`).
 
 #### Moving the live number from Chatwoot (later, at night, after a backup)
@@ -1214,7 +1215,7 @@ Never paste a token or secret into chat, a ticket or a document: only into the H
    `GET`, then `POST /v27.0/<LIVE_PHONE_NUMBER_ID>` with `webhook_configuration`. Meta then sends the number's messages
    to TBO Support; the app's own callback stays Chatwoot's, so nothing else moves.
 3. Check a message from a phone arrives, in the customer's old chat (the takeover).
-4. Outreach: *WhatsApp inbox ID* = the new account's Channels Row, then *Read from TBO Chat*.
+4. Outreach: *WhatsApp inbox ID* = the new account's Channels Row, then *Read from Meta*.
 5. **The way back:** as in step 7, put the live number's noted callback back (Chatwoot's verify token typed straight
    into the command); **never `DELETE`** `/<LIVE_WABA_ID>/subscribed_apps` (that unsubscribes the app from the
    account). Then switch the account off and set *WhatsApp inbox ID* back to Chatwoot's inbox. What came in meanwhile stays in TBO
@@ -1388,7 +1389,10 @@ opens nothing. Replies older than 24 hours aren't emailed any more.
 **Not in 36.5:** recognising a signed-in customer (a signed token from their ERP), typing dots, and a visitor's
 history across browsers.
 
-### 36.6a Chatwoot's history copied into Messages (built)
+### 36.6a Chatwoot's history copied into Messages (built; removed again by 36.6b)
+
+Run it for the last time just before 36.6b is deployed: 36.6b removes the copy. What it copied stays.
+
 
 Before Chatwoot is switched off, its old chats come into Messages: **Settings → TBO Chat → Chatwoot's history →
 Copy Chatwoot's history** (System Managers). The owner's decisions of 5 Dec 2026 are in the design repo's
@@ -1425,6 +1429,48 @@ Copy Chatwoot's history** (System Managers). The owner's decisions of 5 Dec 2026
 **The fields:** HD Chat Message `copied_from_chatwoot`; HD Chatwoot Settings `history_status` (Copying, Done,
 Failed), `history_started_at`, `history_finished_at` and `history_report` (JSON). The page says "cut off" when a
 copy's worker stopped. Needs `bench migrate`.
+
+### 36.6b Chatwoot out of the code (built, held)
+
+On its own branch (`feature/TASK-2026-00010-chatwoot-removal`; on main, `feature/TASK-2026-00010-chatwoot-out-main`). It is deployed only after every live channel has
+moved to its direct connection and the last copy of Chatwoot's history (36.6a) has run. Needs `bench migrate`.
+Deploy it in the same window as Chatwoot is switched off: staff sign-in to Chatwoot and the removal of leavers
+from it go with this step ([chatwoot-sso.md](chatwoot-sso.md), "Deploy 36.6b together with switching Chatwoot off").
+
+**What goes:**
+- the Chatwoot webhooks (`helpdesk.api.chatwoot`) and the Chatwoot client, sender and adapter
+  (`channels/chatwoot.py`);
+- staff sign-in to Chatwoot (`chatwoot_sso`), the **Open TBO Chat** menu item and the HD Agent and User hooks that
+  made and removed Chatwoot users. Offboarding still revokes tokens; its old "Removed from TBO Chat" rows stay;
+- Chatwoot's labels, the hand-off to a Chatwoot team, **Load inboxes**, and outreach's Chatwoot contacts and
+  conversations;
+- the copy of Chatwoot's history (36.6a): its job, page and API. The **Copied from Chatwoot** tick on HD Chat Message
+  stays, and so does the line above copied messages on the Messages screen;
+- Chatwoot as a host files are fetched from: the copy job fetches only from Meta's servers;
+- the Chatwoot-only fields of HD Chatwoot Settings: the connection, tokens, webhook secrets, the hand-off team,
+  sign-in and the history copy's state. The patch `v16_0_3.chatwoot_settings_removed` deletes their saved values,
+  the secrets included.
+
+**What stays:** the names. HD Chatwoot Settings, HD Chatwoot Event, HD Chatwoot Inbox, `chatwoot_bridge.py` and the
+`chatwoot_*` fields keep their names (renaming them is a migration of its own, for later). The bridge still reads
+"the shape", the message format every channel's adapter turns its deliveries into (36.2).
+
+**A chat Chatwoot carried** (its row has no connection, or "Chatwoot") is history:
+- it shows in Messages, as its Channels row (an inbox of Chatwoot) says;
+- nothing can be sent on it, and the AI does not answer on it. The reply box says "This chat was in Chatwoot, which
+  is switched off: it goes on here when the customer writes again." An internal note can still be added;
+- the customer's next message on a direct channel takes the chat over, as in 36.3 to 36.5.
+
+**WhatsApp outreach** sends only from the WhatsApp account whose inbox is the *WhatsApp inbox ID* (36.3). Without
+one, the lead page says WhatsApp isn't connected and the BD sends from their own phone (Open WhatsApp), as before;
+Refresh in settings says "Connect a WhatsApp account and set its inbox as the WhatsApp inbox ID first."
+
+**Settings → TBO Chat** keeps only WhatsApp outreach. The accounts themselves are HD Messaging Account rows (desk
+`/app/hd-messaging-account`).
+
+**Tests** no longer call Chatwoot's webhooks. `test_utils.use_test_channel` gives a test channel: a shaped
+payload goes in through the bridge's normal path, and `RecordingSender` records what TBO Support sends. WhatsApp
+outreach is tested on a direct WhatsApp account with the fake Graph API of 36.3.
 
 ## Phase 39: each channel's own look (built)
 

@@ -5,20 +5,24 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import frappe
+from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, now_datetime
+from frappe.utils.password import set_encrypted_password
 
 from helpdesk import chat_messages, chatwoot_bridge
+from helpdesk.patches.v16_0_3 import chatwoot_settings_removed
 from helpdesk.test_utils import (
     enable_chatwoot_bridge,
+    hold_commits,
     make_agent,
     make_chatwoot_payload,
     make_team,
-    send_chatwoot_webhook,
+    send_chat_event,
 )
 from helpdesk.tests.test_chat_messages import MESSAGE, TicketsCase, epoch, kept
 
 CONVERSATION = "HD Chat Conversation"
-# the live TBO Chat's inboxes, as GET /inboxes answers
+# Chatwoot's inboxes (until phase 36.6b), as their Channels rows still list them
 INBOXES = [
     {"id": 1, "name": "Website", "channel_type": "Channel::WebWidget"},
     {"id": 3, "name": "support@", "channel_type": "Channel::Email"},
@@ -83,7 +87,7 @@ class TestChannels(SettingsCase):
         # email has no AI either: the chat goes to a person, as with the AI switched off
         ai.assert_not_called()
         self.assertEqual(row.status, "Open")
-        # an agent's reply in the email inbox is not even read
+        # an agent's reply in the email inbox is not kept
         answer = self.send(
             conversation_id=email_chat,
             message_id=self.mid + 2,
@@ -92,7 +96,13 @@ class TestChannels(SettingsCase):
             message_type="outgoing",
             sender_type="user",
         )
-        self.assertIn("ignored", answer)
+        self.assertEqual(
+            frappe.db.get_value("HD Chatwoot Event", answer["queued"], "status"),
+            "Ignored",
+        )
+        self.assertFalse(
+            frappe.db.exists("HD Chat Message", {"chatwoot_message_id": self.mid + 2})
+        )
 
     def test_only_ticked_inboxes_get_kept_messages_and_tickets(self):
         self.configure(inboxes=[inbox_row(6), inbox_row(4, in_messages=0)])
@@ -150,52 +160,6 @@ class TestChannels(SettingsCase):
         self.assertNotIn(chat, listed)
         with self.assertRaises(frappe.ValidationError):
             messages.get_conversation(chat)
-
-
-class TestLoadInboxes(SettingsCase):
-    def test_load_reads_the_inboxes_with_email_off(self):
-        self.api.answers["GET /inboxes"] = {"payload": INBOXES}
-        answer = chat_messages.load_inboxes()
-        self.assertEqual((answer["found"], answer["added"]), (5, 5))
-        rows = {
-            r.inbox_id: (r.inbox_name, r.channel_type, r.in_messages, r.ai_replies)
-            for r in frappe.get_single("HD Chatwoot Settings").inboxes
-        }
-        self.assertEqual(rows[3], ("support@", "Channel::Email", 0, 0))
-        self.assertEqual(rows[6], ("WhatsApp", "Channel::Whatsapp", 1, 1))
-        self.assertEqual(sorted(rows), [1, 3, 4, 5, 6])
-
-    def test_loading_again_keeps_what_was_ticked(self):
-        self.configure(
-            inboxes=[inbox_row(6, in_messages=0, ai_replies=0), inbox_row(9)]
-        )
-        self.api.answers["GET /inboxes"] = {"payload": INBOXES}
-        answer = chat_messages.load_inboxes()
-        self.assertEqual((answer["added"], answer["removed"]), (4, 1))
-        rows = {
-            r.inbox_id: (r.inbox_name, r.in_messages, r.ai_replies)
-            for r in frappe.get_single("HD Chatwoot Settings").inboxes
-        }
-        # its name is refreshed, the switches stay as set
-        self.assertEqual(rows[6], ("WhatsApp", 0, 0))
-        self.assertNotIn(9, rows)
-
-    def test_tbo_chat_not_answering_changes_nothing(self):
-        self.configure(inboxes=[inbox_row(6)])
-        self.api.answers["GET /inboxes"] = None
-        with self.assertRaises(frappe.ValidationError):
-            chat_messages.load_inboxes()
-        self.assertEqual(
-            [r.inbox_id for r in frappe.get_single("HD Chatwoot Settings").inboxes],
-            [6],
-        )
-
-    def test_only_system_managers_load_them(self):
-        from helpdesk.api import messages
-
-        frappe.set_user(make_agent(f"loader-{self.cid}@example.com"))
-        with self.assertRaises(frappe.PermissionError):
-            messages.load_inboxes()
 
 
 class TestResponseTarget(SettingsCase):
@@ -433,15 +397,15 @@ class TestSpam(SettingsCase):
             message_id=self.mid + 1,
         )
         email_row = frappe.get_doc(CONVERSATION, {"conversation_id": email_chat})
-        before = len(self.api.calls_to(f"/conversations/{email_chat}/toggle_status"))
+        statuses = lambda: [  # noqa: E731
+            c for c in self.api.sent("status") if c["conversation"] == email_row.name
+        ]
+        before = len(statuses())
 
         messages.mark_spam(self.chat)
 
         self.assertFalse(frappe.db.get_value(CONVERSATION, email_row.name, "spam"))
-        self.assertEqual(
-            len(self.api.calls_to(f"/conversations/{email_chat}/toggle_status")),
-            before,
-        )
+        self.assertEqual(len(statuses()), before)
 
     def test_the_contacts_new_conversation_stays_spam_too(self):
         from helpdesk.api import messages
@@ -502,8 +466,7 @@ class TestSpam(SettingsCase):
         with patch.object(
             chatwoot_bridge.ChatConversation, "add_customer_message", return_value=True
         ) as added:
-            send_chatwoot_webhook(
-                "bot",
+            send_chat_event(
                 make_chatwoot_payload(
                     "message_created",
                     conversation_id=other,
@@ -514,3 +477,37 @@ class TestSpam(SettingsCase):
                 ),
             )
         added.assert_called_once()
+
+
+class TestChatwootsSettingsLeave(FrappeTestCase):
+    """Phase 36.6b's patch: the values of the fields that left with Chatwoot are deleted."""
+
+    def setUp(self):
+        hold_commits(self)
+        self.addCleanup(
+            frappe.clear_document_cache, "HD Chatwoot Settings", "HD Chatwoot Settings"
+        )
+
+    def test_the_old_secrets_and_values_go_and_the_rest_stays(self):
+        settings = chatwoot_settings_removed.SETTINGS
+        for field in ("api_access_token", "platform_api_token"):
+            set_encrypted_password(settings, settings, "old-secret", field)
+        for field, value in (
+            ("base_url", "https://chat.example.com"),
+            ("sso_enabled", "1"),
+        ):
+            frappe.db.sql(
+                "insert into tabSingles (doctype, field, value) values (%s, %s, %s)",
+                (settings, field, value),
+            )
+        frappe.db.set_single_value(settings, "max_file_mb", 7)
+
+        chatwoot_settings_removed.execute()
+
+        self.assertFalse(frappe.db.exists("__Auth", {"doctype": settings}))
+        left = frappe.db.sql(
+            "select field from tabSingles where doctype = %s and field in %s",
+            (settings, ("base_url", "sso_enabled")),
+        )
+        self.assertEqual(left, ())
+        self.assertEqual(frappe.db.get_single_value(settings, "max_file_mb"), 7)

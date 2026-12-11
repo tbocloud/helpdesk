@@ -10,7 +10,8 @@ from frappe.utils import add_to_date, now_datetime
 
 from helpdesk import chat_messages, chatwoot_bridge, hooks
 from helpdesk.test_utils import (
-    CHATWOOT_TEST_URL,
+    SHAPED,
+    TEST_CHANNEL_SOURCE,
     enable_chatwoot_bridge,
     get_chat_conversation,
     make_agent,
@@ -27,6 +28,9 @@ from helpdesk.tests.test_chat_messages import (
     kept,
 )
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, ChatwootCase
+
+# a customer's file on Meta's servers (Messenger, Instagram: chat_messages.may_fetch)
+META_CDN = "https://cdn.fbsbx.com/v/t59"
 
 EVENT = "HD Chatwoot Event"
 QUEUES = "helpdesk.chat_messages.get_queues_timeout"
@@ -55,11 +59,12 @@ def make_event(
             "doctype": EVENT,
             "event_key": name,
             "event": "conversation_created",
-            "source": "account",
+            "source": TEST_CHANNEL_SOURCE,
             "conversation_id": conversation_id,
             "status": status,
             "tries": tries,
-            "payload": json.dumps(payload),
+            # the test channel's delivery (test_utils.use_test_channel)
+            "payload": json.dumps({SHAPED: payload}),
         }
     ).insert(ignore_permissions=True)
     now = now_datetime()
@@ -169,7 +174,7 @@ class TestFilesUseTheMessagesQueue(MessagesCase):
         picture = {
             "id": 1,
             "file_type": "image",
-            "data_url": f"{CHATWOOT_TEST_URL}/rails/active_storage/blobs/redirect/x/receipt.png",
+            "data_url": f"{META_CDN}/rails/active_storage/blobs/redirect/x/receipt.png",
         }
         with patch(QUEUES, return_value=WITH_MESSAGES), patch(
             DOWNLOAD, FakeDownload()

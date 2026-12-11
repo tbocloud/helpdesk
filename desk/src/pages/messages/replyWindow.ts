@@ -8,7 +8,7 @@ export type ReplyWindow = {
   // closed, but a person may still reply until people_until (Meta's Human Agent tag, phase 36.4)
   people?: boolean;
   people_until?: string | null;
-  // TBO Support carries the chat (no Chatwoot)
+  // TBO Support carries the chat (not one Chatwoot carried, kept as history)
   direct?: boolean;
 };
 

@@ -21,7 +21,6 @@ from frappe.utils import add_days, add_months, add_to_date, now_datetime, nowdat
 from helpdesk import ai_engine, ai_models, chat_messages, chatwoot_bridge, inbox_media
 from helpdesk.api import messages as api
 from helpdesk.test_utils import (
-    CHATWOOT_TEST_URL,
     ai_chat_answer,
     create_customer,
     enable_chatwoot_bridge,
@@ -43,6 +42,9 @@ from helpdesk.tests.test_chat_messages import (
     kept,
 )
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, CALL_AI
+
+# a customer's file on Meta's servers (Messenger, Instagram: chat_messages.is_meta_media)
+META_CDN = "https://cdn.fbsbx.com/v/t59"
 
 MESSAGE = "HD Chat Message"
 FILE_ROW = "HD Chat Message File"
@@ -222,7 +224,7 @@ class MediaCase(MessagesCase):
                 "files": [
                     {
                         "file_type": file_type,
-                        "source_url": f"{CHATWOOT_TEST_URL}/files/{name}",
+                        "source_url": f"{META_CDN}/files/{name}",
                         "ai_status": status,
                         **values,
                     }
@@ -296,7 +298,7 @@ class TestSwitchedOff(MediaCase):
                     {
                         "id": 1,
                         "file_type": "audio",
-                        "data_url": f"{CHATWOOT_TEST_URL}/v/voice.ogg",
+                        "data_url": f"{META_CDN}/v/voice.ogg",
                     }
                 ],
             )
@@ -343,7 +345,7 @@ class TestVoiceNotes(MediaCase):
                     {
                         "id": 1,
                         "file_type": "audio",
-                        "data_url": f"{CHATWOOT_TEST_URL}/v/voice.ogg",
+                        "data_url": f"{META_CDN}/v/voice.ogg",
                     }
                 ],
             )
@@ -700,7 +702,7 @@ class TestTheAIAnswersIt(TicketsCase, MediaCase):
             {
                 "id": 1,
                 "file_type": "audio",
-                "data_url": f"{CHATWOOT_TEST_URL}/v/voice.ogg",
+                "data_url": f"{META_CDN}/v/voice.ogg",
             }
         ]
 
@@ -802,9 +804,7 @@ class TestPurposesWaitForTheReading(purposes_tests.PurposesCase, MediaCase):
         enable_chatwoot_bridge(voice_notes=1)
 
     def test_the_purpose_is_read_from_the_voice_note_once_it_is_heard(self):
-        voice = [
-            {"id": 1, "file_type": "audio", "data_url": f"{CHATWOOT_TEST_URL}/v/v.ogg"}
-        ]
+        voice = [{"id": 1, "file_type": "audio", "data_url": f"{META_CDN}/v/v.ogg"}]
         # the webhook keeps the note, and its reading job hasn't run yet
         with patch(DOWNLOAD, FakeDownload(ogg(4))), patch(
             "helpdesk.inbox_media.read_message"
@@ -841,9 +841,7 @@ class TestPurposesWaitForTheReading(purposes_tests.PurposesCase, MediaCase):
         # the ERP support chat's questions about an error, so the fallback purpose's Off mode: a
         # person, without an AI word
         frappe.db.set_value(purposes_tests.PURPOSE, self.other, "ai_mode", "Off")
-        voice = [
-            {"id": 1, "file_type": "audio", "data_url": f"{CHATWOOT_TEST_URL}/v/v.ogg"}
-        ]
+        voice = [{"id": 1, "file_type": "audio", "data_url": f"{META_CDN}/v/v.ogg"}]
         with patch(DOWNLOAD, FakeDownload(ogg(4))), patch(
             "helpdesk.inbox_media.read_message"
         ):

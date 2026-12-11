@@ -7,17 +7,15 @@ from unittest.mock import patch
 import frappe
 
 from helpdesk import channels, chatwoot_bridge
-from helpdesk.channels import ChatRef
-from helpdesk.channels.chatwoot import ChatwootAdapter, ChatwootSender
-from helpdesk.chatwoot_bridge import ChatConversation, ChatwootClient
+from helpdesk.channels import adapter_for
+from helpdesk.channels.direct import ChatwootHistorySender
+from helpdesk.chatwoot_bridge import ChatConversation
 from helpdesk.test_utils import (
     FakeChannelSender,
     ai_chat_answer,
     connect_fake_channel,
     enable_chatwoot_bridge,
     make_chat_conversation,
-    make_chatwoot_payload,
-    send_chatwoot_webhook,
     send_fake_channel,
 )
 from helpdesk.tests.test_chat_messages import TicketsCase
@@ -32,143 +30,44 @@ TEMPLATE = {
 }
 
 
-class TestChatwootSender(ChatwootCase):
-    """The Chatwoot sender makes exactly the request of the client call it replaces."""
+class TestChatwootsOldChats(ChatwootCase):
+    """Phase 36.6b: a chat Chatwoot carried is history. Nothing can be sent on it until the
+    customer writes again on a direct channel (TestTakingOverChatwootsConversation)."""
 
-    def setUp(self):
-        super().setUp()
-        self.settings = enable_chatwoot_bridge(whatsapp_inbox_id=6)
-        self.client = ChatwootClient(self.settings)
-        self.sender = ChatwootSender(self.client)
-        self.chat = ChatRef(self.cid)
-
-    def assertSameRequests(self, through_client, through_sender):
-        self.api.calls.clear()
-        expected_answer = through_client()
-        expected = list(self.api.calls)
-        self.api.calls.clear()
-        answer = through_sender()
-        self.assertEqual(self.api.calls, expected)
-        self.assertTrue(expected)
-        return expected_answer, answer
-
-    def test_text_as_a_person_and_as_the_ai(self):
-        self.assertSameRequests(
-            lambda: self.client.post_message(self.cid, "Hello"),
-            lambda: self.sender.send_text(self.chat, "Hello"),
-        )
-        self.assertSameRequests(
-            lambda: self.client.post_message(self.cid, "Hi, I'm TBO AI.", as_bot=True),
-            lambda: self.sender.send_text(self.chat, "Hi, I'm TBO AI.", as_ai=True),
-        )
-
-    def test_files_and_notes(self):
-        self.assertSameRequests(
-            lambda: self.client.post_files(self.cid, "The receipt", FILES),
-            lambda: self.sender.send_files(self.chat, "The receipt", FILES),
-        )
-        self.assertSameRequests(
-            lambda: self.client.post_message(self.cid, "Internal", private=True),
-            lambda: self.sender.note(self.chat, "Internal"),
-        )
-        self.assertSameRequests(
-            lambda: self.client.post_files(self.cid, "Internal", FILES, private=True),
-            lambda: self.sender.note(self.chat, "Internal", files=FILES),
-        )
-
-    def test_template_status_team_and_labels(self):
-        self.assertSameRequests(
-            lambda: self.client.post_template(self.cid, "Hi Anita", TEMPLATE),
-            lambda: self.sender.send_template(self.chat, "Hi Anita", TEMPLATE),
-        )
-        for as_ai in (False, True):
-            self.assertSameRequests(
-                lambda as_ai=as_ai: self.client.toggle_status(
-                    self.cid, "open", as_bot=as_ai
-                ),
-                lambda as_ai=as_ai: self.sender.set_status(
-                    self.chat, "open", as_ai=as_ai
-                ),
-            )
-        self.assertSameRequests(
-            lambda: self.client.assign_team(self.cid, 4, as_bot=True),
-            lambda: self.sender.assign_team(self.chat, 4, as_ai=True),
-        )
-        self.assertSameRequests(
-            lambda: self.client.set_labels(self.cid, ["sales"]),
-            lambda: self.sender.set_labels(self.chat, ["sales"]),
-        )
-
-    def test_history_and_templates(self):
-        self.api.messages = [{"id": 2}, {"id": 1}]
-        self.assertSameRequests(
-            lambda: self.client.get_messages(self.cid),
-            lambda: self.sender.history(self.chat),
-        )
-        self.assertEqual(self.sender.history(self.chat), [{"id": 2}, {"id": 1}])
-        self.api.answers["GET /inboxes/6"] = {
-            "message_templates": [{"name": "hello_world"}]
-        }
-        self.assertSameRequests(
-            lambda: self.client.get_inbox(6),
-            lambda: self.sender.templates(self.settings),
-        )
-        self.assertEqual(
-            self.sender.templates(self.settings), [{"name": "hello_world"}]
-        )
-
-    def test_nothing_from_chatwoot_reads_as_none_or_empty(self):
-        # each failure is logged; Error Log is a MyISAM table, so a rollback never removes them
-        since = frappe.utils.now_datetime()
-        self.addCleanup(
-            frappe.db.delete,
-            "Error Log",
-            {"method": "TBO Chat request failed", "creation": (">=", since)},
-        )
-        self.api.fail = True
-        self.assertIsNone(self.sender.send_text(self.chat, "Hello"))
-        self.assertEqual(self.sender.history(self.chat), [])
-        self.assertIsNone(self.sender.templates(self.settings))
-
-    def test_outreach_finds_the_contact_and_opens_a_conversation(self):
-        self.api.answers["GET /contacts/search?q=%2B919876543210"] = {"payload": []}
-        self.api.answers["POST /contacts"] = {"payload": {"contact": {"id": 41}}}
-        self.api.answers["POST /conversations"] = {"id": 77}
-        chat = self.sender.start_chat(self.settings, "+919876543210", "Ravi")
-        self.assertEqual((chat.conversation_id, chat.contact_id), (77, 41))
-        self.api.calls.clear()
-        chat = self.sender.start_chat(self.settings, "+919876543210", "Ravi", 41, 77)
-        # the ids the ERP remembers need no call
-        self.assertEqual((chat.conversation_id, chat.contact_id), (77, 41))
-        self.assertEqual(self.api.calls, [])
-
-    def test_the_bot_token_decides_whether_the_ai_answers(self):
-        self.assertTrue(self.sender.can_answer_as_ai)
-        settings = enable_chatwoot_bridge(bot_access_token="")
-        self.assertFalse(ChatwootSender(ChatwootClient(settings)).can_answer_as_ai)
-
-
-class TestSenderFor(ChatwootCase):
-    def test_a_chat_without_a_connection_is_chatwoots(self):
-        row = make_chat_conversation(self.cid)
+    def test_its_sender_sends_nothing_and_says_why(self):
+        row = make_chat_conversation(self.cid, connection="")
         chat = ChatConversation(row, enable_chatwoot_bridge())
         self.assertEqual(channels.connection_of(row), channels.CHATWOOT)
+        self.assertFalse(channels.is_direct(row))
         sender = channels.sender_for(chat)
-        self.assertIsInstance(sender, ChatwootSender)
-        self.assertIs(sender.client, chat.client)
+        self.assertIsInstance(sender, ChatwootHistorySender)
+        self.assertFalse(sender.can_answer_as_ai)
+        self.assertIsNone(sender.send_text(chat, "Hello again"))
+        self.assertIn("Chatwoot, which is switched off", sender.last_error)
+        self.assertIsNone(sender.send_template(chat, "Hi", TEMPLATE))
+        # a note stays in TBO Support, as on every channel
+        self.assertTrue(sender.note(chat, "Called them")["private"])
 
+    def test_a_reply_from_messages_is_refused_in_words(self):
+        from helpdesk.api import messages
 
-class TestChatwootAdapter(ChatwootCase):
-    def test_chatwoots_webhooks_are_read_by_its_adapter(self):
-        for source in ("account", "bot", None):
-            adapter = channels.adapter_for(source)
-            self.assertIsInstance(adapter, ChatwootAdapter)
-        payload = make_chatwoot_payload("message_created", conversation_id=self.cid)
-        self.assertEqual(
-            channels.adapter_for("account").to_shape("message_created", payload),
-            [("message_created", payload)],
+        enable_chatwoot_bridge(messages_section=1)
+        row = make_chat_conversation(self.cid, connection="", status="Resolved")
+        with self.assertRaises(frappe.ValidationError) as refused:
+            messages.send_message(row.name, "Are you still there?")
+        self.assertIn("switched off", str(refused.exception))
+        self.assertFalse(
+            frappe.db.exists("HD Chat Message", {"conversation": row.name})
         )
 
+    def test_no_connection_reads_chatwoots_old_deliveries(self):
+        # the real one: the test channel stands in for channels.adapter_for in these tests
+        for source in ("account", "bot", None):
+            with self.assertRaises(frappe.ValidationError):
+                adapter_for(source)
+
+
+class TestAdapters(ChatwootCase):
     def test_a_delivery_nobody_reads_fails_with_an_error_log(self):
         name = f"unknown:{self.cid}"
         frappe.get_doc(
@@ -176,7 +75,7 @@ class TestChatwootAdapter(ChatwootCase):
                 "doctype": "HD Chatwoot Event",
                 "event_key": name,
                 "event": "message_created",
-                "source": "bot",
+                "source": "whatsapp",
                 "status": "Queued",
                 "payload": json.dumps({}),
             }
@@ -222,22 +121,6 @@ class TestNumbers(SchemaCase):
         first, second = channels.next_number(), channels.next_number()
         self.assertGreaterEqual(first, channels.FIRST_NUMBER)
         self.assertGreater(second, first)
-
-
-class TestChatwootRowsStayChatwoots(SchemaCase):
-    def test_a_chatwoot_chat_has_no_connection_and_keeps_the_customers_id(self):
-        payload = make_chatwoot_payload(
-            "message_created", conversation_id=self.cid, message_id=self.mid
-        )
-        payload["conversation"]["contact_inbox"] = {"source_id": "919876543210"}
-        send_chatwoot_webhook("account", payload)
-        row = frappe.get_doc(
-            "HD Chat Conversation", {"conversation_id": self.cid}
-        ).as_dict()
-        self.assertFalse(row.connection)
-        self.assertEqual(row.channel_customer_id, "919876543210")
-        self.assertFalse(row.channel_key)
-        self.assertEqual(channels.connection_of(row), channels.CHATWOOT)
 
 
 class TestMessagingAccount(SchemaCase):
@@ -310,26 +193,6 @@ class TestMessagingAccount(SchemaCase):
         self.channels_row(account, settings).in_messages = 1
         settings.save(ignore_permissions=True)
         self.assertEqual(listed(), {web.name, direct.name})
-
-    def test_load_inboxes_keeps_the_direct_rows(self):
-        from helpdesk import chat_messages
-
-        account = make_messaging_account(f"WA {self.cid}")
-        self.api.answers["GET /inboxes"] = {
-            "payload": [
-                {"id": 3, "name": "Website", "channel_type": "Channel::WebWidget"}
-            ]
-        }
-        chat_messages.load_inboxes()
-        settings = frappe.get_single("HD Chatwoot Settings")
-        self.assertEqual(
-            sorted(row_key(r) for r in settings.inboxes),
-            sorted([(3, ""), (account.inbox_id, account.name)]),
-        )
-
-
-def row_key(row) -> tuple:
-    return (int(row.inbox_id), row.messaging_account or "")
 
 
 class TestChannelMessageId(SchemaCase):
@@ -412,53 +275,7 @@ class DirectCase(TicketsCase):
         return [s["text"] for s in FakeChannelSender.outbox]
 
 
-class TestSameResultsAsChatwoot(DirectCase):
-    def ticket_of(self, row):
-        return frappe.db.get_value(
-            "HD Ticket",
-            row.hd_ticket,
-            [
-                "subject",
-                "custom_section",
-                "custom_came_in_by",
-                "agent_group",
-                "customer",
-                "status",
-            ],
-            as_dict=True,
-        )
-
-    def test_the_same_message_gives_the_same_row_ticket_and_answer(self):
-        # another customer on Chatwoot: the same one would be taken over (one chat per customer)
-        self.customer_says("Hi, do you do ERPNext?", phone="+447700900123")
-        through_chatwoot = self.row()
-        self.write("Hi, do you do ERPNext?")
-        direct = self.direct_row()
-
-        self.assertNotEqual(direct.name, through_chatwoot.name)
-        self.assertEqual(direct.connection, "WhatsApp")
-        self.assertGreaterEqual(direct.conversation_id, channels.FIRST_NUMBER)
-        for field in ("status", "channel", "contact_name", "hd_customer"):
-            self.assertEqual(direct.get(field), through_chatwoot.get(field), field)
-        # each customer's number makes or finds their contact, on both
-        self.assertTrue(direct.contact and through_chatwoot.contact)
-
-        def customer_rows(row):
-            return [
-                (m.direction, m.sender_type, m.kind, m.content)
-                for m in self.kept(row.name, direction="In")
-            ]
-
-        self.assertEqual(customer_rows(direct), customer_rows(through_chatwoot))
-        self.assertEqual(self.ticket_of(direct), self.ticket_of(through_chatwoot))
-        self.assertTrue(
-            frappe.db.get_value("HD Ticket", direct.hd_ticket, "contact")
-            and frappe.db.get_value("HD Ticket", through_chatwoot.hd_ticket, "contact")
-        )
-        # the AI's answer: posted to Chatwoot as the bot, sent on the channel directly
-        self.assertEqual(self.sent(), self.api.posted())
-        self.assertEqual(self.sent(), ["We do! What do you need?"])
-
+class TestTheAIsReply(DirectCase):
     def test_the_ais_reply_on_a_direct_channel_is_kept_with_the_channels_id(self):
         self.write("Hi, do you do ERPNext?")
         reply = self.kept(self.direct_row().name, direction="Out")
@@ -472,7 +289,7 @@ class TestSameResultsAsChatwoot(DirectCase):
             FakeChannelSender.outbox[0]["channel_message_id"],
         )
         self.assertGreaterEqual(reply[0].chatwoot_message_id, channels.FIRST_NUMBER)
-        # no call went to Chatwoot
+        # it went on the fake channel only
         self.assertEqual(self.api.calls, [])
 
 
@@ -573,6 +390,8 @@ class TestTakingOverChatwootsConversation(DirectCase):
     def test_by_the_customers_id_on_the_channel(self):
         old = make_chat_conversation(
             self.cid,
+            # a chat Chatwoot carried
+            connection="",
             channel="Channel::Whatsapp",
             channel_customer_id=self.number,
             inbox_id=6,
@@ -588,6 +407,8 @@ class TestTakingOverChatwootsConversation(DirectCase):
     def test_on_whatsapp_by_the_stored_number(self):
         old = make_chat_conversation(
             self.cid,
+            # a chat Chatwoot carried
+            connection="",
             channel="Channel::Whatsapp",
             contact_phone=f"+{self.number[:2]} {self.number[2:]}",
         )
@@ -596,7 +417,11 @@ class TestTakingOverChatwootsConversation(DirectCase):
 
     def test_another_channels_chat_is_not_taken(self):
         make_chat_conversation(
-            self.cid, channel="Channel::Instagram", channel_customer_id=self.number
+            self.cid,
+            # a chat Chatwoot carried
+            connection="",
+            channel="Channel::Instagram",
+            channel_customer_id=self.number,
         )
         self.write("Hi")
         self.assertNotEqual(self.direct_row().conversation_id, self.cid)

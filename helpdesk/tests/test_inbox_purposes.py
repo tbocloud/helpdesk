@@ -25,7 +25,7 @@ from helpdesk.test_utils import (
     make_sales_employee,
     make_team,
     make_ticket_type,
-    send_chatwoot_webhook,
+    send_chat_event,
 )
 from helpdesk.tests.test_chat_messages import TicketsCase
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED
@@ -186,7 +186,7 @@ class PurposesCase(TicketsCase):
         with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, ai), patch(
             SUMMARY_AI, ai
         ):
-            send_chatwoot_webhook("bot", payload)
+            send_chat_event(payload)
         return ai
 
     def sales_chat(self, answer=None, **o):
@@ -1593,8 +1593,7 @@ class TestTheReceptionist(PurposesCase):
         with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, slow_ai), patch(
             SUMMARY_AI, slow_ai
         ):
-            send_chatwoot_webhook(
-                "bot",
+            send_chat_event(
                 make_chatwoot_payload(
                     "message_created",
                     content="Hi, we need ERPNext for 20 users",

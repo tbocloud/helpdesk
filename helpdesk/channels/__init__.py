@@ -4,15 +4,17 @@
 """How TBO Support talks to each chat channel (phase 36.2, docs/meta-direct-design.md).
 
 One message shape comes in (`shape.py`: Chatwoot's message, which every part of Messages reads),
-and one sender per connection goes out (`sender_for`). Chatwoot is one connection among others:
-WhatsApp, Messenger, Instagram and the website chat each get theirs in 36.3 to 36.5, and an email
-account's mail in phase 44. Until a channel moves, Chatwoot carries it as before.
+and one sender per connection goes out (`sender_for`): WhatsApp, Messenger, Instagram and the
+website chat (36.3 to 36.5), and an email account's mail (phase 44). Chatwoot carried the chats
+until 36.6b: its old chats are history, which a customer's next message on a direct channel takes
+over (`direct.open_conversation`).
 """
 
 import frappe
 from frappe import _
 from frappe.utils import cint
 
+# an HD Chat Conversation that Chatwoot carried (an empty Connection says the same): history only
 CHATWOOT = "Chatwoot"
 WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE, EMAIL = (
     "WhatsApp",
@@ -45,8 +47,7 @@ SENDERS: dict[str, str] = {
     WEBSITE: "helpdesk.channels.website.WebsiteSender",
     EMAIL: "helpdesk.channels.email.EmailSender",
 }
-# HD Chatwoot Event's source: Chatwoot's two webhooks, then each direct connection's adapter
-CHATWOOT_SOURCES = ("account", "bot")
+# HD Chatwoot Event's source: each direct connection's adapter
 ADAPTERS: dict[str, str] = {
     "whatsapp": "helpdesk.channels.whatsapp.WhatsAppAdapter",
     "messenger": "helpdesk.channels.messenger_platform.MessengerAdapter",
@@ -80,7 +81,7 @@ def connection_of(row) -> str:
 
 
 def is_direct(row) -> bool:
-    """Whether TBO Support itself carries the conversation (no Chatwoot)."""
+    """Whether TBO Support itself carries the conversation; not a chat Chatwoot carried."""
     return connection_of(row) != CHATWOOT
 
 
@@ -88,9 +89,9 @@ def sender_for(chat):
     """The sender of the chat's connection; `chat` is the bridge's ChatConversation."""
     connection = connection_of(chat.row)
     if connection == CHATWOOT:
-        from helpdesk.channels.chatwoot import ChatwootSender
+        from helpdesk.channels.direct import ChatwootHistorySender
 
-        return ChatwootSender(chat.client)
+        return ChatwootHistorySender()
     account = chat.row.get("messaging_account")
     path = SENDERS.get(connection)
     if not path:
@@ -102,11 +103,7 @@ def sender_for(chat):
 
 def adapter_for(source: str | None):
     """What turns a logged delivery of this source into the shape (`to_shape`)."""
-    if not source or source in CHATWOOT_SOURCES:
-        from helpdesk.channels.chatwoot import ChatwootAdapter
-
-        return ChatwootAdapter(source or "account")
-    path = ADAPTERS.get(source)
+    path = ADAPTERS.get(source or "")
     if not path:
         frappe.throw(_("No connection reads deliveries from {0}.").format(source))
     return frappe.get_attr(path)()
@@ -115,7 +112,7 @@ def adapter_for(source: str | None):
 def outreach_account(settings) -> str | None:
     """The WhatsApp account outreach sends from (36.3): the enabled HD Messaging Account whose
     Channels row is the outreach's WhatsApp inbox (HD Chatwoot Settings → WhatsApp inbox ID);
-    None while that inbox is Chatwoot's."""
+    None when there is none."""
     inbox = cint(settings.get("whatsapp_inbox_id"))
     if not inbox:
         return None
@@ -127,16 +124,13 @@ def outreach_account(settings) -> str | None:
 
 def outreach_sender(settings):
     """The sender WhatsApp outreach uses (helpdesk/whatsapp_outreach.py): the WhatsApp account
-    whose Channels row is the outreach inbox, else Chatwoot's WhatsApp inbox."""
+    whose Channels row is the outreach inbox; None when there is none."""
     account = outreach_account(settings)
-    if account:
-        from helpdesk.channels.whatsapp import WhatsAppSender
+    if not account:
+        return None
+    from helpdesk.channels.whatsapp import WhatsAppSender
 
-        return WhatsAppSender(account)
-    from helpdesk.channels.chatwoot import ChatwootSender
-    from helpdesk.chatwoot_bridge import ChatwootClient
-
-    return ChatwootSender(ChatwootClient(settings))
+    return WhatsAppSender(account)
 
 
 class ChatRef:
@@ -149,3 +143,9 @@ class ChatRef:
 
 def unconnected_text(connection: str) -> str:
     return _("TBO Support can't send on {0} yet.").format(connection)
+
+
+def chatwoot_history_text() -> str:
+    return _(
+        "This chat was in Chatwoot, which is switched off. It goes on here when the customer writes again."
+    )
