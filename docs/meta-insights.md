@@ -33,7 +33,7 @@ list with "(#10) This endpoint requires the 'pages_read_user_content' permission
 
 ### Message counts (a second switch)
 
-The Delivery report counts the messages people sent each account. Meta gives them only
+The Client report counts the messages people sent each account. Meta gives them only
 through the Conversations API, which needs more: `pages_messaging`,
 `pages_manage_metadata` and `instagram_manage_messages` (`connect.MESSAGING_SCOPES`)
 approved in App Review, a verified business, and the client's Page role with the
@@ -113,8 +113,8 @@ Decisions:
 
 ## Who sees it, the pages and the PDF
 
-The Client report and the Delivery report, both in
-[client-report.md](client-report.md). **Sync now** follows
+The Client report, in [client-report.md](client-report.md) (the Delivery report was merged
+into it on 2026-12-11). **Sync now** follows
 `can_handle_credentials(project)`, like connecting Meta.
 
 ## Not done

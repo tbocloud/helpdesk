@@ -1,6 +1,6 @@
 /**
- * The Client report's and the Delivery report's shared state: the client and period
- * (kept in the link), the report from helpdesk.api.client_report, Sync now and the PDF.
+ * The Client report's state: the client and period (kept in the link), the report from
+ * helpdesk.api.client_report, Sync now and the PDF.
  */
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
@@ -20,14 +20,10 @@ const PERIOD_LABELS: Record<Period, string> = {
 
 export type SocialReportState = ReturnType<typeof useSocialReport>;
 
-/**
- * `periods` are the choices offered, in order (Custom is always added); `pdfMethod` is
- * the endpoint Download PDF opens, each page sending its own report.
- */
+/** `periods` are the choices offered, in order (Custom is always added). */
 export function useSocialReport(
   periods: Exclude<Period, "custom">[],
-  fallback: Exclude<Period, "custom"> = periods[0],
-  pdfMethod = "helpdesk.api.client_report.export_pdf"
+  fallback: Exclude<Period, "custom"> = periods[0]
 ) {
   const route = useRoute();
   const router = useRouter();
@@ -151,7 +147,10 @@ export function useSocialReport(
       from_date: filters.from_date,
       to_date: filters.to_date,
     });
-    window.open(`/api/method/${pdfMethod}?${params}`, "_blank");
+    window.open(
+      `/api/method/helpdesk.api.client_report.export_pdf?${params}`,
+      "_blank"
+    );
   }
 
   return reactive({

@@ -1,14 +1,19 @@
 /**
- * What the Client report and the Delivery report share: the shape of the social numbers
- * from helpdesk.api.client_report (docs/client-report.md), the periods, and why an
- * account's numbers are missing.
+ * The Client report's shapes and helpers: the social numbers from
+ * helpdesk.api.client_report (docs/client-report.md), the periods, and why an account's
+ * numbers are missing.
  */
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
 
 export type Platform = "Facebook" | "Instagram";
-export type Metric = "reach" | "views" | "engagements";
-export type SeriesField = Metric | "follows" | "unfollows" | "messages";
+export type SeriesField =
+  | "reach"
+  | "views"
+  | "engagements"
+  | "follows"
+  | "unfollows"
+  | "messages";
 export type Period =
   | "last_28_days"
   | "this_week"
@@ -87,10 +92,7 @@ export interface Social {
   best_times: BestTimes;
   audience: Partial<Record<Platform, Audience>>;
   audience_unavailable: Partial<Record<Platform, string>>;
-  lowest: Post[];
-  post_count: number;
   content: ContentTotals;
-  kinds: { kind: string; posts: number; average_reach: number }[];
   engagement_rate: number | null;
   unavailable: Partial<Record<string, string>>;
 }
