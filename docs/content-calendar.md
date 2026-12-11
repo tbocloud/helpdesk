@@ -710,7 +710,7 @@ content: the ERP wall from [departments.md](departments.md) is unchanged.
 For everyone outside the content team:
 
 - **Screens:** the sidebar hides **Content** and **Performance** (the Performance page is the
-  content delivery report), and the router sends `ContentCalendar`, `ContentReport`,
+  content delivery report), and the router sends `ContentCalendar`, `ContentClientReport`,
   `ContentPlans` and `Performance` to Home (`CONTENT_ROUTES` in
   `desk/src/pages/content/contentTeam.ts`, `authStore.inContentTeam` from the `in_content_team`
   flag in `helpdesk.api.auth.get_user`). The work **Calendar** stays: it shows their own Teams
@@ -772,6 +772,11 @@ Client Review → Approved → Scheduled → Published (Changes Requested, **Man
 Cancelled on the side).
 The client's yes makes a post **Approved**, and the digital marketer hears it's their turn.
 
+**Writer done, nobody on design** (`HDContentPost.advance_after_task`, 2026-12-10): finishing the
+writer's task moves the post to Design only when someone gets a design or video task
+(`has_design_parts`: a Designer or Video Editor in `wanted_tasks`). Otherwise it goes straight to
+Internal Review: nobody would finish Design, and posts were left waiting there for good.
+
 **Head Review was removed (owner's request, 2026-12-08):** posts need the manager's and the
 client's approval only. Before, a client's yes landed in Head Review and waited for the Digital
 Marketing Head to approve or send it back (`head_approve`, `head_send_back`, and the
@@ -798,6 +803,12 @@ published on Client Review posts for the same reason. Moving between ready statu
 (Approved → Scheduled → Published) is unchanged, and posts that never went to the client
 (e.g. Internal Review → Approved) are unchanged. The legacy calendar import still maps
 "Client Approved" straight to Approved.
+
+**No way around a manager's rejection** (`HDContentPost.guard_manager_rejection()`, run in
+`validate`, 2026-12-10): a Manager Rejected post can't go to Approved, Scheduled or Published
+("The manager rejected …, so it can't be …. Rework it and send it to the manager again."). The
+board hides Mark published on Manager Rejected posts too. Reworking it (any other status) and
+sending it to a manager again is unchanged.
 
 ## Manager approval, before the client (owner's request, 2026-12-07)
 
@@ -897,7 +908,10 @@ A manager can approve posts in the content portal before they go to the client.
    approved (`not_approved`, `manager_not_approved`: Internal Review, Changes Requested
    with `manager_feedback`, or Manager Rejected), each marked Waiting for manager, Rejected
    or Changes requested, with the notes. They can't be ticked: they stay with the team until the manager approves them.
-   Only editors move posts (others get an empty list). The manager stops seeing a post once
+   Only editors move posts (others get an empty list). The posts already in Client Review
+   (`in_review`, `in_client_review`) are listed for editors only too (2026-12-10: it read them
+   without a permission check, so any agent who could open the customer saw their titles and
+   dates). The manager stops seeing a post once
    it reaches the client. (The board's selection bar has no portal email button: the dialog
    is the one place to send entries to the client.)
 

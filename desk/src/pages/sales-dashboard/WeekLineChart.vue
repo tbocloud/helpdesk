@@ -38,10 +38,13 @@ import { dayjs, ECharts } from "frappe-ui";
 import { computed } from "vue";
 import { cssColor, drawColor, total } from "./salesDashboard";
 
-/** One line; `color` is a theme variable such as "--brand", or a colour. */
+/**
+ * One line; `color` is a theme variable such as "--brand", or a colour. A `null` value
+ * leaves a gap: a day with no number worth drawing.
+ */
 export interface WeekLine {
   name: string;
-  values: number[];
+  values: (number | null)[];
   color: string;
 }
 
@@ -66,7 +69,9 @@ const colors = useChartColors();
 const summary = computed(
   () =>
     `${props.label}: ` +
-    props.series.map((line) => `${line.name} ${total(line.values)}`).join(", ")
+    props.series
+      .map((line) => `${line.name} ${total(line.values.map((v) => v ?? 0))}`)
+      .join(", ")
 );
 
 const options = computed(() => {
@@ -84,7 +89,11 @@ const options = computed(() => {
           props.days[i]
         ).format("ddd D MMM")}</div>${props.series
           .map((line) =>
-            tooltipRow(drawColor(line.color), line.name, String(line.values[i]))
+            tooltipRow(
+              drawColor(line.color),
+              line.name,
+              line.values[i] == null ? "—" : String(line.values[i])
+            )
           )
           .join("")}`;
       },

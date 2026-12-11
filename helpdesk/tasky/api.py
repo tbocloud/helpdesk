@@ -22,6 +22,7 @@ from helpdesk.tasky.permissions import (
     MANAGER_PROJECT_ROLE,
     can_add_tasks,
     can_coordinate_project,
+    can_decide_extra_hours,
     can_handle_credentials,
     can_manage_project,
     can_move_task,
@@ -1359,6 +1360,21 @@ def _get_managed_task(task: str):
     return doc
 
 
+def _get_reviewed_task(task: str):
+    """A task the caller may decide in review: with hours over its estimate waiting,
+    those are the project manager's (tasky.extra_hours.require_manager), which a Project
+    Manager on the team may decide without coordinating the project; otherwise one whose
+    project the caller coordinates."""
+    doc = frappe.get_doc("Task", str(task))
+    if frappe.utils.flt(doc.get("extra_hours")):
+        extra_hours.require_manager(doc)
+        # checked here: a Project Manager on the team has no write on others' tasks
+        doc.flags.ignore_permissions = True
+    else:
+        _check_can_coordinate(doc.project)
+    return doc
+
+
 def _check_can_coordinate(project: str | None):
     if not can_coordinate_project(project):
         frappe.throw(
@@ -1590,9 +1606,10 @@ def approve_task(
     can offer the rating afterwards.
 
     A task with hours over its estimate waiting is approved only by the project's
-    manager or lead, and only with `approve_extra_hours` (from the task's dialog, where
-    the explanation shows): the hours are logged for whoever worked them."""
-    doc = _get_managed_task(task)
+    manager or lead, or a Project Manager on its team, and only with
+    `approve_extra_hours` (from the task's dialog, where the explanation shows): the
+    hours are logged for whoever worked them."""
+    doc = _get_reviewed_task(task)
     if doc.status != "Pending Review":
         frappe.throw(_("Only tasks waiting for review can be approved."))
     frappe.db.savepoint("approve_task")
@@ -1617,7 +1634,6 @@ def _approve_extra_hours(doc, confirmed: bool) -> None:
     count them on the task (in memory: the caller saves)."""
     from helpdesk.work_reminders import notify_users
 
-    extra_hours.require_manager(doc)
     extra = frappe.utils.flt(doc.extra_hours)
     if not confirmed:
         frappe.throw(
@@ -1654,16 +1670,15 @@ def _approve_extra_hours(doc, confirmed: bool) -> None:
 
 @frappe.whitelist(methods=["POST"])
 def decline_extra_hours(task: str, note: str) -> dict:
-    """The project's manager or lead declines the hours over a reviewed task's estimate,
-    saying why: they are never logged, and the task completes with the hours within
-    it. Whoever asked is told."""
+    """The project's manager or lead (or a Project Manager on its team) declines the
+    hours over a reviewed task's estimate, saying why: they are never logged, and the
+    task completes with the hours within it. Whoever asked is told."""
     from helpdesk.work_reminders import notify_users
 
-    doc = _get_managed_task(task)
+    doc = _get_reviewed_task(task)
     if doc.status != PENDING_REVIEW_STATUS:
         frappe.throw(_("Only tasks waiting for review can be decided."))
     extra_hours.require_waiting(doc)
-    extra_hours.require_manager(doc)
     note = (note or "").strip()
     if not note:
         frappe.throw(_("Say why the extra hours aren't approved."))
@@ -2308,6 +2323,8 @@ def get_project_detail(project: str):
         "can_manage": can_manage_project(doc.name),
         # runs the tasks (plan, review, edit, reassign) without managing the project
         "can_coordinate": can_coordinate_project(doc.name),
+        # approves or declines hours over a task's estimate (docs/extra-hours.md)
+        "can_decide_extra_hours": can_decide_extra_hours(doc.name),
         # False: the project's task pages show only the viewer's own tasks
         "sees_all_tasks": sees_all_tasks(doc.name),
         "can_add_tasks": can_add_tasks(doc.name),

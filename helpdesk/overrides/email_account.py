@@ -61,11 +61,17 @@ class CustomInboundMail(InboundMail):
 
         A mail Frappe threads onto an existing ticket by its subject keeps doing so,
         except a monitor's: its alerts group by their own key, so a new alert never
-        lands on an old, closed alert ticket that had the same subject."""
+        lands on an old, closed alert ticket that had the same subject.
+
+        A mailbox connected by Connect Mailbox (phase 44) takes new mail only from the moment
+        it was connected: older unread mail stays in the mailbox."""
+        from helpdesk.channels.mail_signin import older_than_connection
         from helpdesk.intake import IGNORE, decide, handle_mail
 
         if not self.is_new_ticket_mail():
             return super().process()
+        if older_than_connection(self.email_account.name, self.date):
+            return None
         decision = decide(self.from_email, self.subject)
         monitor = bool(decision) and decision.action != IGNORE
         if monitor or not self.reference_document():

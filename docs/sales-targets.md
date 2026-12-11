@@ -104,6 +104,10 @@ year back, picked with a **Month** select in the header.
   list scrolls; **Assign to N people** stays at the foot of the panel. One person with targets
   opens on their saved targets. Anyone else starts from the seven defaults, and the panel says
   whose targets will be replaced.
+- **Remove targets** (2026-12-10): under Assign, for one person with targets, a red ghost button
+  takes their month's targets back, e.g. ones given to the wrong person or month. It asks first,
+  inline (**Keep them** / **Yes, remove**); `remove_targets` deletes the record and the person
+  drops back to *No targets yet*. Before this, a target could only be removed in the desk.
 - States: loading, load error with Try again, not a Sales Head, no one with a target role,
   no one matching the filters (with Show everyone; filtered to Not set and none left says
   everyone shown has targets), nobody picked.
@@ -264,7 +268,10 @@ Leads Overview). A month not begun counts nothing.
 
 The ERP site is asked as the person (`acting_user` = them, `owner` = them, `period=custom`),
 so their own sales scope applies whether they or a Sales Head is looking. A person with no sales
-account on the ERP site gets the ERP site's reason on the card instead of a figure.
+account on the ERP site gets the ERP site's reason on the card instead of a figure. With Leads
+off (Settings → CRM not enabled) the ERP site isn't asked at all and the card says so; a read
+that fails drops every message it queued (the connection's own, such as a key that won't
+decrypt), so the reason shows once, on the card, and not as toasts too.
 
 | Measure | Counts (ERP figure) | Formula shown |
 | --- | --- | --- |
@@ -320,6 +327,9 @@ kind *Text, info only*. A number target is never information only.
   people, their targets for the month, the defaults and the currency.
 - `assign_targets(month, employees, criteria)` (POST): Sales Heads and Division Admins, only
   for the people `get_team` lists them. Replaces each person's targets for the month.
+- `remove_targets(month, employee)` (POST): Sales Heads and Division Admins, for one of their
+  people (`require_target_person`). Deletes that person's targets for the month; none there
+  is a DoesNotExistError.
 - `get_my_targets(month)`: Presales Executives and Sales Users. Returns their own targets, the
   months they have targets in, and `asked` (no targets, and a Sales Head was already asked).
 - `ask_for_targets(month)` (POST): the person, with no targets for the month, reminds every

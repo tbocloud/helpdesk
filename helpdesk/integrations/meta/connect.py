@@ -50,6 +50,9 @@ MESSAGING_SCOPES = (
     "pages_manage_metadata",
     "instagram_manage_messages",
 )
+# added behind HD Meta Settings > Enable Lead Ads (docs/meta-lead-ads.md): reading a lead
+# form's answers, and subscribing the Page so Meta sends each new lead; a client may decline
+LEAD_SCOPES = ("leads_retrieval", "pages_manage_metadata", "pages_manage_ads")
 # the ad account's account_status, in words
 ACCOUNT_STATUS = {
     1: "Active",
@@ -80,14 +83,22 @@ def messages_enabled() -> bool:
     )
 
 
+def leads_enabled() -> bool:
+    return bool(frappe.db.get_single_value(SETTINGS, "leads_enabled"))
+
+
 def scopes() -> tuple[str, ...]:
-    """What the sign-in asks for: the posting permissions, plus the ads, insights and
-    messaging ones when they are switched on in the settings."""
-    return (
-        SCOPES
-        + (ADS_SCOPES if ads_enabled() else ())
-        + (INSIGHTS_SCOPES + POST_LIST_SCOPES if insights_enabled() else ())
-        + (MESSAGING_SCOPES if messages_enabled() else ())
+    """What the sign-in asks for: the posting permissions, plus the ads, insights,
+    messaging and lead ads ones when they are switched on in the settings. A permission
+    two of them need is asked for once."""
+    return tuple(
+        dict.fromkeys(
+            SCOPES
+            + (ADS_SCOPES if ads_enabled() else ())
+            + (INSIGHTS_SCOPES + POST_LIST_SCOPES if insights_enabled() else ())
+            + (MESSAGING_SCOPES if messages_enabled() else ())
+            + (LEAD_SCOPES if leads_enabled() else ())
+        )
     )
 
 
@@ -120,7 +131,8 @@ def login_url(project: str, user: str) -> str:
 
 def finish_login(code: str, state: str, session_user: str) -> str:
     """Trade Facebook's code for a long-lived token and keep it until the Page is picked.
-    Returns the project. The state must be fresh, signed, and made for this very person."""
+    Returns the project. The state must be fresh, signed, and made for this very person.
+    """
     user, project = signing.read_state(state)
     if user != session_user:
         frappe.throw(
@@ -152,6 +164,7 @@ def finish_login(code: str, state: str, session_user: str) -> str:
     messages_allowed = messages_enabled() and all(
         s in granted for s in MESSAGING_SCOPES
     )
+    leads_allowed = leads_enabled() and all(s in granted for s in LEAD_SCOPES)
     if missing:
         frappe.throw(
             _(
@@ -167,6 +180,8 @@ def finish_login(code: str, state: str, session_user: str) -> str:
             "ads_allowed": int(ads_allowed),
             "insights_allowed": int(insights_allowed),
             "messages_allowed": int(messages_allowed),
+            "leads_allowed": int(leads_allowed),
+            "leads_error": None,
             "granted_scopes": ", ".join(granted),
             "connected_by": user,
         }
@@ -238,10 +253,29 @@ def select_page(project: str, page_id: str):
             "connected_on": now_datetime(),
         }
     )
+    if connection.leads_allowed:
+        subscribe_to_leads(connection)
     connection.save(ignore_permissions=True)
     if not connection.ads_allowed:
         remove_encrypted_password(CONNECTION, project, "user_access_token")
     return connection
+
+
+def subscribe_to_leads(connection):
+    """Ask Meta to send this Page's new leads to the hub (the app's `leadgen` webhook).
+    A refusal is kept on the connection, not raised: posting works without it."""
+    _app_id, secret = app()
+    try:
+        GraphClient(connection.page_token(), secret).post(
+            f"{connection.facebook_page_id}/subscribed_apps",
+            subscribed_fields="leadgen",
+        )
+    except MetaError as e:
+        connection.leads_error = _(
+            "Meta didn't let the hub receive this Page's leads: {0}"
+        ).format(e.user_message)
+        return
+    connection.leads_error = None
 
 
 def require_page_not_connected_elsewhere(project: str, page_id: str):

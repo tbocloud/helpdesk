@@ -980,6 +980,92 @@ class TestMessagesScreen(TicketsCase):
         self.assertEqual((counts["messages"], counts["tickets"]), (1, 0))
 
 
+class TestAChatWithoutATicket(MessagesCase):
+    """A chat without a ticket (one that came before its Channels row was ticked, or while not
+    every conversation gets one) is closed, or given back to the AI, from Messages."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat = make_chat_conversation(
+            self.cid, channel="Channel::Whatsapp", ai_reply_count=6
+        ).name
+
+    def opened(self):
+        from helpdesk.api import messages
+
+        with patch(AI_CONFIGURED, return_value=True):
+            return messages.get_conversation(self.chat)
+
+    def statuses_told(self) -> list[str]:
+        return self.api.statuses()
+
+    def test_it_is_closed_from_messages(self):
+        from helpdesk.api import messages
+
+        self.assertTrue(self.opened()["can_close"])
+        self.assertEqual(messages.close_chat(self.chat), {"state": "Closed"})
+        self.assertEqual(self.row().status, "Resolved")
+        self.assertEqual(self.statuses_told(), ["resolved"])
+        self.assertFalse(self.opened()["can_close"])
+
+    def test_it_goes_back_to_the_ai_with_a_fresh_count(self):
+        from helpdesk.api import messages
+
+        self.assertTrue(self.opened()["can_give_back"])
+        with patch(AI_CONFIGURED, return_value=True):
+            self.assertEqual(
+                messages.give_back_to_ai(self.chat), {"state": "AI talking"}
+            )
+        row = self.row()
+        # else the AI, which handed over after its replies, would hand over again at once
+        self.assertEqual((row.status, row.ai_reply_count), ("Pending", 0))
+        self.assertEqual(self.statuses_told(), ["pending"])
+        self.assertFalse(self.opened()["can_give_back"])
+
+    def test_only_where_the_ai_answers(self):
+        from helpdesk.api import messages
+
+        enable_chatwoot_bridge(messages_section=1, ai_first_reply=0)
+        self.assertFalse(self.opened()["can_give_back"])
+        with patch(AI_CONFIGURED, return_value=True), self.assertRaises(
+            frappe.ValidationError
+        ):
+            messages.give_back_to_ai(self.chat)
+        self.assertEqual(self.row().status, "Open")
+
+    def test_a_chat_with_a_ticket_goes_with_its_ticket(self):
+        from helpdesk.api import messages
+
+        ticket = make_ticket(subject="A chat's ticket").name
+        frappe.db.set_value(
+            "HD Ticket", ticket, "custom_section", chat_messages.MESSAGES
+        )
+        frappe.db.set_value(chat_messages.CONVERSATION, self.chat, "hd_ticket", ticket)
+        opened = self.opened()
+        self.assertEqual((opened["can_close"], opened["can_give_back"]), (False, False))
+        for action in (messages.close_chat, messages.give_back_to_ai):
+            with patch(AI_CONFIGURED, return_value=True), self.assertRaises(
+                frappe.ValidationError
+            ):
+                action(self.chat)
+        self.assertEqual(self.statuses_told(), [])
+
+    def test_an_old_chatwoot_chat_is_closed_but_never_given_back(self):
+        # Chatwoot carried it until 36.6b: history, which the AI never answers
+        from helpdesk.api import messages
+
+        old = make_chat_conversation(
+            self.cid + 1, channel="Channel::Whatsapp", connection=""
+        ).name
+        with patch(AI_CONFIGURED, return_value=True):
+            opened = messages.get_conversation(old)
+        self.assertEqual((opened["can_close"], opened["can_give_back"]), (True, False))
+        self.assertEqual(messages.close_chat(old), {"state": "Closed"})
+        self.assertEqual(
+            frappe.db.get_value(chat_messages.CONVERSATION, old, "status"), "Resolved"
+        )
+
+
 class TestFilesAndTemplates(TicketsCase):
     """Step 5: files from the reply box, WhatsApp templates, live updates."""
 

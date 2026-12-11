@@ -125,7 +125,7 @@
           <p class="text-p-sm text-ink-gray-6">
             {{
               __(
-                "Counts the messages each client's Page and Instagram receive, for the Delivery report. Turn this on only after App Review has approved pages_messaging, pages_manage_metadata and instagram_manage_messages (Meta also needs a verified business). Clients already connected must connect again to allow them."
+                "Counts the messages each client's Page and Instagram receive, for the Client report. Turn this on only after App Review has approved pages_messaging, pages_manage_metadata and instagram_manage_messages (Meta also needs a verified business). Clients already connected must connect again to allow them."
               )
             }}
           </p>

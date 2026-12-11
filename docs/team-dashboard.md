@@ -492,7 +492,9 @@ posts, send-backs, comebacks and ratings; never hours as a judgement) to the hub
 `ai_engine.call_haiku`, the
 same client as task descriptions and weekly summaries. The model returns a summary, risks and
 who could use help. `clean_analysis()` keeps plain text and **drops any sentence or item with
-a number that isn't in the facts**, so it can't invent figures.
+a number that isn't in the facts**, so it can't invent figures. A won value goes in already
+written as money in the reporting currency (`money_for_ai`, "₹ 6,45,000"), and the prompt asks
+for money exactly as given: as a bare float the AI wrote "won value 645000.0".
 
 - Written at period close (weeks and longer) and stored on the HD Team Champion. **Never
   for a day** (`QUIET_PERIODS`), to keep the AI cost down: a day's champion is stored and

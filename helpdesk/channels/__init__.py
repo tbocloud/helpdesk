@@ -5,8 +5,9 @@
 
 One message shape comes in (`shape.py`: Chatwoot's message, which every part of Messages reads),
 and one sender per connection goes out (`sender_for`): WhatsApp, Messenger, Instagram and the
-website chat (36.3 to 36.5). Chatwoot carried them until 36.6b: its old chats are history, which a
-customer's next message on a direct channel takes over (`direct.open_conversation`).
+website chat (36.3 to 36.5), and an email account's mail (phase 44). Chatwoot carried the chats
+until 36.6b: its old chats are history, which a customer's next message on a direct channel takes
+over (`direct.open_conversation`).
 """
 
 import frappe
@@ -15,13 +16,14 @@ from frappe.utils import cint
 
 # an HD Chat Conversation that Chatwoot carried (an empty Connection says the same): history only
 CHATWOOT = "Chatwoot"
-WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE = (
+WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE, EMAIL = (
     "WhatsApp",
     "Messenger",
     "Instagram",
     "Website",
+    "Email",
 )
-DIRECT = (WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE)
+DIRECT = (WHATSAPP, MESSENGER, INSTAGRAM, WEBSITE, EMAIL)
 # a chat's `channel` keeps Chatwoot's names whatever carries it, so the 24-hour window, Came In By,
 # the channel badges and the template rules read it as before
 CHANNEL_TYPES = {
@@ -29,6 +31,8 @@ CHANNEL_TYPES = {
     MESSENGER: "Channel::FacebookPage",
     INSTAGRAM: "Channel::Instagram",
     WEBSITE: "Channel::WebWidget",
+    # phase 44: an email account's new mail, one conversation per mail thread
+    EMAIL: "Channel::Email",
 }
 # direct conversations, messages and Channels rows are numbered from here, in the Int columns that
 # hold Chatwoot's numbers (hundreds, and no more once it is off); one database sequence for all
@@ -41,6 +45,7 @@ SENDERS: dict[str, str] = {
     MESSENGER: "helpdesk.channels.messenger_platform.MessengerSender",
     INSTAGRAM: "helpdesk.channels.messenger_platform.InstagramSender",
     WEBSITE: "helpdesk.channels.website.WebsiteSender",
+    EMAIL: "helpdesk.channels.email.EmailSender",
 }
 # HD Chatwoot Event's source: each direct connection's adapter
 ADAPTERS: dict[str, str] = {
@@ -48,6 +53,7 @@ ADAPTERS: dict[str, str] = {
     "messenger": "helpdesk.channels.messenger_platform.MessengerAdapter",
     "instagram": "helpdesk.channels.messenger_platform.InstagramAdapter",
     "website": "helpdesk.channels.website.WebsiteAdapter",
+    "email": "helpdesk.channels.email.EmailAdapter",
 }
 MESSAGING_ACCOUNT = "HD Messaging Account"
 

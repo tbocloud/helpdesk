@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_datetime, getdate
 
-from helpdesk.tasky.permissions import can_manage_project
+from helpdesk.tasky.permissions import can_decide_extra_hours
 from helpdesk.tasky.time_sessions import TOLERANCE
 
 MAX_REASON = 1000
@@ -141,9 +141,9 @@ def notes(doc) -> str:
 
 
 def require_manager(doc) -> None:
-    """Only the project's manager or lead decides hours over the estimate (admins too;
-    for a task without a project, only admins)."""
-    if not can_manage_project(doc.project):
+    """Only the project's manager or lead decides hours over the estimate, or a Project
+    Manager on its team (admins too; for a task without a project, only admins)."""
+    if not can_decide_extra_hours(doc.project):
         frappe.throw(
             _("Only the project's manager or lead can decide hours over the estimate."),
             frappe.PermissionError,

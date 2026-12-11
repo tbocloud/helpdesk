@@ -836,9 +836,10 @@ class TestPurposesWaitForTheReading(purposes_tests.PurposesCase, MediaCase):
         self.assertEqual(len(posted), 1)
         self.assertTrue(posted[0].endswith("We do! Shall we book a free demo?"))
 
-    def test_a_routing_failure_once_the_note_is_heard_still_answers(self):
-        # #458's rollback fix on this path too: no purpose is left, so the chat gets the bridge's
-        # usual first answer, not the fallback purpose's Off mode (no answer at all)
+    def test_a_routing_failure_once_the_note_is_heard_goes_by_the_fallback(self):
+        # #458's rollback fix on this path too: no purpose is left. The owner, 11 Dec 2026: never
+        # the ERP support chat's questions about an error, so the fallback purpose's Off mode: a
+        # person, without an AI word
         frappe.db.set_value(purposes_tests.PURPOSE, self.other, "ai_mode", "Off")
         voice = [{"id": 1, "file_type": "audio", "data_url": f"{META_CDN}/v/v.ogg"}]
         with patch(DOWNLOAD, FakeDownload(ogg(4))), patch(
@@ -859,8 +860,11 @@ class TestPurposesWaitForTheReading(purposes_tests.PurposesCase, MediaCase):
             side_effect=frappe.ValidationError("broken"),
         ):
             inbox_media.read_message(note.name)
-        self.assertFalse(self.row().purpose)
-        self.assertTrue(self.api.posted())
+        row = self.row()
+        self.assertFalse(row.purpose)
+        self.assertNotIn("chat", ai.jobs())
+        self.assertEqual(self.api.posted(), [])
+        self.assertEqual(row.status, "Open")
 
 
 class TestSharedPosts(MediaCase):

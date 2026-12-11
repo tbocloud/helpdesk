@@ -1,6 +1,6 @@
 /**
- * The Client report's and the Delivery report's shared state: the client and period
- * (kept in the link), the report from helpdesk.api.client_report, Sync now and the PDF.
+ * The Client report's state: the client and period (kept in the link), the report from
+ * helpdesk.api.client_report, Sync now and the PDF.
  */
 import { __ } from "@/translation";
 import { errorText } from "@/utils";

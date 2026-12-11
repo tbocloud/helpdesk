@@ -67,7 +67,47 @@
 			"label": "Enable Message Counts",
 			"default": "0",
 			"depends_on": "insights_enabled",
-			"description": "Also asks clients for the messaging permissions and counts the messages their Page and Instagram receive each day, for the Delivery report. Needs App Review for pages_messaging, pages_manage_metadata and instagram_manage_messages, and a verified business."
+			"description": "Also asks clients for the messaging permissions and counts the messages their Page and Instagram receive each day, for the Client report. Needs App Review for pages_messaging, pages_manage_metadata and instagram_manage_messages, and a verified business."
+		},
+		{
+			"fieldname": "leads_section",
+			"fieldtype": "Section Break",
+			"label": "Lead Ads"
+		},
+		{
+			"fieldname": "leads_enabled",
+			"fieldtype": "Check",
+			"label": "Enable Lead Ads",
+			"default": "0",
+			"description": "Asks clients for the lead ads permissions when they connect, and makes every lead from a connected Page's lead form a lead on the ERP site (TBO Smart). Needs App Review for leads_retrieval, pages_manage_metadata and pages_manage_ads."
+		},
+		{
+			"fieldname": "lead_user",
+			"fieldtype": "Link",
+			"label": "Create Leads As",
+			"options": "User",
+			"mandatory_depends_on": "leads_enabled",
+			"depends_on": "leads_enabled",
+			"description": "The ERP site records the leads as made by this person; they need a sales role there."
+		},
+		{
+			"fieldname": "column_break_leads",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "lead_department",
+			"fieldtype": "Data",
+			"label": "Default Lead Department",
+			"depends_on": "leads_enabled",
+			"description": "The ERP site's lead department for a project that picks none on its Meta page (its assignment rule picks the owner). Blank: none."
+		},
+		{
+			"fieldname": "lead_source",
+			"fieldtype": "Data",
+			"label": "Lead Source",
+			"default": "Meta Lead Ads",
+			"depends_on": "leads_enabled",
+			"description": "The lead source on the ERP site; it must be one of its Lead Sources."
 		}
 	],
 	"actions": [],
@@ -76,7 +116,7 @@
 	"engine": "InnoDB",
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-10 12:00:00.000000",
+	"modified": "2026-12-11 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meta Settings",
@@ -90,6 +130,12 @@
 		"ads_enabled",
 		"insights_enabled",
 		"messages_enabled",
+		"leads_section",
+		"leads_enabled",
+		"lead_user",
+		"column_break_leads",
+		"lead_department",
+		"lead_source",
 		"app_secret",
 		"graph_api_version",
 		"redirect_url"

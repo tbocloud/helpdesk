@@ -59,6 +59,7 @@ from helpdesk import (
 from helpdesk.ai_engine import call_haiku
 from helpdesk.ai_suggestion import find_related_articles, is_ai_configured
 from helpdesk.api.ticket_ai import html_to_text, text_to_html, truncate
+from helpdesk.channels import email as mail_channel
 from helpdesk.consts import CHAT_PLACEHOLDER_DOMAIN
 from helpdesk.utils import get_customers
 
@@ -100,8 +101,9 @@ CHANNEL_LABELS = {
     "Channel::Instagram": "Instagram",
     "Channel::Telegram": "Telegram",
 }
-# a website visitor types any email they like; only the site's signed identity proves it
-SELF_ASSERTED_CHANNELS = ("Channel::WebWidget",)
+# a website visitor types any email they like; only the site's signed identity proves it. A
+# mail's From is the sender's word too: anyone can write any From (phase 44)
+SELF_ASSERTED_CHANNELS = ("Channel::WebWidget", "Channel::Email")
 
 MAX_TRANSCRIPT_MESSAGES = 20
 MAX_MESSAGE_CHARS = 800
@@ -454,6 +456,8 @@ class ChatwootEvent:
         conversation = ChatConversation.sync(
             self.settings, details, self.payload.get("sender")
         )
+        if mail_channel.is_mail(conversation.row):
+            return self.on_mail(conversation)
         in_messages = (
             chat_messages.row_in_messages(self.settings, conversation.row)
             and not conversation.in_support()
@@ -490,8 +494,36 @@ class ChatwootEvent:
             return self.answer_first(conversation)
         return False
 
+    def on_mail(self, conversation: "ChatConversation") -> bool:
+        """A customer's mail in Messages (phase 44): its ticket is the mail's own, so none is opened
+        here; spam is marked; the purpose is read and routed; and the AI only drafts the reply for
+        a person to send (decision 2: nothing goes out by mail by itself)."""
+        if (
+            not chat_messages.row_in_messages(self.settings, conversation.row)
+            or conversation.in_support()
+        ):
+            return False
+        if chat_messages.is_spam(conversation.row):
+            if not cint(conversation.row.get("spam")):
+                conversation.set_values({"spam": 1})
+            return True
+        if inbox_purposes.handle(conversation, self.payload):
+            return True
+        return ai_receptionist.mail_draft(conversation, self.payload)
+
     def answer_first(self, conversation: "ChatConversation") -> bool:
-        """The AI's first reply, unless the inbox's AI is off (Channels): a person answers then."""
+        """The AI's first reply, unless the inbox's AI is off (Channels): a person answers then.
+        While purposes are on, a Messages chat is the AI receptionist's (inbox_purposes.handle):
+        one that reaches here without its ticket goes to a person, never to the ERP support
+        chat's questions about an error (the owner, 11 Dec 2026)."""
+        if inbox_purposes.on(self.settings) and chat_messages.row_in_messages(
+            self.settings, conversation.row
+        ):
+            return (
+                conversation.hand_off()
+                if conversation.sender.can_answer_as_ai
+                else False
+            )
         if not chat_messages.ai_replies_in(
             self.settings, conversation.row.inbox_id, conversation.row.channel
         ):
@@ -1158,8 +1190,11 @@ class ChatConversation:
         return True
 
     def announce_resolution(self):
-        # a Messages ticket (a sale, a job, a question) closes without "This has been resolved"
-        if not chat_messages.in_messages(self.row.hd_ticket):
+        # a Messages ticket (a sale, a job, a question) closes without "This has been resolved";
+        # a mail thread too: nothing goes out by mail by itself (phase 44)
+        if not chat_messages.in_messages(
+            self.row.hd_ticket
+        ) and not mail_channel.is_mail(self.row):
             if ai_receptionist.asks_if_fixed(self):
                 # a Meta chat: "Is it fixed? Reply YES or NO"; the answer closes or reopens it
                 ai_receptionist.ask_if_fixed(self)
@@ -1437,7 +1472,14 @@ def on_communication_insert(doc, method=None):
             or not is_enabled()
         ):
             return
-        if not frappe.db.exists(CONVERSATION, {"hd_ticket": str(doc.reference_name)}):
+        chat = frappe.db.get_value(
+            CONVERSATION,
+            {"hd_ticket": str(doc.reference_name)},
+            ["name", "connection"],
+            as_dict=True,
+        )
+        if not chat or mail_channel.is_mail(chat):
+            # a mail thread's reply went out as a mail already (phase 44)
             return
         frappe.enqueue(
             "helpdesk.chatwoot_bridge.post_agent_reply",

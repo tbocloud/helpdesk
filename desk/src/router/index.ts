@@ -153,19 +153,15 @@ const portalRoutes = [
     name: "ContentCalendar",
     component: () => import("@/pages/content/ContentCalendar.vue"),
   },
-  {
-    path: "/content/report",
-    name: "ContentReport",
-    component: () => import("@/pages/content/ContentReport.vue"),
-  },
   // a client's social numbers and calendar delivery (docs/client-report.md)
   {
     path: "/content/client-report",
     name: "ContentClientReport",
     component: () => import("@/pages/content/ContentClientReport.vue"),
   },
-  // the Reach report's old address
+  // the Reach report's and the Delivery report's old addresses
   { path: "/content/reach", redirect: { name: "ContentClientReport" } },
+  { path: "/content/report", redirect: { name: "ContentClientReport" } },
   {
     path: "/content/plans",
     name: "ContentPlans",

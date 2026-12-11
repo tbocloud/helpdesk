@@ -85,8 +85,11 @@ clients without ads keep exactly these Phase 1 ones. With **Enable reach reports
 (`pages_read_user_content`) are asked for as well, for the
 Client report; declining them doesn't stop the connection (docs/meta-insights.md). With
 **Count messages** on too, `MESSAGING_SCOPES` (`pages_messaging`, `pages_manage_metadata`,
-`instagram_manage_messages`) are asked for, for the Delivery report's message counts; they
-aren't required either.
+`instagram_manage_messages`) are asked for, for the Client report's message counts; they
+aren't required either. With **Settings → Lead ads** on, `LEAD_SCOPES`
+(`leads_retrieval`, `pages_manage_metadata`, `pages_manage_ads`) are asked for, and picking the
+Page subscribes it to new leads ([meta-lead-ads.md](meta-lead-ads.md)); not required either. A
+permission two switches need is asked for once.
 
 ## Publishing
 

@@ -243,7 +243,57 @@
                   </template>
                 </dd>
               </template>
+              <template v-if="data.leads_enabled">
+                <dt class="text-ink-gray-6">{{ __("Lead ads") }}</dt>
+                <dd class="text-ink-gray-8">
+                  <template v-if="!conn.leads_allowed">
+                    {{
+                      __(
+                        "Not allowed yet. Connect again and allow the lead ads permissions."
+                      )
+                    }}
+                  </template>
+                  <span v-else-if="conn.leads_error" class="text-danger">
+                    {{ conn.leads_error }}
+                  </span>
+                  <template v-else>
+                    {{ __("New leads go to the ERP site's Leads.") }}
+                  </template>
+                </dd>
+              </template>
             </dl>
+            <div
+              v-if="data.leads_enabled && conn.leads_allowed"
+              class="flex flex-col gap-1.5 sm:max-w-sm"
+            >
+              <FormControl
+                type="select"
+                :label="__('Lead department')"
+                :options="departmentOptions"
+                :model-value="conn.lead_department || ''"
+                :disabled="departments.loading || savingDepartment"
+                @update:model-value="saveDepartment"
+              />
+              <p
+                v-if="departments.error"
+                role="alert"
+                class="text-p-sm text-danger"
+              >
+                {{
+                  errorText(
+                    departments.error,
+                    __("Couldn't load the ERP site's lead departments.")
+                  )
+                }}
+              </p>
+              <p v-else class="text-p-sm text-ink-gray-6">
+                {{
+                  __(
+                    "The department on the ERP site this client's ad leads go to."
+                  )
+                }}
+              </p>
+            </div>
             <p
               v-if="conn.last_error"
               role="alert"
@@ -319,7 +369,14 @@ import TaskyBadge from "@/components/TaskyBadge.vue";
 import TaskyState from "@/components/TaskyState.vue";
 import { __ } from "@/translation";
 import { dateFormat, errorText } from "@/utils";
-import { Button, call, createResource, Dialog, toast } from "frappe-ui";
+import {
+  Button,
+  call,
+  createResource,
+  Dialog,
+  FormControl,
+  toast,
+} from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
@@ -345,6 +402,9 @@ interface Connection {
   ad_account_status?: string | null;
   monthly_ad_cap?: number;
   insights_allowed: boolean;
+  leads_allowed: boolean;
+  leads_error?: string | null;
+  lead_department?: string | null;
 }
 interface MetaPage {
   id: string;
@@ -372,12 +432,61 @@ const data = computed(
           enabled: boolean;
           ads_enabled: boolean;
           insights_enabled: boolean;
+          leads_enabled: boolean;
+          default_lead_department?: string | null;
           can_change_cap: boolean;
           connection: Connection | null;
         }
       | undefined
 );
 const conn = computed(() => data.value?.connection ?? null);
+
+const departments = createResource({
+  url: "helpdesk.api.meta.lead_departments",
+  makeParams: () => ({ project: props.projectId }),
+});
+watch(
+  () => Boolean(data.value?.leads_enabled && conn.value?.leads_allowed),
+  (allowed) => {
+    if (allowed) departments.fetch();
+  },
+  { immediate: true }
+);
+const departmentOptions = computed(() => {
+  const fallback = data.value?.default_lead_department;
+  const list = (departments.data || []) as { value: string; label: string }[];
+  const current = conn.value?.lead_department;
+  return [
+    {
+      label: fallback
+        ? __("Default ({0})", fallback)
+        : __("Default (no department)"),
+      value: "",
+    },
+    ...list,
+    // a department since closed on the ERP site still shows as picked
+    ...(current && !list.some((d) => d.value === current)
+      ? [{ label: current, value: current }]
+      : []),
+  ];
+});
+
+const savingDepartment = ref(false);
+async function saveDepartment(department: string) {
+  savingDepartment.value = true;
+  try {
+    await call("helpdesk.api.meta.set_lead_department", {
+      project: props.projectId,
+      department,
+    });
+    await connection.reload();
+    toast.success(__("Lead department saved"));
+  } catch (e) {
+    toast.error(errorText(e, __("Couldn't save the lead department.")));
+  } finally {
+    savingDepartment.value = false;
+  }
+}
 
 const pages = createResource({
   url: "helpdesk.api.meta.list_pages",

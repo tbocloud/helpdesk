@@ -20,12 +20,21 @@ from urllib.parse import quote
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Count, Date, Sum
-from frappe.utils import add_days, flt, get_last_day, getdate, now_datetime, nowdate
+from frappe.utils import (
+    add_days,
+    flt,
+    fmt_money,
+    get_last_day,
+    getdate,
+    now_datetime,
+    nowdate,
+)
 
 from helpdesk import sales_scoreboard as sales
 from helpdesk.ai_engine import call_haiku, fact_numbers, invents_numbers
 from helpdesk.api.content_performance import members, scored_posts
 from helpdesk.api.ticket_ai import truncate
+from helpdesk.division_overview import reporting_currency
 from helpdesk.work_calendar import overdue_cutoff
 from helpdesk.work_hours import max_hours
 from helpdesk.work_reminders import SKIP, notify_users
@@ -103,7 +112,8 @@ JOB_TIMEOUT = 900
 
 SYSTEM_PROMPT = """You write a short performance analysis of one team for its manager.
 Use only the facts in the JSON you are given. Never invent people, tasks, numbers, dates, causes
-or plans. Every number you write must appear in the facts. The champion was chosen by a fixed
+or plans. Every number you write must appear in the facts; write money exactly as the facts
+give it (e.g. "₹ 6,45,000"). The champion was chosen by a fixed
 formula; explain the choice with the champion's reasons, don't choose another one.
 - summary: two or three sentences: how the period went and who the champion is and why.
 - risks: overdue work, slips, missed posts or send-backs worth acting on, most serious first.
@@ -841,7 +851,7 @@ def analysis_facts(title: str, period_label: str, ranked: list, team: dict) -> d
     return {
         "team": title,
         "period": period_label,
-        "totals": team,
+        "totals": {**team, "sales": money_for_ai(team.get("sales"))},
         "champion": champion
         and {
             "name": names.get(champion["user"]),
@@ -865,10 +875,22 @@ def analysis_facts(title: str, period_label: str, ranked: list, team: dict) -> d
                 "came_back": r["stats"]["came_back"],
                 "rated_excellent": r["stats"]["excellent"],
                 "rated_needs_rework": r["stats"]["rework"],
-                "sales": sales.figures(r["stats"]),
+                "sales": money_for_ai(sales.figures(r["stats"])),
             }
             for r in shown
         ],
+    }
+
+
+def money_for_ai(figures: dict | None) -> dict | None:
+    """Sales figures with the won value written as money ("₹ 6,45,000") for the AI to copy
+    as it is: given a bare 645000.0, it wrote "645000.0"."""
+    if not figures or not figures.get("won_value"):
+        return figures
+    currency = reporting_currency() or frappe.db.get_default("currency") or "INR"
+    return {
+        **figures,
+        "won_value": fmt_money(figures["won_value"], precision=0, currency=currency),
     }
 
 

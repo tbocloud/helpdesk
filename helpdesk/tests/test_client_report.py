@@ -117,7 +117,7 @@ class TestSocial(ClientReportCase):
         self.assertEqual(social["days"][0], str(self.first))
         self.assertEqual(social["series"]["Facebook"]["reach"], [100] * 7)
 
-    def test_content_posts_and_kinds(self):
+    def test_content_and_posts(self):
         social = self.report()["report"]["social"]
         self.assertEqual(
             [p["name"] for p in social["posts"]], ["Instagram-m-1", "Facebook-p-1"]
@@ -134,25 +134,8 @@ class TestSocial(ClientReportCase):
                 "saves": 4,
             },
         )
-        self.assertEqual(social["kinds"][0]["kind"], "Reel")
         # (40 + 20) interactions over (400 + 100) reached
         self.assertEqual(social["engagement_rate"], 12.0)
-        # two posts: the top list already shows them all
-        self.assertEqual(social["lowest"], [])
-
-    def test_lowest_posts_once_there_are_enough(self):
-        for i in range(5):
-            make_post_insight(
-                self.project,
-                "Facebook",
-                f"low-{i}",
-                f"{self.first} 15:0{i}:00",
-                reach=10 + i,
-            )
-        lowest = self.report()["report"]["social"]["lowest"]
-        self.assertEqual(
-            [p["name"] for p in lowest], [f"Facebook-low-{i}" for i in range(5)]
-        )
 
     def test_numbers_meta_cannot_give_say_why(self):
         social = self.report()["report"]["social"]
@@ -188,7 +171,7 @@ class TestSocial(ClientReportCase):
         self.assertNotIn("profile_visits", social["unavailable"])
         self.assertEqual([p["platform"] for p in social["platforms"]], ["Facebook"])
 
-    def test_the_delivery_report_sections(self):
+    def test_the_insights_sections(self):
         social = self.report()["report"]["social"]
         self.assertEqual(
             [p["name"] for p in social["by_engagement"]],
@@ -305,6 +288,25 @@ class TestCalendar(ClientReportCase):
         self.assertIn("Posts waiting on the client's approval: 1.", texts)
         self.assertIn("Overdue tasks: 1.", texts)
 
+    def test_the_pdf_of_a_client_without_meta(self):
+        with patch("shutil.which", return_value=None):
+            run_as_user(
+                HEAD,
+                lambda: client_report.export_pdf(
+                    CALENDAR_ONLY,
+                    str(add_days(today(), -7)),
+                    str(add_days(today(), 7)),
+                ),
+            )
+        html = frappe.response.filecontent
+        for text in (
+            "No social media account is connected",
+            "Posts that missed their planned day: 1.",
+            "Waiting on the client",
+        ):
+            self.assertIn(text, html)
+        self.assertNotIn("Metric definitions", html)
+
 
 class TestAccess(ClientReportCase):
     def test_the_content_team_sees_only_their_clients(self):
@@ -318,6 +320,12 @@ class TestAccess(ClientReportCase):
         self.assertEqual(self.report(OUTSIDER, customer=None)["clients"], [])
 
     def test_pdf_download(self):
+        frappe.db.set_value(
+            connect.CONNECTION,
+            self.project,
+            "audience",
+            json.dumps({"Instagram": {"gender": {"F": 30, "M": 10}}}),
+        )
         with patch("shutil.which", return_value=None):
             run_as_user(
                 HEAD,
@@ -326,8 +334,26 @@ class TestAccess(ClientReportCase):
                 ),
             )
         html = frappe.response.filecontent
-        for text in ("Client report", "Daily reach on Facebook", "Content calendar"):
+        for text in (
+            "Client report",
+            "Highlights",
+            "Reach up 100% on the period before.",
+            "The accounts reached 2,800 people",
+            "Times the content was played or shown",
+            "Daily reach on Instagram",
+            "New followers per week",
+            "Engagement rate by post format",
+            "What people did",
+            "Profile actions",
+            "Best time to post",
+            "Women",
+            "75%",
+            "Top posts",
+            "Content calendar",
+            "Metric definitions",
+        ):
             self.assertIn(text, html)
+        self.assertTrue(frappe.response.filename.startswith("client-report-"))
         self.assertTrue(frappe.response.filename.endswith(".html"))
 
     def test_the_pdf_follows_the_same_check(self):

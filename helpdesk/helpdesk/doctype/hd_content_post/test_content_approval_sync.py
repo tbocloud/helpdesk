@@ -148,9 +148,9 @@ class TestContentApprovalSync(FrappeTestCase):
         )
         self.mcp.call_tool.return_value = approved
         content_sync.pull_approval_decisions()
-        self.assertEqual(self.reload().status, "Head Review")
+        self.assertEqual(self.reload().status, "Approved")
 
-        # the head sends it back, the team revises it and sends it to the client again
+        # it's sent back, the team revises it and sends it to the client again
         frappe.db.set_value(
             "HD Content Post", self.post.name, "status", "Changes Requested"
         )
@@ -168,7 +168,7 @@ class TestContentApprovalSync(FrappeTestCase):
         self.pushed()
         self.mcp.call_tool.return_value = approved
         self.assertEqual(content_sync.pull_approval_decisions(), 1)
-        self.assertEqual(self.reload().status, "Head Review")
+        self.assertEqual(self.reload().status, "Approved")
 
     def test_an_old_changes_requested_doesnt_bounce_the_resent_post(self):
         self.pushed()

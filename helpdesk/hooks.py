@@ -237,6 +237,8 @@ scheduler_events = {
         "helpdesk.copilot.assistant.send_digest",
         # spend, reach and status of running boosts (docs/meta-publishing.md)
         "helpdesk.integrations.meta.ads.sync_active_boosts",
+        # lead ads leads that failed (ERP site or Meta down), tried again
+        "helpdesk.integrations.meta.lead_ads.retry_failed",
         # Instagram Stories, whose numbers are gone a day after posting
         "helpdesk.integrations.meta.insights.sync_stories",
     ],
@@ -277,7 +279,11 @@ user_invitation = {
 }
 
 # the Frappe task form: "Open in TBO Copilot" (testing fixes 7)
-doctype_js = {"Task": "public/js/task_desktop.js"}
+doctype_js = {
+    "Task": "public/js/task_desktop.js",
+    # Connect with Microsoft 365 for support@ and other mailboxes (phase 44)
+    "Email Account": "public/js/email_account.js",
+}
 
 doc_events = {
     # a disabled user keeps no OAuth tokens (helpdesk/offboarding.py)
@@ -339,6 +345,8 @@ doc_events = {
         "before_insert": "helpdesk.extends.notification_log.before_insert",
     },
     "HD Ticket": {
+        # a new mail to an address in Messages is a Messages ticket from the start (phase 44)
+        "before_insert": "helpdesk.channels.email.on_ticket_before_insert",
         "after_insert": [
             "helpdesk.triage.auto_triage_ticket",
             "helpdesk.copilot.runs.on_ticket_insert",
@@ -348,6 +356,9 @@ doc_events = {
             "helpdesk.inbox_purposes.on_ticket_insert",
         ],
         "on_update": [
+            # a chat only its team sees isn't given back to anyone else (before the "*" hooks'
+            # assignment rule; docs/messages.md)
+            "helpdesk.inbox_purposes.on_ticket_update",
             "helpdesk.chatwoot_bridge.on_ticket_update",
             # a ticket the customer gave to a person: its chat asks "Is it fixed?" (testing fixes 2)
             "helpdesk.copilot.conversation.on_ticket_update",
@@ -366,6 +377,12 @@ doc_events = {
             # a customer's reply to a sign-off's mail (docs/project-signoff.md)
             "helpdesk.helpdesk.doctype.hd_project_signoff.hd_project_signoff.on_communication_insert",
         ],
+        # a mail of a thread in Messages is kept there once it is saved whole (phase 44)
+        "on_update": "helpdesk.channels.email.on_communication_update",
+    },
+    # a mailbox signed in by Connect Mailbox comes back to our address, not Frappe's (phase 44)
+    "Connected App": {
+        "validate": "helpdesk.channels.mail_signin.keep_redirect_uri",
     },
     # customer health (helpdesk/customer_health.py) is cached for 10 minutes; a
     # manager's change to these shows at once, tickets and tasks within the 10

@@ -401,6 +401,7 @@
                   :saved-for="savedOne"
                   :progress="savedOne ? personProgress.data ?? null : null"
                   @assigned="reloadAll"
+                  @removed="reloadAll"
                 />
               </template>
             </section>

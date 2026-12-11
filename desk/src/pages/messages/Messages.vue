@@ -108,11 +108,22 @@
                   r.last_message_at ? timeAgo(r.last_message_at) : ""
                 }}</span>
               </div>
+              <!-- a mail thread's subject (phase 44) -->
+              <div
+                v-if="r.mail && r.subject"
+                class="truncate text-p-sm font-medium text-ink-gray-8"
+              >
+                {{ r.subject }}
+              </div>
               <div class="truncate text-p-sm text-ink-gray-6">
                 {{ r.last_message || "—" }}
               </div>
               <div class="mt-1 flex flex-wrap items-center gap-1">
-                <Badge :label="r.channel" theme="gray" size="sm" />
+                <Badge :label="r.channel" theme="gray" size="sm">
+                  <template v-if="r.mail" #prefix>
+                    <LucideMail class="size-3" aria-hidden="true" />
+                  </template>
+                </Badge>
                 <Badge
                   v-if="r.state === 'AI talking'"
                   :label="__('AI talking')"
@@ -222,6 +233,7 @@ import {
 } from "frappe-ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import LucideMail from "~icons/lucide/mail";
 import ChatThread from "./ChatThread.vue";
 import { peopleLeft, type ReplyWindow } from "./replyWindow";
 
@@ -246,6 +258,9 @@ type Row = {
   purpose_unsure: boolean;
   ai_draft: boolean;
   ai_suggestion: string;
+  // a mail thread and its subject (phase 44)
+  mail: boolean;
+  subject: string;
 };
 
 const auth = useAuthStore();

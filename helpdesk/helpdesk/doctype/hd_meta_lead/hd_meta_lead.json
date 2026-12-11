@@ -1,0 +1,192 @@
+{
+	"actions": [],
+	"autoname": "field:leadgen_id",
+	"creation": "2026-12-11 12:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"leadgen_id",
+		"status",
+		"erp_lead",
+		"error",
+		"attempts",
+		"column_break_status",
+		"project",
+		"page_id",
+		"page_name",
+		"submitted_on",
+		"person_section",
+		"person_name",
+		"email",
+		"phone",
+		"column_break_person",
+		"answers",
+		"ad_section",
+		"form_id",
+		"ad_id",
+		"column_break_ad",
+		"ad_name",
+		"campaign_name"
+	],
+	"fields": [
+		{
+			"fieldname": "leadgen_id",
+			"fieldtype": "Data",
+			"label": "Meta Lead ID",
+			"reqd": 1,
+			"unique": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "status",
+			"fieldtype": "Select",
+			"label": "Status",
+			"options": "Queued\nCreated\nDuplicate\nFailed\nIgnored",
+			"default": "Queued",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "erp_lead",
+			"fieldtype": "Data",
+			"label": "ERP Lead",
+			"in_list_view": 1,
+			"read_only": 1,
+			"description": "The lead on the ERP site: the new one, or the one that already had the number or email."
+		},
+		{
+			"fieldname": "error",
+			"fieldtype": "Small Text",
+			"label": "Error",
+			"read_only": 1
+		},
+		{
+			"fieldname": "attempts",
+			"fieldtype": "Int",
+			"label": "Attempts",
+			"default": "0",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_status",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "project",
+			"fieldtype": "Link",
+			"label": "Project",
+			"options": "Project",
+			"in_standard_filter": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "page_id",
+			"fieldtype": "Data",
+			"label": "Page ID",
+			"read_only": 1
+		},
+		{
+			"fieldname": "page_name",
+			"fieldtype": "Data",
+			"label": "Page",
+			"in_list_view": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "submitted_on",
+			"fieldtype": "Datetime",
+			"label": "Submitted On",
+			"read_only": 1
+		},
+		{
+			"fieldname": "person_section",
+			"fieldtype": "Section Break",
+			"label": "Person"
+		},
+		{
+			"fieldname": "person_name",
+			"fieldtype": "Data",
+			"label": "Name",
+			"in_list_view": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "email",
+			"fieldtype": "Data",
+			"label": "Email",
+			"read_only": 1
+		},
+		{
+			"fieldname": "phone",
+			"fieldtype": "Data",
+			"label": "Phone",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_person",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "answers",
+			"fieldtype": "Long Text",
+			"label": "Answers",
+			"read_only": 1
+		},
+		{
+			"fieldname": "ad_section",
+			"fieldtype": "Section Break",
+			"label": "Ad"
+		},
+		{
+			"fieldname": "form_id",
+			"fieldtype": "Data",
+			"label": "Form ID",
+			"read_only": 1
+		},
+		{
+			"fieldname": "ad_id",
+			"fieldtype": "Data",
+			"label": "Ad ID",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_ad",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "ad_name",
+			"fieldtype": "Data",
+			"label": "Ad",
+			"read_only": 1
+		},
+		{
+			"fieldname": "campaign_name",
+			"fieldtype": "Data",
+			"label": "Campaign",
+			"read_only": 1
+		}
+	],
+	"in_create": 1,
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-11 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Meta Lead",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"role": "System Manager",
+			"read": 1,
+			"write": 1,
+			"delete": 1,
+			"report": 1,
+			"export": 1
+		}
+	],
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": [],
+	"title_field": "person_name"
+}

@@ -15,6 +15,16 @@ TIMEOUT = 20
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 
 
+def read_secret(doc, fieldname: str = "api_secret") -> str | None:
+    """`doc`'s saved secret, or None. One this site can't decrypt (its encryption key
+    changed) reads as missing: Frappe queues "Failed to decrypt key …" for a toast even
+    when told not to raise, and the page showed it with its HTML."""
+    queued = len(frappe.local.message_log)
+    secret = doc.get_password(fieldname, raise_exception=False)
+    del frappe.local.message_log[queued:]
+    return secret
+
+
 def check_secret_destination(doc, secret_field: str = "api_secret"):
     """Where a saved API secret is sent (`doc.site_url`): over https only (http for a site
     on this machine), and a new address needs the secret typed in again. Agent Managers
@@ -85,7 +95,7 @@ class CRMClient:
         """From the saved settings, or from `settings` while it is being saved: a newly
         typed secret is still plain text there, and get_password reads it or the stored one."""
         settings = settings or frappe.get_single("HD CRM Settings")
-        secret = settings.get_password("api_secret", raise_exception=False)
+        secret = read_secret(settings)
         if not (settings.site_url and settings.api_key and secret):
             raise CRMError(_("Add the CRM site URL, API key and API secret first."))
         return cls(settings.site_url, settings.api_key, secret)

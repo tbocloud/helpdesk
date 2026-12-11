@@ -261,6 +261,20 @@ def can_manage_project(project: str | None, user: str | None = None) -> bool:
     )
 
 
+def can_decide_extra_hours(project: str | None, user: str | None = None) -> bool:
+    """Approves or declines hours over a task's estimate (docs/extra-hours.md): the
+    project's managers and lead, and anyone with the Project Manager role on its team.
+    That role on the team gives no other manager powers. Not coordinators."""
+    user = user or frappe.session.user
+    if can_manage_project(project, user):
+        return True
+    return (
+        bool(project)
+        and PROJECT_MANAGER_ROLE in frappe.get_roles(user)
+        and is_project_member(project, user)
+    )
+
+
 def can_handle_credentials(project: str | None, user: str | None = None) -> bool:
     """Who may see and change a project's client credentials (docs/client-credentials.md):
     System Managers, the project's managers and lead, and the heads of its department

@@ -225,6 +225,15 @@
                 :options="CREATED_BY"
               />
               <FormControl
+                v-if="!isBd"
+                v-model="filters.handed_over"
+                type="select"
+                size="md"
+                class="w-full sm:w-44"
+                :aria-label="__('Handed over')"
+                :options="HANDED_OVER"
+              />
+              <FormControl
                 v-if="view === 'called'"
                 v-model="filters.called"
                 type="select"
@@ -1185,6 +1194,8 @@ const filters = reactive({
   department: queryValue("department"),
   // "me": only the leads they created, whoever owns them now
   created_by: queryValue("created_by"),
+  // "yes": only the leads handed over from another department
+  handed_over: queryValue("handed_over"),
   // the Called tab: when the lead was last called
   called: queryValue("called"),
   // the Follow-up card picked: when the follow-ups are due ("" overdue and today)
@@ -1246,6 +1257,10 @@ function followUpRange(value: string): [string | null, string | null] {
 const CREATED_BY = [
   { label: __("Owned or created"), value: "" },
   { label: __("Created by me"), value: "me" },
+];
+const HANDED_OVER = [
+  { label: __("Any lead"), value: "" },
+  { label: __("Handed over"), value: "yes" },
 ];
 const LAST_CALLED = [
   { label: __("Any time"), value: "" },
@@ -1460,6 +1475,7 @@ const hasFilters = computed(
       filters.segment ||
       filters.department ||
       filters.created_by ||
+      filters.handed_over ||
       filters.called ||
       extra.source ||
       (hasFollowUpDate.value && followUpRange(filters.follow_up_date)[0]) ||
@@ -1505,6 +1521,7 @@ function clearFilters() {
     segment: "",
     department: "",
     created_by: "",
+    handed_over: "",
     called: "",
     due: "",
     follow_up_date: "",
@@ -1697,6 +1714,7 @@ function listFilters() {
       (isBd.value || view.value === "mine") && filters.created_by === "me"
         ? 1
         : null,
+    handed_over: !isBd.value && filters.handed_over === "yes" ? 1 : null,
     due: view.value === "follow_up" ? filters.due || null : null,
     due_from: hasFollowUpDate.value
       ? followUpRange(filters.follow_up_date)[0]
@@ -1930,6 +1948,7 @@ watch(
       segment: queryValue("segment"),
       department: queryValue("department"),
       created_by: queryValue("created_by"),
+      handed_over: queryValue("handed_over"),
       called: queryValue("called"),
       due: queryValue("due"),
       follow_up_date: queryValue("follow_up_date"),
@@ -1947,6 +1966,7 @@ watch(
       filters.segment === wanted.segment &&
       filters.department === wanted.department &&
       filters.created_by === wanted.created_by &&
+      filters.handed_over === wanted.handed_over &&
       filters.called === wanted.called &&
       (wanted.view !== "follow_up" || filters.due === wanted.due) &&
       filters.follow_up_date === wanted.follow_up_date &&
@@ -1962,6 +1982,7 @@ watch(
       segment: wanted.segment,
       department: wanted.department,
       created_by: wanted.created_by,
+      handed_over: wanted.handed_over,
       called: wanted.called,
       due: wanted.due,
       follow_up_date: wanted.follow_up_date,
@@ -2007,6 +2028,7 @@ watch(
         segment: f.segment || undefined,
         department: f.department || undefined,
         created_by: f.created_by || undefined,
+        handed_over: f.handed_over || undefined,
         called: f.called || undefined,
         due: v === "follow_up" ? f.due || undefined : undefined,
         follow_up_date: hasFollowUpDate.value

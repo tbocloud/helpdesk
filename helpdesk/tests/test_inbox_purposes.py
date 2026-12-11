@@ -148,13 +148,15 @@ class PurposesCase(TicketsCase):
 
     def settings(self, **values):
         return enable_chatwoot_bridge(
-            messages_section=1,
-            ticket_every_conversation=1,
-            messages_team=self.team,
-            reopen_hours=24,
-            purpose_sure_percent=70,
-            returning_days=30,
-            **values,
+            **{
+                "messages_section": 1,
+                "ticket_every_conversation": 1,
+                "messages_team": self.team,
+                "reopen_hours": 24,
+                "purpose_sure_percent": 70,
+                "returning_days": 30,
+                **values,
+            }
         )
 
     def purpose(self, label, **values) -> str:
@@ -296,6 +298,33 @@ class TestTheSettings(PurposesCase):
             fields["whatsapp_month_warning"].get("depends_on"), "messages_section"
         )
 
+    def test_purposes_without_a_ticket_for_every_conversation_warn(self):
+        # the owner, 11 Dec 2026: chats are read by purpose only on their Messages tickets
+        title = "Purposes need the Messages tickets"
+        with patch.object(frappe, "msgprint") as shown:
+            self.settings(ticket_every_conversation=0)
+        self.assertIn(title, [c.kwargs.get("title") for c in shown.call_args_list])
+        # said once: a later save that changes none of the switches (Load inboxes) is quiet
+        with patch.object(frappe, "msgprint") as shown:
+            self.settings(ticket_every_conversation=0)
+        self.assertNotIn(title, [c.kwargs.get("title") for c in shown.call_args_list])
+        with patch.object(frappe, "msgprint") as shown:
+            self.settings()
+        self.assertNotIn(title, [c.kwargs.get("title") for c in shown.call_args_list])
+
+    def test_without_the_tickets_a_new_chat_goes_to_a_person(self):
+        # the owner, 11 Dec 2026: never the ERP support chat's questions about an error
+        from helpdesk.test_utils import ai_chat_answer
+
+        with patch.object(frappe, "msgprint"):
+            self.settings(ticket_every_conversation=0)
+        ai = self.say(
+            "Hello", answer=ai_chat_answer("What error do you see?")["response"]
+        )
+        self.assertNotIn("chat", ai.jobs())
+        self.assertEqual(self.public_posts(), [])
+        self.assertEqual(self.row().status, "Open")
+
     def test_no_inbox_job_is_coming_any_more(self):
         from helpdesk import ai_engine
 
@@ -305,6 +334,50 @@ class TestTheSettings(PurposesCase):
 
 
 class TestReading(PurposesCase):
+    def contact(self, channel: str = "Channel::Whatsapp") -> str:
+        """A customer's contact on `channel`: WhatsApp proves the number, a website chat
+        nothing (the bridge sets identity_verified by the channel)."""
+        from helpdesk.test_utils import create_customer
+
+        customer = create_customer(f"Gulf Traders {self.cid}").name
+        make_chat_conversation(
+            self.cid,
+            status="Pending",
+            channel=channel,
+            inbox_id=3,
+            hd_customer=customer,
+        )
+        return customer
+
+    def test_the_reader_hears_a_new_contact_isnt_a_known_customer(self):
+        # the owner, 11 Dec 2026: a first-time contact isn't a customer with an error
+        prompt = self.sales_chat().prompt("inbox_purpose")
+        self.assertIn(inbox_purposes.KNOWN_LINES[False], prompt)
+        self.assertNotIn(inbox_purposes.KNOWN_LINES[True], prompt)
+
+    def test_the_reader_hears_a_known_customer(self):
+        self.contact()
+        prompt = self.sales_chat().prompt("inbox_purpose")
+        self.assertIn(inbox_purposes.KNOWN_LINES[True], prompt)
+
+    def test_a_mail_thread_isnt_called_known_or_not(self):
+        # a mail's From proves nothing, read as a thread in Messages too
+        def chat(channel):
+            return frappe._dict(
+                row=frappe._dict(channel=channel), settings=frappe._dict()
+            )
+
+        self.assertIsNone(
+            inbox_purposes.sender_known(chat(chat_messages.EMAIL_CHANNEL))
+        )
+        self.assertIs(inbox_purposes.sender_known(chat("Channel::Whatsapp")), False)
+
+    def test_a_customer_not_proven_isnt_called_known(self):
+        # a website visitor can type anyone's email
+        self.contact("Channel::WebWidget")
+        prompt = self.sales_chat(channel="Channel::WebWidget").prompt("inbox_purpose")
+        self.assertIn(inbox_purposes.KNOWN_LINES[False], prompt)
+
     def test_the_first_message_is_read_by_its_own_job(self):
         ai = self.say(
             read=reading(
@@ -374,18 +447,20 @@ class TestReading(PurposesCase):
         self.assertFalse(row.purpose)
         self.assertTrue(self.public_posts())
 
-    def test_a_routing_failure_answers_as_without_purposes_even_with_the_fallback_off(
-        self,
-    ):
-        # review of #458: the rollback leaves no purpose, so the bridge answers first as before,
-        # not the fallback purpose's Off mode (a person without an AI word)
+    def test_a_routing_failure_with_the_fallback_off_goes_to_a_person(self):
+        # review of #458 had the bridge answer first here; the owner, 11 Dec 2026: never the ERP
+        # support chat's questions about an error, so the fallback's Off mode: a person, without
+        # an AI word
         frappe.db.set_value(PURPOSE, self.other, "ai_mode", "Off")
         with patch.object(
             inbox_purposes, "route", side_effect=frappe.ValidationError("broken")
         ):
-            self.sales_chat()
-        self.assertFalse(self.row().purpose)
-        self.assertTrue(self.public_posts())
+            ai = self.sales_chat()
+        row = self.row()
+        self.assertFalse(row.purpose)
+        self.assertNotIn("chat", ai.jobs())
+        self.assertEqual(self.public_posts(), [])
+        self.assertEqual(row.status, "Open")
 
     def test_read_again_sees_the_newest_messages(self):
         # review of #458: five greetings, then the question that makes the purpose clear
@@ -1092,22 +1167,39 @@ class TestJobs(PurposesCase):
         self.assertIn(ticket, names)
 
     def test_a_routing_failure_on_a_new_ticket_doesnt_use_the_earlier_purpose(self):
-        # review of #458: the job ticket's purpose, restored by the rollback, isn't the new
-        # ticket's: the chat goes on as without purposes
+        # review of #458: the job ticket's purpose and details, restored by the rollback, aren't
+        # the new ticket's: the fallback's mode answers without them (the owner, 11 Dec 2026),
+        # and the next message is read again
         self.job_chat()
         jobs_ticket = str(self.row().hd_ticket)
+        frappe.db.set_value(
+            chat_messages.CONVERSATION,
+            self.row().name,
+            "details",
+            json.dumps({"Name": "Ravi Applicant"}),
+        )
         frappe.db.set_value(
             "HD Ticket",
             jobs_ticket,
             {"status": "Closed", "status_category": "Resolved"},
         )
+        frappe.db.set_value(PURPOSE, self.other, "ask_for", "Name")
         with patch.object(
             inbox_purposes, "route", side_effect=frappe.ValidationError("broken")
-        ), patch.object(ai_receptionist, "take_turn") as turn:
-            self.sales_chat(message_id=self.mid + 1)
-        self.assertNotEqual(str(self.row().hd_ticket), jobs_ticket)
-        self.assertEqual(self.row().purpose, self.jobs)
-        turn.assert_not_called()
+        ):
+            ai = self.sales_chat(message_id=self.mid + 1)
+        row = self.row()
+        new_ticket = str(row.hd_ticket)
+        self.assertNotEqual(new_ticket, jobs_ticket)
+        self.assertEqual((row.purpose, row.details), (None, None))
+        prompt = ai.prompt("inbox_reply")
+        self.assertIn(f"Purpose of this chat: {self.other}", prompt)
+        self.assertNotIn("Ravi Applicant", prompt)
+        self.assertNotIn("chat", ai.jobs())
+        # read again from the next message
+        self.sales_chat(message_id=self.mid + 2)
+        row = self.row()
+        self.assertEqual((row.purpose, row.purpose_ticket), (self.sales, new_ticket))
 
     def test_a_failed_read_again_keeps_the_tickets_purpose(self):
         # review of #458: the same ticket's purpose stays, and its mode answers
@@ -1193,6 +1285,97 @@ class TestJobs(PurposesCase):
             )
         )
 
+    def finished(self, ticket: str, user: str) -> str:
+        """A finished assignment (Closed) of `user` on the ticket."""
+        return (
+            frappe.get_doc(
+                {
+                    "doctype": "ToDo",
+                    "allocated_to": user,
+                    "reference_type": "HD Ticket",
+                    "reference_name": ticket,
+                    "status": "Closed",
+                    "description": "An earlier step, done",
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+        )
+
+    def test_a_finished_assignment_outside_the_team_isnt_reopened(self):
+        # Frappe's assignment rule reopens every finished assignment when the ticket is saved:
+        # the front desk's would open the job chat to them again
+        from helpdesk.test_utils import make_ticket
+
+        ticket = make_ticket(subject="A job question")
+        name = str(getattr(ticket, "name", ticket))
+        fronts = self.finished(name, self.front)
+        hrs = self.finished(name, self.hr)
+        inbox_purposes.place(
+            name,
+            self.hr_team,
+            inbox_purposes.get(self.jobs),
+            self.hr,
+            {"custom_purpose": self.jobs},
+        )
+        # and at any later save
+        frappe.get_doc("HD Ticket", name).save(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value("ToDo", fronts, "status"), "Cancelled")
+        self.assertFalse(
+            frappe.has_permission(
+                "HD Ticket", doc=frappe.get_doc("HD Ticket", name), user=self.front
+            )
+        )
+        # the team's own stays theirs
+        self.assertNotEqual(frappe.db.get_value("ToDo", hrs, "status"), "Cancelled")
+
+    def test_a_withdrawn_assignment_stays_withdrawn_through_close_and_reopen(self):
+        # review of #463: a rule whose close condition is met closes every ToDo, withdrawn ones
+        # too, and the next save reopens them all
+        from helpdesk.test_utils import make_ticket
+
+        rule = frappe.get_doc(
+            "Assignment Rule",
+            frappe.db.get_value("HD Team", self.hr_team, "assignment_rule"),
+        )
+        rule.close_condition = "status == 'Closed'"
+        rule.save(ignore_permissions=True)
+        ticket = make_ticket(subject="A job question")
+        name = str(getattr(ticket, "name", ticket))
+        fronts = self.finished(name, self.front)
+        inbox_purposes.place(
+            name,
+            self.hr_team,
+            inbox_purposes.get(self.jobs),
+            self.hr,
+            {"custom_purpose": self.jobs},
+        )
+        for status in ("Closed", "Open"):
+            doc = frappe.get_doc("HD Ticket", name)
+            doc.status = status
+            doc.save(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value("ToDo", fronts, "status"), "Cancelled")
+        self.assertFalse(
+            frappe.has_permission(
+                "HD Ticket", doc=frappe.get_doc("HD Ticket", name), user=self.front
+            )
+        )
+
+    def test_a_finished_assignment_stays_for_a_purpose_every_team_sees(self):
+        from helpdesk.test_utils import make_ticket
+
+        ticket = make_ticket(subject="An ERPNext question")
+        name = str(getattr(ticket, "name", ticket))
+        fronts = self.finished(name, self.front)
+        inbox_purposes.place(
+            name,
+            self.sales_team,
+            inbox_purposes.get(self.sales),
+            self.bde,
+            {"custom_purpose": self.sales},
+        )
+        self.assertNotEqual(frappe.db.get_value("ToDo", fronts, "status"), "Cancelled")
+
     def test_a_cv_is_kept_without_a_ticket_for_every_conversation(self):
         # review of #458: purposes on, a person may still set Jobs on a chat's ticket
         self.job_chat()
@@ -1213,6 +1396,24 @@ class TestJobs(PurposesCase):
 
 
 class TestTheReceptionist(PurposesCase):
+    def test_a_first_message_that_cant_be_routed_is_answered_by_the_fallback(self):
+        # the owner, 11 Dec 2026: Other's mode answers, never the ERP support chat's questions
+        # about an error
+        with patch.object(
+            inbox_purposes, "route", side_effect=frappe.ValidationError("broken")
+        ):
+            ai = self.say(
+                "Hello",
+                read=reading(self.sales, 92),
+                answer=reply("Hello! How can we help?", step="question"),
+            )
+        self.assertNotIn("chat", ai.jobs())
+        self.assertIn(f"Purpose of this chat: {self.other}", ai.prompt("inbox_reply"))
+        self.assertEqual(
+            self.public_posts(),
+            [ai_receptionist.DISCLOSURE + "\n\nHello! How can we help?"],
+        )
+
     def test_it_answers_with_the_purposes_instructions_and_knowledge(self):
         ai = self.sales_chat()
         self.assertEqual(
@@ -1648,6 +1849,11 @@ class TestEmail(PurposesCase):
         self.assertIn(self.bde, json.loads(ticket._assign or "[]"))
         # it stays a Support-section ticket, as email always was
         self.assertEqual(ticket.custom_section, "Support")
+
+    def test_an_emails_sender_isnt_called_known_or_not(self):
+        # a mail's From proves nothing
+        _ticket, ai = self.email()
+        self.assertNotIn("The sender:", ai.prompt("inbox_purpose"))
 
     def test_other_accounts_are_left_alone(self):
         ticket, ai = self.email(account=self.other_account)
