@@ -27,6 +27,8 @@ export type Measure =
   | "won"
   | "contacted"
   | "new_leads"
+  | "positive"
+  | "follow_up_required"
   | "meeting_rate"
   | "win_rate";
 
@@ -237,6 +239,20 @@ export const MEASURE_LOOK: Record<
     label: __("New leads"),
     counts: __("Leads created."),
     metric: "new",
+  },
+  positive: {
+    label: __("Positive / Interested"),
+    counts: __(
+      "Leads that moved to Positive / Interested, each once, even if they have moved on since."
+    ),
+    metric: "positive",
+  },
+  follow_up_required: {
+    label: __("Follow-up required"),
+    counts: __(
+      "Leads that moved to Follow-up Required, each once, even if they have moved on since."
+    ),
+    metric: "follow_up_required",
   },
   meeting_rate: {
     label: __("Meeting rate"),

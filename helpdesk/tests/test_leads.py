@@ -478,6 +478,17 @@ class TestLeads(FrappeTestCase):
         )
         self.assertEqual(calls["set_stage"][1]["note"], "Met them")
 
+    def test_a_new_lead_needs_a_mobile_but_no_email(self):
+        self.as_bde()
+        with self.assertRaises(frappe.ValidationError):
+            leads_api.create_lead({"lead_name": "Asha Traders", "email_id": "a@b.co"})
+        self.assertEqual(self.crm.lead_calls, [])
+
+        leads_api.create_lead({"lead_name": "Asha Traders", "mobile_no": "9806902473"})
+        [(method, _post, params)] = self.crm.lead_calls
+        self.assertEqual(method, "create_lead")
+        self.assertNotIn("email_id", params["data"])
+
     def test_closed_won_needs_the_won_amount(self):
         self.as_bde()
         for amount in (None, "", 0, -100):

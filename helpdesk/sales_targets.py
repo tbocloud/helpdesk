@@ -41,6 +41,8 @@ MEASURES = {
     "won": "Number",
     "contacted": "Number",
     "new_leads": "Number",
+    "positive": "Number",
+    "follow_up_required": "Number",
     "meeting_rate": "Percent",
     "win_rate": "Percent",
 }
@@ -52,6 +54,8 @@ OVERVIEW_FIGURES = {
     "won": "won",
     "contacted": "contacted",
     "new_leads": "new",
+    "positive": "positive",
+    "follow_up_required": "follow_up_required",
 }
 # a Text target (a KPI) is ticked off by the person and confirmed by a Sales Head, unless it is
 # information only (where to focus: an industry, a place), which nobody ticks off or counts
@@ -332,7 +336,9 @@ def measured(measure: str, totals: dict, money: dict) -> dict:
     proposal money for `collected`). A rate carries the two figures it divides, so the page
     can show the sum; its `achieved` is None while there is nothing to divide by."""
     if measure in OVERVIEW_FIGURES:
-        return {"achieved": flt(totals.get(OVERVIEW_FIGURES[measure]))}
+        # an ERP site older than the figure doesn't send it: nothing counted, not 0
+        figure = totals.get(OVERVIEW_FIGURES[measure])
+        return {"achieved": None if figure is None else flt(figure)}
     if measure == "collected":
         return {"achieved": flt(money.get("advances"))}
     if measure == "meeting_rate":

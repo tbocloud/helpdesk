@@ -42,7 +42,6 @@
           v-model="form.email_id"
           type="email"
           :label="__('Email')"
-          :required="!props.lead"
           autocomplete="off"
           @blur="checkSoon"
         />
@@ -575,9 +574,7 @@ function payload() {
 
 function validate() {
   if (!form.lead_name.trim()) return __("Give the contact's name.");
-  // a new lead needs both ways to reach them; an existing one may be saved as it is
-  if (!props.lead && !form.email_id.trim())
-    return __("Give the email address.");
+  // a new lead needs a number to call; the email is optional
   if (!props.lead && !form.mobile_no.trim())
     return __("Give the mobile number.");
   if (form.email_id.trim() && !/^\S+@\S+\.\S+$/.test(form.email_id.trim()))

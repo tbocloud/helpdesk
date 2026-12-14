@@ -1434,7 +1434,8 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   loading skeleton, error with Try again, "No leads match" when filtered to nothing, "No
   leads yet" on first use.
 - **New lead** (`LeadFormDialog.vue`, the one primary action on the list): contact name
-  (required), company, email, mobile, source, segment, territory, industry, owner (defaults
+  and mobile (required for a new lead), company, email (optional since 2026-12-14, the
+  owner's ask), source, segment, territory, industry, owner (defaults
   to you on the ERP site), next follow-up and remarks. Opens the new lead when it's created.
   Remarks aren't a lead field: the ERP site's `create_lead` takes only the `data` keys above,
   so the dialog saves them with `add_note` once the lead exists (they're the first entry on

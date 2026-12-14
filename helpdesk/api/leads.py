@@ -1237,9 +1237,7 @@ def create_lead(data: dict | str, allow_duplicate: int | str = 0) -> dict:
     (docs/leads.md, "One lead per number")."""
     require_leads()
     data = parse_data(data)
-    # a new lead needs both ways to reach them (the form says so first)
-    if not (data.get("email_id") or "").strip():
-        frappe.throw(_("Give the email address."), title=_("Email"))
+    # a new lead needs a number to call (the form says so first); the email is optional
     if not (data.get("mobile_no") or "").strip():
         frappe.throw(_("Give the mobile number."), title=_("Mobile"))
     extra = {"allow_duplicate": 1} if cint(allow_duplicate) else {}
