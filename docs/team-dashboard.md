@@ -110,7 +110,8 @@ its tasks' project. Rows without one fall under **No department**.
 ## Score and champion
 
 `score(stats, period)` in `helpdesk/team_dashboard.py` is the single source of truth: the
-dashboard, the stored champions, the AI and the app's Compete screen all use it, with
+dashboard, the stored champions, the AI, the app's Compete screen and the Digital Marketing
+monthly report's productivity score ([dm-monthly-report.md](dm-monthly-report.md)) all use it, with
 `task_weight()` and `task_quality()` for each task. Points (`WEIGHTS`):
 
 | Part | Points |

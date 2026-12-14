@@ -1,12 +1,17 @@
 <template>
-  <!-- one tile for every count: static, a link (`to`) or a toggle (`pressed`) -->
+  <!-- one tile for every count: static, a link (`to`), a toggle (`pressed`) or a
+       button that opens its details (`action`) -->
   <component
-    :is="to ? RouterLink : pressed !== undefined ? NativeButton : 'div'"
+    :is="
+      to ? RouterLink : pressed !== undefined || action ? NativeButton : 'div'
+    "
     v-bind="
       to
         ? { to }
         : pressed !== undefined
         ? { type: 'button', 'aria-pressed': pressed }
+        : action
+        ? { type: 'button', 'aria-haspopup': 'dialog' }
         : {}
     "
     class="flex min-w-0 border border-t-[3px] border-t-[color:var(--accent,var(--cc-blue))] text-left"
@@ -39,7 +44,7 @@
         >{{ label }}</span
       >
       <LucideChevronRight
-        v-if="to && !icon"
+        v-if="(to || action) && !icon"
         class="size-4 shrink-0 text-ink-gray-4"
         aria-hidden="true"
       />
@@ -181,6 +186,8 @@ const props = withDefaults(
     to?: RouteLocationRaw;
     /** makes the tile a toggle button (e.g. a filter); emits click */
     pressed?: boolean;
+    /** makes the tile a button that opens its details in a panel; emits click */
+    action?: boolean;
   }>(),
   {
     tone: "neutral",
@@ -194,7 +201,9 @@ const props = withDefaults(
   }
 );
 
-const interactive = computed(() => !!props.to || props.pressed !== undefined);
+const interactive = computed(
+  () => !!props.to || props.pressed !== undefined || props.action
+);
 
 // brand is not a status tone, so it is handled here, as TaskyBadge does; a
 // neutral tile is the canvas gray

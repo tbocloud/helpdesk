@@ -159,6 +159,13 @@ const portalRoutes = [
     name: "ContentClientReport",
     component: () => import("@/pages/content/ContentClientReport.vue"),
   },
+  // the Digital Marketing Head's monthly report (docs/dm-monthly-report.md)
+  {
+    path: "/content/monthly-report",
+    name: "ContentDmReport",
+    component: () => import("@/pages/content/ContentDmReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeDmReport || { name: "Home" },
+  },
   // the Reach report's and the Delivery report's old addresses
   { path: "/content/reach", redirect: { name: "ContentClientReport" } },
   { path: "/content/report", redirect: { name: "ContentClientReport" } },
@@ -590,6 +597,19 @@ const portalRoutes = [
     name: "CustomerReport",
     component: () => import("@/pages/work/CustomerReport.vue"),
     beforeEnter: () => useAuthStore().canSeeCustomerReport || { name: "Home" },
+  },
+  // the HR and Finance monthly reports (docs/hr-monthly-report.md, docs/finance-monthly-report.md)
+  {
+    path: "/reports/hr",
+    name: "HrReport",
+    component: () => import("@/pages/reports/HrReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
+  {
+    path: "/reports/finance",
+    name: "FinanceReport",
+    component: () => import("@/pages/reports/FinanceReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeFinanceReport || { name: "Home" },
   },
   {
     path: "/support-hours",

@@ -117,10 +117,13 @@ export function useNavigation() {
       (!item.handOverOnly || authStore.canHandOver) &&
       (!item.customerReportOnly || authStore.canSeeCustomerReport) &&
       (!item.divisionOverviewOnly || authStore.canViewDivisionOverview) &&
+      (!item.hrReportOnly || authStore.canSeeHrReport) &&
+      (!item.financeReportOnly || authStore.canSeeFinanceReport) &&
       (!item.salesHeadOnly || authStore.canAssignSalesTargets) &&
       (!item.salesTeamOnly || authStore.canManageSalesTeam) &&
       (!item.ownTargetsOnly || authStore.hasSalesTargets) &&
       (!item.weeklyLeadReportOnly || authStore.hasWeeklyLeadReport) &&
+      (!item.dmReportOnly || authStore.canSeeDmReport) &&
       (!item.salesManagersOnly || seesTeam.value) &&
       (!item.ownDashboardOnly || authStore.hasOwnSalesDashboard) &&
       (!authStore.isContentTeam || CONTENT_TEAM_ROUTES.has(to))

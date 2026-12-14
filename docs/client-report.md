@@ -27,6 +27,9 @@ period, report, **Sync now** and PDF in `pages/content/useSocialReport.ts`, and
 `components/SocialReportFilters.vue` and `components/MetaAccountNotices.vue`.
 Tests: `helpdesk/tests/test_client_report.py`, `helpdesk/tests/test_meta_insights.py`.
 
+The Digital Marketing Head's **Monthly report** ([dm-monthly-report.md](dm-monthly-report.md))
+puts every client side by side for a month, with the same Meta numbers and calendar rules.
+
 ## Who sees it
 
 The same people as the Reach report did: the content team. Its leads (project managers, DM

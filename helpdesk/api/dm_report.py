@@ -1,0 +1,958 @@
+"""The Digital Marketing Head's monthly report (docs/dm-monthly-report.md): the Digital
+department as a whole, each client and each person on the team, for one month against
+the month before, with a PDF.
+
+Every number is read from what the hub already keeps: the content calendar's posts and
+their tasks, the Digital department's tasks, the Meta insights, boosts and lead ads.
+A number the hub has no source for is never shown as 0: `UNAVAILABLE` names it and
+says why, and the page and the PDF show N/A with that reason."""
+
+from collections import Counter, defaultdict
+
+import frappe
+from frappe import _
+from frappe.utils import (
+    add_days,
+    add_months,
+    cint,
+    date_diff,
+    flt,
+    fmt_money,
+    formatdate,
+    get_first_day,
+    get_last_day,
+    getdate,
+    nowdate,
+)
+
+from helpdesk.api.content_performance import members, scored_posts, summarise
+from helpdesk.api.meta_insights import (
+    content_totals,
+    engagement_rate,
+    latest_followers,
+    merged_days,
+    totals,
+    visible_connections,
+)
+from helpdesk.content_team import (
+    DM_COORDINATOR_ROLE,
+    DM_EMPLOYEE_ROLE,
+    DM_HEAD_ROLE,
+    in_content_team,
+    is_dm_head,
+)
+from helpdesk.integrations.meta import connect, insights
+from helpdesk.tasky.permissions import CONTENT_DEPARTMENT, department_heads
+from helpdesk.team_dashboard import assignees, collect, people_info
+from helpdesk.team_dashboard import score as scoreboard_score
+from helpdesk.team_dashboard import send_backs, tally
+from helpdesk.utils import send_report_pdf
+from helpdesk.work_calendar import overdue_cutoff
+from helpdesk.work_reminders import SKIP
+
+# what a post type counts as; the team adds its own types, so they are matched by word
+# (`kind_of`), and anything else is a poster
+POSTER, REEL, VIDEO, WRITTEN = "poster", "reel", "video", "written"
+KINDS = (POSTER, REEL, VIDEO)
+WRITTEN_WORDS = ("article", "newsletter", "blog", "caption", "copy")
+# which content role makes which kind: a designer designs posters, a video editor
+# edits reels and videos; "All" is one task for the whole post
+ROLE_KINDS = {"Designer": (POSTER,), "Video Editor": (REEL, VIDEO)}
+WRITER, SHARED_ROLE, MARKETER = "Writer", "All", "marketer"
+# boosts that spent money
+SPENDING_BOOSTS = ("Active", "Paused", "Completed")
+# how far back the opening follower count may be read from
+FOLLOWER_LOOKBACK_DAYS = 62
+# ratings of a person's performance %, best first
+RATINGS = ((90, "Excellent"), (75, "Good"), (60, "Average"), (0, "Needs improvement"))
+MONTHS_OFFERED = 12
+# the most rows of each kind the page's drill-downs get, so a busy month stays light
+DETAIL_LIMIT = 500
+
+UNAVAILABLE = {
+    "expenses": _(
+        "Expense claims are kept on the ERP site per person, not per department, so the "
+        "hub can't add up the Digital department's expenses."
+    ),
+    "youtube": _("YouTube isn't connected to the hub yet."),
+    "google_business": _("Google Business Profile isn't connected to the hub yet."),
+    "impressions": _(
+        "Meta retired impressions (Instagram April 2025, Pages November 2025); Views "
+        "replace them."
+    ),
+}
+
+
+# ----------------------------------------------------------------- who sees it --
+
+
+def can_see_report(user: str | None = None) -> bool:
+    """The Digital Marketing Head (System Managers too) and the Digital department's
+    heads: the report rates every person, so the rest of the team doesn't see it."""
+    user = user or frappe.session.user
+    if not in_content_team(user):
+        return False
+    return is_dm_head(user) or user in department_heads(CONTENT_DEPARTMENT)
+
+
+def require_access():
+    if not can_see_report():
+        frappe.throw(
+            _("Only the Digital Marketing Head can see the monthly report."),
+            frappe.PermissionError,
+        )
+
+
+# -------------------------------------------------------------------- endpoints --
+
+
+@frappe.whitelist()
+def get_report(month: str | None = None) -> dict:
+    """The month's report (`month` is "2026-12"; this month when not given)."""
+    require_access()
+    return build(month_start(month))
+
+
+@frappe.whitelist()
+def export_pdf(month: str):
+    require_access()
+    report = build(month_start(month))
+    send_report_pdf(
+        "helpdesk/templates/dm_report_pdf.html",
+        {
+            "title": _("Digital Marketing monthly report"),
+            "report": report,
+            # whole sentences here, so the template's formatter can't split one
+            "subtitle": " · ".join(
+                (
+                    month_label(report["first"]),
+                    _("{0} to {1}").format(
+                        formatdate(report["first"]), formatdate(report["last"])
+                    ),
+                    _("compared with {0}").format(
+                        month_label(f"{report['previous_month']}-01")
+                    ),
+                )
+            ),
+            "side_lines": lambda by, on: (
+                _("Confidential: internal management report"),
+                _("Prepared by {0}").format(by),
+                _("Generated {0}").format(on),
+            ),
+            "kind_labels": kind_labels(),
+            "department_cards": department_cards(report),
+            "money": money_text,
+        },
+        f"digital-marketing-report-{report['month']}",
+    )
+
+
+def kind_labels() -> dict:
+    return {POSTER: _("Posters"), REEL: _("Reels"), VIDEO: _("Videos")}
+
+
+def month_label(day) -> str:
+    return getdate(day).strftime("%B %Y")
+
+
+def money_text(amounts: list[dict]) -> str:
+    return (
+        " + ".join(fmt_money(m["amount"], currency=m["currency"]) for m in amounts)
+        or "—"
+    )
+
+
+def department_cards(report: dict) -> list[dict]:
+    """The PDF's number cards, in the page's order; labelled here so a translated
+    string isn't split by the template's formatter."""
+    d = report["department"]
+    t = d["tasks"]
+
+    def pct_text(value):
+        return "—" if value is None else f"{value}%"
+
+    cards = [
+        (_("Active clients"), d["clients"], _("with work, ads, leads or Meta")),
+        (_("Active campaigns"), d["campaigns"], _("named on posts or planned")),
+        (_("Tasks assigned"), t["assigned"], _("due this month")),
+        (_("Tasks completed"), t["completed"], _("{0} on time").format(t["on_time"])),
+        (_("Delayed tasks"), t["delayed"], _("completed after their due date")),
+        (_("Pending tasks"), t["pending"], _("not completed yet")),
+        (_("Overdue tasks"), t["overdue"], _("past their due date")),
+        (
+            _("Team productivity"),
+            pct_text(d["productivity_pct"]),
+            _("of the month's tasks completed"),
+        ),
+        *(
+            (
+                _("{0} delivered").format(label),
+                d["kinds"][kind]["delivered"],
+                _("Planned: {0}").format(d["kinds"][kind]["planned"]),
+            )
+            for kind, label in kind_labels().items()
+        ),
+        (_("Monthly ad spend"), money_text(d["ad_spend"]), _("Meta boosts")),
+        (_("Department expenses"), _("N/A"), UNAVAILABLE["expenses"]),
+        (_("Leads generated"), d["leads"], _("from Meta lead ads")),
+        (
+            _("Department score"),
+            "—" if d["score"] is None else f"{d['score']} / 100",
+            _("{0} last month").format(
+                "—" if d["previous"]["score"] is None else d["previous"]["score"]
+            ),
+        ),
+    ]
+    return [
+        {"label": label, "value": str(value), "sub": sub, "na": value == _("N/A")}
+        for label, value, sub in cards
+    ]
+
+
+def month_start(month: str | None):
+    """The first day of `month`; a month that hasn't started is refused."""
+    today = getdate(nowdate())
+    if not month:
+        return get_first_day(today)
+    try:
+        first = getdate(f"{month}-01")
+    except Exception:
+        frappe.throw(_("Pick a month like 2026-12."))
+    if first > today:
+        frappe.throw(_("That month hasn't started yet."))
+    return first
+
+
+# ---------------------------------------------------------------------- the report --
+
+
+def build(first) -> dict:
+    last = get_last_day(first)
+    previous_first = get_first_day(add_months(first, -1))
+    current = MonthData(first, last)
+    previous = MonthData(previous_first, get_last_day(previous_first))
+    money = Money(first, last)
+    previous_money = Money(previous.first, previous.last)
+    social = Social(first, last)
+    # a client with a connected Meta account is active even in a quiet month: its
+    # followers and reach still belong in the report
+    clients = current.clients() | money.customers() | social.customers()
+    previous_clients = (
+        previous.clients() | previous_money.customers() | social.customers()
+    )
+    return {
+        "month": str(first)[:7],
+        "first": str(first),
+        "last": str(last),
+        "previous_month": str(previous_first)[:7],
+        "months": offered_months(),
+        "insights_enabled": connect.insights_enabled(),
+        "unavailable": UNAVAILABLE,
+        "department": {
+            **current.department(len(clients), money),
+            "previous": previous.department(len(previous_clients), previous_money),
+        },
+        "clients": sorted(
+            (client_row(c, current, money, social) for c in clients),
+            key=lambda r: (-r["planned_total"], r["customer"].casefold()),
+        ),
+        "team": current.team(previous),
+        "details": details(current, money),
+    }
+
+
+def details(month: "MonthData", money: "Money") -> dict:
+    """What lies behind the numbers, for the page's drill-downs: the month's tasks,
+    posts and boosts in short rows (at most DETAIL_LIMIT of each, `truncated` says
+    which were cut)."""
+    tasks = sorted(month.tasks, key=lambda t: (t["due"] or "", t["name"]))
+    posts = sorted(month.posts, key=lambda p: (p["publish_on"], p["name"]))
+    boosts = sorted(money.boosts, key=lambda b: -b["share"])
+    return {
+        "tasks": [
+            {
+                key: t[key]
+                for key in (
+                    "name",
+                    "subject",
+                    "project",
+                    "customer",
+                    "users",
+                    "due",
+                    "completed_on",
+                    "done",
+                    "on_time",
+                    "delayed",
+                    "overdue",
+                    "kind",
+                    "revisions",
+                )
+            }
+            | {"made": made_kind(t)}
+            for t in tasks[:DETAIL_LIMIT]
+        ],
+        "posts": [
+            {
+                "name": p["name"],
+                "title": p["title"],
+                "customer": p["customer"],
+                "kind": p["kind"],
+                "publish_on": p["publish_on"],
+                "timing": p["timing"],
+                "campaign": p["campaign"],
+                "changes": p["changes"],
+            }
+            for p in posts[:DETAIL_LIMIT]
+        ],
+        "boosts": [
+            {
+                "name": b["name"],
+                "customer": b["customer"],
+                "post": b["post"],
+                "status": b["status"],
+                "start_date": str(b["start_date"]),
+                "end_date": str(b["end_date"]) if b["end_date"] else None,
+                "currency": b["currency"] or "",
+                "spend": round(b["share"], 2),
+            }
+            for b in boosts[:DETAIL_LIMIT]
+        ],
+        "campaigns": sorted(
+            (
+                {"customer": customer, "campaign": name}
+                for (customer, _folded), name in month.campaigns().items()
+            ),
+            key=lambda c: ((c["customer"] or "").casefold(), c["campaign"].casefold()),
+        )[:DETAIL_LIMIT],
+        "truncated": [
+            key
+            for key, rows in (("tasks", tasks), ("posts", posts), ("boosts", boosts))
+            if len(rows) > DETAIL_LIMIT
+        ],
+    }
+
+
+def offered_months() -> list[str]:
+    today = getdate(nowdate())
+    return [
+        str(get_first_day(add_months(today, -i)))[:7] for i in range(MONTHS_OFFERED)
+    ]
+
+
+def kind_of(post_type: str | None) -> str:
+    """Poster, reel, video or written, from the post type's name."""
+    name = (post_type or "").casefold()
+    if "reel" in name:
+        return REEL
+    if "video" in name:
+        return VIDEO
+    if any(word in name for word in WRITTEN_WORDS):
+        return WRITTEN
+    return POSTER
+
+
+def pct(part, whole) -> int | None:
+    return round(part * 100 / whole) if whole else None
+
+
+def average(values) -> int | None:
+    values = [v for v in values if v is not None]
+    return round(sum(values) / len(values)) if values else None
+
+
+def rating(performance: int | None) -> str | None:
+    if performance is None:
+        return None
+    return next(label for floor, label in RATINGS if performance >= floor)
+
+
+class MonthData:
+    """A month's content posts and Digital tasks, and what they add up to."""
+
+    def __init__(self, first, last):
+        self.first, self.last = first, last
+        self.posts = scored_posts(first, last)
+        for post in self.posts:
+            post["kind"] = kind_of(post["format"])
+        self.tasks = self.load_tasks()
+
+    def load_tasks(self) -> list[dict]:
+        """The Digital department's tasks and every content post's task due in the
+        month (or, with no due date, made in it), cancelled ones left out."""
+        Task = frappe.qb.DocType("Task")
+        Project = frappe.qb.DocType("Project")
+        Post = frappe.qb.DocType("HD Content Post")
+        start, end = f"{self.first} 00:00:00", f"{self.last} 23:59:59"
+        rows = (
+            frappe.qb.from_(Task)
+            .left_join(Project)
+            .on(Project.name == Task.project)
+            .left_join(Post)
+            .on(Post.name == Task.content_post)
+            .select(
+                Task.name,
+                Task.subject,
+                Task.project,
+                Task["_assign"],
+                Task.status,
+                Task.exp_start_date,
+                Task.exp_end_date,
+                Task.completed_on,
+                Task.creation,
+                Task.content_role,
+                Task.reopen_count,
+                Project.customer.as_("project_customer"),
+                Post.customer.as_("post_customer"),
+                Post.format,
+            )
+            .where(
+                (Project.custom_department == CONTENT_DEPARTMENT)
+                | Task.content_post.isnotnull()
+            )
+            .where(Task.status != "Cancelled")
+            .where(
+                Task.exp_end_date[self.first : self.last]
+                | (Task.exp_end_date.isnull() & Task.creation[start:end])
+            )
+            .run(as_dict=True)
+        )
+        sent_back = send_backs([r.name for r in rows])
+        cutoff = overdue_cutoff()
+        tasks = []
+        for r in rows:
+            done = r.status == "Completed"
+            due = getdate(r.exp_end_date) if r.exp_end_date else None
+            completed = getdate(r.completed_on) if r.completed_on else None
+            began = getdate(r.exp_start_date or r.creation)
+            tasks.append(
+                {
+                    "name": r.name,
+                    "subject": r.subject,
+                    "project": r.project,
+                    "due": str(due) if due else None,
+                    "completed_on": str(completed) if completed else None,
+                    "users": assignees(r._assign),
+                    "customer": r.post_customer or r.project_customer,
+                    "done": done,
+                    "on_time": bool(done and due and completed and completed <= due),
+                    "delayed": bool(done and due and completed and completed > due),
+                    "overdue": bool(not done and due and due < cutoff),
+                    "days": date_diff(completed, began)
+                    if done and completed and completed >= began
+                    else None,
+                    "role": r.content_role,
+                    "kind": kind_of(r.format) if r.format else None,
+                    "revisions": sent_back.get(r.name, 0) + cint(r.reopen_count),
+                }
+            )
+        return tasks
+
+    # --- the department --------------------------------------------------------
+
+    def clients(self) -> set[str]:
+        return {p["customer"] for p in self.posts if p["customer"]} | {
+            t["customer"] for t in self.tasks if t["customer"]
+        }
+
+    def campaigns(self) -> dict[tuple[str, str], str]:
+        """Each client's campaigns in the month: those named on its posts and those
+        planned in the hub (HD Content Campaign) that run in the month, keyed by
+        (customer, name in any case), with the spelling seen first."""
+        named = {}
+        for p in self.posts:
+            if p["campaign"]:
+                named.setdefault(
+                    (p["customer"], p["campaign"].casefold()), p["campaign"]
+                )
+        planned = frappe.get_all(
+            "HD Content Campaign",
+            filters={"status": ["!=", "Completed"]},
+            fields=["customer", "campaign_name", "start_date", "end_date"],
+        )
+        for c in planned:
+            starts = getdate(c.start_date) if c.start_date else self.first
+            ends = getdate(c.end_date) if c.end_date else self.last
+            if starts <= self.last and ends >= self.first:
+                name = " ".join(c.campaign_name.split())
+                named.setdefault((c.customer, name.casefold()), name)
+        return named
+
+    def task_counts(self, tasks: list[dict]) -> dict:
+        done = [t for t in tasks if t["done"]]
+        dated = sum(t["on_time"] or t["delayed"] for t in done)
+        return {
+            "assigned": len(tasks),
+            "completed": len(done),
+            "on_time": sum(t["on_time"] for t in done),
+            "delayed": sum(t["delayed"] for t in done),
+            "pending": len(tasks) - len(done),
+            "overdue": sum(t["overdue"] for t in tasks),
+            "completion_pct": pct(len(done), len(tasks)),
+            "on_time_pct": pct(sum(t["on_time"] for t in done), dated),
+        }
+
+    def kind_counts(self, posts: list[dict]) -> dict:
+        """Posts planned (due in the month) and delivered (published) per kind."""
+        return {
+            kind: {
+                "planned": sum(p["kind"] == kind for p in posts),
+                "delivered": sum(
+                    p["kind"] == kind and p["timing"] in ("On time", "Late")
+                    for p in posts
+                ),
+            }
+            for kind in KINDS
+        }
+
+    def department(self, clients: int, money: "Money") -> dict:
+        tasks = self.task_counts(self.tasks)
+        delivery = summarise(self.posts)
+        approval = approval_rate(self.posts)
+        parts = [
+            {
+                "key": "completion",
+                "label": _("Tasks completed"),
+                "value": tasks["completion_pct"],
+            },
+            {
+                "key": "on_time",
+                "label": _("Tasks on time"),
+                "value": tasks["on_time_pct"],
+            },
+            {
+                "key": "delivery",
+                "label": _("Content delivery score"),
+                "value": delivery["avg_score"],
+            },
+            {
+                "key": "approval",
+                "label": _("Client approval rate"),
+                "value": approval["rate"],
+            },
+        ]
+        return {
+            "clients": clients,
+            "campaigns": len(self.campaigns()),
+            "tasks": tasks,
+            "productivity_pct": tasks["completion_pct"],
+            "kinds": self.kind_counts(self.posts),
+            "ad_spend": money.spend_total(),
+            "leads": money.leads_total(),
+            "score": average(p["value"] for p in parts),
+            "score_parts": parts,
+        }
+
+    # --- the team --------------------------------------------------------------
+
+    def person_tasks(self) -> dict[str, list[dict]]:
+        mine = defaultdict(list)
+        for t in self.tasks:
+            for user in t["users"]:
+                mine[user].append(t)
+        return mine
+
+    def person_posts(self) -> dict[str, list[dict]]:
+        mine = defaultdict(list)
+        for p in self.posts:
+            for user in members(p) - set(SKIP):
+                mine[user].append(p)
+        return mine
+
+    def performance(self, tasks: list[dict]) -> int | None:
+        """A person's %: the average of their completion and on-time rates."""
+        counts = self.task_counts(tasks)
+        return average((counts["completion_pct"], counts["on_time_pct"]))
+
+    def team(self, previous: "MonthData") -> list[dict]:
+        tasks_of, posts_of = self.person_tasks(), self.person_posts()
+        previous_tasks = previous.person_tasks()
+        users = sorted(set(tasks_of) | set(posts_of))
+        info = people_info(users)
+        designations = designations_of(users)
+        scores = productivity_scores(self.first, self.last)
+        rows = []
+        for user in users:
+            tasks, posts = tasks_of.get(user, []), posts_of.get(user, [])
+            done = [t for t in tasks if t["done"]]
+            days = [t["days"] for t in done if t["days"] is not None]
+            current = self.performance(tasks)
+            before = (
+                previous.performance(previous_tasks[user])
+                if previous_tasks.get(user)
+                else None
+            )
+            rows.append(
+                {
+                    "user": user,
+                    "name": (info.get(user) or {}).get("name") or user,
+                    "image": (info.get(user) or {}).get("image"),
+                    "designation": designations.get(user),
+                    "clients": len(
+                        {t["customer"] for t in tasks if t["customer"]}
+                        | {p["customer"] for p in posts if p["customer"]}
+                    ),
+                    "tasks": self.task_counts(tasks),
+                    **made_by(done),
+                    "campaigns": len(
+                        {
+                            (p["customer"], p["campaign"])
+                            for p in posts
+                            if p["campaign"] and user in p["team"][MARKETER]
+                        }
+                    ),
+                    "revisions": sum(t["revisions"] for t in tasks),
+                    "avg_days": round(sum(days) / len(days), 1) if days else None,
+                    "productivity_score": scores.get(user),
+                    "performance": current,
+                    "rating": rating(current),
+                    "previous_performance": before,
+                }
+            )
+        rows.sort(key=lambda r: (r["performance"] is None, -(r["performance"] or 0)))
+        return rows
+
+
+def made_by(done: list[dict]) -> dict:
+    """Posters designed, reels and videos edited and content written, from the person's
+    completed content tasks."""
+    counts = Counter(made_kind(t) for t in done)
+    return {
+        "posters": counts[POSTER],
+        "reels": counts[REEL],
+        "videos": counts[VIDEO],
+        "written": counts[WRITTEN],
+    }
+
+
+def made_kind(task: dict) -> str | None:
+    """What a content task makes, by its role: a designer's task on a poster is a poster
+    designed, a video editor's on a reel a reel edited, a writer's any content written;
+    "All" is the whole post. None when the role doesn't make the post's kind."""
+    role, kind = task["role"], task["kind"]
+    if role == WRITER or (role == SHARED_ROLE and kind == WRITTEN):
+        return WRITTEN
+    if kind in KINDS and (role == SHARED_ROLE or kind in ROLE_KINDS.get(role, ())):
+        return kind
+    return None
+
+
+def designations_of(users: list[str]) -> dict[str, str]:
+    """The person's Employee designation where the site keeps one, else their content
+    role on the calendar (Writer, Designer...)."""
+    from helpdesk.api.performance import employee_details
+
+    found = {u: r.get("designation") for u, r in employee_details(users).items()}
+    roles = frappe.get_all(
+        "Has Role",
+        filters={
+            "parenttype": "User",
+            "parent": ["in", users],
+            "role": ["in", [DM_HEAD_ROLE, DM_COORDINATOR_ROLE, DM_EMPLOYEE_ROLE]],
+        },
+        fields=["parent", "role"],
+    )
+    for r in roles:
+        found[r.parent] = found.get(r.parent) or r.role
+    return {u: d for u, d in found.items() if d}
+
+
+def productivity_scores(first, last) -> dict[str, float]:
+    """Each person's Scoreboard score for the month (docs/team-dashboard.md), so the
+    report and the Scoreboard never disagree."""
+    data = collect(first, last, with_overdue=getdate(last) >= getdate(nowdate()))
+    stats = tally(data, lambda row: "all").get("all", {})
+    return {user: scoreboard_score(s, "month")["score"] for user, s in stats.items()}
+
+
+def approval_rate(posts: list[dict]) -> dict:
+    """Of the posts the client decided on, the share approved without asking for
+    changes."""
+    decided = [p for p in posts if p["client_decided"] or p["changes"]]
+    first_time = sum(not p["changes"] for p in decided)
+    return {
+        "decided": len(decided),
+        "first_time": first_time,
+        "rate": pct(first_time, len(decided)),
+    }
+
+
+# ------------------------------------------------------------ ads, leads, spend --
+
+
+class Money:
+    """The month's boost spend and lead-ad leads, per client."""
+
+    def __init__(self, first, last):
+        self.first, self.last = first, last
+        self.spend = self.load_spend()
+        self.leads = self.load_leads()
+
+    def load_spend(self) -> dict[str, dict[str, float]]:
+        """{customer: {currency: spend}}. Meta reports a boost's spend for its whole run,
+        so a boost that ran over two months has it shared by the days in each."""
+        boosts = frappe.get_all(
+            "HD Meta Boost",
+            filters={
+                "status": ["in", SPENDING_BOOSTS],
+                "start_date": ["<=", self.last],
+                "spend": [">", 0],
+            },
+            fields=[
+                "name",
+                "customer",
+                "currency",
+                "spend",
+                "start_date",
+                "end_date",
+                "post",
+                "status",
+            ],
+        )
+        out = defaultdict(lambda: defaultdict(float))
+        self.boosts = []
+        for b in boosts:
+            starts = getdate(b.start_date)
+            ends = getdate(b.end_date) if b.end_date else max(starts, self.last)
+            if ends < self.first:
+                continue
+            days = date_diff(ends, starts) + 1
+            inside = date_diff(min(ends, self.last), max(starts, self.first)) + 1
+            share = flt(b.spend) * inside / days
+            out[b.customer or ""][b.currency or ""] += share
+            self.boosts.append({**b, "share": share})
+        return out
+
+    def load_leads(self) -> dict[str, int]:
+        if not frappe.db.table_exists("HD Meta Lead"):
+            return {}
+        Lead = frappe.qb.DocType("HD Meta Lead")
+        Project = frappe.qb.DocType("Project")
+        rows = (
+            frappe.qb.from_(Lead)
+            .left_join(Project)
+            .on(Project.name == Lead.project)
+            .select(Project.customer, Lead.name)
+            .where(Lead.submitted_on[f"{self.first} 00:00:00":f"{self.last} 23:59:59"])
+            .where(Lead.status != "Ignored")
+            .run(as_dict=True)
+        )
+        counts = defaultdict(int)
+        for r in rows:
+            counts[r.customer or ""] += 1
+        return counts
+
+    def customers(self) -> set[str]:
+        return {c for c in (*self.spend, *self.leads) if c}
+
+    @staticmethod
+    def as_list(by_currency: dict) -> list[dict]:
+        return [
+            {"currency": c, "amount": round(a, 2)}
+            for c, a in sorted(by_currency.items())
+            if a
+        ]
+
+    def spend_total(self) -> list[dict]:
+        total = defaultdict(float)
+        for by_currency in self.spend.values():
+            for currency, amount in by_currency.items():
+                total[currency] += amount
+        return self.as_list(total)
+
+    def leads_total(self) -> int:
+        return sum(self.leads.values())
+
+    def campaign_spend(self, post_campaign: dict[str, str]) -> dict:
+        """{campaign: {currency: spend}} of the boosts of each campaign's posts."""
+        out = defaultdict(lambda: defaultdict(float))
+        for b in self.boosts:
+            campaign = post_campaign.get(b["post"])
+            if campaign:
+                out[campaign][b["currency"] or ""] += b["share"]
+        return out
+
+
+# ---------------------------------------------------------------------- social --
+
+
+class Social:
+    """Each client's Facebook and Instagram numbers for the month, from the nightly
+    Meta sync (docs/meta-insights.md), with all its accounts added together."""
+
+    def __init__(self, first, last):
+        self.first, self.last = first, last
+        self.connections = [c for c in visible_connections() if c.customer]
+        projects = [c.project for c in self.connections]
+        self.days = (
+            frappe.get_all(
+                insights.DAILY,
+                filters={
+                    "project": ["in", projects],
+                    "day": [
+                        "between",
+                        [add_days(first, -FOLLOWER_LOOKBACK_DAYS), last],
+                    ],
+                },
+                fields=[
+                    "project",
+                    "platform",
+                    "day",
+                    "follows",
+                    "unfollows",
+                    "followers",
+                    "reach",
+                    "views",
+                    "engagements",
+                    "profile_visits",
+                    "link_clicks",
+                    "messages",
+                ],
+                order_by="day asc",
+            )
+            if projects
+            else []
+        )
+        self.posts = (
+            frappe.get_all(
+                insights.POSTS,
+                filters={
+                    "project": ["in", projects],
+                    "posted_on": ["between", [f"{first} 00:00:00", f"{last} 23:59:59"]],
+                },
+                fields=[
+                    "project",
+                    "platform",
+                    "kind",
+                    "reach",
+                    "views",
+                    "reactions",
+                    "comments",
+                    "shares",
+                    "saves",
+                    "interactions",
+                ],
+            )
+            if projects
+            else []
+        )
+
+    def customers(self) -> set[str]:
+        return {c.customer for c in self.connections}
+
+    def of(self, customer: str) -> dict | None:
+        projects = {c.project for c in self.connections if c.customer == customer}
+        if not projects:
+            return None
+        days = merged_days([d for d in self.days if d.project in projects])
+        for d in days:
+            d.day = getdate(d.day)
+        posts = [p for p in self.posts if p.project in projects]
+        month = [d for d in days if d.day >= self.first]
+        platforms = {}
+        for platform in (insights.INSTAGRAM, insights.FACEBOOK):
+            opening = latest_followers(
+                [d for d in days if d.platform == platform and d.day < self.first]
+            )
+            closing = latest_followers([d for d in month if d.platform == platform])
+            platforms[platform] = {
+                "opening": opening,
+                "closing": closing,
+                "growth": closing - opening
+                if opening is not None and closing is not None
+                else None,
+            }
+        month_totals = totals(month)
+        content = content_totals(posts)
+        return {
+            "accounts": len(projects),
+            "synced": bool(days),
+            "platforms": platforms,
+            "reach": month_totals["reach"],
+            "views": month_totals["views"],
+            "engagements": month_totals["engagements"],
+            "profile_visits": month_totals["profile_visits"],
+            "link_clicks": month_totals["link_clicks"],
+            "engagement_rate": engagement_rate(posts),
+            "likes": content["likes"],
+            "comments": content["comments"],
+            "shares": content["shares"],
+        }
+
+
+# ---------------------------------------------------------------------- clients --
+
+
+def client_row(customer: str, month: MonthData, money: Money, social: Social) -> dict:
+    posts = [p for p in month.posts if p["customer"] == customer]
+    tasks = [t for t in month.tasks if t["customer"] == customer]
+    delivery = summarise(posts)
+    spend = money.spend.get(customer, {})
+    leads = money.leads.get(customer, 0)
+    return {
+        "customer": customer,
+        "social": social.of(customer),
+        "leads": leads,
+        "target": monthly_target(customer),
+        "published": delivery["published"],
+        "planned_total": len(posts),
+        "kinds": month.kind_counts(posts),
+        "ad_spend": Money.as_list(spend),
+        "cost_per_lead": [
+            {"currency": c, "amount": round(a / leads, 2)}
+            for c, a in spend.items()
+            if a
+        ]
+        if leads
+        else [],
+        "campaigns": client_campaigns(customer, posts, money),
+        "approval": approval_rate(posts),
+        "pending": {
+            "posts": delivery["missed"] + delivery["upcoming"],
+            "missed": delivery["missed"],
+            "tasks": sum(not t["done"] for t in tasks),
+        },
+        "score": delivery["avg_score"],
+        "on_time_pct": delivery["on_time_pct"],
+    }
+
+
+def monthly_target(customer: str) -> int | None:
+    """The posts a month the client's content packages promise; None without one."""
+    total = sum(
+        cint(n)
+        for n in frappe.get_all(
+            "HD Content Package",
+            filters={"customer": customer, "enabled": 1},
+            pluck="posts_per_month",
+        )
+    )
+    return total or None
+
+
+def client_campaigns(customer: str, posts: list[dict], money: Money) -> list[dict]:
+    """Each campaign on the client's posts: posts planned, published and on time, and
+    what its posts' boosts spent. Names that differ only in case are one campaign,
+    under the spelling seen first."""
+    by_campaign = defaultdict(list)
+    spelling = {}
+    for p in posts:
+        if p["campaign"]:
+            key = p["campaign"].casefold()
+            spelling.setdefault(key, p["campaign"])
+            by_campaign[key].append(p)
+    spend = money.campaign_spend(
+        {p["name"]: p["campaign"].casefold() for p in posts if p["campaign"]}
+    )
+    rows = []
+    for key, mine in sorted(by_campaign.items(), key=lambda kv: -len(kv[1])):
+        delivery = summarise(mine)
+        rows.append(
+            {
+                "campaign": spelling[key],
+                "planned": len(mine),
+                "published": delivery["published"],
+                "on_time_pct": delivery["on_time_pct"],
+                "ad_spend": Money.as_list(spend.get(key, {})),
+            }
+        )
+    return rows

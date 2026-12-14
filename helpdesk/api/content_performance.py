@@ -71,6 +71,8 @@ def period_posts(start, end, customer: str | None = None) -> list[dict]:
             Post.designer,
             Post.marketer,
             Post.video_editor,
+            Post.campaign,
+            Post.client_decided_on,
         )
         .where(Post.publish_on[f"{start} 00:00:00":f"{end} 23:59:59"])
         .where(Post.status != "Cancelled")
@@ -215,6 +217,8 @@ def scored_posts(start, end, customer: str | None = None) -> list[dict]:
                 "changes": n,
                 "times_postponed": p.times_postponed or 0,
                 "score": score(t, n),
+                "campaign": " ".join((p.campaign or "").split()),
+                "client_decided": bool(p.client_decided_on),
                 "team": team_of(frappe._dict(p, extra_team=extras.get(p.name, []))),
             }
         )

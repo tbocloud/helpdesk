@@ -1,0 +1,203 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, add_months, get_first_day, get_last_day, today
+
+from helpdesk.api import hr_report
+from helpdesk.integrations.crm.client import CRMError
+from helpdesk.team_dashboard import clear_cache
+from helpdesk.test_utils import (
+    FakeCRM,
+    create_agent,
+    enable_leads,
+    hold_commits,
+    make_done_task,
+    make_hd_leave,
+    make_hr_data,
+    make_planned_task,
+    make_project,
+    make_timesheet,
+    run_as_user,
+)
+from helpdesk.work_hours import max_hours
+
+HR = "hr-report-hr@example.com"
+WORKER = "hr-report-worker@example.com"
+OUTSIDER = "hr-report-outsider@example.com"
+FROM_SETTINGS = "helpdesk.integrations.crm.client.CRMClient.from_settings"
+OLDER_ERP = CRMError(
+    "x", 417, "Failed to get method for command tbo_smart.api.hub_reports.x"
+)
+
+
+class TestHrReport(FrappeTestCase):
+    def setUp(self):
+        hold_commits(self)
+        self.addCleanup(frappe.set_user, "Administrator")
+        clear_cache()
+        self.addCleanup(clear_cache)
+        create_agent(HR, "Hira", "HR")
+        frappe.get_doc("User", HR).add_roles("Agent Manager")
+        create_agent(WORKER, "Wafa", "Worker")
+        create_agent(OUTSIDER, "Omar", "Outsider")
+        enable_leads()
+        self.crm = FakeCRM()
+        patcher = patch(FROM_SETTINGS, return_value=self.crm)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # last month: over, so every task in it is due
+        self.first = get_first_day(add_months(today(), -1))
+        self.month = self.first.strftime("%Y-%m")
+        self.days = [
+            add_days(self.first, i)
+            for i in range((get_last_day(self.first) - self.first).days + 1)
+            if max_hours(add_days(self.first, i))
+        ]
+        self.project = make_project("HR Report Project").name
+
+    def work(self):
+        """One task done on time, one done two days late and one still open past its
+        due date, all Wafa's; 3 billable hours and 1 internal on her first working day,
+        and a day of leave on her second."""
+        d1, d2, d3 = self.days[:3]
+        make_done_task(self.project, "On time", WORKER, d1, due=d2)
+        make_done_task(self.project, "Late", WORKER, add_days(d1, 2), due=d1)
+        make_planned_task(self.project, "Still open", WORKER, 3, d3)
+        run_as_user(WORKER, lambda: make_timesheet(self.project, 3, f"{d1} 10:00:00"))
+        run_as_user(
+            WORKER,
+            lambda: make_timesheet(self.project, 1, f"{d1} 14:00:00", billable=0),
+        )
+        make_hd_leave(WORKER, d2, d2)
+
+    def report(self):
+        return run_as_user(HR, lambda: hr_report.get_report(self.month))
+
+    def person(self, report, user=WORKER):
+        return next(p for p in report["people"] if p["user"] == user)
+
+    def test_only_admins_managers_and_hr_see_it(self):
+        self.assertTrue(hr_report.can_see_report(HR))
+        self.assertFalse(hr_report.can_see_report(OUTSIDER))
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, lambda: hr_report.get_report(self.month))
+
+    def test_a_persons_tasks_time_and_leave(self):
+        self.work()
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+        p = self.person(self.report())
+        self.assertEqual(
+            (p["assigned"], p["completed"], p["on_time"], p["late"], p["overdue"]),
+            (3, 2, 1, 1, 1),
+        )
+        self.assertEqual((p["timely_pct"], p["avg_delay"]), (50, 2))
+        self.assertEqual((p["hours"], p["billable_pct"]), (4, 75))
+        self.assertEqual((p["leave_days"], p["leave_instances"]), (1, 1))
+        self.assertEqual(p["projects"], 1)
+        # one of the month's working days is leave, so it isn't owed a timesheet
+        self.assertEqual(p["compliance_pct"], round(100 / (len(self.days) - 1)))
+        self.assertIsNone(p["salary"])
+
+    def test_someone_without_work_is_unrated_not_zero(self):
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+        p = self.person(self.report(), OUTSIDER)
+        self.assertEqual((p["score"], p["level"]), (None, None))
+
+    def test_an_older_erp_site_leaves_the_hubs_numbers(self):
+        self.work()
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+        report = self.report()
+        self.assertFalse(report["erp"]["available"])
+        self.assertIn("TBO Smart", report["erp"]["reason"])
+        project = next(p for p in report["projects"] if p["project"] == self.project)
+        self.assertEqual((project["month_hours"], project["cost"]), (4, None))
+        leave = next(r for r in report["leaves"] if r["user"] == WORKER)
+        self.assertEqual((leave["days"], leave["balance"]), (1, None))
+
+    def test_erp_salaries_cost_the_projects(self):
+        self.work()
+        self.crm.lead_answers["get_hr_data"] = make_hr_data(
+            WORKER, self.project, salary=17600, amount=10000
+        )
+        report = self.report()
+        [(post, params)] = [
+            (post, params)
+            for name, post, params in self.crm.lead_calls
+            if name == "get_hr_data"
+        ]
+        self.assertFalse(post)
+        self.assertEqual(params["acting_user"], HR)
+        self.assertIn(self.project, params["hub_projects"])
+
+        p = self.person(report)
+        self.assertEqual((p["department"], p["salary"]), ("Delivery", 17600))
+        project = next(x for x in report["projects"] if x["project"] == self.project)
+        month_hours = sum(
+            max_hours(add_days(self.first, i))
+            for i in range((get_last_day(self.first) - self.first).days + 1)
+        )
+        cost = round(4 * 17600 / month_hours, 2)
+        self.assertEqual(project["cost"], cost)
+        self.assertEqual(project["margin"], round(10000 - cost, 2))
+        self.assertEqual(project["status_label"], "healthy")
+        self.assertEqual(p["work_value"], 10000)
+        leave = next(r for r in report["leaves"] if r["user"] == WORKER)
+        self.assertEqual(leave["leaves"][0]["reason"], "Fever")
+        self.assertEqual(leave["balance"], {"Casual Leave": 7})
+
+    def test_without_salary_access_costs_stay_restricted(self):
+        self.work()
+        answer = make_hr_data(WORKER, self.project, salary=17600, amount=10000)
+        answer["access"]["salaries"] = False
+        answer["salaries"] = None
+        self.crm.lead_answers["get_hr_data"] = answer
+        report = self.report()
+        project = next(x for x in report["projects"] if x["project"] == self.project)
+        self.assertEqual((project["cost"], project["costs"]), (None, None))
+        self.assertIsNone(self.person(report)["salary"])
+        self.assertIn("salary access", report["review"][3]["note"])
+
+    def test_the_review_is_five_reports_of_figures(self):
+        self.work()
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+        review = self.report()["review"]
+        self.assertEqual(
+            [part["key"] for part in review],
+            ["performance", "attendance", "tasks", "cost", "workload"],
+        )
+        tasks = {r["label"]: r for r in review[2]["rows"]}
+        self.assertEqual(
+            (tasks["Still overdue"]["value"], tasks["Still overdue"]["tone"]),
+            ("1", "danger"),
+        )
+        # every row opens the people, tasks or projects behind it
+        self.assertEqual(tasks["Still overdue"]["drill"], "overdue")
+        self.assertTrue(all(r["drill"] for part in review for r in part["rows"]))
+        self.assertIn("ERP site", review[3]["note"])
+
+    def test_the_headcount_is_the_active_employee_records(self):
+        self.crm.lead_answers["get_hr_data"] = make_hr_data(
+            WORKER, self.project, salary=17600, amount=10000
+        )
+        report = self.report()
+        self.assertEqual(report["summary"]["employees"], 1)
+        self.assertEqual(report["erp"]["employees_from"], "erp")
+        # the people listed are the Employees, not every agent account
+        self.assertEqual([p["user"] for p in report["people"]], [WORKER])
+        [(_post, params)] = [
+            (post, params)
+            for name, post, params in self.crm.lead_calls
+            if name == "get_hr_data"
+        ]
+        self.assertNotIn("users", params)
+
+    def test_without_employee_records_the_headcount_is_unknown(self):
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+        report = self.report()
+        if frappe.db.count("Employee", {"status": "Active"}):
+            self.skipTest("this site keeps its own Employee records")
+        self.assertIsNone(report["summary"]["employees"])
+        self.assertIsNone(report["erp"]["employees_from"])
+        # the agents are still listed, for their work
+        self.assertIn(OUTSIDER, [p["user"] for p in report["people"]])

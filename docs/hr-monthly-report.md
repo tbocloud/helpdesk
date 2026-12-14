@@ -1,0 +1,120 @@
+# HR monthly report
+
+Reports → HR report (`/reports/hr`, route `HrReport`): every active agent's tasks, time,
+leave and cost for one month against the month before, with a PDF. It follows the
+"HR Department Monthly Performance Report" template (74 items in 7 sections). Its siblings
+are the Digital Marketing report ([dm-monthly-report.md](dm-monthly-report.md)) and the
+Finance report ([finance-monthly-report.md](finance-monthly-report.md)), each its own item
+under Reports in the sidebar.
+
+## Who sees it
+
+`hr_report.can_see_report` = `performance.sees_everyone`: tasky admins, System Managers,
+Agent Managers, HR Managers and HR Users (`can_see_hr_report` in `auth.get_user`,
+`canSeeHrReport` in the store; the route, the sidebar item and both endpoints check it).
+
+The ERP site decides the rest, as the signed-in person (`acting_user`):
+
+- the ERP part at all: HR Manager, HR User or System Manager there;
+- leave reasons: the same roles (`access.leave_reasons`);
+- salaries and everything priced from them (project cost, margin, salary vs value of
+  work): HR Manager or System Manager there (`access.salaries`).
+
+Without them the page and the PDF say "Restricted" / "HR only", never 0.
+
+## Where the numbers come from
+
+| Part | Source |
+| --- | --- |
+| Total employees and the people listed | the active Employee records: the ERP site's (`get_hr_data` sent without `users`, so all of them), else the hub's own Employee records (none today). Without either the headcount reads "—" with the reason and the people table falls back to the active agents, for their work. An Employee's hub work is found through its user; one without a hub account is listed with none. Last month's headcount: the same records that had joined by then |
+| Team (team-wise timeliness) | the department, else the person's first enabled HD Team |
+| Tasks | Tasks with an assignee due in the month (or, with no due date, made in it), cancelled left out: the Digital report's rule for every department |
+| Hours | `team_dashboard.logged_hours` (a day never counts for more than the work day), so the report and the Scoreboard agree |
+| Billable | the share of the month's logged hours with `custom_billable` |
+| Overtime | per person and day, what was logged past `work_hours.max_hours(day)` (raw hours) |
+| Working days | days of the month (up to today for this month) with `max_hours(day) > 0`: the hub calendar's weekly offs, Saturdays off and holidays excluded |
+| Leave | HD Leave (the ERP's approved leave, mirrored), counted on working days, half days 0.5; the ERP's Leave Applications (type, reason) when it answers |
+| Balances, attendance, salaries, project amounts | TBO Smart `hub_reports.get_hr_data` (docs/hub-leads-api.md §2.36) |
+
+An ERP site without the method answers nothing (`call_if_deployed` → None) and the page
+says the ERP needs the latest TBO Smart; a refused or unreachable one gives its reason. The
+hub's own numbers show either way. The previous month is hub-only (no second ERP call).
+
+## The formulas
+
+- **Timely completion %** = on time ÷ (on time + late), over completed tasks with a due date.
+- **Average delay** = mean days late of the tasks completed late.
+- **Overdue now** = open tasks of the month due before `work_calendar.overdue_cutoff()`.
+- **Available hours** = the working days' hours less the hours of leave on them.
+- **Utilization %** = hours ÷ available hours.
+- **Timesheet compliance %** = working days with a timesheet ÷ working days not on leave.
+- **Rework rate** = completed tasks sent back on review or reopened ÷ completed.
+- **Performance score** (0–100) = average of completion %, timely % and compliance %
+  (the ones that exist); none for someone with no tasks and no hours. Levels are the
+  Digital report's `RATINGS`: 90 Excellent, 75 Good, 60 Average, else Needs improvement.
+  The team's score averages the people who had tasks or hours.
+- **Workload**: tasks against the team's average; ≥ 1.5× heavy, ≤ 0.5× light.
+- **Top performers**: the 3 best scores among people with tasks. **Needs support**: score
+  below 60 with tasks, or 3+ overdue; with the reasons.
+- **Hour cost** = monthly gross ÷ the whole month's work hours.
+- **Project cost (month)** = Σ person's hours on it × their hour cost.
+- **Project value (month)**: a Monthly project's amount (the TBO Proposal's quotation
+  grand total; Monthly when a quotation item's UOM is monthly); a fixed one spread over its
+  expected months (`month_diff`), unknown without both dates.
+- **Margin** = value − cost; **cost ratio** = cost ÷ value. Up to 70% healthy, up to 100%
+  tight, above it a loss.
+- **Value of work** (per person) = Σ project value × their share of its hours this month.
+- **Estimated vs actual hours**: the project's tasks' `custom_estimated_hours` against all
+  hours ever logged on it.
+
+## Section 7: the review
+
+`hr_report.review()` gives items 67–71 as a report, not prose: for each summary (overall
+employee performance, attendance and leave, task completion and delay, project cost
+efficiency, workload and utilization) its figures this month and last month, a tone only
+where the colour says how it went (with the figure beside it), and a note only where a
+figure needs a name or a reason (projects that lost money, the heaviest loads, why costs
+are missing). Worked out from the numbers above, no AI. Items 72–74 (observations, areas to
+improve, next month's priorities) are left out on purpose. The page shows a card with a
+small table per summary; the PDF the same cards, three to a row.
+
+Each row carries a `drill` key (`ReviewDrill` in `hrReport.ts`). On the page a row is a
+button that opens the side panel with what is behind the figure: rows that match an
+Overview tile (score, leave, tasks due, late, overdue, on time, hours) open that tile's
+panel; the rest open their own list — the people rated, those rated Good or better, days
+with a timesheet per person (lowest first), the finished tasks, people with work sent back,
+the projects (all, costed, healthy, tight, loss; with no costs the panel says why),
+available hours used, overtime and heavy loads per person. The card grid is
+`desk/src/pages/reports/ReviewCards.vue`, shared with the Finance review.
+
+## The page
+
+`desk/src/pages/reports/HrReport.vue`, sections in `desk/src/pages/reports/hr/`
+(Overview, People, Leave, Timeliness, Projects, Metrics, Review), types and formatting in
+`hr/hrReport.ts`. Query: `?month=YYYY-MM&section=`. Tiles, names and projects open
+`SlideOver` with `DrillList` rows: the tasks behind a count, a person's figures and tasks,
+a project's cost per person and its tasks. All states: loading, error with retry, the ERP
+notice, empty sections.
+
+## PDF
+
+`export_pdf(month)` renders `helpdesk/templates/hr_report_pdf.html` through
+`helpdesk.utils.send_report_pdf` (tables only, for wkhtmltopdf). Every translated sentence
+is built in Python (`pdf_parts`), so the template's formatter can't split one.
+
+## Tests
+
+`helpdesk/tests/test_hr_report.py` (FakeCRM for the ERP; `make_hr_data` in
+`helpdesk/test_utils.py`): access, a person's tasks/time/leave, unrated idle people, an
+older ERP, salary-priced project cost and value of work, restricted salaries, the review.
+
+
+## The drill-down panel
+
+Every number that opens `SlideOver` shows the same plain panel (shared by the three monthly
+reports: `desk/src/components/drill.ts`, `DrillSummary.vue`, `DrillList.vue`): the title and
+month; the number with a few words beside it; one sentence on what it counts; "Last month: X
+(up/down Y)"; for a person or a project a short list of their figures; then the rows behind
+the number under a plain heading ("The overdue tasks", "Hours per person"). The footer has
+Copy (the panel as text) and Close. No badges, bars or "metric / calculation rule" tables:
+people found those hard to read.

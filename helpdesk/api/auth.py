@@ -3,6 +3,9 @@ import frappe
 from helpdesk import chat_messages, chatwoot_sso, company_knowledge
 from helpdesk.adoption import can_see_adoption
 from helpdesk.api import customer_chats
+from helpdesk.api.dm_report import can_see_report as can_see_dm_report
+from helpdesk.api.finance_report import can_see_report as can_see_finance_report
+from helpdesk.api.hr_report import can_see_report as can_see_hr_report
 from helpdesk.api.work import can_see_overview
 from helpdesk.content_team import (
     can_edit_content,
@@ -109,6 +112,12 @@ def get_user():
         "is_content_team": is_content_only(current_user),
         "is_dm_head": is_dm_head(current_user),
         "can_edit_content": can_edit_content(current_user),
+        # the Digital Marketing Head's monthly report (docs/dm-monthly-report.md)
+        "can_see_dm_report": can_see_dm_report(current_user),
+        # the HR and Finance monthly reports (docs/hr-monthly-report.md,
+        # docs/finance-monthly-report.md)
+        "can_see_hr_report": can_see_hr_report(current_user),
+        "can_see_finance_report": can_see_finance_report(current_user),
         # the only people who see the content calendar and content performance
         "in_content_team": in_content_team(current_user),
         # ERP Employees: no work Calendar either (and no Digital department, server side)
