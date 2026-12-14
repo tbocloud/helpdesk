@@ -490,7 +490,6 @@ def started(approval, result, site: str, unsure: bool = False):
         site=site,
         job=job,
         until=now + FOLLOW_SECONDS,
-        since=now,
         # a job Press named exists: reads that fail for a while never make it "no job"
         seen=int(bool(job)),
         enqueue_after_commit=True,
@@ -502,18 +501,18 @@ def follow(
     site: str,
     job: str = "",
     until: float = 0,
-    since: float = 0,
     seen: int = 0,
+    quiet: float = 0,
 ):
     """Background: one look at the New Site job, FOLLOW_EVERY seconds after the last. Not ended
     yet, the next look is queued, so other jobs on the queue go between looks; a worker stopped
     the usual way finishes its look first (RQ's warm shutdown), while one killed mid-look ends
     the chain (the person can still ask "status of job …"). Ended, past FOLLOW_MINUTES, or no job
-    for the site after NO_JOB_MINUTES (only when Press named none), everyone who asked hears how
-    it went. `seen`: the job is known (Press named it, or a look found it)."""
-    now = time.time()
-    until = until or now + FOLLOW_SECONDS
-    since = since or now
+    for the site after NO_JOB_MINUTES of looks that read Press (only when Press named none),
+    everyone who asked hears how it went. `seen`: the job is known (Press named it, or a look
+    found it). `quiet`: seconds of looks that read Press and found no job; a look that could not
+    read Press adds nothing, so an outage never uses up the NO_JOB_MINUTES."""
+    until = until or time.time() + FOLLOW_SECONDS
     time.sleep(FOLLOW_EVERY)
     filters = (
         {"site": site, "name": job} if job else {"site": site, "job_type": "New Site"}
@@ -531,13 +530,14 @@ def follow(
     status = row.get("status") or ""
     job = row.get("name") or job
     seen = seen or int(bool(row))
-    now = time.time()
+    if read and not row:
+        quiet += FOLLOW_EVERY
     # not ended: looked at again while there is time, and while a job is shown, may still show,
     # or Press could not be read
     if (
         status not in DONE
-        and now < until
-        and (seen or not read or now - since < NO_JOB_MINUTES * 60)
+        and time.time() < until
+        and (seen or not read or quiet < NO_JOB_MINUTES * 60)
     ):
         frappe.enqueue(
             "helpdesk.copilot.press_new_site.follow",
@@ -547,17 +547,19 @@ def follow(
             site=site,
             job=job,
             until=until,
-            since=since,
             seen=seen,
+            quiet=quiet,
         )
         return
-    finish(approval, site, job, status, seen, read)
+    finish(approval, site, job, status, seen, quiet >= NO_JOB_MINUTES * 60)
 
 
-def finish(approval: str, site: str, job: str, status: str, seen: int, read: int = 1):
+def finish(
+    approval: str, site: str, job: str, status: str, seen: int, no_job: bool = True
+):
     """The New Site job's end on the record (committed first), then to everyone who asked, and
-    on every copy of the card. `read`: the last look read Press; when it could not and no job
-    was ever seen, the request is not called failed, since the site may be there."""
+    on every copy of the card. `no_job`: looks that read Press found no job for NO_JOB_MINUTES;
+    without that, a job never seen is not called failed, since the site may be there."""
     from helpdesk.copilot import actions
 
     failed = False
@@ -568,9 +570,9 @@ def finish(approval: str, site: str, job: str, status: str, seen: int, read: int
         ok, text = False, _(
             "Press could not create {0}: job {1} ended {2}. Its log is in the Press dashboard."
         ).format(site, job, status.lower())
-    elif not seen and not read:
+    elif not seen and not no_job:
         ok, text = False, _(
-            "Press could not be read, so I can't tell whether {0} was created. Check the Press dashboard before asking again."
+            "Press could not be read for long enough to find its job, so I can't tell whether {0} was created. Check the Press dashboard before asking again."
         ).format(site)
     elif not seen:
         failed = True
@@ -697,9 +699,11 @@ def details_card(
         found = options(values["group"])
     apps = [a for a in found["apps"] if a["app"] != "frappe"]
     site = (checked or {}).get("site") or f"{values['site_name']}.{found['domain']}"
-    # what was named already (in the message, or typed before a problem), when Press offers it
+    # what was named already (in the message, or typed before a problem), when Press offers it;
+    # "all apps" ticks every app the group offers
     named = set(names_of(values.get("apps")))
-    ticked = ",".join(a["app"] for a in apps if a["app"] in named)
+    every = {n.lower() for n in named} == {"all"}
+    ticked = ",".join(a["app"] for a in apps if every or a["app"] in named)
     wanted = (values.get("plan") or "").strip().lower()
     plan = next(
         (
