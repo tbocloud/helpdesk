@@ -128,6 +128,16 @@ the rest. The busiest client's card is open.
 A client with no Meta connection says so; one whose numbers haven't come yet, or with reach
 reports switched off, says that instead of showing zeros.
 
+**The card's layout** (redesigned 2026-12-14, when the owner found the text-and-lines card
+unattractive): four number cards first (published against the target with a meter, the account
+score with a meter in its tone, pending deliverables in red when any were missed, leads
+generated with the cost per lead); then side by side a **Deliverables** card (a ring of
+published against the monthly target, or against what was planned without one, and a bar per
+kind in the palette's blue, violet and cyan) and a **Social media** card (each platform with
+its mark in its channel colour, opening → closing and the growth as a green or red chip, the
+month's figures as small tiles); then small cards for ad spend, cost per lead, approval rate and
+Google Business Profile. The ring is `DonutChart` from the sales dashboard.
+
 ## 3. Team performance
 
 Everyone assigned a task of the month or on a post of the month, best performance first. A
