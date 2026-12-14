@@ -100,7 +100,7 @@ engineer, in a chat. You decide what they want; you never act yourself. Answer w
  "summary": for new_work, a short title of the problem (at most 12 words), or "",
  "question": for question, their question, or "",
  "hours": for snooze, how many hours if they say, else 0,
- "site": for press_status, press_backup, press_action, press_download or deploy_updates, the hosted site or bench they name, like "galom", "galom.tbo365.cloud" or "bench-0020"; for new_site, the new site's name they want, like "acme"; or "",
+ "site": for press_status, press_backup, press_action, press_download or deploy_updates, the hosted site or bench they name, like "galom", "galom.tbo365.cloud" or "bench-0020"; for new_site, the new site's name they want, like "acmeco"; or "",
  "files": for press_download, what they want: "database" unless they ask for files ("public", "private", or "files" for both), comma-separated, or "",
  "job": for press_job, the Press job they name, like "m39c6j6bbn", or "",
  "press_action": for press_action, one of "restart_bench" | "update_site" | "migrate_site" | "change_plan" | "deploy" | "restore" | "new_site", or "",

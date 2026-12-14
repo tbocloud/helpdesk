@@ -122,15 +122,19 @@ def _number(value) -> float:
         return 0.0
 
 
-def own_bench_plans() -> set[str]:
-    """The plans with which Press puts a new site on a private bench of its own, whatever bench
-    group it is asked for (press.api.site.new, `private_bench_support`): never offered, since the
-    approver approves a site on the group they read. Only get_site_plans says which they are; when
-    Press can't say, nothing is offered (the PressError stops the form)."""
+def group_bench_plans() -> set[str]:
+    """The plans with which Press puts a new site on the bench group it is asked for: those
+    get_site_plans lists without `private_bench_support` (with it, press.api.site.new puts the
+    site on a private bench of its own, whatever group it is asked for). Only these are offered,
+    since the approver approves a site on the group they read. It fails closed: a plan Press
+    doesn't list here is never offered, an empty answer offers none, and a PressError stops the
+    form."""
     return {
         str(row.get("name"))
         for row in press.call("press.api.site.get_site_plans") or []
-        if isinstance(row, dict) and row.get("private_bench_support")
+        if isinstance(row, dict)
+        and row.get("name")
+        and not row.get("private_bench_support")
     }
 
 
@@ -138,10 +142,10 @@ def group_plans(group: str) -> list[dict]:
     """The plans Press offers a new site on `group`, cheapest first, each with its price; never
     one that would put the site on a private bench of its own."""
     plans = []
-    own_bench = own_bench_plans()
+    on_group = group_bench_plans()
     for row in press.call("press.api.site.get_plans", rg=group) or []:
         name = str((row or {}).get("name") or "").strip()
-        if not name or name in own_bench:
+        if not name or name not in on_group:
             continue
         plan = {
             "name": name,
@@ -202,8 +206,8 @@ def _group(name: str) -> str:
 
 
 def split_name(text: str, domain: str) -> str:
-    """What a person typed, as the part before Press's domain: "acme", from "acme",
-    "acme.tbo365.cloud" or "https://acme.tbo365.cloud/app"."""
+    """What a person typed, as the part before Press's domain: "acmeco", from "acmeco",
+    "acmeco.tbo365.cloud" or "https://acmeco.tbo365.cloud/app"."""
     from helpdesk.copilot.press_tools import site_address
 
     address = site_address(text)
@@ -518,18 +522,22 @@ def follow(
         rows = press.get_list(
             "Agent Job", filters, ["name", "status", "duration"], limit=1
         )
+        read = 1
     except PressError:
-        rows = []
+        # Press unreadable is not "no job": often it is why the request timed out, and the site
+        # may be there all the same
+        rows, read = [], 0
     row = rows[0] if rows else {}
     status = row.get("status") or ""
     job = row.get("name") or job
     seen = seen or int(bool(row))
     now = time.time()
-    # not ended: looked at again while there is time, and while a job is shown or may still show
+    # not ended: looked at again while there is time, and while a job is shown, may still show,
+    # or Press could not be read
     if (
         status not in DONE
         and now < until
-        and (seen or now - since < NO_JOB_MINUTES * 60)
+        and (seen or not read or now - since < NO_JOB_MINUTES * 60)
     ):
         frappe.enqueue(
             "helpdesk.copilot.press_new_site.follow",
@@ -543,20 +551,29 @@ def follow(
             seen=seen,
         )
         return
-    finish(approval, site, job, status, seen)
+    finish(approval, site, job, status, seen, read)
 
 
-def finish(approval: str, site: str, job: str, status: str, seen: int):
-    """The New Site job's end on the record (committed first), then to everyone who asked."""
+def finish(approval: str, site: str, job: str, status: str, seen: int, read: int = 1):
+    """The New Site job's end on the record (committed first), then to everyone who asked, and
+    on every copy of the card. `read`: the last look read Press; when it could not and no job
+    was ever seen, the request is not called failed, since the site may be there."""
     from helpdesk.copilot import actions
 
+    failed = False
     if status == "Success":
         ok, text = True, ready_text(site)
     elif status in DONE:
+        failed = True
         ok, text = False, _(
             "Press could not create {0}: job {1} ended {2}. Its log is in the Press dashboard."
         ).format(site, job, status.lower())
+    elif not seen and not read:
+        ok, text = False, _(
+            "Press could not be read, so I can't tell whether {0} was created. Check the Press dashboard before asking again."
+        ).format(site)
     elif not seen:
+        failed = True
         ok, text = False, _(
             "Press shows no New Site job for {0} after {1} minutes: it may not have been created. Check the Press dashboard before asking again."
         ).format(site, NO_JOB_MINUTES)
@@ -570,13 +587,13 @@ def finish(approval: str, site: str, job: str, status: str, seen: int):
             "execution_log": "\n".join(
                 line for line in (record.execution_log, text) if line
             )[: actions.LOG_CHARS],
-            **({} if ok else {"status": actions.FAILED}),
+            **({"status": actions.FAILED} if failed else {}),
         },
         update_modified=False,
     )
     frappe.db.commit()  # the outcome is kept before anyone is told; a background job - nosemgrep
-    if not ok:
-        actions.refresh_cards(approval)
+    # the cards show the log: "ready" as much as "failed"
+    actions.refresh_cards(approval)
     tell(record, ok, text)
 
 

@@ -218,6 +218,29 @@ class TestTheName(NewSiteCase):
             with self.assertRaises(PressError):
                 press_new_site.group_plans("bench-group-1")
 
+    def test_a_plan_press_does_not_list_for_the_group_is_never_offered(self):
+        real = self.press.__call__
+        listed = []
+
+        def site_plans(method, **args):
+            if method == "press.api.site.get_site_plans":
+                return listed
+            return real(method, **args)
+
+        with patch("helpdesk.copilot.press.call", side_effect=site_plans):
+            # Pro has no row, Own Bench needs its own bench: only Starter is offered
+            listed[:] = [
+                {"name": "Starter", "private_bench_support": 0},
+                {"name": "Own Bench", "private_bench_support": 1},
+            ]
+            plans = press_new_site.group_plans("bench-group-1")
+            self.assertEqual([p["name"] for p in plans], ["Starter"])
+            # an empty answer offers none
+            listed[:] = []
+            with self.assertRaises(frappe.ValidationError) as refused:
+                press_new_site.group_plans("bench-group-1")
+            self.assertIn("Press offers no plan", str(refused.exception))
+
     def test_a_busy_press_says_try_again(self):
         # press.api.site.exists takes 10 calls a minute: the name is not called free or taken
         self.press.busy = True
@@ -340,7 +363,9 @@ class TestAfterApprove(NewSiteCase):
         self.assertIn("Press is creating acmeco.tbo365.cloud", self.told()[-1][0])
         # the New Site job ends well
         self.press.jobs[-1]["status"] = "Success"
-        press_new_site.follow(name, "acmeco.tbo365.cloud", "NS-1")
+        with patch("helpdesk.copilot.actions.refresh_cards") as refreshed:
+            press_new_site.follow(name, "acmeco.tbo365.cloud", "NS-1")
+        refreshed.assert_called_with(name)  # every copy of the card shows "ready"
         approval = self.approval(name)
         self.assertEqual(approval.status, actions.EXECUTED)
         self.assertIn("acmeco.tbo365.cloud is ready", approval.execution_log)
@@ -422,6 +447,30 @@ class TestAfterApprove(NewSiteCase):
         method, kwargs = self.queued[-1]
         self.assertEqual(method, "helpdesk.copilot.press_new_site.follow")
         self.assertEqual(kwargs["job"], "")  # looked for by the site
+
+    def test_press_unreadable_after_no_answer_is_never_called_failed(self):
+        name = self.ask()["approval"]
+        actions.decide(name, self.senior, True)
+        self.press.jobs = [j for j in self.press.jobs if j["name"] != "NS-1"]
+        self.press.down = True
+        queued = len(self.queued)
+        now = time.time()
+        # Press named no job (it did not answer in time) and can't be read: past ten minutes,
+        # still looked for
+        with patch("helpdesk.copilot.actions.refresh_cards"):
+            press_new_site.follow(
+                name, "acmeco.tbo365.cloud", "", now + 3000, now - 660
+            )
+            self.assertEqual(len(self.queued), queued + 1)
+            self.assertEqual(self.approval(name).status, actions.EXECUTED)
+            # the hour is over and Press still can't be read: said so, not called failed
+            press_new_site.follow(name, "acmeco.tbo365.cloud", "", now - 1, now - 3600)
+        approval = self.approval(name)
+        self.assertEqual(approval.status, actions.EXECUTED)
+        self.assertIn(
+            "I can't tell whether acmeco.tbo365.cloud", approval.execution_log
+        )
+        self.assertIn("Press could not be read", self.told()[-1][0])
 
     def test_a_busy_press_after_approve_leaves_the_name_to_press(self):
         name = self.ask()["approval"]

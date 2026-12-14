@@ -1012,13 +1012,13 @@ is the guard**:
     starting or ending with a hyphen) and free (`press.api.site.exists`);
   - the **bench group**, among those Copilot's Press role shows;
   - the **apps**, among the group's (`press.api.site.get_new_site_options`); frappe always;
-  - the **plan**, any plan Press offers on the group (`press.api.site.get_plans`), shown with its
-    price; never one with which Press would put the site on a private bench of its own whatever
-    group it is asked for (`private_bench_support`, read from `get_site_plans`; when Press can't
-    say, the form stops);
+  - the **plan**, one Press offers on the group (`press.api.site.get_plans`), shown with its
+    price, and only one `get_site_plans` lists without `private_bench_support` (with it Press
+    would put the site on a private bench of its own, whatever group it is asked for). It fails
+    closed: a plan not listed there is not offered, and when Press can't say, the form stops;
   - a **reason** (why, or for whom), for the approver.
 
-  Teams and the panel ask with two cards: "create a new site acme" shows card 1 (bench group and
+  Teams and the panel ask with two cards: "create a new site acmeco" shows card 1 (bench group and
   name, filled with what the message said); **Next** checks the name and shows card 2 (the group's
   apps as ticks, the plans with prices, the reason); **Ask for approval** makes the request. A
   problem comes back on the same card, with what was typed. The desktop app asks in its own words
@@ -1037,10 +1037,11 @@ is the guard**:
   request left is not called a refusal: Press may be creating the site, so its job is looked for.
   The New Site job is followed in the background (`press_new_site.follow`): one look a run, 20
   seconds apart, each run queueing the next, so no worker is held; up to an hour, or 10 minutes
-  when Press shows no job for the site. Everyone who asked hears "acme.tbo365.cloud is ready:
-  https://…. To sign in, open it from the Press dashboard (…/dashboard/sites/…), Login as
-  Administrator", or that the job failed or never showed. Copilot never reads the site's
-  Administrator password.
+  when Press, read, shows no job for the site (Press unreadable is not "no job": the site may be
+  there, so it is never called failed for that). Everyone who asked hears "acmeco.tbo365.cloud is
+  ready: https://…. To sign in, open it from the Press dashboard (…/dashboard/sites/…), Login as
+  Administrator", or that the job failed or never showed; every copy of the card shows the
+  outcome. Copilot never reads the site's Administrator password.
 - **Jobs followed to their end:** a backup still running when Copilot answers (after the first
   three minutes) is followed in the background (`press_downloads.tell_when_done`, up to 30 minutes
   by the clock, Press's answers counted), and the person hears "Backup of galom… finished: job
