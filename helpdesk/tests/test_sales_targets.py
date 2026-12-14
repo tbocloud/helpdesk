@@ -60,6 +60,8 @@ TOTALS = {
     "won": 2,
     "lost": 2,
     "new": 15,
+    "positive": 4,
+    "follow_up_required": 9,
 }
 
 
@@ -86,6 +88,10 @@ class TestSalesTargetProgress(FrappeTestCase):
         self.assertEqual(measured("collected", TOTALS, money)["achieved"], 50000)
         self.assertEqual(measured("proposals", TOTALS, money)["achieved"], 3)
         self.assertEqual(measured("new_leads", TOTALS, money)["achieved"], 15)
+        self.assertEqual(measured("positive", TOTALS, money)["achieved"], 4)
+        self.assertEqual(measured("follow_up_required", TOTALS, money)["achieved"], 9)
+        # an ERP site older than the figure: nothing counted, not 0
+        self.assertIsNone(measured("positive", {"new": 15}, money)["achieved"])
         self.assertEqual(
             measured("meeting_rate", TOTALS, money),
             {"achieved": 17.5, "parts": {"meetings": 7, "contacted": 40}},

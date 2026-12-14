@@ -870,6 +870,9 @@ export type LeadMetric =
   | "overdue"
   | "hot"
   | "open"
+  // leads that entered the stage in the period: Sales targets' See these leads
+  | "positive"
+  | "follow_up_required"
   // what AI runs leads read in the open leads
   | "high_intent"
   | "unhappy"
@@ -887,6 +890,8 @@ export const METRIC_LABELS: Record<LeadMetric, string> = {
   overdue: __("Overdue follow-ups"),
   hot: __("Hot leads"),
   open: __("Open leads"),
+  positive: __("Moved to Positive / Interested"),
+  follow_up_required: __("Moved to Follow-up Required"),
   high_intent: __("High intent (AI)"),
   unhappy: __("Unhappy customers (AI)"),
   stage_suggested: __("Stage moves to check (AI)"),
