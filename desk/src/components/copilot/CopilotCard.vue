@@ -5,10 +5,11 @@
     <div v-if="card.title" class="mb-1 font-medium text-ink-gray-9">
       {{ card.title }}
     </div>
+    <!-- a long link (a Press dashboard address) wraps instead of running past the card -->
     <p
       v-for="(line, i) in card.lines"
       :key="i"
-      class="whitespace-pre-line text-ink-gray-8"
+      class="whitespace-pre-line break-words text-ink-gray-8"
     >
       {{ line }}
     </p>
@@ -40,6 +41,34 @@
               {{ title }}
             </option>
           </select>
+        </label>
+        <!-- ticks, several at once: sent as one comma-separated value, as Teams sends them
+             (the new-site form's apps, Phase 45) -->
+        <fieldset v-else-if="field.type === 'multi'" class="mt-2 text-sm">
+          <legend class="text-ink-gray-5">{{ field.label }}</legend>
+          <label
+            v-for="[title, value] in field.choices || []"
+            :key="value"
+            class="mt-1 flex items-center gap-2 text-ink-gray-8"
+          >
+            <input
+              type="checkbox"
+              :checked="ticked(field.id).includes(value)"
+              @change="tick(field.id, value, ($event.target as HTMLInputElement).checked)"
+            />
+            {{ title }}
+          </label>
+        </fieldset>
+        <!-- a form's field, filled or not (the new-site form, Phase 45): its label stays in sight
+             above it, since a filled box hides a placeholder -->
+        <label v-else-if="field.value !== undefined" class="mt-2 block text-sm">
+          <span class="text-ink-gray-5">{{ field.label }}</span>
+          <textarea
+            v-model="values[field.id]"
+            :aria-label="field.label"
+            rows="2"
+            class="mt-1 w-full rounded border-outline-gray-2 bg-surface-white text-sm"
+          />
         </label>
         <textarea
           v-else
@@ -100,8 +129,10 @@ export type CopilotCardData = {
   inputs?: {
     id: string;
     label: string;
-    type?: "text" | "choice";
+    type?: "text" | "choice" | "multi";
     choices?: [string, string][];
+    /** a value already filled in (the new-site form keeps what was typed) */
+    value?: string;
   }[];
   tone?: string;
 };
@@ -117,13 +148,22 @@ const emit = defineEmits<{
 }>();
 
 const values = reactive<Record<string, string>>(
-  // a list starts on its "Choose…" line
+  // a list starts on its "Choose…" line, unless a value is already filled in
   Object.fromEntries(
     (props.card.inputs || [])
-      .filter((field) => field.type === "choice")
-      .map((field) => [field.id, ""])
+      .filter((field) => field.type === "choice" || field.value)
+      .map((field) => [field.id, field.value || ""])
   )
 );
+
+function ticked(id: string): string[] {
+  return (values[id] || "").split(",").filter(Boolean);
+}
+
+function tick(id: string, value: string, on: boolean) {
+  const rest = ticked(id).filter((v) => v !== value);
+  values[id] = (on ? [...rest, value] : rest).join(",");
+}
 
 const toneClass = computed(() => {
   if (props.card.tone === "good")

@@ -796,7 +796,7 @@ from"; `monitor.status`, Phase 24): the heartbeat lives in the cache, not in a f
   and failed jobs, stuck mail, the error rate, when the error watch and the deploy train last ran,
   the workers' last claim. Numbers only; the watcher applies the thresholds.
 
-## Press tools (Phase 18: `copilot/press_tools.py`, `api/copilot_press.py`, `copilot/mcp/tools_press.py`)
+## Press tools (Phase 18: `copilot/press_tools.py`, `api/copilot_press.py`, `copilot/mcp/tools_press.py`; a new site: `copilot/press_new_site.py`)
 
 The team asks Copilot about TBO's own Press (tbocloud.in) from Teams, the panel, the desktop app
 or an MCP client, on the Phase 2 client (`copilot/press.py`, the Press key in HDS Copilot
@@ -813,8 +813,8 @@ is the guard**:
 - **Chat** (`assistant.py`): intents `press_status`, `press_backup`, `press_action`; a site is found
   by its exact name, then any of its domains (below), then the name it starts with, then the name
   that contains it; two matches ask which. "Restart the bench of galom" restarts galom's bench
-  (`bench-NNNN`) after approval. A restore or a new site needs files or a form, so the chat sends
-  the person to the desktop app.
+  (`bench-NNNN`) after approval. A restore needs files, so the chat sends the person to the
+  desktop app. A new site is asked with a form (below).
 - **A site by any of its domains** (the owner, 5 Dec 2026: people know a site by its custom
   domain, not its Press name, and a site may have two or more). `press_tools.find_site` and
   `site_named` (chat, MCP, a deploy named by a site, the facts an alert's diagnosis reads) take
@@ -1004,6 +1004,44 @@ is the guard**:
     An approval covers only the files it was approved for. The site config is never given: it holds the database password and the
     encryption key. The button refuses an onsite backup, another site's backup, and a file the
     backup lacks.
+- **A new site** (Phase 45, `copilot/press_new_site.py`; the owner, 14 Dec 2026: "make that
+  option too by taking approval, ask needed information like site names"). Copilot asks for five
+  things and checks each with Press before anyone is asked to approve:
+  - the **name**: the part before Press's own domain (Press Settings → Domain; a custom domain is
+    added later in Press), by Press's rules (5 to 32 lowercase letters, digits and hyphens, not
+    starting or ending with a hyphen) and free (`press.api.site.exists`);
+  - the **bench group**, among those Copilot's Press role shows;
+  - the **apps**, among the group's (`press.api.site.get_new_site_options`); frappe always;
+  - the **plan**, one Press offers on the group (`press.api.site.get_plans`), shown with its
+    price, and only one `get_site_plans` lists without `private_bench_support` (with it Press
+    would put the site on a private bench of its own, whatever group it is asked for). It fails
+    closed: a plan not listed there is not offered, and when Press can't say, the form stops;
+  - a **reason** (why, or for whom), for the approver.
+
+  Teams and the panel ask with two cards: "create a new site acmeco" shows card 1 (bench group and
+  name, filled with what the message said); **Next** checks the name and shows card 2 (the group's
+  apps as ticks, the plans with prices, the reason); **Ask for approval** makes the request. A
+  problem comes back on the same card, with what was typed. The desktop app asks in its own words
+  (`new_site_options`, `check_site_name`, then `request_action`).
+
+  A Senior approves (else a Leader). Press is sent exactly `name`, `domain`, `group`, `apps` and
+  `plan` (`press_new_site.FIELDS`): never a server, restore files, app subscriptions or country
+  apps; a payload with anything else never runs. One site name, one request: a second ask for
+  the same site (same group, apps and plan) joins the first; a different one is refused, saying
+  what is open and who can reject it. Press answers `exists` 10 times a minute from one address:
+  when it is busy (429) the form says to try again in a minute.
+
+  After Approve the hub checks the name, group, apps and plan once more (a name taken since makes
+  nothing: "Nothing ran: … is taken"; a busy `exists` leaves the name to Press's own check) and
+  calls `press.api.site.new`. The outcome is committed before anyone is told. A timeout after the
+  request left is not called a refusal: Press may be creating the site, so its job is looked for.
+  The New Site job is followed in the background (`press_new_site.follow`): one look a run, 20
+  seconds apart, each run queueing the next, so no worker is held; up to an hour, or 10 minutes
+  when Press, read, shows no job for the site (Press unreadable is not "no job": the site may be
+  there, so it is never called failed for that). Everyone who asked hears "acmeco.tbo365.cloud is
+  ready: https://…. To sign in, open it from the Press dashboard (…/dashboard/sites/…), Login as
+  Administrator", or that the job failed or never showed; every copy of the card shows the
+  outcome. Copilot never reads the site's Administrator password.
 - **Jobs followed to their end:** a backup still running when Copilot answers (after the first
   three minutes) is followed in the background (`press_downloads.tell_when_done`, up to 30 minutes
   by the clock, Press's answers counted), and the person hears "Backup of galom… finished: job
@@ -1013,12 +1051,14 @@ is the guard**:
   (kept six hours). The intent `press_job` asks for it; a `press_status` message that names a job
   is read the same way.
 - **Endpoints** (agents only): `sites`, `site_status`, `jobs`, `job`, `failed_jobs`, `benches`,
-  `deploy_history`, `servers`, `logs`, `backup`, `request_action`, `actions_table`.
+  `deploy_history`, `servers`, `logs`, `backup`, `new_site_options`, `check_site_name`,
+  `request_action`, `actions_table`.
 - **MCP** (people only): `press_site_status`, `press_sites`, `press_jobs`, `press_job`,
   `press_failed_jobs`, `press_deploy_history` (read) and `press_backup` (write). A Copilot run gets
   no Press tool: the worker activates four tools per profile.
 - **Press side:** the Press user of the key needs a Press Role listing the sites and bench groups
-  Copilot may read (Press roles narrow what is *seen*, never what is *done*).
+  Copilot may read (Press roles narrow what is *seen*, never what is *done*). A new site also
+  needs **Allow Site Creation** ticked on that role (DevOps).
 
 ## Auto-repair (Phase 19: `repairs.py`, `api/monitor.py`; the runbooks are in tbocloud-infra `runbooks/`)
 

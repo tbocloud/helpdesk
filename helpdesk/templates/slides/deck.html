@@ -64,6 +64,7 @@
     <td class="{{ 'num' if c.num else '' }}{{ ' muted' if c.muted else '' }}"
       {% if r.get('_tone_' ~ c.key) %} style="color: {{ r.get('_tone_' ~ c.key) }}; font-weight: 700"{% endif %}>
       {% if loop.first %}<b>{{ (r[c.key] if r[c.key] is not none else "—")|e }}</b>{% else %}{{ (r[c.key] if r[c.key] is not none else "—")|e }}{% endif %}
+      {% if r.get('_sub_' ~ c.key) %}<br /><span class="muted">{{ r.get('_sub_' ~ c.key)|e }}</span>{% endif %}
     </td>
     {% endfor %}
   </tr>

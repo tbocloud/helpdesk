@@ -175,6 +175,18 @@ def grouped(rows: list[dict], groups: dict) -> dict:
     return counts
 
 
+def client_name(row: dict) -> str:
+    """The client's name; its ID from an ERP site older than TBO Smart v1.39.1."""
+    return row.get("customer_name") or row["customer"]
+
+
+def named(row: dict, key: str) -> dict:
+    """A slide table's cell for a client or supplier (`key`): its name, with the ID under
+    it; the ID alone from an ERP site older than TBO Smart v1.39.1."""
+    name = row.get(f"{key}_name") or row[key]
+    return {key: name, f"_sub_{key}": row[key] if name != row[key] else None}
+
+
 def pct(part, whole) -> int | None:
     return round(flt(part) * 100 / flt(whole)) if flt(whole) else None
 
@@ -300,7 +312,7 @@ def review(data: dict, before: dict) -> list[dict]:
         ],
         "note": _("Follow up with: {0}.").format(
             ", ".join(
-                _("{0} ({1} overdue)").format(r["customer"], m(overdue(r)))
+                _("{0} ({1} overdue)").format(client_name(r), m(overdue(r)))
                 for r in follow_ups
             )
         )
@@ -515,7 +527,7 @@ def finance_deck(report: dict) -> "slides.Deck":
             "empty": _("Nothing is outstanding."),
             "data": slides.bar_chart(
                 [
-                    (r["customer"], flt(r["outstanding"]), w(r["outstanding"]))
+                    (client_name(r), flt(r["outstanding"]), w(r["outstanding"]))
                     for r in receivables[:12]
                 ]
             ),
@@ -535,7 +547,7 @@ def finance_deck(report: dict) -> "slides.Deck":
         ],
         [
             {
-                "customer": r["customer"],
+                **named(r, "customer"),
                 "invoiced": m(r["invoiced"]),
                 "collected": m(r["collected"]),
                 "outstanding": m(r["outstanding"]),
@@ -561,7 +573,7 @@ def finance_deck(report: dict) -> "slides.Deck":
         ],
         [
             {
-                "customer": r["customer"],
+                **named(r, "customer"),
                 "invoice": r["invoice"],
                 "due": day(r.get("due_date")),
                 "amount": m(r["amount"]),
@@ -706,7 +718,7 @@ def finance_deck(report: dict) -> "slides.Deck":
         ],
         [
             {
-                "supplier": r["supplier"],
+                **named(r, "supplier"),
                 "invoice": r["invoice"],
                 "due": day(r.get("due_date")),
                 "outstanding": m(r["outstanding"]),

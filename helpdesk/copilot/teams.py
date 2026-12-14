@@ -1075,7 +1075,16 @@ def invoke_answer(reply: dict | None) -> dict:
 
 TONES = {"good": "Good", "warning": "Warning", "default": "Default"}
 # the inputs cards may carry: a reason, a person picked in Assign to
-CARD_INPUTS = ("reason", "person")
+CARD_INPUTS = (
+    "reason",
+    "person",
+    # the new-site form (Phase 45, press_new_site.INPUT_IDS)
+    "new_site_name",
+    "new_site_group",
+    "new_site_apps",
+    "new_site_plan",
+    "new_site_reason",
+)
 STYLES = {"positive": "positive", "destructive": "destructive"}
 
 
@@ -1126,19 +1135,24 @@ def adaptive(reply: dict) -> dict:
             }
         )
     for field in reply.get("inputs") or []:
-        if (
-            field.get("type") == "choice"
-        ):  # a list to pick from, e.g. Assign to (Phase 22)
+        # a value already filled in (the new-site form keeps what was typed; Phase 45)
+        filled = {"value": str(field["value"])} if field.get("value") else {}
+        if field.get("type") in ("choice", "multi"):
+            # a list to pick from, e.g. Assign to (Phase 22); "multi": ticks, several at once,
+            # which Teams sends as one comma-separated value
+            multi = field.get("type") == "multi"
             body.append(
                 {
                     "type": "Input.ChoiceSet",
                     "id": field["id"],
                     "label": field.get("label"),
-                    "style": "compact",
+                    "style": "expanded" if multi else "compact",
+                    **({"isMultiSelect": True} if multi else {}),
                     "choices": [
                         {"title": str(title), "value": str(value)}
                         for title, value in field.get("choices") or []
                     ],
+                    **filled,
                 }
             )
             continue
@@ -1148,6 +1162,7 @@ def adaptive(reply: dict) -> dict:
                 "id": field["id"],
                 "label": field.get("label"),
                 "isMultiline": bool(field.get("multiline")),
+                **filled,
             }
         )
     actions = [

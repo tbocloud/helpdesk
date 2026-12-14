@@ -48,8 +48,26 @@
                 aria-haspopup="dialog"
                 @click.stop="emit('select', row)"
               >
-                {{ cellText(row[column.key], column, currency) }}
+                <template v-if="column.nameKey">
+                  <span class="block">{{ partyText(row, column).name }}</span>
+                  <span
+                    v-if="partyText(row, column).id"
+                    class="block font-mono text-xs font-normal text-ink-gray-6"
+                    >{{ partyText(row, column).id }}</span
+                  >
+                </template>
+                <template v-else>{{
+                  cellText(row[column.key], column, currency)
+                }}</template>
               </button>
+              <template v-else-if="column.nameKey">
+                <span class="block">{{ partyText(row, column).name }}</span>
+                <span
+                  v-if="partyText(row, column).id"
+                  class="block font-mono text-xs text-ink-gray-6"
+                  >{{ partyText(row, column).id }}</span
+                >
+              </template>
               <template v-else>{{
                 cellText(row[column.key], column, currency)
               }}</template>
@@ -73,7 +91,17 @@
           @click="clickable && emit('select', row)"
         >
           <p class="font-medium text-ink-gray-9">
-            {{ cellText(row[columns[0].key], columns[0], currency) }}
+            {{
+              columns[0].nameKey
+                ? partyText(row, columns[0]).name
+                : cellText(row[columns[0].key], columns[0], currency)
+            }}
+          </p>
+          <p
+            v-if="columns[0].nameKey && partyText(row, columns[0]).id"
+            class="font-mono text-xs text-ink-gray-6"
+          >
+            {{ partyText(row, columns[0]).id }}
           </p>
           <dl class="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
             <template v-for="column in columns.slice(1)" :key="column.key">
@@ -82,7 +110,11 @@
                 class="text-right text-ink-gray-9"
                 :class="numeric(column) ? 'font-mono tabular-nums' : ''"
               >
-                {{ cellText(row[column.key], column, currency) }}
+                {{
+                  column.nameKey
+                    ? partyText(row, column).name
+                    : cellText(row[column.key], column, currency)
+                }}
               </dd>
             </template>
           </dl>
@@ -94,7 +126,7 @@
 
 <script setup lang="ts">
 import NativeButton from "@/components/NativeButton";
-import { cellText, type Column, type Row } from "./financeReport";
+import { cellText, partyText, type Column, type Row } from "./financeReport";
 
 withDefaults(
   defineProps<{

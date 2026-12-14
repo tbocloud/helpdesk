@@ -334,11 +334,11 @@
     </style>
   </head>
   <body>
-    {% from "helpdesk/templates/report_letterhead.html" import head as letterhead, foot as letterhead_footer with context %}
-    {{ letterhead() }}
-    {% set colors = {"Instagram": "ig", "Facebook": "fb"} %} {% macro
-    count(value) -%} {{ "{:,}".format(value or 0) }} {%- endmacro %} {% macro
-    chip(pct) -%} {% if pct is not none %}<span
+    {% from "helpdesk/templates/report_letterhead.html" import head as
+    letterhead, foot as letterhead_footer with context %} {{ letterhead() }} {%
+    set colors = {"Instagram": "ig", "Facebook": "fb"} %} {% macro count(value)
+    -%} {{ "{:,}".format(value or 0) }} {%- endmacro %} {% macro chip(pct) -%}
+    {% if pct is not none %}<span
       class="chip {{ 'up' if pct > 0 else 'down' if pct < 0 else 'flat' }}"
       >{{ "▲" if pct > 0 else "▼" if pct < 0 else "–" }} {{ "%+d"|format(pct)
       }}%</span
@@ -865,8 +865,7 @@
       {{ _("Social numbers from Meta. Generated {0} by
       {1}").format(generated_on, generated_by)|e }}
     </p>
-    {{ letterhead_footer() }}
-    {% if auto_print %}
+    {{ letterhead_footer() }} {% if auto_print %}
     <script>
       window.addEventListener("load", function () {
         window.print();

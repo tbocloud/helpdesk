@@ -100,12 +100,12 @@ engineer, in a chat. You decide what they want; you never act yourself. Answer w
  "summary": for new_work, a short title of the problem (at most 12 words), or "",
  "question": for question, their question, or "",
  "hours": for snooze, how many hours if they say, else 0,
- "site": for press_status, press_backup, press_action, press_download or deploy_updates, the hosted site or bench they name, like "galom", "galom.tbo365.cloud" or "bench-0020", or "",
+ "site": for press_status, press_backup, press_action, press_download or deploy_updates, the hosted site or bench they name, like "galom", "galom.tbo365.cloud" or "bench-0020"; for new_site, the new site's name they want, like "acmeco"; or "",
  "files": for press_download, what they want: "database" unless they ask for files ("public", "private", or "files" for both), comma-separated, or "",
  "job": for press_job, the Press job they name, like "m39c6j6bbn", or "",
  "press_action": for press_action, one of "restart_bench" | "update_site" | "migrate_site" | "change_plan" | "deploy" | "restore" | "new_site", or "",
- "plan": for change_plan, the plan they name, or "",
- "apps": for deploy or deploy_updates, the app or apps they name, comma-separated as they name them, like "helpdesk" or "helpdesk, helpdesk_client"; "all" when they say all apps; else "",
+ "plan": for change_plan or new_site, the plan they name, or "",
+ "apps": for deploy, deploy_updates or new_site, the app or apps they name, comma-separated as they name them, like "helpdesk" or "helpdesk, helpdesk_client"; "all" when they say all apps; else "",
  "repo": for pull_request, the repository they name, like "helpdesk_client" or "tbocloud/helpdesk", or "",
  "pr": for pull_request, the pull request's number, like "6", or "",
  "pr_action": for pull_request, "merge" when they want it merged or taken live, else "status",
@@ -1230,11 +1230,17 @@ def press_reply(
         if kind == "press_action" and action == "deploy":
             target, problem = deploy_target(named)
         elif kind == "press_action" and action == "new_site":
+            # a form: the bench group and name, then the apps, plan and reason (Phase 45)
+            from helpdesk.copilot import press_new_site
+
             return [
-                text_card(
-                    _(
-                        "A new site needs its subdomain, bench group, apps and plan: ask for it from the desktop app, where the form is."
-                    )
+                press_new_site.form_card(
+                    user,
+                    {
+                        "site_name": named or "",
+                        "plan": str(intent.get("plan") or ""),
+                        "apps": ",".join(press_tools.names_of(intent.get("apps"))),
+                    },
                 )
             ]
         else:
@@ -1319,14 +1325,20 @@ def press_reply(
     also_known = alias_line(named, asked.get("for_site") or site_named)
     if asked.get("busy"):
         return [press_busy_card(asked, also_known)]
+    return [asked_card(user, asked, also_known)]
+
+
+def asked_card(user: str, asked: dict, also_known=()) -> dict:
+    """The answer to a Press request (press_tools.run): who was asked to approve it, or the open
+    request the person joined."""
     who = (
         frappe.utils.get_fullname(asked["approver"])
         if asked.get("approver")
         else _("the Agent Managers")
     )
     if asked.get("joined"):
-        return [already_asked_card(user, asked, who)]
-    return [
+        return already_asked_card(user, asked, who)
+    return (
         card(
             _("Asked {0} to approve: {1}").format(who, asked["title"]),
             [
@@ -1354,7 +1366,7 @@ def press_reply(
         )
         # the card changes with the request: approved, rejected (with the reason), expired
         | {"action_approval": asked["approval"]}
-    ]
+    )
 
 
 def named_site(named: str, text: str) -> str:
@@ -2239,6 +2251,14 @@ def _press(user: str, channel: str, chat, verb: str, data: dict, inputs: dict) -
             verb == "action_approve",
             (inputs.get("reason") or "").strip(),
         )
+    if verb in ("new_site_start", "new_site_next", "new_site_ask"):
+        # the new-site form's buttons (Phase 45)
+        from helpdesk.copilot import press_new_site
+
+        return {
+            **press_new_site.press_form(user, channel, verb, data, inputs),
+            "card": None,
+        }
     if verb == "press_deploy":
         # "Ask to deploy it" after a deploy that ran on Press: the same as asking in the chat, so
         # an approver gets a card, or the person joins one already open

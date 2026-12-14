@@ -16,6 +16,7 @@
         :key="keys[i]"
         class="rounded-xl border border-outline-gray-2"
         :class="isOn(block) ? 'bg-surface-base' : 'bg-surface-gray-1'"
+        @focusin="onFocus(i, $event)"
       >
         <div class="flex flex-wrap items-center gap-2 px-3 py-2">
           <button
@@ -23,7 +24,7 @@
             class="flex min-h-[36px] min-w-0 flex-1 items-center gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
             :aria-expanded="isOpen(i)"
             :aria-controls="`${uid}-body-${i}`"
-            @click="toggle(i)"
+            @click="toggle(i, $event)"
           >
             <LucideChevronRight
               class="size-4 shrink-0 text-ink-gray-5 transition-transform"
@@ -117,6 +118,12 @@
           class="flex flex-col gap-3 border-t border-outline-gray-1 p-4"
         >
           <slot v-if="block.section_type === PRICING_SECTION" name="pricing" />
+          <slot
+            v-if="block.section_type === 'AMC'"
+            name="amc"
+            :body="block.body || ''"
+            :set-body="(body: string) => update(i, { body })"
+          />
           <ProposalImageField
             v-if="proposal && !NO_IMAGE.includes(block.section_type)"
             :proposal="proposal"
@@ -235,6 +242,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "update:sections", value: TemplateSection[]): void;
   (e: "regenerate", index: number): void;
+  /** the section worked on, and where its card's top is on screen */
+  (e: "active", index: number, top: number): void;
 }>();
 
 const uid = `blocks-${useId()}`;
@@ -280,8 +289,23 @@ function isOpen(i: number) {
     : openByDefault(props.sections[i]);
 }
 
-function toggle(i: number) {
-  toggled.value = { ...toggled.value, [keys.value[i]]: !isOpen(i) };
+function toggle(i: number, event: MouseEvent) {
+  const opening = !isOpen(i);
+  toggled.value = { ...toggled.value, [keys.value[i]]: opening };
+  if (opening) activate(i, event.currentTarget);
+}
+
+let lastActive: number | null = null;
+function activate(i: number, from: EventTarget | null) {
+  const card = (from as HTMLElement | null)?.closest("li");
+  if (!card) return;
+  lastActive = i;
+  emit("active", i, card.getBoundingClientRect().top);
+}
+
+/** Moving within the same section doesn't move the preview again. */
+function onFocus(i: number, event: FocusEvent) {
+  if (i !== lastActive) activate(i, event.currentTarget);
 }
 
 function label(block: ProposalSection) {
