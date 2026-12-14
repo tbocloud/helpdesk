@@ -137,7 +137,7 @@
       </template>
     </LayoutHeader>
 
-    <div class="relative flex-1 overflow-auto">
+    <div ref="scroller" class="relative flex-1 overflow-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
         <TaskyState
           v-if="detail.error && !proposal"
@@ -503,6 +503,7 @@
               "
               :busy="regenerating"
               @regenerate="regenerateSection($event, false)"
+              @active="showInPreview"
             >
               <template #pricing>
                 <ProposalPricingSummary
@@ -510,6 +511,17 @@
                   :editable="editable && proposal.can_price"
                   @price="showPricing = true"
                   @changed="takePricing"
+                />
+              </template>
+              <template #amc="{ body, setBody }">
+                <ProposalAmcFees
+                  :body="body"
+                  :base="proposal.quotation?.net_total ?? null"
+                  :currency="
+                    proposal.quotation?.currency || options?.currency || 'INR'
+                  "
+                  :editable="editable"
+                  @update:body="setBody"
                 />
               </template>
             </ProposalBlocks>
@@ -557,27 +569,41 @@
           </div>
 
           <div class="min-w-0">
-            <div class="xl:sticky xl:top-0">
+            <!-- on a wide screen the preview scrolls on its own, beside the editor -->
+            <div
+              class="xl:sticky xl:top-0 xl:flex xl:flex-col"
+              :style="
+                wide && scrollerHeight
+                  ? { maxHeight: `${scrollerHeight}px` }
+                  : undefined
+              "
+            >
               <h2 class="mb-2 text-[13px] font-medium text-ink-gray-6">
                 {{ __("What the client sees") }}
               </h2>
-              <ProposalPreview
-                :title="form.title"
-                :client="proposal.client"
-                :solution-type="proposal.solution_type"
-                :kicker="isProposal ? null : proposal.kicker"
-                :contents="proposal.document_type !== 'Quotation'"
-                :parts="isProposal"
-                :headings="kind?.default_headings"
-                :valid-till="form.valid_till"
-                :sections="form.sections"
-                :quotation="form.with_price ? proposal.quotation : null"
-                :without-price="isProposal && !form.with_price"
-                :pricing-mode="proposal.pricing_mode || 'Itemised'"
-                :modules="form.modules"
-                :letter-head="letterHeadPreview"
-                :amc-plan="form.scoping.amc_plan"
-              />
+              <div
+                ref="previewBox"
+                class="min-h-0 xl:overflow-y-auto xl:overscroll-contain xl:rounded-xl"
+              >
+                <ProposalPreview
+                  :title="form.title"
+                  :client="proposal.client"
+                  :solution-type="proposal.solution_type"
+                  :kicker="isProposal ? null : proposal.kicker"
+                  :contents="proposal.document_type !== 'Quotation'"
+                  :parts="isProposal"
+                  :headings="kind?.default_headings"
+                  :valid-till="form.valid_till"
+                  :sections="form.sections"
+                  :quotation="form.with_price ? proposal.quotation : null"
+                  :without-price="isProposal && !form.with_price"
+                  :pricing-mode="proposal.pricing_mode || 'Itemised'"
+                  :modules="form.modules"
+                  :letter-head="letterHeadPreview"
+                  :amc-plan="form.scoping.amc_plan"
+                  :active="activeSection"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -739,7 +765,8 @@ import {
   TabButtons,
   toast,
 } from "frappe-ui";
-import { computed, reactive, ref, useId, watch } from "vue";
+import { useElementSize } from "@vueuse/core";
+import { computed, nextTick, reactive, ref, useId, watch } from "vue";
 import { useRouter } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideChevronRight from "~icons/lucide/chevron-right";
@@ -755,6 +782,7 @@ import ClientProfileForm from "./ClientProfileForm.vue";
 import DocumentQuestionnaire from "./DocumentQuestionnaire.vue";
 import ProposalAcceptedDialog from "./ProposalAcceptedDialog.vue";
 import ProposalAssistant from "./ProposalAssistant.vue";
+import ProposalAmcFees from "./ProposalAmcFees.vue";
 import ProposalBlocks from "./ProposalBlocks.vue";
 import ProposalPaymentTermsField from "./ProposalPaymentTermsField.vue";
 import ProposalPriceEstimate from "./ProposalPriceEstimate.vue";
@@ -787,7 +815,7 @@ import {
 const props = defineProps<{ leadId: string; proposalId: string }>();
 const router = useRouter();
 useOwnBackButton();
-const { isMobileView } = useScreenSize();
+const { size: screen, isMobileView } = useScreenSize();
 const sendFormId = `proposal-send-${useId()}`;
 const priceTitleId = `proposal-price-${useId()}`;
 
@@ -1208,6 +1236,42 @@ const readyResource = createResource({
 function markReady(ready: boolean) {
   if (readyResource.loading || (ready && dirty.value)) return;
   readyResource.submit({ name: props.proposalId, ready: ready ? 1 : 0 });
+}
+
+// --- the preview beside the editor ---
+
+/** Tailwind's xl: the editor and the preview side by side */
+const wide = computed(() => screen.width >= 1280);
+const scroller = ref<HTMLElement | null>(null);
+const previewBox = ref<HTMLElement | null>(null);
+const { height: scrollerHeight } = useElementSize(scroller);
+const activeSection = ref<number | null>(null);
+
+/**
+ * Scroll the preview so the section opened or clicked into on the left shows level with
+ * its card there (or the top of the preview when that card is above it), so nobody has to
+ * look for it. A section the client doesn't see (off or empty) leaves the preview still.
+ */
+async function showInPreview(index: number, top: number) {
+  activeSection.value = index;
+  await nextTick();
+  const box = previewBox.value;
+  if (!box || !wide.value || box.scrollHeight <= box.clientHeight) return;
+  const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
+  if (form.sections[index]?.section_type === "Cover") {
+    box.scrollTo({ top: 0, behavior });
+    return;
+  }
+  const target = box.querySelector(`[data-section="${index}"]`);
+  if (!target) return;
+  const boxTop = box.getBoundingClientRect().top;
+  const level = Math.min(Math.max(top, boxTop), boxTop + box.clientHeight / 2);
+  box.scrollTo({
+    top: box.scrollTop + target.getBoundingClientRect().top - level,
+    behavior,
+  });
 }
 
 // --- regenerate ---
