@@ -90,6 +90,8 @@ export interface NavItem {
   divisionOverviewOnly?: boolean;
   hrReportOnly?: boolean;
   financeReportOnly?: boolean;
+  /** the Sales Head report: Sales Heads, Sales Managers and whoever sets targets */
+  salesHeadReportOnly?: boolean;
   /** Assign sales targets and Team targets: Sales Heads (and admins) and Division Admins */
   salesHeadOnly?: boolean;
   /** Sales team: Sales Heads (and admins) */
@@ -466,6 +468,21 @@ export const agentNavAreas: NavArea[] = [
             icon: LucideCalendarCheck,
             to: "LeadReport",
             weeklyLeadReportOnly: true,
+          },
+          // a salesperson's month and the team's, with slide decks (docs/sales-reports.md)
+          {
+            id: "sales-employee-report",
+            label: __("Sales report"),
+            icon: LucideFileChartColumn,
+            to: "SalesEmployeeReport",
+            leadsOnly: true,
+          },
+          {
+            id: "sales-head-report",
+            label: __("Sales Head report"),
+            icon: LucideChartNoAxesCombined,
+            to: "SalesHeadReport",
+            salesHeadReportOnly: true,
           },
           // expense claims on the division's ERP site: claim and approve (docs/expenses.md)
           {

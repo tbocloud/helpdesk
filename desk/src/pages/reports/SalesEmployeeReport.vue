@@ -1,0 +1,169 @@
+<template>
+  <div class="flex h-full flex-col">
+    <LayoutHeader
+      :title="__('Sales Employee report')"
+      :subtitle="
+        __(
+          'One salesperson\'s month: leads by stage, active clients, meetings and proposals, from the ERP site.'
+        )
+      "
+    >
+      <template #right-header>
+        <Button
+          size="md"
+          variant="solid"
+          :label="__('Download slides')"
+          :tooltip="__('Download this report as a slide deck (PDF)')"
+          :disabled="!data"
+          @click="download"
+        >
+          <template #prefix
+            ><LucidePresentation class="size-[18px]" aria-hidden="true"
+          /></template>
+        </Button>
+      </template>
+    </LayoutHeader>
+
+    <div class="relative min-h-0 flex-1 overflow-y-auto">
+      <div class="flex w-full flex-col gap-6 px-4 pb-8 pt-4 md:px-8">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div class="w-48">
+            <FormControl
+              v-model="month"
+              type="select"
+              size="md"
+              :aria-label="__('Reporting month')"
+              :options="monthOptions"
+            />
+          </div>
+          <div v-if="peopleOptions.length" class="w-60">
+            <FormControl
+              v-model="employee"
+              type="select"
+              size="md"
+              :aria-label="__('Salesperson')"
+              :options="peopleOptions"
+            />
+          </div>
+          <p v-if="data" class="text-sm text-ink-gray-6">
+            {{ data.employee_name }} · {{ monthLabel(data.month) }}
+          </p>
+        </div>
+
+        <div
+          v-if="report.error"
+          class="flex items-center justify-between gap-3 rounded-xl bg-danger-soft px-4 py-3.5 text-[13px] text-danger"
+          role="alert"
+        >
+          {{ errorText(report.error, __("Couldn't load the report.")) }}
+          <Button size="sm" :label="__('Retry')" @click="report.reload()" />
+        </div>
+        <div
+          v-else-if="report.loading && !data"
+          class="grid grid-cols-2 gap-3 lg:grid-cols-4"
+          aria-busy="true"
+        >
+          <div
+            v-for="i in 8"
+            :key="i"
+            class="h-28 animate-pulse rounded-xl bg-surface-gray-3"
+          />
+          <div
+            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3 lg:col-span-4"
+          />
+        </div>
+        <div
+          v-else-if="data"
+          class="flex flex-col gap-8 transition-opacity"
+          :class="report.loading ? 'opacity-60' : ''"
+          :aria-busy="report.loading"
+        >
+          <SalesTiles :report="data" :owner="data.employee" />
+          <SalesStagesSection :report="data" :owner="data.employee" />
+          <SalesClientsSection
+            :groups="data.clients ?? []"
+            :pipeline="data.pipeline"
+            :error="data.errors.clients"
+            :owner="data.employee"
+          />
+          <SalesTrackerSection
+            :tracker="data.tracker"
+            :error="data.errors.tracker"
+          />
+          <SalesObservations :observations="data.observations" />
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import LayoutHeader from "@/components/LayoutHeader.vue";
+import { __ } from "@/translation";
+import { errorText } from "@/utils";
+import { Button, createResource, dayjs, FormControl } from "frappe-ui";
+import { computed, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import LucidePresentation from "~icons/lucide/presentation";
+import SalesClientsSection from "./sales/SalesClientsSection.vue";
+import SalesObservations from "./sales/SalesObservations.vue";
+import SalesStagesSection from "./sales/SalesStagesSection.vue";
+import SalesTiles from "./sales/SalesTiles.vue";
+import SalesTrackerSection from "./sales/SalesTrackerSection.vue";
+import { monthLabel, type EmployeeReport } from "./sales/salesReport";
+
+const route = useRoute();
+const router = useRouter();
+
+const month = ref(
+  /^\d{4}-\d{2}$/.test(String(route.query.month))
+    ? String(route.query.month)
+    : dayjs().format("YYYY-MM")
+);
+const employee = ref(
+  typeof route.query.employee === "string" ? route.query.employee : ""
+);
+
+const report = createResource({
+  url: "helpdesk.api.sales_report.get_employee_report",
+  makeParams: () => ({
+    month: month.value,
+    employee: employee.value || undefined,
+  }),
+  auto: true,
+});
+const data = computed(() => report.data as EmployeeReport | undefined);
+
+watch([month, employee], () => {
+  router.replace({
+    query: { month: month.value, employee: employee.value || undefined },
+  });
+  report.reload();
+});
+
+const monthOptions = computed(() =>
+  (data.value?.months ?? [month.value]).map((m) => ({
+    label: monthLabel(m),
+    value: m,
+  }))
+);
+
+// a manager picks whose month; a salesperson sees their own and no picker
+const peopleOptions = computed(() => {
+  const people = data.value?.people ?? [];
+  if (!people.length) return [];
+  return [
+    { label: __("My own leads"), value: "" },
+    ...people.map((p) => ({ label: p.full_name, value: p.user })),
+  ];
+});
+
+function download() {
+  const params = new URLSearchParams({ month: month.value });
+  if (employee.value) params.set("employee", employee.value);
+  window.open(
+    `/api/method/helpdesk.api.sales_report.export_employee_pdf?${params}`,
+    "_blank"
+  );
+}
+</script>

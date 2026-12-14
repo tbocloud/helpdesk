@@ -1,0 +1,126 @@
+# Sales reports
+
+**Status:** built 2026-12-14. This document is the living source of truth for the feature;
+update it with every change.
+
+Two monthly reports from the owner's sample sheet (a salesperson's 73 leads: number cards,
+leads by stage with a chart, active clients by stage, a meeting and proposal tracker, key
+observations):
+
+- **Sales report** (the Sales Employee report): Sales → Sales report, `/helpdesk/reports/sales`,
+  `SalesEmployeeReport`. One salesperson's month.
+- **Sales Head report**: Sales → Sales Head report, `/helpdesk/reports/sales-head`,
+  `SalesHeadReport`. The team's month, with its sales and each person's targets.
+
+Each downloads as a **slide deck** (a 16:9 PDF, "Download slides"), as the owner asked for
+every report's download (2026-12-14): see *The download*.
+
+## Where the figures come from
+
+Everything is read live from the ERP site through the Leads proxies (`helpdesk/api/leads.py`),
+as the signed-in person, so the site's sales scope decides whose leads they see. Nothing is
+stored on the hub, and the ERP site needed no change: the reports use `get_overview`,
+`list_leads`, `get_lead` and `get_proposal_money` (TBO Smart `hub-leads-api.md` §2.1, §2.4,
+§2.8).
+
+- **Stage figures are now**: total leads, active pipeline, interested, closed / lost and Leads
+  by stage count where the leads stand today (the overview's `pipeline`).
+- **Activity is the month's**: meetings, proposals sent, won and new leads are the overview's
+  `totals` for the month (the 1st to today while it runs; the whole month once over), and last
+  month's whole month beside them.
+- **Active pipeline** is the leads in an Open or Ongoing stage; **closed / lost** those in a
+  Lost stage (Closed – Lost, Not Interested, Wrong Number, Small Business).
+- **Active clients by stage** lists the leads in the stages still being won, furthest on first:
+  Negotiation, Proposal Sent, Third / Second / First Meeting Completed, Meeting Scheduled,
+  Positive / Interested, Follow-up Required (`ACTIVE_STAGES`). One `list_leads` per stage that
+  holds any (the site's stage filter takes one stage), up to a page (100) each, with the
+  stage's real count; the client is the organisation (or the person without one), the contact
+  is the lead's name.
+- **Meeting & proposal tracker**: the leads behind the month's `meetings` and `quotations`
+  metrics, each once. *1st meeting* is yes when it was met this month or stands at First
+  Meeting Completed or later; *Proposal sent* when it was sent one this month, stands at
+  Proposal Sent, Negotiation or Closed – Won, or its latest quotation or proposal was sent.
+  **Remarks** are the lead's newest note, else its newest meeting's text, without markup and
+  cut at 200 characters, for the first 15 rows only (`REMARKS`): each is one more read of a
+  lead, and the hub and the ERP site share a worker pool. The remark is read from the site
+  directly (`call("get_lead")`), not through the hub's lead page, whose BD check has nothing to
+  add for a lead the site itself listed.
+- **Key observations** are written from the numbers (`employee_observations`,
+  `head_observations`): what was won, meetings against proposals naming up to five clients met
+  with no proposal yet, the largest stage, not responding at 20% or more of the leads, follow-ups
+  needed and overdue, lost at 30% or more with the month's commonest lost reason, stale leads, and
+  last month. The Sales Head report adds the top seller, who held no meeting, who is behind the
+  month's pace on a target and what is overdue from won deals. A tone (good, watch, act now) only
+  where it says how it went.
+
+A part the ERP site refuses (`list_leads`, `get_proposal_money`, a target's figures) is left
+out with its message in `errors`, shown in its section; the rest still shows
+(`sales_dashboard.read_parts`).
+
+## Sales Head report: the rest
+
+- **Sales**: the month's won value, proposals value (`get_proposal_money`), collected
+  (`advances`), still to collect and overdue (now), and each salesperson's won value
+  (`sales_dashboard.won_by_person`).
+- **Team performance**: the overview's `by_owner` cut to the sales team (`only_sales_team`,
+  the Sales Employee role), with their won value and how many of their counted targets they
+  reached; most won first. A name opens that person's Sales report.
+- **Sales targets**: each person with targets this month (`target_people`, `targets_for`), every
+  target that counts something against what they reached (`sales_targets.progress_for`, the
+  same figures as Sales targets), KPIs with their state; information-only targets are left out.
+  A target is **behind** when its percent is below the share of the month gone
+  (`month_elapsed`, 100 once the month is over).
+
+## Who sees what
+
+| Who | Sales report | Sales Head report |
+| --- | --- | --- |
+| Anyone with Leads (`can_use_leads`) | their own month | — |
+| Sales Heads, Sales Managers, whoever sets targets (`can_see_head_report`: `manages_sales` or `can_give_targets`) | anyone's, from a picker of the sales team | yes |
+
+Someone else's month is refused unless the person may see the Sales Head report
+(`report_person`); the ERP site still refuses a salesperson outside their sales scope. The
+Sales Head report also refuses BDs and Division Sales Users (`leads.refuse_team`). `get_user`
+sends `can_see_sales_head_report`; the menu item and the route follow it. Both routes are on
+the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
+
+## The download
+
+`export_employee_pdf(month, employee)` and `export_head_pdf(month)` send a slide deck:
+`helpdesk/templates/sales_report_pdf.html`, built on the shared slide templates
+(`helpdesk/templates/slides/base.html` and `macros.html`) and `helpdesk/report_slides.py`.
+
+- **16:9 pages** of 338.7 × 190.5 mm, one 1280 × 720 px slide each (`SLIDE_OPTIONS`). The page
+  margins are zero in the template's `.print-format` rule: Frappe's `get_pdf` reads margins
+  from there and otherwise adds 15 mm above and below, which pushed each slide's footer onto a
+  page of its own.
+- **Slides**: a teal cover with the four headline numbers; At a glance (the seven number cards,
+  where the leads stand, the month's work from new lead to won); Leads by stage (a ring and
+  bars, in the ERP site's stage colours); for the Sales Head report Sales (money cards, won
+  value and activity by salesperson), Team performance and Sales targets (a card per person with
+  a meter per target: green reached, red behind the pace); Active clients by stage; the
+  tracker (Yes / No pills); Key observations. Tables are split across slides (`pages`) so none
+  runs off its page.
+- **Charts are inline SVG worked out in Python**: wkhtmltopdf's WebKit has no flexbox, grid or
+  canvas, and it drops a dashed circle's dashes after the first, so ring slices are SVG paths
+  (`report_slides.donut`, `ring_slice`) and bars are widths (`bars`). Amounts on slides are in
+  whole units (`whole`).
+
+## Files
+
+- `helpdesk/api/sales_report.py`: endpoints, the reports, observations, the deck.
+- `helpdesk/report_slides.py`, `helpdesk/templates/slides/`: the shared slide deck.
+- `helpdesk/templates/sales_report_pdf.html`: the sales decks.
+- `desk/src/pages/reports/SalesEmployeeReport.vue`, `SalesHeadReport.vue`, and
+  `desk/src/pages/reports/sales/`: the pages and their sections (`SalesTiles`,
+  `SalesStagesSection`, `SalesClientsSection`, `SalesTrackerSection`, `SalesObservations`,
+  `SalesMoneySection`, `SalesTeamSection`, `SalesTargetsSection`, `salesReport.ts`).
+- `helpdesk/tests/test_sales_report.py`; fixtures `make_sales_overview` and `make_lead_row` in
+  `helpdesk/test_utils.py`. FakeCRM's `lead_answers` may hold a function of the call's
+  parameters, for an answer that depends on what was asked.
+
+## Not done yet
+
+- The other reports' downloads (Digital Marketing, HR, Finance, Project Head) are still the
+  A4 PDFs; they move to the slide deck next, on the same templates.
+- Remarks beyond the first 15 tracker rows aren't read.

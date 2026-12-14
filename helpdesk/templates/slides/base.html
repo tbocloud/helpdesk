@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ title|e }}</title>
+    <style>
+      /* a 16:9 slide deck (helpdesk/report_slides.py): each .slide is one 1280 x 720 page.
+         wkhtmltopdf's WebKit has no flexbox or grid, so every row of boxes is a table */
+      /* Frappe's get_pdf reads the page margins from this rule, and adds 15mm above and
+         below without it */
+      .print-format {
+        margin-top: 0mm;
+        margin-bottom: 0mm;
+        margin-left: 0mm;
+        margin-right: 0mm;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+        color: #0f172a;
+        font-size: 14px;
+        line-height: 1.4;
+        counter-reset: slide;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      .slide {
+        position: relative;
+        width: 1280px;
+        height: 719px;
+        overflow: hidden;
+        box-sizing: border-box;
+        padding: 36px 52px 0;
+        background: #eef2f7;
+        page-break-after: always;
+        counter-increment: slide;
+      }
+      .slide:last-child {
+        page-break-after: auto;
+      }
+      /* the header: a teal marker, what the report is and the slide's title */
+      .head {
+        border-left: 6px solid #17657f;
+        padding-left: 16px;
+        margin-bottom: 22px;
+      }
+      .eyebrow {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #17657f;
+      }
+      .head h2 {
+        font-size: 30px;
+        line-height: 1.15;
+        margin: 4px 0 0;
+        color: #0f172a;
+      }
+      .head p {
+        margin: 4px 0 0;
+        font-size: 14px;
+        color: #64748b;
+      }
+      .foot {
+        position: absolute;
+        left: 52px;
+        right: 52px;
+        bottom: 18px;
+        font-size: 11px;
+        color: #94a3b8;
+      }
+      .foot .page:after {
+        content: counter(slide);
+      }
+      /* boxes side by side */
+      table.cols {
+        border-collapse: separate;
+        border-spacing: 16px 0;
+        margin-left: -16px;
+        width: 1208px; /* the slide's 1176px inside, plus the spacing */
+        table-layout: fixed;
+      }
+      table.cols > tbody > tr > td {
+        vertical-align: top;
+      }
+      table.cols.gap-y {
+        border-spacing: 16px 16px;
+        margin-top: -16px;
+      }
+      .card {
+        background: #ffffff;
+        border: 1px solid #dbe2ea;
+        border-top: 4px solid #1d4ed8;
+        border-radius: 14px;
+        padding: 18px 22px;
+        box-sizing: border-box;
+      }
+      .card h3 {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #475569;
+        margin: 0 0 10px;
+      }
+      /* number cards */
+      .tile .label {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #475569;
+      }
+      .tile .value {
+        font-size: 44px;
+        font-weight: 800;
+        line-height: 1.1;
+        margin: 8px 0 4px;
+        font-variant-numeric: tabular-nums;
+      }
+      .tile.small .value {
+        font-size: 30px;
+      }
+      .tile .sub {
+        font-size: 13px;
+        color: #64748b;
+      }
+      /* the cover */
+      .cover {
+        background: #17657f;
+        color: #ffffff;
+        padding: 64px 72px 0;
+      }
+      .cover .mark {
+        width: 72px;
+        height: 6px;
+        background: #f59a4a;
+        border-radius: 3px;
+        margin-bottom: 26px;
+      }
+      .cover .kicker {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        opacity: 0.85;
+      }
+      .cover h1 {
+        font-size: 58px;
+        line-height: 1.05;
+        margin: 12px 0 10px;
+      }
+      .cover .lede {
+        font-size: 20px;
+        opacity: 0.9;
+        margin: 0;
+      }
+      .cover table.cols {
+        margin-top: 64px;
+        width: 1168px;
+      }
+      .cover .hero {
+        background: rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 16px;
+        padding: 20px 24px;
+      }
+      .cover .hero .value {
+        font-size: 46px;
+        font-weight: 800;
+        line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+      }
+      .cover .hero .label {
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        opacity: 0.85;
+        margin-top: 6px;
+      }
+      .cover .side {
+        position: absolute;
+        left: 72px;
+        right: 72px;
+        bottom: 36px;
+        font-size: 13px;
+        opacity: 0.85;
+      }
+      /* charts */
+      .legend td {
+        padding: 5px 0;
+        font-size: 14px;
+        border-bottom: 1px solid #eef2f7;
+      }
+      .legend tr:last-child td {
+        border-bottom: 0;
+      }
+      .swatch {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        border-radius: 3px;
+        margin-right: 8px;
+        vertical-align: -1px;
+      }
+      .bars td {
+        padding: 5px 0;
+        font-size: 14px;
+        vertical-align: middle;
+      }
+      .bars .name {
+        width: 30%;
+        padding-right: 14px;
+        text-align: right;
+        color: #334155;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .bars .track {
+        background: #eef2f7;
+        border-radius: 6px;
+        height: 18px;
+      }
+      .bars .fill {
+        height: 18px;
+        border-radius: 6px;
+      }
+      .bars .amount {
+        width: 16%;
+        padding-left: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .meter {
+        background: #eef2f7;
+        border-radius: 5px;
+        height: 10px;
+        margin-top: 6px;
+      }
+      .meter div {
+        height: 10px;
+        border-radius: 5px;
+      }
+      /* tables */
+      table.data th {
+        text-align: left;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ffffff;
+        background: #1e3a5f;
+        padding: 9px 12px;
+      }
+      table.data th:first-child {
+        border-top-left-radius: 10px;
+      }
+      table.data th:last-child {
+        border-top-right-radius: 10px;
+      }
+      table.data td {
+        background: #ffffff;
+        border-bottom: 1px solid #e2e8f0;
+        padding: 8px 12px;
+        font-size: 13.5px;
+      }
+      table.data tr.group td {
+        background: #e0eef3;
+        color: #17657f;
+        font-weight: 700;
+      }
+      .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      table.data th.num {
+        text-align: right;
+      }
+      table.data th.mid,
+      table.data td.mid {
+        text-align: center;
+      }
+      .muted {
+        color: #64748b;
+      }
+      .mono {
+        font-family: Menlo, Consolas, monospace;
+        font-size: 12.5px;
+      }
+      .pill {
+        display: inline-block;
+        padding: 3px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .yes {
+        background: #dcfce7;
+        color: #047857;
+      }
+      .no {
+        background: #fee2e2;
+        color: #b91c1c;
+      }
+      /* observations: a tone bar beside the text (a coloured left border on a rounded box
+         draws stray lines in this WebKit) */
+      table.note {
+        background: #ffffff;
+        border: 1px solid #dbe2ea;
+        border-collapse: separate;
+        border-radius: 12px;
+        margin-bottom: 12px;
+      }
+      table.note td.bar {
+        width: 6px;
+        padding: 0;
+        border-radius: 12px 0 0 12px;
+        background: #64748b;
+      }
+      table.note td.bar.success {
+        background: #047857;
+      }
+      table.note td.bar.warning {
+        background: #a16207;
+      }
+      table.note td.bar.danger {
+        background: #c81e1e;
+      }
+      table.note td.text {
+        padding: 13px 18px;
+        font-size: 15px;
+      }
+      .tag {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #64748b;
+        margin-bottom: 2px;
+      }
+      .warn-box {
+        background: #fef3c7;
+        color: #78350f;
+        border-radius: 12px;
+        padding: 14px 18px;
+        font-size: 15px;
+      }
+      .empty {
+        padding: 40px 0;
+        text-align: center;
+        color: #64748b;
+        font-size: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    {% block slides %}{% endblock %}
+    {% if auto_print %}
+    <script>
+      window.addEventListener("load", function () {
+        window.print();
+      });
+    </script>
+    {% endif %}
+  </body>
+</html>
