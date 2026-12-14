@@ -89,7 +89,13 @@
       >
         {{ b.part }}
       </p>
-      <section class="px-6 py-5">
+      <section
+        class="px-6 py-5 transition-shadow"
+        :class="
+          b.key === active ? 'shadow-[inset_3px_0_0_var(--highlight)]' : ''
+        "
+        :data-section="b.key"
+      >
         <h3
           class="mb-3 border-b-2 border-brand pb-2 text-lg font-semibold text-ink-gray-9"
           :class="b.number ? '' : 'sr-only'"
@@ -849,6 +855,8 @@ const props = defineProps<{
   letterHead?: LetterHeadPreview | null;
   /** the AMC plan recommended (its title), marked on its card */
   amcPlan?: string | null;
+  /** the section being edited (its index in `sections`), marked at its left edge */
+  active?: number | null;
 }>();
 
 type ModuleCard = {
