@@ -102,7 +102,8 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   `helpdesk/templates/report_letterhead.html`.
 - **Any report's deck**: `report_slides.Deck` collects slides (`cover`, `tiles`, `charts` with
   a ring or bars per card, `table` split over slides, `review`, `notes`) worded by the
-  caller, and `send_deck` renders them with `helpdesk/templates/slides/deck.html`. The HR,
+  caller (a table row's `_tone_<key>` colours a cell, `_sub_<key>` adds a small grey line
+  under it, such as a client's ID under its name), and `send_deck` renders them with `helpdesk/templates/slides/deck.html`. The HR,
   Finance, Digital Marketing and Project Head downloads use it.
 - **Slides**: a cover with the four headline numbers; At a glance (the seven number cards,
   where the leads stand, the month's work from new lead to won); Leads by stage (a ring and

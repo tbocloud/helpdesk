@@ -6,8 +6,8 @@ from helpdesk.api import customer_chats
 from helpdesk.api.dm_report import can_see_report as can_see_dm_report
 from helpdesk.api.finance_report import can_see_report as can_see_finance_report
 from helpdesk.api.hr_report import can_see_report as can_see_hr_report
-from helpdesk.api.sales_report import can_see_head_report as can_see_sales_head_report
 from helpdesk.api.project_report import can_see_report as can_see_project_report
+from helpdesk.api.sales_report import can_see_head_report as can_see_sales_head_report
 from helpdesk.api.work import can_see_overview
 from helpdesk.content_team import (
     can_edit_content,
