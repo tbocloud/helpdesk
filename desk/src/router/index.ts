@@ -611,6 +611,13 @@ const portalRoutes = [
     component: () => import("@/pages/reports/FinanceReport.vue"),
     beforeEnter: () => useAuthStore().canSeeFinanceReport || { name: "Home" },
   },
+  // the Project Head report (docs/project-head-report.md)
+  {
+    path: "/reports/projects",
+    name: "ProjectReport",
+    component: () => import("@/pages/reports/ProjectReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeProjectReport || { name: "Home" },
+  },
   {
     path: "/support-hours",
     name: "SupportHours",

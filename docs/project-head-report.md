@@ -1,0 +1,118 @@
+# Project Head report
+
+**Reports → Project report** (`/reports/projects`): every project's status, progress, hours
+and payments, and how the people on them are doing, for a date range, with a PDF and an
+Excel download. Requirement: "Project Head Report – Data Requirements" (7 sections).
+
+- Backend: `helpdesk/api/project_report.py` (`get_report`, `export_pdf`, `export_excel`).
+- PDF: `helpdesk/templates/project_report_pdf.html`.
+- Page: `desk/src/pages/reports/ProjectReport.vue`, its sections in
+  `desk/src/pages/reports/project/` and its types in `project/projectReport.ts`.
+- Tests: `helpdesk/tests/test_project_report.py`; fixture `make_project_finance` in
+  `helpdesk/test_utils.py`.
+- ERP: TBO Smart `hub_reports.get_project_finance` (its `docs/hub-leads-api.md` §2.38).
+
+## Who sees it
+
+`project_report.can_see_report`: everyone who sees the whole team
+(`performance.sees_everyone`: admins, Agent Managers, HR) sees every project; a **Project
+Manager** sees the projects they lead (`project_lead`) or are a member of (Project User).
+Sent to the desk as `can_see_project_report`; the route guard and the sidebar item use it.
+
+## Where the numbers come from
+
+| Part | Source |
+|---|---|
+| Projects, status, manager, members, dates | the hub's Project (`project_lead`, Project User, `expected_start_date`, `expected_end_date`) |
+| Tasks | the hub's Task (cancelled and template tasks left out); estimates are `custom_estimated_hours` |
+| Hours | the hub's Timesheet Detail (draft and submitted) |
+| Amount, invoices, payments | the ERP site (`get_project_finance`): the project's proposal quotation, and the Sales Invoices carrying one of its proposals (`tbo_proposal`) |
+| Expenses | not available: expenses aren't recorded against hub projects on the ERP site (said on the page and in the PDF) |
+
+A project's **status and progress are as of today** (whole-project tasks and hours). The
+**range** decides the team's work: tasks due in it and hours logged in it (the HR report's
+`HrMonth`, run for any range as `ProjectPeriod`), and each project's "In range" hours.
+
+## 1. Overall project summary
+
+Each project gets one report status (`state_of`), so the counts add up to the total:
+
+| Status | Rule |
+|---|---|
+| Completed / On hold / Cancelled | as the project says |
+| Delayed | open and past its expected end date |
+| Not started (`pending`) | open, no task done and no hour ever logged |
+| Active | any other open project |
+
+Tiles: total, each status, **need attention**, **over estimate** (more hours logged than
+its tasks' estimates) and **overdue payments**. Each tile opens the projects behind it.
+
+## 2. Project-wise performance
+
+Per project: name and client, manager (`project_lead`), the team (members plus everyone
+assigned a task), start and expected end (days late when delayed), tasks total / done /
+pending / overdue, completion % (done ÷ tasks), estimated vs actual hours (red when over),
+hours in the range. A project opens its facts, the time each person ever gave it (and in
+the range), its overdue tasks and its invoices, with **Download this project's report**.
+
+## 3. Project financial overview
+
+From the ERP site: project amount (the quotation), received, outstanding, still to invoice
+(a fixed price less what is invoiced; monthly projects are invoiced month by month), the
+payment status and the next due date. Payment status (`payment_figures`): **Overdue** (an
+invoice owed past its due date), **Paid**, **Partly paid**, **Unpaid**, **Not invoiced
+yet** (a quotation, no invoice). On an older ERP site or a refusal every figure is N/A
+with the reason, never 0.
+
+## 4. Individual team performance
+
+The HR report's person row for the range (projects, tasks, done, pending, overdue, on time,
+late, completion %, hours, overtime, workload) plus **estimated vs actual**: the estimated
+hours of their tasks due in the range against the hours they ever logged on those tasks
+(`ProjectPeriod.add_estimates`). Every task figure opens those tasks; a name opens the
+person, with **Download their performance report**.
+
+When the report is narrowed (any filter, or a Project Manager's own projects), the team's
+tasks and hours are those on the kept projects, and only people with work on them are
+listed; a person's overtime stays theirs (it belongs to their day, not a project).
+
+## 5. Team workload & contribution
+
+`workload_analysis`: most and fewest hours (top 3, fewest only with more than 3 people),
+most projects, **excessive workload** (the HR report's "high": 1.5× the team's average
+tasks, or more hours logged than available), **room for more** ("light": half the average
+or less, or hours logged with no task due; someone with neither isn't on project work, so
+isn't offered), **frequent overdue** (3+ overdue tasks). The distribution shows each
+person's tasks and hours side by side.
+
+## 6. Management insights
+
+Three cards of figures (`insights`, shown with the shared `ReviewCards`), each row opening
+the projects, people or tasks behind it:
+
+- *Projects needing attention*: need attention now, over their estimated hours, with
+  overdue tasks, past their end date, with overdue payments, with payments pending. Note:
+  the first three projects to look at.
+- *Team*: people with 3+ overdue tasks, who need work moved off them, who have room. Note:
+  move work from the overloaded to those with room.
+- *Overall progress*: open projects, their average completion, tasks due in the range done,
+  done on time, hours logged.
+
+An open project **needs attention** (`attention_reasons`) when it is past its end date, has
+an overdue payment, has 3+ overdue tasks, or is more than 20% over its estimated hours;
+the reasons are listed under the cards. The numbers come from the backend (`thresholds`),
+so the page's wording follows them.
+
+## 7. Filters and downloads
+
+- Period: today, this week (Monday to Sunday), this month (default), custom dates (at most
+  a year). Filters: project status (the report statuses above), project, client, team
+  member, project manager; the options are the projects the person may see. All of them
+  are in the address, so a view can be shared.
+- **Download PDF** and **Excel** download the report as shown. Excel has a sheet per
+  section (Summary, Projects, Time per person, Payments, Team, Workload, Insights, Tasks in
+  range), money as numbers; it is written with openpyxl because Frappe's `make_xlsx` saves
+  a write-only workbook after its first sheet.
+- An individual **project report** is the PDF narrowed to that project (title "Project
+  report: …"), an **employee performance report** the PDF narrowed to that team member
+  (title "Employee performance: …"); both are offered in the details panel.
