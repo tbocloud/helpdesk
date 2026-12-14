@@ -41,6 +41,9 @@ import LucideUserRoundCog from "~icons/lucide/user-round-cog";
 import LucideActivity from "~icons/lucide/activity";
 import LucideVideo from "~icons/lucide/video";
 import LucideFileChartColumn from "~icons/lucide/file-chart-column";
+import LucideFileUser from "~icons/lucide/file-user";
+import LucideMegaphone from "~icons/lucide/megaphone";
+import LucideReceiptText from "~icons/lucide/receipt-text";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartPie from "~icons/lucide/chart-pie";
 import LucideGlobe from "~icons/lucide/globe";
@@ -85,6 +88,8 @@ export interface NavItem {
   customerReportOnly?: boolean;
   /** Business overview and Division reports: Super Admins and division managers */
   divisionOverviewOnly?: boolean;
+  hrReportOnly?: boolean;
+  financeReportOnly?: boolean;
   /** Assign sales targets and Team targets: Sales Heads (and admins) and Division Admins */
   salesHeadOnly?: boolean;
   /** Sales team: Sales Heads (and admins) */
@@ -97,6 +102,8 @@ export interface NavItem {
   salesManagersOnly?: boolean;
   /** Lead report: the people of a division that keeps it (KSA) */
   weeklyLeadReportOnly?: boolean;
+  /** Monthly report: the Digital Marketing Head and the Digital department's heads */
+  dmReportOnly?: boolean;
 }
 
 /** A page in the tree under a parent item (a saved view). */
@@ -620,6 +627,27 @@ export const agentNavAreas: NavArea[] = [
             icon: LucideFileChartColumn,
             to: "DivisionReports",
             divisionOverviewOnly: true,
+          },
+          {
+            id: "dm-report",
+            label: __("Digital Marketing report"),
+            icon: LucideMegaphone,
+            to: "ContentDmReport",
+            dmReportOnly: true,
+          },
+          {
+            id: "hr-report",
+            label: __("HR report"),
+            icon: LucideFileUser,
+            to: "HrReport",
+            hrReportOnly: true,
+          },
+          {
+            id: "finance-report",
+            label: __("Finance report"),
+            icon: LucideReceiptText,
+            to: "FinanceReport",
+            financeReportOnly: true,
           },
           {
             id: "summaries",

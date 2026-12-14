@@ -6553,6 +6553,39 @@ def boost_values(**overrides) -> dict:
     }
 
 
+def make_spent_boost(project: str, post: str, start, end, spend: float, **values):
+    """An HD Meta Boost of `post` that ran from `start` to `end` and spent `spend`
+    (Completed, INR unless `values` say otherwise). A boost can't be made with past
+    dates, so it is made for today and its dates and numbers are set after."""
+    from frappe.utils import today
+
+    boost = frappe.get_doc(
+        {
+            "doctype": "HD Meta Boost",
+            "project": project,
+            "customer": frappe.db.get_value("Project", project, "customer"),
+            "post": post,
+            "target": "Facebook",
+            "goal": "More reach",
+            "budget_type": "Total",
+            "budget_amount": spend,
+            "start_date": today(),
+            "end_date": today(),
+        }
+    ).insert(ignore_permissions=True)
+    boost.db_set(
+        {
+            "start_date": start,
+            "end_date": end,
+            "spend": spend,
+            "status": "Completed",
+            "currency": "INR",
+            **values,
+        }
+    )
+    return boost
+
+
 def ads_graph_routes(**overrides) -> dict:
     """FakeGraph routes for a boost that Meta accepts and that then shows its numbers."""
     return {
@@ -7826,3 +7859,170 @@ def call_lead_webhook(
         return meta.lead_webhook()
     finally:
         frappe.local.request = previous
+
+
+def make_finance_report(**summary) -> dict:
+    """What TBO Smart's hub_reports.get_finance_report answers for one month: one client
+    owing 1,000 (400 of it 90+ days overdue), one paid and one overdue invoice, one Ordered
+    and one Lost quotation, a 900 budget for 1,000 of Travel and one supplier bill.
+    `summary` overrides the month's totals."""
+    return {
+        "currency": "INR",
+        "company": "TBO Test Co",
+        "access": {"salaries": False},
+        "summary": {
+            "quotation_value": 3000,
+            "quotations": 2,
+            "invoiced": 2000,
+            "invoices": 2,
+            "advances": 100,
+            "collected": 1000,
+            "outstanding": 1000,
+            "expected_collections": 600,
+            "expenses": 1000,
+            "payroll": 5000,
+            "payables": 250,
+            "opening_balance": 10000,
+            "closing_balance": 9500,
+            "net_cash_flow": -500,
+            **summary,
+        },
+        "receivables": [
+            {
+                "customer": "Acme",
+                "invoiced": 2000,
+                "collected": 1000,
+                "outstanding": 1000,
+                "buckets": {"not_due": 600, "90_plus": 400},
+                "oldest_due": "2026-07-01",
+            }
+        ],
+        "forecast": [
+            {
+                "customer": "Acme",
+                "invoice": "ACC-SINV-1",
+                "due_date": "2026-11-20",
+                "amount": 600,
+            }
+        ],
+        "quotations": [
+            {
+                "name": "QTN-1",
+                "customer": "Acme",
+                "date": "2026-11-02",
+                "grand_total": 2000,
+                "status": "Ordered",
+            },
+            {
+                "name": "QTN-2",
+                "customer": "Beta",
+                "date": "2026-11-03",
+                "grand_total": 1000,
+                "status": "Lost",
+            },
+        ],
+        "invoices": [
+            {
+                "name": "ACC-SINV-1",
+                "customer": "Acme",
+                "posting_date": "2026-11-05",
+                "due_date": "2026-11-20",
+                "grand_total": 1000,
+                "outstanding_amount": 0,
+                "status": "Paid",
+            },
+            {
+                "name": "ACC-SINV-2",
+                "customer": "Acme",
+                "posting_date": "2026-11-06",
+                "due_date": "2026-11-10",
+                "grand_total": 1000,
+                "outstanding_amount": 1000,
+                "status": "Overdue",
+            },
+        ],
+        "payroll": {
+            "by_department": [
+                {"department": "Digital", "employees": 2, "gross": 5000, "net": 4500}
+            ],
+            "rows": None,
+        },
+        "expenses": {
+            "by_category": [{"category": "Travel", "amount": 1000, "budget": 900}],
+            "claims": 1000,
+            "purchase_invoices": 0,
+        },
+        "payables": [
+            {
+                "supplier": "Paper Co",
+                "invoice": "ACC-PINV-1",
+                "due_date": "2026-12-05",
+                "outstanding": 250,
+            }
+        ],
+        "cash_flow": {
+            "inflow": 1100,
+            "outflow": 1600,
+            "net": -500,
+            "opening": 10000,
+            "closing": 9500,
+            "by_account": [
+                {"account": "Bank - TBO", "opening": 10000, "closing": 9500}
+            ],
+        },
+    }
+
+
+def make_hr_data(user: str, hub_project: str, salary: float, amount: float) -> dict:
+    """What TBO Smart's hub_reports.get_hr_data answers for one month: `user` is an
+    Employee of Delivery earning `salary` a month, with one day of Casual Leave (reason
+    "Fever", 7 days left) and 20 days present; `hub_project` is a Monthly project worth
+    `amount`. The viewer may see reasons and salaries."""
+    return {
+        "currency": "INR",
+        "access": {"leave_reasons": True, "salaries": True},
+        "working_days": 22,
+        "employees": [
+            {
+                "user": user,
+                "employee": "HR-EMP-TEST",
+                "employee_name": user,
+                "department": "Delivery",
+                "designation": "Analyst",
+                "date_of_joining": "2025-01-01",
+            }
+        ],
+        "leaves": [
+            {
+                "user": user,
+                "employee": "HR-EMP-TEST",
+                "leave_type": "Casual Leave",
+                "from_date": "2026-01-05",
+                "to_date": "2026-01-05",
+                "days": 1,
+                "half_day": 0,
+                "reason": "Fever",
+            }
+        ],
+        "leave_balances": {"HR-EMP-TEST": {"Casual Leave": 7}},
+        "attendance": {
+            "HR-EMP-TEST": {
+                "present": 20,
+                "absent": 0,
+                "half_day": 0,
+                "on_leave": 1,
+                "work_from_home": 0,
+            }
+        },
+        "salaries": {user: salary},
+        "projects": {
+            hub_project: {
+                "amount": amount,
+                "currency": "INR",
+                "billing_type": "Monthly",
+                "proposal": "PROP-TEST",
+                "quotation": "QTN-TEST",
+                "customer": None,
+            }
+        },
+    }

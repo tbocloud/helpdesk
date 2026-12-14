@@ -6,6 +6,7 @@
 export const CONTENT_ROUTES = new Set([
   "ContentCalendar",
   "ContentClientReport",
+  "ContentDmReport",
   "ContentPlans",
   "Performance",
 ]);
@@ -80,6 +81,7 @@ export const CONTENT_TEAM_ROUTES = new Set([
   "Lead",
   "ContentCalendar",
   "ContentClientReport",
+  "ContentDmReport",
   "Performance",
   "TaskyProjects",
   "TaskyProject",

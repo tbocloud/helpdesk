@@ -1,0 +1,116 @@
+# Finance monthly report
+
+The Finance department's report for one month, against the month before, with a PDF.
+Page: **Reports → Finance report** (`/reports/finance`, route `FinanceReport`), next to the
+Digital Marketing and HR reports in the sidebar.
+
+## Who sees it
+
+- The hub opens the page for Tasky admins (System Manager, Administrator) and the
+  `FINANCE_ROLES`: Agent Manager, Accounts Manager, Accounts User
+  (`helpdesk.api.finance_report.can_see_report`, sent to the desk as
+  `can_see_finance_report`).
+- The figures come from the ERP site, read **as the signed-in person**: that site decides
+  whether they may see its accounts (finance users and System Managers) and whether they
+  see salaries by person (HR Manager, System Manager). A refusal shows the ERP site's
+  message on the page.
+
+## Where the numbers come from
+
+`helpdesk.api.finance_report.get_report(month)` calls TBO Smart's
+`tbo_smart.api.hub_reports.get_finance_report(from_date, to_date, acting_user)` (TBO Smart
+`docs/hub-leads-api.md`) twice: for the month and for the month before. Through
+`call_if_deployed`: an ERP site whose TBO Smart is older answers
+`{available: false, message}` quietly (no toast), and the page says the ERP site needs the
+latest TBO Smart.
+
+The ERP site answers `{currency, company, access: {salaries}, summary, receivables,
+forecast, quotations, invoices, payroll: {by_department, rows | null}, expenses:
+{by_category, claims, purchase_invoices}, payables, cash_flow}`. The hub adds:
+
+- `previous`: the month before's `summary`, for the change on every summary card.
+- `quotation_counts` / `invoice_counts`: `{count, amount}` per status group, and each row's
+  `group`, so the page lists the rows behind a count:
+  - quotations: accepted (Ordered, Partially Ordered), pending (Draft, Open, Replied), lost
+    (Lost, Expired, Cancelled);
+  - invoices: paid, partly paid, unpaid or overdue, credit notes and cancelled (Return,
+    Credit Note Issued, Cancelled).
+- `review`: section 9, four cards of figures this month and last month (below).
+- `unavailable`: what the ERP site doesn't give, with the reason; the page and the PDF say
+  "Not available" with it, never 0.
+
+Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_90`,
+`90_plus`, from `tbo_smart.api.finance.receivables.BUCKETS`).
+
+## Sections
+
+1. **Monthly financial summary**: quotation value, invoices raised, amount invoiced,
+   advances, amount collected (with its share of the month's invoicing), outstanding,
+   expected collections, expenses, payroll, payables, net cash flow, cash and bank
+   (closing, with opening). Every card but Advances opens the rows behind it in a
+   slide-over (`SlideOver`).
+2. **Receivables and collections by client**: invoiced, collected, outstanding, overdue,
+   each ageing bucket and the oldest due date; a client opens its statement (its figures
+   and the month's invoices to it). Follow-up dates and remarks: not available.
+3. **Expected collections this month**: the invoices due this month and their amounts.
+4. **Quotations and invoices**: the counts and values by status group; each opens its
+   rows. Proforma / advance invoices: not available.
+5. **Payroll**: by department (employees, gross, net); by person only with the ERP site's
+   salary right, else marked restricted. By client/project and statutory deductions: not
+   available (the HR report costs projects from timesheets).
+6. **Expenses**: claims, purchase bills, budget against spent, by category. Single expense
+   rows: not available.
+7. **Payables and upcoming payments**: unpaid supplier bills.
+8. **Cash flow and financial position**: opening, in, out, net, closing, by cash/bank
+   account. What each payment was for and other income: not available.
+9. **Monthly finance review**: a report, not prose — four cards, each a table of this
+   month against last month (`finance_report.review()`):
+   - *Revenue and collections*: invoiced, invoices raised, collected, the collection rate,
+     advances.
+   - *Receivables*: owed by clients, clients owing, clients more than 60 days overdue, the
+     share owed for more than 90 days, expected to come in.
+   - *Payroll, expenses and payables*: payroll, expenses, against budget (the categories
+     with a budget), owed to suppliers, supplier bills waiting.
+   - *Cash position*: opening, cash in, cash out, net cash flow, closing.
+
+   A figure is red only for a risk: less than 60% of the month's invoicing collected, any
+   client more than 60 days overdue, 20% or more of what clients owe 90+ days overdue,
+   over budget, negative net cash flow (under budget is green). The risks and next month's
+   priorities are each card's one-line note, only when there is one: the low collection
+   rate, the five most overdue clients to follow up, the suppliers to pay, more cash out
+   than in. Every row but advances carries a `drill` (`ReviewDrill` in
+   `financeReport.ts`); on the page it is a button that opens the side panel with the
+   figure, what it counts, last month's, and the invoices, clients (sorted by the figure),
+   forecast, salary slips (by department without salary access), expense categories,
+   supplier bills or cash accounts behind it. The PDF shows the same cards, two to a row.
+   The card grid is `desk/src/pages/reports/ReviewCards.vue`, shared with the HR review.
+
+## PDF
+
+`export_pdf(month)` renders `helpdesk/templates/finance_report_pdf.html` through
+`helpdesk.utils.send_report_pdf` (A4 landscape; tables only, as wkhtmltopdf has no flexbox
+or grid). Sentences with values are put together in Python (`subtitle`, `side_lines`,
+`summary_cards`) so the template's formatter can't split a translated string.
+
+## Files
+
+- `helpdesk/api/finance_report.py`: access, the ERP call, status groups, the review, the PDF.
+- `helpdesk/templates/finance_report_pdf.html`
+- `helpdesk/tests/test_finance_report.py` (FakeCRM); `make_finance_report` in
+  `helpdesk/test_utils.py` is one month's ERP answer.
+- `desk/src/pages/reports/FinanceReport.vue`; `desk/src/pages/reports/finance/`:
+  `financeReport.ts` (types, columns, formatting), `FinanceTable.vue` (rows as a table, or
+  cards on phones), `FinanceTile.vue` (a `StatTile` that opens its rows), one component per
+  section.
+- Shared: `desk/src/components/SlideOver.vue`.
+
+
+## The drill-down panel
+
+Every number that opens `SlideOver` shows the same plain panel (shared by the three monthly
+reports: `desk/src/components/drill.ts`, `DrillSummary.vue`, `DrillList.vue`): the title and
+month; the number with a few words beside it; one sentence on what it counts; "Last month: X
+(up/down Y)"; for a person or a project a short list of their figures; then the rows behind
+the number under a plain heading ("The overdue tasks", "Hours per person"). The footer has
+Copy (the panel as text) and Close. No badges, bars or "metric / calculation rule" tables:
+people found those hard to read.

@@ -68,6 +68,17 @@ export const useAuthStore = defineStore("auth", () => {
   const canEditContent: ComputedRef<boolean> = computed(
     () => !!user__.value.can_edit_content
   );
+  // the Digital Marketing Head's monthly report (docs/dm-monthly-report.md)
+  const canSeeDmReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_dm_report
+  );
+  // the HR and Finance monthly reports (docs/hr-monthly-report.md, docs/finance-monthly-report.md)
+  const canSeeHrReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_hr_report
+  );
+  const canSeeFinanceReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_finance_report
+  );
   // the only people who see the content calendar and content performance
   const inContentTeam: ComputedRef<boolean> = computed(
     () => !!user__.value.in_content_team
@@ -286,6 +297,9 @@ export const useAuthStore = defineStore("auth", () => {
     isContentTeam,
     isDmHead,
     canEditContent,
+    canSeeDmReport,
+    canSeeHrReport,
+    canSeeFinanceReport,
     inContentTeam,
     isErpOnly,
     isDmEmployee,

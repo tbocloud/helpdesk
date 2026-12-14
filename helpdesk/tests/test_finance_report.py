@@ -1,0 +1,145 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from helpdesk.api import finance_report as report
+from helpdesk.integrations.crm.client import CRMError
+from helpdesk.test_utils import (
+    FakeCRM,
+    create_agent,
+    enable_leads,
+    hold_commits,
+    make_finance_report,
+)
+
+ACCOUNTANT = "finance.accountant@report.example"
+AGENT = "finance.agent@report.example"
+FROM_SETTINGS = "helpdesk.integrations.crm.client.CRMClient.from_settings"
+OLDER_ERP = CRMError(
+    "x", 417, "Failed to get method for command tbo_smart.api.hub_reports.x"
+)
+
+
+class TestFinanceReport(FrappeTestCase):
+    def setUp(self):
+        hold_commits(self)
+        self.addCleanup(frappe.set_user, "Administrator")
+        create_agent(ACCOUNTANT, "Ada", "Accounts")
+        create_agent(AGENT, "Abe", "Agent")
+        frappe.get_doc("User", ACCOUNTANT).add_roles("Agent Manager")
+        enable_leads(teams=())
+        self.crm = FakeCRM()
+        patcher = patch(FROM_SETTINGS, return_value=self.crm)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        frappe.set_user(ACCOUNTANT)
+
+    def review(self, data):
+        """{card key: {"note", "rows": {label: row}}} of section 9."""
+        return {
+            card["key"]: {
+                "note": card["note"],
+                "rows": {r["label"]: r for r in card["rows"]},
+            }
+            for card in data["review"]
+        }
+
+    def test_only_admins_managers_and_accounts_see_it(self):
+        self.assertTrue(report.can_see_report(ACCOUNTANT))
+        self.assertFalse(report.can_see_report(AGENT))
+        frappe.set_user(AGENT)
+        with self.assertRaises(frappe.PermissionError):
+            report.get_report("2026-11")
+
+    def test_a_month_that_hasnt_started_is_refused(self):
+        with self.assertRaises(frappe.ValidationError):
+            report.get_report("2999-01")
+
+    def test_an_older_erp_site_says_so_quietly(self):
+        self.crm.lead_answers["get_finance_report"] = OLDER_ERP
+        frappe.clear_messages()
+        data = report.get_report("2026-11")
+        self.assertFalse(data["available"])
+        self.assertIn("latest TBO Smart", data["message"])
+        self.assertEqual(frappe.message_log, [])
+
+    def test_the_month_and_the_month_before_are_read_as_the_person(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        data = report.get_report("2026-11")
+        calls = [
+            p for name, _post, p in self.crm.lead_calls if name == "get_finance_report"
+        ]
+        self.assertEqual(
+            [(c["from_date"], c["to_date"], c["acting_user"]) for c in calls],
+            [
+                ("2026-11-01", "2026-11-30", ACCOUNTANT),
+                ("2026-10-01", "2026-10-31", ACCOUNTANT),
+            ],
+        )
+        self.assertIn("tbo_smart.api.hub_reports", self.crm.lead_paths[0])
+        self.assertTrue(data["available"])
+        self.assertEqual(data["previous"]["invoiced"], 2000)
+
+    def test_statuses_are_counted_in_groups(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        data = report.get_report("2026-11")
+        quotes, invoices = data["quotation_counts"], data["invoice_counts"]
+        self.assertEqual(quotes["accepted"], {"count": 1, "amount": 2000})
+        self.assertEqual(quotes["lost"], {"count": 1, "amount": 1000})
+        self.assertEqual(quotes["all"]["count"], 2)
+        self.assertEqual(invoices["paid"]["count"], 1)
+        self.assertEqual(invoices["unpaid"], {"count": 1, "amount": 1000})
+        self.assertEqual([i["group"] for i in data["invoices"]], ["paid", "unpaid"])
+
+    def test_the_review_is_figures_with_the_risks_beside_them(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        data = report.get_report("2026-11")
+        review = self.review(data)
+        self.assertEqual(
+            [card["key"] for card in data["review"]],
+            ["revenue", "receivables", "spending", "cash"],
+        )
+        rate = review["revenue"]["rows"]["Collected of the month's invoicing"]
+        self.assertEqual((rate["value"], rate["tone"]), ("50%", "danger"))
+        self.assertIn("Only 50%", review["revenue"]["note"])
+        very_late = review["receivables"]["rows"]["Owed for more than 90 days"]
+        self.assertEqual((very_late["value"], very_late["tone"]), ("40%", "danger"))
+        self.assertIn("Acme", review["receivables"]["note"])
+        budget = review["spending"]["rows"]["Against budget"]
+        self.assertEqual(budget["tone"], "danger")
+        self.assertIn("over", budget["value"])
+        self.assertEqual(review["cash"]["rows"]["Net cash flow"]["tone"], "danger")
+        # every row with rows behind it names the list the page opens
+        self.assertEqual(rate["drill"], "collected")
+        self.assertEqual(very_late["drill"], "very_late")
+
+    def test_a_calm_month_has_no_risks(self):
+        calm = make_finance_report(collected=2000, net_cash_flow=500)
+        calm["receivables"][0]["buckets"] = {"not_due": 1000}
+        calm["expenses"]["by_category"][0]["budget"] = 2000
+        self.crm.lead_answers["get_finance_report"] = calm
+        review = self.review(report.get_report("2026-11"))
+        self.assertIsNone(review["revenue"]["note"])
+        self.assertIsNone(review["receivables"]["note"])
+        self.assertIsNone(review["cash"]["note"])
+        self.assertEqual(
+            review["spending"]["rows"]["Against budget"]["tone"], "success"
+        )
+        self.assertIsNone(
+            review["receivables"]["rows"]["Clients more than 60 days overdue"]["tone"]
+        )
+
+    def test_the_pdf_renders_every_section(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        with patch.object(report, "send_report_pdf") as send:
+            report.export_pdf("2026-11")
+        template, context, filename = send.call_args.args
+        html = frappe.render_template(
+            template, {**context, "generated_by": "Ada", "generated_on": "today"}
+        )
+        self.assertEqual(filename, "finance-report-2026-11")
+        for heading in ("1. Monthly financial summary", "9. Monthly finance review"):
+            self.assertIn(heading, html)
+        self.assertIn("Paper Co", html)
+        self.assertIn("Restricted to HR Managers", html)
