@@ -39,6 +39,13 @@ forecast, quotations, invoices, payroll: {by_department, rows | null}, expenses:
 - `unavailable`: what the ERP site doesn't give, with the reason; the page and the PDF say
   "Not available" with it, never 0.
 
+**Clients and suppliers by name.** The ERP site's rows carry `customer` (the Customer ID,
+e.g. C25024) and `customer_name`, and payables `supplier` and `supplier_name` (TBO Smart
+v1.39.1). The page, the PDF and the review notes show the name with the ID under it (a
+column's `nameKey` and `partyText` in `financeReport.ts`; `client_name` in
+`finance_report.py`); an older ERP site without names shows the IDs. Rows are still matched
+by ID (a client's invoices in its panel).
+
 Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_90`,
 `90_plus`, from `tbo_smart.api.finance.receivables.BUCKETS`).
 
