@@ -1,0 +1,128 @@
+{% extends "helpdesk/templates/slides/base.html" %}
+{% import "helpdesk/templates/slides/macros.html" as s with context %}
+{# any report's slide deck, from helpdesk.report_slides.Deck #}
+
+{% macro chart_card(card, height=500) -%}
+<div class="card" style="height: {{ height }}px; border-top-color: {{ card.accent or '#17657f' }}">
+  <h3>{{ card.title|e }}</h3>
+  {% if card.kind == "donut" %}
+    {% if card.data.total %}{{ s.donut(card.data, card.center or "") }}{% else %}
+    <div class="empty">{{ card.empty|e }}</div>{% endif %}
+  {% else %}
+    {% if card.data %}{{ s.hbars(card.data) }}{% else %}
+    <div class="empty">{{ card.empty|e }}</div>{% endif %}
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% block slides %}
+{% for slide in deck.slides %}
+
+{% if slide.kind == "cover" %}
+{{ s.cover(slide.kicker, slide.title, slide.lede, slide.hero) }}
+
+{% elif slide.kind == "tiles" %}
+{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+<table class="cols gap-y">
+  {% for row in slide.rows %}
+  <tr>
+    {% for t in row %}
+    <td>{{ s.tile(t.label, t.value, t.sub, t.accent, small=(slide.rows|length > 2)) }}</td>
+    {% endfor %}
+    {% for _ in range(4 - row|length) %}<td></td>{% endfor %}
+  </tr>
+  {% endfor %}
+</table>
+{% if slide.chart %}
+<div style="margin-top: 16px">{{ chart_card(slide.chart, 210 if slide.rows|length > 1 else 380) }}</div>
+{% endif %}
+{% endcall %}
+
+{% elif slide.kind == "charts" %}
+{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+<table class="cols">
+  <tr>
+    {% for card in slide.cards %}
+    <td{% if slide.cards|length == 2 and card.kind == "donut" %} style="width: 46%"{% endif %}>{{ chart_card(card) }}</td>
+    {% endfor %}
+  </tr>
+</table>
+{% endcall %}
+
+{% elif slide.kind == "table" %}
+{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+{% if slide.rows %}
+<table class="data">
+  <tr>
+    {% for c in slide.columns %}
+    <th class="{{ 'num' if c.num else '' }}"{% if c.width %} style="width: {{ c.width }}"{% endif %}>{{ c.label|e }}</th>
+    {% endfor %}
+  </tr>
+  {% for r in slide.rows %}
+  <tr>
+    {% for c in slide.columns %}
+    <td class="{{ 'num' if c.num else '' }}{{ ' muted' if c.muted else '' }}"
+      {% if r.get('_tone_' ~ c.key) %} style="color: {{ r.get('_tone_' ~ c.key) }}; font-weight: 700"{% endif %}>
+      {% if loop.first %}<b>{{ (r[c.key] if r[c.key] is not none else "—")|e }}</b>{% else %}{{ (r[c.key] if r[c.key] is not none else "—")|e }}{% endif %}
+    </td>
+    {% endfor %}
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<div class="card empty">{{ slide.empty|e }}</div>
+{% endif %}
+{% endcall %}
+
+{% elif slide.kind == "review" %}
+{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+<table class="cols gap-y">
+  {% for pair in slide.cards|batch(2) %}
+  {% set row_index = loop.index0 %}
+  <tr>
+    {% for card in pair %}
+    <td style="width: 50%">
+      <div class="card" style="height: 262px; border-top-color: {{ palette[(row_index * 2 + loop.index0) % palette|length] }}">
+        <h3>{{ card.title|e }}</h3>
+        <table class="legend">
+          <tr>
+            <td class="muted" style="font-size: 11px"></td>
+            <td class="num muted" style="font-size: 11px; font-weight: 700">{{ slide.labels[0]|e }}</td>
+            <td class="num muted" style="font-size: 11px; width: 120px">{{ slide.labels[1]|e }}</td>
+          </tr>
+          {% for row in card.rows[:5] %}
+          <tr>
+            <td>{{ row.label|e }}</td>
+            <td class="num" style="font-weight: 700; color: {{ tones[row.tone] if row.tone else '#0f172a' }}">{{ row.value|e }}</td>
+            <td class="num muted">{{ (row.previous or "")|e }}</td>
+          </tr>
+          {% endfor %}
+        </table>
+        {% if card.note %}<div class="muted" style="margin-top: 8px; font-size: 12.5px">{{ card.note|e }}</div>{% endif %}
+      </div>
+    </td>
+    {% endfor %}
+    {% if pair|length == 1 %}<td></td>{% endif %}
+  </tr>
+  {% endfor %}
+</table>
+{% endcall %}
+
+{% elif slide.kind == "notes" %}
+{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+{% for n in slide.entries %}
+<table class="note">
+  <tr>
+    <td class="bar {{ n.tone or '' }}"></td>
+    <td class="text">
+      <div class="tag">{{ slide.labels[n.tone]|e }}</div>
+      {{ n.text|e }}
+    </td>
+  </tr>
+</table>
+{% endfor %}
+{% endcall %}
+{% endif %}
+
+{% endfor %}
+{% endblock %}

@@ -536,11 +536,6 @@ def money(amount, currency) -> str:
     return fmt_money(flt(amount), currency=currency)
 
 
-def whole(amount, currency) -> str:
-    """An amount in whole units, for a slide's big figures."""
-    return fmt_money(flt(amount), 0, currency)
-
-
 def note(text: str, tone: str | None = None) -> dict:
     return {"text": text, "tone": tone}
 
@@ -800,7 +795,7 @@ def deck(report: dict, title: str) -> dict:
             (_("Leads"), s["total"]),
             (_("Meetings"), s["meetings"]),
             (_("Proposals"), s["proposals"]),
-            (_("Won"), whole(s["won_value"], currency)),
+            (_("Won"), slides.whole(s["won_value"], currency)),
         ],
         "tiles": [
             {**tile, "accent": TILE_ACCENTS[i]}
@@ -837,7 +832,7 @@ def head_deck(report: dict) -> dict:
     revenue = [r for r in report["revenue"] or [] if r["won_value"]]
     return {
         "money_tiles": [
-            {"label": label, "value": whole(value, currency), "accent": accent}
+            {"label": label, "value": slides.whole(value, currency), "accent": accent}
             for label, value, accent in (
                 (_("Won value"), report["summary"]["won_value"], slides.PALETTE[3]),
                 (
@@ -861,7 +856,7 @@ def head_deck(report: dict) -> dict:
                 {
                     "label": r["full_name"],
                     "value": r["won_value"],
-                    "text": whole(r["won_value"], currency),
+                    "text": slides.whole(r["won_value"], currency),
                     "color": slides.color(i),
                 }
                 for i, r in enumerate(revenue)
@@ -885,7 +880,7 @@ def head_deck(report: dict) -> dict:
         ),
         "team_pages": slides.pages(
             [
-                {**r, "won_value_text": whole(r["won_value"], currency)}
+                {**r, "won_value_text": slides.whole(r["won_value"], currency)}
                 for r in report["team"]
             ],
             TEAM_ROWS,
@@ -905,7 +900,7 @@ def target_card(person: dict, currency: str) -> dict:
         if value is None:
             return "—"
         if kind == "Amount":
-            return whole(value, currency)
+            return slides.whole(value, currency)
         if kind == "Percent":
             return f"{flt(value):g}%"
         return f"{flt(value):g}"
@@ -989,7 +984,7 @@ def pdf_tiles(report: dict) -> list[dict]:
             s["proposals"],
             _("of {0} meetings").format(s["meetings"]),
         ),
-        (_("Won"), s["won"], whole(s["won_value"], report["currency"])),
+        (_("Won"), s["won"], slides.whole(s["won_value"], report["currency"])),
         (_("Closed / lost"), s["lost"], percent_of_total(s["lost"])),
     ]
     return [{"label": label, "value": value, "sub": sub} for label, value, sub in tiles]

@@ -101,12 +101,15 @@ def ring_slice(centre: float, outer: float, inner: float, start: float, sweep: f
     )
 
 
-def bars(rows: list[dict], key: str = "value") -> list[dict]:
-    """`rows` with `width`: each one's `key` as a percent of the largest, at least 1 so a
-    small value still shows."""
-    top = max((flt(r.get(key)) for r in rows), default=0)
+def bars(rows: list[dict], key: str = "value", top: float | None = None) -> list[dict]:
+    """`rows` with `width`: each one's `key` as a percent of `top` (else of the largest),
+    at least 1 so a small value still shows."""
+    top = top or max((flt(r.get(key)) for r in rows), default=0)
     return [
-        {**r, "width": max(round(flt(r.get(key)) * 100 / top), 1) if top else 0}
+        {
+            **r,
+            "width": min(max(round(flt(r.get(key)) * 100 / top), 1), 100) if top else 0,
+        }
         for r in rows
     ]
 
@@ -114,3 +117,147 @@ def bars(rows: list[dict], key: str = "value") -> list[dict]:
 def pages(rows: list, size: int) -> list[list]:
     """`rows` split into slides of `size`; one empty slide when there are none."""
     return [rows[i : i + size] for i in range(0, len(rows), size)] or [[]]
+
+
+# tone → the colour a slide draws it in (status colours only where they carry meaning)
+TONE_COLORS = {
+    "success": "#047857",
+    "warning": "#a16207",
+    "danger": "#c81e1e",
+    "info": "#1d4ed8",
+    None: "#64748b",
+    "neutral": "#64748b",
+}
+
+
+# the reports' ratings (HR levels, Digital ratings) → their tone
+RATING_TONES = {
+    "Excellent": "success",
+    "Good": "success",
+    "Average": "warning",
+    "Needs improvement": "danger",
+}
+
+
+class Deck:
+    """A report's slides, for `helpdesk/templates/slides/deck.html`. Every text is
+    worded by the caller (translated, numbers formatted); the deck only lays them out.
+
+    Slide kinds: `cover`, `tiles` (number cards, with an optional chart under them),
+    `charts` (two chart cards side by side: a ring or bars each), `table` (split over
+    as many slides as it needs), `review` (cards of this month against last), `notes`."""
+
+    TABLE_ROWS = 11
+
+    def __init__(self, eyebrow: str, foot: str):
+        self.eyebrow = eyebrow
+        self.foot = foot
+        self.slides: list[dict] = []
+
+    def add(self, kind: str, title: str = "", note: str | None = None, **parts):
+        self.slides.append({"kind": kind, "title": title, "note": note, **parts})
+        return self
+
+    def cover(self, kicker: str, title: str, lede: str, hero: list[tuple]):
+        """`hero`: up to four (label, value) headline numbers."""
+        return self.add("cover", title, kicker=kicker, lede=lede, hero=hero[:4])
+
+    def tiles(self, title: str, note: str | None, tiles: list[dict], chart=None):
+        """`tiles`: {label, value, sub?, tone?}, four to a row; `chart` an optional
+        {title, kind, data} card under them."""
+        for i, tile in enumerate(tiles):
+            tile.setdefault("sub", "")
+            tile["accent"] = TONE_COLORS[tile["tone"]] if tile.get("tone") else color(i)
+        rows = [tiles[i : i + 4] for i in range(0, len(tiles), 4)]
+        return self.add("tiles", title, note, rows=rows, chart=chart)
+
+    def charts(self, title: str, note: str | None, *cards: dict):
+        """Up to two chart cards: {title, kind: "donut" | "bars", data, center?}."""
+        return self.add("charts", title, note, cards=[c for c in cards if c][:2])
+
+    def table(
+        self,
+        title: str,
+        note: str | None,
+        columns: list[dict],
+        rows: list[dict],
+        empty: str,
+        size: int | None = None,
+    ):
+        """`columns`: {key, label, num?}; `rows`: dicts of words. One slide per `size`
+        rows; a single slide saying `empty` when there are none."""
+        for page in pages(rows, size or self.TABLE_ROWS):
+            self.add("table", title, note, columns=columns, rows=page, empty=empty)
+        return self
+
+    def review(self, title: str, note: str | None, cards: list[dict], labels: tuple):
+        """`cards`: the reports' review cards ({title, rows: [{label, value, previous,
+        tone}], note}); `labels` (this month, last month). Up to four a slide."""
+        for page in pages(cards, 4):
+            self.add("review", title, note, cards=page, labels=labels)
+        return self
+
+    def notes(self, title: str, note: str | None, items: list[dict], labels: dict):
+        """`items`: {text, tone}; `labels` the word for each tone."""
+        for page in pages(items, 6):
+            self.add("notes", title, note, entries=page, labels=labels)
+        return self
+
+
+def bar_chart(rows: list[tuple], top: float | None = None) -> list[dict]:
+    """Bars from (label, value, text) rows, each in the palette's next colour; a fourth
+    item, a tone, colours a bar where the colour means something. `top` is a full bar
+    (100 for percents), else the largest value is."""
+    return bars(
+        [
+            {
+                "label": row[0],
+                "value": row[1],
+                "text": row[2],
+                "color": TONE_COLORS[row[3]] if len(row) > 3 else color(i),
+            }
+            for i, row in enumerate(rows)
+        ],
+        top=top,
+    )
+
+
+def whole(amount, currency) -> str:
+    """An amount in whole units, for a slide's big figures."""
+    from frappe.utils import fmt_money
+
+    return fmt_money(flt(amount), 0, currency)
+
+
+def ring(parts: list[tuple], text=None) -> dict:
+    """A ring from (label, value, colour) parts; `text` words a value (money, say) for
+    the legend and the centre, which otherwise show the bare count."""
+    chart = donut(
+        [{"label": label, "value": value, "color": c} for label, value, c in parts]
+    )
+    if text:
+        chart["total_text"] = text(chart["total"])
+        for segment in chart["segments"]:
+            segment["text"] = text(segment["value"])
+    return chart
+
+
+def send_deck(deck: Deck, title: str, filename: str):
+    """Answers the request with `deck` as a 16:9 slide-deck PDF."""
+    from helpdesk.utils import send_report_pdf
+
+    send_report_pdf(
+        "helpdesk/templates/slides/deck.html",
+        deck_context(deck, title),
+        filename,
+        pdf_options=SLIDE_OPTIONS,
+    )
+
+
+def deck_context(deck: Deck, title: str) -> dict:
+    return {
+        "title": title,
+        "deck": deck,
+        "palette": PALETTE,
+        "tones": TONE_COLORS,
+    }

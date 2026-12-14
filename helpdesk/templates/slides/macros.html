@@ -2,6 +2,7 @@
 
 {% macro slide(eyebrow, title, note=None, foot="") -%}
 <div class="slide">
+  {% if brand and brand.letter_head %}<div class="lh-corner">{{ brand.letter_head }}</div>{% endif %}
   <div class="head">
     <div class="eyebrow">{{ eyebrow|e }}</div>
     <h2>{{ title|e }}</h2>
@@ -15,6 +16,42 @@
         <td class="num"><span class="page"></span></td>
       </tr>
     </table>
+  </div>
+</div>
+{%- endmacro %}
+
+{# the first slide: the company letterhead's header and footer around the headline numbers
+   (the site's default Letter Head), the teal cover when the site has none #}
+{% macro cover(kicker, title, lede, hero) -%}
+{% set lettered = brand and brand.letter_head %}
+<div class="slide cover{{ ' lettered' if lettered else '' }}">
+  {% if lettered %}<div class="lh-top">{{ brand.letter_head }}</div>{% endif %}
+  <div class="cover-body">
+    <div class="mark"></div>
+    <div class="kicker">{{ kicker|e }}</div>
+    <h1>{{ title|e }}</h1>
+    <p class="lede">{{ lede|e }}</p>
+    <table class="cols">
+      <tr>
+        {% for label, value in hero %}
+        <td>
+          <div class="hero">
+            <div class="value">{{ value|e }}</div>
+            <div class="label">{{ label|e }}</div>
+          </div>
+        </td>
+        {% endfor %}
+      </tr>
+    </table>
+  </div>
+  <div class="side">
+    <table>
+      <tr>
+        <td>{{ _("Prepared by {0}").format(generated_by)|e }}</td>
+        <td class="num">{{ _("Generated {0}").format(generated_on)|e }}</td>
+      </tr>
+    </table>
+    {% if lettered and brand.letter_head_footer %}<div class="lh-bottom">{{ brand.letter_head_footer }}</div>{% endif %}
   </div>
 </div>
 {%- endmacro %}
@@ -38,7 +75,8 @@
         {% for s in chart.segments if s.path %}
         <path d="{{ s.path }}" fill="{{ s.color }}" stroke="#ffffff" stroke-width="2" />
         {% endfor %}
-        <text x="{{ c }}" y="{{ c + 4 }}" text-anchor="middle" font-size="30" font-weight="800" fill="#0f172a">{{ value_text if value_text is not none else (chart.total|int) }}</text>
+        {% set centre = value_text if value_text is not none else (chart.total_text or (chart.total|int)) %}
+        <text x="{{ c }}" y="{{ c + 4 }}" text-anchor="middle" font-size="{{ 30 if centre|string|length <= 7 else 19 }}" font-weight="800" fill="#0f172a">{{ centre|e }}</text>
         <text x="{{ c }}" y="{{ c + 24 }}" text-anchor="middle" font-size="12" fill="#64748b">{{ center_label|e }}</text>
       </svg>
     </td>
@@ -47,7 +85,7 @@
         {% for s in chart.segments %}
         <tr>
           <td><span class="swatch" style="background: {{ s.color }}"></span>{{ s.label|e }}</td>
-          <td class="num"><b>{{ s.value|int }}</b></td>
+          <td class="num"><b>{{ (s.text or (s.value|int))|e }}</b></td>
           <td class="num muted" style="width: 52px">{{ s.share }}%</td>
         </tr>
         {% endfor %}
@@ -64,7 +102,7 @@
   <tr>
     <td class="name">{{ r.label|e }}</td>
     <td><div class="track"><div class="fill" style="width: {{ r.width }}%; background: {{ r.color }}"></div></div></td>
-    <td class="amount">{{ r.text if r.text is defined else r.value }}</td>
+    <td class="amount">{{ (r.text if r.text is defined else r.value)|e }}</td>
   </tr>
   {% endfor %}
 </table>

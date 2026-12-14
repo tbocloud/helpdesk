@@ -25,6 +25,7 @@ from frappe.utils import (
     nowdate,
 )
 
+from helpdesk import report_slides as slides
 from helpdesk.api.content_performance import members, scored_posts, summarise
 from helpdesk.api.meta_insights import (
     content_totals,
@@ -46,7 +47,6 @@ from helpdesk.tasky.permissions import CONTENT_DEPARTMENT, department_heads
 from helpdesk.team_dashboard import assignees, collect, people_info
 from helpdesk.team_dashboard import score as scoreboard_score
 from helpdesk.team_dashboard import send_backs, tally
-from helpdesk.utils import send_report_pdf
 from helpdesk.work_calendar import overdue_cutoff
 from helpdesk.work_reminders import SKIP
 
@@ -117,32 +117,9 @@ def get_report(month: str | None = None) -> dict:
 def export_pdf(month: str):
     require_access()
     report = build(month_start(month))
-    send_report_pdf(
-        "helpdesk/templates/dm_report_pdf.html",
-        {
-            "title": _("Digital Marketing monthly report"),
-            "report": report,
-            # whole sentences here, so the template's formatter can't split one
-            "subtitle": " · ".join(
-                (
-                    month_label(report["first"]),
-                    _("{0} to {1}").format(
-                        formatdate(report["first"]), formatdate(report["last"])
-                    ),
-                    _("compared with {0}").format(
-                        month_label(f"{report['previous_month']}-01")
-                    ),
-                )
-            ),
-            "side_lines": lambda by, on: (
-                _("Confidential: internal management report"),
-                _("Prepared by {0}").format(by),
-                _("Generated {0}").format(on),
-            ),
-            "kind_labels": kind_labels(),
-            "department_cards": department_cards(report),
-            "money": money_text,
-        },
+    slides.send_deck(
+        dm_deck(report),
+        _("Digital Marketing monthly report"),
         f"digital-marketing-report-{report['month']}",
     )
 
@@ -155,58 +132,371 @@ def month_label(day) -> str:
     return getdate(day).strftime("%B %Y")
 
 
-def money_text(amounts: list[dict]) -> str:
+def money_text(amounts: list[dict], precision: int | None = None) -> str:
     return (
-        " + ".join(fmt_money(m["amount"], currency=m["currency"]) for m in amounts)
+        " + ".join(
+            fmt_money(m["amount"], precision, currency=m["currency"]) for m in amounts
+        )
         or "—"
     )
 
 
-def department_cards(report: dict) -> list[dict]:
-    """The PDF's number cards, in the page's order; labelled here so a translated
-    string isn't split by the template's formatter."""
-    d = report["department"]
-    t = d["tasks"]
+def dm_deck(report: dict) -> "slides.Deck":
+    """The month as slides (helpdesk/report_slides.py), every word written here."""
+    d, t = report["department"], report["department"]["tasks"]
+    before = d["previous"]
+    month = month_label(report["first"])
+    last = month_label(f"{report['previous_month']}-01")
+    deck = slides.Deck(
+        f"{_('Digital Marketing monthly report')} · {month}",
+        _("Confidential: internal management report") + " · " + month,
+    )
+    tone = slides.TONE_COLORS
+    kinds = kind_labels()
+    delivered = sum(d["kinds"][k]["delivered"] for k in kinds)
+    planned = sum(d["kinds"][k]["planned"] for k in kinds)
 
     def pct_text(value):
         return "—" if value is None else f"{value}%"
 
-    cards = [
-        (_("Active clients"), d["clients"], _("with work, ads, leads or Meta")),
-        (_("Active campaigns"), d["campaigns"], _("named on posts or planned")),
-        (_("Tasks assigned"), t["assigned"], _("due this month")),
-        (_("Tasks completed"), t["completed"], _("{0} on time").format(t["on_time"])),
-        (_("Delayed tasks"), t["delayed"], _("completed after their due date")),
-        (_("Pending tasks"), t["pending"], _("not completed yet")),
-        (_("Overdue tasks"), t["overdue"], _("past their due date")),
-        (
-            _("Team productivity"),
-            pct_text(d["productivity_pct"]),
-            _("of the month's tasks completed"),
+    def was(then):
+        return _("{0} last month").format("—" if then is None else then)
+
+    deck.cover(
+        _("Digital Marketing monthly report"),
+        month,
+        _("{0} to {1}, compared with {2}.").format(
+            formatdate(report["first"]), formatdate(report["last"]), last
         ),
-        *(
-            (
-                _("{0} delivered").format(label),
-                d["kinds"][kind]["delivered"],
-                _("Planned: {0}").format(d["kinds"][kind]["planned"]),
-            )
-            for kind, label in kind_labels().items()
+        [
+            (_("Active clients"), d["clients"]),
+            (_("Posts delivered"), delivered),
+            (_("Tasks completed"), t["completed"]),
+            (_("Department score"), "—" if d["score"] is None else d["score"]),
+        ],
+    )
+    deck.tiles(
+        _("The department's work"),
+        _(
+            "Clients, campaigns and tasks this month, with last month under each figure."
         ),
-        (_("Monthly ad spend"), money_text(d["ad_spend"]), _("Meta boosts")),
-        (_("Department expenses"), _("N/A"), UNAVAILABLE["expenses"]),
-        (_("Leads generated"), d["leads"], _("from Meta lead ads")),
-        (
-            _("Department score"),
-            "—" if d["score"] is None else f"{d['score']} / 100",
-            _("{0} last month").format(
-                "—" if d["previous"]["score"] is None else d["previous"]["score"]
+        [
+            {
+                "label": _("Active clients"),
+                "value": d["clients"],
+                "sub": was(before["clients"]),
+            },
+            {
+                "label": _("Active campaigns"),
+                "value": d["campaigns"],
+                "sub": was(before["campaigns"]),
+            },
+            {
+                "label": _("Tasks assigned"),
+                "value": t["assigned"],
+                "sub": was(before["tasks"]["assigned"]),
+            },
+            {
+                "label": _("Tasks completed"),
+                "value": t["completed"],
+                "sub": _("{0} on time").format(t["on_time"]),
+            },
+            {
+                "label": _("Delayed tasks"),
+                "value": t["delayed"],
+                "sub": _("completed after their due date"),
+            },
+            {
+                "label": _("Pending tasks"),
+                "value": t["pending"],
+                "sub": _("not completed yet"),
+            },
+            {
+                "label": _("Overdue tasks"),
+                "value": t["overdue"],
+                "sub": _("past their due date"),
+                "tone": "danger" if t["overdue"] else None,
+            },
+            {
+                "label": _("Team productivity"),
+                "value": pct_text(d["productivity_pct"]),
+                "sub": was(
+                    pct_text(before["productivity_pct"]),
+                ),
+            },
+        ],
+    )
+    deck.tiles(
+        _("Content, ads and leads"),
+        _("What was delivered against the plan, and what the ads brought in."),
+        [
+            *(
+                {
+                    "label": _("{0} delivered").format(label),
+                    "value": d["kinds"][kind]["delivered"],
+                    "sub": _("of {0} planned").format(d["kinds"][kind]["planned"]),
+                }
+                for kind, label in kinds.items()
             ),
+            {
+                "label": _("Leads generated"),
+                "value": d["leads"],
+                "sub": _("from Meta lead ads · {0} last month").format(before["leads"]),
+            },
+            {
+                "label": _("Monthly ad spend"),
+                "value": money_text(d["ad_spend"], 0),
+                "sub": _("Meta boosts"),
+            },
+            {
+                "label": _("Department expenses"),
+                "value": _("N/A"),
+                "sub": UNAVAILABLE["expenses"],
+            },
+            {
+                "label": _("Department score"),
+                "value": "—" if d["score"] is None else f"{d['score']} / 100",
+                "sub": was(before["score"]),
+                "tone": slides.RATING_TONES.get(rating(d["score"])),
+            },
+        ],
+    )
+    on_time_open = max(t["pending"] - t["overdue"], 0)
+    undated = max(t["completed"] - t["on_time"] - t["delayed"], 0)
+    deck.charts(
+        _("How the month's tasks ended"),
+        _("The month's tasks, and the four parts of the department score."),
+        {
+            "title": _("This month's tasks"),
+            "kind": "donut",
+            "center": _("tasks"),
+            "empty": _("No task this month."),
+            "data": slides.ring(
+                [
+                    (_("Done on time"), t["on_time"], tone["success"]),
+                    (_("Done late"), t["delayed"], tone["warning"]),
+                    (_("Done, no due date"), undated, slides.STAGE_COLORS["blue"]),
+                    (_("Overdue"), t["overdue"], tone["danger"]),
+                    (_("Not due yet"), on_time_open, tone[None]),
+                ]
+            ),
+        },
+        {
+            "title": _("Department score: {0}").format(
+                "—" if d["score"] is None else f"{d['score']} / 100"
+            ),
+            "kind": "bars",
+            "empty": "",
+            "data": slides.bar_chart(
+                [
+                    (
+                        p["label"],
+                        p["value"] or 0,
+                        pct_text(p["value"]),
+                        slides.RATING_TONES.get(rating(p["value"]), "neutral"),
+                    )
+                    for p in d["score_parts"]
+                ],
+                top=100,
+            ),
+        },
+    )
+    clients = report["clients"]
+    deck.charts(
+        _("Content and leads"),
+        _(
+            "Posts delivered against the plan, and the clients the ads brought leads for."
         ),
-    ]
-    return [
-        {"label": label, "value": str(value), "sub": sub, "na": value == _("N/A")}
-        for label, value, sub in cards
-    ]
+        {
+            "title": _("Delivered of planned"),
+            "kind": "bars",
+            "empty": _("No post was planned this month."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        label,
+                        d["kinds"][kind]["delivered"],
+                        _("{0} of {1}").format(
+                            d["kinds"][kind]["delivered"], d["kinds"][kind]["planned"]
+                        ),
+                    )
+                    for kind, label in kinds.items()
+                ],
+                top=max(planned, 1),
+            )
+            if planned
+            else [],
+        },
+        {
+            "title": _("Leads by client"),
+            "kind": "bars",
+            "empty": _("No lead from Meta lead ads this month."),
+            "data": slides.bar_chart(
+                [
+                    (c["customer"], c["leads"], str(c["leads"]))
+                    for c in sorted(clients, key=lambda c: -c["leads"])[:12]
+                    if c["leads"]
+                ]
+            ),
+        },
+    )
+    deck.table(
+        _("Clients"),
+        _("Each client's posts, approvals, leads and spend this month."),
+        [
+            {"key": "customer", "label": _("Client"), "width": "22%"},
+            {"key": "published", "label": _("Published"), "num": True},
+            {"key": "target", "label": _("Monthly target"), "num": True},
+            {"key": "on_time", "label": _("On time"), "num": True},
+            {"key": "approval", "label": _("Approved first time"), "num": True},
+            {"key": "pending", "label": _("Pending"), "num": True},
+            {"key": "leads", "label": _("Leads"), "num": True},
+            {"key": "spend", "label": _("Ad spend"), "num": True},
+            {"key": "score", "label": _("Score"), "num": True},
+        ],
+        [
+            {
+                "customer": c["customer"],
+                "published": _("{0} of {1}").format(c["published"], c["planned_total"]),
+                "target": c["target"] or "—",
+                "_tone_published": tone["danger"]
+                if c["target"] and c["published"] < c["target"]
+                else None,
+                "on_time": pct_text(c["on_time_pct"]),
+                "approval": pct_text(c["approval"]["rate"]),
+                "pending": c["pending"]["posts"],
+                "leads": c["leads"],
+                "spend": money_text(c["ad_spend"], 0),
+                "score": "—" if c["score"] is None else c["score"],
+            }
+            for c in clients
+        ],
+        _("No client had work, ads or leads this month."),
+    )
+    social = [c for c in clients if c["social"]]
+    if social:
+        deck.table(
+            _("Social media"),
+            _(
+                "Followers at the start and end of the month, and what the posts reached."
+            ),
+            [
+                {"key": "customer", "label": _("Client"), "width": "22%"},
+                {"key": "instagram", "label": _("Instagram followers"), "num": True},
+                {"key": "facebook", "label": _("Facebook followers"), "num": True},
+                {"key": "reach", "label": _("Reach"), "num": True},
+                {"key": "engagements", "label": _("Engagements"), "num": True},
+                {"key": "rate", "label": _("Engagement rate"), "num": True},
+            ],
+            [
+                {
+                    "customer": c["customer"],
+                    "instagram": followers_text(c["social"], insights.INSTAGRAM),
+                    "facebook": followers_text(c["social"], insights.FACEBOOK),
+                    "reach": "{:,}".format(c["social"]["reach"] or 0),
+                    "engagements": "{:,}".format(c["social"]["engagements"] or 0),
+                    "rate": pct_text(c["social"]["engagement_rate"]),
+                }
+                for c in social
+            ],
+            "",
+        )
+    team = report["team"]
+    rated = [r for r in team if r["performance"] is not None]
+    deck.charts(
+        _("The team"),
+        _(
+            "Each person's performance (completion and on-time rates) and what they made."
+        ),
+        {
+            "title": _("Performance"),
+            "kind": "bars",
+            "empty": _("Nobody had tasks this month."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        r["name"],
+                        r["performance"],
+                        f"{r['performance']}% · {_(r['rating'])}",
+                        slides.RATING_TONES.get(r["rating"], "neutral"),
+                    )
+                    for r in rated[:12]
+                ],
+                top=100,
+            ),
+        },
+        {
+            "title": _("Content made"),
+            "kind": "bars",
+            "empty": _("No content task was completed this month."),
+            "data": slides.bar_chart(
+                [
+                    (r["name"], made, made_text(r))
+                    for r, made in sorted(
+                        ((r, made_total(r)) for r in team), key=lambda i: -i[1]
+                    )[:12]
+                    if made
+                ]
+            ),
+        },
+    )
+    deck.table(
+        _("Team performance"),
+        _("Each person's tasks, output and performance, best first."),
+        [
+            {"key": "name", "label": _("Person"), "width": "18%"},
+            {"key": "role", "label": _("Role"), "muted": True},
+            {"key": "assigned", "label": _("Tasks"), "num": True},
+            {"key": "completed", "label": _("Done"), "num": True},
+            {"key": "overdue", "label": _("Overdue"), "num": True},
+            {"key": "made", "label": _("Made"), "num": True},
+            {"key": "revisions", "label": _("Revisions"), "num": True},
+            {"key": "performance", "label": _("Performance"), "num": True},
+            {"key": "rating", "label": _("Rating")},
+        ],
+        [
+            {
+                "name": r["name"],
+                "role": r["designation"] or "—",
+                "assigned": r["tasks"]["assigned"],
+                "completed": r["tasks"]["completed"],
+                "overdue": r["tasks"]["overdue"],
+                "_tone_overdue": tone["danger"] if r["tasks"]["overdue"] else None,
+                "made": made_total(r),
+                "revisions": r["revisions"],
+                "performance": pct_text(r["performance"]),
+                "rating": _(r["rating"]) if r["rating"] else "—",
+                "_tone_rating": tone[slides.RATING_TONES.get(r["rating"])],
+            }
+            for r in team
+        ],
+        _("Nobody had tasks this month."),
+    )
+    return deck
+
+
+def made_total(person: dict) -> int:
+    return person["posters"] + person["reels"] + person["videos"] + person["written"]
+
+
+def made_text(person: dict) -> str:
+    parts = (
+        (person["posters"], _("Posters")),
+        (person["reels"], _("Reels")),
+        (person["videos"], _("Videos")),
+        (person["written"], _("Written")),
+    )
+    return " · ".join(f"{label} {n}" for n, label in parts if n)
+
+
+def followers_text(social: dict, platform: str) -> str:
+    """Opening → closing followers, with the month's growth."""
+    p = (social.get("platforms") or {}).get(platform) or {}
+    if p.get("closing") is None:
+        return "—"
+    if p.get("growth") is None:
+        return "{:,}".format(p["closing"])
+    return "{:,} → {:,} ({:+,})".format(p["opening"], p["closing"], p["growth"])
 
 
 def month_start(month: str | None):

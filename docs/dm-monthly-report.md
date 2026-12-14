@@ -16,7 +16,7 @@ the hub has no source for shows **N/A** with the reason (`UNAVAILABLE`), never a
   `?month=2026-12&section=team&client=…`. The three monthly reports are separate sidebar
   items, with no switcher on the pages.
 - API: `helpdesk/api/dm_report.py`: `get_report(month)`, `export_pdf(month)`.
-- PDF: `helpdesk/templates/dm_report_pdf.html`, through `helpdesk.utils.send_report_pdf`.
+- Download: a slide deck (`dm_deck`), on the shared slide templates (`docs/sales-reports.md`).
 - Tests: `helpdesk/tests/test_dm_report.py` (factory `make_spent_boost` in `test_utils.py`).
 
 ## Who sees it
@@ -147,15 +147,18 @@ phones.
 | Performance %, rating | The average of their completion and on-time %; Excellent from 90, Good from 75, Average from 60, else Needs improvement |
 | Previous month vs current | Last month's performance % and this month's |
 
-## The PDF
+## The download
 
-**Download PDF** (`export_pdf(month)`, the same check as the page), A4 landscape: a brand
-band with the month, what it is compared with and who prepared it; the department's number
-cards (`department_cards`, labelled in Python) and the score's parts; a block per client
-with its followers, social numbers, deliverables, leads, spend, approval, pending, score and
-campaigns; the team table; the N/A reasons at the foot. Sentences are put together in
-Python (`subtitle`, `side_lines`) so Prettier can't split a translated string in the
-template.
+**Download PDF** (`export_pdf(month)`, the same check as the page) sends a 16:9 slide deck
+(`dm_deck`, on the shared slide templates; see *The download* in `docs/sales-reports.md`).
+Slides: the cover; the department's work (clients, campaigns, tasks, productivity, with
+last month); content, ads and leads (posters, reels and videos delivered of planned, leads,
+ad spend, the expenses N/A with its reason, the score); how the month's tasks ended (a ring)
+beside the score's four parts; delivered of planned and leads by client (bars); the clients
+table (published of planned in red under the monthly target); social media (followers from
+the start to the end of the month, reach, engagement) when a client has Meta connected; the
+team (performance and content made, bars); the team table. Every sentence is worded in
+Python.
 
 ## Not done yet
 

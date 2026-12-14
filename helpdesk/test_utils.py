@@ -7898,6 +7898,22 @@ def call_lead_webhook(
         frappe.local.request = previous
 
 
+def render_deck(deck, title: str = "Report") -> str:
+    """A report's slide deck (helpdesk.report_slides.Deck) as the HTML its PDF is made
+    from, without the letterhead."""
+    from helpdesk import report_slides
+
+    return frappe.render_template(
+        "helpdesk/templates/slides/deck.html",
+        {
+            **report_slides.deck_context(deck, title),
+            "brand": {"letter_head": None},
+            "generated_by": "Ada",
+            "generated_on": "today",
+        },
+    )
+
+
 def make_finance_report(**summary) -> dict:
     """What TBO Smart's hub_reports.get_finance_report answers for one month: one client
     owing 1,000 (400 of it 90+ days overdue), one paid and one overdue invoice, one Ordered

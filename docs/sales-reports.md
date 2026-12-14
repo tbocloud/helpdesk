@@ -94,7 +94,17 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   margins are zero in the template's `.print-format` rule: Frappe's `get_pdf` reads margins
   from there and otherwise adds 15 mm above and below, which pushed each slide's footer onto a
   page of its own.
-- **Slides**: a teal cover with the four headline numbers; At a glance (the seven number cards,
+- **The company letterhead** (the site's default Letter Head, `report_brand`): its header and
+  footer across the cover, and the header small in the top-right corner of every other
+  slide (the owner asked for it on every report, 2026-12-14). Without a Letter Head the cover
+  is plain teal. `send_report_pdf` puts `brand` in every report's context, so the A4 reports
+  (client report, division overview) print it too, through
+  `helpdesk/templates/report_letterhead.html`.
+- **Any report's deck**: `report_slides.Deck` collects slides (`cover`, `tiles`, `charts` with
+  a ring or bars per card, `table` split over slides, `review`, `notes`) worded by the
+  caller, and `send_deck` renders them with `helpdesk/templates/slides/deck.html`. The HR,
+  Finance and Digital Marketing downloads use it.
+- **Slides**: a cover with the four headline numbers; At a glance (the seven number cards,
   where the leads stand, the month's work from new lead to won); Leads by stage (a ring and
   bars, in the ERP site's stage colours); for the Sales Head report Sales (money cards, won
   value and activity by salesperson), Team performance and Sales targets (a card per person with
@@ -109,7 +119,9 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 ## Files
 
 - `helpdesk/api/sales_report.py`: endpoints, the reports, observations, the deck.
-- `helpdesk/report_slides.py`, `helpdesk/templates/slides/`: the shared slide deck.
+- `helpdesk/report_slides.py`, `helpdesk/templates/slides/` (`base.html`, `macros.html`,
+  `deck.html`): the shared slide deck; `helpdesk/templates/report_letterhead.html`: the
+  letterhead on the A4 reports.
 - `helpdesk/templates/sales_report_pdf.html`: the sales decks.
 - `desk/src/pages/reports/SalesEmployeeReport.vue`, `SalesHeadReport.vue`, and
   `desk/src/pages/reports/sales/`: the pages and their sections (`SalesTiles`,
@@ -121,6 +133,5 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 
 ## Not done yet
 
-- The other reports' downloads (Digital Marketing, HR, Finance, Project Head) are still the
-  A4 PDFs; they move to the slide deck next, on the same templates.
+- The Project Head report's download (its branch isn't merged yet) is still an A4 PDF.
 - Remarks beyond the first 15 tracker rows aren't read.
