@@ -206,6 +206,11 @@ def grouped(rows: list[dict], groups: dict) -> dict:
     return counts
 
 
+def client_name(row: dict) -> str:
+    """The client's name; its ID from an ERP site older than TBO Smart v1.39.1."""
+    return row.get("customer_name") or row["customer"]
+
+
 def pct(part, whole) -> int | None:
     return round(flt(part) * 100 / flt(whole)) if flt(whole) else None
 
@@ -331,7 +336,7 @@ def review(data: dict, before: dict) -> list[dict]:
         ],
         "note": _("Follow up with: {0}.").format(
             ", ".join(
-                _("{0} ({1} overdue)").format(r["customer"], m(overdue(r)))
+                _("{0} ({1} overdue)").format(client_name(r), m(overdue(r)))
                 for r in follow_ups
             )
         )

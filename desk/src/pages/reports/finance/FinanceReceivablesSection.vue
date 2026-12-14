@@ -91,8 +91,13 @@ function openClient(row: Row) {
   const r = row as unknown as Receivable;
   const money = (amount: number) => moneyText(amount, props.report.currency);
   emit("drill", {
-    title: r.customer,
-    subtitle: __("Statement for {0}", monthLabel(props.report.month)),
+    title: r.customer_name || r.customer,
+    subtitle: [
+      r.customer_name && r.customer_name !== r.customer ? r.customer : null,
+      __("Statement for {0}", monthLabel(props.report.month)),
+    ]
+      .filter(Boolean)
+      .join(" · "),
     facts: [
       { label: __("Invoiced"), value: money(r.invoiced) },
       { label: __("Collected"), value: money(r.collected) },

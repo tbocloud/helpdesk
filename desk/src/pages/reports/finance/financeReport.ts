@@ -43,6 +43,8 @@ export interface Summary {
 
 export interface Receivable {
   customer: string;
+  /** the client's name (the ERP site sends it from TBO Smart v1.39.1; else absent) */
+  customer_name?: string;
   invoiced: number;
   collected: number;
   outstanding: number;
@@ -53,6 +55,7 @@ export interface Receivable {
 export interface Quotation {
   name: string;
   customer: string;
+  customer_name?: string;
   date: string;
   grand_total: number;
   status: string;
@@ -62,6 +65,7 @@ export interface Quotation {
 export interface Invoice {
   name: string;
   customer: string;
+  customer_name?: string;
   posting_date: string;
   due_date: string | null;
   grand_total: number;
@@ -94,6 +98,7 @@ export interface FinanceReport {
   receivables: Receivable[];
   forecast: {
     customer: string;
+    customer_name?: string;
     invoice: string;
     due_date: string | null;
     amount: number;
@@ -124,6 +129,7 @@ export interface FinanceReport {
   };
   payables: {
     supplier: string;
+    supplier_name?: string;
     invoice: string;
     due_date: string | null;
     outstanding: number;
@@ -158,6 +164,17 @@ export interface Column {
   key: string;
   label: string;
   kind?: "text" | "money" | "date" | "count";
+  /** the row's field with the name to show for an ID (e.g. customer_name for C25024);
+   * the ID is shown under it */
+  nameKey?: string;
+}
+
+/** A cell's name and, under it, its ID when the two differ (a client or a supplier). */
+export function partyText(row: Row, column: Column) {
+  const id = row[column.key] == null ? "" : String(row[column.key]);
+  const name =
+    column.nameKey && row[column.nameKey] ? String(row[column.nameKey]) : id;
+  return { name: name || "—", id: name !== id ? id : "" };
 }
 
 /** What a clicked figure opens: the rows behind it. */
@@ -204,7 +221,7 @@ export const pct = (part: number, whole: number) =>
 export const COLUMNS: Record<string, Column[]> = {
   invoices: [
     { key: "name", label: __("Invoice") },
-    { key: "customer", label: __("Client") },
+    { key: "customer", label: __("Client"), nameKey: "customer_name" },
     { key: "posting_date", label: __("Date"), kind: "date" },
     { key: "due_date", label: __("Due"), kind: "date" },
     { key: "grand_total", label: __("Value"), kind: "money" },
@@ -213,13 +230,13 @@ export const COLUMNS: Record<string, Column[]> = {
   ],
   quotations: [
     { key: "name", label: __("Quotation") },
-    { key: "customer", label: __("Client") },
+    { key: "customer", label: __("Client"), nameKey: "customer_name" },
     { key: "date", label: __("Date"), kind: "date" },
     { key: "grand_total", label: __("Value"), kind: "money" },
     { key: "status", label: __("Status") },
   ],
   receivables: [
-    { key: "customer", label: __("Client") },
+    { key: "customer", label: __("Client"), nameKey: "customer_name" },
     { key: "invoiced", label: __("Invoiced"), kind: "money" },
     { key: "collected", label: __("Collected"), kind: "money" },
     { key: "outstanding", label: __("Outstanding"), kind: "money" },
@@ -227,13 +244,13 @@ export const COLUMNS: Record<string, Column[]> = {
     { key: "oldest_due", label: __("Oldest due"), kind: "date" },
   ],
   forecast: [
-    { key: "customer", label: __("Client") },
+    { key: "customer", label: __("Client"), nameKey: "customer_name" },
     { key: "invoice", label: __("Invoice") },
     { key: "due_date", label: __("Due"), kind: "date" },
     { key: "amount", label: __("Expected"), kind: "money" },
   ],
   payables: [
-    { key: "supplier", label: __("Supplier") },
+    { key: "supplier", label: __("Supplier"), nameKey: "supplier_name" },
     { key: "invoice", label: __("Bill") },
     { key: "due_date", label: __("Due"), kind: "date" },
     { key: "outstanding", label: __("Outstanding"), kind: "money" },

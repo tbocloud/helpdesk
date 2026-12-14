@@ -143,3 +143,25 @@ class TestFinanceReport(FrappeTestCase):
             self.assertIn(heading, html)
         self.assertIn("Paper Co", html)
         self.assertIn("Restricted to HR Managers", html)
+
+    def test_clients_show_by_name_with_their_id(self):
+        data = make_finance_report()
+        for row in data["receivables"] + data["forecast"]:
+            row.update(customer="C25024", customer_name="Acme Trading LLC")
+        self.crm.lead_answers["get_finance_report"] = data
+        review = self.review(report.get_report("2026-11"))
+        self.assertIn("Acme Trading LLC", review["receivables"]["note"])
+        self.assertNotIn("C25024", review["receivables"]["note"])
+        with patch.object(report, "send_report_pdf") as send:
+            report.export_pdf("2026-11")
+        template, context, _filename = send.call_args.args
+        html = frappe.render_template(
+            template, {**context, "generated_by": "Ada", "generated_on": "today"}
+        )
+        self.assertIn("Acme Trading LLC", html)
+        self.assertIn("C25024", html)
+
+    def test_an_older_erp_site_without_names_shows_the_ids(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        review = self.review(report.get_report("2026-11"))
+        self.assertIn("Acme", review["receivables"]["note"])

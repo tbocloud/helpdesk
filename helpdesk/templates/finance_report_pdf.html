@@ -177,7 +177,12 @@
       </tr>
       {% for r in report.receivables %}
       <tr>
-        <td>{{ r.customer|e }}</td>
+        <td>
+          {{ (r.customer_name or r.customer)|e }}{% if r.customer_name and
+          r.customer_name != r.customer %}<br /><span class="muted"
+            >{{ r.customer|e }}</span
+          >{% endif %}
+        </td>
         <td class="num">{{ money(r.invoiced) }}</td>
         <td class="num">{{ money(r.collected) }}</td>
         <td class="num">{{ money(r.outstanding) }}</td>
@@ -204,7 +209,12 @@
       </tr>
       {% for f in report.forecast %}
       <tr>
-        <td>{{ f.customer|e }}</td>
+        <td>
+          {{ (f.customer_name or f.customer)|e }}{% if f.customer_name and
+          f.customer_name != f.customer %}<br /><span class="muted"
+            >{{ f.customer|e }}</span
+          >{% endif %}
+        </td>
         <td>{{ f.invoice|e }}</td>
         <td>{{ date(f.due_date) }}</td>
         <td class="num">{{ money(f.amount) }}</td>
@@ -336,7 +346,12 @@
       </tr>
       {% for p in report.payables %}
       <tr>
-        <td>{{ p.supplier|e }}</td>
+        <td>
+          {{ (p.supplier_name or p.supplier)|e }}{% if p.supplier_name and
+          p.supplier_name != p.supplier %}<br /><span class="muted"
+            >{{ p.supplier|e }}</span
+          >{% endif %}
+        </td>
         <td>{{ p.invoice|e }}</td>
         <td>{{ date(p.due_date) }}</td>
         <td class="num">{{ money(p.outstanding) }}</td>
