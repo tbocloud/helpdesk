@@ -781,6 +781,40 @@ def make_sales_head(email: str, full_name: str):
     return make_tasky_user(email, full_name, roles=(SALES_HEAD_ROLE,))
 
 
+def make_sales_overview(pipeline: dict, totals: dict | None = None, by_owner=()):
+    """The ERP site's `get_overview` answer (TBO Smart hub-leads-api.md §2.4) for the sales
+    reports: `pipeline` is {stage: (type, colour, count)} in pipeline order, `by_owner`
+    each person's row as the site sends it."""
+    return {
+        "currency": "INR",
+        "stale_days": 21,
+        "people": [{"user": r["user"], "full_name": r["full_name"]} for r in by_owner],
+        "pipeline": [
+            {"stage": stage, "type": kind, "color": colour, "count": count}
+            for stage, (kind, colour, count) in pipeline.items()
+        ],
+        "totals": totals or {},
+        "lost_reasons": [],
+        "by_owner": list(by_owner),
+    }
+
+
+def make_lead_row(name: str, company: str, stage: str, **values) -> dict:
+    """A row of the ERP site's `list_leads` (hub-leads-api.md §2.1)."""
+    return {
+        "name": name,
+        "company_name": company,
+        "lead_name": values.pop("contact", company),
+        "mobile_no": values.pop("mobile", ""),
+        "tbo_stage": stage,
+        "lead_owner": values.pop("owner", None),
+        "owner_name": values.pop("owner_name", ""),
+        "latest_quotation": None,
+        "latest_proposal": None,
+        **values,
+    }
+
+
 def make_presales_executive(email: str, full_name: str):
     """Creates an agent with the Presales Executive role, who is given sales targets."""
     from helpdesk.content_team import PRESALES_EXECUTIVE_ROLE, ensure_role
@@ -4184,6 +4218,9 @@ class FakeCRM:
         if self.lead_error:
             raise self.lead_error
         answer = self.lead_answers.get(name)
+        if callable(answer):
+            # an answer that depends on what was asked (a list by stage or metric)
+            answer = answer(**params)
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -7859,6 +7896,22 @@ def call_lead_webhook(
         return meta.lead_webhook()
     finally:
         frappe.local.request = previous
+
+
+def render_deck(deck, title: str = "Report") -> str:
+    """A report's slide deck (helpdesk.report_slides.Deck) as the HTML its PDF is made
+    from, without the letterhead."""
+    from helpdesk import report_slides
+
+    return frappe.render_template(
+        "helpdesk/templates/slides/deck.html",
+        {
+            **report_slides.deck_context(deck, title),
+            "brand": {"letter_head": None},
+            "generated_by": "Ada",
+            "generated_on": "today",
+        },
+    )
 
 
 def make_finance_report(**summary) -> dict:

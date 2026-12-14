@@ -27,32 +27,69 @@
         >
           {{ __("Employees by department / role") }}
         </h3>
-        <ul class="flex flex-col gap-3">
-          <li
-            v-for="group in report.by_department"
-            :key="group.department"
-            class="flex flex-col gap-1"
-          >
-            <span class="flex justify-between gap-2 text-sm">
-              <span class="font-medium text-ink-gray-8">{{
-                group.department || __("No department")
-              }}</span>
-              <span class="font-mono tabular-nums text-ink-gray-9">{{
-                group.count
-              }}</span>
-            </span>
-            <span
-              v-if="group.roles.some((r) => r.designation)"
-              class="text-xs text-ink-gray-6"
+        <Select
+          v-if="report.by_department.length > 1"
+          v-model="department"
+          size="sm"
+          :options="departmentOptions"
+          :aria-label="__('Department')"
+        />
+        <p class="text-xs text-ink-gray-6">
+          {{
+            department === ALL
+              ? __(
+                  "{0} people in {1} departments. Pick one to see its roles.",
+                  String(total),
+                  String(report.by_department.length)
+                )
+              : __(
+                  "{0} of {1} people, by role.",
+                  String(chosen?.count ?? 0),
+                  String(total)
+                )
+          }}
+        </p>
+        <ul class="flex flex-col gap-1">
+          <li v-for="row in rows" :key="row.key">
+            <component
+              :is="row.pick ? 'button' : 'div'"
+              :type="row.pick ? 'button' : undefined"
+              class="flex w-full flex-col gap-1 rounded-md px-1.5 py-1 text-left"
+              :class="row.pick && 'hover:bg-surface-gray-2'"
+              @click="row.pick && (department = row.pick)"
             >
-              {{
-                group.roles
-                  .map((r) => `${r.designation || __("No role")} ${r.count}`)
-                  .join(" · ")
-              }}
-            </span>
+              <span class="flex items-baseline justify-between gap-2 text-sm">
+                <span
+                  class="min-w-0 truncate text-ink-gray-8"
+                  :title="row.label"
+                  >{{ row.label }}</span
+                >
+                <span class="font-mono tabular-nums text-ink-gray-9">{{
+                  row.count
+                }}</span>
+              </span>
+              <span
+                class="block h-1.5 overflow-hidden rounded-full bg-surface-gray-3"
+                aria-hidden="true"
+              >
+                <span
+                  class="block h-full rounded-full bg-brand"
+                  :style="{ width: `${row.width}%` }"
+                />
+              </span>
+            </component>
           </li>
         </ul>
+        <Button
+          v-if="department !== ALL"
+          variant="ghost"
+          size="sm"
+          class="self-start"
+          :label="__('All departments')"
+          @click="department = ALL"
+        >
+          <template #prefix><LucideArrowLeft class="size-3.5" /></template>
+        </Button>
         <p v-if="!report.erp.available" class="text-xs text-ink-gray-6">
           {{ __("Departments and roles come from the ERP site's Employees.") }}
         </p>
@@ -65,7 +102,9 @@
 import StatTile from "@/components/StatTile.vue";
 import type { Tone } from "@/components/tone";
 import { __ } from "@/translation";
-import { computed, useId } from "vue";
+import { Button, Select } from "frappe-ui";
+import { computed, ref, useId } from "vue";
+import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideAlarmClock from "~icons/lucide/alarm-clock";
 import LucideAward from "~icons/lucide/award";
 import LucideCalendarOff from "~icons/lucide/calendar-off";
@@ -101,6 +140,44 @@ const props = defineProps<{ report: HrReport }>();
 const emit = defineEmits<{ drill: [what: OverviewDrill] }>();
 const headingId = useId();
 const departmentsId = useId();
+
+// item 2: Select can't hold an empty value, so "No department" and "all" get their own keys
+const ALL = "__all__";
+const NONE = "__none__";
+const department = ref(ALL);
+const departmentName = (d: string) => d || __("No department");
+const total = computed(() =>
+  props.report.by_department.reduce((sum, g) => sum + g.count, 0)
+);
+const departmentOptions = computed(() => [
+  { label: __("All departments"), value: ALL },
+  ...props.report.by_department.map((g) => ({
+    label: `${departmentName(g.department)} (${g.count})`,
+    value: g.department || NONE,
+  })),
+]);
+const chosen = computed(() =>
+  props.report.by_department.find(
+    (g) => (g.department || NONE) === department.value
+  )
+);
+const rows = computed(() => {
+  const list = chosen.value
+    ? chosen.value.roles.map((r) => ({
+        key: r.designation || NONE,
+        label: r.designation || __("No role"),
+        count: r.count,
+        pick: null,
+      }))
+    : props.report.by_department.map((g) => ({
+        key: g.department || NONE,
+        label: departmentName(g.department),
+        count: g.count,
+        pick: g.department || NONE,
+      }));
+  const top = Math.max(1, ...list.map((r) => r.count));
+  return list.map((r) => ({ ...r, width: Math.max(4, (r.count * 100) / top) }));
+});
 
 const tiles = computed(() => {
   const s = props.report.summary;

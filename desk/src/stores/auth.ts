@@ -79,6 +79,10 @@ export const useAuthStore = defineStore("auth", () => {
   const canSeeFinanceReport: ComputedRef<boolean> = computed(
     () => !!user__.value.can_see_finance_report
   );
+  // the Sales Head report (docs/sales-reports.md)
+  const canSeeSalesHeadReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_sales_head_report
+  );
   // the Project Head report (docs/project-head-report.md)
   const canSeeProjectReport: ComputedRef<boolean> = computed(
     () => !!user__.value.can_see_project_report
@@ -304,6 +308,7 @@ export const useAuthStore = defineStore("auth", () => {
     canSeeDmReport,
     canSeeHrReport,
     canSeeFinanceReport,
+    canSeeSalesHeadReport,
     canSeeProjectReport,
     inContentTeam,
     isErpOnly,

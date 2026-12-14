@@ -611,6 +611,19 @@ const portalRoutes = [
     component: () => import("@/pages/reports/FinanceReport.vue"),
     beforeEnter: () => useAuthStore().canSeeFinanceReport || { name: "Home" },
   },
+  // the sales reports (docs/sales-reports.md): a salesperson's month and the team's
+  {
+    path: "/reports/sales",
+    name: "SalesEmployeeReport",
+    component: () => import("@/pages/reports/SalesEmployeeReport.vue"),
+    beforeEnter: () => useAuthStore().canUseLeads || { name: "Home" },
+  },
+  {
+    path: "/reports/sales-head",
+    name: "SalesHeadReport",
+    component: () => import("@/pages/reports/SalesHeadReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeSalesHeadReport || { name: "Home" },
+  },
   // the Project Head report (docs/project-head-report.md)
   {
     path: "/reports/projects",

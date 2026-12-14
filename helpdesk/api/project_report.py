@@ -24,6 +24,7 @@ from frappe.utils import (
     nowdate,
 )
 
+from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import average, pct
 from helpdesk.api.hr_report import (
     ERP_API,
@@ -39,7 +40,6 @@ from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE
 from helpdesk.team_dashboard import assignees
-from helpdesk.utils import send_report_pdf
 from helpdesk.work_calendar import overdue_cutoff
 
 NOT_ALLOWED = "The Project Head report is for project managers and team leads."
@@ -122,11 +122,7 @@ def export_pdf(
     report = build(
         read_filters(from_date, to_date, status, project, customer, member, manager)
     )
-    send_report_pdf(
-        "helpdesk/templates/project_report_pdf.html",
-        {**pdf_parts(report), "report": report},
-        file_name(report),
-    )
+    slides.send_deck(project_deck(report), report_title(report), file_name(report))
 
 
 @frappe.whitelist()
@@ -992,30 +988,428 @@ def workload_lines(report: dict) -> list[dict]:
     ]
 
 
-def pdf_parts(report: dict) -> dict:
-    """Labels and lines for the PDF, built here so a translated string isn't split by
-    the template's formatter."""
-    currency = report["currency"]
-    return {
-        "title": report_title(report),
-        "subtitle": filter_line(report),
-        "side_lines": lambda by, on: (
-            _("Internal project report"),
-            _("Prepared by {0}").format(by),
-            _("Generated {0}").format(on),
+STATE_TONES = {
+    "active": "info",
+    "pending": None,
+    "delayed": "danger",
+    "on_hold": "warning",
+    "completed": "success",
+    "cancelled": None,
+}
+PAYMENT_TONES = {
+    "paid": "success",
+    "partly_paid": "warning",
+    "unpaid": "warning",
+    "overdue": "danger",
+}
+
+
+def project_deck(report: dict) -> "slides.Deck":
+    """The report as slides (helpdesk/report_slides.py), every word written here."""
+    s, currency = report["summary"], report["currency"]
+    states, payments = state_labels(), payment_labels()
+    tone = slides.TONE_COLORS
+    m = lambda amount: money(amount, currency)  # noqa: E731
+    w = (
+        lambda amount: "—" if amount is None else slides.whole(amount, currency)
+    )  # noqa: E731
+    day = lambda value: formatdate(value) if value else "—"  # noqa: E731
+    percent = lambda value: "—" if value is None else f"{value}%"  # noqa: E731
+    title, period = report_title(report), range_label(report)
+    rows, people = report["projects"], report["people"]
+    deck = slides.Deck(
+        f"{title} · {period}", _("Internal project report") + " · " + period
+    )
+    deck.cover(
+        title,
+        period,
+        filter_line(report),
+        [
+            (_("Projects"), s["total"]),
+            (_("Delayed"), s["delayed"]),
+            (_("Need attention"), s["attention"]),
+            (_("Open work done"), percent(s["open_completion_pct"])),
+        ],
+    )
+    deck.tiles(
+        _("Overall project summary"),
+        _("Projects by status, and the ones that need a look."),
+        [
+            {"label": _("Total projects"), "value": s["total"], "sub": period},
+            *(
+                {
+                    "label": states[state],
+                    "value": s[state],
+                    "sub": _("{0}% of the projects").format(
+                        pct(s[state], s["total"]) or 0
+                    ),
+                    "tone": STATE_TONES[state] if s[state] else "neutral",
+                }
+                for state in ("active", "delayed", "on_hold", "completed")
+            ),
+            {
+                "label": _("Need attention"),
+                "value": s["attention"],
+                "sub": _("late, overdue, or over their hours"),
+                "tone": "danger" if s["attention"] else None,
+            },
+            {
+                "label": _("Over estimated hours"),
+                "value": s["over_estimate"],
+                "sub": _("logged more than estimated"),
+                "tone": "warning" if s["over_estimate"] else None,
+            },
+            {
+                "label": _("Overdue payments"),
+                "value": s["overdue_payments"] if report["erp"]["available"] else "—",
+                "sub": _("{0} with money still to come").format(s["pending_payments"])
+                if report["erp"]["available"]
+                else _("the ERP site didn't answer"),
+                "tone": "danger" if s["overdue_payments"] else None,
+            },
+        ],
+    )
+    open_rows = [r for r in rows if r["state"] in OPEN_STATES]
+    deck.charts(
+        _("Where the projects stand"),
+        _("Every project by status, and how far the open ones have got."),
+        {
+            "title": _("Projects by status"),
+            "kind": "donut",
+            "center": _("projects"),
+            "empty": _("No project matches."),
+            "data": slides.ring(
+                [
+                    (
+                        states[state],
+                        s[state],
+                        tone[STATE_TONES[state]]
+                        if STATE_TONES[state]
+                        else slides.STAGE_COLORS["gray"],
+                    )
+                    for state in STATES
+                ]
+            ),
+        },
+        {
+            "title": _("Open projects, least done first"),
+            "kind": "bars",
+            "empty": _("No open project."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        r["project_name"],
+                        r["completion_pct"] or 0,
+                        _("{0} · {1} of {2}").format(
+                            percent(r["completion_pct"]),
+                            r["tasks"]["completed"],
+                            r["tasks"]["total"],
+                        ),
+                        "danger" if r["state"] == "delayed" else "info",
+                    )
+                    for r in sorted(open_rows, key=lambda r: r["completion_pct"] or 0)[
+                        :12
+                    ]
+                ],
+                top=100,
+            ),
+        },
+    )
+    attention = [r for r in rows if r["attention"]]
+    if attention:
+        deck.table(
+            _("Projects that need attention"),
+            _(
+                "Open projects that are late, have overdue money or tasks, or ran over their hours."
+            ),
+            [
+                {"key": "name", "label": _("Project"), "width": "26%"},
+                {"key": "manager", "label": _("Manager")},
+                {"key": "why", "label": _("Why"), "width": "50%"},
+            ],
+            [
+                {
+                    "name": r["project_name"],
+                    "manager": r["manager_name"] or "—",
+                    "why": "; ".join(r["attention"]),
+                    "_tone_why": tone["danger"],
+                }
+                for r in attention
+            ],
+            "",
+        )
+    deck.table(
+        _("Project-wise performance"),
+        _("Each project's dates, tasks and hours."),
+        [
+            {"key": "name", "label": _("Project"), "width": "22%"},
+            {"key": "manager", "label": _("Manager")},
+            {"key": "status", "label": _("Status")},
+            {"key": "end", "label": _("Expected end"), "num": True},
+            {"key": "tasks", "label": _("Tasks"), "num": True},
+            {"key": "overdue", "label": _("Overdue"), "num": True},
+            {"key": "done", "label": _("Complete"), "num": True},
+            {"key": "estimated", "label": _("Est. h"), "num": True},
+            {"key": "actual", "label": _("Actual h"), "num": True},
+            {"key": "range", "label": _("In range h"), "num": True},
+        ],
+        [
+            {
+                "name": r["project_name"],
+                "manager": r["manager_name"] or "—",
+                "status": states[r["state"]],
+                "_tone_status": tone[STATE_TONES[r["state"]]],
+                "end": day(r["end"]),
+                "tasks": r["tasks"]["total"],
+                "overdue": r["tasks"]["overdue"],
+                "_tone_overdue": tone["danger"] if r["tasks"]["overdue"] else None,
+                "done": percent(r["completion_pct"]),
+                "estimated": r["estimated_hours"] or "—",
+                "actual": r["actual_hours"],
+                "_tone_actual": tone["danger"] if r["over_estimate_pct"] else None,
+                "range": r["range_hours"],
+            }
+            for r in rows
+        ],
+        _("No project matches."),
+    )
+    hours = sorted(
+        (r for r in rows if r["estimated_hours"] or r["actual_hours"]),
+        key=lambda r: -r["actual_hours"],
+    )[:12]
+    busiest = sorted(
+        (r for r in rows if r["range_hours"]), key=lambda r: -r["range_hours"]
+    )[:12]
+    deck.charts(
+        _("Hours"),
+        _(
+            "Hours logged against each project's estimate, and where the range's time went."
         ),
-        "summary_cards": summary_cards(report),
-        "state_labels": state_labels(),
-        "payment_labels": payment_labels(),
-        "workload_lines": workload_lines(report),
-        "erp_note": None
-        if report["erp"]["available"]
-        else _("Payments come from the ERP site, which didn't answer: {0}").format(
-            report["erp"]["reason"]
+        {
+            "title": _("Actual of estimated hours"),
+            "kind": "bars",
+            "empty": _("No hours estimated or logged."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        r["project_name"],
+                        r["actual_hours"],
+                        _("{0} of {1} h").format(
+                            r["actual_hours"], r["estimated_hours"] or "—"
+                        ),
+                        "danger"
+                        if r["over_estimate_pct"]
+                        else "success"
+                        if r["estimated_hours"]
+                        else None,
+                    )
+                    for r in hours
+                ]
+            ),
+        },
+        {
+            "title": _("Hours in the range"),
+            "kind": "bars",
+            "empty": _("No hours logged in the range."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        r["project_name"],
+                        r["range_hours"],
+                        _("{0} h").format(r["range_hours"]),
+                    )
+                    for r in busiest
+                ]
+            ),
+        },
+    )
+    if report["erp"]["available"]:
+        billed = [r for r in rows if r["amount"] or r["invoiced"]]
+        totals = {
+            key: sum(flt(r[key]) for r in rows)
+            for key in ("received", "outstanding", "overdue_amount")
+        }
+        deck.charts(
+            _("Project financial overview"),
+            report["erp"]["expenses"],
+            {
+                "title": _("Invoiced money"),
+                "kind": "donut",
+                "center": _("invoiced"),
+                "empty": _("Nothing invoiced on these projects."),
+                "data": slides.ring(
+                    [
+                        (_("Received"), round(totals["received"]), tone["success"]),
+                        (
+                            _("Due, not overdue"),
+                            round(totals["outstanding"] - totals["overdue_amount"]),
+                            tone["warning"],
+                        ),
+                        (_("Overdue"), round(totals["overdue_amount"]), tone["danger"]),
+                    ],
+                    text=w,
+                ),
+            },
+            {
+                "title": _("Still owed, by project"),
+                "kind": "bars",
+                "empty": _("Nothing is owed on these projects."),
+                "data": slides.bar_chart(
+                    [
+                        (
+                            r["project_name"],
+                            flt(r["outstanding"]),
+                            w(r["outstanding"]),
+                            "danger" if r["overdue_amount"] else "warning",
+                        )
+                        for r in sorted(rows, key=lambda r: -flt(r["outstanding"]))[:12]
+                        if r["outstanding"]
+                    ]
+                ),
+            },
+        )
+        deck.table(
+            _("Payments by project"),
+            _("Amount, invoiced, received and still owed on each project."),
+            [
+                {"key": "name", "label": _("Project"), "width": "24%"},
+                {"key": "amount", "label": _("Amount"), "num": True},
+                {"key": "invoiced", "label": _("Invoiced"), "num": True},
+                {"key": "received", "label": _("Received"), "num": True},
+                {"key": "outstanding", "label": _("Outstanding"), "num": True},
+                {"key": "overdue", "label": _("Overdue"), "num": True},
+                {"key": "status", "label": _("Payment status")},
+                {"key": "next", "label": _("Next due"), "num": True},
+            ],
+            [
+                {
+                    "name": r["project_name"],
+                    "amount": m(r["amount"]),
+                    "invoiced": m(r["invoiced"]),
+                    "received": m(r["received"]),
+                    "outstanding": m(r["outstanding"]),
+                    "overdue": m(r["overdue_amount"]),
+                    "_tone_overdue": tone["danger"] if r["overdue_amount"] else None,
+                    "status": payments.get(r["payment_status"], "—"),
+                    "_tone_status": tone[PAYMENT_TONES.get(r["payment_status"])],
+                    "next": day(r["next_due"]),
+                }
+                for r in billed
+            ],
+            _("No project has an amount or an invoice on the ERP site."),
+        )
+    else:
+        deck.notes(
+            _("Project financial overview"),
+            None,
+            [
+                {
+                    "text": _(
+                        "Payments come from the ERP site, which didn't answer: {0}"
+                    ).format(report["erp"]["reason"]),
+                    "tone": "warning",
+                },
+                {"text": report["erp"]["expenses"], "tone": None},
+            ],
+            {"warning": _("Not available"), None: _("Note")},
+        )
+    deck.charts(
+        _("The team"),
+        _(
+            "Each person's share of their tasks done, and the hours they logged in the range."
         ),
-        "money": lambda amount: money(amount, currency),
-        "date": lambda day: formatdate(day) if day else "—",
-    }
+        {
+            "title": _("Tasks done"),
+            "kind": "bars",
+            "empty": _("Nobody had tasks in the range."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        p["name"],
+                        p["completion_pct"] or 0,
+                        _("{0} · {1} of {2}").format(
+                            percent(p["completion_pct"]), p["completed"], p["assigned"]
+                        ),
+                        "danger" if p["overdue"] >= FREQUENT_OVERDUE else "success",
+                    )
+                    for p in sorted(
+                        (p for p in people if p["assigned"]),
+                        key=lambda p: -(p["completion_pct"] or 0),
+                    )[:12]
+                ],
+                top=100,
+            ),
+        },
+        {
+            "title": _("Hours logged"),
+            "kind": "bars",
+            "empty": _("No hours logged in the range."),
+            "data": slides.bar_chart(
+                [
+                    (p["name"], flt(p["hours"]), _("{0} h").format(p["hours"]))
+                    for p in sorted(
+                        (p for p in people if p["hours"]),
+                        key=lambda p: -flt(p["hours"]),
+                    )[:12]
+                ]
+            ),
+        },
+    )
+    deck.table(
+        _("Individual team performance"),
+        _("Each person's projects, tasks and hours in the range."),
+        [
+            {"key": "name", "label": _("Team member"), "width": "20%"},
+            {"key": "projects", "label": _("Projects"), "num": True},
+            {"key": "assigned", "label": _("Tasks"), "num": True},
+            {"key": "completed", "label": _("Done"), "num": True},
+            {"key": "overdue", "label": _("Overdue"), "num": True},
+            {"key": "on_time", "label": _("On time"), "num": True},
+            {"key": "done", "label": _("Complete"), "num": True},
+            {"key": "hours", "label": _("Hours"), "num": True},
+            {"key": "estimate", "label": _("Est. vs actual h"), "num": True},
+            {"key": "overtime", "label": _("Overtime"), "num": True},
+        ],
+        [
+            {
+                "name": p["name"],
+                "projects": p["projects"],
+                "assigned": p["assigned"],
+                "completed": p["completed"],
+                "overdue": p["overdue"],
+                "_tone_overdue": tone["danger"]
+                if p["overdue"] >= FREQUENT_OVERDUE
+                else None,
+                "on_time": p["on_time"],
+                "done": percent(p["completion_pct"]),
+                "hours": p["hours"],
+                "estimate": f"{p['estimated_hours'] or '—'} / {p['task_hours']}",
+                "overtime": p["overtime"],
+            }
+            for p in people
+        ],
+        _("Nobody had work in the range."),
+    )
+    deck.notes(
+        _("Team workload and contribution"),
+        _("Who logs the most, who has room, and who keeps running late."),
+        [
+            {"text": f"{line['label']}: {line['text']}", "tone": WORKLOAD_TONES[i]}
+            for i, line in enumerate(workload_lines(report))
+        ],
+        {
+            None: _("Contribution"),
+            "danger": _("Overloaded"),
+            "success": _("Has room"),
+            "warning": _("Running late"),
+        },
+    )
+    deck.review(_("Management insights"), period, report["insights"], ("", ""))
+    return deck
+
+
+# the tone of each workload_lines finding, in its order
+WORKLOAD_TONES = (None, None, None, "danger", "success", "warning")
 
 
 def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:

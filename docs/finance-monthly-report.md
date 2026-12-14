@@ -89,20 +89,24 @@ Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_9
    `financeReport.ts`); on the page it is a button that opens the side panel with the
    figure, what it counts, last month's, and the invoices, clients (sorted by the figure),
    forecast, salary slips (by department without salary access), expense categories,
-   supplier bills or cash accounts behind it. The PDF shows the same cards, two to a row.
+   supplier bills or cash accounts behind it. The download shows the same cards, four to a
+   slide.
    The card grid is `desk/src/pages/reports/ReviewCards.vue`, shared with the HR review.
 
 ## PDF
 
-`export_pdf(month)` renders `helpdesk/templates/finance_report_pdf.html` through
-`helpdesk.utils.send_report_pdf` (A4 landscape; tables only, as wkhtmltopdf has no flexbox
-or grid). Sentences with values are put together in Python (`subtitle`, `side_lines`,
-`summary_cards`) so the template's formatter can't split a translated string.
+`export_pdf(month)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `finance_deck` in
+`helpdesk/api/finance_report.py`. Slides: the cover; the twelve summary cards; receivables
+(a ring of what is owed by age, money-worded, beside the largest balances); receivables by
+client; expected collections; quotations and invoices (a ring each, by status); the month's
+invoices; payroll by department and expenses by category (red where a category went over
+its budget); payroll by employee only for a viewer the ERP site shows salaries to (otherwise
+the slide says who may see them); payables; cash flow (in and out, closing balance by
+account); the review cards. Amounts on cards and bars are in whole units.
 
 ## Files
 
-- `helpdesk/api/finance_report.py`: access, the ERP call, status groups, the review, the PDF.
-- `helpdesk/templates/finance_report_pdf.html`
+- `helpdesk/api/finance_report.py`: access, the ERP call, status groups, the review, the deck.
 - `helpdesk/tests/test_finance_report.py` (FakeCRM); `make_finance_report` in
   `helpdesk/test_utils.py` is one month's ERP answer.
 - `desk/src/pages/reports/FinanceReport.vue`; `desk/src/pages/reports/finance/`:

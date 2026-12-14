@@ -19,8 +19,6 @@ from frappe.utils import (
     cint,
     date_diff,
     flt,
-    fmt_money,
-    formatdate,
     get_first_day,
     get_last_day,
     getdate,
@@ -28,6 +26,7 @@ from frappe.utils import (
     nowdate,
 )
 
+from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import (
     average,
     month_label,
@@ -39,7 +38,6 @@ from helpdesk.api.dm_report import (
 from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.team_dashboard import assignees, logged_hours, send_backs
-from helpdesk.utils import send_report_pdf
 from helpdesk.work_calendar import is_half_day, overdue_cutoff
 from helpdesk.work_hours import max_hours
 
@@ -78,34 +76,8 @@ def get_report(month: str | None = None) -> dict:
 def export_pdf(month: str):
     require_access()
     report = build(month_start(month))
-    send_report_pdf(
-        "helpdesk/templates/hr_report_pdf.html",
-        {
-            "title": _("HR monthly report"),
-            "report": report,
-            # whole sentences here, so the template's formatter can't split one
-            "subtitle": " · ".join(
-                (
-                    month_label(report["first"]),
-                    _("{0} to {1}").format(
-                        formatdate(report["first"]), formatdate(report["last"])
-                    ),
-                    _("compared with {0}").format(
-                        month_label(f"{report['previous_month']}-01")
-                    ),
-                )
-            ),
-            "side_lines": lambda by, on: (
-                _("Confidential: HR and management report"),
-                _("Prepared by {0}").format(by),
-                _("Generated {0}").format(on),
-            ),
-            **pdf_parts(report),
-            "money": lambda amount: "—"
-            if amount is None
-            else fmt_money(amount, currency=report["currency"]),
-        },
-        f"hr-report-{report['month']}",
+    slides.send_deck(
+        hr_deck(report), _("HR monthly report"), f"hr-report-{report['month']}"
     )
 
 
@@ -119,82 +91,298 @@ def pct_text(value) -> str:
     return "—" if value is None else f"{value}%"
 
 
-def pdf_parts(report: dict) -> dict:
-    """What the PDF shows in words, written here so the template's formatter can't
-    split a translated string."""
-    erp = report["erp"]
-    current, previous = report["summary"], report["previous"]
+def hr_deck(report: dict) -> "slides.Deck":
+    """The month as slides (helpdesk/report_slides.py), every word written here."""
+    s, before = report["summary"], report["previous"]
+    month = month_label(report["first"])
+    last = month_label(f"{report['previous_month']}-01")
+    deck = slides.Deck(f"{_('HR monthly report')} · {month}", month)
 
-    measures = [
-        (_("Tasks assigned"), "assigned", str),
-        (_("Tasks completed"), "completed", str),
-        (_("Timely completion"), "timely_pct", pct_text),
-        (_("Timesheet hours"), "hours", str),
-        (_("Billable hours"), "billable_pct", pct_text),
-        (_("Utilization"), "utilization_pct", pct_text),
-        (_("Timesheet compliance"), "compliance_pct", pct_text),
-        (_("Rework rate"), "rework_pct", pct_text),
-        (_("Overtime hours"), "overtime", str),
-        (_("Leave taken (days)"), "leave_days", str),
-        (_("Performance score"), "score", lambda v: "—" if v is None else str(v)),
-    ]
-    return {
-        "summary_cards": summary_cards(report),
-        "erp_note": _(
-            "Departments, leave balances, attendance, salaries and project amounts come from the ERP site, which didn't answer: {0}"
-        ).format(erp["reason"] or ""),
-        "project_note": _(
-            "Cost is each person's hours on the project at their salary's hourly rate; salary details are for HR and admins only."
-        )
-        if erp.get("salaries")
-        else _("Salary and cost figures are restricted to HR and admins."),
-        "timeliness_groups": [
-            (_("Team"), report["timeliness"]["by_team"]),
-            (_("Project"), report["timeliness"]["by_project"]),
+    def was(key, text=str):
+        value = before.get(key)
+        return _("{0} last month").format(text(value)) if value is not None else ""
+
+    def level_tone(level):
+        return slides.RATING_TONES.get(level)
+
+    deck.cover(
+        _("HR monthly report"),
+        month,
+        _("People, tasks, timesheets and leave, compared with {0}.").format(last),
+        [
+            (_("People"), len(report["people"])),
+            (_("Tasks completed"), s["completed"]),
+            (_("On time"), pct_text(s["timely_pct"])),
+            (_("Hours logged"), tidy(s["hours"])),
         ],
-        "status_labels": {
-            "healthy": _("Healthy"),
-            "tight": _("Tight"),
-            "loss": _("Loss"),
+    )
+    open_tasks = max(s["assigned"] - s["completed"] - s["overdue"], 0)
+    undated = max(s["completed"] - s["on_time"] - s["late"], 0)
+    deck.tiles(
+        _("At a glance"),
+        _("This month, with last month under each figure."),
+        [
+            {
+                "label": _("Tasks assigned"),
+                "value": s["assigned"],
+                "sub": was("assigned"),
+            },
+            {
+                "label": _("Tasks completed"),
+                "value": s["completed"],
+                "sub": was("completed"),
+            },
+            {
+                "label": _("Timely completion"),
+                "value": pct_text(s["timely_pct"]),
+                "sub": was("timely_pct", pct_text),
+            },
+            {
+                "label": _("Overdue now"),
+                "value": s["overdue"],
+                "sub": _("still open past their due date"),
+                "tone": "danger" if s["overdue"] else None,
+            },
+            {
+                "label": _("Timesheet hours"),
+                "value": tidy(s["hours"]),
+                "sub": was("hours", tidy),
+            },
+            {
+                "label": _("Utilization"),
+                "value": pct_text(s["utilization_pct"]),
+                "sub": was("utilization_pct", pct_text),
+            },
+            {
+                "label": _("Leave taken"),
+                "value": tidy(s["leave_days"]),
+                "sub": _("working days"),
+            },
+            {
+                "label": _("Performance score"),
+                "value": "—" if s["score"] is None else f"{s['score']} / 100",
+                "sub": _(s["level"]) if s["level"] else _("no work to rate yet"),
+                "tone": level_tone(s["level"]),
+            },
+        ],
+    )
+    deck.charts(
+        _("How the month's tasks ended"),
+        _("The month's tasks, and the team's figures against last month."),
+        {
+            "title": _("This month's tasks"),
+            "kind": "donut",
+            "center": _("tasks"),
+            "empty": _("No task this month."),
+            "data": slides.ring(
+                [
+                    (_("Done on time"), s["on_time"], slides.TONE_COLORS["success"]),
+                    (_("Done late"), s["late"], slides.TONE_COLORS["warning"]),
+                    (_("Done, no due date"), undated, slides.STAGE_COLORS["blue"]),
+                    (_("Overdue"), s["overdue"], slides.TONE_COLORS["danger"]),
+                    (_("Still open"), open_tasks, slides.STAGE_COLORS["gray"]),
+                ]
+            ),
         },
-        "previous_label": month_label(f"{report['previous_month']}-01"),
-        "current_label": month_label(report["first"]),
-        "comparison": [
-            (label, text(previous[key]), text(current[key]))
-            for label, key, text in measures
+        {
+            "title": _("{0} against {1}").format(month, last),
+            "kind": "bars",
+            "empty": "",
+            "data": slides.bar_chart(
+                [
+                    (
+                        label,
+                        flt(s[key]),
+                        _("{0} · was {1}").format(text(s[key]), text(before.get(key))),
+                    )
+                    for label, key, text in (
+                        (_("Timely completion"), "timely_pct", pct_text),
+                        (_("Billable hours"), "billable_pct", pct_text),
+                        (_("Utilization"), "utilization_pct", pct_text),
+                        (_("Timesheet compliance"), "compliance_pct", pct_text),
+                        (_("Rework rate"), "rework_pct", pct_text),
+                    )
+                ],
+                top=100,
+            ),
+        },
+    )
+    rated = sorted(
+        (p for p in report["people"] if p["score"] is not None),
+        key=lambda p: -p["score"],
+    )
+    busiest = sorted(report["people"], key=lambda p: -flt(p["hours"]))[:12]
+    deck.charts(
+        _("People"),
+        _("Each person's performance score and the hours they logged."),
+        {
+            "title": _("Performance score"),
+            "kind": "bars",
+            "empty": _("Nobody had work this month."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        p["name"],
+                        p["score"],
+                        f"{p['score']} · {_(p['level'])}",
+                        level_tone(p["level"]) or "neutral",
+                    )
+                    for p in rated[:12]
+                ],
+                top=100,
+            ),
+        },
+        {
+            "title": _("Hours logged"),
+            "kind": "bars",
+            "empty": _("No timesheet this month."),
+            "data": slides.bar_chart(
+                [
+                    (p["name"], flt(p["hours"]), _("{0} h").format(tidy(p["hours"])))
+                    for p in busiest
+                ]
+            ),
+        },
+    )
+    deck.table(
+        _("Employee performance"),
+        _("Each person's tasks, timeliness, hours and score, best first."),
+        [
+            {"key": "name", "label": _("Employee"), "width": "20%"},
+            {"key": "assigned", "label": _("Assigned"), "num": True},
+            {"key": "completed", "label": _("Completed"), "num": True},
+            {"key": "overdue", "label": _("Overdue"), "num": True},
+            {"key": "timely", "label": _("On time"), "num": True},
+            {"key": "hours", "label": _("Hours"), "num": True},
+            {"key": "utilization", "label": _("Utilization"), "num": True},
+            {"key": "leave", "label": _("Leave (days)"), "num": True},
+            {"key": "score", "label": _("Score"), "num": True},
+            {"key": "level", "label": _("Level")},
         ],
-    }
-
-
-def summary_cards(report: dict) -> list[dict]:
-    """The PDF's number cards, labelled here so a translated string isn't split."""
-    s = report["summary"]
-
-    cards = [
-        (
-            _("Employees"),
-            "—" if s["employees"] is None else s["employees"],
-            _("active employee records"),
-        ),
-        (_("Tasks assigned"), s["assigned"], _("due this month")),
-        (_("Tasks completed"), s["completed"], _("{0} on time").format(s["on_time"])),
-        (_("Completed late"), s["late"], _("after their due date")),
-        (_("Overdue now"), s["overdue"], _("still open past their due date")),
-        (
-            _("Timely completion"),
-            pct_text(s["timely_pct"]),
-            _("of tasks with a due date"),
-        ),
-        (_("Timesheet hours"), s["hours"], _("logged this month")),
-        (_("Billable hours"), pct_text(s["billable_pct"]), _("of timesheet hours")),
-        (_("Leave taken"), s["leave_days"], _("working days")),
-        (
-            _("Performance level"),
-            _(s["level"]) if s["level"] else "—",
-            pct_text(s["score"]).replace("%", " / 100"),
-        ),
-    ]
-    return [{"label": label, "value": value, "sub": sub} for label, value, sub in cards]
+        [
+            {
+                "name": p["name"],
+                "assigned": p["assigned"],
+                "completed": p["completed"],
+                "overdue": p["overdue"],
+                "timely": pct_text(p["timely_pct"]),
+                "hours": tidy(p["hours"]),
+                "utilization": pct_text(p["utilization_pct"]),
+                "leave": tidy(p["leave_days"]),
+                "score": "—" if p["score"] is None else p["score"],
+                "level": _(p["level"]) if p["level"] else "—",
+                "_tone_level": slides.TONE_COLORS[level_tone(p["level"])],
+                "_tone_overdue": slides.TONE_COLORS["danger"] if p["overdue"] else None,
+            }
+            for p in sorted(report["people"], key=lambda p: -(p["score"] or -1))
+        ],
+        _("Nobody had work this month."),
+    )
+    projects = sorted(
+        report["timeliness"]["by_project"], key=lambda r: -r["completed"]
+    )[:12]
+    deck.charts(
+        _("Timeliness"),
+        _("The share of tasks done on time, by project, and where leave was taken."),
+        {
+            "title": _("On time, by project"),
+            "kind": "bars",
+            "empty": _("No task was completed this month."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        r["name"],
+                        flt(r["timely_pct"]),
+                        _("{0} · {1} done").format(
+                            pct_text(r["timely_pct"]), r["completed"]
+                        ),
+                        "success"
+                        if (r["timely_pct"] or 0) >= 90
+                        else ("warning" if (r["timely_pct"] or 0) >= 70 else "danger"),
+                    )
+                    for r in projects
+                ],
+                top=100,
+            ),
+        },
+        {
+            "title": _("Leave taken (days)"),
+            "kind": "bars",
+            "empty": _("Nobody took leave this month."),
+            "data": slides.bar_chart(
+                [
+                    (r["name"], flt(r["days"]), _("{0} days").format(tidy(r["days"])))
+                    for r in sorted(report["leaves"], key=lambda r: -flt(r["days"]))[
+                        :12
+                    ]
+                ]
+            ),
+        },
+    )
+    deck.table(
+        _("Projects"),
+        _("Hours on each project this month against its estimate."),
+        [
+            {"key": "name", "label": _("Project"), "width": "34%"},
+            {"key": "status", "label": _("Status")},
+            {"key": "estimated", "label": _("Estimated h"), "num": True},
+            {"key": "actual", "label": _("Actual h"), "num": True},
+            {"key": "month", "label": _("This month h"), "num": True},
+            {"key": "people", "label": _("People"), "num": True},
+        ],
+        [
+            {
+                "name": r["project_name"] or r["project"],
+                "status": _(r["status"]) if r["status"] else "—",
+                "estimated": tidy(r["estimated_hours"] or 0),
+                "actual": tidy(r["actual_hours"] or 0),
+                "month": tidy(r["month_hours"] or 0),
+                "people": len(r["employees"] or []),
+                "_tone_actual": slides.TONE_COLORS["danger"]
+                if r["estimated_hours"]
+                and flt(r["actual_hours"]) > flt(r["estimated_hours"])
+                else None,
+            }
+            for r in sorted(report["projects"], key=lambda r: -flt(r["month_hours"]))
+        ],
+        _("No project had hours this month."),
+    )
+    highlights = report["highlights"]
+    top_label, support_label = _("Top performer"), _("Needs support")
+    deck.table(
+        _("Highlights"),
+        _("Who did best this month, and who needs support."),
+        [
+            {"key": "name", "label": _("Employee"), "width": "20%"},
+            {"key": "group", "label": ""},
+            {"key": "score", "label": _("Score"), "num": True},
+            {"key": "completed", "label": _("Completed"), "num": True},
+            {"key": "overdue", "label": _("Overdue"), "num": True},
+            {"key": "why", "label": _("Why"), "width": "34%", "muted": True},
+        ],
+        [
+            {
+                "name": p["name"],
+                "group": support_label if "why" in p else top_label,
+                "_tone_group": slides.TONE_COLORS[
+                    "warning" if "why" in p else "success"
+                ],
+                "score": "—" if p["score"] is None else p["score"],
+                "completed": p["completed"],
+                "overdue": p["overdue"],
+                "why": ", ".join(p.get("why") or []) or "",
+            }
+            for p in highlights["top"] + highlights["support"]
+        ],
+        _("Nobody had work this month."),
+    )
+    deck.review(
+        _("Monthly HR review"),
+        _("{0} against {1}.").format(month, last),
+        report["review"],
+        (month, last),
+    )
+    return deck
 
 
 # ---------------------------------------------------------------------- the report --

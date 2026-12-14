@@ -5,7 +5,8 @@ and payments, and how the people on them are doing, for a date range, with a PDF
 Excel download. Requirement: "Project Head Report – Data Requirements" (7 sections).
 
 - Backend: `helpdesk/api/project_report.py` (`get_report`, `export_pdf`, `export_excel`).
-- PDF: `helpdesk/templates/project_report_pdf.html`.
+- PDF: a slide deck (`project_deck`), on the shared slide templates (*The download* in
+  `docs/sales-reports.md`).
 - Page: `desk/src/pages/reports/ProjectReport.vue`, its sections in
   `desk/src/pages/reports/project/` and its types in `project/projectReport.ts`.
 - Tests: `helpdesk/tests/test_project_report.py`; fixture `make_project_finance` in
@@ -113,6 +114,14 @@ so the page's wording follows them.
   section (Summary, Projects, Time per person, Payments, Team, Workload, Insights, Tasks in
   range), money as numbers; it is written with openpyxl because Frappe's `make_xlsx` saves
   a write-only workbook after its first sheet.
+- The PDF is a 16:9 slide deck on the company letterhead (`project_deck`). Slides: the cover
+  with the filters; the summary cards (a status at 0 stays grey); projects by status (a
+  ring) beside the open projects least done first; the projects that need attention, with
+  why; project-wise performance; actual against estimated hours and the range's hours by
+  project (bars); with the ERP site's answer, invoiced money (received, due, overdue) and
+  what each project still owes, then payments by project, otherwise a slide saying why
+  payments are missing; the team (tasks done and hours, bars) and its table; the workload
+  findings; the management insight cards.
 - An individual **project report** is the PDF narrowed to that project (title "Project
   report: …"), an **employee performance report** the PDF narrowed to that team member
   (title "Employee performance: …"); both are offered in the details panel.

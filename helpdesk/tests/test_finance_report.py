@@ -11,6 +11,7 @@ from helpdesk.test_utils import (
     enable_leads,
     hold_commits,
     make_finance_report,
+    render_deck,
 )
 
 ACCOUNTANT = "finance.accountant@report.example"
@@ -130,36 +131,35 @@ class TestFinanceReport(FrappeTestCase):
             review["receivables"]["rows"]["Clients more than 60 days overdue"]["tone"]
         )
 
-    def test_the_pdf_renders_every_section(self):
+    def test_the_pdf_is_a_slide_deck_of_every_section(self):
         self.crm.lead_answers["get_finance_report"] = make_finance_report()
-        with patch.object(report, "send_report_pdf") as send:
+        with patch.object(report.slides, "send_deck") as send:
             report.export_pdf("2026-11")
-        template, context, filename = send.call_args.args
-        html = frappe.render_template(
-            template, {**context, "generated_by": "Ada", "generated_on": "today"}
-        )
+        deck, title, filename = send.call_args.args
         self.assertEqual(filename, "finance-report-2026-11")
-        for heading in ("1. Monthly financial summary", "9. Monthly finance review"):
+        html = render_deck(deck, title)
+        for heading in ("Monthly financial summary", "Monthly finance review"):
             self.assertIn(heading, html)
         self.assertIn("Paper Co", html)
-        self.assertIn("Restricted to HR Managers", html)
+        # no salaries for this viewer: no per-person slide, and the deck says why
+        self.assertNotIn("Payroll by employee", html)
+        self.assertIn("restricted to HR Managers", html)
 
     def test_clients_show_by_name_with_their_id(self):
         data = make_finance_report()
         for row in data["receivables"] + data["forecast"]:
             row.update(customer="C25024", customer_name="Acme Trading LLC")
+        for row in data["payables"]:
+            row.update(supplier="SUP-0042", supplier_name="Paper Co Pvt Ltd")
         self.crm.lead_answers["get_finance_report"] = data
         review = self.review(report.get_report("2026-11"))
         self.assertIn("Acme Trading LLC", review["receivables"]["note"])
         self.assertNotIn("C25024", review["receivables"]["note"])
-        with patch.object(report, "send_report_pdf") as send:
+        with patch.object(report.slides, "send_deck") as send:
             report.export_pdf("2026-11")
-        template, context, _filename = send.call_args.args
-        html = frappe.render_template(
-            template, {**context, "generated_by": "Ada", "generated_on": "today"}
-        )
-        self.assertIn("Acme Trading LLC", html)
-        self.assertIn("C25024", html)
+        html = render_deck(*send.call_args.args[:2])
+        for text in ("Acme Trading LLC", "C25024", "Paper Co Pvt Ltd", "SUP-0042"):
+            self.assertIn(text, html)
 
     def test_an_older_erp_site_without_names_shows_the_ids(self):
         self.crm.lead_answers["get_finance_report"] = make_finance_report()

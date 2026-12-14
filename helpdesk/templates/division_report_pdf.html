@@ -53,6 +53,8 @@
     </style>
   </head>
   <body>
+    {% from "helpdesk/templates/report_letterhead.html" import head as
+    letterhead, foot as letterhead_footer with context %} {{ letterhead() }}
     <h1>{{ title|e }}</h1>
     <p class="meta">
       {{ scope|e }} · {{ period|e }}{% if currency %} · {{ currency|e }}{% endif
@@ -86,7 +88,7 @@
       </tbody>
     </table>
     <p class="footer">{{ generated_by|e }} · {{ generated_on|e }}</p>
-    {% if auto_print %}
+    {{ letterhead_footer() }} {% if auto_print %}
     <script>
       window.onload = () => window.print();
     </script>

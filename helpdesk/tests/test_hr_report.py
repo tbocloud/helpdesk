@@ -18,6 +18,7 @@ from helpdesk.test_utils import (
     make_planned_task,
     make_project,
     make_timesheet,
+    render_deck,
     run_as_user,
 )
 from helpdesk.work_hours import max_hours
@@ -201,3 +202,15 @@ class TestHrReport(FrappeTestCase):
         self.assertIsNone(report["erp"]["employees_from"])
         # the agents are still listed, for their work
         self.assertIn(OUTSIDER, [p["user"] for p in report["people"]])
+
+    def test_the_pdf_is_a_slide_deck(self):
+        self.work()
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+        with patch.object(hr_report.slides, "send_deck") as send:
+            run_as_user(HR, lambda: hr_report.export_pdf(self.month))
+        deck, title, filename = send.call_args.args
+        self.assertEqual(filename, f"hr-report-{self.month}")
+        html = render_deck(deck, title)
+        for heading in ("At a glance", "Employee performance", "Monthly HR review"):
+            self.assertIn(heading, html)
+        self.assertIn("Wafa", html)

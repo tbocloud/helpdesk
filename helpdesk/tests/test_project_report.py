@@ -17,6 +17,7 @@ from helpdesk.test_utils import (
     make_project,
     make_project_finance,
     make_timesheet,
+    render_deck,
     run_as_user,
 )
 from helpdesk.work_hours import max_hours
@@ -240,15 +241,7 @@ class TestProjectReport(FrappeTestCase):
             ],
         )
         self.assertTrue(project_report.workbook(sheets).startswith(b"PK"))
-        html = frappe.render_template(
-            "helpdesk/templates/project_report_pdf.html",
-            {
-                **project_report.pdf_parts(report),
-                "report": report,
-                "generated_by": HEAD,
-                "generated_on": "now",
-            },
-        )
-        for heading in ("1. Overall project summary", "6. Management insights"):
+        html = render_deck(project_report.project_deck(report), "Project Head report")
+        for heading in ("Overall project summary", "Management insights"):
             self.assertIn(heading, html)
         self.assertIn("PR Download", html)

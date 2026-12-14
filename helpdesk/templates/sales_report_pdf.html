@@ -1,0 +1,258 @@
+{% extends "helpdesk/templates/slides/base.html" %}
+{% import "helpdesk/templates/slides/macros.html" as s with context %}
+{# the Sales Employee and Sales Head reports as a slide deck (docs/sales-reports.md) #}
+
+{% block slides %}
+{% set d = deck %}
+{% set head = report.kind == "head" %}
+
+<!-- the cover -->
+{{ s.cover(d.kicker, d.who, d.month ~ " · " ~ d.lede, d.hero) }}
+
+<!-- the number cards -->
+{% call s.slide(d.eyebrow, _("At a glance"), _("Stages as they stand today; meetings, proposals and wins in the month."), d.foot) %}
+<table class="cols gap-y">
+  <tr>
+    {% for t in d.tiles[:4] %}
+    <td>{{ s.tile(t.label, t.value, t.sub, t.accent) }}</td>
+    {% endfor %}
+  </tr>
+  <tr>
+    {% for t in d.tiles[4:] %}
+    <td>{{ s.tile(t.label, t.value, t.sub, t.accent) }}</td>
+    {% endfor %}
+    <td>
+      <div class="card" style="border-top-color: #0f766e; padding: 12px 18px">
+        <h3>{{ _("Where the leads stand")|e }}</h3>
+        {% set chart = d.standing_donut %}
+        <table class="legend">
+          {% for seg in chart.segments %}
+          <tr>
+            <td><span class="swatch" style="background: {{ seg.color }}"></span>{{ seg.label|e }}</td>
+            <td class="num"><b>{{ seg.value|int }}</b></td>
+            <td class="num muted" style="width: 48px">{{ seg.share }}%</td>
+          </tr>
+          {% endfor %}
+        </table>
+      </div>
+    </td>
+  </tr>
+</table>
+<div class="card" style="margin-top: 16px; border-top-color: #6d28d9">
+  <h3>{{ _("This month's work: from new lead to won")|e }}</h3>
+  {{ s.hbars(d.work_bars) }}
+</div>
+{% endcall %}
+
+<!-- leads by stage -->
+{% call s.slide(d.eyebrow, _("Leads by stage"), _("Every lead, by the stage it is at today."), d.foot) %}
+{% if d.stage_bars %}
+<table class="cols">
+  <tr>
+    <td style="width: 44%">
+      <div class="card" style="height: 520px; border-top-color: #0e7490">
+        <h3>{{ _("Share of leads")|e }}</h3>
+        {{ s.donut(d.stage_donut, _("leads")) }}
+      </div>
+    </td>
+    <td>
+      <div class="card" style="height: 520px; border-top-color: #1d4ed8">
+        <h3>{{ _("Leads per stage")|e }}</h3>
+        {{ s.hbars(d.stage_bars) }}
+      </div>
+    </td>
+  </tr>
+</table>
+{% else %}
+<div class="card empty">{{ _("No leads yet.")|e }}</div>
+{% endif %}
+{% endcall %}
+
+{% if head %}
+<!-- the team's sales -->
+{% call s.slide(d.eyebrow, _("Sales"), _("The month's won deals and proposals in money, and what is still to collect."), d.foot) %}
+{% if d.money_tiles %}
+<table class="cols">
+  <tr>
+    {% for t in d.money_tiles %}
+    <td>{{ s.tile(t.label, t.value, "", t.accent, small=True) }}</td>
+    {% endfor %}
+  </tr>
+</table>
+{% elif d.errors.money %}
+<div class="warn-box">{{ d.errors.money|e }}</div>
+{% endif %}
+<table class="cols" style="margin-top: 18px">
+  <tr>
+    <td>
+      <div class="card" style="height: 360px; border-top-color: #047857">
+        <h3>{{ _("Won value by salesperson")|e }}</h3>
+        {% if d.revenue_bars %}{{ s.hbars(d.revenue_bars) }}{% else %}
+        <div class="empty">{{ _("Nothing was won this month.")|e }}</div>{% endif %}
+      </div>
+    </td>
+    <td>
+      <div class="card" style="height: 360px; border-top-color: #6d28d9">
+        <h3>{{ _("Meetings and proposals by salesperson")|e }}</h3>
+        {% if d.activity_bars %}{{ s.hbars(d.activity_bars) }}{% else %}
+        <div class="empty">{{ _("No meeting or proposal this month.")|e }}</div>{% endif %}
+      </div>
+    </td>
+  </tr>
+</table>
+{% endcall %}
+
+<!-- each salesperson's month -->
+{% for page in d.team_pages %}
+{% call s.slide(d.eyebrow, _("Team performance"), _("Each salesperson's month, most won first."), d.foot) %}
+{% if page %}
+<table class="data">
+  <tr>
+    <th>{{ _("Salesperson")|e }}</th>
+    <th class="num">{{ _("New")|e }}</th>
+    <th class="num">{{ _("Contacted")|e }}</th>
+    <th class="num">{{ _("Open")|e }}</th>
+    <th class="num">{{ _("Meetings")|e }}</th>
+    <th class="num">{{ _("Proposals")|e }}</th>
+    <th class="num">{{ _("Won")|e }}</th>
+    <th class="num">{{ _("Won value")|e }}</th>
+    <th class="num">{{ _("Targets reached")|e }}</th>
+  </tr>
+  {% for r in page %}
+  <tr>
+    <td><b>{{ r.full_name|e }}</b></td>
+    <td class="num">{{ r.new }}</td>
+    <td class="num">{{ r.contacted }}</td>
+    <td class="num">{{ r.open }}</td>
+    <td class="num">{{ r.meetings }}</td>
+    <td class="num">{{ r.proposals }}</td>
+    <td class="num">{{ r.won }}</td>
+    <td class="num">{{ r.won_value_text|e }}</td>
+    <td class="num">{% if r.targets %}{{ r.targets.reached }} / {{ r.targets.counted }}{% else %}—{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<div class="card empty">{{ _("Nobody on the sales team had leads this month.")|e }}</div>
+{% endif %}
+{% endcall %}
+{% endfor %}
+
+<!-- targets against what was reached -->
+{% for page in d.target_pages %}
+{% call s.slide(d.eyebrow, _("Sales targets"), _("Each person's targets for the month against what they reached. Red is behind the month's pace."), d.foot) %}
+{% if page %}
+<table class="cols gap-y">
+  {% for pair in page|batch(2) %}
+  <tr>
+    {% for p in pair %}
+    <td style="width: 50%">
+      <div class="card" style="height: 252px; border-top-color: #17657f">
+        <h3>{{ p.full_name|e }}</h3>
+        {% if p.reason %}<div class="muted">{{ p.reason|e }}</div>{% endif %}
+        {% for r in p.rows[:5] %}
+        <table style="margin-top: 8px">
+          <tr>
+            <td style="font-size: 13.5px">{{ r.label|e }}</td>
+            <td class="num" style="font-size: 13.5px"><b>{{ r.text|e }}</b>{% if r.percent is not none and r.percent != 100 %} <span class="muted">· {{ r.percent }}%</span>{% endif %}</td>
+          </tr>
+        </table>
+        {{ s.meter(r.percent, r.color) }}
+        {% endfor %}
+      </div>
+    </td>
+    {% endfor %}
+    {% if pair|length == 1 %}<td></td>{% endif %}
+  </tr>
+  {% endfor %}
+</table>
+{% elif d.errors.targets %}
+<div class="warn-box">{{ d.errors.targets|e }}</div>
+{% else %}
+<div class="card empty">{{ _("Nobody has targets for this month.")|e }}</div>
+{% endif %}
+{% endcall %}
+{% endfor %}
+{% endif %}
+
+<!-- the clients still being won -->
+{% for page in d.client_pages %}
+{% call s.slide(d.eyebrow, _("Active clients by stage"), _("The leads still being won, furthest on first."), d.foot) %}
+{% if page %}
+<table class="data">
+  <tr>
+    <th style="width: 36%">{{ _("Client / organisation")|e }}</th>
+    <th>{{ _("Contact person")|e }}</th>
+    <th>{{ _("Mobile")|e }}</th>
+    {% if head %}<th>{{ _("Salesperson")|e }}</th>{% endif %}
+  </tr>
+  {% for r in page %}
+  {% if r.group %}
+  <tr class="group"><td colspan="{{ 4 if head else 3 }}">{{ r.group|e }}</td></tr>
+  {% else %}
+  <tr>
+    <td><b>{{ r.organization|e }}</b></td>
+    <td>{{ r.contact|e }}</td>
+    <td class="mono">{{ r.mobile|e }}</td>
+    {% if head %}<td>{{ r.owner_name|e }}</td>{% endif %}
+  </tr>
+  {% endif %}
+  {% endfor %}
+</table>
+{% elif d.errors.clients %}
+<div class="warn-box">{{ d.errors.clients|e }}</div>
+{% else %}
+<div class="card empty">{{ _("No lead is in an active stage.")|e }}</div>
+{% endif %}
+{% endcall %}
+{% endfor %}
+
+<!-- meetings and proposals -->
+{% for page in d.tracker_pages %}
+{% call s.slide(d.eyebrow, _("Meeting & proposal tracker"), _("The leads met or sent a proposal this month, with the latest remark on each."), d.foot) %}
+{% if page %}
+<table class="data">
+  <tr>
+    <th style="width: 22%">{{ _("Client")|e }}</th>
+    <th>{{ _("Stage now")|e }}</th>
+    {% if head %}<th>{{ _("Salesperson")|e }}</th>{% endif %}
+    <th class="mid">{{ _("1st meeting")|e }}</th>
+    <th class="mid">{{ _("Proposal sent")|e }}</th>
+    <th style="width: 34%">{{ _("Remarks")|e }}</th>
+  </tr>
+  {% for r in page %}
+  <tr>
+    <td><b>{{ r.organization|e }}</b></td>
+    <td>{{ r.stage|e }}</td>
+    {% if head %}<td>{{ r.owner_name|e }}</td>{% endif %}
+    <td class="mid">{{ s.yes_no(r.first_meeting, yes, no) }}</td>
+    <td class="mid">{{ s.yes_no(r.proposal_sent, yes, no) }}</td>
+    <td class="muted">{{ (r.remark or "—")|e }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% elif d.errors.tracker %}
+<div class="warn-box">{{ d.errors.tracker|e }}</div>
+{% else %}
+<div class="card empty">{{ _("No meeting or proposal this month.")|e }}</div>
+{% endif %}
+{% endcall %}
+{% endfor %}
+
+<!-- what the numbers say -->
+{% for page in d.note_pages %}
+{% call s.slide(d.eyebrow, _("Key observations"), _("What the month's numbers say."), d.foot) %}
+{% for n in page %}
+<table class="note">
+  <tr>
+    <td class="bar {{ n.tone or '' }}"></td>
+    <td class="text">
+      <div class="tag">{{ d.tone_labels[n.tone]|e }}</div>
+      {{ n.text|e }}
+    </td>
+  </tr>
+</table>
+{% endfor %}
+{% endcall %}
+{% endfor %}
+{% endblock %}
