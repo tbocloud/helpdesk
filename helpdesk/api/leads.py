@@ -350,6 +350,24 @@ def export_leads(**params) -> None:
     lead_export.send_xlsx(rows)
 
 
+# what Select all hands the list for each lead: enough to tick it and to mail it
+PICK_FIELDS = ("name", "lead_name", "company_name", "email_id")
+
+
+@frappe.whitelist()
+def pick_all_leads(**params) -> list[dict]:
+    """Every lead of the list under its tab, filters and search, for the list's Select all
+    across pages (docs/leads.md, Send mail). Read like Export, so it is exactly the leads
+    the list holds, and refused the same way above lead_export.MAX_ROWS."""
+    asked = {key: params.get(key) for key in EXPORT_PARAMS if key in params}
+    rows = lead_export.collect(
+        lambda start, page_length: list_leads(
+            **asked, start=start, page_length=page_length
+        )
+    )
+    return [{key: row.get(key) for key in PICK_FIELDS} for row in rows]
+
+
 def read_or_copy(read, copy):
     """`read` from the ERP site; when it can't be used right now and the hub's copy of the
     leads is ready, `copy` instead (docs/lead-mirror.md, phase 2a). The ERP's error stands
