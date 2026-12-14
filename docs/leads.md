@@ -1011,6 +1011,14 @@ numbers, old and wrong ones too.
 - *New lead (hub):* typing a mobile number that a lead has shows that lead under the field
   ("This number is already on a lead: work that one instead") and the Create button is off. There
   is no Create anyway for a number; an email match still has it.
+- *Add as contact (hub, 2026-12-14):* often it is another person at the same business, on the
+  same number. Each phone match has **Add as contact**. It asks first (**Add as a contact?**,
+  listing the name, number, email, company and remarks typed), then puts them on that lead as a
+  note ("New contact: Ravi Menon", a line for each detail) and opens the lead. No lead is made.
+  When the lead has no email and one was typed, **Also save … as the lead's email** (ticked)
+  fills it; if the ERP site refuses that email the contact is still added and the toast says so.
+  A note is the place because a lead keeps a number once (TBO Smart refuses "This lead already
+  has …"), so there is no number row to put a second person's name on.
 - *Edit lead:* changing the Mobile to a number another lead has stops the save the same way. The
   lead's own number, even one it shares with an old duplicate, saves as before.
 - *Add number:* a number another lead has is shown with that lead and Save is off.
@@ -1041,7 +1049,12 @@ each, nine of them the same number typed differently (`+91…` and `0…`). One 
 **How it is built.** The ERP site is the rule (`refuse_taken_numbers` on Lead validate, so no path
 can skip it); the hub only says it early. `LeadFormDialog.vue` and `AddNumberDialog.vue` check
 with `find_duplicate_leads` before saving and stop on a `phone` match (`blockedByPhone`,
-`numberTaken`); `create_lead` sends `allow_duplicate` only for an email match. A refusal
+`numberTaken`); `create_lead` sends `allow_duplicate` only for an email match. Add as contact:
+`DuplicateLeadsNotice.vue`'s `can-add-contact` (New lead with a phone match) emits
+`add-contact`; `LeadFormDialog.vue` confirms and posts `helpdesk.api.leads.add_lead_contact`
+(`lead, contact_name, number, email, company, remarks, fill_email` → `{email_filled}`), which
+calls the ERP's `add_note` and, with `fill_email`, `update_lead` with the email. Tests:
+`test_lead_numbers.py`. A refusal
 mentioning "belongs to one lead" never turns into Create anyway.
 
 ## Merge duplicate leads

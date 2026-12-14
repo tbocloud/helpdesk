@@ -20,6 +20,7 @@ from frappe.utils import (
     get_last_day,
     getdate,
     today,
+    validate_email_address,
 )
 
 from helpdesk import lead_export, lead_mirror_read, whatsapp_outreach
@@ -1544,6 +1545,48 @@ def add_note(name: str, note: str) -> dict:
     if not note:
         frappe.throw(_("Write the note first."))
     return call("add_note", post=True, name=name, note=note) or {}
+
+
+@frappe.whitelist(methods=["POST"])
+def add_lead_contact(
+    lead: str,
+    contact_name: str,
+    number: str | None = None,
+    email: str | None = None,
+    company: str | None = None,
+    remarks: str | None = None,
+    fill_email: int | str = 0,
+) -> dict:
+    """Someone typed in New lead whose number is already on `lead`: they go on that lead as
+    a contact, in a note on its timeline, instead of a second lead (docs/leads.md, "One lead
+    per number"). A lead keeps a number once, so the ERP site has nowhere else to put a second
+    person on it. With `fill_email` the typed email also becomes the lead's (the form sends
+    it only when the lead has none): {email_filled}."""
+    require_leads()
+    contact_name = (contact_name or "").strip()
+    if not contact_name:
+        frappe.throw(_("Type the contact's name first."))
+    email = (email or "").strip()
+    lines = [_("New contact: {0}").format(contact_name)]
+    for label, value in (
+        (_("Number"), number),
+        (_("Email"), email),
+        (_("Company"), company),
+        (_("Remarks"), remarks),
+    ):
+        if (value or "").strip():
+            lines.append(f"{label}: {value.strip()}")
+    call("add_note", post=True, name=lead, note="\n".join(lines))
+    filled = False
+    if cint(fill_email) and email and validate_email_address(email):
+        try:
+            call("update_lead", post=True, name=lead, data={"email_id": email})
+            filled = True
+        except LeadsError:
+            # the contact is on the lead; the email is only left unfilled
+            frappe.clear_last_message()
+    clear_cached_reads()
+    return {"email_filled": filled}
 
 
 # --- handover to another department (TBO Smart's sales/handover.py) -------------

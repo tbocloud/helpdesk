@@ -36,6 +36,23 @@
           }}
         </span>
         <Button
+          v-if="canAddContact && match.matched_on.includes('phone')"
+          class="ml-auto"
+          size="sm"
+          :label="__('Add as contact')"
+          :aria-label="
+            __(
+              'Add this person as a contact on {0}',
+              match.lead_name || match.name
+            )
+          "
+          @click="emit('add-contact', match)"
+        >
+          <template #prefix>
+            <LucideUserPlus class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
+        <Button
           v-if="canMerge"
           class="ml-auto"
           size="sm"
@@ -61,6 +78,7 @@ import { computed } from "vue";
 import LucideExternalLink from "~icons/lucide/external-link";
 import LucideMerge from "~icons/lucide/merge";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
+import LucideUserPlus from "~icons/lucide/user-plus";
 import {
   leadOptions,
   ownerName,
@@ -75,8 +93,13 @@ defineProps<{
   title: string;
   /** a manager or head: each match gets a Merge button */
   canMerge?: boolean;
+  /** New lead with a taken number: each phone match offers to take the person on as a contact */
+  canAddContact?: boolean;
 }>();
-const emit = defineEmits<{ (e: "merge", match: DuplicateLead): void }>();
+const emit = defineEmits<{
+  (e: "merge", match: DuplicateLead): void;
+  (e: "add-contact", match: DuplicateLead): void;
+}>();
 
 const options = computed(() => leadOptions.data as LeadOptions | undefined);
 

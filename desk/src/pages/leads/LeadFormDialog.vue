@@ -183,6 +183,7 @@
       />
       <DuplicateLeadsNotice
         :matches="duplicates"
+        :can-add-contact="!lead && blockedByPhone"
         :title="
           blockedByPhone
             ? __('This number is already on a lead: work that one instead')
@@ -190,6 +191,7 @@
             ? __('Other leads share these details')
             : __('This may already be a lead')
         "
+        @add-contact="askAddContact"
       />
 
       <p v-if="!lead" class="text-p-xs text-ink-gray-6">
@@ -218,6 +220,66 @@
           :label="submitLabel"
           :loading="saving"
           :disabled="(!!leadOptions.error && !options) || blockedByPhone"
+        />
+      </div>
+    </template>
+  </Dialog>
+
+  <!-- asked before anything is saved: the person goes on the lead that has the number -->
+  <Dialog
+    :open="!!contactFor"
+    :title="__('Add as a contact?')"
+    size="md"
+    @update:open="(value: boolean) => !value && (contactFor = null)"
+  >
+    <div
+      v-if="contactFor"
+      class="flex flex-col gap-3 text-p-sm text-ink-gray-8"
+    >
+      <p>
+        {{
+          __(
+            "No new lead is made. {0} goes on {1} as a contact, in a note on its timeline:",
+            form.lead_name.trim() || __("This person"),
+            contactFor.lead_name || contactFor.name
+          )
+        }}
+      </p>
+      <dl
+        class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-lg border border-outline-gray-2 px-3 py-2.5"
+      >
+        <template v-for="row in contactRows" :key="row.label">
+          <dt class="text-ink-gray-5">{{ row.label }}</dt>
+          <dd class="min-w-0 break-words">{{ row.value }}</dd>
+        </template>
+      </dl>
+      <FormControl
+        v-if="canFillEmail"
+        v-model="fillEmail"
+        type="checkbox"
+        :label="
+          __(
+            'Also save {0} as the lead\'s email (it has none)',
+            form.email_id.trim()
+          )
+        "
+      />
+      <p v-if="!form.lead_name.trim()" role="alert" class="text-danger">
+        {{ __("Type the contact's name in the form first.") }}
+      </p>
+      <p v-if="contactError" role="alert" class="text-danger">
+        {{ contactError }}
+      </p>
+    </div>
+    <template #actions>
+      <div class="flex justify-end gap-2">
+        <Button :label="__('Back')" @click="contactFor = null" />
+        <Button
+          variant="solid"
+          :label="__('Add contact')"
+          :loading="addingContact"
+          :disabled="!form.lead_name.trim()"
+          @click="addContact"
         />
       </div>
     </template>
@@ -423,6 +485,67 @@ async function checkDuplicates() {
   }
 }
 const checkSoon = useDebounceFn(checkDuplicates, 300);
+
+// the lead whose number was typed, while "Add as a contact?" is asked
+const contactFor = ref<DuplicateLead | null>(null);
+const fillEmail = ref(true);
+const addingContact = ref(false);
+const contactError = ref("");
+// offered only when the lead has no email and one was typed
+const canFillEmail = computed(
+  () => !!form.email_id.trim() && !contactFor.value?.email_id
+);
+const contactRows = computed(() =>
+  [
+    { label: __("Name"), value: form.lead_name.trim() },
+    { label: __("Number"), value: form.mobile_no.trim() },
+    { label: __("Email"), value: form.email_id.trim() },
+    { label: __("Company"), value: form.company_name.trim() },
+    { label: __("Remarks"), value: remarks.value.trim() },
+  ].filter((row) => row.value)
+);
+function askAddContact(match: DuplicateLead) {
+  contactError.value = "";
+  fillEmail.value = true;
+  contactFor.value = match;
+}
+async function addContact() {
+  const target = contactFor.value;
+  if (!target || addingContact.value) return;
+  addingContact.value = true;
+  contactError.value = "";
+  try {
+    const result = await call("helpdesk.api.leads.add_lead_contact", {
+      lead: target.name,
+      contact_name: form.lead_name.trim(),
+      number: form.mobile_no.trim(),
+      email: form.email_id.trim(),
+      company: form.company_name.trim(),
+      remarks: remarks.value.trim(),
+      fill_email: canFillEmail.value && fillEmail.value ? 1 : 0,
+    });
+    const leadName = target.lead_name || target.name;
+    toast.success(
+      canFillEmail.value && fillEmail.value && !result?.email_filled
+        ? __(
+            "Added as a contact on {0}; the email couldn't be saved on it.",
+            leadName
+          )
+        : __("Added as a contact on {0}.", leadName)
+    );
+    contactFor.value = null;
+    emit("update:open", false);
+    // the list opens the lead, where the note is
+    emit("saved", target.name);
+  } catch (e) {
+    contactError.value = errorText(
+      e,
+      __("Couldn't add the contact. Try again.")
+    );
+  } finally {
+    addingContact.value = false;
+  }
+}
 
 // a fresh form each time it opens: the lead's values, or empty
 watch(
