@@ -29,7 +29,7 @@ from frappe.utils import (
 from frappe.utils.file_lock import LockTimeoutError
 from frappe.utils.synchronization import filelock
 
-from helpdesk.copilot import actions, press
+from helpdesk.copilot import actions, press, press_new_site
 from helpdesk.copilot.press import PressError
 from helpdesk.copilot.style import with_points
 
@@ -724,7 +724,9 @@ def arguments(action: str, target: str, extra: dict | None = None) -> dict:
             frappe.throw(_("The action {0} needs {1}.").format(action, key))
         args[key] = extra[key]
     if action == "new_site":
-        args = {"site": extra["site"]}
+        # the five fields Copilot builds and no other (Phase 45): never a server, restore files,
+        # app subscriptions or country apps
+        args = {"site": press_new_site.press_site(target, extra["site"])}
     if action == "deploy":
         # only these apps, and only these sites, when a person named them (the owner, 3 Dec
         # 2026: "update a particular app in a particular site, not all the bench")
@@ -824,6 +826,28 @@ def run(
 
     rule = spec(action)
     for_site = None
+    approver_lines = []
+    if action == press_new_site.ACTION:
+        # the name, group, apps, plan and reason, each checked with Press before anyone is asked
+        # (Phase 45); one site name, one request: a second ask joins the open one
+        target, site, approver_lines = press_new_site.build(target, extra)
+        extra = {"site": site}
+        for existing in press_new_site.open_requests(target):
+            if not press_new_site.same_request(existing, site):
+                # another group, apps or plan: the approver reads one request per name
+                frappe.throw(press_new_site.other_request(existing))
+            found = joined(
+                existing,
+                user,
+                channel,
+                {"site": site},
+                target,
+                None,
+                ticket,
+                kind="press_new_site",
+            )
+            if found:
+                return found
     if action == "deploy":
         # a person may name the site; Press builds its bench group's new release (the owner,
         # 30 Nov 2026) and moves only that site to it (the owner, 3 Dec 2026)
@@ -837,6 +861,8 @@ def run(
             apps = []
         extra["apps"] = apps
     title, details = describe(action, target, extra)
+    if approver_lines:
+        details = "\n".join([*approver_lines, details])
     args = arguments(action, target, extra)
     overlap = []
     if action == "deploy":
@@ -1012,6 +1038,8 @@ def execute_approved(name: str):
         return
     if action == "deploy":
         return _deploy_approved(approval, payload)
+    if action == press_new_site.ACTION:
+        return _new_site_approved(approval, payload)
     rule = ACTIONS[action]
     try:
         result = press.call(rule["method"], **args)
@@ -1032,6 +1060,33 @@ def execute_approved(name: str):
         frappe.clear_last_message()
         text, ok = _("Nothing ran: {0}").format(str(e)[:300]), False
     _report(approval, ok, text)
+
+
+def _new_site_approved(approval, payload: dict):
+    """A new site after Approve (Phase 45): checked once more (the name may have been taken
+    since), then asked of Press with the approved fields; its New Site job is followed in the
+    background (press_new_site.follow) and everyone who asked hears when it is ready."""
+    site, target = payload["args"]["site"], payload["target"]
+    try:
+        press_new_site.recheck(site)
+    except PressError as e:
+        return _report(
+            approval,
+            False,
+            _("Nothing ran: Press could not be read: {0}").format(str(e)[:300]),
+        )
+    except frappe.ValidationError as e:
+        frappe.clear_last_message()
+        return _report(approval, False, _("Nothing ran: {0}").format(str(e)[:300]))
+    try:
+        result = press.call(ACTIONS[press_new_site.ACTION]["method"], site=site)
+    except PressError as e:
+        if submission_unsure(e):
+            # a timeout or a dropped connection after the request left: Press may be creating
+            # the site anyway, so it is looked for, not reported as refused
+            return press_new_site.started(approval, None, target, unsure=True)
+        return _report(approval, False, _("Press refused: {0}").format(str(e)[:300]))
+    press_new_site.started(approval, result, target)
 
 
 def _report(approval, ok: bool, text: str, record: dict | None = None):
@@ -1274,7 +1329,15 @@ def press_busy(info: dict) -> bool:
 
 
 def joined(
-    existing, user, channel, args, target, for_site, ticket, running: bool = False
+    existing,
+    user,
+    channel,
+    args,
+    target,
+    for_site,
+    ticket,
+    running: bool = False,
+    kind: str = "press_deploy",
 ) -> dict | None:
     """`user` asked for what `existing` already brings: they are added to it and hear how it went,
     and no second card goes out. `running`: `existing` is approved and Press is deploying it. None
@@ -1286,7 +1349,7 @@ def joined(
     log_action(
         user,
         channel,
-        "press_deploy",
+        kind,
         "OK",
         args,
         f"already asked: {existing.name}",

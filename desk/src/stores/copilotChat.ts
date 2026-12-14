@@ -14,7 +14,14 @@ export interface CopilotCard {
     style: string;
     data: Record<string, unknown>;
   }[];
-  inputs: { id: string; label: string; multiline?: boolean }[];
+  inputs: {
+    id: string;
+    label: string;
+    multiline?: boolean;
+    type?: "text" | "choice" | "multi";
+    choices?: [string, string][];
+    value?: string;
+  }[];
   tone: string;
 }
 
