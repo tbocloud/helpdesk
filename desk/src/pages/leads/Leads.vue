@@ -389,8 +389,34 @@
               class="flex flex-wrap items-center gap-3 bg-surface-gray-10 px-4 py-2.5 text-[13px] text-ink-base md:px-4"
             >
               <strong class="tabular-nums" aria-live="polite">{{
-                __("{0} selected", String(selected.size))
+                allMatching
+                  ? __("All {0} leads selected", listTotal.toLocaleString())
+                  : __("{0} selected", String(selected.size))
               }}</strong>
+              <!-- the whole page is ticked: offer every lead of the list, on every page -->
+              <template v-if="allPicked && !allMatching && data">
+                <button
+                  v-if="data.total <= EXPORT_MAX"
+                  type="button"
+                  class="rounded font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight disabled:opacity-60"
+                  :disabled="pickingAll"
+                  @click="pickAll"
+                >
+                  {{
+                    pickingAll
+                      ? __("Selecting {0} leads…", listTotal.toLocaleString())
+                      : __("Select all {0} leads", listTotal.toLocaleString())
+                  }}
+                </button>
+                <span v-else class="text-ink-base/80">
+                  {{
+                    __(
+                      "Narrow the list to {0} leads or fewer to select them all.",
+                      EXPORT_MAX.toLocaleString()
+                    )
+                  }}
+                </span>
+              </template>
               <span class="flex-1" />
               <button
                 type="button"
@@ -403,6 +429,14 @@
               >
                 <LucideMerge class="size-4" aria-hidden="true" />
                 {{ __("Merge") }}
+              </button>
+              <button
+                type="button"
+                :class="BULK_BUTTON"
+                @click="showMail = true"
+              >
+                <LucideMail class="size-4" aria-hidden="true" />
+                {{ __("Send mail") }}
               </button>
               <button
                 type="button"
@@ -581,7 +615,7 @@
                           :model-value="selected.has(row.name)"
                           :label="__('Select {0}', row.lead_name || row.name)"
                           class="[&_label]:sr-only"
-                          @update:model-value="toggleRow(row.name)"
+                          @update:model-value="toggleRow(row)"
                         />
                       </td>
                       <td
@@ -977,6 +1011,11 @@
       :second="[...selected][1]"
       @merged="mergedLeads"
     />
+    <LeadEmailDialog
+      v-model:open="showMail"
+      :leads="[...pickedRows.values()]"
+      @sent="clearSelection"
+    />
     <LeadSetCategoryDialog
       v-model:open="showSet"
       :leads="[...selected]"
@@ -1025,6 +1064,7 @@ import LucidePhone from "~icons/lucide/phone";
 import LucidePlus from "~icons/lucide/plus";
 import LucideRadar from "~icons/lucide/radar";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
+import LucideMail from "~icons/lucide/mail";
 import LucideMerge from "~icons/lucide/merge";
 import LucideSearch from "~icons/lucide/search";
 import LucideSlidersHorizontal from "~icons/lucide/sliders-horizontal";
@@ -1032,6 +1072,7 @@ import LucideSearchX from "~icons/lucide/search-x";
 import LucideUserPlus from "~icons/lucide/user-plus";
 import LucideX from "~icons/lucide/x";
 import LeadCategoryFilters from "./LeadCategoryFilters.vue";
+import LeadEmailDialog from "./LeadEmailDialog.vue";
 import LeadFormDialog from "./LeadFormDialog.vue";
 import LeadSetCategoryDialog from "./LeadSetCategoryDialog.vue";
 import MergeLeadsDialog from "./MergeLeadsDialog.vue";
@@ -1333,16 +1374,20 @@ const canCategorise = computed(
     (authStore.isManager || authStore.isActiveDivisionAdmin) &&
     !!options.value?.org_sizes
 );
-const selected = ref(new Set<string>());
+// the rows themselves are kept, not only their names: Send mail needs each lead's email,
+// and a lead picked on another page isn't in `data` any more
+const pickedRows = ref(new Map<string, LeadRow>());
+const selected = computed(() => new Set(pickedRows.value.keys()));
 const showSet = ref(false);
 const showMerge = ref(false);
+const showMail = ref(false);
 function clearSelection() {
-  selected.value = new Set();
+  pickedRows.value = new Map();
 }
-function toggleRow(name: string) {
-  const next = new Set(selected.value);
-  if (!next.delete(name)) next.add(name);
-  selected.value = next;
+function toggleRow(row: LeadRow) {
+  const next = new Map(pickedRows.value);
+  if (!next.delete(row.name)) next.set(row.name, row);
+  pickedRows.value = next;
 }
 const allPicked = computed(
   () =>
@@ -1351,11 +1396,36 @@ const allPicked = computed(
 );
 // the header box picks every lead on this page, or lets them all go
 function togglePage() {
-  const rows = (data.value?.rows ?? []).map((r) => r.name);
-  const next = new Set(selected.value);
+  const next = new Map(pickedRows.value);
   const all = allPicked.value;
-  rows.forEach((name) => (all ? next.delete(name) : next.add(name)));
-  selected.value = next;
+  (data.value?.rows ?? []).forEach((row) =>
+    all ? next.delete(row.name) : next.set(row.name, row)
+  );
+  pickedRows.value = next;
+}
+// every lead of the list under its tab, filters and search; read like Export, so it holds
+// at most EXPORT_MAX
+const listTotal = computed(() => data.value?.total ?? 0);
+const allMatching = computed(
+  () =>
+    listTotal.value > (data.value?.rows.length ?? 0) &&
+    selected.value.size >= listTotal.value
+);
+const pickingAll = ref(false);
+async function pickAll() {
+  if (pickingAll.value) return;
+  pickingAll.value = true;
+  try {
+    const rows: LeadRow[] = await call(
+      "helpdesk.api.leads.pick_all_leads",
+      listFilters()
+    );
+    pickedRows.value = new Map(rows.map((row) => [row.name, row]));
+  } catch (e) {
+    toast.error(errorText(e, __("Couldn't select all the leads. Try again.")));
+  } finally {
+    pickingAll.value = false;
+  }
 }
 function categorised() {
   leads.reload();
