@@ -16,8 +16,8 @@
     </div>
     <ReviewCards
       :cards="report.review"
-      :month="report.month"
-      :previous-month="report.previous_month"
+      :current="monthLabel(report.month)"
+      :previous="monthLabel(report.previous_month)"
       columns="lg:grid-cols-2"
       @drill="emit('drill', $event)"
     />

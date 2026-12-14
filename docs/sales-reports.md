@@ -103,7 +103,7 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - **Any report's deck**: `report_slides.Deck` collects slides (`cover`, `tiles`, `charts` with
   a ring or bars per card, `table` split over slides, `review`, `notes`) worded by the
   caller, and `send_deck` renders them with `helpdesk/templates/slides/deck.html`. The HR,
-  Finance and Digital Marketing downloads use it.
+  Finance, Digital Marketing and Project Head downloads use it.
 - **Slides**: a cover with the four headline numbers; At a glance (the seven number cards,
   where the leads stand, the month's work from new lead to won); Leads by stage (a ring and
   bars, in the ERP site's stage colours); for the Sales Head report Sales (money cards, won
@@ -133,5 +133,4 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 
 ## Not done yet
 
-- The Project Head report's download (its branch isn't merged yet) is still an A4 PDF.
 - Remarks beyond the first 15 tracker rows aren't read.
