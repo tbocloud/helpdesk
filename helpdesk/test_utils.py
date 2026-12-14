@@ -8026,3 +8026,40 @@ def make_hr_data(user: str, hub_project: str, salary: float, amount: float) -> d
             }
         },
     }
+
+
+def make_project_finance(hub_project: str, amount: float, paid: float, due) -> dict:
+    """What TBO Smart's hub_reports.get_project_finance answers: `hub_project` is a Fixed
+    project worth `amount` with one invoice for all of it, `paid` of it received and the
+    rest due on `due` (an overdue invoice when `due` is past)."""
+    from frappe.utils import getdate, nowdate
+
+    owed = amount - paid
+    overdue = owed if owed and getdate(due) < getdate(nowdate()) else 0
+    return {
+        "currency": "INR",
+        "projects": {
+            hub_project: {
+                "amount": amount,
+                "currency": "INR",
+                "billing_type": "Fixed",
+                "quotation": "QTN-PROJECT-1",
+                "customer": "Acme",
+                "invoiced": amount,
+                "received": paid,
+                "outstanding": owed,
+                "overdue": overdue,
+                "next_due": str(due) if owed else None,
+                "invoices": [
+                    {
+                        "name": "ACC-SINV-PROJECT-1",
+                        "posting_date": str(due),
+                        "due_date": str(due),
+                        "grand_total": amount,
+                        "outstanding_amount": owed,
+                        "status": "Overdue" if overdue else "Unpaid",
+                    }
+                ],
+            }
+        },
+    }

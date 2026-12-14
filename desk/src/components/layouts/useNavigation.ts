@@ -119,6 +119,7 @@ export function useNavigation() {
       (!item.divisionOverviewOnly || authStore.canViewDivisionOverview) &&
       (!item.hrReportOnly || authStore.canSeeHrReport) &&
       (!item.financeReportOnly || authStore.canSeeFinanceReport) &&
+      (!item.projectReportOnly || authStore.canSeeProjectReport) &&
       (!item.salesHeadOnly || authStore.canAssignSalesTargets) &&
       (!item.salesTeamOnly || authStore.canManageSalesTeam) &&
       (!item.ownTargetsOnly || authStore.hasSalesTargets) &&

@@ -90,6 +90,8 @@ export interface NavItem {
   divisionOverviewOnly?: boolean;
   hrReportOnly?: boolean;
   financeReportOnly?: boolean;
+  /** the Project Head report: those who see everyone, and Project Managers */
+  projectReportOnly?: boolean;
   /** Assign sales targets and Team targets: Sales Heads (and admins) and Division Admins */
   salesHeadOnly?: boolean;
   /** Sales team: Sales Heads (and admins) */
@@ -648,6 +650,13 @@ export const agentNavAreas: NavArea[] = [
             icon: LucideReceiptText,
             to: "FinanceReport",
             financeReportOnly: true,
+          },
+          {
+            id: "project-report",
+            label: __("Project report"),
+            icon: LucideFolderKanban,
+            to: "ProjectReport",
+            projectReportOnly: true,
           },
           {
             id: "summaries",

@@ -15,11 +15,15 @@
             <th scope="col" class="h-9 px-4 font-medium">
               <span class="sr-only">{{ __("Measure") }}</span>
             </th>
-            <th scope="col" class="px-3 text-right font-medium">
-              {{ monthLabel(month) }}
+            <th
+              scope="col"
+              class="px-3 text-right font-medium"
+              :class="previous ? '' : 'pr-4'"
+            >
+              {{ current }}
             </th>
-            <th scope="col" class="px-4 text-right font-medium">
-              {{ monthLabel(previousMonth) }}
+            <th v-if="previous" scope="col" class="px-4 text-right font-medium">
+              {{ previous }}
             </th>
           </tr>
         </thead>
@@ -44,11 +48,17 @@
             </th>
             <td
               class="px-3 text-right font-mono font-medium tabular-nums"
-              :class="row.tone ? INK[row.tone] : 'text-ink-gray-9'"
+              :class="[
+                row.tone ? INK[row.tone] : 'text-ink-gray-9',
+                previous ? '' : 'pr-4',
+              ]"
             >
               {{ row.value }}
             </td>
-            <td class="px-4 text-right font-mono tabular-nums text-ink-gray-6">
+            <td
+              v-if="previous"
+              class="px-4 text-right font-mono tabular-nums text-ink-gray-6"
+            >
               {{ row.previous ?? "" }}
             </td>
           </tr>
@@ -66,12 +76,11 @@
 
 <script setup lang="ts" generic="D extends string">
 /**
- * A monthly report's review (HR section 7, Finance section 9): a card per summary, each a
- * table of this month against last month. A row with a `drill` is a button that opens
+ * A report's review (HR section 7, Finance section 9, the Project Head report's insights):
+ * a card per summary, each a table of its figures, against last month where there is one. A row with a `drill` is a button that opens
  * the rows behind it.
  */
 import { INK, type Tone } from "@/components/tone";
-import { monthLabel } from "@/pages/content/dmReport";
 import { __ } from "@/translation";
 
 export interface ReviewRow<K extends string = string> {
@@ -91,8 +100,10 @@ export interface ReviewCard<K extends string = string> {
 
 defineProps<{
   cards: ReviewCard<D>[];
-  month: string;
-  previousMonth: string;
+  /** the figures' column heading, e.g. "November 2026" */
+  current: string;
+  /** last period's column heading; without it the column is left out */
+  previous?: string;
   /** the grid's columns from lg up, e.g. "lg:grid-cols-2 xl:grid-cols-3" */
   columns: string;
 }>();
