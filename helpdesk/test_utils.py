@@ -4021,6 +4021,25 @@ def make_email_account(email_id: str, **kwargs):
     ).insert(ignore_permissions=True)
 
 
+def make_email_template(name: str, subject: str, response: str):
+    """Creates an Email Template the Leads page's Send mail can start from."""
+    if frappe.db.exists("Email Template", name):
+        frappe.delete_doc("Email Template", name, ignore_permissions=True, force=True)
+    return frappe.get_doc(
+        {
+            "doctype": "Email Template",
+            "name": name,
+            "subject": subject,
+            "response": response,
+        }
+    ).insert(ignore_permissions=True)
+
+
+def lead_mail_recipient(lead: str, email: str = "", **values) -> dict:
+    """One row of the Leads page's Send mail recipients, as the dialog posts it."""
+    return {"lead": lead, "email": email, "lead_name": "", "company_name": "", **values}
+
+
 def give_email_account(user: str, account: str):
     """Lets `user` send from the Email Account `account` (a row in their User Emails)."""
     doc = frappe.get_doc("User", user)
