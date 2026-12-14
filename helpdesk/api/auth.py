@@ -7,6 +7,7 @@ from helpdesk.api.dm_report import can_see_report as can_see_dm_report
 from helpdesk.api.finance_report import can_see_report as can_see_finance_report
 from helpdesk.api.hr_report import can_see_report as can_see_hr_report
 from helpdesk.api.sales_report import can_see_head_report as can_see_sales_head_report
+from helpdesk.api.project_report import can_see_report as can_see_project_report
 from helpdesk.api.work import can_see_overview
 from helpdesk.content_team import (
     can_edit_content,
@@ -122,6 +123,8 @@ def get_user():
         # the Sales Head report (docs/sales-reports.md); the Sales Employee report
         # follows Leads
         "can_see_sales_head_report": can_see_sales_head_report(current_user),
+        # the Project Head report (docs/project-head-report.md)
+        "can_see_project_report": can_see_project_report(current_user),
         # the only people who see the content calendar and content performance
         "in_content_team": in_content_team(current_user),
         # ERP Employees: no work Calendar either (and no Digital department, server side)

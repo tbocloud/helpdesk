@@ -120,6 +120,7 @@ export function useNavigation() {
       (!item.hrReportOnly || authStore.canSeeHrReport) &&
       (!item.financeReportOnly || authStore.canSeeFinanceReport) &&
       (!item.salesHeadReportOnly || authStore.canSeeSalesHeadReport) &&
+      (!item.projectReportOnly || authStore.canSeeProjectReport) &&
       (!item.salesHeadOnly || authStore.canAssignSalesTargets) &&
       (!item.salesTeamOnly || authStore.canManageSalesTeam) &&
       (!item.ownTargetsOnly || authStore.hasSalesTargets) &&
