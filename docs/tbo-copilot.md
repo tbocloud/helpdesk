@@ -1036,12 +1036,12 @@ is the guard**:
   calls `press.api.site.new`. The outcome is committed before anyone is told. A timeout after the
   request left is not called a refusal: Press may be creating the site, so its job is looked for.
   The New Site job is followed in the background (`press_new_site.follow`): one look a run, 20
-  seconds apart, each run queueing the next, so no worker is held; up to an hour, or 10 minutes
-  when Press, read, shows no job for the site (Press unreadable is not "no job": the site may be
-  there, so it is never called failed for that). Everyone who asked hears "acmeco.tbo365.cloud is
-  ready: https://…. To sign in, open it from the Press dashboard (…/dashboard/sites/…), Login as
-  Administrator", or that the job failed or never showed; every copy of the card shows the
-  outcome. Copilot never reads the site's Administrator password.
+  seconds apart, each run queueing the next, so no worker is held; up to an hour, or until 10
+  minutes of looks that read Press show no job for the site (a look that can't read Press counts
+  nothing: the site may be there, so it is never called failed for that). Everyone who asked
+  hears "acmeco.tbo365.cloud is ready: https://…. To sign in, open it from the Press dashboard
+  (…/dashboard/sites/…), Login as Administrator", or that the job failed or never showed; every
+  copy of the card shows the outcome. Copilot never reads the site's Administrator password.
 - **Jobs followed to their end:** a backup still running when Copilot answers (after the first
   three minutes) is followed in the background (`press_downloads.tell_when_done`, up to 30 minutes
   by the clock, Press's answers counted), and the person hears "Backup of galom… finished: job

@@ -384,7 +384,7 @@ class TestAfterApprove(NewSiteCase):
         self.assertLess(first["timeout"], 300)  # one look a run, not the hour
         # still running: the next look is queued, nobody is told yet
         told = len(self.told())
-        kwargs = {k: first[k] for k in ("approval", "site", "job", "until", "since")}
+        kwargs = {k: first[k] for k in ("approval", "site", "job", "until")}
         press_new_site.follow(**kwargs)
         method, again = self.queued[-1]
         self.assertEqual(method, "helpdesk.copilot.press_new_site.follow")
@@ -402,8 +402,8 @@ class TestAfterApprove(NewSiteCase):
         self.press.down = True
         queued = len(self.queued)
         kwargs = {k: first[k] for k in ("approval", "site", "job", "until", "seen")}
-        # eleven minutes in, nothing read: still followed, never "no job"
-        press_new_site.follow(**kwargs, since=time.time() - 660)
+        # the no-job time used up, nothing read: still followed, never "no job"
+        press_new_site.follow(**kwargs, quiet=press_new_site.NO_JOB_MINUTES * 60)
         self.assertEqual(len(self.queued), queued + 1)
         self.assertEqual(self.approval(name).status, actions.EXECUTED)
 
@@ -421,9 +421,17 @@ class TestAfterApprove(NewSiteCase):
         self.press.jobs = [j for j in self.press.jobs if j["name"] != "NS-1"]
         queued = len(self.queued)
         now = time.time()
-        press_new_site.follow(name, "acmeco.tbo365.cloud", "", now + 3000, now - 30)
+        press_new_site.follow(name, "acmeco.tbo365.cloud", "", now + 3000, quiet=40)
         self.assertEqual(len(self.queued), queued + 1)  # a minute in: looked at again
-        press_new_site.follow(name, "acmeco.tbo365.cloud", "", now + 3000, now - 601)
+        self.assertEqual(self.queued[-1][1]["quiet"], 40 + press_new_site.FOLLOW_EVERY)
+        # ten minutes of looks that read Press and found no job
+        press_new_site.follow(
+            name,
+            "acmeco.tbo365.cloud",
+            "",
+            now + 3000,
+            quiet=press_new_site.NO_JOB_MINUTES * 60 - press_new_site.FOLLOW_EVERY,
+        )
         approval = self.approval(name)
         self.assertEqual(approval.status, actions.FAILED)
         self.assertIn("Press shows no New Site job", approval.execution_log)
@@ -455,16 +463,21 @@ class TestAfterApprove(NewSiteCase):
         self.press.down = True
         queued = len(self.queued)
         now = time.time()
-        # Press named no job (it did not answer in time) and can't be read: past ten minutes,
-        # still looked for
+        # Press named no job (it did not answer in time) and can't be read: an outage adds
+        # nothing to the no-job time, so it is still looked for
         with patch("helpdesk.copilot.actions.refresh_cards"):
-            press_new_site.follow(
-                name, "acmeco.tbo365.cloud", "", now + 3000, now - 660
-            )
+            press_new_site.follow(name, "acmeco.tbo365.cloud", "", now + 3000)
             self.assertEqual(len(self.queued), queued + 1)
+            self.assertEqual(self.queued[-1][1]["quiet"], 0)
             self.assertEqual(self.approval(name).status, actions.EXECUTED)
-            # the hour is over and Press still can't be read: said so, not called failed
-            press_new_site.follow(name, "acmeco.tbo365.cloud", "", now - 1, now - 3600)
+            # Press is back after a long outage: its first look with no job is not the end
+            self.press.down = False
+            press_new_site.follow(name, "acmeco.tbo365.cloud", "", now + 3000)
+            self.assertEqual(len(self.queued), queued + 2)
+            self.assertEqual(self.approval(name).status, actions.EXECUTED)
+            # the hour is over and Press can't be read: said so, not called failed
+            self.press.down = True
+            press_new_site.follow(name, "acmeco.tbo365.cloud", "", now - 1)
         approval = self.approval(name)
         self.assertEqual(approval.status, actions.EXECUTED)
         self.assertIn(
@@ -618,6 +631,15 @@ class TestTheForm(NewSiteCase):
         # Press's own plan name; only the apps the group has
         self.assertEqual(fields["new_site_plan"]["value"], "Starter")
         self.assertEqual(fields["new_site_apps"]["value"], "hrms")
+        # "with all apps": every app the group offers is ticked
+        second = self.press_button(
+            "new_site_next",
+            {"apps": "all"},
+            new_site_group="bench-group-1",
+            new_site_name="acmeco",
+        )
+        fields = {f["id"]: f for f in second["inputs"]}
+        self.assertEqual(fields["new_site_apps"]["value"], "erpnext,hrms")
 
     def test_press_down_never_breaks_the_form(self):
         self.press.down = True
