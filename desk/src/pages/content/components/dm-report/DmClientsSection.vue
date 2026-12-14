@@ -129,151 +129,189 @@
         </summary>
 
         <div
-          class="grid grid-cols-1 gap-4 border-t border-outline-gray-2 p-4 lg:grid-cols-2"
+          class="grid grid-cols-1 gap-4 border-t border-outline-gray-2 bg-surface-gray-1 p-4 lg:grid-cols-2"
         >
-          <!-- social accounts -->
-          <div class="flex flex-col gap-3">
-            <h4 class="text-sm font-semibold text-ink-gray-8">
+          <!-- the client's month in four numbers -->
+          <div class="grid grid-cols-2 gap-3 lg:col-span-2 xl:grid-cols-4">
+            <StatTile
+              v-for="tile in headlineTiles(client)"
+              :key="tile.label"
+              v-bind="tile"
+              compact
+            />
+          </div>
+
+          <!-- what the calendar delivered: the target as a ring, each kind as a bar -->
+          <div
+            class="flex flex-col gap-4 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+            style="--accent: var(--cc-violet)"
+          >
+            <h4
+              class="text-xs font-bold uppercase tracking-[0.06em] text-ink-gray-7"
+            >
+              {{ __("Deliverables") }}
+            </h4>
+            <div class="flex flex-col items-center gap-5 sm:flex-row">
+              <DonutChart
+                :parts="targetParts(client)"
+                :value="targetPct(client)"
+                :caption="
+                  client.target
+                    ? __('of {0} target', String(client.target))
+                    : __('no target set')
+                "
+                :label="__('Monthly target against published')"
+                small
+              />
+              <ul class="flex w-full flex-1 flex-col gap-3">
+                <li v-for="row in kindRows(client)" :key="row.kind">
+                  <span class="flex items-center gap-2 text-sm">
+                    <component
+                      :is="row.icon"
+                      class="size-4 shrink-0 text-ink-gray-6"
+                      aria-hidden="true"
+                    />
+                    <span class="flex-1 text-ink-gray-8">{{ row.label }}</span>
+                    <span class="font-mono tabular-nums text-ink-gray-9">
+                      <b>{{ row.done }}</b>
+                      <span class="text-ink-gray-5"> / {{ row.of }}</span>
+                    </span>
+                  </span>
+                  <span
+                    class="mt-1.5 block h-2 overflow-hidden rounded-full bg-surface-gray-2"
+                    aria-hidden="true"
+                  >
+                    <span
+                      class="block h-full rounded-full"
+                      :style="{
+                        width: `${
+                          row.of ? Math.min((row.done * 100) / row.of, 100) : 0
+                        }%`,
+                        background: row.color,
+                      }"
+                    />
+                  </span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- the social accounts: each platform's followers over the month -->
+          <div
+            class="flex flex-col gap-4 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+            style="--accent: var(--cc-pink)"
+          >
+            <h4
+              class="text-xs font-bold uppercase tracking-[0.06em] text-ink-gray-7"
+            >
               {{ __("Social media") }}
             </h4>
-            <p
-              v-if="!client.social"
-              class="rounded-lg bg-surface-gray-1 px-3 py-2.5 text-p-sm text-ink-gray-6"
+            <div
+              v-if="!client.social || !insightsEnabled || !client.social.synced"
+              class="flex items-start gap-3 rounded-lg border border-dashed border-outline-gray-3 px-3 py-3"
             >
-              {{
-                __(
-                  "No Meta account is connected for this client. Connect it from the client's project, on its Meta tab."
-                )
-              }}
-            </p>
-            <p
-              v-else-if="!insightsEnabled || !client.social.synced"
-              class="rounded-lg bg-surface-gray-1 px-3 py-2.5 text-p-sm text-ink-gray-6"
-            >
-              {{
-                insightsEnabled
-                  ? __(
-                      "Meta hasn't sent numbers for this client yet. The Client report's Sync now reads them."
-                    )
-                  : __(
-                      "Reach reports are switched off (Settings → Meta), so there are no social numbers."
-                    )
-              }}
-            </p>
-            <table class="w-full text-sm">
-              <thead class="text-xs text-ink-gray-6">
-                <tr>
-                  <th scope="col" class="py-1 text-left font-medium">
-                    {{ __("Platform") }}
-                  </th>
-                  <th scope="col" class="py-1 text-right font-medium">
-                    {{ __("Opening") }}
-                  </th>
-                  <th scope="col" class="py-1 text-right font-medium">
-                    {{ __("Closing") }}
-                  </th>
-                  <th scope="col" class="py-1 text-right font-medium">
-                    {{ __("Growth") }}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="platform in PLATFORMS"
-                  :key="platform.key"
-                  class="border-t border-outline-gray-1"
+              <LucidePlugZap
+                class="mt-0.5 size-4 shrink-0 text-ink-gray-5"
+                aria-hidden="true"
+              />
+              <p class="text-p-sm text-ink-gray-6">
+                {{
+                  !client.social
+                    ? __(
+                        "No Meta account is connected for this client. Connect it from the client's project, on its Meta tab."
+                      )
+                    : insightsEnabled
+                    ? __(
+                        "Meta hasn't sent numbers for this client yet. The Client report's Sync now reads them."
+                      )
+                    : __(
+                        "Reach reports are switched off (Settings → Meta), so there are no social numbers."
+                      )
+                }}
+              </p>
+            </div>
+            <ul class="flex flex-col divide-y divide-outline-gray-1">
+              <li
+                v-for="platform in PLATFORMS"
+                :key="platform.key"
+                class="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0"
+              >
+                <ChannelIcon :channel="platform.key" class="size-5 shrink-0" />
+                <span class="flex-1 text-sm text-ink-gray-8">
+                  {{ platform.label }}
+                  <span class="block text-xs text-ink-gray-5">{{
+                    platform.unit
+                  }}</span>
+                </span>
+                <span
+                  v-if="platform.key === 'YouTube'"
+                  class="max-w-[55%] text-right text-xs text-ink-gray-5"
                 >
-                  <th scope="row" class="py-2 text-left font-normal">
-                    {{ platform.label }}
-                    <span class="text-ink-gray-5">{{ platform.unit }}</span>
-                  </th>
-                  <template v-if="platform.key === 'YouTube'">
-                    <td
-                      colspan="3"
-                      class="py-2 text-right text-xs text-ink-gray-5"
-                    >
-                      {{ __("N/A") }} · {{ unavailable.youtube }}
-                    </td>
-                  </template>
-                  <template v-else>
-                    <td class="py-2 text-right tabular-nums">
-                      {{ countText(followers(client, platform.key)?.opening) }}
-                    </td>
-                    <td class="py-2 text-right tabular-nums">
-                      {{ countText(followers(client, platform.key)?.closing) }}
-                    </td>
-                    <td class="py-2 text-right font-medium tabular-nums">
-                      {{ growthText(followers(client, platform.key)?.growth) }}
-                    </td>
-                  </template>
-                </tr>
-              </tbody>
-            </table>
+                  {{ unavailable.youtube }}
+                </span>
+                <template v-else>
+                  <span
+                    class="font-mono text-sm tabular-nums text-ink-gray-6"
+                    :title="__('Opening → closing')"
+                  >
+                    {{ countText(followers(client, platform.key)?.opening) }}
+                    →
+                    <b class="text-ink-gray-9">{{
+                      countText(followers(client, platform.key)?.closing)
+                    }}</b>
+                  </span>
+                  <span
+                    class="min-w-[4.5rem] rounded-full px-2 py-0.5 text-center font-mono text-xs font-semibold tabular-nums"
+                    :class="
+                      TONE_CLASSES[
+                        growthTone(followers(client, platform.key)?.growth)
+                      ]
+                    "
+                  >
+                    {{ growthText(followers(client, platform.key)?.growth) }}
+                  </span>
+                </template>
+              </li>
+            </ul>
             <dl
               v-if="client.social"
-              class="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3"
+              class="grid grid-cols-2 gap-2 sm:grid-cols-3"
             >
-              <div v-for="fig in socialFigures(client)" :key="fig.label">
-                <dt class="text-xs text-ink-gray-6">{{ fig.label }}</dt>
+              <div
+                v-for="fig in socialFigures(client)"
+                :key="fig.label"
+                class="rounded-lg bg-surface-gray-1 px-3 py-2"
+                :title="fig.note"
+              >
+                <dt class="text-[11px] text-ink-gray-6">{{ fig.label }}</dt>
                 <dd
                   class="font-mono text-base font-semibold tabular-nums text-ink-gray-9"
                 >
                   {{ fig.value }}
                 </dd>
-                <dd v-if="fig.note" class="text-[11px] text-ink-gray-5">
-                  {{ fig.note }}
-                </dd>
               </div>
             </dl>
           </div>
 
-          <!-- what the calendar delivered -->
-          <div class="flex flex-col gap-3">
-            <h4 class="text-sm font-semibold text-ink-gray-8">
-              {{ __("Deliverables") }}
-            </h4>
-            <div class="flex flex-col gap-2.5">
-              <div
-                v-for="row in deliveryRows(client)"
-                :key="row.label"
-                class="flex flex-col gap-1"
+          <!-- the rest of the account in small cards -->
+          <dl class="grid grid-cols-2 gap-3 lg:col-span-2 xl:grid-cols-4">
+            <div
+              v-for="fig in accountFigures(client)"
+              :key="fig.label"
+              class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3"
+            >
+              <dt class="text-xs text-ink-gray-6">{{ fig.label }}</dt>
+              <dd
+                class="mt-1 font-mono text-xl font-semibold tabular-nums"
+                :class="fig.tone ? INK[fig.tone] : 'text-ink-gray-9'"
               >
-                <span class="flex justify-between gap-2 text-sm">
-                  <span class="text-ink-gray-7">{{ row.label }}</span>
-                  <span class="tabular-nums text-ink-gray-9">
-                    {{ row.done }} / {{ row.of ?? "—" }}
-                  </span>
-                </span>
-                <span
-                  class="block h-1.5 overflow-hidden rounded-full bg-surface-gray-2"
-                  aria-hidden="true"
-                >
-                  <span
-                    class="block h-full rounded-full bg-success"
-                    :style="{
-                      width: `${
-                        row.of ? Math.min((row.done * 100) / row.of, 100) : 0
-                      }%`,
-                    }"
-                  />
-                </span>
-              </div>
+                {{ fig.value }}
+              </dd>
+              <dd v-if="fig.note" class="mt-0.5 text-xs text-ink-gray-5">
+                {{ fig.note }}
+              </dd>
             </div>
-            <dl class="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-              <div v-for="fig in accountFigures(client)" :key="fig.label">
-                <dt class="text-xs text-ink-gray-6">{{ fig.label }}</dt>
-                <dd
-                  class="font-mono text-base font-semibold tabular-nums"
-                  :class="fig.tone ? INK[fig.tone] : 'text-ink-gray-9'"
-                >
-                  {{ fig.value }}
-                </dd>
-                <dd v-if="fig.note" class="text-[11px] text-ink-gray-5">
-                  {{ fig.note }}
-                </dd>
-              </div>
-            </dl>
-          </div>
+          </dl>
 
           <!-- the lists behind this client's numbers, in the side panel -->
           <div class="flex flex-wrap gap-2 lg:col-span-2">
@@ -376,14 +414,26 @@
 </template>
 
 <script setup lang="ts">
-import { INK, type Tone } from "@/components/tone";
+import StatTile from "@/components/StatTile.vue";
+import { INK, TONE_CLASSES, type Tone } from "@/components/tone";
+import DonutChart, {
+  type DonutPart,
+} from "@/pages/sales-dashboard/DonutChart.vue";
 import { __ } from "@/translation";
 import { Button } from "frappe-ui";
 import { nextTick, reactive, useId } from "vue";
+import LucideCalendarClock from "~icons/lucide/calendar-clock";
 import LucideChevronRight from "~icons/lucide/chevron-right";
+import LucideClapperboard from "~icons/lucide/clapperboard";
 import LucideClipboardList from "~icons/lucide/clipboard-list";
+import LucideGauge from "~icons/lucide/gauge";
 import LucideImage from "~icons/lucide/image";
+import LucidePlugZap from "~icons/lucide/plug-zap";
+import LucideSend from "~icons/lucide/send";
+import LucideTarget from "~icons/lucide/target";
+import LucideVideo from "~icons/lucide/video";
 import LucideWallet from "~icons/lucide/wallet";
+import ChannelIcon from "../ChannelIcon.vue";
 import {
   onTimeClass,
   pctText,
@@ -504,18 +554,90 @@ function socialFigures(client: ClientRow) {
   ];
 }
 
-function deliveryRows(client: ClientRow) {
+const KIND_LOOK: Record<string, { icon: unknown; color: string }> = {
+  poster: { icon: LucideImage, color: "var(--cc-blue)" },
+  reel: { icon: LucideClapperboard, color: "var(--cc-violet)" },
+  video: { icon: LucideVideo, color: "var(--cc-cyan)" },
+};
+
+function kindRows(client: ClientRow) {
+  return KINDS.map((kind) => ({
+    kind,
+    label: KIND_LABELS[kind],
+    done: client.kinds[kind].delivered,
+    of: client.kinds[kind].planned,
+    ...KIND_LOOK[kind],
+  }));
+}
+
+/** Published against the monthly target (or against what was planned, with none). */
+function targetParts(client: ClientRow): DonutPart[] {
+  const of = client.target ?? client.planned_total;
+  return [
+    { label: __("Published"), value: client.published, color: "--success" },
+    {
+      label: __("Still to publish"),
+      value: Math.max(of - client.published, 0),
+      color: "--surface-gray-3",
+    },
+  ];
+}
+
+function targetPct(client: ClientRow) {
+  const of = client.target ?? client.planned_total;
+  return of ? `${Math.round((client.published * 100) / of)}%` : "—";
+}
+
+function growthTone(growth: number | null | undefined): Tone {
+  if (growth == null || growth === 0) return "neutral";
+  return growth > 0 ? "success" : "danger";
+}
+
+function headlineTiles(client: ClientRow) {
+  const of = client.target ?? client.planned_total;
   return [
     {
-      label: __("Monthly target vs achieved"),
-      done: client.published,
-      of: client.target,
+      label: __("Published"),
+      value: `${client.published} / ${of || "—"}`,
+      sub: client.target
+        ? __("against the monthly target")
+        : __("of the posts planned"),
+      icon: LucideSend,
+      meter: of ? Math.min((client.published * 100) / of, 100) : null,
+      tone: "success" as Tone,
     },
-    ...KINDS.map((kind) => ({
-      label: __("{0}: planned vs delivered", KIND_LABELS[kind]),
-      done: client.kinds[kind].delivered,
-      of: client.kinds[kind].planned,
-    })),
+    {
+      label: __("Account score"),
+      value: client.score == null ? "—" : `${client.score} / 100`,
+      icon: LucideGauge,
+      meter: client.score,
+      tone:
+        client.score == null ? ("neutral" as Tone) : scoreTone(client.score),
+      valueTone:
+        client.score == null ? ("neutral" as Tone) : scoreTone(client.score),
+    },
+    {
+      label: __("Pending deliverables"),
+      value: String(client.pending.posts),
+      sub: __(
+        "{0} missed · {1} open tasks",
+        String(client.pending.missed),
+        String(client.pending.tasks)
+      ),
+      icon: LucideCalendarClock,
+      iconTone: client.pending.missed
+        ? ("danger" as Tone)
+        : ("neutral" as Tone),
+      valueTone: client.pending.missed
+        ? ("danger" as Tone)
+        : ("neutral" as Tone),
+    },
+    {
+      label: __("Leads generated"),
+      value: countText(client.leads),
+      sub: __("{0} per lead", moneyText(client.cost_per_lead)),
+      icon: LucideTarget,
+    },
   ];
 }
 
@@ -523,7 +645,6 @@ function accountFigures(
   client: ClientRow
 ): { label: string; value: string; note?: string; tone?: Tone }[] {
   return [
-    { label: __("Leads generated"), value: countText(client.leads) },
     { label: __("Ad spend"), value: moneyText(client.ad_spend) },
     { label: __("Cost per lead"), value: moneyText(client.cost_per_lead) },
     {
@@ -536,21 +657,6 @@ function accountFigures(
             String(client.approval.decided)
           )
         : __("No client decision this month"),
-    },
-    {
-      label: __("Pending deliverables"),
-      value: String(client.pending.posts),
-      note: __(
-        "{0} missed · {1} open tasks",
-        String(client.pending.missed),
-        String(client.pending.tasks)
-      ),
-      tone: client.pending.missed ? "danger" : undefined,
-    },
-    {
-      label: __("Account performance score"),
-      value: client.score == null ? "—" : `${client.score} / 100`,
-      tone: client.score == null ? undefined : scoreTone(client.score),
     },
     {
       label: __("Google Business Profile"),
