@@ -482,6 +482,7 @@ class TestActions(PressCase):
         sources = ""
         for path in (
             "copilot/press_tools.py",
+            "copilot/press_new_site.py",
             "copilot/press.py",
             "copilot/mcp/tools_press.py",
             "api/copilot_press.py",

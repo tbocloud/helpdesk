@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 import frappe
 from frappe import _
 
-from helpdesk.copilot import actions, press_downloads, press_tools
+from helpdesk.copilot import actions, press_downloads, press_new_site, press_tools
 from helpdesk.utils import agent_only, is_agent
 
 VIA = "Desktop"
@@ -116,6 +116,22 @@ def backup(site: str, ticket: str | None = None) -> dict:
     except Exception:
         cache.delete(lock)  # nothing started: the next ask may try
         raise
+
+
+@frappe.whitelist()
+@agent_only
+def new_site_options(group: str = "") -> dict:
+    """What a new site may be (Phase 45): with no group, Press's domain and the bench groups;
+    for one group, also its apps (frappe always goes in) and its plans with their prices."""
+    return press_new_site.options(group)
+
+
+@frappe.whitelist()
+@agent_only
+def check_site_name(name: str) -> dict:
+    """Whether a new site may have this name: Press's rules, and not taken. {name, domain, site,
+    free, problem}."""
+    return press_new_site.check_name(name)
 
 
 @frappe.whitelist(methods=["POST"])
