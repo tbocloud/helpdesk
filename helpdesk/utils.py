@@ -582,7 +582,8 @@ def send_report_pdf(
 
     Frappe renders PDFs with wkhtmltopdf. Where it is not installed, the same page is
     returned ready to print (the template's `auto_print` opens the print dialog), and the
-    browser saves it as a PDF. Adds `generated_on`, `generated_by` and `auto_print` to the
+    browser saves it as a PDF. Adds `generated_on`, `generated_by`, `auto_print` and,
+    unless the caller gave one, `brand` (report_brand: the company letterhead) to the
     context."""
     import shutil
 
@@ -592,6 +593,7 @@ def send_report_pdf(
     html = frappe.render_template(  # the app's own fixed templates, not user input - nosemgrep
         template,
         {
+            "brand": context.get("brand") or report_brand(),
             **context,
             "generated_on": format_datetime(now_datetime()),
             "generated_by": frappe.utils.get_fullname(frappe.session.user),

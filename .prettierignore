@@ -2,3 +2,6 @@
 # the strings inside them across lines (it broke join(", ") in the meeting minutes PDF)
 helpdesk/templates/meeting_minutes_pdf.html
 helpdesk/templates/lead_checklist_pdf.html
+helpdesk/templates/slides/
+helpdesk/templates/sales_report_pdf.html
+helpdesk/templates/report_letterhead.html

@@ -11,6 +11,7 @@ from helpdesk.test_utils import (
     enable_leads,
     hold_commits,
     make_finance_report,
+    render_deck,
 )
 
 ACCOUNTANT = "finance.accountant@report.example"
@@ -130,16 +131,16 @@ class TestFinanceReport(FrappeTestCase):
             review["receivables"]["rows"]["Clients more than 60 days overdue"]["tone"]
         )
 
-    def test_the_pdf_renders_every_section(self):
+    def test_the_pdf_is_a_slide_deck_of_every_section(self):
         self.crm.lead_answers["get_finance_report"] = make_finance_report()
-        with patch.object(report, "send_report_pdf") as send:
+        with patch.object(report.slides, "send_deck") as send:
             report.export_pdf("2026-11")
-        template, context, filename = send.call_args.args
-        html = frappe.render_template(
-            template, {**context, "generated_by": "Ada", "generated_on": "today"}
-        )
+        deck, title, filename = send.call_args.args
         self.assertEqual(filename, "finance-report-2026-11")
-        for heading in ("1. Monthly financial summary", "9. Monthly finance review"):
+        html = render_deck(deck, title)
+        for heading in ("Monthly financial summary", "Monthly finance review"):
             self.assertIn(heading, html)
         self.assertIn("Paper Co", html)
-        self.assertIn("Restricted to HR Managers", html)
+        # no salaries for this viewer: no per-person slide, and the deck says why
+        self.assertNotIn("Payroll by employee", html)
+        self.assertIn("restricted to HR Managers", html)

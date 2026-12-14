@@ -194,6 +194,90 @@
         font-size: 13px;
         opacity: 0.85;
       }
+      /* the company letterhead (the site's default Letter Head): small in the corner of
+         every slide, whole across the cover */
+      .lh-corner {
+        position: absolute;
+        top: 28px;
+        right: 52px;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 6px 10px;
+      }
+      .lh-corner div {
+        text-align: left !important;
+      }
+      .lh-corner img {
+        display: block;
+        height: 46px !important;
+        width: auto !important;
+      }
+      .lh-corner + .head {
+        margin-right: 440px;
+      }
+      .cover.lettered {
+        background: #ffffff;
+        color: #0f172a;
+        padding: 0;
+      }
+      .lh-top img,
+      .lh-bottom img {
+        display: block;
+        width: 1280px !important;
+        height: auto !important;
+      }
+      .lh-top div,
+      .lh-bottom div {
+        text-align: left !important;
+      }
+      .cover.lettered .mark {
+        display: none;
+      }
+      .cover.lettered .cover-body {
+        padding: 26px 72px 0;
+      }
+      .cover.lettered .kicker {
+        color: #17657f;
+        opacity: 1;
+      }
+      .cover.lettered h1 {
+        font-size: 50px;
+        margin: 8px 0 6px;
+      }
+      .cover.lettered .lede {
+        color: #475569;
+        opacity: 1;
+      }
+      .cover.lettered table.cols {
+        margin-top: 26px;
+        width: 1136px;
+      }
+      .cover.lettered .hero {
+        background: #eef2f7;
+        border: 1px solid #e2e8f0;
+        border-top: 4px solid #17657f;
+        padding: 16px 22px;
+      }
+      .cover.lettered .hero .value {
+        font-size: 40px;
+        color: #17657f;
+      }
+      .cover.lettered .hero .label {
+        color: #475569;
+        opacity: 1;
+      }
+      .cover.lettered .side {
+        left: 0;
+        right: 0;
+        bottom: 0;
+        color: #64748b;
+        opacity: 1;
+      }
+      .cover.lettered .side table {
+        width: 1136px;
+        margin: 0 72px 6px;
+      }
       /* charts */
       .legend td {
         padding: 5px 0;

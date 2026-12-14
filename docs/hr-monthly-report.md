@@ -91,22 +91,31 @@ available hours used, overtime and heavy loads per person. The card grid is
 
 `desk/src/pages/reports/HrReport.vue`, sections in `desk/src/pages/reports/hr/`
 (Overview, People, Leave, Timeliness, Projects, Metrics, Review), types and formatting in
-`hr/hrReport.ts`. Query: `?month=YYYY-MM&section=`. Tiles, names and projects open
+`hr/hrReport.ts`. Query: `?month=YYYY-MM&section=`. The Overview's *Employees by
+department / role* card (item 2) has a department filter: on *All departments* each
+department is a row with its headcount and a bar (a click picks it); with one picked, its
+roles are the rows, and *All departments* goes back. The owner found the old run-on list of
+roles unreadable (2026-12-14). Tiles, names and projects open
 `SlideOver` with `DrillList` rows: the tasks behind a count, a person's figures and tasks,
 a project's cost per person and its tasks. All states: loading, error with retry, the ERP
 notice, empty sections.
 
 ## PDF
 
-`export_pdf(month)` renders `helpdesk/templates/hr_report_pdf.html` through
-`helpdesk.utils.send_report_pdf` (tables only, for wkhtmltopdf). Every translated sentence
-is built in Python (`pdf_parts`), so the template's formatter can't split one.
+`export_pdf(month)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `hr_deck` in
+`helpdesk/api/hr_report.py` builds it with `report_slides.Deck`. Slides: the cover; At a
+glance (eight number cards with last month under each); how the month's tasks ended (a ring:
+on time, late, done without a due date, overdue, still open) beside the team's rates against
+last month; people (score and hours bars); the employee table; timeliness by project and
+leave (bars); the projects table; highlights (top performers and who needs support, with
+why); the review cards. Every sentence is worded in Python.
 
 ## Tests
 
 `helpdesk/tests/test_hr_report.py` (FakeCRM for the ERP; `make_hr_data` in
 `helpdesk/test_utils.py`): access, a person's tasks/time/leave, unrated idle people, an
-older ERP, salary-priced project cost and value of work, restricted salaries, the review.
+older ERP, salary-priced project cost and value of work, restricted salaries, the review,
+the slide deck (`render_deck` in `helpdesk/test_utils.py` renders one).
 
 
 ## The drill-down panel

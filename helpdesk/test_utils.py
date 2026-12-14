@@ -7898,6 +7898,22 @@ def call_lead_webhook(
         frappe.local.request = previous
 
 
+def render_deck(deck, title: str = "Report") -> str:
+    """A report's slide deck (helpdesk.report_slides.Deck) as the HTML its PDF is made
+    from, without the letterhead."""
+    from helpdesk import report_slides
+
+    return frappe.render_template(
+        "helpdesk/templates/slides/deck.html",
+        {
+            **report_slides.deck_context(deck, title),
+            "brand": {"letter_head": None},
+            "generated_by": "Ada",
+            "generated_on": "today",
+        },
+    )
+
+
 def make_finance_report(**summary) -> dict:
     """What TBO Smart's hub_reports.get_finance_report answers for one month: one client
     owing 1,000 (400 of it 90+ days overdue), one paid and one overdue invoice, one Ordered
@@ -8060,6 +8076,43 @@ def make_hr_data(user: str, hub_project: str, salary: float, amount: float) -> d
                 "proposal": "PROP-TEST",
                 "quotation": "QTN-TEST",
                 "customer": None,
+            }
+        },
+    }
+
+
+def make_project_finance(hub_project: str, amount: float, paid: float, due) -> dict:
+    """What TBO Smart's hub_reports.get_project_finance answers: `hub_project` is a Fixed
+    project worth `amount` with one invoice for all of it, `paid` of it received and the
+    rest due on `due` (an overdue invoice when `due` is past)."""
+    from frappe.utils import getdate, nowdate
+
+    owed = amount - paid
+    overdue = owed if owed and getdate(due) < getdate(nowdate()) else 0
+    return {
+        "currency": "INR",
+        "projects": {
+            hub_project: {
+                "amount": amount,
+                "currency": "INR",
+                "billing_type": "Fixed",
+                "quotation": "QTN-PROJECT-1",
+                "customer": "Acme",
+                "invoiced": amount,
+                "received": paid,
+                "outstanding": owed,
+                "overdue": overdue,
+                "next_due": str(due) if owed else None,
+                "invoices": [
+                    {
+                        "name": "ACC-SINV-PROJECT-1",
+                        "posting_date": str(due),
+                        "due_date": str(due),
+                        "grand_total": amount,
+                        "outstanding_amount": owed,
+                        "status": "Overdue" if overdue else "Unpaid",
+                    }
+                ],
             }
         },
     }

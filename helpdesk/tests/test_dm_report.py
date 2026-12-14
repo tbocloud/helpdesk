@@ -19,6 +19,7 @@ from helpdesk.test_utils import (
     make_spent_boost,
     make_task,
     make_tasky_user,
+    render_deck,
     run_as_user,
 )
 
@@ -199,3 +200,22 @@ class TestDmReport(FrappeTestCase):
         boost = next(b for b in details["boosts"] if b["post"] == post.name)
         self.assertEqual((boost["currency"], boost["spend"]), ("INR", 400))
         self.assertEqual(details["truncated"], [])
+
+    def test_the_pdf_is_a_slide_deck(self):
+        poster = self.post("Deck poster", True, format="Post")
+        make_done_task(
+            self.project,
+            "Design the deck poster",
+            DESIGNER,
+            self.day(8),
+            self.day(9),
+            content_post=poster.name,
+            content_role="Designer",
+        )
+        report = dm_report.build(self.first)
+        html = render_deck(dm_report.dm_deck(report), "Digital Marketing")
+        for heading in ("Content and leads", "Clients", "Team performance"):
+            self.assertIn(heading, html)
+        self.assertIn(CUSTOMER, html)
+        designer = next(r for r in report["team"] if r["user"] == DESIGNER)
+        self.assertIn(designer["name"], html)

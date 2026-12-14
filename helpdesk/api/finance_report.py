@@ -20,10 +20,10 @@ from frappe.utils import (
     get_last_day,
 )
 
+from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import month_label, month_start, offered_months
 from helpdesk.integrations.crm.leads import call_if_deployed
 from helpdesk.tasky.permissions import is_tasky_admin
-from helpdesk.utils import send_report_pdf
 
 # the hub opens the page for these; the ERP site still decides who sees amounts
 FINANCE_ROLES = ("Agent Manager", "Accounts Manager", "Accounts User")
@@ -113,40 +113,9 @@ def export_pdf(month: str):
     report = build(month_start(month))
     if not report["available"]:
         frappe.throw(report["message"])
-    currency = report["currency"]
-    send_report_pdf(
-        "helpdesk/templates/finance_report_pdf.html",
-        {
-            "title": _("Finance monthly report"),
-            "report": report,
-            # whole sentences here, so the template's formatter can't split one
-            "subtitle": " · ".join(
-                filter(
-                    None,
-                    (
-                        report["company"],
-                        month_label(report["first"]),
-                        _("compared with {0}").format(
-                            month_label(f"{report['previous_month']}-01")
-                        ),
-                    ),
-                )
-            ),
-            "side_lines": lambda by, on: (
-                _("Confidential: internal finance report"),
-                _("Prepared by {0}").format(by),
-                _("Generated {0}").format(on),
-            ),
-            "summary_cards": summary_cards(report),
-            "current_label": month_label(report["first"]),
-            "previous_label": month_label(f"{report['previous_month']}-01"),
-            "bucket_labels": bucket_labels(),
-            "restricted": _(
-                "Restricted to HR Managers and System Managers on the ERP site"
-            ),
-            "money": lambda amount: money(amount, currency),
-            "date": lambda day: formatdate(day) if day else "—",
-        },
+    slides.send_deck(
+        finance_deck(report),
+        _("Finance monthly report"),
         f"finance-report-{report['month']}",
     )
 
@@ -409,7 +378,7 @@ def review(data: dict, before: dict) -> list[dict]:
     return [revenue, receivables, spending, position]
 
 
-# ---------------------------------------------------------------------- the PDF --
+# ------------------------------------------------------------------- the slides --
 
 
 def bucket_labels() -> dict:
@@ -422,43 +391,387 @@ def bucket_labels() -> dict:
     }
 
 
-def summary_cards(report: dict) -> list[dict]:
-    """Section 1's cards for the PDF, labelled here so a translated string isn't split
-    by the template's formatter."""
-    s = report["summary"]
-    before = report["previous"]
-    currency = report["currency"]
+def finance_deck(report: dict) -> "slides.Deck":
+    """The month as slides (helpdesk/report_slides.py), every word written here."""
+    s, before, currency = report["summary"], report["previous"], report["currency"]
     m = lambda amount: money(amount, currency)  # noqa: E731
+    w = lambda amount: slides.whole(amount, currency)  # noqa: E731
+    day = lambda value: formatdate(value) if value else "—"  # noqa: E731
+    month = month_label(report["first"])
+    last = month_label(f"{report['previous_month']}-01")
+    title = " · ".join(filter(None, (_("Finance monthly report"), report["company"])))
+    deck = slides.Deck(
+        f"{title} · {month}",
+        _("Confidential: internal finance report") + " · " + month,
+    )
 
-    def last_month(key, as_money=True):
+    def was(key, as_money=True):
         if key not in before:
             return _("No figures last month")
-        return _("{0} last month").format(m(before[key]) if as_money else before[key])
+        return _("{0} last month").format(w(before[key]) if as_money else before[key])
 
-    cards = [
-        (
-            _("Quotation value"),
-            m(s["quotation_value"]),
-            _("{0} quotations").format(s["quotations"]),
+    deck.cover(
+        title,
+        month,
+        _(
+            "Quotations, invoices, collections, spending and cash, compared with {0}."
+        ).format(last),
+        [
+            (_("Invoiced"), w(s["invoiced"])),
+            (_("Collected"), w(s["collected"])),
+            (_("Outstanding"), w(s["outstanding"])),
+            (_("Cash and bank"), w(s["closing_balance"])),
+        ],
+    )
+    net = flt(s["net_cash_flow"])
+    deck.tiles(
+        _("Monthly financial summary"),
+        _("This month, with last month under each figure."),
+        [
+            {
+                "label": _("Quotation value"),
+                "value": w(s["quotation_value"]),
+                "sub": _("{0} quotations").format(s["quotations"]),
+            },
+            {
+                "label": _("Amount invoiced"),
+                "value": w(s["invoiced"]),
+                "sub": was("invoiced"),
+            },
+            {
+                "label": _("Amount collected"),
+                "value": w(s["collected"]),
+                "sub": was("collected"),
+            },
+            {
+                "label": _("Advances received"),
+                "value": w(s["advances"]),
+                "sub": was("advances"),
+            },
+            {
+                "label": _("Outstanding"),
+                "value": w(s["outstanding"]),
+                "sub": _("across open client invoices"),
+            },
+            {
+                "label": _("Expected collections"),
+                "value": w(s["expected_collections"]),
+                "sub": _("due this month"),
+            },
+            {"label": _("Expenses"), "value": w(s["expenses"]), "sub": was("expenses")},
+            {"label": _("Payroll"), "value": w(s["payroll"]), "sub": was("payroll")},
+            {
+                "label": _("Payables"),
+                "value": w(s["payables"]),
+                "sub": _("unpaid supplier bills"),
+            },
+            {
+                "label": _("Net cash flow"),
+                "value": w(net),
+                "sub": was("net_cash_flow"),
+                "tone": "danger" if net < 0 else "success" if net > 0 else None,
+            },
+            {
+                "label": _("Cash and bank"),
+                "value": w(s["closing_balance"]),
+                "sub": _("{0} at the start of the month").format(
+                    w(s["opening_balance"])
+                ),
+            },
+            {
+                "label": _("Invoices raised"),
+                "value": s["invoices"],
+                "sub": was("invoices", as_money=False),
+            },
+        ],
+    )
+
+    receivables = sorted(report["receivables"], key=lambda r: -flt(r["outstanding"]))
+    labels = bucket_labels()
+    ages = {"not_due": "success", "0_30": "info", "31_60": "warning"}
+    deck.charts(
+        _("Receivables"),
+        _("What clients owe, by how late it is, and who owes the most."),
+        {
+            "title": _("Outstanding by age"),
+            "kind": "donut",
+            "center": _("outstanding"),
+            "empty": _("Nothing is outstanding."),
+            "data": slides.ring(
+                [
+                    (
+                        labels[key],
+                        round(overdue_total(receivables, key)),
+                        slides.TONE_COLORS[ages.get(key, "danger")],
+                    )
+                    for key in BUCKETS
+                ],
+                text=w,
+            ),
+        },
+        {
+            "title": _("Largest balances"),
+            "kind": "bars",
+            "empty": _("Nothing is outstanding."),
+            "data": slides.bar_chart(
+                [
+                    (r["customer"], flt(r["outstanding"]), w(r["outstanding"]))
+                    for r in receivables[:12]
+                ]
+            ),
+        },
+    )
+    deck.table(
+        _("Receivables by client"),
+        _("Invoiced, collected and still owed, with what is overdue."),
+        [
+            {"key": "customer", "label": _("Client"), "width": "26%"},
+            {"key": "invoiced", "label": _("Invoiced"), "num": True},
+            {"key": "collected", "label": _("Collected"), "num": True},
+            {"key": "outstanding", "label": _("Outstanding"), "num": True},
+            {"key": "overdue", "label": _("Overdue"), "num": True},
+            {"key": "late", "label": _("Over 60 days"), "num": True},
+            {"key": "oldest", "label": _("Oldest due"), "num": True},
+        ],
+        [
+            {
+                "customer": r["customer"],
+                "invoiced": m(r["invoiced"]),
+                "collected": m(r["collected"]),
+                "outstanding": m(r["outstanding"]),
+                "overdue": m(overdue(r)),
+                "late": m(overdue(r, LATE_BUCKETS)),
+                "_tone_late": slides.TONE_COLORS["danger"]
+                if overdue(r, LATE_BUCKETS)
+                else None,
+                "oldest": day(r.get("oldest_due")),
+            }
+            for r in receivables
+        ],
+        _("No client owes anything."),
+    )
+    deck.table(
+        _("Expected collections"),
+        _("Invoices falling due this month."),
+        [
+            {"key": "customer", "label": _("Client"), "width": "34%"},
+            {"key": "invoice", "label": _("Invoice"), "muted": True},
+            {"key": "due", "label": _("Due"), "num": True},
+            {"key": "amount", "label": _("Amount"), "num": True},
+        ],
+        [
+            {
+                "customer": r["customer"],
+                "invoice": r["invoice"],
+                "due": day(r.get("due_date")),
+                "amount": m(r["amount"]),
+            }
+            for r in report["forecast"]
+        ],
+        _("No invoice falls due this month."),
+    )
+
+    q, inv = report["quotation_counts"], report["invoice_counts"]
+    tone = slides.TONE_COLORS
+    deck.charts(
+        _("Quotations and invoices"),
+        _("This month's quotations and invoices by where they stand."),
+        {
+            "title": _("Quotations · {0}").format(w(q["all"]["amount"])),
+            "kind": "donut",
+            "center": _("quotations"),
+            "empty": _("No quotation this month."),
+            "data": slides.ring(
+                [
+                    (_("Accepted"), q["accepted"]["count"], tone["success"]),
+                    (_("Pending"), q["pending"]["count"], tone["info"]),
+                    (_("Lost or expired"), q["lost"]["count"], tone["danger"]),
+                ]
+            ),
+        },
+        {
+            "title": _("Invoices · {0}").format(w(inv["all"]["amount"])),
+            "kind": "donut",
+            "center": _("invoices"),
+            "empty": _("No invoice this month."),
+            "data": slides.ring(
+                [
+                    (_("Paid"), inv["paid"]["count"], tone["success"]),
+                    (_("Partly paid"), inv["partly_paid"]["count"], tone["warning"]),
+                    (_("Unpaid"), inv["unpaid"]["count"], tone["danger"]),
+                    (_("Credit or cancelled"), inv["credit"]["count"], tone[None]),
+                ]
+            ),
+        },
+    )
+    invoice_tones = {"paid": "success", "partly_paid": "warning", "unpaid": "danger"}
+    deck.table(
+        _("Invoices raised"),
+        _("Every invoice of the month, and what is still unpaid on it."),
+        [
+            {"key": "name", "label": _("Invoice"), "width": "18%"},
+            {"key": "customer", "label": _("Client"), "width": "26%"},
+            {"key": "posted", "label": _("Date"), "num": True},
+            {"key": "due", "label": _("Due"), "num": True},
+            {"key": "total", "label": _("Amount"), "num": True},
+            {"key": "unpaid", "label": _("Unpaid"), "num": True},
+            {"key": "status", "label": _("Status")},
+        ],
+        [
+            {
+                "name": r["name"],
+                "customer": r["customer"],
+                "posted": day(r.get("posting_date")),
+                "due": day(r.get("due_date")),
+                "total": m(r["grand_total"]),
+                "unpaid": m(r["outstanding_amount"]),
+                "status": _(r["status"]) if r.get("status") else "—",
+                "_tone_status": tone[invoice_tones.get(r.get("group"))],
+            }
+            for r in report["invoices"]
+        ],
+        _("No invoice this month."),
+    )
+
+    payroll, expenses = report["payroll"], report["expenses"]
+    deck.charts(
+        _("Payroll and expenses"),
+        _("Salaries by department, and spending by category against its budget.")
+        if payroll.get("rows")
+        else _(
+            "Salaries by department, and spending by category against its budget. "
+            "Each person's pay is restricted to HR Managers and System Managers on "
+            "the ERP site."
         ),
-        (
-            _("Invoices raised"),
-            str(s["invoices"]),
-            last_month("invoices", as_money=False),
-        ),
-        (_("Amount invoiced"), m(s["invoiced"]), last_month("invoiced")),
-        (_("Advances received"), m(s["advances"]), last_month("advances")),
-        (_("Amount collected"), m(s["collected"]), last_month("collected")),
-        (_("Outstanding"), m(s["outstanding"]), _("across open client invoices")),
-        (_("Expected collections"), m(s["expected_collections"]), _("due this month")),
-        (_("Expenses"), m(s["expenses"]), last_month("expenses")),
-        (_("Payroll"), m(s["payroll"]), last_month("payroll")),
-        (_("Payables"), m(s["payables"]), _("unpaid supplier bills")),
-        (_("Net cash flow"), m(s["net_cash_flow"]), last_month("net_cash_flow")),
-        (
-            _("Cash and bank"),
-            m(s["closing_balance"]),
-            _("{0} at the start of the month").format(m(s["opening_balance"])),
-        ),
-    ]
-    return [{"label": label, "value": value, "sub": sub} for label, value, sub in cards]
+        {
+            "title": _("Gross payroll by department"),
+            "kind": "bars",
+            "empty": _("No salary slip this month."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        p["department"] or _("No department"),
+                        flt(p["gross"]),
+                        _("{0} · {1} people").format(w(p["gross"]), p["employees"]),
+                    )
+                    for p in sorted(
+                        payroll["by_department"], key=lambda p: -flt(p["gross"])
+                    )[:12]
+                ]
+            ),
+        },
+        {
+            "title": _("Expenses by category"),
+            "kind": "bars",
+            "empty": _("No expense this month."),
+            "data": slides.bar_chart(
+                [
+                    expense_bar(e, w)
+                    for e in sorted(
+                        expenses["by_category"], key=lambda e: -flt(e["amount"])
+                    )[:12]
+                ]
+            ),
+        },
+    )
+    if payroll.get("rows"):
+        deck.table(
+            _("Payroll by employee"),
+            _("Gross and net pay on each salary slip."),
+            [
+                {"key": "name", "label": _("Employee"), "width": "34%"},
+                {"key": "department", "label": _("Department")},
+                {"key": "gross", "label": _("Gross"), "num": True},
+                {"key": "net", "label": _("Net"), "num": True},
+            ],
+            [
+                {
+                    "name": p["employee_name"],
+                    "department": p["department"] or "—",
+                    "gross": m(p["gross"]),
+                    "net": m(p["net"]),
+                }
+                for p in payroll["rows"]
+            ],
+            _("No salary slip this month."),
+        )
+    deck.table(
+        _("Payables"),
+        _("Unpaid supplier bills."),
+        [
+            {"key": "supplier", "label": _("Supplier"), "width": "34%"},
+            {"key": "invoice", "label": _("Bill"), "muted": True},
+            {"key": "due", "label": _("Due"), "num": True},
+            {"key": "outstanding", "label": _("Outstanding"), "num": True},
+        ],
+        [
+            {
+                "supplier": r["supplier"],
+                "invoice": r["invoice"],
+                "due": day(r.get("due_date")),
+                "outstanding": m(r["outstanding"]),
+            }
+            for r in report["payables"]
+        ],
+        _("No supplier bill is unpaid."),
+    )
+    cash = report["cash_flow"]
+    deck.charts(
+        _("Cash flow"),
+        _("What came in and went out, and each account's balance."),
+        {
+            "title": _("In and out"),
+            "kind": "bars",
+            "empty": "",
+            "data": slides.bar_chart(
+                [
+                    (_("Opening"), flt(cash["opening"]), w(cash["opening"]), None),
+                    (_("Came in"), flt(cash["inflow"]), w(cash["inflow"]), "success"),
+                    (_("Went out"), flt(cash["outflow"]), w(cash["outflow"]), "danger"),
+                    (_("Closing"), flt(cash["closing"]), w(cash["closing"]), "info"),
+                ]
+            ),
+        },
+        {
+            "title": _("Closing balance by account"),
+            "kind": "bars",
+            "empty": _("No bank or cash account."),
+            "data": slides.bar_chart(
+                [
+                    (
+                        a["account"],
+                        max(flt(a["closing"]), 0),
+                        _("{0} · was {1}").format(w(a["closing"]), w(a["opening"])),
+                    )
+                    for a in sorted(
+                        cash["by_account"], key=lambda a: -flt(a["closing"])
+                    )[:12]
+                ]
+            ),
+        },
+    )
+    deck.review(
+        _("Monthly finance review"),
+        _("{0} against {1}.").format(month, last),
+        report["review"],
+        (month, last),
+    )
+    return deck
+
+
+def overdue_total(receivables: list[dict], bucket: str) -> float:
+    return sum(flt((r.get("buckets") or {}).get(bucket)) for r in receivables)
+
+
+def expense_bar(category: dict, whole) -> tuple:
+    """A category's bar: red when it went over its budget."""
+    amount, budget = flt(category["amount"]), category.get("budget")
+    if budget is None:
+        return (category["category"], amount, whole(amount))
+    text = _("{0} of {1} budget").format(whole(amount), whole(budget))
+    return (
+        category["category"],
+        amount,
+        text,
+        "danger" if amount > flt(budget) else None,
+    )

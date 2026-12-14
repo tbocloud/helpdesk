@@ -7,32 +7,7 @@
 {% set head = report.kind == "head" %}
 
 <!-- the cover -->
-<div class="slide cover">
-  <div class="mark"></div>
-  <div class="kicker">{{ d.kicker|e }}</div>
-  <h1>{{ d.who|e }}</h1>
-  <p class="lede">{{ d.month|e }} · {{ d.lede|e }}</p>
-  <table class="cols">
-    <tr>
-      {% for label, value in d.hero %}
-      <td>
-        <div class="hero">
-          <div class="value">{{ value|e }}</div>
-          <div class="label">{{ label|e }}</div>
-        </div>
-      </td>
-      {% endfor %}
-    </tr>
-  </table>
-  <div class="side">
-    <table>
-      <tr>
-        <td>{{ _("Prepared by {0}").format(generated_by)|e }}</td>
-        <td class="num">{{ _("Generated {0}").format(generated_on)|e }}</td>
-      </tr>
-    </table>
-  </div>
-</div>
+{{ s.cover(d.kicker, d.who, d.month ~ " · " ~ d.lede, d.hero) }}
 
 <!-- the number cards -->
 {% call s.slide(d.eyebrow, _("At a glance"), _("Stages as they stand today; meetings, proposals and wins in the month."), d.foot) %}
