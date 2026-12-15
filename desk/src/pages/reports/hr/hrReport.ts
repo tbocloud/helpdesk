@@ -75,8 +75,6 @@ export interface LeaveRow {
     from_date: string;
     to_date: string;
     days: number;
-    /** null when the viewer may not see it, or the hub's mirror has none */
-    reason: string | null;
   }[];
   days: number;
   instances: number;
@@ -154,7 +152,6 @@ export interface HrReport {
   erp: {
     available: boolean;
     reason: string | null;
-    leave_reasons?: boolean;
     salaries?: boolean;
     working_days?: number;
     /** where the headcount came from */
@@ -188,7 +185,6 @@ export type ReviewDrill =
   | "rated"
   | "good"
   | "leave"
-  | "compliance"
   | "assigned"
   | "completed"
   | "late"

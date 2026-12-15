@@ -547,28 +547,6 @@ function openReview(what: ReviewDrill) {
         rows: marks(good),
       };
     },
-    compliance: () => ({
-      title: __("Days with a timesheet"),
-      metric: metric(
-        s.compliance_pct,
-        p.compliance_pct,
-        __(
-          "Of the working days this month, on how many each person logged time. Lowest first."
-        ),
-        { percent: true }
-      ),
-      listTitle: __("Per person"),
-      rows: personRows(
-        [...d.people].sort(
-          (a, b) => (a.compliance_pct ?? -1) - (b.compliance_pct ?? -1)
-        ),
-        (x) => pctText(x.compliance_pct),
-        (x) =>
-          x.compliance_pct != null && x.compliance_pct < 50
-            ? "danger"
-            : "neutral"
-      ),
-    }),
     completed: () => ({
       title: __("Completed"),
       metric: metric(

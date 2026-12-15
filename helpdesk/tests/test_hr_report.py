@@ -151,7 +151,8 @@ class TestHrReport(FrappeTestCase):
         self.assertEqual(project["status_label"], "healthy")
         self.assertEqual(p["work_value"], 10000)
         leave = next(r for r in report["leaves"] if r["user"] == WORKER)
-        self.assertEqual(leave["leaves"][0]["reason"], "Fever")
+        # the reason given is hidden, even from HR
+        self.assertNotIn("reason", leave["leaves"][0])
         self.assertEqual(leave["balance"], {"Casual Leave": 7})
 
     def test_without_salary_access_costs_stay_restricted(self):

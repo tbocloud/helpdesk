@@ -73,9 +73,6 @@
               <th scope="col" class="pb-1 text-right font-medium">
                 {{ __("Days") }}
               </th>
-              <th scope="col" class="pb-1 pl-3 font-medium">
-                {{ __("Reason") }}
-              </th>
             </tr>
           </thead>
           <tbody>
@@ -92,13 +89,6 @@
               </td>
               <td class="py-1.5 text-right font-mono tabular-nums">
                 {{ leave.days }}
-              </td>
-              <td class="py-1.5 pl-3 text-ink-gray-7">
-                <span v-if="leave.reason">{{ leave.reason }}</span>
-                <span v-else-if="!erp.leave_reasons" class="text-ink-gray-5">{{
-                  __("HR only")
-                }}</span>
-                <span v-else class="text-ink-gray-5">—</span>
               </td>
             </tr>
           </tbody>
@@ -128,15 +118,11 @@ const headingId = useId();
 
 const note = computed(() =>
   props.erp.available
-    ? props.erp.leave_reasons
-      ? __(
-          "Approved leave from the ERP site, on working days, with balances and attendance. Leave reasons are for HR only."
-        )
-      : __(
-          "Approved leave from the ERP site, on working days. Leave reasons are for HR only."
-        )
+    ? __(
+        "Approved leave from the ERP site, on working days, with balances and attendance."
+      )
     : __(
-        "Approved leave mirrored from the ERP site, on working days. Balances, reasons and attendance need the ERP site."
+        "Approved leave mirrored from the ERP site, on working days. Balances and attendance need the ERP site."
       )
 );
 
