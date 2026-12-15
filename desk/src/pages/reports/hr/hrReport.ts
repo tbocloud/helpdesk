@@ -185,7 +185,6 @@ export type ReviewDrill =
   | "rated"
   | "good"
   | "leave"
-  | "compliance"
   | "assigned"
   | "completed"
   | "late"

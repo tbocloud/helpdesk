@@ -1299,15 +1299,9 @@ def review(summary, before, rows, projects, erp) -> list[dict]:
         "key": "attendance",
         "title": _("Attendance & leave"),
         "rows": [
-            # only the leave taken, against last month: a head count beside it confused
+            # only the leave taken, against last month: a head count and the
+            # timesheet days beside it confused
             row("leave", _("Leave taken (days)"), s["leave_days"], b["leave_days"]),
-            row(
-                "compliance",
-                _("Days with a timesheet"),
-                s["compliance_pct"],
-                b["compliance_pct"],
-                pct_text,
-            ),
         ],
         "note": None,
     }

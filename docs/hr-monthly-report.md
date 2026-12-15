@@ -82,8 +82,9 @@ efficiency, workload and utilization) its figures this month and last month, a t
 where the colour says how it went (with the figure beside it), and a note only where a
 figure needs a name or a reason (projects that lost money, the heaviest loads, why costs
 are missing). Worked out from the numbers above, no AI. Attendance & leave shows only the
-leave taken (days, on working days) against last month, and days with a timesheet; the count
-of people on leave was dropped as confusing (2026-12-15). Items 72–74 (observations, areas to
+leave taken (days, on working days) against last month; the count of people on leave and the
+days with a timesheet were dropped as confusing (2026-12-15). Timesheet compliance still counts
+in each person's score and shows on the Overview. Items 72–74 (observations, areas to
 improve, next month's priorities) are left out on purpose. The page shows a card with a
 small table per summary; the PDF the same cards, three to a row.
 
