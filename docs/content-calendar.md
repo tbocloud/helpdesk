@@ -188,6 +188,20 @@ screens the day's date column stays pinned at the top of the list while its card
   the live post instead. **Publish to Meta** posts the approved entry to the client's Page and
   Instagram and writes the live link back; see [meta-publishing.md](meta-publishing.md).
 
+### A live link per platform (owner's request, 2026-12-15)
+
+A post going out on several platforms has a live post on each, so **Mark published** asks for
+one link per platform on the post ("Instagram link", "Facebook link", …), each required. The
+post dialog shows the same boxes while the status is Published. They are saved in
+`published_links` (JSON, `{"Instagram": "https://…"}`); `sync_published_links` (validate) drops
+blank links and keeps `published_url` one of them, the main platform's, so the portal, reports
+and everything else that reads the single link still work. A link for a platform no longer on
+the post is kept: the hub can post to Facebook for an Instagram-only post. On a published post
+each platform chip on the card opens its own live post (an external-link mark shows which do).
+A post published before this has only `published_url`; `publishedLinksOf` (`constants.ts`)
+treats it as the main platform's link. Publish to Meta writes each target's permalink into
+`published_links` as well.
+
 This is the owner's mockup design, so the cards carry a tint (an exception to the neutral-card
 rule in [ui-guidelines.md](ui-guidelines.md)). The tint always comes with text that says the
 same thing:

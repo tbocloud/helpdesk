@@ -104,6 +104,7 @@ class HDContentPost(Document):
         self.sync_platforms()
         self.validate_publish_on()
         self.move_scheduled_publishing()
+        self.sync_published_links()
         self.validate_published()
         self.set_published_on()
         self.reset_missed_alert()
@@ -804,6 +805,20 @@ class HDContentPost(Document):
         for row in queued:
             row.publish_at = get_datetime(row.publish_at) + shift
         self.meta_publish_on = next_auto_publish(queued)
+
+    def sync_published_links(self):
+        """Keep each platform's live link, tidied, and `published_url` one of them (the
+        main platform's) so everything reading the single link still works. A link for a
+        platform not on the post stays: the hub can post to Facebook for an Instagram post."""
+        links = frappe.parse_json(self.published_links or "{}") or {}
+        links = {
+            p: str(url).strip() for p, url in links.items() if str(url or "").strip()
+        }
+        self.published_links = frappe.as_json(links) if links else None
+        if links and self.published_url not in links.values():
+            self.published_url = links.get(self.channel) or next(
+                iter(links.values())
+            )
 
     def validate_published(self):
         if self.status == "Published" and not self.published_url:

@@ -19,14 +19,17 @@
           {{ copy.help }}
         </p>
 
-        <FormControl
-          v-if="action === 'publish'"
-          v-model="url"
-          type="url"
-          :label="__('Published URL')"
-          :placeholder="__('https://instagram.com/p/…')"
-          required
-        />
+        <template v-if="action === 'publish'">
+          <FormControl
+            v-for="p in platformsOf(post)"
+            :key="p"
+            v-model="links[p]"
+            type="url"
+            :label="__('{0} link', __(p))"
+            :placeholder="LINK_PLACEHOLDERS[p] || 'https://…'"
+            required
+          />
+        </template>
 
         <template v-if="action === 'postpone'">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -141,6 +144,7 @@ import {
   type ContentPost,
   type EntryAction,
   platformsOf,
+  publishedLinksOf,
   TEAM_ROLES,
   type TeamRole,
   copyOf,
@@ -156,7 +160,15 @@ const props = defineProps<{
 const open = defineModel<boolean>("open", { default: false });
 const emit = defineEmits<{ (e: "done"): void }>();
 
-const url = ref("");
+// the live post's link on each of its platforms
+const links = ref<Record<string, string>>({});
+const LINK_PLACEHOLDERS: Record<string, string> = {
+  Instagram: "https://instagram.com/p/…",
+  Facebook: "https://facebook.com/…",
+  LinkedIn: "https://linkedin.com/posts/…",
+  X: "https://x.com/…",
+  YouTube: "https://youtube.com/watch?v=…",
+};
 const date = ref("");
 const time = ref("10:00");
 const reason = ref("");
@@ -204,7 +216,7 @@ const copy = computed(() => {
     case "publish":
       return {
         title: __("Mark as published"),
-        help: __("Paste the link to the live post."),
+        help: __("Paste the link to the live post on each platform."),
         submit: __("Mark published"),
       };
     case "postpone":
@@ -250,7 +262,7 @@ watch(open, (isOpen) => {
   if (!isOpen || !props.post) return;
   error.value = "";
   reason.value = "";
-  url.value = props.post.published_url || "";
+  links.value = { ...publishedLinksOf(props.post) };
   people.value =
     props.role && props.post[props.role] ? [props.post[props.role]!] : [];
   // 0 shows as an empty box, the same as never estimated
@@ -307,7 +319,14 @@ async function submit() {
       await call("frappe.client.set_value", {
         doctype: "HD Content Post",
         name: post.name,
-        fieldname: { status: "Published", published_url: url.value.trim() },
+        fieldname: {
+          status: "Published",
+          published_links: JSON.stringify(
+            Object.fromEntries(
+              platformsOf(post).map((p) => [p, (links.value[p] || "").trim()])
+            )
+          ),
+        },
       });
       toast.success(__("Marked as published"));
     } else if (props.action === "postpone") {

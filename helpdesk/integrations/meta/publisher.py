@@ -477,6 +477,11 @@ def refresh_post(post_name: str):
         facebook = next((r for r in rows if r.target == FACEBOOK), None)
         post.meta_publish_on = None
         post.status = "Published"
+        # each platform's own live link, beside any added by hand for the others
+        post.published_links = {
+            **(frappe.parse_json(post.published_links or "{}") or {}),
+            **links,
+        }
         # a post can't be Published without a link; a missing permalink falls back to the id
         post.published_url = (
             links.get(FACEBOOK)

@@ -57,6 +57,7 @@
 		"outcome_section",
 		"client_feedback",
 		"published_url",
+		"published_links",
 		"column_break_3",
 		"published_on",
 		"task_mode",
@@ -308,6 +309,12 @@
 			"fieldtype": "Data",
 			"label": "Published URL",
 			"options": "URL"
+		},
+		{
+			"fieldname": "published_links",
+			"fieldtype": "JSON",
+			"label": "Published Links",
+			"description": "The live post's link on each platform, by platform. Published URL is the main platform's."
 		},
 		{
 			"fieldname": "column_break_3",

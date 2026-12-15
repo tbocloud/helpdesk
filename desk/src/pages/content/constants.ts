@@ -132,6 +132,8 @@ export interface ContentPost {
   publish_on?: string;
   published_on?: string;
   published_url?: string;
+  // the live post's link on each platform ({"Instagram": "https://…"}), as JSON
+  published_links?: string | Record<string, string> | null;
   // when the hub will post it to Facebook / Instagram (Publish to Meta)
   meta_publish_on?: string;
   // a paid boost is or was running (Boost this post)
@@ -174,7 +176,7 @@ export interface RolePerson {
   due?: string | null;
 }
 
-export type TeamRole = (typeof TEAM_ROLES)[number]["field"];
+export type TeamRole = typeof TEAM_ROLES[number]["field"];
 
 // each role keeps its colour across the board's role boxes and the Tasks view's cards;
 // full class strings so Tailwind's scanner keeps them
@@ -293,4 +295,28 @@ export function platformsOf(post: { channel?: string; platforms?: string }) {
     .split(",")
     .map((p) => p.trim())
     .filter(Boolean);
+}
+
+// The live post's link on each platform. A post published before there was one link
+// per platform has a single link, taken as its main platform's.
+export function publishedLinksOf(
+  post: Pick<
+    ContentPost,
+    "channel" | "platforms" | "published_url" | "published_links"
+  >
+): Record<string, string> {
+  let links: Record<string, string> = {};
+  try {
+    links =
+      typeof post.published_links === "string"
+        ? JSON.parse(post.published_links || "{}")
+        : post.published_links || {};
+  } catch {
+    links = {};
+  }
+  if (!Object.keys(links).length && post.published_url) {
+    const main = platformsOf(post)[0];
+    if (main) links = { [main]: post.published_url };
+  }
+  return links;
 }
