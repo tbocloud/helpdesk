@@ -339,6 +339,36 @@
                 }}</span>
                 {{ countText }}
               </p>
+              <!-- on every tab: a manager picks the whole list in one go, not page by page -->
+              <Button
+                v-if="canCategorise && data && data.total && !waitingForDates"
+                variant="ghost"
+                :label="
+                  allMatching
+                    ? __('All selected')
+                    : pickingAll
+                    ? __('Selecting…')
+                    : __('Select all')
+                "
+                :loading="pickingAll"
+                :disabled="allMatching || data.total > EXPORT_MAX"
+                :tooltip="
+                  data.total > EXPORT_MAX
+                    ? __(
+                        'Narrow the list to {0} leads or fewer to select them all.',
+                        EXPORT_MAX.toLocaleString()
+                      )
+                    : __(
+                        'Select all {0} leads in this list, on every page',
+                        data.total.toLocaleString()
+                      )
+                "
+                @click="pickAll"
+              >
+                <template #prefix>
+                  <LucideListChecks class="size-4" aria-hidden="true" />
+                </template>
+              </Button>
               <button
                 v-for="chip in hiddenChips"
                 :key="chip.key"
@@ -1064,6 +1094,7 @@ import LucidePhone from "~icons/lucide/phone";
 import LucidePlus from "~icons/lucide/plus";
 import LucideRadar from "~icons/lucide/radar";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
+import LucideListChecks from "~icons/lucide/list-checks";
 import LucideMail from "~icons/lucide/mail";
 import LucideMerge from "~icons/lucide/merge";
 import LucideSearch from "~icons/lucide/search";
@@ -1406,14 +1437,25 @@ function togglePage() {
 // every lead of the list under its tab, filters and search; read like Export, so it holds
 // at most EXPORT_MAX
 const listTotal = computed(() => data.value?.total ?? 0);
+// every lead of the list is picked: the page's rows when it is all on one page
+const onOnePage = computed(
+  () => listTotal.value <= (data.value?.rows.length ?? 0)
+);
 const allMatching = computed(
   () =>
-    listTotal.value > (data.value?.rows.length ?? 0) &&
-    selected.value.size >= listTotal.value
+    !!listTotal.value &&
+    (onOnePage.value ? allPicked.value : selected.value.size >= listTotal.value)
 );
 const pickingAll = ref(false);
 async function pickAll() {
   if (pickingAll.value) return;
+  // nothing to fetch: the list is the page
+  if (onOnePage.value) {
+    const next = new Map(pickedRows.value);
+    (data.value?.rows ?? []).forEach((row) => next.set(row.name, row));
+    pickedRows.value = next;
+    return;
+  }
   pickingAll.value = true;
   try {
     const rows: LeadRow[] = await call(
