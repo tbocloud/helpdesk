@@ -1106,6 +1106,9 @@ own mail accounts. Nothing new is needed on the ERP site.
    The bar shows for any selection, one lead or all, and stays at the top of the screen while
    the list scrolls, so Send mail is in view after ticking a lead further down (the leads card
    is `overflow-clip`, not `overflow-hidden`, which would stop it sticking).
+   A tick box sets the lead's pick from the value it reports and never flips it: frappe-ui's
+   `Checkbox` (1.0.0-beta.24) emits `update:modelValue` twice per click (its `defineModel` and
+   an explicit emit), so a flip picked the lead and let it go again, and the bar never showed.
 2. Any picked lead without an email address is listed in a **Some leads have no email** popup:
    they were not added to the mail. **Continue with N** goes on with the rest. When none has an
    address the popup only says so.

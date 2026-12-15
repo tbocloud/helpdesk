@@ -586,7 +586,7 @@
                           :model-value="allPicked"
                           :label="__('Select all leads on this page')"
                           class="[&_label]:sr-only"
-                          @update:model-value="togglePage"
+                          @update:model-value="(on) => pickPage(!!on)"
                         />
                       </th>
                       <th scope="col" class="px-3 first:pl-4 md:first:pl-4">
@@ -648,7 +648,7 @@
                           :model-value="selected.has(row.name)"
                           :label="__('Select {0}', row.lead_name || row.name)"
                           class="[&_label]:sr-only"
-                          @update:model-value="toggleRow(row)"
+                          @update:model-value="(on) => pickRow(row, !!on)"
                         />
                       </td>
                       <td
@@ -1418,9 +1418,12 @@ const showMail = ref(false);
 function clearSelection() {
   pickedRows.value = new Map();
 }
-function toggleRow(row: LeadRow) {
+// set, never flipped: frappe-ui's Checkbox reports one click twice (its defineModel and an
+// explicit emit), and a flip would pick the lead and let it go again
+function pickRow(row: LeadRow, on: boolean) {
   const next = new Map(pickedRows.value);
-  if (!next.delete(row.name)) next.set(row.name, row);
+  if (on) next.set(row.name, row);
+  else next.delete(row.name);
   pickedRows.value = next;
 }
 const allPicked = computed(
@@ -1429,11 +1432,10 @@ const allPicked = computed(
     data.value.rows.every((r) => selected.value.has(r.name))
 );
 // the header box picks every lead on this page, or lets them all go
-function togglePage() {
+function pickPage(on: boolean) {
   const next = new Map(pickedRows.value);
-  const all = allPicked.value;
   (data.value?.rows ?? []).forEach((row) =>
-    all ? next.delete(row.name) : next.set(row.name, row)
+    on ? next.set(row.name, row) : next.delete(row.name)
   );
   pickedRows.value = next;
 }

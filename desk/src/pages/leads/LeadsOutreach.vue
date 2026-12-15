@@ -139,7 +139,7 @@
         <Checkbox
           :model-value="allPicked"
           :label="__('Select all')"
-          @update:model-value="toggleAll"
+          @update:model-value="(on) => pickAll(!!on)"
         />
         <span class="text-p-sm text-ink-gray-6" aria-live="polite">{{
           picked.size ? __("{0} selected", String(picked.size)) : ""
@@ -324,9 +324,10 @@ watch(
 function toggleRow(name: string) {
   if (!picked.delete(name)) picked.add(name);
 }
-function toggleAll() {
-  if (allPicked.value) picked.clear();
-  else rows.value.forEach((m) => picked.add(m.name));
+// set, never flipped: frappe-ui's Checkbox reports one click twice
+function pickAll(on: boolean) {
+  if (on) rows.value.forEach((m) => picked.add(m.name));
+  else picked.clear();
 }
 
 // ---- what became of each message, in words ----
