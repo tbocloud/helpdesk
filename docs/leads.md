@@ -1109,9 +1109,11 @@ own mail accounts. Nothing new is needed on the ERP site.
    A tick box sets the lead's pick from the value it reports and never flips it: frappe-ui's
    `Checkbox` (1.0.0-beta.24) emits `update:modelValue` twice per click (its `defineModel` and
    an explicit emit), so a flip picked the lead and let it go again, and the bar never showed.
-2. Any picked lead without an email address is listed in a **Some leads have no email** popup:
-   they were not added to the mail. **Continue with N** goes on with the rest. When none has an
-   address the popup only says so.
+2. Any picked lead without an email address is listed in a **Some leads have no email** popup
+   (**No email to send to** when none has one). Each has an email box and **Save** (or Enter):
+   the email is saved on the lead in ERPNext (`update_lead`, refused there as any edit would
+   be) and the lead joins the mail; the list shows the new email too. **Continue with N** goes
+   on with the leads that have one; when the last missing email is added it goes on by itself.
 3. In **Send mail**: **From** lists every outgoing Email Account (your own, from your User
    Emails, first, then the default). **To** shows each lead's address as a chip; × takes one out
    of this mail only. **Cc** is copied on every email. **Template** fills the subject and the
