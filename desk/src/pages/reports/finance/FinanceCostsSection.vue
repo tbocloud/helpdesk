@@ -101,8 +101,19 @@ const expenseFacts = computed(() => {
   const budget = budgeted.reduce((sum, c) => sum + (c.budget ?? 0), 0);
   const spent = budgeted.reduce((sum, c) => sum + c.amount, 0);
   return [
-    { label: __("Expense claims"), value: money(e.claims) },
-    { label: __("Purchase bills"), value: money(e.purchase_invoices) },
+    // the ERP site counts the claims and bills; their amounts are in the categories
+    {
+      label: __("Expense claims"),
+      value:
+        e.claims === 1 ? __("1 claim") : __("{0} claims", String(e.claims)),
+    },
+    {
+      label: __("Purchase bills"),
+      value:
+        e.purchase_invoices === 1
+          ? __("1 bill")
+          : __("{0} bills", String(e.purchase_invoices)),
+    },
     {
       label: __("Budget vs spent"),
       value: budgeted.length

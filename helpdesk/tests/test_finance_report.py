@@ -10,6 +10,7 @@ from helpdesk.test_utils import (
     create_agent,
     enable_leads,
     hold_commits,
+    make_division,
     make_finance_report,
     render_deck,
 )
@@ -149,6 +150,8 @@ class TestFinanceReport(FrappeTestCase):
         data = make_finance_report()
         for row in data["receivables"] + data["forecast"]:
             row.update(customer="C25024", customer_name="Acme Trading LLC")
+        for row in data["invoices"]:
+            row.update(customer="C25024", customer_name="Acme Trading LLC")
         for row in data["payables"]:
             row.update(supplier="SUP-0042", supplier_name="Paper Co Pvt Ltd")
         self.crm.lead_answers["get_finance_report"] = data
@@ -165,3 +168,19 @@ class TestFinanceReport(FrappeTestCase):
         self.crm.lead_answers["get_finance_report"] = make_finance_report()
         review = self.review(report.get_report("2026-11"))
         self.assertIn("Acme", review["receivables"]["note"])
+
+    def test_it_says_whose_erp_site_the_figures_are_from(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        data = report.get_report("2026-11")
+        # no divisions: the CRM connection's site, nothing to say
+        self.assertEqual((data["division"], data["all_divisions"]), (None, False))
+        frappe.set_user("Administrator")
+        division = make_division("FINKSA", "KSA").name
+        frappe.set_user(ACCOUNTANT)
+        with patch.object(report, "active_division", return_value=division):
+            data = report.get_report("2026-11")
+        self.assertEqual((data["division"], data["all_divisions"]), ("KSA", False))
+        # "All divisions" is still one site's figures, and the page says so
+        with patch.object(report, "active_division", return_value=None):
+            data = report.get_report("2026-11")
+        self.assertEqual((data["division"], data["all_divisions"]), (None, True))

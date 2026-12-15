@@ -22,6 +22,7 @@ from frappe.utils import (
 
 from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import month_label, month_start, offered_months
+from helpdesk.divisions import DIVISION, active_division, divisions_on
 from helpdesk.integrations.crm.leads import call_if_deployed
 from helpdesk.tasky.permissions import is_tasky_admin
 
@@ -144,6 +145,7 @@ def build(first) -> dict:
         "previous_month": str(previous_first)[:7],
         "months": offered_months(),
         "unavailable": UNAVAILABLE,
+        **scope(),
     }
     current = fetch(first, last)
     if current is None:
@@ -157,6 +159,20 @@ def build(first) -> dict:
         "quotation_counts": grouped(current["quotations"], QUOTATION_GROUPS),
         "invoice_counts": grouped(current["invoices"], INVOICE_GROUPS),
         "review": review(current, previous.get("summary") or {}),
+    }
+
+
+def scope() -> dict:
+    """Whose ERP site the figures are from: the active division's (`division`, its name),
+    else the CRM connection's; `all_divisions` when the person is on "All divisions", whose
+    figures are that one site's, not every division's added up (each division keeps its
+    own books, in its own currency)."""
+    division = active_division()
+    return {
+        "division": frappe.db.get_value(DIVISION, division, "division_name")
+        if division
+        else None,
+        "all_divisions": not division and divisions_on(),
     }
 
 
@@ -632,7 +648,7 @@ def finance_deck(report: dict) -> "slides.Deck":
         [
             {
                 "name": r["name"],
-                "customer": r["customer"],
+                **named(r, "customer"),
                 "posted": day(r.get("posting_date")),
                 "due": day(r.get("due_date")),
                 "total": m(r["grand_total"]),
