@@ -10,7 +10,7 @@
 {{ s.cover(d.kicker, d.who, d.month ~ " · " ~ d.lede, d.hero) }}
 
 <!-- the number cards -->
-{% call s.slide(d.eyebrow, _("At a glance"), _("Stages as they stand today; meetings, proposals and wins in the month."), d.foot) %}
+{% call s.slide(d.eyebrow, _("At a glance"), _("Stages {0}; meetings, proposals, wins and losses in the month.").format(d.stages_when), d.foot) %}
 <table class="cols gap-y">
   <tr>
     {% for t in d.tiles[:4] %}
@@ -45,7 +45,7 @@
 {% endcall %}
 
 <!-- leads by stage -->
-{% call s.slide(d.eyebrow, _("Leads by stage"), _("Every lead, by the stage it is at today."), d.foot) %}
+{% call s.slide(d.eyebrow, _("Leads by stage"), _("Every lead, by its stage {0}.").format(d.stages_when), d.foot) %}
 {% if d.stage_bars %}
 <table class="cols">
   <tr>
@@ -177,7 +177,7 @@
 
 <!-- the clients still being won -->
 {% for page in d.client_pages %}
-{% call s.slide(d.eyebrow, _("Active clients by stage"), _("The leads still being won, furthest on first."), d.foot) %}
+{% call s.slide(d.eyebrow, _("Active clients by stage"), _("The leads still being won today, not at the month's end, furthest on first.") if d.stages_past else _("The leads still being won, furthest on first."), d.foot) %}
 {% if page %}
 <table class="data">
   <tr>

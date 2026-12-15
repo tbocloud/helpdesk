@@ -84,6 +84,7 @@
             :groups="data.clients ?? []"
             :pipeline="data.pipeline"
             :error="data.errors.clients"
+            :today="!!data.stages_on"
             :owner="data.employee"
           />
           <SalesTrackerSection

@@ -16,6 +16,7 @@ from frappe.utils import (
     date_diff,
     flt,
     fmt_money,
+    formatdate,
     get_first_day,
     get_fullname,
     get_last_day,
@@ -175,6 +176,8 @@ def month_bounds(first) -> dict:
         "previous_month": str(previous)[:7],
         "previous_first": str(previous),
         "previous_last": str(get_last_day(previous)),
+        # a month that is over shows its stages as they stood on its last day
+        "stages_asked": str(last) if getdate(last) < getdate(nowdate()) else None,
     }
 
 
@@ -184,8 +187,20 @@ def read_overview(bounds: dict, owner: str | None, fresh, previous=False) -> dic
             "custom", bounds["previous_first"], bounds["previous_last"], owner, fresh
         )
     return leads.read_overview(
-        "custom", bounds["first"], bounds["to_date"], owner, fresh
+        "custom",
+        bounds["first"],
+        bounds["to_date"],
+        owner,
+        fresh,
+        stages_on=bounds["stages_asked"],
     )
+
+
+def stages_read_on(bounds: dict, overview: dict) -> str | None:
+    """The day the stage figures stand on: the month's last day when the ERP site counted
+    them then; None when they are today's (this month, or an older TBO Smart)."""
+    said = overview.get("stages_on")
+    return str(said)[:10] if bounds["stages_asked"] and said else None
 
 
 def build_employee(first, employee: str, fresh) -> dict:
@@ -194,6 +209,7 @@ def build_employee(first, employee: str, fresh) -> dict:
     report = {
         **bounds,
         "kind": "employee",
+        "stages_on": stages_read_on(bounds, overview),
         "months": offered_months(),
         "employee": employee,
         "employee_name": get_fullname(employee),
@@ -212,7 +228,7 @@ def build_employee(first, employee: str, fresh) -> dict:
         report,
         [
             ("previous", lambda: previous_totals(bounds, employee, fresh)),
-            ("clients", lambda: active_clients(report["pipeline"], employee)),
+            ("clients", lambda: active_clients(report, employee)),
             ("tracker", lambda: tracker(bounds, employee)),
         ],
     )
@@ -227,6 +243,7 @@ def build_head(first, fresh) -> dict:
     report = {
         **bounds,
         "kind": "head",
+        "stages_on": stages_read_on(bounds, overview),
         "months": offered_months(),
         "currency": overview.get("currency"),
         "summary": summary(overview),
@@ -249,7 +266,7 @@ def build_head(first, fresh) -> dict:
                 lambda: won_by_person(when, {"by_owner": by_owner}, fresh),
             ),
             ("targets", lambda: team_targets(first, fresh)),
-            ("clients", lambda: active_clients(report["pipeline"], None)),
+            ("clients", lambda: active_clients(report, None)),
             ("tracker", lambda: tracker(bounds, None)),
         ],
     )
@@ -281,6 +298,8 @@ def summary(overview: dict) -> dict:
         "proposals": cint(totals.get("quotations_sent")),
         "won": cint(totals.get("won")),
         "won_value": flt(totals.get("won_value")),
+        # lost in the month: what the Closed / lost card's link lists
+        "lost_month": cint(totals.get("lost")),
         "overdue": cint(totals.get("overdue")),
         "stale": cint(totals.get("stale")),
         "stale_days": cint(overview.get("stale_days")),
@@ -296,6 +315,7 @@ def previous_totals(bounds: dict, owner: str | None, fresh) -> dict:
         "proposals": cint(totals.get("quotations_sent")),
         "won": cint(totals.get("won")),
         "won_value": flt(totals.get("won_value")),
+        "lost_month": cint(totals.get("lost")),
     }
 
 
@@ -336,22 +356,29 @@ def lead_row(row: dict) -> dict:
     }
 
 
-def active_clients(pipeline: list[dict], owner: str | None) -> list[dict]:
-    """The leads in each active stage that holds any, furthest on first: up to a page of
-    each, with the stage's real count."""
-    counts = {row["stage"]: row["count"] for row in pipeline}
+def active_clients(report: dict, owner: str | None) -> list[dict]:
+    """The leads in each active stage that holds any now, furthest on first: up to a page of
+    each, with the stage's real count. The lists are today's; a past month's stage figures
+    are not, so then every active stage is read and counted from its list."""
+    counts = (
+        None
+        if report["stages_on"]
+        else {row["stage"]: row["count"] for row in report["pipeline"]}
+    )
     groups = []
     for stage in ACTIVE_STAGES:
-        if not counts.get(stage):
+        if counts is not None and not counts.get(stage):
             continue
         rows = leads.list_leads(stage=stage, owner=owner, page_length=PAGE)
-        groups.append(
-            {
-                "stage": stage,
-                "count": counts[stage],
-                "rows": [lead_row(row) for row in rows.get("rows") or []],
-            }
-        )
+        count = counts[stage] if counts is not None else cint(rows.get("total"))
+        if count:
+            groups.append(
+                {
+                    "stage": stage,
+                    "count": count,
+                    "rows": [lead_row(row) for row in rows.get("rows") or []],
+                }
+            )
     return groups
 
 
@@ -783,6 +810,8 @@ def deck(report: dict, title: str) -> dict:
         ]
     )
     result = {
+        "stages_when": stages_when(report),
+        "stages_past": bool(report.get("stages_on")),
         "eyebrow": f"{title} · {month}",
         "foot": f"{who} · {month}",
         "kicker": _("Sales Head report") if head else _("Sales Employee report"),
@@ -957,6 +986,12 @@ def client_lines(groups: list[dict]) -> list[dict]:
     return lines
 
 
+def stages_when(report: dict) -> str:
+    """When the stage figures stand: "on 30 Apr 2026" for a month that is over, else today."""
+    on = report.get("stages_on")
+    return _("on {0}").format(formatdate(on, "d MMM yyyy")) if on else _("today")
+
+
 def pdf_tiles(report: dict) -> list[dict]:
     """The number cards, worded here so a translated string isn't split by the
     template's formatter."""
@@ -975,7 +1010,13 @@ def pdf_tiles(report: dict) -> list[dict]:
         )
 
     tiles = [
-        (_("Total leads"), s["total"], _("in the lead database")),
+        (
+            _("Total leads"),
+            s["total"],
+            _("assigned to {0}").format(report["employee_name"])
+            if report["kind"] == "employee"
+            else _("in the lead database"),
+        ),
         (_("Active pipeline"), s["active"], percent_of_total(s["active"])),
         (_("Interested"), s["interested"], percent_of_total(s["interested"])),
         (_("Meetings completed"), s["meetings"], last_month("meetings")),
@@ -985,6 +1026,10 @@ def pdf_tiles(report: dict) -> list[dict]:
             _("of {0} meetings").format(s["meetings"]),
         ),
         (_("Won"), s["won"], slides.whole(s["won_value"], report["currency"])),
-        (_("Closed / lost"), s["lost"], percent_of_total(s["lost"])),
+        (
+            _("Closed / lost"),
+            s["lost_month"],
+            _("{0} in a lost stage {1}").format(s["lost"], stages_when(report)),
+        ),
     ]
     return [{"label": label, "value": value, "sub": sub} for label, value, sub in tiles]

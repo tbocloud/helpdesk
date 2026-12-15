@@ -7,8 +7,23 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Leads as they stand today; meetings, proposals and wins in {0}. Click a card for its leads.",
+            "Leads by stage {0}; meetings, proposals, wins and losses in {1}. Point at a card to see what it counts.",
+            stagesWhen(report),
             monthLabel(report.month)
+          )
+        }}
+      </p>
+      <p
+        v-if="report.stages_asked && !report.stages_on"
+        class="flex items-start gap-1.5 text-p-sm text-ink-gray-7"
+      >
+        <LucideInfo
+          class="mt-0.5 size-4 shrink-0 text-info"
+          aria-hidden="true"
+        />
+        {{
+          __(
+            "The ERP site can't count a past month's stages yet, so the stage figures are today's. Update TBO Smart there."
           )
         }}
       </p>
@@ -28,6 +43,7 @@ import { computed, useId } from "vue";
 import LucideCalendarCheck from "~icons/lucide/calendar-check";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideHeart from "~icons/lucide/heart";
+import LucideInfo from "~icons/lucide/info";
 import LucideTrendingUp from "~icons/lucide/trending-up";
 import LucideTrophy from "~icons/lucide/trophy";
 import LucideUsers from "~icons/lucide/users";
@@ -37,6 +53,7 @@ import {
   moneyText,
   monthLabel,
   stageLink,
+  stagesWhen,
   type Previous,
   type SalesReport,
 } from "./salesReport";
@@ -69,32 +86,50 @@ const tiles = computed(() => {
   const r = props.report;
   const s = r.summary;
   const owner = props.owner;
+  const when = stagesWhen(r);
+  // the Leads list is today's, so a past month's stage figures open nothing
+  const now = !r.stages_on;
   const leads = { name: "Leads", query: { view: "all", owner } };
   return [
     {
       label: __("Total leads"),
       value: s.total.toLocaleString(),
-      sub: __("in the lead database"),
+      sub:
+        r.kind === "employee"
+          ? __("assigned to {0}", r.employee_name)
+          : __("in the lead database"),
+      hint: __("Every lead owned {0}, in any stage.", when),
       icon: LucideUsers,
-      to: leads,
+      to: now ? leads : undefined,
     },
     {
       label: __("Active pipeline"),
       value: s.active.toLocaleString(),
       sub: ofAll(s.active),
+      hint: __(
+        "Leads in a stage still being worked (Open or Ongoing) {0}. On Hold, won and lost leads are not counted.",
+        when
+      ),
       icon: LucideTrendingUp,
-      to: metricLink(r, "open", owner),
+      to: now ? metricLink(r, "open", owner) : undefined,
     },
     {
       label: __("Interested"),
       value: s.interested.toLocaleString(),
       sub: ofAll(s.interested),
+      hint: __(
+        "Leads in Positive / Interested {0}, not everyone who became interested in the month.",
+        when
+      ),
       icon: LucideHeart,
-      to: stageLink("Positive / Interested", owner),
+      to: now ? stageLink("Positive / Interested", owner) : undefined,
     },
     {
       label: __("Meetings completed"),
       value: s.meetings.toLocaleString(),
+      hint: __(
+        "Meetings held in the month: a minutes of meeting submitted, or a lead moved to First, Second or Third Meeting Completed."
+      ),
       icon: LucideCalendarCheck,
       to: metricLink(r, "meetings", owner),
       ...change("meetings"),
@@ -103,6 +138,7 @@ const tiles = computed(() => {
       label: __("Proposals sent"),
       value: s.proposals.toLocaleString(),
       sub: __("of {0} meetings", String(s.meetings)),
+      hint: __("Leads sent a proposal in the month, each counted once."),
       icon: LucideFileText,
       to: metricLink(r, "quotations", owner),
       ...change("proposals"),
@@ -111,6 +147,9 @@ const tiles = computed(() => {
       label: __("Won"),
       value: s.won.toLocaleString(),
       sub: moneyText(s.won_value, r.currency),
+      hint: __(
+        "Leads that reached Closed – Won in the month, with their won amount."
+      ),
       icon: LucideTrophy,
       iconTone: "success" as const,
       to: metricLink(r, "won", owner),
@@ -118,11 +157,16 @@ const tiles = computed(() => {
     },
     {
       label: __("Closed / lost"),
-      value: s.lost.toLocaleString(),
-      sub: ofAll(s.lost),
+      value: s.lost_month.toLocaleString(),
+      sub: __("{0} in a lost stage {1}", s.lost.toLocaleString(), when),
+      hint: __(
+        "Leads lost in the month, the ones the card opens. Below it, every lead in a lost stage {0}, such as Not Interested or Closed – Lost, whenever it was lost.",
+        when
+      ),
       icon: LucideXCircle,
       iconTone: "danger" as const,
       to: metricLink(r, "lost", owner),
+      ...change("lost_month"),
     },
   ];
 });

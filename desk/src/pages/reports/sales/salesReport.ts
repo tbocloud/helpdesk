@@ -4,6 +4,8 @@
  */
 import type { Tone } from "@/components/tone";
 import { formatMoney } from "@/pages/content/boost";
+import { __ } from "@/translation";
+import { dayjs } from "frappe-ui";
 import type { RouteLocationRaw } from "vue-router";
 
 export { monthLabel } from "@/pages/content/dmReport";
@@ -21,6 +23,8 @@ export interface Summary {
   proposals: number;
   won: number;
   won_value: number;
+  /** lost in the month; `lost` is the leads in a lost stage now */
+  lost_month: number;
   overdue: number;
   stale: number;
   stale_days: number;
@@ -28,7 +32,7 @@ export interface Summary {
 
 export type Previous = Pick<
   Summary,
-  "new" | "meetings" | "proposals" | "won" | "won_value"
+  "new" | "meetings" | "proposals" | "won" | "won_value" | "lost_month"
 >;
 
 export interface StageRow {
@@ -80,6 +84,10 @@ interface Report {
   last: string;
   to_date: string;
   previous_month: string;
+  /** the last day of a month that is over: its stages were asked for as they stood then */
+  stages_asked: string | null;
+  /** the day the stage figures stand on; null: today (this month, or an older ERP site) */
+  stages_on: string | null;
   months: string[];
   currency: string;
   summary: Summary;
@@ -166,6 +174,13 @@ export function metricLink(
     name: "Leads",
     query: { view: "all", metric, ...monthQuery(report), owner },
   };
+}
+
+/** When the stage figures stand: "on 30 Apr 2026" for a month that is over, else "today". */
+export function stagesWhen(report: Report) {
+  return report.stages_on
+    ? __("on {0}", dayjs(report.stages_on).format("D MMM YYYY"))
+    : __("today");
 }
 
 /** The Leads list at one stage, now. */

@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import get_first_day, nowdate
+from frappe.utils import add_months, get_first_day, get_last_day, getdate, nowdate
 
 from helpdesk import report_slides as slides
 from helpdesk.api import sales_report as api
@@ -39,6 +39,7 @@ TOTALS = {
     "quotations_sent": 1,
     "won": 1,
     "won_value": 185000,
+    "lost": 2,
     "overdue": 4,
     "stale": 0,
 }
@@ -120,6 +121,8 @@ class TestSalesReport(FrappeTestCase):
             (73, 44, 4, 28, 1),
         )
         self.assertEqual((s["meetings"], s["proposals"], s["won"]), (3, 1, 1))
+        # the month's lost, as the card's link lists them, beside the lost stages' 28
+        self.assertEqual(s["lost_month"], 2)
         # stages with no leads are left out; shares are of every lead
         stages = [row["stage"] for row in report["pipeline"]]
         self.assertNotIn("Meeting Scheduled", stages)
@@ -133,6 +136,31 @@ class TestSalesReport(FrappeTestCase):
                 self.assertTrue(params.get("owner") == SALES or params.get("mine"))
         # a salesperson gets no people to pick from
         self.assertEqual(report["people"], [])
+
+    def test_a_past_month_reads_its_stages_on_its_last_day(self):
+        frappe.set_user(SALES)
+        before = add_months(getdate(nowdate()), -1)
+        month, last = str(before)[:7], str(get_last_day(before))
+        # an older ERP site drops stages_on: the stages are today's, and the page says so
+        report = api.get_employee_report(month=month, fresh=1)
+        self.assertEqual((report["stages_asked"], report["stages_on"]), (last, None))
+        asked = [
+            p.get("stages_on")
+            for n, _p, p in self.crm.lead_calls
+            if n == "get_overview"
+        ]
+        self.assertIn(last, asked)
+        # one that counts them says the day back
+        self.crm.lead_answers["get_overview"] = {
+            **self.crm.lead_answers["get_overview"],
+            "stages_on": last,
+        }
+        report = api.get_employee_report(month=month, fresh=1)
+        self.assertEqual(report["stages_on"], last)
+        # the active clients are today's lists, counted from them
+        self.assertTrue(all(g["count"] == len(g["rows"]) for g in report["clients"]))
+        # this month's stages are today's: nothing to ask
+        self.assertIsNone(api.get_employee_report(fresh=1)["stages_asked"])
 
     def test_active_clients_come_by_stage_furthest_on_first(self):
         frappe.set_user(SALES)
