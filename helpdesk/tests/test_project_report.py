@@ -165,10 +165,17 @@ class TestProjectReport(FrappeTestCase):
 
     def test_payments_from_the_erp_site(self):
         project = self.project("PR Paid", end=add_days(today(), 30))
+        unbilled = self.project("PR Unbilled", end=add_days(today(), 30))
         self.crm.lead_answers["get_project_finance"] = make_project_finance(
             project, 10000, 4000, add_days(today(), -10)
         )
         report = self.report()
+        # no quotation or invoice: its money reads "—", not 0
+        none = self.row(report, unbilled)
+        self.assertEqual(
+            (none["received"], none["outstanding"], none["payment_status"]),
+            (None, None, None),
+        )
         row = self.row(report, project)
         self.assertEqual(
             (row["amount"], row["received"], row["outstanding"], row["overdue_amount"]),

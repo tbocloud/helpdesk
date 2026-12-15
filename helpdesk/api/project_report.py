@@ -666,13 +666,17 @@ def payment_figures(money: dict | None, erp) -> dict:
         status = "partly_paid"
     else:
         status = "unpaid"
+    # nothing invoiced yet: the money read "—", not 0, so it isn't taken for a figure
+    def billed(value):
+        return round(value, 2) if invoices else None
+
     return {
         "amount": amount,
         "billing_type": money.get("billing_type"),
-        "invoiced": round(invoiced, 2),
-        "received": round(received, 2),
-        "outstanding": round(outstanding, 2),
-        "overdue_amount": round(overdue, 2),
+        "invoiced": billed(invoiced),
+        "received": billed(received),
+        "outstanding": billed(outstanding),
+        "overdue_amount": billed(overdue),
         # a fixed price still to invoice; a monthly one is invoiced month by month
         "to_invoice": round(max(flt(amount) - invoiced, 0), 2)
         if amount and money.get("billing_type") != "Monthly"

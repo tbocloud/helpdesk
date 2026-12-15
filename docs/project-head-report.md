@@ -63,7 +63,9 @@ the range), its overdue tasks and its invoices, with **Download this project's r
 
 From the ERP site: project amount (the quotation), received, outstanding, still to invoice
 (a fixed price less what is invoiced; monthly projects are invoiced month by month), the
-payment status and the next due date. Payment status (`payment_figures`): **Overdue** (an
+payment status and the next due date. A project with no invoice yet has no invoiced,
+received, outstanding or overdue figure: they read "—", not ₹0.00, and so does a total tile
+when no project has the figure (2026-12-15). Payment status (`payment_figures`): **Overdue** (an
 invoice owed past its due date), **Paid**, **Partly paid**, **Unpaid**, **Not invoiced
 yet** (a quotation, no invoice). On an older ERP site or a refusal every figure is N/A
 with the reason, never 0.
