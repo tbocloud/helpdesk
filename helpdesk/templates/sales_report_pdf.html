@@ -138,9 +138,11 @@
 {% endcall %}
 {% endfor %}
 
+{% endif %}
+
 <!-- targets against what was reached -->
 {% for page in d.target_pages %}
-{% call s.slide(d.eyebrow, _("Sales targets"), _("Each person's targets for the month against what they reached. Red is behind the month's pace."), d.foot) %}
+{% call s.slide(d.eyebrow, _("Sales targets"), d.targets_note, d.foot) %}
 {% if page %}
 <table class="cols">
   <tr>
@@ -153,6 +155,7 @@
             <td class="num">{% if p.reached %}<span class="pill yes">{{ p.reached|e }}</span>{% endif %}</td>
           </tr>
         </table>
+        <div class="muted" style="font-size: 13px; height: 18px">{{ p.assigned|e }}</div>
         {% if p.reason %}<div class="muted" style="margin-top: 6px">{{ p.reason|e }}</div>{% endif %}
         {% for r in p.rows %}
         <table style="margin-top: 9px">
@@ -172,11 +175,10 @@
 {% elif d.errors.targets %}
 <div class="warn-box">{{ d.errors.targets|e }}</div>
 {% else %}
-<div class="card empty">{{ _("Nobody has targets for this month.")|e }}</div>
+<div class="card empty">{{ d.targets_empty|e }}</div>
 {% endif %}
 {% endcall %}
 {% endfor %}
-{% endif %}
 
 <!-- the clients still being won -->
 {% for page in d.client_pages %}

@@ -202,6 +202,7 @@ def build_employee(first, employee: str, fresh) -> dict:
         "summary": summary(overview),
         "pipeline": stage_rows(overview.get("pipeline") or []),
         "previous": None,
+        "targets": None,
         "clients": None,
         "tracker": None,
     }
@@ -212,6 +213,14 @@ def build_employee(first, employee: str, fresh) -> dict:
         report,
         [
             ("previous", lambda: previous_totals(bounds, employee, fresh)),
+            (
+                "targets",
+                lambda: people_targets(
+                    first,
+                    [{"user": employee, "full_name": report["employee_name"]}],
+                    fresh,
+                ),
+            ),
             ("clients", lambda: active_clients(report["pipeline"], employee)),
             ("tracker", lambda: tracker(bounds, employee)),
         ],
@@ -440,9 +449,14 @@ def sales_money(when: tuple, fresh) -> dict | None:
 
 
 def team_targets(first, fresh) -> list[dict]:
-    """Each person with targets this month: every target that counts something, with what
-    they reached, and every KPI with its state. People in name order."""
-    people = target_people()
+    """Everyone the signed-in person gives targets to, with their targets this month."""
+    return people_targets(first, target_people(), fresh)
+
+
+def people_targets(first, people: list[dict], fresh) -> list[dict]:
+    """Each of `people` ({user, full_name}) with targets this month: every target that
+    counts something, with what they reached, every KPI with its state, and who set
+    them. The callers decide whose targets the signed-in person may see."""
     targets = targets_for(first, [p["user"] for p in people])
     elapsed = month_elapsed(first)
     rows = []
@@ -480,6 +494,7 @@ def team_targets(first, fresh) -> list[dict]:
                 "full_name": person["full_name"],
                 "state": progress.get("state"),
                 "reason": progress.get("reason"),
+                "assigned_by_name": target.get("assigned_by_name"),
                 "criteria": criteria,
             }
         )
@@ -823,6 +838,28 @@ def deck(report: dict, title: str) -> dict:
             None: _("Note"),
         },
         "errors": report["errors"],
+        "target_pages": slides.pages(
+            [
+                {**card, "accent": slides.color(i)}
+                for i, p in enumerate(report["targets"] or [])
+                for card in target_cards(target_card(p, currency))
+            ],
+            TARGET_PEOPLE,
+        ),
+        "targets_note": _(
+            "Each person's targets for the month against what they reached. Red is "
+            "behind the month's pace."
+        )
+        if head
+        else _(
+            "{0}'s targets for the month against what they reached. Red is behind the "
+            "month's pace."
+        ).format(report["employee_name"]),
+        "targets_empty": _("Nobody has targets for this month.")
+        if head
+        else _("No targets were set for {0} this month.").format(
+            report["employee_name"]
+        ),
     }
     if head:
         result.update(head_deck(report))
@@ -888,14 +925,6 @@ def head_deck(report: dict) -> dict:
             ],
             TEAM_ROWS,
         ),
-        "target_pages": slides.pages(
-            [
-                {**card, "accent": slides.color(i)}
-                for i, p in enumerate(report["targets"] or [])
-                for card in target_cards(target_card(p, currency))
-            ],
-            TARGET_PEOPLE,
-        ),
     }
 
 
@@ -949,6 +978,9 @@ def target_card(person: dict, currency: str) -> dict:
         "full_name": person["full_name"],
         "reason": person["reason"],
         "reached": _("{0} reached").format(reached) if reached else "",
+        "assigned": _("Set by {0}").format(person["assigned_by_name"])
+        if person.get("assigned_by_name")
+        else "",
         "rows": rows,
     }
 

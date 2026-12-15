@@ -45,6 +45,11 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   lead, and the hub and the ERP site share a worker pool. The remark is read from the site
   directly (`call("get_lead")`), not through the hub's lead page, whose BD check has nothing to
   add for a lead the site itself listed.
+- **Sales targets** (the Sales report): the salesperson's own targets for the month, read as
+  the Sales Head report reads everyone's (`people_targets`, the same figures and *behind*
+  rule as below), with who set them ("Set by …", `assigned_by_name`); none set says so. They
+  sit under the number cards, and a manager sees the picked person's. Anyone may read only
+  the targets of the month they may read (`report_person`).
 - **Key observations** are written from the numbers (`employee_observations`,
   `head_observations`): what was won, meetings against proposals naming up to five clients met
   with no proposal yet, the largest stage, not responding at 20% or more of the leads, follow-ups
@@ -65,7 +70,8 @@ out with its message in `errors`, shown in its section; the rest still shows
 - **Team performance**: the overview's `by_owner` cut to the sales team (`only_sales_team`,
   the Sales Employee role), with their won value and how many of their counted targets they
   reached; most won first. A name opens that person's Sales report.
-- **Sales targets**: each person with targets this month (`target_people`, `targets_for`), every
+- **Sales targets**: each person with targets this month (`target_people`, `targets_for`, through
+  `people_targets`, which also names who set them), every
   target that counts something against what they reached (`sales_targets.progress_for`, the
   same figures as Sales targets), KPIs with their state; information-only targets are left out.
   A target is **behind** when its percent is below the share of the month gone
@@ -112,9 +118,10 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - **Slides**: a cover with the four headline numbers; At a glance (the seven number cards,
   where the leads stand, the month's work from new lead to won); Leads by stage (a ring and
   bars, in the ERP site's stage colours); for the Sales Head report Sales (money cards, won
-  value and activity by salesperson), Team performance and Sales targets (two people to a slide,
-  a card each with how many targets they reached and a meter for every target: green
-  reached, red behind the pace; more than 10 targets go on in a second card); Active clients by stage; the
+  value and activity by salesperson) and Team performance; Sales targets in both reports (two
+  people to a slide, the Sales report's one person; a card each with who set the targets,
+  how many they reached and a meter for every target: green reached, red behind the pace;
+  more than 10 targets go on in a second card); Active clients by stage; the
   tracker (Yes / No pills); Key observations. Tables are split across slides (`pages`) so none
   runs off its page.
 - **Charts are inline SVG worked out in Python**: wkhtmltopdf's WebKit has no flexbox, grid or

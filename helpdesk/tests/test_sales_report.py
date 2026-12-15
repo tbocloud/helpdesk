@@ -238,6 +238,47 @@ class TestSalesReport(FrappeTestCase):
         texts = [n["text"] for n in report["observations"]]
         self.assertTrue(any("Omar Other" in t for t in texts))
 
+    def test_a_salesperson_sees_their_own_targets(self):
+        frappe.set_user(SALES)
+        criteria = [
+            {
+                "criterion": "Client Meeting",
+                "value_type": "Number",
+                "measure": "meetings",
+                "target": 15,
+                "info_only": 0,
+            }
+        ]
+        target = {"criteria": criteria, "assigned_by_name": "Hana Head"}
+        with patch.object(
+            api, "targets_for", return_value={SALES: target}
+        ) as targets_for, patch.object(
+            api,
+            "progress_for",
+            return_value={
+                "state": "counted",
+                "criteria": {"Client Meeting": {"achieved": 3}},
+            },
+        ), patch.object(
+            api, "month_elapsed", return_value=50
+        ):
+            report = api.get_employee_report(fresh=1)
+        # only their own targets are read
+        self.assertEqual(targets_for.call_args.args[1], [SALES])
+        (person,) = report["targets"]
+        self.assertEqual(person["assigned_by_name"], "Hana Head")
+        self.assertEqual(
+            [
+                (c["criterion"], c["target"], c["achieved"], c["percent"])
+                for c in person["criteria"]
+            ],
+            [("Client Meeting", 15, 3, 20)],
+        )
+        deck = api.deck(report, "Sales report")
+        ((card,),) = deck["target_pages"]
+        self.assertEqual(card["assigned"], "Set by Hana Head")
+        self.assertIn("No targets were set", deck["targets_empty"])
+
     def test_a_salesperson_cannot_open_the_head_report(self):
         frappe.set_user(SALES)
         with self.assertRaises(frappe.PermissionError):
