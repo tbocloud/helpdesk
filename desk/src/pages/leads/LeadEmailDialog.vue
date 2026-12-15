@@ -15,11 +15,11 @@
         {{
           withEmail.length
             ? __(
-                "These {0} leads have no email address, so they were not added to the mail:",
+                "These {0} leads have no email address, so they are not in the mail. Add an email to mail them too, or continue without them.",
                 String(withoutEmail.length)
               )
             : __(
-                "None of the leads you picked has an email address. Add one on the lead first."
+                "None of the leads you picked has an email address. Add one below to mail them."
               )
         }}
       </p>
@@ -29,16 +29,48 @@
         <li
           v-for="lead in withoutEmail.slice(0, SHOWN)"
           :key="lead.name"
-          class="flex items-center gap-2 border-b border-outline-gray-1 px-3 py-2 last:border-b-0"
+          class="flex flex-col gap-2 border-b border-outline-gray-1 px-3 py-2.5 last:border-b-0"
         >
-          <LucideMailX
-            class="size-4 shrink-0 text-ink-gray-5"
-            aria-hidden="true"
-          />
-          <span class="truncate">{{ lead.lead_name || lead.name }}</span>
-          <span v-if="lead.company_name" class="truncate text-ink-gray-5"
-            >· {{ lead.company_name }}</span
+          <div class="flex min-w-0 items-center gap-2">
+            <LucideMailX
+              class="size-4 shrink-0 text-ink-gray-5"
+              aria-hidden="true"
+            />
+            <span class="truncate">{{ lead.lead_name || lead.name }}</span>
+            <span v-if="lead.company_name" class="truncate text-ink-gray-5"
+              >· {{ lead.company_name }}</span
+            >
+          </div>
+          <!-- the email is saved on the lead itself, then it joins the mail -->
+          <form
+            class="flex items-start gap-2 ps-6"
+            novalidate
+            @submit.prevent="saveEmail(lead)"
           >
+            <FormControl
+              v-model="drafts[lead.name]"
+              class="flex-1"
+              type="email"
+              size="sm"
+              :placeholder="__('Add an email')"
+              :aria-label="__('Email for {0}', lead.lead_name || lead.name)"
+              :disabled="savingEmail.has(lead.name)"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              :label="__('Save')"
+              :loading="savingEmail.has(lead.name)"
+              :disabled="!(drafts[lead.name] || '').trim()"
+            />
+          </form>
+          <p
+            v-if="emailErrors[lead.name]"
+            role="alert"
+            class="ps-6 text-p-xs text-danger"
+          >
+            {{ emailErrors[lead.name] }}
+          </p>
         </li>
         <li
           v-if="withoutEmail.length > SHOWN"
@@ -47,6 +79,22 @@
           {{ __("and {0} more", String(withoutEmail.length - SHOWN)) }}
         </li>
       </ul>
+      <p
+        v-if="added.size"
+        role="status"
+        class="flex items-center gap-1.5 text-p-sm text-ink-gray-7"
+      >
+        <LucideCircleCheck
+          class="size-4 shrink-0 text-success"
+          aria-hidden="true"
+        />
+        {{
+          __(
+            "{0} emails saved on their leads and added to the mail.",
+            String(added.size)
+          )
+        }}
+      </p>
     </div>
     <template #actions>
       <div class="flex justify-end gap-2">
@@ -145,11 +193,11 @@
             class="inline-flex max-w-full items-center gap-1 rounded-full border border-outline-gray-2 bg-surface-base py-0.5 pl-2.5 pr-1 text-xs text-ink-gray-8"
             :title="lead.lead_name || lead.name"
           >
-            <span class="truncate font-mono">{{ lead.email_id }}</span>
+            <span class="truncate font-mono">{{ emailOf(lead) }}</span>
             <button
               type="button"
               class="rounded-full p-0.5 text-ink-gray-5 hover:bg-surface-gray-3 hover:text-ink-gray-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight disabled:opacity-40"
-              :aria-label="__('Remove {0}', lead.email_id || '')"
+              :aria-label="__('Remove {0}', emailOf(lead))"
               :disabled="to.length === 1"
               @click="removed.add(lead.name)"
             >
@@ -256,6 +304,7 @@ import {
 } from "frappe-ui";
 import { computed, reactive, ref, useId, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideMailX from "~icons/lucide/mail-x";
 import LucideSend from "~icons/lucide/send";
 import LucideX from "~icons/lucide/x";
@@ -277,6 +326,8 @@ const props = defineProps<{ open: boolean; leads: LeadRow[] }>();
 const emit = defineEmits<{
   (e: "update:open", value: boolean): void;
   (e: "sent"): void;
+  /** an email was saved on a lead from here: the list shows it from now on */
+  (e: "email-added", lead: string, email: string): void;
 }>();
 
 // what helpdesk.api.lead_email fills in per lead
@@ -303,12 +354,39 @@ const templateChoices = computed(() => [
   ...templates.value.map((t) => ({ label: t.name, value: t.name })),
 ]);
 
-const withEmail = computed(() =>
-  props.leads.filter((l) => (l.email_id || "").trim())
-);
-const withoutEmail = computed(() =>
-  props.leads.filter((l) => !(l.email_id || "").trim())
-);
+// emails saved on leads from the popup, until the list passes the leads in again
+const added = reactive(new Map<string, string>());
+const emailOf = (lead: LeadRow) =>
+  (added.get(lead.name) || lead.email_id || "").trim();
+const withEmail = computed(() => props.leads.filter((l) => emailOf(l)));
+const withoutEmail = computed(() => props.leads.filter((l) => !emailOf(l)));
+
+const drafts = reactive<Record<string, string>>({});
+const emailErrors = reactive<Record<string, string>>({});
+const savingEmail = reactive(new Set<string>());
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+async function saveEmail(lead: LeadRow) {
+  const email = (drafts[lead.name] || "").trim();
+  if (!email || savingEmail.has(lead.name)) return;
+  if (!EMAIL.test(email)) {
+    emailErrors[lead.name] = __("Check the email address.");
+    return;
+  }
+  emailErrors[lead.name] = "";
+  savingEmail.add(lead.name);
+  try {
+    await call("helpdesk.api.leads.update_lead", {
+      name: lead.name,
+      data: { email_id: email },
+    });
+    added.set(lead.name, email);
+    emit("email-added", lead.name, email);
+  } catch (e) {
+    emailErrors[lead.name] = errorText(e, __("Couldn't save the email."));
+  } finally {
+    savingEmail.delete(lead.name);
+  }
+}
 // a lead taken out of To here; the selection on the list stays as it is
 const removed = reactive(new Set<string>());
 const to = computed(() => withEmail.value.filter((l) => !removed.has(l.name)));
@@ -331,6 +409,9 @@ watch(
   (open) => {
     if (!open) return;
     removed.clear();
+    added.clear();
+    for (const key of Object.keys(drafts)) delete drafts[key];
+    for (const key of Object.keys(emailErrors)) delete emailErrors[key];
     Object.assign(form, { template: "", cc: "", subject: "", message: "" });
     errorMessage.value = "";
     editorKey.value++;
@@ -357,6 +438,15 @@ watch(
   }
 );
 
+// the last lead without an email got one: nothing is left to ask, so on to the mail
+watch(
+  () => withoutEmail.value.length,
+  (left) => {
+    if (!left && step.value === "missing" && withEmail.value.length)
+      step.value = "compose";
+  }
+);
+
 function close() {
   emit("update:open", false);
 }
@@ -376,7 +466,7 @@ function send() {
   call("helpdesk.api.lead_email.send_lead_email", {
     recipients: to.value.map((l) => ({
       lead: l.name,
-      email: l.email_id,
+      email: emailOf(l),
       lead_name: l.lead_name,
       company_name: l.company_name,
     })),

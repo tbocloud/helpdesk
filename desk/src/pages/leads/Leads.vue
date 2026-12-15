@@ -1048,6 +1048,7 @@
       v-model:open="showMail"
       :leads="[...pickedRows.values()]"
       @sent="clearSelection"
+      @email-added="emailAdded"
     />
     <LeadSetCategoryDialog
       v-model:open="showSet"
@@ -1473,6 +1474,16 @@ async function pickAll() {
   } finally {
     pickingAll.value = false;
   }
+}
+// an email saved from Send mail: the picked row carries it, and the list shows it
+function emailAdded(name: string, email: string) {
+  const row = pickedRows.value.get(name);
+  if (row) {
+    const next = new Map(pickedRows.value);
+    next.set(name, { ...row, email_id: email });
+    pickedRows.value = next;
+  }
+  leads.reload();
 }
 function categorised() {
   leads.reload();
