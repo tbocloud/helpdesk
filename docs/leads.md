@@ -1096,10 +1096,13 @@ own mail accounts. Nothing new is needed on the ERP site.
 ### How to use (managers)
 
 1. On **Leads**, tick leads (the header box ticks every lead on the page; ticks on other
-   pages are kept), then **Send mail** in the bar that shows the count. With the whole page
-   ticked the bar offers **Select all N leads**: every lead of the list under its tab, filters
-   and search, on every page (up to 5,000, Export's limit; a longer list says to narrow it).
-   The bar then reads **All N leads selected**.
+   pages are kept), then **Send mail** in the bar that shows the count. **Select all**, beside
+   the list's count ("3,338 leads") on every tab (All, My leads, Call today, Follow-up,
+   Called), picks every lead of the list under its tab, filters and search, on every page (up
+   to 5,000, Export's limit; a longer list says to narrow it, and the button is off). A list on
+   one page is picked from the page itself; a longer one is read from the server. The button
+   then reads **All selected** and the bar **All N leads selected**. With the whole page ticked
+   by hand, the bar also offers **Select all N leads**.
 2. Any picked lead without an email address is listed in a **Some leads have no email** popup:
    they were not added to the mail. **Continue with N** goes on with the rest. When none has an
    address the popup only says so.
