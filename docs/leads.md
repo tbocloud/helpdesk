@@ -1103,6 +1103,9 @@ own mail accounts. Nothing new is needed on the ERP site.
    one page is picked from the page itself; a longer one is read from the server. The button
    then reads **All selected** and the bar **All N leads selected**. With the whole page ticked
    by hand, the bar also offers **Select all N leads**.
+   The bar shows for any selection, one lead or all, and stays at the top of the screen while
+   the list scrolls, so Send mail is in view after ticking a lead further down (the leads card
+   is `overflow-clip`, not `overflow-hidden`, which would stop it sticking).
 2. Any picked lead without an email address is listed in a **Some leads have no email** popup:
    they were not added to the mail. **Continue with N** goes on with the rest. When none has an
    address the popup only says so.

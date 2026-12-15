@@ -172,8 +172,10 @@
             :owner="filters.owner"
           />
 
+          <!-- overflow-clip, not hidden: it rounds the corners without becoming a scroll box,
+               which would keep the bulk bar below from sticking -->
           <section
-            class="overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
+            class="overflow-clip rounded-xl border border-outline-gray-2 bg-surface-base"
             :aria-label="__('Leads')"
           >
             <!-- one toolbar: search, the filters people use most, the rest behind More filters -->
@@ -413,10 +415,11 @@
               </Button>
             </div>
 
-            <!-- bulk actions on the leads picked -->
+            <!-- bulk actions on the leads picked; it stays at the top of the screen while the list
+                 scrolls, so Send mail is in view after ticking a lead further down -->
             <div
               v-if="canCategorise && selected.size"
-              class="flex flex-wrap items-center gap-3 bg-surface-gray-10 px-4 py-2.5 text-[13px] text-ink-base md:px-4"
+              class="sticky top-0 z-20 flex flex-wrap items-center gap-3 bg-surface-gray-10 px-4 py-2.5 text-[13px] text-ink-base shadow-md md:px-4"
             >
               <strong class="tabular-nums" aria-live="polite">{{
                 allMatching
