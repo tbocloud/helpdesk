@@ -152,16 +152,22 @@ const money = (amount: number | null) =>
   moneyText(amount, props.report.currency);
 
 const totals = computed(() => {
-  const sum = (key: keyof ProjectRow) =>
-    props.projects.reduce((total, p) => total + Number(p[key] ?? 0), 0);
+  // null when no project has the figure: the tile reads "—", not 0
+  const sum = (key: keyof ProjectRow) => {
+    const known = props.projects.filter((p) => p[key] != null);
+    return known.length
+      ? known.reduce((total, p) => total + Number(p[key]), 0)
+      : null;
+  };
+  const overdue = sum("overdue_amount");
   return [
     { label: __("Project amounts"), value: money(sum("amount")) },
     { label: __("Received"), value: money(sum("received")) },
     { label: __("Outstanding"), value: money(sum("outstanding")) },
     {
       label: __("Overdue"),
-      value: money(sum("overdue_amount")),
-      danger: sum("overdue_amount") > 0,
+      value: money(overdue),
+      danger: (overdue ?? 0) > 0,
     },
   ];
 });
