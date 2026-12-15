@@ -3,9 +3,9 @@ tasks, time, leave and cost for one month against the month before, with a PDF.
 
 The hub's own records give the tasks, timesheets, leave (HD Leave, mirrored from the ERP
 site) and the working days. The ERP site gives what only it keeps (TBO Smart's
-hub_reports.get_hr_data): departments and designations, leave reasons and balances,
-attendance, salaries and the projects' amounts. It decides who sees reasons and
-salaries; without them, or on an older ERP site, those numbers read as restricted or
+hub_reports.get_hr_data): departments and designations, leave balances, attendance,
+salaries and the projects' amounts (the reason given for a leave is never shown). It
+decides who sees salaries; without them, or on an older ERP site, those numbers read as restricted or
 N/A with the reason, never as 0."""
 
 from collections import defaultdict
@@ -467,7 +467,6 @@ def erp_status(erp: dict | None) -> dict:
     return {
         "available": True,
         "reason": None,
-        "leave_reasons": bool(access.get("leave_reasons")),
         "salaries": bool(access.get("salaries")),
         "working_days": erp.get("working_days"),
     }
@@ -954,7 +953,8 @@ class HrMonth:
 
     def leave_rows(self, staff: dict, erp: dict | None) -> list[dict]:
         """Items 27–34: each person's leave, from the ERP site when it answered (types,
-        reasons, balances, attendance), else the hub's mirror of approved leave."""
+        balances, attendance), else the hub's mirror of approved leave. The reason a person
+        gave is left out: the owner asked for it to be hidden (2026-12-15)."""
         data = usable(erp)
         employee_of = {e["user"]: e["employee"] for e in data.get("employees") or []}
         erp_leaves = defaultdict(list)
@@ -982,7 +982,6 @@ class HrMonth:
                             "from_date": str(leave.get("from_date")),
                             "to_date": str(leave.get("to_date")),
                             "days": tidy(flt(leave.get("days"))),
-                            "reason": leave.get("reason"),
                         }
                         for leave in leaves
                     ],
@@ -1300,8 +1299,8 @@ def review(summary, before, rows, projects, erp) -> list[dict]:
         "key": "attendance",
         "title": _("Attendance & leave"),
         "rows": [
-            row("leave", _("People on leave"), sum(1 for r in rows if r["leave_days"])),
-            row("leave", _("Leave days"), s["leave_days"], b["leave_days"]),
+            # only the leave taken, against last month: a head count beside it confused
+            row("leave", _("Leave taken (days)"), s["leave_days"], b["leave_days"]),
             row(
                 "compliance",
                 _("Days with a timesheet"),

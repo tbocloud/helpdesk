@@ -16,7 +16,8 @@ Agent Managers, HR Managers and HR Users (`can_see_hr_report` in `auth.get_user`
 The ERP site decides the rest, as the signed-in person (`acting_user`):
 
 - the ERP part at all: HR Manager, HR User or System Manager there;
-- leave reasons: the same roles (`access.leave_reasons`);
+- leave reasons are never shown: the hub leaves out the reason the ERP site sends, for
+  everyone (the owner, 2026-12-15);
 - salaries and everything priced from them (project cost, margin, salary vs value of
   work): HR Manager or System Manager there (`access.salaries`).
 
@@ -33,7 +34,7 @@ Without them the page and the PDF say "Restricted" / "HR only", never 0.
 | Billable | the share of the month's logged hours with `custom_billable` |
 | Overtime | per person and day, what was logged past `work_hours.max_hours(day)` (raw hours) |
 | Working days | days of the month (up to today for this month) with `max_hours(day) > 0`: the hub calendar's weekly offs, Saturdays off and holidays excluded |
-| Leave | HD Leave (the ERP's approved leave, mirrored), counted on working days, half days 0.5; the ERP's Leave Applications (type, reason) when it answers |
+| Leave | HD Leave (the ERP's approved leave, mirrored), counted on working days, half days 0.5; the ERP's Leave Applications (type) when it answers; the reason given is never shown |
 | Balances, attendance, salaries, project amounts | TBO Smart `hub_reports.get_hr_data` (docs/hub-leads-api.md §2.36) |
 
 An ERP site without the method answers nothing (`call_if_deployed` → None) and the page
@@ -69,8 +70,9 @@ hub's own numbers show either way. The previous month is hub-only (no second ERP
 - **Margin** = value − cost; **cost ratio** = cost ÷ value. Up to 70% healthy, up to 100%
   tight, above it a loss.
 - **Value of work** (per person) = Σ project value × their share of its hours this month.
-- **Estimated vs actual hours**: the project's tasks' `custom_estimated_hours` against all
-  hours ever logged on it.
+- **Estimated vs actual hours**: the project's tasks' `custom_estimated_hours` (every task
+  but cancelled, whenever due) against all hours logged on it since it began, up to the
+  month's end.
 
 ## Section 7: the review
 
@@ -79,7 +81,9 @@ employee performance, attendance and leave, task completion and delay, project c
 efficiency, workload and utilization) its figures this month and last month, a tone only
 where the colour says how it went (with the figure beside it), and a note only where a
 figure needs a name or a reason (projects that lost money, the heaviest loads, why costs
-are missing). Worked out from the numbers above, no AI. Items 72–74 (observations, areas to
+are missing). Worked out from the numbers above, no AI. Attendance & leave shows only the
+leave taken (days, on working days) against last month, and days with a timesheet; the count
+of people on leave was dropped as confusing (2026-12-15). Items 72–74 (observations, areas to
 improve, next month's priorities) are left out on purpose. The page shows a card with a
 small table per summary; the PDF the same cards, three to a row.
 
