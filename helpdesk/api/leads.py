@@ -474,17 +474,30 @@ def get_overview(
 
 
 def read_overview(
-    period, from_date, to_date, owner, fresh, source=None, department=None
+    period,
+    from_date,
+    to_date,
+    owner,
+    fresh,
+    source=None,
+    department=None,
+    stages_on=None,
 ) -> dict:
+    """The ERP site's overview. `stages_on` (a date) asks for the stages as the leads stood at
+    the end of that day; the answer's `stages_on` says whether the site could (an older TBO
+    Smart drops it and counts them now)."""
     when = erp_period(period, from_date, to_date)
     narrow = narrowing(source, department)
+    # sent only when asked, as source and department are
+    on = {"stages_on": stages_on} if stages_on else {}
     return cached_read(
         "overview",
-        {**when, "owner": owner or None, **narrow},
+        {**when, "owner": owner or None, **narrow, **on},
         READ_TTL,
         fresh,
         lambda: applied(
-            call("get_overview", **when, owner=owner or None, **narrow) or {}, narrow
+            call("get_overview", **when, owner=owner or None, **narrow, **on) or {},
+            narrow,
         ),
     )
 

@@ -6,9 +6,11 @@
       </h2>
       <p class="text-p-sm text-ink-gray-6">
         {{
-          __(
-            "Every lead, by the stage it is at today. Click a stage for its leads."
-          )
+          report.stages_on
+            ? __("Every lead, by the stage it was at {0}.", stagesWhen(report))
+            : __(
+                "Every lead, by the stage it is at today. Click a stage for its leads."
+              )
         }}
       </p>
     </div>
@@ -47,8 +49,12 @@
             class="relative border-b border-outline-gray-1 last:border-0 hover:bg-surface-gray-1"
           >
             <th scope="row" class="px-4 py-2 font-normal">
-              <RouterLink
-                :to="stageLink(row.stage, owner)"
+              <!-- the Leads list is today's, so a past month's stage opens nothing -->
+              <component
+                :is="report.stages_on ? 'span' : RouterLink"
+                v-bind="
+                  report.stages_on ? {} : { to: stageLink(row.stage, owner) }
+                "
                 class="flex items-center gap-2 text-ink-gray-8 after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded focus-visible:after:ring-2 focus-visible:after:ring-highlight"
               >
                 <span
@@ -57,7 +63,7 @@
                   aria-hidden="true"
                 />
                 {{ row.stage }}
-              </RouterLink>
+              </component>
             </th>
             <td class="px-3 text-right font-mono tabular-nums text-ink-gray-9">
               {{ row.count.toLocaleString() }}
@@ -109,6 +115,7 @@ import {
   shareText,
   stageAccent,
   stageLink,
+  stagesWhen,
   type SalesReport,
 } from "./salesReport";
 

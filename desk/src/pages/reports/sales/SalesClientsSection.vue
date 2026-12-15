@@ -6,9 +6,13 @@
       </h2>
       <p class="text-p-sm text-ink-gray-6">
         {{
-          __(
-            "The leads still being won, furthest on first. Click a client to open the lead."
-          )
+          today
+            ? __(
+                "The leads still being won today, not at the month's end, furthest on first. Click a client to open the lead."
+              )
+            : __(
+                "The leads still being won, furthest on first. Click a client to open the lead."
+              )
         }}
       </p>
     </div>
@@ -115,6 +119,8 @@ const props = defineProps<{
   groups: ClientGroup[];
   pipeline: StageRow[];
   error?: string;
+  /** a past month's report: the lists are still today's */
+  today?: boolean;
   owner?: string;
   /** the salesperson on each client, for the team's report */
   showOwner?: boolean;

@@ -23,13 +23,34 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
 `list_leads`, `get_lead` and `get_proposal_money` (TBO Smart `hub-leads-api.md` §2.1, §2.4,
 §2.8).
 
-- **Stage figures are now**: total leads, active pipeline, interested, closed / lost and Leads
-  by stage count where the leads stand today (the overview's `pipeline`).
-- **Activity is the month's**: meetings, proposals sent, won and new leads are the overview's
+- **Stage figures stand at the month's end**: total leads, active pipeline, interested, the lost
+  stages and Leads by stage count where the leads stood on a past month's last day, and where
+  they stand today for the month that runs (the overview's `pipeline`). A past month sends
+  `stages_on` (its last day, `stages_asked`) to `get_overview` (TBO Smart `hub-leads-api.md`
+  §2.4), which counts each lead's stage from its stage log, owners being today's; the report's
+  `stages_on` is the day the ERP site says it counted, null for today. The owner found the
+  figures not changing with the month confusing (2026-12-15). An older TBO Smart drops the
+  argument and counts them now: the page says so ("The ERP site can't count a past month's
+  stages yet"). On a past month the stage cards and rows link nowhere, because the Leads list
+  is today's; the texts and the slides say "on 30 Apr 2026" or "today" (`stagesWhen`,
+  `stages_when`). Active clients by stage are always today's lists: on a past month every
+  active stage is read and counted from its list, and the section says they are today's.
+- **Activity is the month's**: meetings, proposals sent, won, lost and new leads are the overview's
   `totals` for the month (the 1st to today while it runs; the whole month once over), and last
   month's whole month beside them.
-- **Active pipeline** is the leads in an Open or Ongoing stage; **closed / lost** those in a
-  Lost stage (Closed – Lost, Not Interested, Wrong Number, Small Business).
+- **Active pipeline** is the leads in an Open or Ongoing stage. The **Closed / lost** card's
+  number is the month's lost (`lost_month`, the overview's `totals.lost`, against last month),
+  because its link opens the Leads list's `lost` metric for the month and the owner found 30 on
+  the card but 2 in the list confusing (2026-12-15); under it, the leads in a Lost stage now
+  (`lost`: Closed – Lost, Not Interested, Wrong Number, Small Business), which the Leads list
+  cannot open in one list (its stage filter takes one stage).
+- **Every number card explains itself** (2026-12-15, the owner asked what each card counts):
+  `StatTile`'s `hint` prop puts a sentence in a tooltip on hover and keyboard focus, marks the
+  label with an info icon and gives screen readers the same text. Total leads reads "assigned to
+  <name>" on the Sales report, "in the lead database" on the Sales Head report. Interested is
+  the stage today, so it can differ from a target's interested count, which is the month's; On
+  Hold and leads won before this month are counted only in Total leads. The slides' cards use
+  the same wording.
 - **Active clients by stage** lists the leads in the stages still being won, furthest on first:
   Negotiation, Proposal Sent, Third / Second / First Meeting Completed, Meeting Scheduled,
   Positive / Interested, Follow-up Required (`ACTIVE_STAGES`). One `list_leads` per stage that
