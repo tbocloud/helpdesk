@@ -79,6 +79,20 @@
           :aria-busy="report.loading"
         >
           <SalesTiles :report="data" :owner="data.employee" />
+          <SalesTargetsSection
+            :people="data.targets"
+            :currency="data.currency"
+            :error="data.errors.targets"
+            :note="
+              __(
+                'Targets set for {0} this month, against what they reached. Red is behind the month\'s pace.',
+                data.employee_name
+              )
+            "
+            :empty="
+              __('No targets were set for {0} this month.', data.employee_name)
+            "
+          />
           <SalesStagesSection :report="data" :owner="data.employee" />
           <SalesClientsSection
             :groups="data.clients ?? []"
@@ -109,6 +123,7 @@ import LucidePresentation from "~icons/lucide/presentation";
 import SalesClientsSection from "./sales/SalesClientsSection.vue";
 import SalesObservations from "./sales/SalesObservations.vue";
 import SalesStagesSection from "./sales/SalesStagesSection.vue";
+import SalesTargetsSection from "./sales/SalesTargetsSection.vue";
 import SalesTiles from "./sales/SalesTiles.vue";
 import SalesTrackerSection from "./sales/SalesTrackerSection.vue";
 import { monthLabel, type EmployeeReport } from "./sales/salesReport";

@@ -205,6 +205,26 @@ def overdue_cutoff(today=None):
     return cutoff
 
 
+def counted_to(last):
+    """The last day a period's figures count: its last day once it is over, else today. A
+    past month's report shows the month as it ended, not as things stand now."""
+    return min(getdate(last), getdate(nowdate()))
+
+
+def period_cutoff(last):
+    """overdue_cutoff for a period: today while it runs; for one that is over, the day after
+    its last day, so what was due by its end and not done by then is overdue."""
+    return overdue_cutoff(min(add_days(getdate(last), 1), getdate(nowdate())))
+
+
+def done_by(status, completed_on, last) -> bool:
+    """A task done by a period's end (`counted_to`): Completed, and completed on or before
+    that day. One completed with no date counts as done (nothing says when)."""
+    return status == "Completed" and not (
+        completed_on and getdate(completed_on) > counted_to(last)
+    )
+
+
 def due_on_working_day(due, content: bool = False) -> dict | None:
     """Where a due date on a day off goes: {"due": the new date, "reason": why the day is off,
     "was": the date picked}; None when it is a working day. A content task is due before its

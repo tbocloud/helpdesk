@@ -218,6 +218,7 @@ def build_employee(first, employee: str, fresh) -> dict:
         "summary": summary(overview),
         "pipeline": stage_rows(overview.get("pipeline") or []),
         "previous": None,
+        "targets": None,
         "clients": None,
         "tracker": None,
     }
@@ -228,6 +229,14 @@ def build_employee(first, employee: str, fresh) -> dict:
         report,
         [
             ("previous", lambda: previous_totals(bounds, employee, fresh)),
+            (
+                "targets",
+                lambda: people_targets(
+                    first,
+                    [{"user": employee, "full_name": report["employee_name"]}],
+                    fresh,
+                ),
+            ),
             ("clients", lambda: active_clients(report, employee)),
             ("tracker", lambda: tracker(bounds, employee)),
         ],
@@ -467,9 +476,14 @@ def sales_money(when: tuple, fresh) -> dict | None:
 
 
 def team_targets(first, fresh) -> list[dict]:
-    """Each person with targets this month: every target that counts something, with what
-    they reached, and every KPI with its state. People in name order."""
-    people = target_people()
+    """Everyone the signed-in person gives targets to, with their targets this month."""
+    return people_targets(first, target_people(), fresh)
+
+
+def people_targets(first, people: list[dict], fresh) -> list[dict]:
+    """Each of `people` ({user, full_name}) with targets this month: every target that
+    counts something, with what they reached, every KPI with its state, and who set
+    them. The callers decide whose targets the signed-in person may see."""
     targets = targets_for(first, [p["user"] for p in people])
     elapsed = month_elapsed(first)
     rows = []
@@ -507,6 +521,7 @@ def team_targets(first, fresh) -> list[dict]:
                 "full_name": person["full_name"],
                 "state": progress.get("state"),
                 "reason": progress.get("reason"),
+                "assigned_by_name": target.get("assigned_by_name"),
                 "criteria": criteria,
             }
         )
@@ -733,7 +748,10 @@ def head_observations(report: dict, overview: dict) -> list[dict]:
 CLIENT_ROWS = 12
 TRACKER_ROWS = 9
 TEAM_ROWS = 10
-TARGET_PEOPLE = 4
+# target cards side by side on a slide, and the targets in one card (a person with more
+# goes on in a second card)
+TARGET_PEOPLE = 2
+TARGET_ROWS = 10
 NOTES_PER_SLIDE = 6
 TILE_ACCENTS = (
     slides.PALETTE[0],
@@ -849,6 +867,28 @@ def deck(report: dict, title: str) -> dict:
             None: _("Note"),
         },
         "errors": report["errors"],
+        "target_pages": slides.pages(
+            [
+                {**card, "accent": slides.color(i)}
+                for i, p in enumerate(report["targets"] or [])
+                for card in target_cards(target_card(p, currency))
+            ],
+            TARGET_PEOPLE,
+        ),
+        "targets_note": _(
+            "Each person's targets for the month against what they reached. Red is "
+            "behind the month's pace."
+        )
+        if head
+        else _(
+            "{0}'s targets for the month against what they reached. Red is behind the "
+            "month's pace."
+        ).format(report["employee_name"]),
+        "targets_empty": _("Nobody has targets for this month.")
+        if head
+        else _("No targets were set for {0} this month.").format(
+            report["employee_name"]
+        ),
     }
     if head:
         result.update(head_deck(report))
@@ -914,10 +954,6 @@ def head_deck(report: dict) -> dict:
             ],
             TEAM_ROWS,
         ),
-        "target_pages": slides.pages(
-            [target_card(p, currency) for p in report["targets"] or []],
-            TARGET_PEOPLE,
-        ),
     }
 
 
@@ -962,11 +998,38 @@ def target_card(person: dict, currency: str) -> dict:
                 else (slides.PALETTE[7] if c["behind"] else slides.PALETTE[0]),
             }
         )
+    reached = sum(
+        1
+        for c in person["criteria"]
+        if c["value_type"] != "Text" and (c["percent"] or 0) >= 100
+    )
     return {
         "full_name": person["full_name"],
         "reason": person["reason"],
+        "reached": _("{0} reached").format(reached) if reached else "",
+        "assigned": _("Set by {0}").format(person["assigned_by_name"])
+        if person.get("assigned_by_name")
+        else "",
         "rows": rows,
     }
+
+
+def target_cards(card: dict) -> list[dict]:
+    """A person's card split every TARGET_ROWS targets, so every target is shown and
+    none runs out of its card; the cards after the first say they go on."""
+    chunks = slides.pages(card["rows"], TARGET_ROWS)
+    return [
+        {
+            **card,
+            "rows": rows,
+            "full_name": card["full_name"]
+            if i == 0
+            else _("{0} (continued)").format(card["full_name"]),
+            "reason": card["reason"] if i == 0 else None,
+            "reached": card["reached"] if i == 0 else "",
+        }
+        for i, rows in enumerate(chunks)
+    ]
 
 
 def client_lines(groups: list[dict]) -> list[dict]:

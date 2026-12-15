@@ -138,23 +138,30 @@
 {% endcall %}
 {% endfor %}
 
+{% endif %}
+
 <!-- targets against what was reached -->
 {% for page in d.target_pages %}
-{% call s.slide(d.eyebrow, _("Sales targets"), _("Each person's targets for the month against what they reached. Red is behind the month's pace."), d.foot) %}
+{% call s.slide(d.eyebrow, _("Sales targets"), d.targets_note, d.foot) %}
 {% if page %}
-<table class="cols gap-y">
-  {% for pair in page|batch(2) %}
+<table class="cols">
   <tr>
-    {% for p in pair %}
+    {% for p in page %}
     <td style="width: 50%">
-      <div class="card" style="height: 252px; border-top-color: #17657f">
-        <h3>{{ p.full_name|e }}</h3>
-        {% if p.reason %}<div class="muted">{{ p.reason|e }}</div>{% endif %}
-        {% for r in p.rows[:5] %}
-        <table style="margin-top: 8px">
+      <div class="card" style="height: 536px; border-top-color: {{ p.accent }}">
+        <table>
+          <tr style="height: 28px">
+            <td><h3 style="margin: 0">{{ p.full_name|e }}</h3></td>
+            <td class="num">{% if p.reached %}<span class="pill yes">{{ p.reached|e }}</span>{% endif %}</td>
+          </tr>
+        </table>
+        <div class="muted" style="font-size: 13px; height: 18px">{{ p.assigned|e }}</div>
+        {% if p.reason %}<div class="muted" style="margin-top: 6px">{{ p.reason|e }}</div>{% endif %}
+        {% for r in p.rows %}
+        <table style="margin-top: 9px">
           <tr>
-            <td style="font-size: 13.5px">{{ r.label|e }}</td>
-            <td class="num" style="font-size: 13.5px"><b>{{ r.text|e }}</b>{% if r.percent is not none and r.percent != 100 %} <span class="muted">· {{ r.percent }}%</span>{% endif %}</td>
+            <td style="font-size: 15px">{{ r.label|e }}</td>
+            <td class="num" style="font-size: 15px"><b>{{ r.text|e }}</b>{% if r.percent is not none and r.percent != 100 %} <span class="muted">· {{ r.percent }}%</span>{% endif %}</td>
           </tr>
         </table>
         {{ s.meter(r.percent, r.color) }}
@@ -162,18 +169,16 @@
       </div>
     </td>
     {% endfor %}
-    {% if pair|length == 1 %}<td></td>{% endif %}
+    {% if page|length == 1 %}<td></td>{% endif %}
   </tr>
-  {% endfor %}
 </table>
 {% elif d.errors.targets %}
 <div class="warn-box">{{ d.errors.targets|e }}</div>
 {% else %}
-<div class="card empty">{{ _("Nobody has targets for this month.")|e }}</div>
+<div class="card empty">{{ d.targets_empty|e }}</div>
 {% endif %}
 {% endcall %}
 {% endfor %}
-{% endif %}
 
 <!-- the clients still being won -->
 {% for page in d.client_pages %}

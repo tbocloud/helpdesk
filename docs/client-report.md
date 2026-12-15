@@ -111,8 +111,12 @@ built on `scored_posts` and `summarise`, the same rules as the Performance page)
 - **Deliverables**: posts due; **Published**, **On time**, **Missed**, **Upcoming**.
 - **Approvals**: posts by stage: in production (Idea to Manager Approved), waiting on the
   client (Client Review), changes requested, approved or scheduled, published.
-- **Tasks** of those posts: pending (not Completed or Cancelled) and overdue (pending, past
-  their expected end date).
+- **Tasks** of those posts: pending (not completed by the period's end) and overdue (pending,
+  past their expected end date by then).
+- A past period stands **as it ended** (2026-12-15): a post published after it was not out
+  then (missed, or upcoming when its day hadn't come), and a task completed after it was still
+  pending. Approvals by stage, the audience and Meta's post numbers are still as they are now
+  (the stage history isn't read; Meta's are as of the last sync).
 
 ## The PDF
 

@@ -106,6 +106,8 @@ export interface EmployeeReport extends Report {
   employee_name: string;
   /** the people a manager may pick; empty for a salesperson */
   people: { user: string; full_name: string }[];
+  /** this person's targets for the month: one entry, or none when nothing was set */
+  targets: PersonTargets[] | null;
 }
 
 export interface TargetRow {
@@ -123,6 +125,7 @@ export interface PersonTargets {
   full_name: string;
   state: string;
   reason: string | null;
+  assigned_by_name: string | null;
   criteria: TargetRow[];
 }
 
