@@ -8,6 +8,9 @@
   {% if card.kind == "donut" %}
     {% if card.data.total %}{{ s.donut(card.data, card.center or "") }}{% else %}
     <div class="empty">{{ card.empty|e }}</div>{% endif %}
+  {% elif card.kind == "columns" %}
+    {% if card.data.top %}{{ s.columns(card.data) }}{% else %}
+    <div class="empty">{{ card.empty|e }}</div>{% endif %}
   {% else %}
     {% if card.data %}{{ s.hbars(card.data) }}{% else %}
     <div class="empty">{{ card.empty|e }}</div>{% endif %}
@@ -27,9 +30,9 @@
   {% for row in slide.rows %}
   <tr>
     {% for t in row %}
-    <td>{{ s.tile(t.label, t.value, t.sub, t.accent, small=(slide.rows|length > 2)) }}</td>
+    <td>{{ s.tile(t.label, t.value, t.sub, t.accent, small=(slide.rows|length > 2), chip=t.chip, split=t.split) }}</td>
     {% endfor %}
-    {% for _ in range(4 - row|length) %}<td></td>{% endfor %}
+    {% for _ in range(slide.per_row - row|length) %}<td></td>{% endfor %}
   </tr>
   {% endfor %}
 </table>
@@ -43,7 +46,7 @@
 <table class="cols">
   <tr>
     {% for card in slide.cards %}
-    <td{% if slide.cards|length == 2 and card.kind == "donut" %} style="width: 46%"{% endif %}>{{ chart_card(card) }}</td>
+    <td{% if slide.cards|length == 2 and card.kind == "donut" %} style="width: 46%"{% endif %}>{{ chart_card(card, 520 if deck.large else 500) }}</td>
     {% endfor %}
   </tr>
 </table>
@@ -122,6 +125,32 @@
   </tr>
 </table>
 {% endfor %}
+{% endcall %}
+
+{% elif slide.kind == "heat" %}
+{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+{% if slide.grid.rows %}
+<div class="card" style="border-top-color: #17657f">
+  <table class="heat">
+    <tr>
+      <td class="day"></td>
+      {% for hour in slide.grid.hours %}<td class="hour">{{ hour|e }}</td>{% endfor %}
+    </tr>
+    {% for row in slide.grid.rows %}
+    <tr>
+      <td class="day">{{ row.day|e }}</td>
+      {% for cell in row.cells %}
+      {% if cell %}<td class="cell level-{{ cell.level }}">{{ cell.text|e }}</td>
+      {% else %}<td class="cell none">·</td>{% endif %}
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </table>
+  {% if slide.callout %}<div class="callout">{{ slide.callout|e }}</div>{% endif %}
+</div>
+{% else %}
+<div class="card empty">{{ slide.empty|e }}</div>
+{% endif %}
 {% endcall %}
 {% endif %}
 
