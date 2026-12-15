@@ -816,9 +816,7 @@ class HDContentPost(Document):
         }
         self.published_links = frappe.as_json(links) if links else None
         if links and self.published_url not in links.values():
-            self.published_url = links.get(self.channel) or next(
-                iter(links.values())
-            )
+            self.published_url = links.get(self.channel) or next(iter(links.values()))
 
     def validate_published(self):
         if self.status == "Published" and not self.published_url:
