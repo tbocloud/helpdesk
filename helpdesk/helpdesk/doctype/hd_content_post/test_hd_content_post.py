@@ -173,6 +173,32 @@ class TestHDContentPost(FrappeTestCase):
         post.save()
         self.assertFalse(post.published_on)
 
+    def test_each_platform_keeps_its_own_published_link(self):
+        post = make_content_post(
+            "Launch reel",
+            CUSTOMER,
+            status="Approved",
+            platforms="Instagram, Facebook, LinkedIn",
+            publish_on=now_datetime(),
+        )
+        post.status = "Published"
+        post.published_links = {
+            "Facebook": " https://facebook.com/p/1 ",
+            "Instagram": "https://instagram.com/p/1",
+            "LinkedIn": "  ",
+        }
+        post.save()
+
+        self.assertEqual(
+            frappe.parse_json(post.published_links),
+            {
+                "Facebook": "https://facebook.com/p/1",
+                "Instagram": "https://instagram.com/p/1",
+            },
+        )
+        # the single link everything else reads is the main platform's
+        self.assertEqual(post.published_url, "https://instagram.com/p/1")
+
     def test_reminder_only_for_unready_posts_due_soon(self):
         soon = add_to_date(now_datetime(), hours=24)
         due = make_content_post(

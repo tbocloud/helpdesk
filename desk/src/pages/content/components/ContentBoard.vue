@@ -513,14 +513,36 @@
                   class="flex flex-wrap items-center gap-2"
                   :aria-label="__('Platforms')"
                 >
-                  <li
-                    v-for="p in platformsOf(post)"
-                    :key="p"
-                    class="inline-flex h-7 items-center gap-1.5 rounded-full border border-outline-gray-2 bg-surface-base px-2.5 text-sm text-ink-gray-8"
-                  >
-                    <ChannelIcon :channel="p" class="size-[15px] shrink-0" />{{
-                      __(p)
-                    }}
+                  <li v-for="p in platformsOf(post)" :key="p">
+                    <!-- once live, each platform opens its own post -->
+                    <a
+                      v-if="
+                        post.status === 'Published' && publishedLinksOf(post)[p]
+                      "
+                      :href="publishedLinksOf(post)[p]"
+                      target="_blank"
+                      rel="noopener"
+                      :aria-label="__('Open the live post on {0}', __(p))"
+                      class="inline-flex h-7 items-center gap-1.5 rounded-full border border-outline-gray-2 bg-surface-base px-2.5 text-sm text-ink-gray-8 transition-colors hover:bg-surface-gray-2 hover:text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4"
+                    >
+                      <ChannelIcon
+                        :channel="p"
+                        class="size-[15px] shrink-0"
+                      />{{ __(p)
+                      }}<LucideExternalLink
+                        class="size-3 shrink-0 text-ink-gray-5"
+                        aria-hidden="true"
+                      />
+                    </a>
+                    <span
+                      v-else
+                      class="inline-flex h-7 items-center gap-1.5 rounded-full border border-outline-gray-2 bg-surface-base px-2.5 text-sm text-ink-gray-8"
+                    >
+                      <ChannelIcon
+                        :channel="p"
+                        class="size-[15px] shrink-0"
+                      />{{ __(p) }}
+                    </span>
                   </li>
                 </ul>
                 <span
@@ -872,6 +894,7 @@ import {
   MANAGER_SENDABLE,
   needsApprovalSoon,
   platformsOf,
+  publishedLinksOf,
   type RolePerson,
   TEAM_ROLES,
   type TeamRole,
