@@ -52,7 +52,17 @@ Carousel, Story, Grid Poster).
 in the month (or made in it, when they have no due date), cancelled ones left out
 (`MonthData.load_tasks`). *Completed* is status Completed; *on time* is completed on or
 before the due date, *delayed* after it; *pending* is not completed; *overdue* is pending
-and past its due date by the work calendar (`overdue_cutoff`).
+and past its due date by the work calendar (`period_cutoff`).
+
+A past month stands **as it ended** (2026-12-15, the owner: "in every report the month should
+show its correct value"): a task counts as completed only when it was completed by the month's
+last day (`work_calendar.done_by`), and overdue is judged the day after it
+(`work_calendar.period_cutoff`), so a task finished later was still open, and overdue, then.
+A post counts as published only when it went out by then (`content_performance.timing`'s
+`upto`). The month that runs counts to today, as before.
+Still read as they are now (no history kept, or not done yet): active campaigns, the monthly
+target (enabled packages), clients connected to Meta, engagement (Meta's lifetime numbers as of
+the last sync), leads, revisions and who is on a task.
 
 ## Client picker and drill-downs
 

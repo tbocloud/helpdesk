@@ -64,6 +64,21 @@ class TestContentPerformance(FrappeTestCase):
         )
         self.assertEqual(content_performance.timing(due_yesterday, today), "Missed")
 
+    def test_a_post_published_after_the_period_was_missed_in_it(self):
+        today = getdate()
+        last = add_days(today, -5)
+        post = frappe._dict(
+            status="Published",
+            publish_on=f"{add_days(last, -1)} 10:00:00",
+            published_on=f"{today} 10:00:00",
+        )
+        # as the period ended it wasn't out yet, and its day had gone
+        self.assertEqual(
+            content_performance.timing(post, add_days(last, 1), last), "Missed"
+        )
+        # counted to today it went out, late
+        self.assertEqual(content_performance.timing(post, today, today), "Late")
+
     def test_only_the_clients_change_requests_cost_points(self):
         post = make_content_post_due("Reworked", ACME, -1, writer=WRITER[0])
         # tests skip version history unless asked, and the score is read from it

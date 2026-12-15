@@ -4,8 +4,8 @@ an Excel download.
 
 The hub's own Projects, Tasks and Timesheets give the projects, their progress and the
 team's work; the ERP site gives the projects' amounts and payments (TBO Smart's
-hub_reports.get_project_finance). A project's status and progress are as of today; the
-team's tasks and hours are those of the chosen range. A figure the ERP site doesn't give
+hub_reports.get_project_finance). A project's status and payments are as of today; its
+tasks and hours, and the team's, stand as the chosen range ended (today while it runs). A figure the ERP site doesn't give
 reads as N/A with the reason, never as 0."""
 
 from collections import defaultdict
@@ -30,6 +30,7 @@ from helpdesk.api.hr_report import (
     ERP_API,
     HrMonth,
     erp_status,
+    logged_by,
     people_names,
     project_estimates,
     project_hours,
@@ -40,7 +41,7 @@ from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE
 from helpdesk.team_dashboard import assignees
-from helpdesk.work_calendar import overdue_cutoff
+from helpdesk.work_calendar import counted_to, done_by, period_cutoff
 
 NOT_ALLOWED = "The Project Head report is for project managers and team leads."
 MAX_RANGE_DAYS = 366
@@ -207,8 +208,11 @@ def build(filters: dict) -> dict:
     scope = own_projects(user)
     today = getdate(nowdate())
     everything = load_projects(scope)
-    tasks = load_project_tasks([p.name for p in everything])
-    logged = project_hours([p.name for p in everything]) if everything else {}
+    # tasks and hours as they stood at the range's end (today while it runs); the
+    # project's status and payments are today's
+    upto = counted_to(filters["last"])
+    tasks = load_project_tasks([p.name for p in everything], filters["last"])
+    logged = project_hours([p.name for p in everything], upto) if everything else {}
     for p in everything:
         p.stats = task_stats(tasks.get(p.name, []))
         p.state = state_of(p, logged.get(p.name, 0), today)
@@ -287,8 +291,10 @@ def load_projects(scope: set[str] | None) -> list:
     return projects
 
 
-def load_project_tasks(names: list[str]) -> dict[str, list[dict]]:
-    """{project: its tasks}, every one but cancelled and template ones, whenever due."""
+def load_project_tasks(names: list[str], last) -> dict[str, list[dict]]:
+    """{project: its tasks}, every one but cancelled and template ones, whenever due, as
+    they stood at the end of `last` (now while the range runs): done when completed by
+    then, overdue when due before then and not done."""
     if not names:
         return {}
     Task = frappe.qb.DocType("Task")
@@ -307,20 +313,23 @@ def load_project_tasks(names: list[str]) -> dict[str, list[dict]]:
         .where(Task.project.isin(names) & Task.status.notin(["Cancelled", "Template"]))
         .run(as_dict=True)
     )
-    cutoff = overdue_cutoff()
+    cutoff = period_cutoff(last)
     out = defaultdict(list)
     for r in rows:
-        done = r.status == "Completed"
+        done = done_by(r.status, r.completed_on, last)
         due = getdate(r.exp_end_date) if r.exp_end_date else None
         out[r.project].append(
             {
                 "name": r.name,
                 "subject": r.subject,
                 "priority": r.priority,
-                "status": r.status,
+                # completed after the range: it was still open then
+                "status": "Open" if r.status == "Completed" and not done else r.status,
                 "users": assignees(r._assign),
                 "due": str(due) if due else None,
-                "completed_on": str(r.completed_on) if r.completed_on else None,
+                "completed_on": str(r.completed_on)
+                if done and r.completed_on
+                else None,
                 "done": done,
                 "days_overdue": date_diff(cutoff, due)
                 if not done and due and due < cutoff
@@ -433,7 +442,8 @@ class ProjectPeriod(HrMonth):
         """Each person's estimated hours on their tasks of the range against the hours
         they logged on those tasks (whenever), and their pending tasks."""
         names = [t["name"] for t in self.tasks]
-        estimates, logged = task_estimates(names), task_hours(names)
+        estimates = task_estimates(names)
+        logged = task_hours(names, counted_to(self.last))
         for person in people:
             mine = [t["name"] for t in self.tasks if person["user"] in t["users"]]
             estimated = sum(estimates.get(name, 0) for name in mine)
@@ -456,8 +466,8 @@ def task_estimates(names: list[str]) -> dict[str, float]:
     }
 
 
-def task_hours(names: list[str]) -> dict[tuple[str, str], float]:
-    """{(task, person): hours they ever logged on it}."""
+def task_hours(names: list[str], upto=None) -> dict[tuple[str, str], float]:
+    """{(task, person): hours they logged on it}, by the end of `upto` when given."""
     if not names:
         return {}
     Log = frappe.qb.DocType("Timesheet Detail")
@@ -472,14 +482,15 @@ def task_hours(names: list[str]) -> dict[tuple[str, str], float]:
             (Log.parenttype == "Timesheet")
             & (Sheet.docstatus < 2)
             & Log.task.isin(names)
+            & logged_by(Log, upto)
         )
         .groupby(Log.task, Sheet.owner)
         .run()
     }
 
 
-def contributions(names: list[str]) -> dict[str, dict[str, float]]:
-    """{project: {person: hours they ever logged on it}}."""
+def contributions(names: list[str], upto=None) -> dict[str, dict[str, float]]:
+    """{project: {person: hours they logged on it}}, by the end of `upto` when given."""
     if not names:
         return {}
     Log = frappe.qb.DocType("Timesheet Detail")
@@ -494,6 +505,7 @@ def contributions(names: list[str]) -> dict[str, dict[str, float]]:
             (Log.parenttype == "Timesheet")
             & (Sheet.docstatus < 2)
             & Log.project.isin(names)
+            & logged_by(Log, upto)
         )
         .groupby(Log.project, Sheet.owner)
         .run()
@@ -547,7 +559,7 @@ def workload_analysis(people: list[dict]) -> dict:
 def project_rows(projects: list, logged: dict, period, erp, today) -> list[dict]:
     """Sections 2 and 3: each project's people, dates, progress, hours and payments."""
     names = [p.name for p in projects]
-    given = contributions(names)
+    given = contributions(names, counted_to(period.last))
     estimates = project_estimates(names) if names else {}
     in_range = defaultdict(lambda: defaultdict(float))
     for user, hours in period.hours.items():

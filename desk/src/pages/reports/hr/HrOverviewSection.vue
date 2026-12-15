@@ -222,9 +222,9 @@ const tiles = computed(() => {
       ...change(s.late, p.late, false),
     },
     {
-      label: __("Overdue now"),
+      label: __("Overdue"),
       value: numberText(s.overdue),
-      sub: __("still open past their due date"),
+      sub: __("not done by their due date, as the month ended"),
       icon: LucideHourglass,
       iconTone: (s.overdue ? "danger" : "neutral") as Tone,
       drill: "overdue" as OverviewDrill,

@@ -47,7 +47,7 @@ from helpdesk.tasky.permissions import CONTENT_DEPARTMENT, department_heads
 from helpdesk.team_dashboard import assignees, collect, people_info
 from helpdesk.team_dashboard import score as scoreboard_score
 from helpdesk.team_dashboard import send_backs, tally
-from helpdesk.work_calendar import overdue_cutoff
+from helpdesk.work_calendar import done_by, period_cutoff
 from helpdesk.work_reminders import SKIP
 
 # what a post type counts as; the team adds its own types, so they are matched by word
@@ -209,7 +209,7 @@ def dm_deck(report: dict) -> "slides.Deck":
             {
                 "label": _("Pending tasks"),
                 "value": t["pending"],
-                "sub": _("not completed yet"),
+                "sub": _("not completed as the month ended"),
             },
             {
                 "label": _("Overdue tasks"),
@@ -707,12 +707,13 @@ class MonthData:
             .run(as_dict=True)
         )
         sent_back = send_backs([r.name for r in rows])
-        cutoff = overdue_cutoff()
+        # a past month as it ended: done by its last day, overdue by then
+        cutoff = period_cutoff(self.last)
         tasks = []
         for r in rows:
-            done = r.status == "Completed"
+            done = done_by(r.status, r.completed_on, self.last)
             due = getdate(r.exp_end_date) if r.exp_end_date else None
-            completed = getdate(r.completed_on) if r.completed_on else None
+            completed = getdate(r.completed_on) if done and r.completed_on else None
             began = getdate(r.exp_start_date or r.creation)
             tasks.append(
                 {

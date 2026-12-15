@@ -102,6 +102,15 @@ class TestDmReport(FrappeTestCase):
         self.assertEqual(after["delayed"] - before["delayed"], 1)
         self.assertEqual(after["overdue"] - before["overdue"], 1)
 
+    def test_a_past_month_shows_its_tasks_as_they_were_at_its_end(self):
+        before = self.department()
+        # done only after the month ended: still open, and overdue, at its end
+        make_done_task(self.project, "Done later", DESIGNER, today(), self.day(5))
+        after = self.department()
+        self.assertEqual(after["assigned"] - before["assigned"], 1)
+        self.assertEqual(after["completed"] - before["completed"], 0)
+        self.assertEqual(after["overdue"] - before["overdue"], 1)
+
     def test_client_row(self):
         make_content_package(
             CUSTOMER, [("Instagram", "Post", 3), ("Instagram", "Reel", 1)], enabled=1

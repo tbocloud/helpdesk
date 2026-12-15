@@ -258,7 +258,7 @@ const COLUMNS: Column[] = [
   {
     key: "pending",
     tasks: { state: "pending" },
-    rule: __("Their tasks that are not done yet."),
+    rule: __("Their tasks not done as the month ended (today while it runs)."),
     label: __("Pending"),
     value: (p) => countText(p.tasks.pending),
   },
@@ -381,7 +381,7 @@ const COLUMNS: Column[] = [
     key: "change",
     tasks: {},
     rule: __("Their performance last month and this month. Their tasks:"),
-    label: __("Last month → now"),
+    label: __("Last month → this month"),
     value: changeText,
   },
 ];

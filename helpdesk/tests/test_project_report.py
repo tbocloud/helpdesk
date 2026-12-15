@@ -152,6 +152,17 @@ class TestProjectReport(FrappeTestCase):
         self.assertIsNone(row["payment_status"])
         self.assertIsNone(row["received"])
 
+    def test_tasks_and_hours_stand_at_the_ranges_end(self):
+        project = self.project("PR Later", end=add_days(today(), 30))
+        # done and logged only after the range: open, overdue and unlogged in it
+        make_done_task(project, "Done later", WORKER, today(), due=self.days[0])
+        run_as_user(WORKER, lambda: make_timesheet(project, 4, f"{today()} 10:00:00"))
+        row = self.row(self.report(), project)
+        self.assertEqual(
+            row["tasks"], {"total": 1, "completed": 0, "pending": 1, "overdue": 1}
+        )
+        self.assertEqual(row["actual_hours"], 0)
+
     def test_payments_from_the_erp_site(self):
         project = self.project("PR Paid", end=add_days(today(), 30))
         self.crm.lead_answers["get_project_finance"] = make_project_finance(
