@@ -36,6 +36,12 @@ forecast, quotations, invoices, payroll: {by_department, rows | null}, expenses:
   - invoices: paid, partly paid, unpaid or overdue, credit notes and cancelled (Return,
     Credit Note Issued, Cancelled).
 - `review`: section 9, four cards of figures this month and last month (below).
+- `division` / `all_divisions`: whose ERP site the figures are from (`scope()`). The
+  report asks the active division's site (docs/divisions.md), so switching division
+  switches the figures; the page names the division beside the company. On "All divisions"
+  it is still one site, the CRM connection's, not every division added up (each division
+  keeps its own accounts, in its own currency): the page says so in a notice under the
+  month and asks to switch division.
 - `unavailable`: what the ERP site doesn't give, with the reason; the page and the PDF say
   "Not available" with it, never 0.
 
@@ -46,6 +52,19 @@ column's `nameKey` and `partyText` in `financeReport.ts`; `client_name` in
 `finance_report.py`); an older ERP site without names shows the IDs. Rows are still matched
 by ID (a client's invoices in its panel).
 
+**Every figure is the month's own** (TBO Smart's API doc, §2.37). What happened in the
+month (quotations, invoices, payments, expenses, payroll, cash in and out) is what is dated
+in it. Balances are as they stood **at the month's end**: Outstanding, the ageing,
+Expected collections and Payables come from the ERP site's Payment Ledger up to the last day,
+so a payment made later doesn't change a past month, and last month's figure under each card
+is last month's own. An ERP site on an older TBO Smart still sends today's unpaid balances
+of invoices raised by then. Expected collections are the invoices falling due in the month
+and still unpaid at its end (invoices overdue from before are under Outstanding); a list's
+status (an invoice's Paid or Overdue) is its status now.
+
+A quotation to a lead shows the lead's organisation or name (ERPNext's own `customer_name`
+on the quotation), with the lead ID under it.
+
 Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_90`,
 `90_plus`, from `tbo_smart.api.finance.receivables.BUCKETS`).
 
@@ -54,8 +73,10 @@ Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_9
 1. **Monthly financial summary**: quotation value, invoices raised, amount invoiced,
    advances, amount collected (with its share of the month's invoicing), outstanding,
    expected collections, expenses, payroll, payables, net cash flow, cash and bank
-   (closing, with opening). Every card but Advances opens the rows behind it in a
-   slide-over (`SlideOver`).
+   (closing, with opening). Every card has an ⓘ hint (`StatTile`'s `hint`) saying where
+   its figure comes from, and every card but Advances opens the rows behind it in a
+   slide-over (`SlideOver`), whose sentence is that hint and whose "Last month" line is in
+   the card's units (money for amounts).
 2. **Receivables and collections by client**: invoiced, collected, outstanding, overdue,
    each ageing bucket and the oldest due date; a client opens its statement (its figures
    and the month's invoices to it). Follow-up dates and remarks: not available.
@@ -65,7 +86,8 @@ Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_9
 5. **Payroll**: by department (employees, gross, net); by person only with the ERP site's
    salary right, else marked restricted. By client/project and statutory deductions: not
    available (the HR report costs projects from timesheets).
-6. **Expenses**: claims, purchase bills, budget against spent, by category. Single expense
+6. **Expenses**: how many expense claims and purchase bills (counts: their amounts are in
+   the categories), budget against spent, by category. Single expense
    rows: not available.
 7. **Payables and upcoming payments**: unpaid supplier bills.
 8. **Cash flow and financial position**: opening, in, out, net, closing, by cash/bank

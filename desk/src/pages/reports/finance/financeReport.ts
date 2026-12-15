@@ -90,6 +90,10 @@ export interface FinanceReport {
   previous_month: string;
   months: string[];
   unavailable: Record<string, string>;
+  /** the active division whose ERP site the figures are from; null on "All divisions" */
+  division: string | null;
+  /** "All divisions": one ERP site's figures (the CRM connection's), not added up */
+  all_divisions: boolean;
   currency: string;
   company: string | null;
   access: { salaries: boolean };
