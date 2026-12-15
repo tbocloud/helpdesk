@@ -6,6 +6,7 @@
       </h2>
       <p class="text-p-sm text-ink-gray-6">
         {{
+          note ??
           __(
             "Each person's targets for the month against what they reached. Red is behind the month's pace."
           )
@@ -22,7 +23,7 @@
       v-else-if="!people?.length"
       class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-14 text-center text-p-sm text-ink-gray-6"
     >
-      {{ __("Nobody has targets for this month.") }}
+      {{ empty ?? __("Nobody has targets for this month.") }}
     </p>
     <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
       <div
@@ -42,6 +43,12 @@
             {{ __("{0} reached", String(reachedCount(person))) }}
           </span>
         </div>
+        <p
+          v-if="person.assigned_by_name"
+          class="-mt-1.5 text-p-xs text-ink-gray-6"
+        >
+          {{ __("Set by {0}", person.assigned_by_name) }}
+        </p>
         <p v-if="person.reason" class="text-p-sm text-ink-gray-6">
           {{ person.reason }}
         </p>
@@ -81,6 +88,9 @@ const props = defineProps<{
   people: PersonTargets[] | null;
   currency: string;
   error?: string;
+  /** the line under the heading, and the words when nobody has targets */
+  note?: string;
+  empty?: string;
 }>();
 const headingId = useId();
 
