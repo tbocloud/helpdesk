@@ -706,7 +706,10 @@ def head_observations(report: dict, overview: dict) -> list[dict]:
 CLIENT_ROWS = 12
 TRACKER_ROWS = 9
 TEAM_ROWS = 10
-TARGET_PEOPLE = 4
+# target cards side by side on a slide, and the targets in one card (a person with more
+# goes on in a second card)
+TARGET_PEOPLE = 2
+TARGET_ROWS = 10
 NOTES_PER_SLIDE = 6
 TILE_ACCENTS = (
     slides.PALETTE[0],
@@ -886,7 +889,11 @@ def head_deck(report: dict) -> dict:
             TEAM_ROWS,
         ),
         "target_pages": slides.pages(
-            [target_card(p, currency) for p in report["targets"] or []],
+            [
+                {**card, "accent": slides.color(i)}
+                for i, p in enumerate(report["targets"] or [])
+                for card in target_cards(target_card(p, currency))
+            ],
             TARGET_PEOPLE,
         ),
     }
@@ -933,11 +940,35 @@ def target_card(person: dict, currency: str) -> dict:
                 else (slides.PALETTE[7] if c["behind"] else slides.PALETTE[0]),
             }
         )
+    reached = sum(
+        1
+        for c in person["criteria"]
+        if c["value_type"] != "Text" and (c["percent"] or 0) >= 100
+    )
     return {
         "full_name": person["full_name"],
         "reason": person["reason"],
+        "reached": _("{0} reached").format(reached) if reached else "",
         "rows": rows,
     }
+
+
+def target_cards(card: dict) -> list[dict]:
+    """A person's card split every TARGET_ROWS targets, so every target is shown and
+    none runs out of its card; the cards after the first say they go on."""
+    chunks = slides.pages(card["rows"], TARGET_ROWS)
+    return [
+        {
+            **card,
+            "rows": rows,
+            "full_name": card["full_name"]
+            if i == 0
+            else _("{0} (continued)").format(card["full_name"]),
+            "reason": card["reason"] if i == 0 else None,
+            "reached": card["reached"] if i == 0 else "",
+        }
+        for i, rows in enumerate(chunks)
+    ]
 
 
 def client_lines(groups: list[dict]) -> list[dict]:
