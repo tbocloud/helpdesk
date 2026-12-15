@@ -154,6 +154,42 @@ class TestLeadNumbers(FrappeTestCase):
         self.assertFalse(result["email_filled"])
         self.sent("add_note")
 
+    def test_contact_notes_leave_the_timeline_for_the_contacts(self):
+        call = {"kind": "call", "text": "Connected"}
+        detail = leads_api.add_contacts(
+            {
+                "timeline": [
+                    {
+                        "kind": "note",
+                        "at": "2026-12-15 10:00:00",
+                        "who_name": "Asha",
+                        "text": f"New contact: Ravi Menon\nNumber: {NEW}\n"
+                        "Company: tbo\nRemarks: Accounts head\nsees the bills",
+                    },
+                    call,
+                    {"kind": "note", "text": "Spoke to the owner"},
+                    {"kind": "ai", "text": "New contact: not a note"},
+                ]
+            }
+        )
+        self.assertEqual(
+            detail["contacts"],
+            [
+                {
+                    "name": "Ravi Menon",
+                    "number": NEW,
+                    "company": "tbo",
+                    "remarks": "Accounts head\nsees the bills",
+                    "added_by": "Asha",
+                    "added_on": "2026-12-15 10:00:00",
+                }
+            ],
+        )
+        self.assertEqual(
+            [e.get("text") for e in detail["timeline"]],
+            ["Connected", "Spoke to the owner", "New contact: not a note"],
+        )
+
     def test_a_contact_needs_a_name(self):
         with self.assertRaises(frappe.ValidationError):
             leads_api.add_lead_contact("LEAD-1", "  ", number=NEW)

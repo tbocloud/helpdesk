@@ -918,7 +918,7 @@ def get_lead(name: str) -> dict:
         detail["documents"] = apply_department_documents(
             name, detail["documents"], lead["tbo_department"]
         )
-    return add_whatsapp_box(detail)
+    return add_whatsapp_box(add_contacts(detail))
 
 
 # --- the Documents box per lead department -----------------------------------------------
@@ -1060,6 +1060,63 @@ def apply_department_documents(lead: str, chain: dict, department: str) -> dict:
             "A step this department doesn't use is still open. Ask a manager to skip it."
         )
     return chain
+
+
+# what add_lead_contact writes on each line of its note, and the key it is read back under
+CONTACT_FIELDS = (
+    ("Number", "number"),
+    ("Email", "email"),
+    ("Company", "company"),
+    ("Remarks", "remarks"),
+)
+
+
+def add_contacts(detail: dict) -> dict:
+    """The notes add_lead_contact wrote come off the timeline and become the lead's
+    `contacts`, newest first: [{name, number, email, company, remarks, added_by, added_on}].
+    The ERP site has nowhere else to keep a second person on a number (docs/leads.md,
+    "One lead per number")."""
+    contacts, timeline = [], []
+    for entry in detail.get("timeline") or []:
+        contact = read_contact_note(entry) if entry.get("kind") == "note" else None
+        if contact:
+            contacts.append(contact)
+        else:
+            timeline.append(entry)
+    detail["timeline"] = timeline
+    detail["contacts"] = contacts
+    return detail
+
+
+def read_contact_note(entry: dict) -> dict | None:
+    """The contact a "New contact: <name>" note holds, or None for any other note. The note
+    was written in its author's language, so the English and the translated labels are read."""
+    lines = [line.strip() for line in (entry.get("text") or "").splitlines()]
+    heads = {"New contact: {0}", _("New contact: {0}")}
+    prefixes = {head.split("{0}")[0] for head in heads}
+    first = lines[0] if lines else ""
+    prefix = next((p for p in prefixes if first.startswith(p)), None)
+    if not prefix or not first[len(prefix) :].strip():
+        return None
+    labels = {}
+    for label, key in CONTACT_FIELDS:
+        labels[label.lower()] = key
+        labels[_(label).lower()] = key
+    contact = {
+        "name": first[len(prefix) :].strip(),
+        "added_by": entry.get("who_name") or entry.get("who"),
+        "added_on": entry.get("at"),
+    }
+    key = None
+    for line in lines[1:]:
+        label, _sep, value = line.partition(":")
+        if labels.get(label.strip().lower()):
+            key = labels[label.strip().lower()]
+            contact[key] = value.strip()
+        elif key and line:
+            # remarks typed over several lines go on with the field above them
+            contact[key] = f"{contact[key]}\n{line}".strip()
+    return {k: v for k, v in contact.items() if v}
 
 
 def add_whatsapp_box(detail: dict) -> dict:

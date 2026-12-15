@@ -316,6 +316,10 @@
                 @changed="detail.reload()"
               />
             </section>
+            <LeadContacts
+              v-if="data.contacts?.length"
+              :contacts="data.contacts"
+            />
             <section
               class="rounded-xl border border-outline-gray-2 bg-surface-base p-4"
               :aria-label="__('Details')"
@@ -731,6 +735,7 @@ import HandoverDialog from "./HandoverDialog.vue";
 import LeadAttachments from "./LeadAttachments.vue";
 import LeadAISuggests from "./LeadAISuggests.vue";
 import LeadNumbers from "./LeadNumbers.vue";
+import LeadContacts from "./LeadContacts.vue";
 import LeadCallEntry from "./LeadCallEntry.vue";
 import LeadCopyNotice from "./LeadCopyNotice.vue";
 import LucideScrollText from "~icons/lucide/scroll-text";

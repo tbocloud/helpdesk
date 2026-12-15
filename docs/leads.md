@@ -262,7 +262,8 @@ stage is offered every stage the ERP site allows); the done steps keep their tic
 **Stage: Contacted** button that opens the same dialog. Left: the AI suggests and WhatsApp cards
 and the **Activity** timeline with the add-note box. Right (first on a phone): the duplicate
 notice (unchanged: Open and Merge), **Next step** (the follow-up date), **Numbers**
-(`LeadNumbers.vue`, old and wrong numbers struck through), **Details**, then place, photos,
+(`LeadNumbers.vue`, old and wrong numbers struck through), **Contacts** (`LeadContacts.vue`,
+only when the lead has one: see [One lead per number](#one-lead-per-number)), **Details**, then place, photos,
 attachments, why call, quotations and proposals.
 
 **By stage cards.** Above the list on every list tab but Follow-up (which has its own cards for
@@ -1019,6 +1020,13 @@ numbers, old and wrong ones too.
   fills it; if the ERP site refuses that email the contact is still added and the toast says so.
   A note is the place because a lead keeps a number once (TBO Smart refuses "This lead already
   has …"), so there is no number row to put a second person's name on.
+  The note is not shown in Activity (2026-12-15): `get_lead` takes every "New contact: …" note
+  off the timeline (`add_contacts` / `read_contact_note` in `helpdesk/api/leads.py`) and sends it
+  as `contacts` (`name, number, email, company, remarks, added_by, added_on`, newest first). The
+  lead page shows them in a **Contacts** card under Numbers: name, a tap-to-call number, email,
+  company, remarks and who added them when. The labels are read in English and in the author's
+  language; a line without a label (remarks over several lines) goes on with the field above it.
+  The ERP site still keeps them as notes, so its desk and TBO AI see them there.
 - *Edit lead:* changing the Mobile to a number another lead has stops the save the same way. The
   lead's own number, even one it shares with an old duplicate, saves as before.
 - *Add number:* a number another lead has is shown with that lead and Save is off.
