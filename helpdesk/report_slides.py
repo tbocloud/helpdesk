@@ -43,6 +43,9 @@ STAGE_COLORS = {
 }
 DONUT_RADIUS = 84
 DONUT_WIDTH = 34
+# the column chart's plot, under which every seventh day's date is written
+COLUMNS_HEIGHT = 300
+COLUMNS_LABELS = 28
 
 
 def color(index: int) -> str:
@@ -144,14 +147,20 @@ class Deck:
     worded by the caller (translated, numbers formatted); the deck only lays them out.
 
     Slide kinds: `cover`, `tiles` (number cards, with an optional chart under them),
-    `charts` (two chart cards side by side: a ring or bars each), `table` (split over
-    as many slides as it needs), `review` (cards of this month against last), `notes`."""
+    `charts` (up to three chart cards side by side: a ring, bars or columns each),
+    `table` (split over as many slides as it needs), `review` (cards of this month
+    against last), `notes`, `heat` (a weekday by time-of-day grid).
+
+    `large` sets the type at presentation size (the Client report, which is shown to
+    the client), with fewer table rows to a slide to make room."""
 
     TABLE_ROWS = 11
+    LARGE_TABLE_ROWS = 8
 
-    def __init__(self, eyebrow: str, foot: str):
+    def __init__(self, eyebrow: str, foot: str, large: bool = False):
         self.eyebrow = eyebrow
         self.foot = foot
+        self.large = large
         self.slides: list[dict] = []
 
     def add(self, kind: str, title: str = "", note: str | None = None, **parts):
@@ -162,18 +171,28 @@ class Deck:
         """`hero`: up to four (label, value) headline numbers."""
         return self.add("cover", title, kicker=kicker, lede=lede, hero=hero[:4])
 
-    def tiles(self, title: str, note: str | None, tiles: list[dict], chart=None):
-        """`tiles`: {label, value, sub?, tone?}, four to a row; `chart` an optional
-        {title, kind, data} card under them."""
+    def tiles(
+        self,
+        title: str,
+        note: str | None,
+        tiles: list[dict],
+        chart=None,
+        per_row: int = 4,
+    ):
+        """`tiles`: {label, value, sub?, tone?, chip?, split?}, `per_row` to a row;
+        `chip` a change beside the value ({text, tone}), `split` the value's parts under
+        it ({label, value, color, chip?}); `chart` an optional {title, kind, data} card
+        under them."""
         for i, tile in enumerate(tiles):
             tile.setdefault("sub", "")
             tile["accent"] = TONE_COLORS[tile["tone"]] if tile.get("tone") else color(i)
-        rows = [tiles[i : i + 4] for i in range(0, len(tiles), 4)]
-        return self.add("tiles", title, note, rows=rows, chart=chart)
+        rows = [tiles[i : i + per_row] for i in range(0, len(tiles), per_row)]
+        return self.add("tiles", title, note, rows=rows, chart=chart, per_row=per_row)
 
     def charts(self, title: str, note: str | None, *cards: dict):
-        """Up to two chart cards: {title, kind: "donut" | "bars", data, center?}."""
-        return self.add("charts", title, note, cards=[c for c in cards if c][:2])
+        """Up to three chart cards: {title, kind: "donut" | "bars" | "columns", data,
+        center?, accent?, empty}."""
+        return self.add("charts", title, note, cards=[c for c in cards if c][:3])
 
     def table(
         self,
@@ -186,7 +205,8 @@ class Deck:
     ):
         """`columns`: {key, label, num?}; `rows`: dicts of words. One slide per `size`
         rows; a single slide saying `empty` when there are none."""
-        for page in pages(rows, size or self.TABLE_ROWS):
+        size = size or (self.LARGE_TABLE_ROWS if self.large else self.TABLE_ROWS)
+        for page in pages(rows, size):
             self.add("table", title, note, columns=columns, rows=page, empty=empty)
         return self
 
@@ -202,6 +222,11 @@ class Deck:
         for page in pages(items, 6):
             self.add("notes", title, note, entries=page, labels=labels)
         return self
+
+    def heat(self, title: str, note: str | None, grid: dict, callout: str, empty: str):
+        """`grid`: {hours: [label], rows: [{day, cells: [{level, text} | None]}]}, each
+        cell's `level` 0 to 3, from the faintest shade; `callout` a line under it."""
+        return self.add("heat", title, note, grid=grid, callout=callout, empty=empty)
 
 
 def bar_chart(rows: list[tuple], top: float | None = None) -> list[dict]:
@@ -220,6 +245,44 @@ def bar_chart(rows: list[tuple], top: float | None = None) -> list[dict]:
         ],
         top=top,
     )
+
+
+def columns(
+    values: list,
+    labels: list[str],
+    fill: str,
+    width: int,
+    plot: int = COLUMNS_HEIGHT,
+    mark_every: int = 7,
+) -> dict:
+    """A column per value, as SVG rectangles `width` wide and `plot` tall at the
+    largest, each `mark_every`th labelled under its column (the first from its left
+    edge, so it isn't cut); a day of 0 gets no column but keeps its place."""
+    top = max((flt(v) for v in values), default=0)
+    step = width / len(values) if values else 0
+    gap = min(step * 0.25, 4)
+    bars = []
+    for i, (value, label) in enumerate(zip(values, labels)):
+        height = round(flt(value) * plot / top, 1) if top else 0
+        bars.append(
+            {
+                "x": round(i * step + gap / 2, 1),
+                "y": round(plot - height, 1),
+                "w": round(step - gap, 1),
+                "h": height,
+                "label": label if i % mark_every == 0 else "",
+                "anchor": "start" if i == 0 else "middle",
+                "mid": round(gap / 2 if i == 0 else i * step + step / 2, 1),
+            }
+        )
+    return {
+        "width": width,
+        "plot": plot,
+        "height": plot + COLUMNS_LABELS,
+        "fill": fill,
+        "top": top,
+        "bars": bars,
+    }
 
 
 def whole(amount, currency) -> str:

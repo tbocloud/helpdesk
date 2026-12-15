@@ -420,6 +420,9 @@
       table.note td.bar.danger {
         background: #c81e1e;
       }
+      table.note td.bar.info {
+        background: #1d4ed8;
+      }
       table.note td.text {
         padding: 13px 18px;
         font-size: 15px;
@@ -445,9 +448,201 @@
         color: #64748b;
         font-size: 16px;
       }
+      /* a change on the period before, beside a number */
+      .chip {
+        display: inline-block;
+        vertical-align: middle;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1.5;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .chip.success {
+        background: #dcfce7;
+        color: #047857;
+      }
+      .chip.danger {
+        background: #fee2e2;
+        color: #b91c1c;
+      }
+      .chip.neutral {
+        background: #eef2f7;
+        color: #475569;
+      }
+      /* a number card's parts, under its figure */
+      table.split {
+        margin-top: 12px;
+        border-top: 1px solid #e2e8f0;
+      }
+      table.split td {
+        padding: 6px 0 0;
+        font-size: 14px;
+        white-space: nowrap;
+      }
+      table.split td.num {
+        padding-left: 10px;
+      }
+      svg .axis {
+        font-size: 12px;
+        fill: #64748b;
+      }
+      /* the best-time grid: four shades of the brand teal, the number in every cell */
+      table.heat {
+        border-collapse: separate;
+        border-spacing: 4px;
+        table-layout: fixed;
+      }
+      table.heat td {
+        text-align: center;
+        font-size: 14px;
+        padding: 10px 0;
+        border-radius: 6px;
+        font-variant-numeric: tabular-nums;
+      }
+      table.heat td.day {
+        width: 70px;
+        text-align: left;
+        font-weight: 700;
+        color: #334155;
+      }
+      table.heat td.hour {
+        color: #64748b;
+        font-size: 12px;
+        padding: 4px 0;
+      }
+      table.heat td.none {
+        background: #f8fafc;
+        color: #cbd5e1;
+      }
+      table.heat td.level-0 {
+        background: #e0eef3;
+        color: #0f172a;
+      }
+      table.heat td.level-1 {
+        background: #a9d2df;
+        color: #0f172a;
+      }
+      table.heat td.level-2 {
+        background: #3f8aa5;
+        color: #ffffff;
+        font-weight: 700;
+      }
+      table.heat td.level-3 {
+        background: #17657f;
+        color: #ffffff;
+        font-weight: 700;
+      }
+      .callout {
+        margin-top: 14px;
+        background: #e0eef3;
+        color: #0f3f50;
+        border-radius: 10px;
+        padding: 12px 16px;
+        font-size: 15px;
+      }
+      /* presentation size (Deck(large=True)): the type a room can read */
+      .large .head h2 {
+        font-size: 36px;
+      }
+      .large .head p {
+        font-size: 18px;
+      }
+      .large .eyebrow {
+        font-size: 14px;
+      }
+      .large .foot {
+        font-size: 13px;
+      }
+      .large .card h3,
+      .large .tile .label {
+        font-size: 15px;
+      }
+      .large .tile .value {
+        font-size: 48px;
+      }
+      .large .tile.small .value {
+        font-size: 36px;
+      }
+      .large .tile .sub {
+        font-size: 17px;
+      }
+      .large .chip {
+        font-size: 16px;
+        padding: 3px 11px;
+      }
+      .large table.split td {
+        font-size: 18px;
+        padding-top: 8px;
+      }
+      .large table.split .chip {
+        font-size: 14px;
+        padding: 1px 8px;
+      }
+      .large .legend td,
+      .large .bars td {
+        font-size: 18px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+      }
+      .large .bars .track,
+      .large .bars .fill {
+        height: 22px;
+      }
+      /* names and figures as wide as their words, the bar takes the rest */
+      .large .bars .name,
+      .large .bars .amount {
+        width: 1%;
+      }
+      .large .swatch {
+        width: 14px;
+        height: 14px;
+      }
+      .large svg .axis {
+        font-size: 15px;
+      }
+      .large table.data th {
+        font-size: 14px;
+        padding: 12px 14px;
+      }
+      .large table.data td {
+        font-size: 18px;
+        padding: 11px 14px;
+      }
+      .large table.note {
+        margin-bottom: 10px;
+      }
+      .large table.note td.text {
+        font-size: 19px;
+        padding: 11px 20px;
+      }
+      .large .tag {
+        font-size: 13px;
+      }
+      .large table.heat td {
+        font-size: 17px;
+        padding: 10px 0;
+      }
+      .large table.heat td.hour {
+        font-size: 15px;
+      }
+      .large .callout {
+        font-size: 18px;
+      }
+      .large .empty {
+        font-size: 20px;
+      }
+      .large .cover .lede {
+        font-size: 24px;
+      }
+      .large .cover .hero .label {
+        font-size: 15px;
+      }
     </style>
   </head>
-  <body>
+  <body{% if deck is defined and deck.large %} class="large"{% endif %}>
     {% block slides %}{% endblock %}
     {% if auto_print %}
     <script>

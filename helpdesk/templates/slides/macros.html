@@ -56,12 +56,41 @@
 </div>
 {%- endmacro %}
 
-{% macro tile(label, value, sub="", accent="#1d4ed8", small=False) -%}
+{# a number card; `chip` a change beside the value ({text, tone}), `split` the value's
+   parts under it ({label, value, color, chip?}) #}
+{% macro tile(label, value, sub="", accent="#1d4ed8", small=False, chip=None, split=None) -%}
 <div class="card tile{% if small %} small{% endif %}" style="border-top-color: {{ accent }}">
   <div class="label">{{ label|e }}</div>
-  <div class="value" style="color: {{ accent }}">{{ value|e }}</div>
+  <div class="value" style="color: {{ accent }}">{{ value|e }}{% if chip %} {{ change_chip(chip) }}{% endif %}</div>
   <div class="sub">{{ sub|e }}</div>
+  {% if split %}
+  <table class="split">
+    {% for part in split %}
+    <tr>
+      <td><span class="swatch" style="background: {{ part.color }}"></span>{{ part.label|e }}</td>
+      <td class="num"><b>{{ part.value|e }}</b></td>
+      <td class="num" style="width: 1%">{% if part.chip %}{{ change_chip(part.chip) }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
 </div>
+{%- endmacro %}
+
+{# a change on the period before: its arrow and sign in words, the colour only adds to it #}
+{% macro change_chip(chip) -%}
+<span class="chip {{ chip.tone or 'neutral' }}">{{ chip.text|e }}</span>
+{%- endmacro %}
+
+{# columns from helpdesk.report_slides.columns: one per day, every seventh dated #}
+{% macro columns(chart) -%}
+<svg width="{{ chart.width }}" height="{{ chart.height }}" viewBox="0 0 {{ chart.width }} {{ chart.height }}">
+  <line x1="0" y1="{{ chart.plot }}" x2="{{ chart.width }}" y2="{{ chart.plot }}" stroke="#cbd5e1" stroke-width="1" />
+  {% for b in chart.bars %}
+  {% if b.h %}<rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="2" fill="{{ chart.fill }}" />{% endif %}
+  {% if b.label %}<text x="{{ b.mid }}" y="{{ chart.height - 6 }}" text-anchor="{{ b.anchor }}" class="axis">{{ b.label|e }}</text>{% endif %}
+  {% endfor %}
+</svg>
 {%- endmacro %}
 
 {# a ring chart with the total in its middle, and its legend beside it #}

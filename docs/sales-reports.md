@@ -97,14 +97,18 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - **The company letterhead** (the site's default Letter Head, `report_brand`): its header and
   footer across the cover, and the header small in the top-right corner of every other
   slide (the owner asked for it on every report, 2026-12-14). Without a Letter Head the cover
-  is plain teal. `send_report_pdf` puts `brand` in every report's context, so the A4 reports
-  (client report, division overview) print it too, through
-  `helpdesk/templates/report_letterhead.html`.
-- **Any report's deck**: `report_slides.Deck` collects slides (`cover`, `tiles`, `charts` with
-  a ring or bars per card, `table` split over slides, `review`, `notes`) worded by the
-  caller (a table row's `_tone_<key>` colours a cell, `_sub_<key>` adds a small grey line
-  under it, such as a client's ID under its name), and `send_deck` renders them with `helpdesk/templates/slides/deck.html`. The HR,
-  Finance, Digital Marketing and Project Head downloads use it.
+  is plain teal. `send_report_pdf` puts `brand` in every report's context, so the A4
+  division overview prints it too, through `helpdesk/templates/report_letterhead.html`.
+- **Any report's deck**: `report_slides.Deck` collects slides (`cover`, `tiles` (number
+  cards, `per_row` to a row, each with an optional change chip and a split by part),
+  `charts` with up to three cards of a ring, bars or day-by-day columns, `table` split over
+  slides, `review`, `notes`, `heat` (a weekday by time-of-day grid)) worded by the caller
+  (a table row's `_tone_<key>` colours a cell, `_sub_<key>` adds a small grey line under
+  it, such as a client's ID under its name), and `send_deck` renders them with
+  `helpdesk/templates/slides/deck.html`. `Deck(large=True)` sets the type at presentation
+  size (18px body, 48px figures) with eight table rows to a slide: the Client report, shown
+  to clients, uses it. The HR, Finance, Digital Marketing, Project Head and Client report
+  downloads use the deck.
 - **Slides**: a cover with the four headline numbers; At a glance (the seven number cards,
   where the leads stand, the month's work from new lead to won); Leads by stage (a ring and
   bars, in the ERP site's stage colours); for the Sales Head report Sales (money cards, won
@@ -122,7 +126,7 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - `helpdesk/api/sales_report.py`: endpoints, the reports, observations, the deck.
 - `helpdesk/report_slides.py`, `helpdesk/templates/slides/` (`base.html`, `macros.html`,
   `deck.html`): the shared slide deck; `helpdesk/templates/report_letterhead.html`: the
-  letterhead on the A4 reports.
+  letterhead on the A4 division overview.
 - `helpdesk/templates/sales_report_pdf.html`: the sales decks.
 - `desk/src/pages/reports/SalesEmployeeReport.vue`, `SalesHeadReport.vue`, and
   `desk/src/pages/reports/sales/`: the pages and their sections (`SalesTiles`,
