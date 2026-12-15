@@ -360,6 +360,17 @@ export function leadTypes(options: LeadOptions | null | undefined): string[] {
   return options?.lead_types?.length ? options.lead_types : FALLBACK_LEAD_TYPES;
 }
 
+/** Another person on the lead's number, added from New lead with Add as contact. */
+export interface LeadContact {
+  name: string;
+  number?: string;
+  email?: string;
+  company?: string;
+  remarks?: string;
+  added_by?: string;
+  added_on?: string;
+}
+
 /** One entry of a lead's timeline, newest first (TBO Smart's hub-leads-api.md). */
 export interface LeadTimelineEntry {
   /** ai: what TBO AI did on the lead (read it, planned a follow-up, …) */
@@ -510,6 +521,8 @@ export interface LeadDetail {
       won_refused?: string | null;
     };
   timeline: LeadTimelineEntry[];
+  /** the people added with Add as contact (notes the hub takes off the timeline), newest first */
+  contacts?: LeadContact[];
   quotations: LeadQuotation[];
   /** the lead's proposals (empty while proposals are off on the ERP site) */
   proposals?: ProposalRow[];
