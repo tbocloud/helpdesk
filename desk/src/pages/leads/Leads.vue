@@ -172,8 +172,10 @@
             :owner="filters.owner"
           />
 
+          <!-- overflow-clip, not hidden: it rounds the corners without becoming a scroll box,
+               which would keep the bulk bar below from sticking -->
           <section
-            class="overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
+            class="overflow-clip rounded-xl border border-outline-gray-2 bg-surface-base"
             :aria-label="__('Leads')"
           >
             <!-- one toolbar: search, the filters people use most, the rest behind More filters -->
@@ -413,10 +415,11 @@
               </Button>
             </div>
 
-            <!-- bulk actions on the leads picked -->
+            <!-- bulk actions on the leads picked; it stays at the top of the screen while the list
+                 scrolls, so Send mail is in view after ticking a lead further down -->
             <div
               v-if="canCategorise && selected.size"
-              class="flex flex-wrap items-center gap-3 bg-surface-gray-10 px-4 py-2.5 text-[13px] text-ink-base md:px-4"
+              class="sticky top-0 z-20 flex flex-wrap items-center gap-3 bg-surface-gray-10 px-4 py-2.5 text-[13px] text-ink-base shadow-md md:px-4"
             >
               <strong class="tabular-nums" aria-live="polite">{{
                 allMatching
@@ -583,7 +586,7 @@
                           :model-value="allPicked"
                           :label="__('Select all leads on this page')"
                           class="[&_label]:sr-only"
-                          @update:model-value="togglePage"
+                          @update:model-value="(on) => pickPage(!!on)"
                         />
                       </th>
                       <th scope="col" class="px-3 first:pl-4 md:first:pl-4">
@@ -645,7 +648,7 @@
                           :model-value="selected.has(row.name)"
                           :label="__('Select {0}', row.lead_name || row.name)"
                           class="[&_label]:sr-only"
-                          @update:model-value="toggleRow(row)"
+                          @update:model-value="(on) => pickRow(row, !!on)"
                         />
                       </td>
                       <td
@@ -1415,9 +1418,12 @@ const showMail = ref(false);
 function clearSelection() {
   pickedRows.value = new Map();
 }
-function toggleRow(row: LeadRow) {
+// set, never flipped: frappe-ui's Checkbox reports one click twice (its defineModel and an
+// explicit emit), and a flip would pick the lead and let it go again
+function pickRow(row: LeadRow, on: boolean) {
   const next = new Map(pickedRows.value);
-  if (!next.delete(row.name)) next.set(row.name, row);
+  if (on) next.set(row.name, row);
+  else next.delete(row.name);
   pickedRows.value = next;
 }
 const allPicked = computed(
@@ -1426,11 +1432,10 @@ const allPicked = computed(
     data.value.rows.every((r) => selected.value.has(r.name))
 );
 // the header box picks every lead on this page, or lets them all go
-function togglePage() {
+function pickPage(on: boolean) {
   const next = new Map(pickedRows.value);
-  const all = allPicked.value;
   (data.value?.rows ?? []).forEach((row) =>
-    all ? next.delete(row.name) : next.set(row.name, row)
+    on ? next.set(row.name, row) : next.delete(row.name)
   );
   pickedRows.value = next;
 }
