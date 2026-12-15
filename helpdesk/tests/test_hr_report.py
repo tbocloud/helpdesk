@@ -100,6 +100,13 @@ class TestHrReport(FrappeTestCase):
         self.assertEqual(p["compliance_pct"], round(100 / (len(self.days) - 1)))
         self.assertIsNone(p["salary"])
 
+    def test_a_past_month_shows_its_tasks_as_they_were_at_its_end(self):
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+        # due in the month, done only after it ended: open and overdue at its end
+        make_done_task(self.project, "Done later", WORKER, today(), due=self.days[0])
+        p = self.person(self.report())
+        self.assertEqual((p["assigned"], p["completed"], p["overdue"]), (1, 0, 1))
+
     def test_someone_without_work_is_unrated_not_zero(self):
         self.crm.lead_answers["get_hr_data"] = OLDER_ERP
         p = self.person(self.report(), OUTSIDER)

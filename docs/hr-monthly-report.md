@@ -44,7 +44,12 @@ hub's own numbers show either way. The previous month is hub-only (no second ERP
 
 - **Timely completion %** = on time ÷ (on time + late), over completed tasks with a due date.
 - **Average delay** = mean days late of the tasks completed late.
-- **Overdue now** = open tasks of the month due before `work_calendar.overdue_cutoff()`.
+- **Overdue** = tasks of the month not done by its last day and due before
+  `work_calendar.period_cutoff()` (the day after its last day; today while it runs). A task is
+  done when completed by the month's last day (`work_calendar.done_by`), so a past month shows
+  its tasks as they were when it ended, not as they are now (2026-12-15). Projects' hours are
+  those logged by the month's end. Still today's: the employee list, teams, project status,
+  estimates and value.
 - **Available hours** = the working days' hours less the hours of leave on them.
 - **Utilization %** = hours ÷ available hours.
 - **Timesheet compliance %** = working days with a timesheet ÷ working days not on leave.

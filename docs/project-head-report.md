@@ -30,7 +30,10 @@ Sent to the desk as `can_see_project_report`; the route guard and the sidebar it
 | Amount, invoices, payments | the ERP site (`get_project_finance`): the project's proposal quotation, and the Sales Invoices carrying one of its proposals (`tbo_proposal`) |
 | Expenses | not available: expenses aren't recorded against hub projects on the ERP site (said on the page and in the PDF) |
 
-A project's **status and progress are as of today** (whole-project tasks and hours). The
+A project's **status and payments are as of today**. Its **tasks and hours stand as the range
+ended** (today while it runs, 2026-12-15): a task is done when completed by the range's last day
+(`work_calendar.done_by`), overdue when due before the day after it and not done then
+(`period_cutoff`), and hours count when logged by then; a task completed later reads Open. The
 **range** decides the team's work: tasks due in it and hours logged in it (the HR report's
 `HrMonth`, run for any range as `ProjectPeriod`), and each project's "In range" hours.
 

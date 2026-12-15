@@ -227,7 +227,7 @@ const tiles = computed(() => {
         title: __("Pending tasks"),
       } as DrillSpec,
       value: countText(t.pending),
-      sub: __("not completed yet"),
+      sub: __("not completed as the month ended"),
       icon: LucideHourglass,
       iconTone: "info",
       ...change((x) => x.tasks.pending),

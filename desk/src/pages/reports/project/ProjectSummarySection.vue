@@ -7,7 +7,7 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Every project as of today. Delayed: open and past its expected end date. Not started: open with no task done and no time logged yet."
+            "Every project's status as of today; its tasks and hours as the range ended. Delayed: open and past its expected end date. Not started: open with no task done and no time logged yet."
           )
         }}
       </p>

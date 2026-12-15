@@ -357,7 +357,7 @@ function openOverview(what: OverviewDrill) {
         __("Tasks due this month that someone was given."),
         { tag: __("tasks") }
       ),
-      listTitle: __("Tasks with a result so far"),
+      listTitle: __("Tasks with a result"),
       rows: taskRows(allTasks()),
     }),
     on_time: () => ({
@@ -383,11 +383,13 @@ function openOverview(what: OverviewDrill) {
       rows: taskRows(d.timeliness.late),
     }),
     overdue: () => ({
-      title: __("Overdue now"),
+      title: __("Overdue"),
       metric: metric(
         s.overdue,
         p.overdue,
-        __("Tasks that are not done and are past their due date."),
+        __(
+          "Tasks not done and past their due date as the month ended (today while it runs)."
+        ),
         { tag: __("tasks") }
       ),
       listTitle: __("The overdue tasks"),
@@ -751,7 +753,7 @@ function openPerson(user: string) {
     [__("Tasks done"), `${p.completed} of ${p.assigned}`],
     [__("On time"), pctText(p.timely_pct)],
     [__("Late"), numberText(p.late)],
-    [__("Overdue now"), numberText(p.overdue)],
+    [__("Overdue"), numberText(p.overdue)],
     [__("Hours logged"), numberText(p.hours)],
     [__("Days with a timesheet"), pctText(p.compliance_pct)],
     [__("Leave"), __("{0} days", String(p.leave_days))],
@@ -821,7 +823,7 @@ function openProject(name: string) {
         [__("Project amount"), moneyText(p.amount, d.currency)],
         [__("Billing"), p.billing_type || "—"],
         [__("Hours planned"), numberText(p.estimated_hours)],
-        [__("Hours logged so far"), numberText(p.actual_hours)],
+        [__("Hours logged by the month's end"), numberText(p.actual_hours)],
         [__("Earned this month"), moneyText(p.month_value, d.currency)],
         [
           __("Profit this month"),

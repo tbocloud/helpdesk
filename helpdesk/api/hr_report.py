@@ -38,7 +38,7 @@ from helpdesk.api.dm_report import (
 from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.team_dashboard import assignees, logged_hours, send_backs
-from helpdesk.work_calendar import is_half_day, overdue_cutoff
+from helpdesk.work_calendar import counted_to, done_by, is_half_day, period_cutoff
 from helpdesk.work_hours import max_hours
 
 ERP_API = "tbo_smart.api.hub_reports"
@@ -138,9 +138,9 @@ def hr_deck(report: dict) -> "slides.Deck":
                 "sub": was("timely_pct", pct_text),
             },
             {
-                "label": _("Overdue now"),
+                "label": _("Overdue"),
                 "value": s["overdue"],
-                "sub": _("still open past their due date"),
+                "sub": _("not done by their due date, as the month ended"),
                 "tone": "danger" if s["overdue"] else None,
             },
             {
@@ -626,12 +626,13 @@ class HrMonth:
         )
         rows = [r for r in rows if assignees(r._assign)]
         sent_back = send_backs([r.name for r in rows])
-        cutoff = overdue_cutoff()
+        # a past month as it ended: done by its last day, overdue by then
+        cutoff = period_cutoff(self.last)
         tasks = []
         for r in rows:
-            done = r.status == "Completed"
+            done = done_by(r.status, r.completed_on, self.last)
             due = getdate(r.exp_end_date) if r.exp_end_date else None
-            completed = getdate(r.completed_on) if r.completed_on else None
+            completed = getdate(r.completed_on) if done and r.completed_on else None
             late_by = date_diff(completed, due) if done and due and completed else 0
             tasks.append(
                 {
@@ -640,7 +641,10 @@ class HrMonth:
                     "project": r.project,
                     "project_name": r.project_name,
                     "priority": r.priority,
-                    "status": r.status,
+                    # completed after a past month: it was still open then
+                    "status": "Open"
+                    if r.status == "Completed" and not done
+                    else r.status,
                     "users": assignees(r._assign),
                     "due": str(due) if due else None,
                     "completed_on": str(completed) if completed else None,
@@ -1020,7 +1024,7 @@ class HrMonth:
             .run(as_dict=True)
         }
         estimates = project_estimates(names)
-        actual = project_hours(names)
+        actual = project_hours(names, counted_to(self.last))
         hour_cost = {p["user"]: p["hour_cost"] for p in people}
         person_name = {p["user"]: p["name"] for p in people}
         rows = []
@@ -1143,8 +1147,9 @@ def project_estimates(projects: list[str]) -> dict[str, float]:
     }
 
 
-def project_hours(projects: list[str]) -> dict[str, float]:
-    """All the hours ever logged on each project."""
+def project_hours(projects: list[str], upto=None) -> dict[str, float]:
+    """The hours logged on each project: ever, or by the end of `upto` (a past period's
+    last day, so it shows the hours as they stood then)."""
     Log = frappe.qb.DocType("Timesheet Detail")
     Sheet = frappe.qb.DocType("Timesheet")
     return {
@@ -1157,10 +1162,16 @@ def project_hours(projects: list[str]) -> dict[str, float]:
             (Log.parenttype == "Timesheet")
             & (Sheet.docstatus < 2)
             & Log.project.isin(projects)
+            & logged_by(Log, upto)
         )
         .groupby(Log.project)
         .run()
     }
+
+
+def logged_by(Log, upto):
+    """The timesheet rows logged by the end of `upto`; every row without it."""
+    return Log.from_time <= f"{upto} 23:59:59" if upto else Log.name.isnotnull()
 
 
 def people_names(users) -> dict[str, str]:

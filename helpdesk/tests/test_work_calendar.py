@@ -213,3 +213,27 @@ class TestDueDatesOnDaysOff(FrappeTestCase):
         self.assertEqual(
             work_days.check_due_date("2027-01-11", content=1)["due"], "2027-01-08"
         )
+
+    def test_a_past_period_counts_to_its_last_day(self):
+        today = getdate()
+        last = frappe.utils.add_days(today, -10)
+        self.assertEqual(work_calendar.counted_to(last), last)
+        self.assertEqual(
+            work_calendar.counted_to(frappe.utils.add_days(today, 5)), today
+        )
+        # completed after the period: not done in it; with no date: done
+        later = frappe.utils.add_days(last, 3)
+        self.assertFalse(work_calendar.done_by("Completed", later, last))
+        self.assertTrue(work_calendar.done_by("Completed", last, last))
+        self.assertTrue(work_calendar.done_by("Completed", None, last))
+        self.assertFalse(work_calendar.done_by("Open", None, last))
+        # overdue judged the day after its last day, so what was due by then and not
+        # done is overdue; today while it runs
+        self.assertEqual(
+            work_calendar.period_cutoff(last),
+            work_calendar.overdue_cutoff(frappe.utils.add_days(last, 1)),
+        )
+        self.assertEqual(
+            work_calendar.period_cutoff(frappe.utils.add_days(today, 5)),
+            work_calendar.overdue_cutoff(today),
+        )
