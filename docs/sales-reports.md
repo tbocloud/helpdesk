@@ -112,8 +112,9 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - **Slides**: a cover with the four headline numbers; At a glance (the seven number cards,
   where the leads stand, the month's work from new lead to won); Leads by stage (a ring and
   bars, in the ERP site's stage colours); for the Sales Head report Sales (money cards, won
-  value and activity by salesperson), Team performance and Sales targets (a card per person with
-  a meter per target: green reached, red behind the pace); Active clients by stage; the
+  value and activity by salesperson), Team performance and Sales targets (two people to a slide,
+  a card each with how many targets they reached and a meter for every target: green
+  reached, red behind the pace; more than 10 targets go on in a second card); Active clients by stage; the
   tracker (Yes / No pills); Key observations. Tables are split across slides (`pages`) so none
   runs off its page.
 - **Charts are inline SVG worked out in Python**: wkhtmltopdf's WebKit has no flexbox, grid or
