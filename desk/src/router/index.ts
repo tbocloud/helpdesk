@@ -605,6 +605,13 @@ const portalRoutes = [
     component: () => import("@/pages/reports/HrReport.vue"),
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
+  // today's HR at a glance (docs/hr-dashboard.md)
+  {
+    path: "/reports/hr-dashboard",
+    name: "HrDashboard",
+    component: () => import("@/pages/reports/HrDashboard.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   {
     path: "/reports/finance",
     name: "FinanceReport",

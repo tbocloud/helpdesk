@@ -1,0 +1,252 @@
+from datetime import date
+from unittest.mock import patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, add_years, getdate, today
+
+from helpdesk.api import hr_dashboard
+from helpdesk.integrations.crm.client import CRMPermissionError
+from helpdesk.team_dashboard import clear_cache
+from helpdesk.test_utils import (
+    FakeCRM,
+    create_agent,
+    enable_leads,
+    hold_commits,
+    make_hd_leave,
+    make_hr_data,
+    make_hrms_rows,
+    make_project,
+    make_timesheet,
+    run_as_user,
+)
+from helpdesk.work_hours import max_hours
+
+HR = "hr-dash-hr@example.com"
+WORKER = "hr-dash-worker@example.com"
+OTHER = "hr-dash-other@example.com"
+OUTSIDER = "hr-dash-outsider@example.com"
+FROM_SETTINGS = "helpdesk.integrations.crm.client.CRMClient.from_settings"
+
+
+class TestHrDashboard(FrappeTestCase):
+    def setUp(self):
+        hold_commits(self)
+        self.addCleanup(frappe.set_user, "Administrator")
+        clear_cache()
+        self.addCleanup(clear_cache)
+        create_agent(HR, "Hira", "HR")
+        frappe.get_doc("User", HR).add_roles("Agent Manager")
+        create_agent(WORKER, "Wafa", "Worker")
+        create_agent(OTHER, "Omid", "Other")
+        create_agent(OUTSIDER, "Omar", "Outsider")
+        enable_leads()
+        self.crm = FakeCRM()
+        patcher = patch(FROM_SETTINGS, return_value=self.crm)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for part in hr_dashboard.PARTS:
+            frappe.cache.delete_value(hr_dashboard.cache_key(part))
+        frappe.cache.delete_value(f"hr_dashboard:salaries:{HR}")
+        self.today = getdate(today())
+
+    def dashboard(self):
+        return run_as_user(HR, hr_dashboard.get_dashboard)
+
+    def part(self, name):
+        return run_as_user(HR, lambda: hr_dashboard.get_part(name))
+
+    def erp(self, salaries=True, joined=None):
+        """get_hr_data with Wafa (Delivery) and Omid (Sales) as the ERP's employees."""
+        data = make_hr_data(WORKER, "HR-DASH-PROJECT", 30000, 0)
+        data["access"]["salaries"] = salaries
+        data["employees"].append(
+            {
+                "user": OTHER,
+                "employee": "HR-EMP-OTHER",
+                "employee_name": "Omid Other",
+                "department": "Sales",
+                "designation": "Executive",
+                "date_of_joining": str(joined or "2024-06-01"),
+            }
+        )
+        data["leaves"] = []
+        self.crm.lead_answers["get_hr_data"] = data
+        return data
+
+    # --- access -------------------------------------------------------------------
+
+    def test_only_people_who_see_the_hr_report(self):
+        for call in (
+            hr_dashboard.get_dashboard,
+            lambda: hr_dashboard.get_part("recruitment"),
+            hr_dashboard.refresh,
+        ):
+            with self.assertRaises(frappe.PermissionError):
+                run_as_user(OUTSIDER, call)
+
+    # --- today and leave ------------------------------------------------------------
+
+    def test_today_leave_logged_time_and_upcoming_leave(self):
+        self.erp()
+        make_hd_leave(WORKER, self.today, self.today)
+        later = add_days(self.today, 3)
+        make_hd_leave(OTHER, later, later)
+        project = make_project("HR Dash Project").name
+        run_as_user(OTHER, lambda: make_timesheet(project, 2, f"{self.today} 00:05:00"))
+
+        data = self.dashboard()
+        status = data["today_status"]
+        self.assertEqual(status["on_leave"], 1)
+        away = status["people_on_leave"][0]
+        self.assertEqual(away["user"], WORKER)
+        self.assertEqual(away["department"], "Delivery")
+        self.assertNotIn("reason", away)
+        if max_hours(self.today):
+            self.assertEqual(status["logged"], 1)
+        upcoming = data["leave"]["upcoming"]
+        self.assertEqual([r["user"] for r in upcoming], [OTHER])
+        self.assertEqual(upcoming[0]["starts_in"], 3)
+        self.assertEqual(data["headcount"], 2)
+
+    def test_departments_never_carry_salaries(self):
+        self.erp()
+        data = self.dashboard()
+        names = {d["department"] for d in data["departments"]}
+        self.assertTrue({"Delivery", "Sales"} <= names)
+        for d in data["departments"]:
+            for m in d["members"]:
+                self.assertNotIn("salary", m)
+                self.assertNotIn("hour_cost", m)
+
+    # --- anniversaries --------------------------------------------------------------
+
+    def test_anniversaries_from_the_joining_dates(self):
+        self.erp(joined=add_years(self.today, -3))
+        rows = self.dashboard()["anniversaries"]["rows"]
+        omid = next(r for r in rows if r["user"] == OTHER)
+        self.assertEqual((omid["years"], omid["in_days"]), (3, 0))
+
+    def test_no_anniversary_before_a_full_year_and_leap_days(self):
+        self.assertIsNone(hr_dashboard.anniversary_on("2026-03-01", "2026-02-01"))
+        self.assertEqual(
+            hr_dashboard.anniversary_on("2024-02-29", "2025-02-01"), date(2025, 2, 28)
+        )
+        self.assertEqual(
+            hr_dashboard.anniversary_on("2024-02-29", "2028-02-01"), date(2028, 2, 29)
+        )
+        self.assertEqual(
+            hr_dashboard.anniversary_on("2020-12-01", "2026-12-16"), date(2027, 12, 1)
+        )
+
+    def test_hr_people_get_one_notice_per_anniversary(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        self.crm.employee_rows = [
+            {
+                "name": "HR-EMP-OTHER",
+                "employee_name": "Omid Other",
+                "user_id": OTHER,
+                "department": "Sales",
+                "date_of_joining": add_years(self.today, -2),
+                "status": "Active",
+            },
+            {
+                "name": "HR-EMP-NEW",
+                "employee_name": "New Joiner",
+                "date_of_joining": add_days(self.today, -10),
+                "status": "Active",
+            },
+        ]
+        hr_dashboard.notify_work_anniversaries()
+        hr_dashboard.notify_work_anniversaries()
+        notices = frappe.get_all(
+            "HD Notification",
+            filters={"dedupe_key": ("like", "work-anniversary:%")},
+            fields=["user_to", "message", "link", "notification_type"],
+        )
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0].user_to, HR)
+        self.assertIn("Omid Other (Sales) completes 2 years", notices[0].message)
+        self.assertEqual(notices[0].link, "/reports/hr-dashboard")
+
+    def test_no_notice_without_hr_people(self):
+        self.crm.employee_rows = [
+            {
+                "name": "HR-EMP-OTHER",
+                "employee_name": "Omid Other",
+                "date_of_joining": add_years(self.today, -2),
+            }
+        ]
+        with patch.object(hr_dashboard, "hr_users", return_value=[]):
+            hr_dashboard.notify_work_anniversaries()
+        self.assertFalse(
+            frappe.db.exists(
+                "HD Notification", {"dedupe_key": ("like", "work-anniversary:%")}
+            )
+        )
+
+    # --- the ERP parts --------------------------------------------------------------
+
+    def test_recruitment(self):
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        data = self.part("recruitment")
+        self.assertEqual([o["name"] for o in data["openings"]], ["HR-OPN-DEV"])
+        opening = data["openings"][0]
+        self.assertEqual((opening["vacancies"], opening["applicants"]), (2, 2))
+        self.assertEqual(data["pipeline"], {"Open": 1, "Accepted": 1})
+        interview = data["upcoming_interviews"][0]
+        self.assertEqual(
+            (interview["applicant_name"], interview["from_time"]), ("Asha", "09:30")
+        )
+        self.assertEqual(data["totals"]["offers_waiting"], 1)
+        self.assertEqual(data["totals"]["interviews_this_week"], 1)
+
+    def test_payroll_needs_the_erp_to_allow_salaries(self):
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        self.erp(salaries=False)
+        self.assertTrue(self.part("payroll")["restricted"])
+        self.assertNotIn("Salary Slip", self.crm.hr_reads)
+
+        frappe.cache.delete_value(f"hr_dashboard:salaries:{HR}")
+        self.erp(salaries=True)
+        data = self.part("payroll")
+        period = data["period"]
+        self.assertEqual((period["slips"], period["draft"]), (2, 1))
+        self.assertEqual((period["gross"], period["net"]), (92000, 83000))
+        self.assertEqual(data["previous"]["net"], 81000)
+        self.assertEqual(data["by_department"][0]["department"], "Delivery")
+
+    def test_appraisals_of_the_cycle_under_way(self):
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        data = self.part("appraisals")
+        self.assertEqual(data["cycle"]["name"], "CYCLE-NOW")
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(data["average"], 3.5)
+
+    def test_leave_waiting_for_approval_without_reasons(self):
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        rows = self.part("leave_requests")["rows"]
+        self.assertEqual([r["name"] for r in rows], ["LA-WAITING"])
+        self.assertNotIn("description", rows[0])
+
+    def test_a_site_without_hrms_or_access_says_why(self):
+        self.assertIn("HRMS", self.part("recruitment")["missing"])
+        frappe.cache.delete_value(hr_dashboard.cache_key("appraisals"))
+        self.crm.hr_error = CRMPermissionError("refused", 403)
+        self.assertIn("may not read", self.part("appraisals")["error"])
+
+    def test_parts_are_kept_until_refresh(self):
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        self.part("recruitment")
+        reads = len(self.crm.hr_reads)
+        self.part("recruitment")
+        self.assertEqual(len(self.crm.hr_reads), reads)
+        run_as_user(HR, hr_dashboard.refresh)
+        self.part("recruitment")
+        self.assertGreater(len(self.crm.hr_reads), reads)
+
+    def test_roles_are_created(self):
+        hr_dashboard.ensure_roles()
+        for role in hr_dashboard.HR_ROLES:
+            self.assertTrue(frappe.db.exists("Role", role))

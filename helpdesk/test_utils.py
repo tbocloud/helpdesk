@@ -4166,9 +4166,36 @@ class FakeCRM:
         # the full method path of each call, e.g. tbo_smart.api.hub_proposals.get_proposal
         self.lead_paths: list[str] = []
         self.lead_error: Exception | None = None
+        # HRMS on the ERP site, read as its API user (helpdesk.api.hr_dashboard): each
+        # doctype's rows (a doctype not listed isn't installed) and an Exception every
+        # HRMS read raises
+        self.hr_rows: dict[str, list[dict]] = {}
+        self.hr_error: Exception | None = None
+        self.hr_reads: list[str] = []
 
     def logged_user(self):
         return "api@crm.example"
+
+    def doctype_fields(self, doctype):
+        """The fields of an HRMS doctype in `hr_rows`: those its rows have; none when
+        the doctype isn't there."""
+        if self.hr_error:
+            raise self.hr_error
+        if doctype not in self.hr_rows:
+            return []
+        names = {"name"} | {k for row in self.hr_rows[doctype] for k in row}
+        return [{"fieldname": n} for n in sorted(names)]
+
+    def get_list(self, doctype, fields, filters=None):
+        """The rows of an HRMS doctype, filters left to the reader (it checks them
+        again); Employee reads the leave sync's `employee_rows` when it has no HRMS rows."""
+        if self.hr_error:
+            raise self.hr_error
+        self.hr_reads.append(doctype)
+        rows = self.hr_rows.get(doctype)
+        if rows is None and doctype == "Employee":
+            rows = self.employee_rows
+        return [{f: row.get(f) for f in fields} for row in rows or []]
 
     def get_user(self, email):
         from helpdesk.integrations.crm.client import CRMError
@@ -8097,6 +8124,181 @@ def make_hr_data(user: str, hub_project: str, salary: float, amount: float) -> d
                 "customer": None,
             }
         },
+    }
+
+
+def make_hrms_rows(today) -> dict[str, list[dict]]:
+    """HRMS on the ERP site, around `today`, for FakeCRM.hr_rows: an open Developer
+    vacancy (2 posts) with two applicants (one Open, one Accepted) and a closed one with
+    one; Asha's interview in two days and one held five days ago; an offer waiting; last
+    month's and this month's salary slips (two people, one in Delivery, a draft among
+    them); an appraisal cycle in progress with two appraisals scored 4 and 3; and one
+    leave application waiting for approval."""
+    from frappe.utils import add_days, add_months, get_first_day, getdate
+
+    today = getdate(today)
+    this_month = get_first_day(today)
+    last_month = get_first_day(add_months(today, -1))
+
+    def slip(name, employee, department, start, gross, net, docstatus=1):
+        return {
+            "name": name,
+            "employee": employee,
+            "employee_name": employee.title(),
+            "department": department,
+            "start_date": start,
+            "end_date": add_days(add_months(start, 1), -1),
+            "gross_pay": gross,
+            "total_deduction": gross - net,
+            "net_pay": net,
+            "status": "Submitted" if docstatus else "Draft",
+            "docstatus": docstatus,
+            "currency": "INR",
+        }
+
+    return {
+        "Job Opening": [
+            {
+                "name": "HR-OPN-DEV",
+                "job_title": "Developer",
+                "designation": "Developer",
+                "department": "Delivery",
+                "status": "Open",
+                "planned_vacancies": 2,
+                "posted_on": add_days(today, -10),
+                "closes_on": add_days(today, 20),
+            },
+            {"name": "HR-OPN-OLD", "job_title": "Old role", "status": "Closed"},
+        ],
+        "Job Applicant": [
+            {
+                "name": "HR-APP-ASHA",
+                "applicant_name": "Asha",
+                "job_title": "HR-OPN-DEV",
+                "status": "Open",
+            },
+            {
+                "name": "HR-APP-BEN",
+                "applicant_name": "Ben",
+                "job_title": "HR-OPN-DEV",
+                "status": "Accepted",
+            },
+            {
+                "name": "HR-APP-CY",
+                "applicant_name": "Cy",
+                "job_title": "HR-OPN-OLD",
+                "status": "Open",
+            },
+        ],
+        "Interview": [
+            {
+                "name": "HR-INT-1",
+                "job_applicant": "HR-APP-ASHA",
+                "job_opening": "HR-OPN-DEV",
+                "interview_round": "Technical",
+                "scheduled_on": add_days(today, 2),
+                "from_time": "9:30:00",
+                "to_time": "10:15:00",
+                "status": "Pending",
+            },
+            {
+                "name": "HR-INT-0",
+                "job_applicant": "HR-APP-BEN",
+                "job_opening": "HR-OPN-DEV",
+                "interview_round": "HR",
+                "scheduled_on": add_days(today, -5),
+                "status": "Cleared",
+            },
+        ],
+        "Job Offer": [
+            {
+                "name": "HR-OFF-1",
+                "job_applicant": "HR-APP-BEN",
+                "applicant_name": "Ben",
+                "designation": "Developer",
+                "status": "Awaiting Response",
+                "offer_date": add_days(today, -1),
+            }
+        ],
+        "Salary Slip": [
+            slip("SAL-OLD-A", "anu", "Delivery", last_month, 50000, 45000),
+            slip("SAL-OLD-B", "bala", "Sales", last_month, 40000, 36000),
+            slip("SAL-NEW-A", "anu", "Delivery", this_month, 52000, 47000),
+            slip("SAL-NEW-B", "bala", "Sales", this_month, 40000, 36000, docstatus=0),
+        ],
+        "Appraisal Cycle": [
+            {
+                "name": "CYCLE-OLD",
+                "cycle_name": "2025",
+                "start_date": add_months(today, -14),
+                "status": "Completed",
+            },
+            {
+                "name": "CYCLE-NOW",
+                "cycle_name": "2026",
+                "start_date": add_months(today, -2),
+                "status": "In Progress",
+            },
+        ],
+        "Appraisal": [
+            {
+                "name": "APR-1",
+                "employee": "anu",
+                "employee_name": "Anu",
+                "department": "Delivery",
+                "appraisal_cycle": "CYCLE-NOW",
+                "status": "Completed",
+                "final_score": 4,
+                "docstatus": 1,
+            },
+            {
+                "name": "APR-2",
+                "employee": "bala",
+                "employee_name": "Bala",
+                "department": "Sales",
+                "appraisal_cycle": "CYCLE-NOW",
+                "status": "Submitted",
+                "final_score": 3,
+                "docstatus": 1,
+            },
+            {
+                "name": "APR-OLD",
+                "employee": "anu",
+                "employee_name": "Anu",
+                "department": "Delivery",
+                "appraisal_cycle": "CYCLE-OLD",
+                "status": "Completed",
+                "final_score": 5,
+                "docstatus": 1,
+            },
+        ],
+        "Leave Application": [
+            {
+                "name": "LA-WAITING",
+                "employee": "anu",
+                "employee_name": "Anu",
+                "department": "Delivery",
+                "leave_type": "Casual Leave",
+                "from_date": add_days(today, 5),
+                "to_date": add_days(today, 6),
+                "total_leave_days": 2,
+                "half_day": 0,
+                "status": "Open",
+                "posting_date": add_days(today, -1),
+                "docstatus": 0,
+                "description": "Family function",
+            },
+            {
+                "name": "LA-DONE",
+                "employee": "bala",
+                "employee_name": "Bala",
+                "leave_type": "Sick Leave",
+                "from_date": today,
+                "to_date": today,
+                "status": "Approved",
+                "docstatus": 1,
+            },
+        ],
     }
 
 
