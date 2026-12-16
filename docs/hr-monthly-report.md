@@ -5,7 +5,8 @@ leave and cost for one month against the month before, with a PDF. It follows th
 "HR Department Monthly Performance Report" template (74 items in 7 sections). Its siblings
 are the Digital Marketing report ([dm-monthly-report.md](dm-monthly-report.md)) and the
 Finance report ([finance-monthly-report.md](finance-monthly-report.md)), each its own item
-under Reports in the sidebar.
+under Reports in the sidebar. Today's HR at a glance (leave, hiring, payroll, anniversaries)
+is the HR dashboard ([hr-dashboard.md](hr-dashboard.md)), which links here.
 
 ## Who sees it
 

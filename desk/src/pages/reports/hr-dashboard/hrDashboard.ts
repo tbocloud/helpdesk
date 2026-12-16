@@ -1,0 +1,335 @@
+/** The HR dashboard's data (helpdesk.api.hr_dashboard) and its formatting. */
+import type { Tone } from "@/components/tone";
+import { __ } from "@/translation";
+import { dayjs } from "frappe-ui";
+
+export {
+  LEVEL_LABELS,
+  LEVEL_TONES,
+  moneyText,
+  numberText,
+  pctText,
+} from "../hr/hrReport";
+
+export type Level = "Excellent" | "Good" | "Average" | "Needs improvement";
+export const LEVELS: Level[] = [
+  "Excellent",
+  "Good",
+  "Average",
+  "Needs improvement",
+];
+
+/** A score's level: helpdesk.api.dm_report.RATINGS. */
+export function levelOf(score: number | null): Level | null {
+  if (score == null) return null;
+  if (score >= 90) return "Excellent";
+  if (score >= 75) return "Good";
+  if (score >= 60) return "Average";
+  return "Needs improvement";
+}
+
+/** A level's colour in the bars that set the levels side by side (Good apart from
+ * Excellent), always with the level's name beside it or on hover. */
+export const LEVEL_BAR_TONES: Record<Level | "Not rated", Tone> = {
+  Excellent: "success",
+  Good: "info",
+  Average: "warning",
+  "Needs improvement": "danger",
+  "Not rated": "neutral",
+};
+
+export type LeaveToday = {
+  user: string;
+  name: string;
+  department: string | null;
+  designation: string | null;
+  leave_type: string | null;
+  from_date: string;
+  to_date: string;
+  half_day: boolean;
+  back_on: string;
+};
+
+export type UpcomingLeave = {
+  user: string;
+  name: string;
+  department: string | null;
+  leave_type: string | null;
+  from_date: string;
+  to_date: string;
+  days: number;
+  starts_in: number;
+};
+
+export type Member = {
+  user: string;
+  name: string;
+  designation: string | null;
+  hours: number;
+  available_hours: number;
+  utilization_pct: number | null;
+  compliance_pct: number | null;
+  score: number | null;
+  level: Level | null;
+  leave_days: number;
+  overtime: number;
+  completed: number;
+  assigned: number;
+  overdue: number;
+  today: number;
+};
+
+export type LevelCounts = Record<Level | "Not rated", number>;
+
+export type Department = {
+  department: string;
+  people: number;
+  hours: number;
+  available_hours: number;
+  utilization_pct: number | null;
+  compliance_pct: number | null;
+  score: number | null;
+  overtime: number;
+  on_leave_today: number;
+  logged_today: number;
+  levels: LevelCounts;
+  members: Member[];
+};
+
+export type PersonBrief = {
+  user: string;
+  name: string;
+  department: string | null;
+  score: number | null;
+  level: Level | null;
+  completed: number;
+  overdue: number;
+  why?: string[];
+};
+
+export type Anniversary = {
+  employee: string;
+  user: string | null;
+  name: string;
+  department: string | null;
+  designation: string | null;
+  date_of_joining: string;
+  date: string;
+  years: number;
+  in_days: number;
+};
+
+export type Dashboard = {
+  today: string;
+  working_day: boolean;
+  month: string;
+  erp: {
+    available: boolean;
+    reason: string | null;
+    salaries?: boolean;
+    employees_from: "erp" | "hub" | null;
+  };
+  currency: string | null;
+  headcount: number;
+  today_status: {
+    on_leave: number;
+    half_day: number;
+    logged: number;
+    not_logged: number;
+    people_on_leave: LeaveToday[];
+    not_logged_people: {
+      user: string;
+      name: string;
+      department: string | null;
+    }[];
+  };
+  leave: {
+    days: number;
+    people: number;
+    by_type: { label: string; days: number }[];
+    by_department: { label: string; days: number }[];
+    per_person: {
+      user: string;
+      name: string;
+      department: string | null;
+      days: number;
+      instances: number;
+      balance: Record<string, number> | null;
+    }[];
+    upcoming: UpcomingLeave[];
+    balances_from_erp: boolean;
+  };
+  departments: Department[];
+  performance: {
+    score: number | null;
+    rated: number;
+    levels: LevelCounts;
+    top: PersonBrief[];
+    support: PersonBrief[];
+  };
+  anniversaries: {
+    available: boolean;
+    reason: string | null;
+    rows: Anniversary[];
+  };
+  hr_people: number;
+};
+
+/** What every ERP part may answer instead of its data. */
+export type PartProblem = {
+  error?: string;
+  missing?: string;
+  restricted?: boolean;
+};
+
+export type Recruitment = PartProblem & {
+  openings: {
+    name: string;
+    job_title: string | null;
+    designation: string | null;
+    department: string | null;
+    location: string | null;
+    employment_type: string | null;
+    vacancies: number | null;
+    applicants: number;
+    by_status: Record<string, number>;
+    posted_on: string | null;
+    closes_on: string | null;
+    days_open: number | null;
+  }[];
+  pipeline: Record<string, number>;
+  upcoming_interviews: Interview[];
+  recent_results: Interview[];
+  offers: {
+    name: string;
+    applicant_name: string | null;
+    designation: string | null;
+    status: string | null;
+    offer_date: string;
+  }[];
+  totals: {
+    openings: number;
+    vacancies: number;
+    applicants: number;
+    interviews_this_week: number;
+    interviews_upcoming: number;
+    offers_waiting: number;
+    offers_accepted: number;
+  };
+};
+
+export type Interview = {
+  name: string;
+  applicant_name: string;
+  job_opening: string | null;
+  designation: string | null;
+  interview_round: string | null;
+  scheduled_on: string;
+  from_time: string | null;
+  to_time: string | null;
+  status: string | null;
+};
+
+export type PayTotals = { gross: number; deductions: number; net: number };
+
+export type Payroll = PartProblem & {
+  currency: string | null;
+  period:
+    | (PayTotals & {
+        start: string;
+        end: string | null;
+        slips: number;
+        submitted: number;
+        draft: number;
+      })
+    | null;
+  previous: (PayTotals & { start: string; slips: number }) | null;
+  by_department: {
+    department: string;
+    people: number;
+    gross: number;
+    net: number;
+  }[];
+};
+
+export type Appraisals = PartProblem & {
+  cycle: {
+    name: string;
+    title: string;
+    start_date: string | null;
+    end_date: string | null;
+    status: string | null;
+  } | null;
+  count: number;
+  by_status: Record<string, number>;
+  average: number | null;
+  by_department: { department: string; average: number; rated: number }[];
+  rows: {
+    employee: string;
+    employee_name: string | null;
+    department: string | null;
+    designation: string | null;
+    status: string | null;
+    final_score: number | null;
+  }[];
+};
+
+export type LeaveRequests = PartProblem & {
+  rows: {
+    name: string;
+    employee_name: string | null;
+    department: string | null;
+    leave_type: string | null;
+    from_date: string;
+    to_date: string;
+    days: number;
+    half_day: number;
+    posting_date: string | null;
+    waiting_days: number | null;
+  }[];
+};
+
+/** "Today", "Tomorrow", "in 3 days". */
+export function inDays(days: number) {
+  if (days === 0) return __("Today");
+  if (days === 1) return __("Tomorrow");
+  return __("in {0} days", String(days));
+}
+
+/** "Mon 18 Dec". */
+export const dayText = (day: string | null) =>
+  day ? dayjs(day).format("ddd D MMM") : "—";
+
+/** "18 Dec" or "18–20 Dec" or "30 Dec – 2 Jan". */
+export function rangeText(from: string, to: string) {
+  const a = dayjs(from);
+  const b = dayjs(to);
+  if (a.isSame(b, "day")) return a.format("D MMM");
+  if (a.isSame(b, "month")) return `${a.format("D")}–${b.format("D MMM")}`;
+  return `${a.format("D MMM")} – ${b.format("D MMM")}`;
+}
+
+export const daysText = (days: number) =>
+  days === 1
+    ? __("1 day")
+    : days === 0.5
+    ? __("half a day")
+    : __("{0} days", String(days));
+
+export const yearsText = (years: number) =>
+  years === 1 ? __("1 year") : __("{0} years", String(years));
+
+/** Width of a bar against the largest, at least a sliver when there is anything. */
+export function barWidth(value: number, largest: number) {
+  if (!value || !largest) return 0;
+  return Math.max(4, Math.round((value * 100) / largest));
+}
+
+/** The appraisal and applicant statuses HRMS uses, in pipeline order. */
+export const APPLICANT_STAGES = [
+  "Open",
+  "Replied",
+  "Hold",
+  "Accepted",
+  "Rejected",
+];
