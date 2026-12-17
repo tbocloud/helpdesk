@@ -517,6 +517,7 @@
                 <ProposalAmcFees
                   :body="body"
                   :base="proposal.quotation?.net_total ?? null"
+                  :tax-rate="amcTaxRate"
                   :currency="
                     proposal.quotation?.currency || options?.currency || 'INR'
                   "
@@ -991,6 +992,13 @@ const guidance = computed(() =>
     ])
   )
 );
+
+/** The GST % the price charges (its taxes over its net total), for the AMC fees; null with none. */
+const amcTaxRate = computed(() => {
+  const q = proposal.value?.quotation;
+  if (!q?.net_total || !q.total_taxes_and_charges) return null;
+  return Math.round((q.total_taxes_and_charges / q.net_total) * 10000) / 100;
+});
 
 const amcOptions = computed(() => [
   { label: __("None"), value: "" },
