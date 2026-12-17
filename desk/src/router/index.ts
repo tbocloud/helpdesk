@@ -612,6 +612,13 @@ const portalRoutes = [
     component: () => import("@/pages/reports/HrDashboard.vue"),
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
+  // every employee's leave balances and leave (docs/hr-dashboard.md)
+  {
+    path: "/reports/hr-leave",
+    name: "HrLeave",
+    component: () => import("@/pages/reports/HrLeave.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   {
     path: "/reports/finance",
     name: "FinanceReport",

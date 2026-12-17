@@ -68,7 +68,7 @@ def get_dashboard() -> dict:
     records = employee_records(erp)
     staff = staff_rows(visible_employees(), records)
     rows = month.person_rows(staff, erp)
-    on_leave = leave_today(staff, today)
+    on_leave = leave_today(staff, today, erp)
     logged = logged_today(today)
     return {
         "today": str(today),
@@ -94,9 +94,10 @@ def refresh():
         frappe.cache.delete_value(cache_key(part))
 
 
-def leave_today(staff: dict, today) -> list[dict]:
-    """Who is on leave today (HD Leave: the ERP site's approved leave, mirrored hourly);
-    the reason given is never read."""
+def leave_today(staff: dict, today, erp: dict | None) -> list[dict]:
+    """Who is on leave today: HD Leave (the ERP site's approved leave, mirrored hourly),
+    and from the ERP's own answer anyone the mirror lacks, such as an employee without a
+    hub account; the reason given is never read."""
     rows = frappe.get_all(
         "HD Leave",
         filters={"from_date": ("<=", today), "to_date": (">=", today)},
@@ -111,6 +112,13 @@ def leave_today(staff: dict, today) -> list[dict]:
         ],
         order_by="employee_name asc",
     )
+    mirrored = {leave.user for leave in rows}
+    key_of = {person["employee"]: key for key, person in staff.items()}
+    for leave in usable(erp).get("leaves") or []:
+        key = key_of.get(leave.get("employee"))
+        covers = getdate(leave["from_date"]) <= today <= getdate(leave["to_date"])
+        if key and key not in mirrored and covers:
+            rows.append(frappe._dict(leave, user=key))
     out = []
     for leave in rows:
         person = staff.get(leave.user) or {}
@@ -127,7 +135,7 @@ def leave_today(staff: dict, today) -> list[dict]:
                 "back_on": str(next_working_day(leave.to_date)),
             }
         )
-    return out
+    return sorted(out, key=lambda r: r["name"])
 
 
 def next_working_day(day) -> date:
@@ -177,7 +185,7 @@ def today_status(staff: dict, on_leave: list[dict], logged: dict, today) -> dict
 
 
 def leave_overview(staff: dict, month: HrMonth, erp: dict | None, today) -> dict:
-    """The month's leave by type and department, each person's (with balances when the
+    """The month's leave by type and department, everyone's days and balances (when the
     ERP site sends them), and who is away in the next 30 days."""
     by_type, by_department = defaultdict(float), defaultdict(float)
     for user, leaves in month.leaves.items():
@@ -190,7 +198,7 @@ def leave_overview(staff: dict, month: HrMonth, erp: dict | None, today) -> dict
             k: r[k]
             for k in ("user", "name", "department", "days", "instances", "balance")
         }
-        for r in month.leave_rows(staff, erp)
+        for r in month.leave_rows(staff, erp, everyone=True)
     ]
     return {
         "days": tidy(sum(by_type.values())),

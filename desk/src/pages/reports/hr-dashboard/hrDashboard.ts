@@ -289,6 +289,34 @@ export type LeaveRequests = PartProblem & {
   }[];
 };
 
+/** One employee on HR → Employee leave (helpdesk.api.hr_leave). */
+export type EmployeeLeave = {
+  user: string;
+  name: string;
+  department: string | null;
+  designation: string | null;
+  away: LeaveToday | null;
+  upcoming: UpcomingLeave[];
+  /** this year's leave up to today, latest first */
+  leaves: {
+    leave_type: string | null;
+    from_date: string;
+    to_date: string;
+    days: number;
+  }[];
+  /** null when the ERP site didn't answer */
+  taken: number | null;
+  balance: Record<string, number>;
+};
+
+export type EmployeeLeaveList = {
+  today: string;
+  year: number;
+  erp: { available: boolean; reason: string | null };
+  leave_types: string[];
+  people: EmployeeLeave[];
+};
+
 /** "Today", "Tomorrow", "in 3 days". */
 export function inDays(days: number) {
   if (days === 0) return __("Today");
