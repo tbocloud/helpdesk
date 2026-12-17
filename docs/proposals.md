@@ -531,6 +531,16 @@ section (shown once its text has the plan table, "What you get | Basic | Premium
   its amount **in words** (rupees in lakh and crore, "Rupees Twenty Eight Thousand only"; other
   currencies "AED Fifteen Thousand only").
 - **Manual pricing:** a yearly fee box a plan; an emptied box writes "–".
+- **Include GST** (the owner's request of 2026-12-17): a switch on the card adds GST to every
+  fee, at the rate the proposal's price charges (its quotation's taxes over its net total, e.g.
+  18%; `taxRate`). Off until the price has GST. With it on, the fee row holds the amount with GST
+  and says so ("Yearly fee | ₹8,260 incl. GST | …", which is how the card knows it is on after a
+  reload), each percentage line reads "Basic: 10% of the project price before tax, ₹7,000 a year
+  + GST ₹1,260 = ₹8,260 (Rupees Eight Thousand Two Hundred Sixty only)", the words being the
+  amount with GST, and the preview's plan card shows the amount with "a year, incl. GST". Manual
+  boxes stay before GST (worked back from the cell at the rate) with the amount with GST beside
+  them. A repriced proposal with another GST rate rewrites the fees at it; switching it off
+  writes the fees before GST again.
 - **Where it is kept:** in the section's text, because the ERP site draws the client's page and
   PDF from it and drops scoping keys it doesn't know (a new scoping field would need TBO Smart).
   The table's last row becomes "Yearly fee | ₹28,000 | …" (added when missing), and in percentage

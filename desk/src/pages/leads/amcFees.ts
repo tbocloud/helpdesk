@@ -274,18 +274,49 @@ export function withStandardPoints(
   return [...STANDARD_POINTS.map((s) => standardRow(s, plans)), ...extra];
 }
 
+/**
+ * "Basic: 10% of the project price before tax, ₹7,000 a year (Rupees Seven Thousand only)"; with
+ * GST, "…, ₹7,000 a year + GST ₹1,260 = ₹8,260 (Rupees Eight Thousand Two Hundred Sixty only)",
+ * the words then the amount with GST.
+ */
 export function percentNote(
   plan: string,
   percent: number,
   fee: string,
-  words: string
+  words: string,
+  gst?: { tax: string; total: string }
 ) {
-  return `${plan}: ${percent}% of the project price before tax, ${fee} a year (${words})`;
+  const withGst = gst ? ` + GST ${gst.tax} = ${gst.total}` : "";
+  return `${plan}: ${percent}% of the project price before tax, ${fee} a year${withGst} (${words})`;
+}
+
+/** A fee cell's ending when the fee includes GST ("₹8,260 incl. GST"). */
+export const GST_SUFFIX = " incl. GST";
+
+/** Whether the plan table's fees include GST: every written fee ends "incl. GST". */
+export function feesIncludeGst(table: AmcTable | null): boolean {
+  const written = (table?.fees ?? []).filter((f) => feeAmount(f) !== null);
+  return written.length > 0 && written.every((f) => f.endsWith(GST_SUFFIX));
+}
+
+/** A fee cell: the amount, and "incl. GST" when the fees include it. */
+export function feeCell(amount: string, gst: boolean) {
+  return gst ? `${amount}${GST_SUFFIX}` : amount;
+}
+
+/** `amount` with GST at `rate` % added, to the whole unit. */
+export function withGstAmount(amount: number, rate: number) {
+  return Math.round(amount * (1 + rate / 100));
+}
+
+/** The amount before GST of a whole amount that includes GST at `rate` %. */
+export function beforeGstAmount(amount: number, rate: number) {
+  return Math.round(amount / (1 + rate / 100));
 }
 
 /** The amount a fee cell holds ("₹1,50,000" → 150000), or null when it isn't one. */
 export function feeAmount(cell: string): number | null {
-  const digits = cell.replace(/[^\d.]/g, "");
+  const digits = cell.replace(GST_SUFFIX, "").replace(/[^\d.]/g, "");
   if (!/\d/.test(digits)) return null;
   const n = Number(digits);
   return Number.isFinite(n) ? n : null;
