@@ -5,7 +5,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_years, getdate, today
 
-from helpdesk.api import hr_dashboard
+from helpdesk.api import hr_dashboard, hr_leave
 from helpdesk.integrations.crm.client import CRMPermissionError
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
@@ -81,6 +81,7 @@ class TestHrDashboard(FrappeTestCase):
             hr_dashboard.get_dashboard,
             lambda: hr_dashboard.get_part("recruitment"),
             hr_dashboard.refresh,
+            hr_leave.get_employee_leave,
         ):
             with self.assertRaises(frappe.PermissionError):
                 run_as_user(OUTSIDER, call)
@@ -108,6 +109,84 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual([r["user"] for r in upcoming], [OTHER])
         self.assertEqual(upcoming[0]["starts_in"], 3)
         self.assertEqual(data["headcount"], 2)
+
+    def test_balances_list_people_without_leave_this_month(self):
+        data = self.erp()
+        data["attendance"] = {}
+        data["leave_balances"]["HR-EMP-OTHER"] = {"Sick Leave": 4}
+        people = {p["user"]: p for p in self.dashboard()["leave"]["per_person"]}
+        self.assertEqual(people[WORKER]["balance"], {"Casual Leave": 7})
+        self.assertEqual(people[OTHER]["balance"], {"Sick Leave": 4})
+        self.assertEqual(people[OTHER]["days"], 0)
+
+    def test_an_employee_without_a_hub_account_is_on_leave_too(self):
+        self.erp_with_no_account()
+        away = self.dashboard()["today_status"]["people_on_leave"]
+        self.assertEqual([p["name"] for p in away], ["Nora Noaccount"])
+        self.assertNotIn("reason", away[0])
+
+    # --- employee leave -------------------------------------------------------------
+
+    def erp_with_no_account(self):
+        """The ERP's employees and Nora, who has no hub user and is on leave today."""
+        data = self.erp()
+        data["employees"].append(
+            {
+                "user": None,
+                "employee": "HR-EMP-NORA",
+                "employee_name": "Nora Noaccount",
+                "department": "Sales",
+            }
+        )
+        data["leaves"] = [
+            {
+                "user": None,
+                "employee": "HR-EMP-NORA",
+                "leave_type": "Sick Leave",
+                "from_date": str(self.today),
+                "to_date": str(self.today),
+                "days": 1,
+                "half_day": False,
+                "reason": "Fever",
+            }
+        ]
+        data["leave_balances"]["HR-EMP-NORA"] = {"Casual Leave": 5, "Sick Leave": 2}
+        return data
+
+    def employee_leave(self):
+        return run_as_user(HR, hr_leave.get_employee_leave)
+
+    def test_employee_leave_lists_everyone_with_balances(self):
+        self.erp_with_no_account()
+        make_hd_leave(OTHER, add_days(self.today, 3), add_days(self.today, 3))
+        data = self.employee_leave()
+        self.assertEqual(data["leave_types"], ["Casual Leave", "Sick Leave"])
+        self.assertEqual(len(data["people"]), 3)
+        # away today comes first
+        nora = data["people"][0]
+        self.assertEqual(nora["name"], "Nora Noaccount")
+        self.assertEqual(nora["away"]["leave_type"], "Sick Leave")
+        self.assertEqual(nora["balance"], {"Casual Leave": 5, "Sick Leave": 2})
+        self.assertEqual((nora["taken"], len(nora["leaves"])), (1, 1))
+        people = {p["user"]: p for p in data["people"]}
+        self.assertEqual(people[WORKER]["balance"], {"Casual Leave": 7})
+        self.assertEqual(people[WORKER]["taken"], 0)
+        self.assertIsNone(people[WORKER]["away"])
+        self.assertEqual(people[OTHER]["upcoming"][0]["starts_in"], 3)
+        # reasons and salaries stay on the ERP site
+        self.assertNotIn("Fever", frappe.as_json(data))
+        self.assertNotIn("salary", frappe.as_json(data))
+
+    def test_employee_leave_without_the_erp(self):
+        self.crm.lead_answers["get_hr_data"] = CRMPermissionError("refused", 403)
+        make_hd_leave(WORKER, self.today, self.today)
+        data = self.employee_leave()
+        self.assertFalse(data["erp"]["available"])
+        worker = next(p for p in data["people"] if p["user"] == WORKER)
+        self.assertTrue(worker["away"])
+        # unknown, never 0
+        self.assertIsNone(worker["taken"])
+        self.assertEqual(worker["balance"], {})
 
     def test_departments_never_carry_salaries(self):
         self.erp()

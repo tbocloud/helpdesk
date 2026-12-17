@@ -951,25 +951,28 @@ class HrMonth:
         out.sort(key=lambda t: (-(t["days_overdue"] or 0), t["due"] or "", t["name"]))
         return out
 
-    def leave_rows(self, staff: dict, erp: dict | None) -> list[dict]:
+    def leave_rows(
+        self, staff: dict, erp: dict | None, everyone: bool = False
+    ) -> list[dict]:
         """Items 27–34: each person's leave, from the ERP site when it answered (types,
         balances, attendance), else the hub's mirror of approved leave. The reason a person
-        gave is left out: the owner asked for it to be hidden (2026-12-15)."""
+        gave is left out: the owner asked for it to be hidden (2026-12-15). Only people
+        with leave or attendance in the month, unless `everyone`."""
         data = usable(erp)
-        employee_of = {e["user"]: e["employee"] for e in data.get("employees") or []}
+        # by employee, not user: an employee may have no hub account
         erp_leaves = defaultdict(list)
         for leave in data.get("leaves") or []:
-            erp_leaves[leave["user"]].append(leave)
+            erp_leaves[leave["employee"]].append(leave)
         balances = data.get("leave_balances") or {}
         attendance = data.get("attendance") or {}
         rows = []
         for user, person in staff.items():
-            leaves = erp_leaves.get(user) if data else None
+            employee = person["employee"]
+            leaves = erp_leaves.get(employee) if data else None
             if leaves is None:
                 leaves = self.leaves.get(user, [])
-            employee = employee_of.get(user)
-            marked = attendance.get(employee) if employee else None
-            if not leaves and not marked:
+            marked = attendance.get(employee)
+            if not everyone and not leaves and not marked:
                 continue
             rows.append(
                 {
@@ -987,7 +990,7 @@ class HrMonth:
                     ],
                     "days": tidy(sum(flt(leave.get("days")) for leave in leaves)),
                     "instances": len(leaves),
-                    "balance": balances.get(employee) if employee else None,
+                    "balance": balances.get(employee),
                     "present": (marked or {}).get("present"),
                     "absent": (marked or {}).get("absent"),
                     "half_day": (marked or {}).get("half_day"),

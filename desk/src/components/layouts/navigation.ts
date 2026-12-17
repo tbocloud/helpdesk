@@ -22,6 +22,7 @@ import LucideHandshake from "~icons/lucide/handshake";
 import LucideGauge from "~icons/lucide/gauge";
 import LucideHome from "~icons/lucide/home";
 import LucideHourglass from "~icons/lucide/hourglass";
+import LucideIdCard from "~icons/lucide/id-card";
 import LucideLayoutDashboard from "~icons/lucide/layout-dashboard";
 import LucideLifeBuoy from "~icons/lucide/life-buoy";
 import LucideLibrary from "~icons/lucide/library";
@@ -30,6 +31,7 @@ import LucideMessageCircle from "~icons/lucide/message-circle";
 import LucideMessagesSquare from "~icons/lucide/messages-square";
 import LucideNewspaper from "~icons/lucide/newspaper";
 import LucidePhoneCall from "~icons/lucide/phone-call";
+import LucidePlane from "~icons/lucide/plane";
 import LucideReceipt from "~icons/lucide/receipt";
 import LucideShapes from "~icons/lucide/shapes";
 import LucideSquareKanban from "~icons/lucide/square-kanban";
@@ -48,7 +50,6 @@ import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartPie from "~icons/lucide/chart-pie";
 import LucideGlobe from "~icons/lucide/globe";
 import LucideUserMinus from "~icons/lucide/user-minus";
-import LucideUsersRound from "~icons/lucide/users-round";
 
 /** A page in the sidebar. The flags are the role rules; see `isNavItemVisible`. */
 export interface NavItem {
@@ -613,6 +614,39 @@ export const agentNavAreas: NavArea[] = [
       },
     ],
   },
+  // who is away, everyone's leave and the month's report (docs/hr-dashboard.md)
+  {
+    id: "hr",
+    label: __("HR"),
+    icon: LucideIdCard,
+    groups: [
+      {
+        items: [
+          {
+            id: "hr-dashboard",
+            label: __("HR dashboard"),
+            icon: LucideLayoutDashboard,
+            to: "HrDashboard",
+            hrReportOnly: true,
+          },
+          {
+            id: "hr-leave",
+            label: __("Employee leave"),
+            icon: LucidePlane,
+            to: "HrLeave",
+            hrReportOnly: true,
+          },
+          {
+            id: "hr-report",
+            label: __("HR report"),
+            icon: LucideFileUser,
+            to: "HrReport",
+            hrReportOnly: true,
+          },
+        ],
+      },
+    ],
+  },
   {
     id: "reports",
     label: __("Reports"),
@@ -656,20 +690,6 @@ export const agentNavAreas: NavArea[] = [
             icon: LucideMegaphone,
             to: "ContentDmReport",
             dmReportOnly: true,
-          },
-          {
-            id: "hr-dashboard",
-            label: __("HR dashboard"),
-            icon: LucideUsersRound,
-            to: "HrDashboard",
-            hrReportOnly: true,
-          },
-          {
-            id: "hr-report",
-            label: __("HR report"),
-            icon: LucideFileUser,
-            to: "HrReport",
-            hrReportOnly: true,
           },
           {
             id: "finance-report",

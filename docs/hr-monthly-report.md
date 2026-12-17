@@ -1,6 +1,6 @@
 # HR monthly report
 
-Reports → HR report (`/reports/hr`, route `HrReport`): every active agent's tasks, time,
+HR → HR report (`/reports/hr`, route `HrReport`): every active agent's tasks, time,
 leave and cost for one month against the month before, with a PDF. It follows the
 "HR Department Monthly Performance Report" template (74 items in 7 sections). Its siblings
 are the Digital Marketing report ([dm-monthly-report.md](dm-monthly-report.md)) and the

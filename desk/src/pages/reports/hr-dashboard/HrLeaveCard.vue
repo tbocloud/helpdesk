@@ -14,6 +14,14 @@
       )
     "
   >
+    <template #actions>
+      <Button
+        size="sm"
+        :label="__('All employees')"
+        :tooltip="__('Every employee\'s balances and leave this year')"
+        :route="{ name: 'HrLeave' }"
+      />
+    </template>
     <div class="flex flex-col gap-4">
       <div class="max-w-full overflow-x-auto">
         <TabButtons
@@ -187,7 +195,7 @@
         </ul>
       </HrPartState>
 
-      <!-- each person's leave this month, and what they have left -->
+      <!-- everyone's leave this month, and what they have left -->
       <template v-else>
         <p
           v-if="!leave.balances_from_erp"
@@ -200,12 +208,14 @@
           v-if="!leave.per_person.length"
           class="py-6 text-center text-p-sm text-ink-gray-6"
         >
-          {{ __("No one has taken leave this month.") }}
+          {{ __("No one to show yet.") }}
         </p>
         <ul
           v-else
-          class="flex flex-col divide-y divide-outline-gray-1"
+          class="flex max-h-[28rem] flex-col divide-y divide-outline-gray-1 overflow-y-auto"
           role="list"
+          tabindex="0"
+          :aria-label="__('Leave per person')"
         >
           <li
             v-for="p in leave.per_person"
@@ -249,7 +259,7 @@
 <script setup lang="ts">
 import PersonAvatar from "@/components/PersonAvatar.vue";
 import { __ } from "@/translation";
-import { dayjs, TabButtons } from "frappe-ui";
+import { Button, dayjs, TabButtons } from "frappe-ui";
 import { computed, ref } from "vue";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideInfo from "~icons/lucide/info";

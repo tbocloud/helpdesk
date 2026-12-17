@@ -1,9 +1,14 @@
 # HR dashboard
 
-Reports → HR dashboard (`/reports/hr-dashboard`, route `HrDashboard`): who is in today,
+HR → HR dashboard (`/reports/hr-dashboard`, route `HrDashboard`): who is in today,
 leave, recruitment, payroll, timesheets and performance by department, and work
 anniversaries, on one page. The owner asked for it on 2026-12-16. It sits beside the
 [HR monthly report](hr-monthly-report.md), which covers one month in depth, and links to it.
+
+The sidebar's **HR** area holds this page, [Employee leave](#employee-leave) and the HR
+report. They moved there from Reports on 2026-12-17, when the owner asked for an HR section;
+the addresses stayed the same, so old links and notices still open. Only the people below
+see the area.
 
 ## Who sees it
 
@@ -22,7 +27,7 @@ An HR Manager also invites employees ([employee-onboarding.md](employee-onboardi
 
 | Part | Source |
 | --- | --- |
-| Today, leave this month, upcoming leave | HD Leave (the ERP site's approved leave, synced hourly; `integrations/crm/holidays.py`). Reasons are never read |
+| Today, leave this month, upcoming leave | HD Leave (the ERP site's approved leave, synced hourly; `integrations/crm/holidays.py`). Today also takes from `get_hr_data` anyone HD Leave lacks: an employee without a hub account, or leave approved since the last sync. Reasons are never passed on |
 | Logged time today | `team_dashboard.logged_hours(today, today)` |
 | Employees, departments, joining dates, leave balances | TBO Smart `hub_reports.get_hr_data`, through `hr_report.erp_data`, as the signed-in person: the HR report's call |
 | Timesheets and scores by department | `HrMonth.person_rows` for this month (the HR report's rules), grouped by department, else the person's first HD Team, else "No department" |
@@ -76,7 +81,8 @@ pink, Timesheets blue, Performance orange, Payroll green.
   On a day off it says so.
 - **Leave**: Upcoming (the next 30 days, a date block each, "in 3 days"), This month (days
   by type and by department as bars), Waiting approval (the ERP part; waiting 3+ days in
-  amber), Per person (days taken and each leave type's balance).
+  amber), Per person (everyone, with the days taken this month and each leave type's balance
+  at the month's end). "All employees" opens Employee leave.
 - **Recruitment**: five figures, the applicant pipeline as one bar with its legend, the
   open vacancies (posts, applicants, closing date in amber within a week), the interviews
   ahead (today's date block in brand) and the offers.
@@ -99,6 +105,25 @@ stacks the cards; the leave views scroll sideways and the header's report link b
 icon. All states: the page skeleton, an error with Retry, the ERP notice, each part's own
 states, empty lists.
 
+## Employee leave
+
+HR → Employee leave (`/reports/hr-leave`, route `HrLeave`, `desk/src/pages/reports/HrLeave.vue`;
+`helpdesk.api.hr_leave.get_employee_leave`): one row per active employee, whoever took leave or
+not, for the same people as the dashboard.
+
+- **Columns**: the employee and department, today (on leave with the type, or a half day), the
+  days left of each leave type anyone has (— without an allocation), the days taken this
+  calendar year, and the next leave. A row opens the employee's leave: what is ahead, then
+  this year's, latest first.
+- **Views** (`?view=`): all employees, on leave today, leave in the next 30 days, each with
+  its count; a search by name and a department filter.
+- **Source**: `get_hr_data` from 1 January to today, so a balance is today's. The dashboard asks
+  for the whole month, so its balance can be lower by leave already approved for later this
+  month. The leave ahead is HD Leave, so it needs a hub account.
+- Without the ERP site a notice says so; today and the leave ahead still show, and balances
+  and days taken read "—", never 0 (the hub mirrors only the last 30 days of leave).
+- Read only: leave is applied for and approved on the ERP site.
+
 ## Work anniversary notices
 
 `hr_dashboard.notify_work_anniversaries`, daily at 09:00 (`hooks.py`): when the CRM
@@ -118,7 +143,8 @@ February joiner's is 28 February in other years (`anniversary_on`).
 
 `helpdesk/tests/test_hr_dashboard.py` (FakeCRM's `hr_rows` stand in for HRMS, `get_list`
 and `doctype_fields` on FakeCRM; `make_hrms_rows` in `helpdesk/test_utils.py`): access,
-today's leave and logged time, upcoming leave, no salaries in the department rows,
+today's leave and logged time, upcoming leave, balances for people without leave, an
+employee without a hub account, employee leave with and without the ERP site, no salaries in the department rows,
 anniversaries (and the leap day and first-year rules), the notice once and only to HR
 people, recruitment, payroll only with salary access, the appraisal cycle in progress,
 leave waiting without reasons, a site without HRMS or access, the cache and Refresh, and
