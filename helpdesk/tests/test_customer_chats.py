@@ -89,6 +89,25 @@ class TestOneChat(CustomerChatsCase):
         self.assertIn("it won't submit, says margin error", texts)
         self.assertTrue(opened["can_take_over"])
 
+    def test_the_roles_are_a_list_however_the_site_sent_them(self):
+        # the TBO Support Client sends them as JSON text; the page joins a list
+        self.gathered()
+        roles = ["Accounts User", "Stock User"]
+        for sent in (json.dumps(roles), roles, "Accounts User, Stock User"):
+            with self.subTest(sent=sent):
+                frappe.db.set_value(
+                    "HDS Conversation",
+                    self.chat,
+                    "context",
+                    json.dumps({"user_roles": sent}),
+                )
+                opened = customer_chats.get_customer_chat(self.chat)
+                self.assertEqual(opened["context"]["roles"], roles)
+        frappe.db.set_value("HDS Conversation", self.chat, "context", "{}")
+        self.assertEqual(
+            customer_chats.get_customer_chat(self.chat)["context"]["roles"], []
+        )
+
 
 class TestIllAnswer(CustomerChatsCase):
     def test_it_raises_a_ticket_without_copilot_and_the_customer_sees_the_person(self):

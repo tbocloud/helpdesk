@@ -306,7 +306,7 @@ def get_customer_chat(name: str) -> dict:
             "page": context.get("page_route") or "",
             "doctype": context.get("ref_doctype") or "",
             "docname": context.get("ref_docname") or "",
-            "roles": context.get("user_roles") or [],
+            "roles": _roles(context.get("user_roles")),
             "error": context.get("shown_error") or "",
         },
         "gathered": [
@@ -321,6 +321,19 @@ def get_customer_chat(name: str) -> dict:
         # the site's app takes pictures and PDFs from us (TBO Support Client `chat_files`)
         "can_send_files": engine.can_send_files(doc),
     }
+
+
+def _roles(value) -> list[str]:
+    """The user's roles as a list: the TBO Support Client sends them as JSON text, and the page
+    lists them (anything else in their place showed no chat at all)."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            value = value.split(",")
+    if not isinstance(value, list):
+        return []
+    return [str(role).strip() for role in value if str(role).strip()]
 
 
 def _message(m) -> dict:
