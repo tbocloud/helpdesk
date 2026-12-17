@@ -543,6 +543,38 @@ section (shown once its text has the plan table, "What you get | Basic | Premium
 - Typing in the text box itself is never overwritten; Reset to library brings back the library's
   fees, read as manual pricing.
 
+#### AMC points (`ProposalAmcPoints.vue`, `amcFees.ts`)
+
+The owner's request of 2026-12-17: every point of the owner's AMC card shows on the plans, and the
+salesperson can add their own. Under Yearly fees, a **What each plan includes** card (shown with
+the plan table) lists the table's rows above its fee row, a point each: its name and a box a plan.
+
+- **Edit:** rename a point, write each plan's value (a detail; "Yes" when included with nothing
+  to add; an empty box is "–", not included), move it up or down, remove it (not the last one: a
+  table needs a row besides its fee row). **Add point** adds "New point" with every plan "–".
+  Written into the plan table as the text is typed, kept on one line with " | " made " / ", so
+  the ERP site's page and PDF show the same points.
+- **Standard points** (`STANDARD_POINTS`, the owner's card of 2026-12-16), by the plans' usual
+  names; a plan by another name gets "–":
+
+  | Point | Basic | Premium | Enterprise |
+  | --- | --- | --- | --- |
+  | Bug fixes | Yes | Yes | Yes |
+  | Support | Ticketing system, business hours | Ticketing and email, business hours | Ticketing, email and a dedicated contact person, extended hours |
+  | Health checks | Quarterly | Monthly | Monthly, with a report |
+  | Response | Next business day | 4 business hours | 2 hours for critical issues |
+  | New features | Quoted separately | 2 days a year included | 6 days a year included |
+  | Version upgrades | Minor updates and patches | Minor updates, 1 major upgrade a year | All minor and major upgrades |
+  | User training | – | 4 hours a year | 8 hours a year |
+  | Indian compliance updates | GST rule changes | GST, e-invoicing and e-way bill | GST, e-invoicing and e-way bill, priority rollout |
+
+  When the table misses any of them or words one differently, the card says how many and offers
+  **Use standard points**: the eight in this order, as above, then the table's own other points
+  as they were. The fee row and the percentage lines are kept. Nothing changes until it is
+  pressed, so a proposal is never rewritten by opening it.
+- New proposals take their AMC text from the ERP site's template (the AMC plans library); the
+  standard points there are the ERP site's to change.
+
 ### The documents after the proposal in the builder
 
 The same page (`Proposal.vue`) for every type, reading the type from the options

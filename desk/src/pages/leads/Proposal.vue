@@ -523,6 +523,11 @@
                   :editable="editable"
                   @update:body="setBody"
                 />
+                <ProposalAmcPoints
+                  :body="body"
+                  :editable="editable"
+                  @update:body="setBody"
+                />
               </template>
             </ProposalBlocks>
 
@@ -783,6 +788,7 @@ import DocumentQuestionnaire from "./DocumentQuestionnaire.vue";
 import ProposalAcceptedDialog from "./ProposalAcceptedDialog.vue";
 import ProposalAssistant from "./ProposalAssistant.vue";
 import ProposalAmcFees from "./ProposalAmcFees.vue";
+import ProposalAmcPoints from "./ProposalAmcPoints.vue";
 import ProposalBlocks from "./ProposalBlocks.vue";
 import ProposalPaymentTermsField from "./ProposalPaymentTermsField.vue";
 import ProposalPriceEstimate from "./ProposalPriceEstimate.vue";
