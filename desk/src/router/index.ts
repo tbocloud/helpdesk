@@ -531,7 +531,7 @@ const portalRoutes = [
     path: "/overview",
     name: "WorkOverview",
     component: () => import("@/pages/work/Overview.vue"),
-    beforeEnter: () => useAuthStore().canSeeOverview || { name: "Home" },
+    beforeEnter: () => useAuthStore().canSeeTeam || { name: "Home" },
   },
   // everyone may open it: their own numbers and the champions, more for heads
   {
@@ -549,7 +549,7 @@ const portalRoutes = [
     path: "/team",
     name: "TeamWorkload",
     component: () => import("@/pages/work/Team.vue"),
-    beforeEnter: () => useAuthStore().canSeeOverview || { name: "Home" },
+    beforeEnter: () => useAuthStore().canSeeTeam || { name: "Home" },
   },
   {
     path: "/handover",

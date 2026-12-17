@@ -36,7 +36,8 @@ interface Person {
 
 const props = defineProps<{
   modelValue: string;
-  /** The task's project; only its team (members and lead) is offered. */
+  /** The task's project; its team (members and lead) is offered, and every agent to
+   * whoever may bring people onto it. */
   project: string;
   label: string;
   /** People not to offer, e.g. the task's current assignees. */
@@ -82,9 +83,10 @@ const options = computed(() => {
     (detail.users ?? []).map((m: { user: string }) => m.user)
   );
   if (detail.project_lead) team.add(detail.project_lead);
+  const anyone = props.anyone || detail.can_bring_in_people;
   const skip = new Set([authStore.userId, ...(props.exclude ?? [])]);
   return ((assignable.data ?? []) as Person[])
-    .filter((u) => (props.anyone || team.has(u.name)) && !skip.has(u.name))
+    .filter((u) => (anyone || team.has(u.name)) && !skip.has(u.name))
     .map((u) => ({
       label:
         u.name === detail.project_lead

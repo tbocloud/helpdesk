@@ -46,7 +46,7 @@ from helpdesk.tasky.permissions import (
     PROJECT_MANAGER_ROLE,
     department_heads,
     departments_headed,
-    get_coordinated_projects,
+    get_coordinator_memberships,
     get_led_projects,
     get_managed_projects,
     hidden_departments,
@@ -954,7 +954,7 @@ def team_departments(user: str) -> list[str]:
         found |= set(departments_headed(user))
     projects = set()
     if flag(settings, "team_view_leads"):
-        projects |= set(get_led_projects(user)) | set(get_coordinated_projects(user))
+        projects |= set(get_led_projects(user)) | set(get_coordinator_memberships(user))
     if flag(settings, "team_view_project_managers") and (
         PROJECT_MANAGER_ROLE in frappe.get_roles(user)
     ):

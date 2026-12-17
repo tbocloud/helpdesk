@@ -349,10 +349,10 @@ const assigneeOptions = computed(() => {
   const others = assignableUsers.value.filter(
     (u) => !memberIds.value.has(u.name)
   );
-  // only the project's manager or lead brings new people onto the team; a content
+  // only who runs the project or its department brings new people onto the team; a content
   // post's task may go to anyone, since its people don't join the project
   const canBringIn =
-    !!projectDetail.data?.can_manage || !!task.value?.content_post;
+    !!projectDetail.data?.can_bring_in_people || !!task.value?.content_post;
   return [
     { label: __("Unassigned"), value: UNASSIGNED },
     ...(team.length

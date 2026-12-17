@@ -21,6 +21,7 @@ from helpdesk.tasky.new_assignments import (
 from helpdesk.tasky.permissions import (
     MANAGER_PROJECT_ROLE,
     can_add_tasks,
+    can_bring_in_people,
     can_coordinate_project,
     can_decide_extra_hours,
     can_handle_credentials,
@@ -789,7 +790,7 @@ def _is_project_member(project, user):
 def _add_member_for_assignment(project: str, user: str):
     """Assigning an agent from outside the team adds them to it as a Developer.
 
-    Only reached by the project's manager or lead for an assignable agent (both
+    Only reached by who may bring people in (`can_bring_in_people`) for an assignable agent (both
     checked by the caller); leads can't edit the project itself, hence
     ignore_permissions.
     """
@@ -1302,7 +1303,7 @@ def _teammate(doc, user: str) -> str:
     if (
         not doc.get("content_post")
         and not _is_on_team(doc.project, user)
-        and not can_manage_project(doc.project)
+        and not can_bring_in_people(doc.project)
     ):
         frappe.throw(
             _(
@@ -1385,8 +1386,9 @@ def _check_can_coordinate(project: str | None):
 
 def _check_can_bring_in(project: str, user: str):
     """Giving a task to someone outside the team adds them to it, which is the
-    project manager's or lead's call; coordinators and members pick from the team."""
-    if not can_manage_project(project):
+    project manager's or lead's call (and the Digital Marketing Head's); coordinators
+    and members pick from the team."""
+    if not can_bring_in_people(project):
         frappe.throw(
             _(
                 "{0} isn't on this project. Ask the project's manager or lead to add them."
@@ -2323,6 +2325,8 @@ def get_project_detail(project: str):
         "can_manage": can_manage_project(doc.name),
         # runs the tasks (plan, review, edit, reassign) without managing the project
         "can_coordinate": can_coordinate_project(doc.name),
+        # gives tasks to people outside the team, which adds them to it
+        "can_bring_in_people": can_bring_in_people(doc.name),
         # approves or declines hours over a task's estimate (docs/extra-hours.md)
         "can_decide_extra_hours": can_decide_extra_hours(doc.name),
         # False: the project's task pages show only the viewer's own tasks

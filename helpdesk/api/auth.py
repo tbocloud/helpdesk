@@ -8,7 +8,7 @@ from helpdesk.api.finance_report import can_see_report as can_see_finance_report
 from helpdesk.api.hr_report import can_see_report as can_see_hr_report
 from helpdesk.api.project_report import can_see_report as can_see_project_report
 from helpdesk.api.sales_report import can_see_head_report as can_see_sales_head_report
-from helpdesk.api.work import can_see_overview
+from helpdesk.api.work import can_see_overview, can_see_team
 from helpdesk.content_team import (
     can_edit_content,
     can_work_tickets,
@@ -107,6 +107,9 @@ def get_user():
         "is_project_manager": is_project_manager,
         "can_set_ticket_owner": can_set_ticket_owner(current_user),
         "can_see_overview": can_see_overview(current_user)
+        and not is_content_only(current_user),
+        # the Overview and Team pages: the same people, and the Digital Marketing Head
+        "can_see_team": can_see_team(current_user)
         and not is_content_only(current_user),
         "can_see_adoption": can_see_adoption(current_user),
         # the Handover page (helpdesk.api.employee_handover)

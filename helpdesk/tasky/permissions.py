@@ -11,9 +11,12 @@ Hierarchy:
   (`can_coordinate_project`): they see every task and create, assign, hand over,
   plan, hold, resume and review them, but change nothing about the project, its
   team or its lead, and don't delete tasks, run Sign-off or invoice.
+- The Digital Marketing Head runs the tasks of every content calendar and Digital
+  project as its coordinators do, on its team or not (`heads_project`), may give them
+  to people outside the team, and sees every DM Employee's tasks wherever they are.
 - Holders of the Project Manager role see every task of the projects they are on,
-  and the Digital Marketing Head and DM Coordinators every task of the content
-  calendar and Digital projects; seeing them gives no extra powers.
+  and DM Coordinators every task of the content calendar and Digital projects;
+  seeing them gives no extra powers.
 - Other members (developers, consultants, support engineers, content people) see
   the projects they are listed on, and only their own tasks there: assigned to
   them, given out by them, or created by them (see docs/workspace-pages.md).
@@ -31,6 +34,7 @@ from frappe import _
 
 from helpdesk.content_team import (
     DM_COORDINATOR_ROLE,
+    DM_EMPLOYEE_ROLE,
     DM_HEAD_ROLE,
     in_content_team,
     is_erp_only,
@@ -132,8 +136,8 @@ def can_manage_team(user: str | None = None) -> bool:
     return is_tasky_admin(user) or bool(departments_headed(user))
 
 
-def _departments_sql(departments: list[str]) -> str:
-    return ", ".join(frappe.db.escape(d) for d in departments)
+def _names_sql(names: list[str]) -> str:
+    return ", ".join(frappe.db.escape(name) for name in names)
 
 
 def is_hidden_project(project: str | None, user: str | None = None) -> bool:
@@ -230,7 +234,61 @@ def get_led_projects(user: str) -> list[str]:
     return frappe.get_all("Project", filters={"project_lead": user}, pluck="name")
 
 
+def leads_digital_team(user: str | None = None) -> bool:
+    """Holds the Digital Marketing Head role: runs the Digital team's tasks and sees its
+    people's work. Never a Sales Employee, who sees no tasks at all."""
+    user = user or frappe.session.user
+    return DM_HEAD_ROLE in frappe.get_roles(user) and not is_sales_employee(user)
+
+
+def get_headed_projects(user: str) -> list[str]:
+    """The content calendar and Digital projects of the Digital Marketing Head's
+    divisions; none for anyone else. Agrees with `heads_project`."""
+    if not leads_digital_team(user):
+        return []
+    from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
+        CONTENT_PROJECT_TYPE,
+    )
+
+    projects = frappe.get_all(
+        "Project",
+        or_filters={
+            "custom_department": CONTENT_DEPARTMENT,
+            "project_type": CONTENT_PROJECT_TYPE,
+        },
+        fields=["name", "division"],
+    )
+    return [p.name for p in projects if can_see_division(p.division, user)]
+
+
+def heads_project(project: str | None, user: str | None = None) -> bool:
+    """The Digital Marketing Head, for a content calendar or Digital project."""
+    user = user or frappe.session.user
+    if not project or not leads_digital_team(user):
+        return False
+    return _is_content_lead_project(project) and can_see_division(
+        frappe.db.get_value("Project", project, "division"), user
+    )
+
+
+def _is_content_lead_project(project: str) -> bool:
+    from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
+        CONTENT_PROJECT_TYPE,
+    )
+
+    department, project_type = frappe.db.get_value(
+        "Project", project, ["custom_department", "project_type"]
+    ) or (None, None)
+    return department == CONTENT_DEPARTMENT or project_type == CONTENT_PROJECT_TYPE
+
+
 def get_coordinated_projects(user: str) -> list[str]:
+    """Projects whose tasks the user runs without managing them: as a listed Project
+    Coordinator, or as the Digital Marketing Head. Agrees with `is_project_coordinator`."""
+    return list({*get_coordinator_memberships(user), *get_headed_projects(user)})
+
+
+def get_coordinator_memberships(user: str) -> list[str]:
     """Projects the user is listed on with the Project Coordinator project role."""
     return frappe.get_all(
         "Project User",
@@ -340,8 +398,11 @@ def can_onboard(user: str | None = None) -> bool:
 
 
 def is_project_coordinator(project: str | None, user: str | None = None) -> bool:
-    """Listed on the project's team with the Project Coordinator project role."""
+    """Listed on the project's team with the Project Coordinator project role, or the
+    Digital Marketing Head of a Digital project."""
     user = user or frappe.session.user
+    if heads_project(project, user):
+        return True
     return bool(project) and bool(
         frappe.db.exists(
             "Project User",
@@ -367,6 +428,13 @@ def can_coordinate_project(project: str | None, user: str | None = None) -> bool
     return can_manage_project(project, user) or is_project_coordinator(project, user)
 
 
+def can_bring_in_people(project: str | None, user: str | None = None) -> bool:
+    """May give a task to someone outside the project's team, which adds them to it: its
+    managers and lead, and the Digital Marketing Head. Coordinators pick from the team."""
+    user = user or frappe.session.user
+    return can_manage_project(project, user) or heads_project(project, user)
+
+
 def sees_all_tasks(project: str | None, user: str | None = None) -> bool:
     """Sees every task of the project, not only their own: its managers, lead and
     coordinators, a Project Manager on its team, and for content calendar and Digital
@@ -379,16 +447,7 @@ def sees_all_tasks(project: str | None, user: str | None = None) -> bool:
     roles = set(frappe.get_roles(user))
     if PROJECT_MANAGER_ROLE in roles and is_project_member(project, user):
         return True
-    if not roles & set(CONTENT_LEAD_ROLES):
-        return False
-    from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
-        CONTENT_PROJECT_TYPE,
-    )
-
-    department, project_type = frappe.db.get_value(
-        "Project", project, ["custom_department", "project_type"]
-    ) or (None, None)
-    return department == CONTENT_DEPARTMENT or project_type == CONTENT_PROJECT_TYPE
+    return bool(roles & set(CONTENT_LEAD_ROLES)) and _is_content_lead_project(project)
 
 
 def is_own_task(doc, user: str) -> bool:
@@ -412,14 +471,14 @@ def is_own_task(doc, user: str) -> bool:
 
 
 def can_add_tasks(project: str | None, user: str | None = None) -> bool:
-    """Anyone on the project (owner, lead, member, or with a task in it) may add
-    tasks; approving, editing others' tasks and deleting stay with managers."""
+    """Anyone on the project (owner, lead, member, or with a task in it) and whoever
+    runs its tasks may add tasks; approving, editing others' tasks and deleting stay with managers."""
     user = user or frappe.session.user
     if not project:
         return False
     return (
         is_tasky_admin(user)
-        or can_manage_project(project, user)
+        or can_coordinate_project(project, user)
         or is_project_member(project, user)
         or has_assigned_task(project, user)
     )
@@ -632,6 +691,36 @@ def _own_tasks_subquery(user: str) -> str:
     )
 
 
+def _digital_team_tasks_subquery() -> str:
+    """Tasks assigned to a DM Employee, for their head. Agrees with `is_digital_team_task`."""
+    return (
+        "select `reference_name` from `tabToDo` where `reference_type` = 'Task' "
+        "and `status` != 'Cancelled' and `allocated_to` in (select `parent` from `tabHas Role` "
+        f"where `parenttype` = 'User' and `role` = {frappe.db.escape(DM_EMPLOYEE_ROLE)})"
+    )
+
+
+def is_digital_team_task(doc) -> bool:
+    """Assigned to a DM Employee, whatever the project's department."""
+    todo = frappe.qb.DocType("ToDo")
+    has_role = frappe.qb.DocType("Has Role")
+    return bool(
+        frappe.qb.from_(todo)
+        .join(has_role)
+        .on(has_role.parent == todo.allocated_to)
+        .select(todo.name)
+        .where(
+            (todo.reference_type == "Task")
+            & (todo.reference_name == doc.name)
+            & (todo.status != "Cancelled")
+            & (has_role.parenttype == "User")
+            & (has_role.role == DM_EMPLOYEE_ROLE)
+        )
+        .limit(1)
+        .run()
+    )
+
+
 def _team_divisions_sql(user: str) -> str | None:
     """The divisions the user oversees (`divisions.TEAM_ROLES`), escaped for SQL, or None."""
     mine = team_divisions(user)
@@ -654,12 +743,15 @@ def project_query(user: str | None = None) -> str | None:
         f"or `tabProject`.`name` in (select `project` from `tabTask` where `name` in "
         f"({_assigned_tasks_subquery(user)}))"
     )
+    headed = get_headed_projects(user)
+    if headed:
+        condition += f" or `tabProject`.`name` in ({_names_sql(headed)})"
     managed = _team_divisions_sql(user)
     # a division's managers see every project of the division (docs/divisions.md)
     condition += f" or `tabProject`.`division` in ({managed}))" if managed else ")"
     hidden = hidden_departments(user)
     if hidden:
-        condition += f" and ifnull(`tabProject`.`custom_department`, '') not in ({_departments_sql(hidden)})"
+        condition += f" and ifnull(`tabProject`.`custom_department`, '') not in ({_names_sql(hidden)})"
     division = division_condition("`tabProject`.`division`", user)
     if division:
         condition += f" and {division}"
@@ -679,6 +771,8 @@ def task_query(user: str | None = None) -> str | None:
         f"or `tabTask`.`name` in ({_own_tasks_subquery(user)}) "
         f"or `tabTask`.`owner` = {owner}"
     )
+    if leads_digital_team(user):
+        condition += f" or `tabTask`.`name` in ({_digital_team_tasks_subquery()})"
     managed = _team_divisions_sql(user)
     condition += (
         f" or `tabTask`.`project` in (select `name` from `tabProject` where `division` in ({managed})))"
@@ -689,7 +783,7 @@ def task_query(user: str | None = None) -> str | None:
     if hidden:
         condition += (
             f" and ifnull(`tabTask`.`project`, '') not in (select `name` from `tabProject` "
-            f"where `custom_department` in ({_departments_sql(hidden)}))"
+            f"where `custom_department` in ({_names_sql(hidden)}))"
         )
     division = division_condition("`division`", user)
     if division:
@@ -749,6 +843,7 @@ def project_has_permission(
         or doc.get("project_lead") == user
         or is_project_member(doc.name, user)
         or has_assigned_task(doc.name, user)
+        or heads_project(doc.name, user)
     ):
         return True
     return False
@@ -783,6 +878,7 @@ def task_has_permission(doc, ptype: str | None = None, user: str | None = None) 
     if ptype in ("read", "print", "email", "report") and (
         sees_all_tasks(doc.project, user)
         or is_own_task(doc, user)
+        or (leads_digital_team(user) and is_digital_team_task(doc))
         or _in_team_division(doc.project, user)
     ):
         return True
