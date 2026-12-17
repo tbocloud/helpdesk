@@ -30,6 +30,13 @@ from helpdesk.test_utils import (
 from helpdesk.tests.test_chat_messages import TicketsCase
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, CALL_AI
 from helpdesk.tests.test_inbox_media import make_pdf
+from helpdesk.tests.test_inbox_purposes import (
+    SUMMARY_AI,
+    FakeAI,
+    PurposesCase,
+    reading,
+    reply,
+)
 
 ACCOUNT = "HD Messaging Account"
 VISITOR = "HD Website Visitor"
@@ -288,20 +295,49 @@ class TestWhatTheBubbleShows(WebsiteCase):
         )
         self.assertNotIn("internal note", json.dumps(shown))
 
-    def test_the_ai_answers_first_where_it_answers(self):
-        settings = frappe.get_single("HD Chatwoot Settings")
-        for row in settings.inboxes:
-            if row.messaging_account == self.account.name:
-                row.ai_replies = 1
-        settings.save(ignore_permissions=True)
+    def test_without_the_receptionist_a_person_answers(self):
+        # AI replies on, purposes off: never the ERP support chat (the owner, 17 Dec 2026)
+        allow_ai_replies(self.account.name)
         self.start()
         self.says(
             "Hi, do you implement ERPNext?",
             answer=ai_chat_answer("We do! What do you need?"),
         )
         shown = self.shown()
+        self.assertEqual(
+            (shown[-1]["from"], shown[-1]["text"]),
+            ("you", "Hi, do you implement ERPNext?"),
+        )
+        self.assertEqual(self.row().status, "Open")
+
+
+class TestTheReceptionist(WebsiteCase, PurposesCase):
+    """A Messages chat's only AI is the receptionist: on the website, its answer shows as the
+    AI's."""
+
+    def test_the_ai_answers_first_where_it_answers(self):
+        self.settings(purposes_on=1)
+        allow_ai_replies(self.account.name)
+        self.start()
+        ai = FakeAI(
+            read=reading(self.sales, 92), answer=reply("We do! What do you need?")
+        )
+        with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, ai), patch(
+            SUMMARY_AI, ai
+        ):
+            self.call("send", self.mine(text="Hi, do you implement ERPNext?"))
+        self.assertIn("inbox_reply", ai.jobs())
+        shown = self.shown()
         self.assertEqual(shown[-1]["from"], "ai")
-        self.assertEqual(shown[-1]["text"], "We do! What do you need?")
+        self.assertTrue(shown[-1]["text"].endswith("We do! What do you need?"))
+
+
+def allow_ai_replies(account: str):
+    settings = frappe.get_single("HD Chatwoot Settings")
+    for row in settings.inboxes:
+        if row.messaging_account == account:
+            row.ai_replies = 1
+    settings.save(ignore_permissions=True)
 
 
 class TestFiles(WebsiteCase):

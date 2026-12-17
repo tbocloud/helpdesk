@@ -1019,7 +1019,9 @@ def _no_ticket(chat):
 
 def _may_give_back(chat) -> bool:
     """A chat without a ticket that a person has, where the AI may answer: its inbox's AI
-    replies, the AI's first reply and the AI set up, as the bridge's first answer needs."""
+    replies, the AI's first reply and the AI set up, as the bridge's first answer needs. A
+    Messages chat's only AI is the receptionist, which answers on the Messages ticket the next
+    message opens: purposes and the tickets on (the owner, 17 Dec 2026)."""
     from helpdesk.chatwoot_bridge import is_ai_configured
 
     row, settings = chat.row, chat.settings
@@ -1031,6 +1033,10 @@ def _may_give_back(chat) -> bool:
         and chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
         and bool(cint(settings.get("ai_first_reply")))
         and is_ai_configured()
+        and (
+            not chat_messages.row_in_messages(settings, row)
+            or inbox_purposes.for_chats(settings)
+        )
     )
 
 
@@ -1067,7 +1073,8 @@ def give_back_to_ai(name: str) -> dict:
         frappe.throw(
             _(
                 "The AI doesn't answer this chat: its inbox's AI replies are off, the AI's "
-                "first reply is off, or the AI isn't set up."
+                "first reply is off, the AI isn't set up, or Read each chat's purpose or A "
+                "ticket for every conversation is off."
             )
         )
     if (
