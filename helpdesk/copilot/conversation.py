@@ -1816,13 +1816,11 @@ def _tbo_chat(row):
 
 
 def tbo_chat_ticket(chat: str, ticket: str):
-    """The bridge raised the chat's ticket: Copilot's stages now reach the chat."""
-    frappe.db.set_value(
-        CONVERSATION,
-        {"chat": chat},
-        {"ticket": ticket, "state": "Ticket raised"},
-        update_modified=False,
-    )
+    """The bridge raised the chat's ticket, or it moved to Support: Copilot's stages now reach
+    the chat. Its TBO Chat record is made here when no AI reply made one: a Messages chat that
+    only the AI receptionist or a person answered (the ERP support chat never answers there)."""
+    doc = _tbo_chat(frappe.get_doc("HD Chat Conversation", chat))
+    doc.db_set({"ticket": ticket, "state": "Ticket raised"}, update_modified=False)
 
 
 # --- helpers -------------------------------------------------------------------------------------

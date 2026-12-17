@@ -80,8 +80,9 @@ more settings: **Front-desk team** and **Reopen within (hours)** (24).
    - **Later than that, or the ticket was Closed:** a new ticket starts on the same conversation. A new topic, a new
      ticket.
 2. **The message is linked to that ticket** (HD Chat Message's ticket).
-3. **The AI answers as before** while the chat is with the bot. When it decides a person is needed, it writes its
-   subject and summary on the ticket (a comment) and hands over; no second ticket is made.
+3. **Who answers:** with *Read each chat's purpose* on, the AI receptionist, by the chat's purpose (Phase 34).
+   Otherwise a person, from the first message: no AI answers a Messages chat outside its purpose, and the ERP support
+   chat's questions about an error never reach it (the owner, 17 Dec 2026; see "Never the ERP support chat" below).
 4. **A person's chat:** the message is kept, and nothing more happens. The chat is read in Messages, not as replies
    on the ticket.
 
@@ -109,10 +110,12 @@ arrival runs then:
 From then on the chat is the ticket's channel, as for any chat ticket:
 - the customer's next messages become replies on the ticket, but not the earlier ones, which stay in Messages;
 - the AI stays out;
-- Copilot's stage lines reach the chat.
+- Copilot's stage lines reach the chat. The chat's TBO Chat record, which carries them
+  (`copilot.conversation.tbo_chat_ticket`), is made on the move when no AI reply made one.
 
 **Not changed:** WhatsApp outreach replies from leads still go to the ERP lead, with no ticket. With the switch off,
-chats behave as before: a ticket only when the AI raises one or an agent adds the label `ticket`.
+a Messages chat goes to a person and gets a ticket only when an agent adds the label `ticket`; an inbox outside
+Messages behaves as before (a ticket when the AI raises one, or the label).
 
 ## Step 3: Support's lists leave Messages tickets out (built)
 
@@ -163,8 +166,9 @@ hooks.py): other agents get no rows; managers always may read.
   conversation* is off) has no ticket to close or give back, so its header has:
   - **Close chat** (`close_chat`): closed in TBO Chat too; the customer's next message opens it again;
   - **Back to the AI** (`give_back_to_ai`), on a chat with a person where the AI may answer (its inbox's *AI replies*,
-    the AI's first reply on, the AI set up): the AI answers the customer's next message, its reply count starting
-    afresh. A chat with a ticket goes with its ticket.
+    the AI's first reply on, the AI set up, and, the chat's only AI being the receptionist, *Read each chat's
+    purpose* and *A ticket for every conversation* on): the AI answers the customer's next message, on the ticket it
+    opens, its reply count starting afresh. A chat with a ticket goes with its ticket.
 - **Reply box:**
   - a reply, or an internal note;
   - sending a reply takes the chat over from the AI;
@@ -573,10 +577,13 @@ by the fallback's mode (*Other*): the earlier ticket's purpose and details, whic
 and the next message is read again. A failed **Read again** of a ticket keeps its purpose, and the AI goes on by that
 purpose's mode.
 
-**Never the ERP support chat on a new contact** (the owner, 11 Dec 2026): with purposes on, a Messages chat is
-answered only by the AI receptionist. One that reaches the bridge's first answer without its Messages ticket (purposes
-on, *A ticket for every conversation* off) goes to a person, not to step 8's engine, which asks about an error, what was
-expected and the steps. Switching to purposes on with the tickets off warns about this (once, when a switch changes). The reader is also told whether the
+**Never the ERP support chat in Messages** (the owner, 11 and 17 Dec 2026): a Messages chat is answered only by the
+AI receptionist, by its purpose. One that reaches the bridge's first answer (`ChatwootEvent.answer_first`) goes to a
+person, purposes on or off and with or without its Messages ticket, never to step 8's engine
+(`conversation.chatwoot_decision`), which asks about an error, what was expected and the steps: a job seeker on
+WhatsApp was asked what went wrong. That engine still answers first in an inbox outside Messages (Channels) whose AI
+replies are on. Switching to purposes on with the tickets off warns that a person answers every new chat (once, when
+a switch changes). The reader is also told whether the
 sender is a known TBO customer (a real customer, the chat's identity verified): someone new is usually not writing
 about an error, though a customer may write from a new number, so their words still decide. A mail's From proves
 nothing, so mail is read without that line.
