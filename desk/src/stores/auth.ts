@@ -72,6 +72,11 @@ export const useAuthStore = defineStore("auth", () => {
   const canSeeDmReport: ComputedRef<boolean> = computed(
     () => !!user__.value.can_see_dm_report
   );
+  // an HR Manager who is no admin: Settings → Employees and Invite employees
+  // (docs/employee-onboarding.md); admins have Agents and Invite Agents
+  const isHrOnboarding: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_onboard && !isAdmin.value && !isManager.value
+  );
   // the HR and Finance monthly reports (docs/hr-monthly-report.md, docs/finance-monthly-report.md)
   const canSeeHrReport: ComputedRef<boolean> = computed(
     () => !!user__.value.can_see_hr_report
@@ -307,6 +312,7 @@ export const useAuthStore = defineStore("auth", () => {
     canEditContent,
     canSeeDmReport,
     canSeeHrReport,
+    isHrOnboarding,
     canSeeFinanceReport,
     canSeeSalesHeadReport,
     canSeeProjectReport,

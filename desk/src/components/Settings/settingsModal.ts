@@ -6,6 +6,7 @@ import Sla from "./Sla/Sla.vue";
 import HolidayList from "./Holiday/Holiday.vue";
 import FieldDependencyConfig from "./FieldDependency/FieldDependencyConfig.vue";
 import InviteAgents from "./InviteAgents.vue";
+import InviteEmployees from "./InviteEmployees.vue";
 import LucideMail from "~icons/lucide/mail";
 import LucideMailOpen from "~icons/lucide/mail-open";
 import LucideUser from "~icons/lucide/user";
@@ -188,6 +189,19 @@ export const tabs = computed(() => {
           icon: markRaw(LucideUserPlus),
           component: markRaw(InviteAgents),
           condition: () => auth.isAdmin || auth.isManager,
+        },
+        // an HR Manager's own two (docs/employee-onboarding.md)
+        {
+          label: __("Employees"),
+          icon: markRaw(LucideUser),
+          component: markRaw(Agents),
+          condition: () => auth.isHrOnboarding,
+        },
+        {
+          label: __("Invite employees"),
+          icon: markRaw(LucideUserPlus),
+          component: markRaw(InviteEmployees),
+          condition: () => auth.isHrOnboarding,
         },
         {
           label: __("Teams"),
@@ -385,6 +399,8 @@ type TabName =
   | "General"
   | "Agents"
   | "Invite Agents"
+  | "Employees"
+  | "Invite employees"
   | "Lead setup"
   | "Teams"
   | "Departments"

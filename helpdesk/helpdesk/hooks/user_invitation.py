@@ -2,6 +2,8 @@ import frappe
 from frappe.core.doctype.user.user import create_contact
 from frappe.model.document import Document
 
+from helpdesk.api.departments import WALL_ROLES, give_wall
+
 
 def after_accept(invitation: Document, user: Document, user_inserted: bool) -> None:
     agent_roles = {"Agent", "Agent Manager", "System Manager"}
@@ -11,6 +13,7 @@ def after_accept(invitation: Document, user: Document, user_inserted: bool) -> N
     if invited_roles & agent_roles:  # Intersection of invited roles and agent roles
         create_agent(user)
         join_division(invitation, user)
+        put_on_team(invitation, user)
 
     if invited_roles & customer_roles:
         contact = get_or_create_contact(invitation, user)
@@ -33,6 +36,14 @@ def join_division(invitation: Document, user: Document) -> None:
         doc.save(ignore_permissions=True)
         # what the ERP site couldn't do shows when an admin next saves People
         doc.apply_erp_roles([user.name])
+
+
+def put_on_team(invitation: Document, user: Document) -> None:
+    """An HR Manager's invite gives the new agent the team wall picked in it
+    (docs/employee-onboarding.md)."""
+    wall = invitation.get("department_wall")
+    if wall in WALL_ROLES:
+        give_wall(user.name, wall)
 
 
 def get_or_create_contact(invitation: Document, user: Document) -> str | None:

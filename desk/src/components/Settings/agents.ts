@@ -4,6 +4,8 @@ import { createListResource, createResource } from "frappe-ui";
 import { reactive, ref, watch } from "vue";
 
 const PAGE_LENGTH = 20;
+// an HR Manager bringing employees in (docs/employee-onboarding.md)
+export const ONBOARDING_API = "helpdesk.api.employee_onboarding";
 
 export const agents: ListResource<HDAgent> = createListResource({
   doctype: "HD Agent",

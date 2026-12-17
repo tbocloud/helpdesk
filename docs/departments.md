@@ -91,7 +91,8 @@ both teams see every department, so they can compete ([team-dashboard.md](team-d
   Digital Marketing Head and DM Coordinators see every task of content calendar and Digital
   projects. The full matrix is in [workspace-pages.md](workspace-pages.md#who-sees-which-tasks).
 - **Setting the walls: Settings → Agents.** Each agent row shows an "ERP team", "Digital
-  team" or "Sales team" badge, and System Managers and Agent Managers set it from the agent's
+  team" or "Sales team" badge, and System Managers, Agent Managers and HR Managers
+  ([employee-onboarding.md](employee-onboarding.md)) set it from the agent's
   menu (Department wall: No wall, ERP team, Digital team, Sales team; the Sales team is the
   [Sales Employee wall](#sales-wall-sales-employee)). A "Content team" badge marks everyone who
   sees the content calendar (`get_content_team(users)`); the Digital team wall adds someone

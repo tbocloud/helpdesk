@@ -10,7 +10,9 @@ from helpdesk.tasky.permissions import (
     DEPARTMENT_HEAD_TABLE,
     DEPARTMENT_HEADS,
     HIDDEN_DEPARTMENTS,
+    can_onboard,
     hidden_departments,
+    is_project_manager,
     is_tasky_admin,
 )
 
@@ -297,14 +299,20 @@ def get_content_team(users: list[str] | str) -> list[str]:
 def set_department_wall(user: str, role: str | None = None) -> list[str]:
     """Give an agent one wall role (DM, ERP or Sales Employee), or none (empty role);
     their other roles stay."""
-    from helpdesk.content_team import ensure_role
-
     _check_can_set_walls()
     role = role or None
     if role and role not in WALL_ROLES:
         frappe.throw(_("Pick DM Employee, ERP Employee, Sales Employee or no wall."))
     if not frappe.db.exists("HD Agent", user):
         frappe.throw(_("{0} is not an agent.").format(user), frappe.DoesNotExistError)
+    _check_hr_may_change(user)
+    return give_wall(user, role)
+
+
+def give_wall(user: str, role: str | None) -> list[str]:
+    """`set_department_wall` without its checks; the caller makes its own."""
+    from helpdesk.content_team import ensure_role
+
     ensure_role()
     doc = frappe.get_doc("User", user)
     doc.set(
@@ -313,14 +321,29 @@ def set_department_wall(user: str, role: str | None = None) -> list[str]:
     )
     if role and role not in {r.role for r in doc.roles}:
         doc.append("roles", {"role": role})
-    # Agent Managers may not have write access on User; the check above decides
+    # Agent Managers and HR Managers have no write access on User; the caller checked
     doc.save(ignore_permissions=True)
     return [role] if role else []
 
 
 def _check_can_set_walls():
-    if not is_tasky_admin():
+    if not can_onboard():
         frappe.throw(
-            _("Only System Managers and Agent Managers can set department walls."),
+            _(
+                "Only System Managers, Agent Managers and HR Managers can set "
+                "department walls."
+            ),
             frappe.PermissionError,
+        )
+
+
+def _check_hr_may_change(user: str):
+    """An HR Manager who is no admin changes neither their own wall nor a manager's."""
+    if is_tasky_admin():
+        return
+    if user == frappe.session.user:
+        frappe.throw(_("Ask an admin to change your own team."), frappe.PermissionError)
+    if is_project_manager(user):
+        frappe.throw(
+            _("Only an admin can change a manager's team."), frappe.PermissionError
         )

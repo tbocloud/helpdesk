@@ -447,6 +447,16 @@ def get_custom_fields():
                 "insert_after": "division",
                 "set_only_once": 1,
             },
+            # an HR Manager's invite: the team wall the person gets when they accept
+            # (docs/employee-onboarding.md)
+            {
+                "fieldname": "department_wall",
+                "label": "Department wall",
+                "fieldtype": "Link",
+                "options": "Role",
+                "insert_after": "division_role",
+                "set_only_once": 1,
+            },
         ],
         "User": [
             {
