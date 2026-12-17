@@ -111,6 +111,7 @@ Telephony providers and pending invites.
 | General | Branding, Tickets, Workflow and knowledge base, User sign-up, Mobile app (Mobile push, see tbo-smart-api.md) and, for System Managers, Offboarding (switch, domains, dry run, limit, Preview and Run now with their results, and the recently disabled; see tbo-smart-api.md "Offboarding") sections. The Offboarding settings save with Save changes; Preview and Run now use the saved settings, so they wait until the page is saved. |
 | Agents | Search, All/Active/Inactive filter, role menu per agent (managers), deactivate/reactivate. Invite agents is the primary action. |
 | Invite Agents | Emails and role, Send invites; pending invites with Cancel invitation. |
+| Employees, Invite employees | An HR Manager's own two, in place of the two above ([employee-onboarding.md](employee-onboarding.md)). |
 | Teams | List; a team page with Add members, Enabled and a ⋯ menu (assignment rule, rename, access, delete). |
 | Departments | Add department (labelled field), then the ordered list with move, rename, activate and delete inline. See [departments.md](departments.md). |
 | SLA Policies, Business Holidays, Assignment Rules, Field Dependencies, Saved Replies | List page + editor sub-page with the shared header. |

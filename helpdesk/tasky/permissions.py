@@ -56,6 +56,7 @@ DEPARTMENT_HEADS = {DM_HEAD_ROLE: CONTENT_DEPARTMENT}
 # the user-list child table behind HD Department.heads
 DEPARTMENT_HEAD_TABLE = "HD Content Alert Recipient"
 PROJECT_MANAGER_ROLE = "Project Manager"
+HR_MANAGER_ROLE = "HR Manager"
 # Value of Project User.custom_role that makes a member a manager of that project
 MANAGER_PROJECT_ROLE = "Project Manager"
 # Value of Project User.custom_role that lets a member run that project's tasks
@@ -329,6 +330,13 @@ def can_hand_over(user: str | None = None) -> bool:
     heads."""
     user = user or frappe.session.user
     return is_project_manager(user) or can_manage_team(user)
+
+
+def can_onboard(user: str | None = None) -> bool:
+    """Who brings new employees in (docs/employee-onboarding.md): admins and HR Managers.
+    It comes with no other admin power: an HR Manager sees no more projects or tickets."""
+    user = user or frappe.session.user
+    return is_tasky_admin(user) or HR_MANAGER_ROLE in frappe.get_roles(user)
 
 
 def is_project_coordinator(project: str | None, user: str | None = None) -> bool:

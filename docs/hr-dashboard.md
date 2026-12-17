@@ -16,6 +16,7 @@ for HR Managers".
 **HR Manager** and **HR User** are created on migrate (`hr_dashboard.ensure_roles`,
 called from `helpdesk.setup.after_migrate`) so they can be given; before 2026-12-16 the
 code named them but no site had them. They are also who gets the anniversary notices.
+An HR Manager also invites employees ([employee-onboarding.md](employee-onboarding.md)).
 
 ## Where the numbers come from
 

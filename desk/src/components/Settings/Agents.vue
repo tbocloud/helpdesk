@@ -1,17 +1,26 @@
 <template>
   <SettingsLayoutBase
-    :title="__('Agents')"
+    :title="isHrOnboarding ? __('Employees') : __('Agents')"
     :description="
-      __(
-        'Everyone who works here: agent or manager, and their wall (ERP, Digital or Sales team), set from each agent\'s menu. Only the content team sees the content calendar; put someone on the Digital team to add them. The Sales team sees only Leads and the Scoreboard.'
-      )
+      isHrOnboarding
+        ? __(
+            'Everyone who works here. Set the team someone works in, or add them to a division, from their menu.'
+          )
+        : __(
+            'Everyone who works here: agent or manager, and their wall (ERP, Digital or Sales team), set from each agent\'s menu. Only the content team sees the content calendar; put someone on the Digital team to add them. The Sales team sees only Leads and the Scoreboard.'
+          )
     "
   >
     <template #header-actions>
       <Button
         variant="solid"
-        :label="__('Invite agents')"
-        @click="() => setActiveSettingsTab('Invite Agents')"
+        :label="isHrOnboarding ? __('Invite employees') : __('Invite agents')"
+        @click="
+          () =>
+            setActiveSettingsTab(
+              isHrOnboarding ? 'Invite employees' : 'Invite Agents'
+            )
+        "
       >
         <template #prefix>
           <LucidePlus class="size-4" aria-hidden="true" />
@@ -131,7 +140,7 @@ import LucideCheck from "~icons/lucide/check";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideEllipsis from "~icons/lucide/ellipsis";
 import LucidePlus from "~icons/lucide/plus";
-import { activeFilter, useAgents } from "./agents";
+import { activeFilter, ONBOARDING_API, useAgents } from "./agents";
 import AgentIcon from "../icons/AgentIcon.vue";
 import { setActiveSettingsTab } from "./settingsModal";
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
@@ -143,7 +152,8 @@ import { __ } from "@/translation";
 import { renderOptionIcon } from "@/utils";
 
 const { getUserRole, updateUserRoleCache } = useUserStore();
-const { isManager, isAdmin } = useAuthStore();
+const authStore = useAuthStore();
+const { isManager, isAdmin, isHrOnboarding } = authStore;
 
 const agentStore = useAgents();
 const search = agentStore.search;
@@ -227,6 +237,8 @@ function updateRole(agent: string, newRole: string) {
 }
 
 function getOptions(agent) {
+  // an HR Manager brings people in; deactivating stays with the admins
+  if (isHrOnboarding) return hrOptions(agent.name);
   let filters = agentStore.filters;
   const agentOptions = [
     {
@@ -253,6 +265,47 @@ function getOptions(agent) {
     { group: __("Agent"), hideLabel: true, options: agentOptions },
     { group: __("Department wall"), options: wallOptions(agent.name) },
   ];
+}
+
+// --- an HR Manager's menu (docs/employee-onboarding.md) ---
+
+// who is in each division the HR Manager may add people to
+const onboarding = createResource({
+  url: `${ONBOARDING_API}.get_onboarding`,
+  auto: isHrOnboarding,
+  // the menu then offers the teams only
+  onError() {},
+});
+
+function hrOptions(agent: string) {
+  const members: Record<string, string[]> = onboarding.data?.members ?? {};
+  const divisions = authStore.divisions.filter((d) => members[d.name]);
+  return [
+    { group: __("Department wall"), options: wallOptions(agent) },
+    ...(divisions.length
+      ? [
+          {
+            group: __("Add to division"),
+            options: divisions.map((d) => ({
+              label: d.division_name,
+              selected: members[d.name].includes(agent),
+              disabled: members[d.name].includes(agent),
+              onClick: () => addToDivision(agent, d.name, d.division_name),
+            })),
+          },
+        ]
+      : []),
+  ];
+}
+
+async function addToDivision(user: string, division: string, label: string) {
+  try {
+    await call(`${ONBOARDING_API}.add_to_division`, { user, division });
+    toast.success(__("{0} is now in {1}", user, label));
+    onboarding.reload();
+  } catch (e) {
+    toast.error(errorText(e, __("Couldn't add them to the division.")));
+  }
 }
 
 // --- department walls (docs/departments.md): keep an agent out of the other team's work ---
@@ -284,14 +337,15 @@ const contentTeam = createResource({
 
 function loadWalls() {
   const names = (agents.data ?? []).map((a) => a.name);
-  if (isManager && names.length) walls.submit({ users: names });
+  if ((isManager || isHrOnboarding) && names.length)
+    walls.submit({ users: names });
   loadContentTeam();
 }
 
 function loadContentTeam() {
   const names = (agents.data ?? []).map((a) => a.name);
   // System Managers may read it too, with or without the Agent Manager role
-  if ((isManager || isAdmin) && names.length)
+  if ((isManager || isAdmin || isHrOnboarding) && names.length)
     contentTeam.submit({ users: names });
 }
 
