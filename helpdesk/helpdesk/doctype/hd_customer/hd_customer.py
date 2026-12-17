@@ -682,16 +682,21 @@ def public_email_domains() -> set[str]:
 def customer_for_email(email: str | None) -> str | None:
     """The one customer whose domains match the sender's (a subdomain counts), or None
     for a public mail domain, no match or more than one."""
+    matches = customers_for_email(email)
+    return matches.pop() if len(matches) == 1 else None
+
+
+def customers_for_email(email: str | None) -> set[str]:
+    """Every customer whose domains match the sender's; none for a public mail domain."""
     domain = normalize_domain((email or "").rpartition("@")[2])
     if not domain or domain in public_email_domains():
-        return None
+        return set()
     by_domain = domain_customers()
     labels = domain.split(".")
     # the domain itself and each parent: mail.acme.com, acme.com, com
-    matches = set().union(
+    return set().union(
         *(by_domain.get(".".join(labels[i:]), ()) for i in range(len(labels)))
     )
-    return matches.pop() if len(matches) == 1 else None
 
 
 def domain_customers() -> dict[str, list[str]]:

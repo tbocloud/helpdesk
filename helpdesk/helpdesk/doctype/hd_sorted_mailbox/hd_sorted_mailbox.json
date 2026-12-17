@@ -1,0 +1,43 @@
+{
+	"actions": [],
+	"creation": "2026-12-17 16:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"email_account",
+		"mode"
+	],
+	"fields": [
+		{
+			"fieldname": "email_account",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"label": "Email Account",
+			"options": "Email Account",
+			"reqd": 1
+		},
+		{
+			"default": "Try",
+			"description": "Try: every mail still opens its ticket as before, with a note on what the AI would do. On: it acts.",
+			"fieldname": "mode",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"label": "Sort New Mail",
+			"options": "Off\nTry\nOn",
+			"reqd": 1
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-17 16:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Sorted Mailbox",
+	"owner": "Administrator",
+	"permissions": [],
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": [],
+	"istable": 1,
+	"editable_grid": 1
+}

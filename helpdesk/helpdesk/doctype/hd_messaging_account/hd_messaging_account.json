@@ -30,6 +30,7 @@
 		"mailbox_address",
 		"connect_mailbox",
 		"email_account",
+		"sorted_mail_only",
 		"column_break_email",
 		"mailbox_status"
 	],
@@ -206,6 +207,14 @@
 			"description": "Made and linked by Connect Mailbox; or choose an Email Account set up by hand. Its new mail goes to Messages (phase 44). It keeps receiving and sending as before; a reply typed in Messages goes out from it, in the mail's thread."
 		},
 		{
+			"default": "0",
+			"depends_on": "eval:doc.connection=='Email'",
+			"description": "Only the mail that Settings → Ticket intake → Sort new mail sends to Messages goes there; the rest opens Support tickets. Unticked: every new mail goes to Messages, unless the mailbox is sorted.",
+			"fieldname": "sorted_mail_only",
+			"fieldtype": "Check",
+			"label": "Only Sorted Mail"
+		},
+		{
 			"fieldname": "column_break_email",
 			"fieldtype": "Column Break"
 		},
@@ -220,7 +229,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-11 14:00:00.000000",
+	"modified": "2026-12-17 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Messaging Account",

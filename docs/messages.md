@@ -1503,8 +1503,9 @@ No new fields: no `bench migrate`; a desk build.
 
 The general addresses' mail (for example info@, sales@, careers@) can be worked in the Messages screen, beside the
 chats, instead of in Tickets. The owner's decisions (11 Dec 2026, plan `design/phases/phase-44.md`):
-1. only the general addresses go to Messages; **support@ stays in Tickets** (customers' ERP support belongs to
-   Support). This is a setup choice: an address goes to Messages only once it has an Email messaging account;
+1. only the general addresses go to Messages; **the support mailbox stays in Tickets** (customers' ERP support belongs
+   to Support). This is a setup choice: an address goes to Messages only once it has an Email messaging account. Since
+   phase 47 a mailbox can also send only part of its mail here (*Sorted mail*, below);
 2. **the AI only drafts** on mail; nothing goes out by mail until a person presses Send;
 3. **only mail that arrives after the switch**: a thread that started before stays in Tickets, its new replies too;
 4. a mail shows **its new text only** (the quoted earlier mail and the signature cut off); *Show the whole mail* opens
@@ -1537,7 +1538,7 @@ of the thread is a Communication on it, and replies go out through the same acco
   mailbox). Switched on first, the address's mail goes to Messages from the moment it connects, never to Tickets.
 - **support@ (stays in Tickets):** on its Email Account (desk `/app/email-account`), **Connect with Microsoft 365**,
   then the same sign-in. It gets no messaging account, so its mail keeps opening Support tickets (intake rules, monitor
-  alerts and all). This is how the hub takes support@ over from TBO Chat: switch TBO Chat's email inbox off first, as
+  alerts and all), unless it is listed in *Sort new mail* (below). This is how the hub takes support@ over from TBO Chat: switch TBO Chat's email inbox off first, as
   both would otherwise read the same mail. Any other address whose mail should stay in Tickets is connected the same
   way; an address with an Email messaging account is connected for Messages wherever the sign-in starts.
 - **Back from Microsoft**, the hub keeps the sign-in's token, makes the address's Email Account (or switches an existing
@@ -1580,6 +1581,14 @@ of the thread is a Communication on it, and replies go out through the same acco
 thread, no 24-hour window, and a search that also finds the subject and the sender's address. A received mail has
 **Show the whole mail**, which opens it as it came, cleaned, in a sandboxed frame (no scripts; links open in a new tab).
 The ticket page shows the mail itself, never the thread again as a chat.
+
+**Sorted mail (phase 47):** a support mailbox's new mail can be sorted by the AI before it makes a ticket
+([ticket-intake.md](ticket-intake.md#sort-new-mail)): only mail whose purpose has the routing *Team* comes to Messages,
+on that purpose's team; the rest stays in Tickets or is ignored. Such a mailbox has *Only Sorted Mail* ticked on its
+messaging account, which Settings → Ticket intake makes by itself. With it ticked, mail that wasn't sorted stays in
+Tickets. A Support ticket that came in by mail can be moved here by hand: **Move to Messages** in the ticket's More
+menu, the reverse of *Move to Support*. The AI's reading from the sorting routes the new thread, so it isn't asked
+twice.
 
 **Careful:** unticking *In Messages* hides that address's mail threads from the Messages screen while their tickets stay
 in the Messages section. Before unticking, move the open ones to Support (*Move to Support*), or tick it back.

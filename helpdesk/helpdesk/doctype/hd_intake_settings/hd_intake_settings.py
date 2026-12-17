@@ -7,16 +7,21 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from helpdesk import mail_sorting
 from helpdesk.consts import TRIAGE_CATEGORIES
 
 
 class HDIntakeSettings(Document):
-    """Settings → Ticket intake: mail rules, routing after triage, customer detection
-    and the feedback request on close (docs/ticket-intake.md)."""
+    """Settings → Ticket intake: mail rules, the mailboxes the AI sorts, routing after
+    triage, customer detection and the feedback request on close (docs/ticket-intake.md)."""
 
     def validate(self):
         self.validate_rules()
         self.validate_routes()
+        mail_sorting.validate_mailboxes(self)
+
+    def on_update(self):
+        mail_sorting.open_in_messages(self)
 
     def validate_rules(self):
         for rule in self.rules:

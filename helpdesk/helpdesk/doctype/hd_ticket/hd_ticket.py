@@ -1131,11 +1131,16 @@ class HDTicket(Document):
     def apply_intake_rules(self):
         """Notifications and newsletters in the support mailbox don't become tickets, and
         a monitoring alert becomes a ticket of type Alert (helpdesk/intake.py)."""
+        from helpdesk import mail_sorting
         from helpdesk.email_filter import UnwantedTicketEmail
         from helpdesk.intake import IGNORE, decide, parse_alert
 
         # only tickets opened by an incoming email carry the account it came through
         if not self.email_account:
+            return
+        sorting = mail_sorting.current(self.email_account)
+        if sorting and sorting.asked:
+            # a person opened it from the intake log, whatever the rules say of its sender now
             return
         decision = decide(self.raised_by, self.subject)
         if not decision:
