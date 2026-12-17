@@ -1144,6 +1144,53 @@ def move_to_support(ticket: str) -> dict:
     }
 
 
+@frappe.whitelist()
+@agent_only
+def move_to_messages_options(ticket: str) -> dict:
+    """The ticket page's *Move to Messages* (phase 47): whether this ticket can, and what its mail
+    may be about: the purposes a team answers, with the AI's own guess first chosen."""
+    # asked whenever a mail ticket opens: someone who can't move it isn't told off, only not offered
+    may_write = frappe.has_permission("HD Ticket", "write", doc=str(ticket))
+    doc = frappe.get_doc("HD Ticket", str(ticket)) if may_write else None
+    if not doc or chat_messages.why_not_to_messages(doc):
+        return {"can_move": False, "purposes": [], "purpose": ""}
+    purposes = [
+        {"name": p.name, "label": p.purpose_name}
+        for p in (inbox_purposes.purposes() if inbox_purposes.on() else [])
+        if p.routing == inbox_purposes.TEAM
+    ]
+    guess = doc.get("custom_ai_purpose") or ""
+    return {
+        "can_move": True,
+        "purposes": purposes,
+        "purpose": guess if guess in {p["name"] for p in purposes} else "",
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def move_to_messages(ticket: str, purpose: str | None = None) -> dict:
+    """A Support ticket from a mail that isn't support goes to Messages, to the team of what it is
+    about. `conversation` only for a person who may open it there."""
+    doc = _writable_ticket(ticket)
+    name = chat_messages.move_to_messages(doc.name, purpose)
+    chat = frappe.get_doc(chat_messages.CONVERSATION, name)
+    sees = chat_messages.can_use() and chat_messages.has_permission(chat)
+    return {"section": chat_messages.MESSAGES, "conversation": name if sees else ""}
+
+
+def _writable_ticket(ticket: str):
+    ticket = str(ticket or "").strip()
+    if not ticket or not frappe.db.exists("HD Ticket", ticket):
+        frappe.throw(_("Ticket {0} was not found.").format(ticket))
+    doc = frappe.get_doc("HD Ticket", ticket)
+    if not frappe.has_permission("HD Ticket", "write", doc=doc):
+        frappe.throw(
+            _("You may not change ticket {0}.").format(ticket), frappe.PermissionError
+        )
+    return doc
+
+
 @frappe.whitelist(methods=["POST"])
 @agent_only
 def mark_spam(name: str) -> dict:

@@ -3,7 +3,7 @@
     :title="__('Ticket intake')"
     :description="
       __(
-        'Which mail becomes a ticket, how monitoring alerts group, where triaged tickets go and how customers are recognised.'
+        'Which mail becomes a ticket and where, how monitoring alerts group, where triaged tickets go and how customers are recognised.'
       )
     "
     :dirty="isDirty"
@@ -152,6 +152,12 @@
           </SettingRow>
         </SettingsSection>
 
+        <SortMailSection
+          v-model="form.sorted_mailboxes"
+          :mailboxes="data?.mailboxes ?? []"
+          :warnings="data?.sorting_warnings ?? []"
+        />
+
         <SettingsSection
           :title="__('Apply rules to open tickets')"
           :description="
@@ -196,42 +202,18 @@
           :title="__('Recently kept out')"
           :description="
             __(
-              'The last mails the rules ignored or added to an open alert. Kept for 30 days.'
+              'The last mails the rules or the AI ignored, added to an open alert, or would have sorted (Try). Kept for 30 days.'
             )
           "
         >
-          <ul
-            v-if="recent.length"
-            class="divide-y divide-outline-gray-1 rounded-lg border border-outline-gray-2"
-            :aria-label="__('Recently kept out')"
-          >
-            <li
-              v-for="entry in recent"
-              :key="entry.creation + entry.subject"
-              class="flex min-w-0 flex-col gap-1 px-3 py-2 sm:flex-row sm:items-center sm:gap-3"
-            >
-              <TaskyBadge
-                :tone="LOG_TONE[entry.action]"
-                :icon="LOG_ICON[entry.action]"
-                :label="__(entry.action)"
-              />
-              <span class="min-w-0 flex-1 truncate text-sm text-ink-gray-8">
-                {{ entry.subject }}
-              </span>
-              <span class="shrink-0 truncate font-mono text-xs text-ink-gray-5">
-                {{ entry.sender }}
-              </span>
-              <time
-                class="shrink-0 text-p-xs text-ink-gray-5"
-                :datetime="entry.creation"
-                :title="dateFormat(entry.creation, dateTooltipFormat)"
-                >{{ timeAgo(entry.creation) }}</time
-              >
-            </li>
-          </ul>
-          <p v-else class="text-p-sm text-ink-gray-6">
-            {{ __("No mail has been ignored or grouped yet.") }}
-          </p>
+          <KeptOutList
+            :entries="recent"
+            :unsaved="isDirty"
+            @recent="
+              (entries) => settings.setData({ ...data, recent: entries })
+            "
+            @saved="keep"
+          />
         </SettingsSection>
 
         <SettingsSection
@@ -418,17 +400,12 @@
 
 <script setup lang="ts">
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
-import TaskyBadge from "@/components/TaskyBadge.vue";
-import type { Tone } from "@/components/tone";
 import { __ } from "@/translation";
-import { dateFormat, dateTooltipFormat, errorText, timeAgo } from "@/utils";
+import { errorText } from "@/utils";
 import { Button, createResource, FormControl, Switch, toast } from "frappe-ui";
-import { computed, ref, type Component } from "vue";
+import { computed, ref } from "vue";
 import LucideArrowDown from "~icons/lucide/arrow-down";
 import LucideArrowUp from "~icons/lucide/arrow-up";
-import LucideBan from "~icons/lucide/ban";
-import LucideCircleCheck from "~icons/lucide/circle-check";
-import LucideLayers from "~icons/lucide/layers";
 import LucidePlus from "~icons/lucide/plus";
 import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
@@ -436,9 +413,11 @@ import SettingRow from "../SettingRow.vue";
 import SettingsPreviewAction from "../SettingsPreviewAction.vue";
 import SettingsSection from "../SettingsSection.vue";
 import { setActiveSettingsTab } from "../settingsModal";
+import KeptOutList from "./KeptOutList.vue";
+import SortMailSection from "./SortMailSection.vue";
+import type { LogEntry, Mailbox, SortedMailbox } from "./types";
 
 type Action = "Ignore" | "Alert" | "Merge into open alert";
-type LogAction = "Ignored" | "Grouped" | "Resolved";
 
 interface Rule {
   enabled: boolean;
@@ -464,6 +443,7 @@ interface Team {
 interface Form {
   rules: Rule[];
   routes: Route[];
+  sorted_mailboxes: SortedMailbox[];
   post_alerts_to_channel: boolean;
   apply_triage: boolean;
   default_team: string;
@@ -479,14 +459,9 @@ interface IntakeData {
   categories: string[];
   teams: Team[];
   ticket_types: string[];
-  recent: {
-    action: LogAction;
-    rule: string;
-    sender: string;
-    subject: string;
-    ticket: string | null;
-    creation: string;
-  }[];
+  mailboxes: Mailbox[];
+  sorting_warnings: string[];
+  recent: LogEntry[];
 }
 
 interface CleanupStep {
@@ -512,18 +487,6 @@ const ACTION_HELP: Record<Action, string> = {
   "Merge into open alert": __(
     "Only added to an open alert with the same name; never opens a ticket."
   ),
-};
-
-const LOG_TONE: Record<LogAction, Tone> = {
-  Ignored: "neutral",
-  Grouped: "info",
-  Resolved: "success",
-};
-
-const LOG_ICON: Record<LogAction, Component> = {
-  Ignored: LucideBan,
-  Grouped: LucideLayers,
-  Resolved: LucideCircleCheck,
 };
 
 const CHECKS = [
@@ -558,6 +521,9 @@ function load(data: IntakeData) {
           ticket_type: "",
         }
     ),
+    sorted_mailboxes: (s.sorted_mailboxes || []).map((m: SortedMailbox) => ({
+      ...m,
+    })),
     default_team: s.default_team || "",
     public_email_domains: s.public_email_domains || "",
     ignored_email_senders: s.ignored_email_senders || "",
@@ -704,6 +670,13 @@ function domainSummary(result: {
   };
 }
 
+/** The page shows what the server saved. */
+function keep(saved: IntakeData) {
+  settings.setData(saved);
+  load(saved);
+  saves.value++;
+}
+
 const save = createResource({
   url: "helpdesk.api.intake.save_settings",
   makeParams() {
@@ -720,9 +693,7 @@ const save = createResource({
     return { values };
   },
   onSuccess(saved: IntakeData) {
-    settings.setData(saved);
-    load(saved);
-    saves.value++;
+    keep(saved);
     toast.success(__("Ticket intake saved"));
   },
   onError(e: unknown) {

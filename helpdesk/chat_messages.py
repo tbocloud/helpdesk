@@ -1211,3 +1211,87 @@ def move_to_support(ticket: str) -> str:
         "Info", _("Moved from Messages to Support by {0}.").format(frappe.session.user)
     )
     return doc.name
+
+
+# how many of a ticket's mails come along to its thread in Messages, the newest
+MOVED_MAILS = 20
+
+
+def why_not_to_messages(doc) -> str | None:
+    """Why a ticket can't move to Messages, in words; None when it can: a customer's mail in a
+    mailbox that is on in Messages."""
+    from helpdesk.channels import email as mail_channel
+
+    settings = frappe.get_cached_doc(SETTINGS)
+    if doc.get("custom_section") == MESSAGES:
+        return _("Ticket {0} is already in Messages.").format(doc.name)
+    if not doc.get("email_account") or doc.is_alert():
+        return _("Only a ticket that came in by mail can move to Messages.")
+    row = mail_channel.thread_row(doc.name)
+    if not row and frappe.db.exists(CONVERSATION, {"hd_ticket": str(doc.name)}):
+        return _("This ticket belongs to a chat.")
+    if not mail_channel.in_messages(
+        settings, mail_channel.account_for(doc.email_account)
+    ):
+        return _("{0} is off in Messages (HD Chatwoot Settings → Channels).").format(
+            doc.email_account
+        )
+    return None
+
+
+def move_to_messages(ticket: str, purpose: str | None = None) -> str:
+    """A mail ticket in Support that isn't support (a job, a sales question) becomes a Messages
+    ticket (phase 47): the reverse of `move_to_support`.
+
+    Its mails become its thread in Messages, and the person's `purpose` routes it to that purpose's
+    team; without purposes, to the front desk. Copilot's run stops. Returns the conversation."""
+    from helpdesk import inbox_purposes
+    from helpdesk.channels import email as mail_channel
+    from helpdesk.chatwoot_bridge import ChatConversation
+    from helpdesk.copilot import runs
+
+    doc = frappe.get_doc(TICKET, str(ticket))
+    refused = why_not_to_messages(doc)
+    if refused:
+        frappe.throw(refused)
+    settings = frappe.get_cached_doc(SETTINGS)
+    chosen = inbox_purposes.get(purpose) if inbox_purposes.on(settings) else None
+    if inbox_purposes.on(settings) and (
+        not chosen or not cint(chosen.enabled) or chosen.routing != inbox_purposes.TEAM
+    ):
+        frappe.throw(_("Choose what the mail is about."))
+    run = runs.active_run(doc.name)
+    if run:
+        if run.state not in runs.CANCELLABLE:
+            frappe.throw(
+                _("Copilot is working on this ticket ({0}), so it stays.").format(
+                    run.state
+                )
+            )
+        runs.transition(
+            run, "Cancelled", runs.SYSTEM, note="the ticket moved to Messages"
+        )
+    doc.db_set(
+        {
+            "custom_section": MESSAGES,
+            "custom_came_in_by": came_in_by(mail_channel.CHANNEL),
+        }
+    )
+    mails = mail_channel.mails_of(doc.name, MOVED_MAILS)
+    if not mail_channel.thread_row(doc.name):
+        received = [m for m in mails if m.sent_or_received == "Received"]
+        if not received or not mail_channel.start_thread(settings, received[0]):
+            frappe.throw(_("This ticket has no mail to show in Messages."))
+    chat = ChatConversation.for_ticket(doc.name)
+    # it may have been in Messages before, and moved to Support
+    chat.set_values({"ai_stopped": 0})
+    user = frappe.session.user
+    if chosen:
+        inbox_purposes.set_purpose(chat, chosen.name, user)
+    else:
+        team = inbox_purposes.team_of(None, settings)
+        inbox_purposes.place(doc.name, team, None, None, {}, by=user)
+    for mail in mails:
+        mail_channel.log(mail_channel.thread_row(doc.name), mail)
+    doc.add_comment("Info", _("Moved from Support to Messages by {0}.").format(user))
+    return chat.row.name

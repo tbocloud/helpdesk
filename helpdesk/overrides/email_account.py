@@ -64,7 +64,9 @@ class CustomInboundMail(InboundMail):
         lands on an old, closed alert ticket that had the same subject.
 
         A mailbox connected by Connect Mailbox (phase 44) takes new mail only from the moment
-        it was connected: older unread mail stays in the mailbox."""
+        it was connected: older unread mail stays in the mailbox.
+
+        What the rules leave is sorted next, for a mailbox that asks for it (phase 47)."""
         from helpdesk.channels.mail_signin import older_than_connection
         from helpdesk.intake import IGNORE, decide, handle_mail
 
@@ -77,8 +79,26 @@ class CustomInboundMail(InboundMail):
         if monitor or not self.reference_document():
             if handle_mail(decision, self.from_email, self.subject, self.content):
                 return None
-            if monitor:
-                self._reference_document = ""
+            if not monitor:
+                return self.process_sorted()
+            self._reference_document = ""
+        return super().process()
+
+    def process_sorted(self):
+        """Sort new mail (helpdesk/mail_sorting.py): ignored and kept in the intake log, or its
+        ticket opened in Support or in Messages."""
+        from helpdesk import mail_sorting
+
+        sorting = mail_sorting.sort(self)
+        if sorting and sorting.ignored and mail_sorting.keep_ignored(self, sorting):
+            return None
+        with mail_sorting.opening(sorting):
+            communication = super().process()
+        mail_sorting.opened(sorting, communication)
+        return communication
+
+    def process_as_is(self):
+        """Opens its ticket without the rules or the sorting (Make a ticket, from the log)."""
         return super().process()
 
     def is_new_ticket_mail(self) -> bool:

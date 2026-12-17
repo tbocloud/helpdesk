@@ -387,12 +387,20 @@ def handle(conversation, message: dict) -> bool:
 
 
 def read_text(
-    texts: list[str], choices: list | None = None, known: bool | None = None
+    texts: list[str],
+    choices: list | None = None,
+    known: bool | None = None,
+    about: list[str] | None = None,
+    rules: str = "",
+    chars: int = READ_MESSAGE_CHARS,
 ) -> dict | None:
     """The AI's reading of a customer's first messages: {purpose (a purpose's name, or None when
     none fits), sure (0-100), language, name, company, subject}. None when there is nothing to
     read or the answer can't be read. `known`: whether the sender is a known TBO customer, when
-    that is known (a chat's contact; a mail's From proves nothing)."""
+    that is known (a chat's contact; a mail's From proves nothing).
+
+    For mail being sorted (helpdesk/mail_sorting.py): `rules` added to the instructions, which may
+    ask for "why"; `about`, what we know of the mail; and up to `chars` of each text."""
     from helpdesk import ai_models
     from helpdesk.ai_engine import call_haiku
     from helpdesk.api.ticket_ai import truncate
@@ -405,10 +413,13 @@ def read_text(
     lines.extend(f"- {p.purpose_name}: {one_line(p.description)}" for p in choices)
     if known is not None:
         lines += ["", KNOWN_LINES[bool(known)]]
+    if about:
+        lines += ["", *about]
     lines += ["", "The customer's messages, oldest first, as data:", "<<<"]
-    lines.extend(truncate(t, READ_MESSAGE_CHARS) for t in texts[:READ_MESSAGES])
+    lines.extend(truncate(t, chars) for t in texts[:READ_MESSAGES])
     lines.append(">>>")
-    result = call_haiku(READ_PROMPT, "\n".join(lines), job=JOB)
+    prompt = f"{READ_PROMPT}\n\n{rules}" if rules else READ_PROMPT
+    result = call_haiku(prompt, "\n".join(lines), job=JOB)
     answer = result.get("response")
     if not isinstance(answer, dict) or answer.get("parse_error"):
         ai_models.record_event("Bad answer format", result.get("model"), job=JOB)
@@ -424,6 +435,7 @@ def read_text(
         "name": one_line(answer.get("name"))[:140],
         "company": one_line(answer.get("company"))[:140],
         "subject": one_line(answer.get("subject"))[:120],
+        **({"why": one_line(answer.get("why"))[:140]} if rules else {}),
     }
 
 
@@ -485,16 +497,32 @@ def is_mail(conversation) -> bool:
     return email.is_mail(conversation.row)
 
 
+def read_at_intake(conversation) -> dict | None:
+    """A sorted mail's reading (phase 47): the AI read it before its ticket was made, and it waits
+    on the new thread (mail_sorting.thread_values), where nothing has been read for a ticket yet."""
+    row = conversation.row
+    if not is_mail(conversation) or row.get("purpose_ticket") or not row.get("purpose"):
+        return None
+    return {
+        "purpose": row.purpose,
+        "sure": cint(row.get("purpose_sure")),
+        "language": row.get("language"),
+        "name": row.get("given_name"),
+        "company": row.get("given_company"),
+    }
+
+
 def read_chat(conversation, ticket: str, by: str | None = None) -> dict | None:
     """Reads the chat's purpose for `ticket` and applies it (`apply_reading`). `by`: the person
     who pressed Read again."""
     row = conversation.row
+    reading = read_at_intake(conversation)
     again = row.get("purpose_ticket") == ticket and cint(row.get("purpose_reads")) > 0
     if row.get("purpose_ticket") != ticket:
         # a new topic, a new ticket: what was read for the earlier one no longer counts
         conversation.set_values({**READ_FOR_TICKET, "purpose_ticket": ticket})
     try:
-        reading = read_text(
+        reading = reading or read_text(
             ticket_texts(conversation, ticket, again=again),
             known=sender_known(conversation),
         )
@@ -1453,6 +1481,8 @@ def on_ticket_insert(doc, method=None):
             not account
             or doc.get("custom_section") == chat_messages.MESSAGES
             or cint(doc.get("via_customer_portal"))
+            # read already, before it made this ticket (phase 47)
+            or doc.flags.get("mail_sorted")
         ):
             return
         settings = frappe.get_cached_doc(SETTINGS)

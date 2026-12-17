@@ -151,6 +151,12 @@
     initial-mode="now"
     @scheduled="onMeetingScheduled"
   />
+  <MoveToMessagesDialog
+    v-if="moveOptions.data?.can_move"
+    v-model:open="showMoveToMessages"
+    :ticket="String(ticket.doc.name)"
+    :options="moveOptions.data"
+  />
 </template>
 
 <script setup lang="ts">
@@ -190,6 +196,7 @@ import {
   PropType,
   ref,
   useTemplateRef,
+  watch,
   watchEffect,
 } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -197,6 +204,7 @@ import { useMediaQuery } from "@vueuse/core";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideListPlus from "~icons/lucide/list-plus";
+import LucideMessagesSquare from "~icons/lucide/messages-square";
 import LucideVideo from "~icons/lucide/video";
 import {
   meetingsChanged,
@@ -209,6 +217,7 @@ import LucidePanelRight from "~icons/lucide/panel-right";
 import LucideReply from "~icons/lucide/reply";
 import { IndicatorIcon } from "../icons";
 import AssignTo from "./AssignTo.vue";
+import MoveToMessagesDialog from "./MoveToMessagesDialog.vue";
 import TicketNavigation from "./TicketNavigation.vue";
 import TicketSubjectModal from "./TicketSubjectModal.vue";
 import TicketTitle from "./TicketTitle.vue";
@@ -239,6 +248,21 @@ const customizations = inject(CustomizationSymbol)!;
 const activities = inject(ActivitiesSymbol)!;
 const showSubjectDialog = ref(false);
 const showScheduleMeeting = ref(false);
+const showMoveToMessages = ref(false);
+
+// a mail that isn't support goes to Messages; asked only for a ticket that came in by mail
+const moveOptions = createResource({
+  url: "helpdesk.api.messages.move_to_messages_options",
+  makeParams: () => ({ ticket: String(ticket.value.doc.name) }),
+});
+watch(
+  () => ticket.value?.doc?.email_account && ticket.value.doc.name,
+  (mailTicket) => {
+    moveOptions.reset();
+    if (mailTicket) moveOptions.reload();
+  },
+  { immediate: true }
+);
 
 // the Meetings card lists it, and the internal note shows in the activity
 function onMeetingScheduled() {
@@ -386,6 +410,14 @@ const defaultActions = computed(() => {
       label: __("Schedule Teams meeting"),
       icon: LucideVideo,
       onClick: () => (showScheduleMeeting.value = true),
+    });
+  }
+
+  if (moveOptions.data?.can_move) {
+    items.push({
+      label: __("Move to Messages"),
+      icon: LucideMessagesSquare,
+      onClick: () => (showMoveToMessages.value = true),
     });
   }
 

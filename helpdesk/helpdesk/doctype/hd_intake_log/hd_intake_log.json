@@ -8,7 +8,13 @@
 		"rule",
 		"sender",
 		"subject",
-		"ticket"
+		"ticket",
+		"email_account",
+		"purpose",
+		"reason",
+		"mail_text",
+		"message_id",
+		"raw_mail"
 	],
 	"fields": [
 		{
@@ -17,7 +23,7 @@
 			"in_list_view": 1,
 			"in_standard_filter": 1,
 			"label": "Action",
-			"options": "Ignored\nGrouped\nResolved"
+			"options": "Ignored\nGrouped\nResolved\nTried"
 		},
 		{
 			"fieldname": "rule",
@@ -42,11 +48,46 @@
 			"fieldtype": "Link",
 			"label": "Ticket",
 			"options": "HD Ticket"
+		},
+		{
+			"fieldname": "email_account",
+			"fieldtype": "Data",
+			"label": "Email Account",
+			"in_standard_filter": 1
+		},
+		{
+			"description": "What the AI took the mail for (Sort new mail).",
+			"fieldname": "purpose",
+			"fieldtype": "Data",
+			"label": "Purpose"
+		},
+		{
+			"fieldname": "reason",
+			"fieldtype": "Small Text",
+			"label": "Reason"
+		},
+		{
+			"fieldname": "mail_text",
+			"fieldtype": "Long Text",
+			"label": "Mail"
+		},
+		{
+			"fieldname": "message_id",
+			"fieldtype": "Small Text",
+			"label": "Message ID",
+			"hidden": 1
+		},
+		{
+			"description": "The whole mail, packed, until it is made a ticket or the log is cleared.",
+			"fieldname": "raw_mail",
+			"fieldtype": "Long Text",
+			"label": "Whole Mail",
+			"hidden": 1
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-10-14 12:00:00.000000",
+	"modified": "2026-12-17 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Intake Log",

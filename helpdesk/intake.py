@@ -12,7 +12,8 @@ rules in HD Intake Settings (Settings → Ticket intake) decide, first match win
 
 The built-in filter (helpdesk/email_filter.py: noreply@ senders and HD Settings'
 ignored senders) runs after the rules, so a rule can still catch a monitor that
-mails from a noreply address. See docs/ticket-intake.md.
+mails from a noreply address. What the rules leave can then be sorted by the AI, per
+mailbox (helpdesk/mail_sorting.py). See docs/ticket-intake.md.
 """
 
 import re
@@ -275,6 +276,7 @@ def log(
     sender: str | None,
     subject: str | None,
     ticket: str | None = None,
+    **more,
 ):
     frappe.get_doc(
         {
@@ -284,6 +286,7 @@ def log(
             "sender": (sender or "")[:140],
             "subject": subject or "",
             "ticket": ticket,
+            **more,
         }
     ).insert(ignore_permissions=True)
 
