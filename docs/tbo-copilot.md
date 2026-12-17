@@ -895,16 +895,19 @@ is the guard**:
     joined (`actions.tell_askers`), with who decided, when, and the reason given ("Reason: …"),
     or "Nobody approved or rejected it within 60 minutes, so it expired. Ask again if you still
     need it."
-  - **Press already deploying when asked in chat** (Phase 43, a deploy started in Press, outside
-    Copilot): with no Copilot request to join, but Press showing the group busy
-    (`press_tools.press_busy`: `deploy_in_progress` or `has_running_release_pipeline`), nobody is
-    asked to approve. The person hears the group is deploying now and that Copilot tells them
-    when it ends. Their message keeps what they asked in its `action` (`press_tools.watch`; no new
-    field), and `press_tools.tell_deploy_watchers` (with `follow_started_deploys`, every minute)
-    tells them once Press is free: **Deploy finished**, with the apps of theirs that still have
-    new code and **Ask to deploy it** (it asks as if they had typed it), or that their site still
-    runs an older build; after two hours, **Still deploying**. The desktop app keeps today's card,
-    which waits for Press (`request_action` expects an approval back).
+  - **Press already deploying when asked** (a deploy started in Press, outside Copilot; the owner,
+    17 Dec 2026, in place of Phase 43's "no card, told when it ends"): with no Copilot request
+    to join, but Press showing the group busy (`press_tools.press_busy`: `deploy_in_progress` or
+    `has_running_release_pipeline`), the approval card goes as always, in the chat as in the
+    desktop app. The approver's card and the person's say Press is deploying the group now and
+    that, once approved, this deploy waits for it and starts as soon as it finishes. After
+    Approve it waits as below ("Waiting: Press is already deploying …"), starts when Press is
+    free ("Waited 12 min for the earlier deploy of … Press accepted it"), and its end is told as
+    any deploy's. An **Ask to deploy it** button on a *Deploy finished* card sent before then
+    still asks as if the person had typed it.
+  - **A Press action's card is the whole reply** (the owner, 17 Dec 2026): Copilot's written
+    reply (Phase 41) is not put over the card a Press action asked in the chat answers with
+    (`colleague.CARD_IS_THE_REPLY`); it only said the card's words again.
   - **Another app or another site is its own card.** When it partly meets an open request (the
     same app to a site both name), its card says so: "helpdesk is also in *Name*'s open request
     TBO-ACT-…".

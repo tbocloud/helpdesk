@@ -862,6 +862,10 @@ def memory_reply(user: str, intent: dict) -> list[dict]:
 
 # --- 41.1: the reply written for the person ------------------------------------------------------
 
+# a Press action asked in the chat (a deploy, a restart, a new site…): its card is the answer, and
+# it changes with the request; a written reply over it only said the same again (the owner, 17 Dec
+# 2026)
+CARD_IS_THE_REPLY = frozenset({"press_action"})
 # a ticket, task, pull request, commit, site or number the AI names must be in the facts, whole:
 # "#31" is not "#312", and a commit is a hash the facts hold or the start of one
 TASK_RE = re.compile(r"\bTASK-\d{4}-\d{3,6}\b", re.I)
@@ -956,10 +960,11 @@ def personalize(
 ) -> tuple[list[dict], float]:
     """(The AI's reply first, then the code's cards that carry buttons, inputs, tables or links,
     or were recorded already (a proposal); the writing's cost). Plain sentences of the code's are
-    left out when the AI wrote the reply from them."""
+    left out when the AI wrote the reply from them. A Press action's cards go as they are
+    (CARD_IS_THE_REPLY)."""
     from helpdesk.copilot.assistant import text_card
 
-    if not replies or not enabled():
+    if not replies or not enabled() or kind in CARD_IS_THE_REPLY:
         return replies, 0.0
     written, cost = write(user, text, kind, replies, memory)
     if not written:

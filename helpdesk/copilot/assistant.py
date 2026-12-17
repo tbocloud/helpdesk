@@ -427,12 +427,8 @@ def keep(chat, replies: list[dict]) -> list[dict]:
         # a card about an action request that has no buttons of its own (the "Asked … to approve"
         # card): linked to the request, so it changes with it (actions.refresh_cards)
         action_approval = reply.pop("action_approval", None)
-        # a deploy asked while Press was busy: what Copilot follows for the person
-        follow = reply.pop("follow", None)
         if not reply.get("message"):
             links = {"action_approval": action_approval} if action_approval else {}
-            if follow:
-                links["action"] = json.dumps(follow, ensure_ascii=False)
             for action in reply.get("actions") or []:
                 if action.get("data", {}).get("approval"):
                     # an action's buttons name its HDS Action Approval under the same key as a
@@ -1316,15 +1312,11 @@ def press_reply(
                 return [deploy_which_app(target)]
             extra["apps"] = apps
         with as_user(user):
-            asked = press_tools.run(
-                action, target, user, channel, extra=extra, follow_busy=True
-            )
+            asked = press_tools.run(action, target, user, channel, extra=extra)
     except (PressError, frappe.ValidationError, frappe.PermissionError) as e:
         frappe.clear_last_message()
         return [text_card(str(e), "warning")]
     also_known = alias_line(named, asked.get("for_site") or site_named)
-    if asked.get("busy"):
-        return [press_busy_card(asked, also_known)]
     return [asked_card(user, asked, also_known)]
 
 
@@ -1358,8 +1350,14 @@ def asked_card(user: str, asked: dict, also_known=()) -> dict:
                     else []
                 ),
                 *(asked.get("overlap") or []),
-                _(
-                    "It runs as soon as they press Approve, and I will tell you how it went. The request expires in an hour."
+                (
+                    _(
+                        "Press is deploying {0} now: once they approve, this deploy waits for it and starts as soon as it finishes. I will tell you when it starts and how it went. The request expires in an hour."
+                    ).format(asked["target"])
+                    if asked.get("busy")
+                    else _(
+                        "It runs as soon as they press Approve, and I will tell you how it went. The request expires in an hour."
+                    )
                 ),
             ],
             facts=[(_("Approval"), asked["approval"])],
@@ -1405,35 +1403,6 @@ def alias_line(named: str, site: str | None) -> list[str]:
     return [
         _("{0} is the site {1} in Press (one of its domains).").format(address, site)
     ]
-
-
-def press_busy_card(asked: dict, also_known: list[str]) -> dict:
-    """A deploy asked while Press is deploying its bench group: no card for an approver (the owner,
-    9 Dec 2026); Copilot follows the running deploy and tells the person when it ends, with a
-    button to ask for what still has new code then (press_tools.tell_deploy_watchers)."""
-    from helpdesk.copilot import press_tools
-
-    what = ", ".join(asked.get("apps") or []) or _("the new code")
-    reply = card(
-        _("Press is already deploying {0}").format(asked["target"]),
-        [
-            *also_known,
-            _(
-                "No approval card was sent: a second deploy can't start while this one runs."
-            ),
-            _(
-                "I will tell you when it ends. If {0} still has new code then, you can ask for it with one button."
-            ).format(what),
-        ],
-        facts=[
-            (_("Bench group"), asked["target"]),
-            (_("Site"), asked.get("for_site")),
-        ],
-    )
-    reply["follow"] = press_tools.watch(
-        asked["target"], asked.get("for_site"), asked.get("apps")
-    )
-    return reply
 
 
 def already_asked_card(user: str, asked: dict, approver: str) -> dict:
@@ -2260,8 +2229,9 @@ def _press(user: str, channel: str, chat, verb: str, data: dict, inputs: dict) -
             "card": None,
         }
     if verb == "press_deploy":
-        # "Ask to deploy it" after a deploy that ran on Press: the same as asking in the chat, so
-        # an approver gets a card, or the person joins one already open
+        # "Ask to deploy it" on a "Deploy finished" card sent before 17 Dec 2026 (no new ones
+        # since: a deploy asked while Press deploys gets its approval card and waits): the same
+        # as asking in the chat, so an approver gets a card, or the person joins one already open
         intent = {
             "site": str(data.get("target") or ""),
             "press_action": "deploy",
