@@ -113,6 +113,7 @@ export function useNavigation() {
       (!item.callPlannerOnly || canPlanCalls.value) &&
       (!item.projectManagerOnly || authStore.isProjectManager) &&
       (!item.overviewOnly || authStore.canSeeOverview) &&
+      (!item.teamOnly || authStore.canSeeTeam) &&
       (!item.adoptionOnly || authStore.canSeeAdoption) &&
       (!item.handOverOnly || authStore.canHandOver) &&
       (!item.customerReportOnly || authStore.canSeeCustomerReport) &&

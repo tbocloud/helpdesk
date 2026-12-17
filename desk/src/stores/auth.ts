@@ -47,6 +47,11 @@ export const useAuthStore = defineStore("auth", () => {
   const canSeeOverview: ComputedRef<boolean> = computed(
     () => !!user__.value.can_see_overview
   );
+  // the Overview and Team pages and a team member's My Work: who sees the overview, and
+  // the Digital Marketing Head (helpdesk.api.work.can_see_team)
+  const canSeeTeam: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_team
+  );
   // the Adoption page: managers and project coordinators (helpdesk.adoption)
   // hands a leaving person's work over (helpdesk.api.employee_handover)
   const canHandOver: ComputedRef<boolean> = computed(
@@ -298,6 +303,7 @@ export const useAuthStore = defineStore("auth", () => {
     isManager,
     isProjectManager,
     canSeeOverview,
+    canSeeTeam,
     canSeeAdoption,
     canHandOver,
     canSeeCustomerReport,

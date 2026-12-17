@@ -83,6 +83,8 @@ export interface NavItem {
   callPlannerOnly?: boolean;
   projectManagerOnly?: boolean;
   overviewOnly?: boolean;
+  /** Overview and Team: who sees the overview, and the Digital Marketing Head */
+  teamOnly?: boolean;
   adoptionOnly?: boolean;
   /** Handover: admins, Project Managers and department heads */
   handOverOnly?: boolean;
@@ -262,14 +264,14 @@ export const agentNavAreas: NavArea[] = [
             label: __("Overview"),
             icon: LucideLayoutDashboard,
             to: "WorkOverview",
-            overviewOnly: true,
+            teamOnly: true,
           },
           {
             id: "team",
             label: __("Team"),
             icon: LucideUsers,
             to: "TeamWorkload",
-            overviewOnly: true,
+            teamOnly: true,
           },
           {
             id: "adoption",

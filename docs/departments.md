@@ -89,7 +89,7 @@ both teams see every department, so they can compete ([team-dashboard.md](team-d
 - **Inside a project they can see**, DM and ERP Employees, like every member who doesn't run
   it, see only their own tasks (assigned to them, given out by them or created by them); the
   Digital Marketing Head and DM Coordinators see every task of content calendar and Digital
-  projects. The full matrix is in [workspace-pages.md](workspace-pages.md#who-sees-which-tasks).
+  projects, and the head also creates, assigns and reviews them. The full matrix is in [workspace-pages.md](workspace-pages.md#who-sees-which-tasks).
 - **Setting the walls: Settings → Agents.** Each agent row shows an "ERP team", "Digital
   team" or "Sales team" badge, and System Managers and Agent Managers set it from the agent's
   menu (Department wall: No wall, ERP team, Digital team, Sales team; the Sales team is the

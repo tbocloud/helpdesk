@@ -19,7 +19,12 @@ from frappe.utils import (
     nowdate,
 )
 
-from helpdesk.content_team import is_sales_employee
+from helpdesk.content_team import (
+    DM_COORDINATOR_ROLE,
+    DM_EMPLOYEE_ROLE,
+    _users_with_role,
+    is_sales_employee,
+)
 from helpdesk.github_sync import OPEN_STATES as PR_OPEN_STATES
 from helpdesk.github_sync import get_pull_requests
 from helpdesk.tasky.api import (
@@ -32,10 +37,12 @@ from helpdesk.tasky.new_assignments import assignment_states
 from helpdesk.tasky.permissions import (
     can_add_tasks,
     can_coordinate_project,
+    get_headed_projects,
     get_led_projects,
     get_managed_projects,
     is_project_manager,
     is_tasky_admin,
+    leads_digital_team,
 )
 from helpdesk.utils import agent_only, aggregate, assigned_to_filter
 from helpdesk.work_calendar import next_working_day, on_leave, overdue_cutoff
@@ -423,7 +430,7 @@ def _work_owner(user: str | None) -> str:
     user = (user or "").strip() or viewer
     if user == viewer:
         return user
-    allowed = can_see_overview(viewer) and (
+    allowed = can_see_team(viewer) and (
         is_tasky_admin(viewer) or user in _team_members(viewer, None)
     )
     if not allowed:
@@ -1056,6 +1063,10 @@ def _team_members_unscoped(user: str, projects: list[str] | None) -> set[str]:
 
         return {u.name for u in get_users()}
     overseen = division_members(team_divisions(user)) if projects is None else set()
+    if projects is None and leads_digital_team(user):
+        # their people, on a project or not; not everyone else on a Digital project
+        for role in (DM_EMPLOYEE_ROLE, DM_COORDINATOR_ROLE):
+            overseen |= set(_users_with_role(role))
     projects = projects or list(
         set(get_managed_projects(user)) | set(get_led_projects(user))
     )
@@ -1087,7 +1098,7 @@ def _team_members_unscoped(user: str, projects: list[str] | None) -> set[str]:
 def get_team_workload(project: str | None = None, customer: str | None = None) -> dict:
     """Per person: what they're working on, open work counts, what's due and done this week."""
     user = frappe.session.user
-    if not can_see_overview(user):
+    if not can_see_team(user):
         frappe.throw(
             _("Only project managers and leads can see the team."),
             frappe.PermissionError,
@@ -1101,8 +1112,8 @@ def get_team_workload(project: str | None = None, customer: str | None = None) -
             "Project", filters={"customer": customer}, pluck="name"
         )
     if projects is not None and not is_tasky_admin(user):
-        # only projects the viewer manages or leads; others' people can't be opened anyway
-        mine = set(get_managed_projects(user)) | set(get_led_projects(user))
+        # only projects the viewer runs; others' people can't be opened anyway
+        mine = run_projects(user)
         projects = [p for p in projects if p in mine]
     people = _team_members(user, projects)
     if projects is not None and not projects:
@@ -1267,7 +1278,7 @@ PROJECT_FIELDS = [
 def get_project_portfolio(status: str = "Open", customer: str | None = None) -> dict:
     """Which projects exist and who works on each: progress, members and what they're doing now."""
     user = frappe.session.user
-    if not can_see_overview(user):
+    if not can_see_team(user):
         frappe.throw(
             _("Only project managers and leads can see the team."),
             frappe.PermissionError,
@@ -1343,7 +1354,7 @@ def _portfolio_projects(user: str, admin: bool, status: str, customer: str | Non
         # members see more projects than they run; the portfolio is only the ones they run
         filters["name"] = (
             "in",
-            list(set(get_managed_projects(user)) | set(get_led_projects(user))) or [""],
+            list(run_projects(user)) or [""],
         )
     return frappe.get_list(
         "Project",
@@ -1528,6 +1539,24 @@ def _free_people() -> list[dict]:
         for u in get_users()
         if u.name not in busy
     ]
+
+
+def run_projects(user: str) -> set[str]:
+    """The projects whose people and work the Team page shows: the ones the user manages
+    or leads, and the Digital Marketing Head's."""
+    return {
+        *get_managed_projects(user),
+        *get_led_projects(user),
+        *get_headed_projects(user),
+    }
+
+
+def can_see_team(user: str | None = None) -> bool:
+    """Opens the Overview, the Team page and a team member's My Work: whoever sees the
+    overview, and the Digital Marketing Head for the Digital team. Kept apart from
+    `can_see_overview`, which also opens everyone's meetings and the tickets' SLA."""
+    user = user or frappe.session.user
+    return can_see_overview(user) or leads_digital_team(user)
 
 
 def can_see_overview(user: str | None = None) -> bool:
