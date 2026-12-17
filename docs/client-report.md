@@ -16,16 +16,19 @@ This is **phase 1**: Facebook and Instagram (Meta) plus the content calendar, fo
 content team. Later phases: the report in the client portal (each client sees only their
 own), YouTube, Google Business Profile.
 
-Code: `helpdesk/api/client_report.py` (the report, the PDF), the social numbers in
-`helpdesk/api/meta_insights.py` (`build_report`), the calendar numbers in
-`helpdesk/api/content_performance.py` (`client_delivery`), the PDF template
-`helpdesk/templates/client_report_pdf.html`, the page
+Code: `helpdesk/api/client_report.py` (the report, the PDF as a slide deck), the social
+numbers in `helpdesk/api/meta_insights.py` (`build_report`), the calendar numbers in
+`helpdesk/api/content_performance.py` (`client_delivery`), the shared slide deck
+`helpdesk/report_slides.py` and `helpdesk/templates/slides/`, the page
 `desk/src/pages/content/ContentClientReport.vue` (route `ContentClientReport`,
 `/content/client-report`; the old `/content/reach` and `/content/report` redirect there),
 with the types, periods and account notices in `pages/content/socialReport.ts`, the client,
 period, report, **Sync now** and PDF in `pages/content/useSocialReport.ts`, and
 `components/SocialReportFilters.vue` and `components/MetaAccountNotices.vue`.
 Tests: `helpdesk/tests/test_client_report.py`, `helpdesk/tests/test_meta_insights.py`.
+
+The Digital Marketing Head's **Monthly report** ([dm-monthly-report.md](dm-monthly-report.md))
+puts every client side by side for a month, with the same Meta numbers and calendar rules.
 
 ## Who sees it
 
@@ -108,34 +111,57 @@ built on `scored_posts` and `summarise`, the same rules as the Performance page)
 - **Deliverables**: posts due; **Published**, **On time**, **Missed**, **Upcoming**.
 - **Approvals**: posts by stage: in production (Idea to Manager Approved), waiting on the
   client (Client Review), changes requested, approved or scheduled, published.
-- **Tasks** of those posts: pending (not Completed or Cancelled) and overdue (pending, past
-  their expected end date).
+- **Tasks** of those posts: pending (not completed by the period's end) and overdue (pending,
+  past their expected end date by then).
+- A past period stands **as it ended** (2026-12-15): a post published after it was not out
+  then (missed, or upcoming when its day hadn't come), and a task completed after it was still
+  pending. Approvals by stage, the audience and Meta's post numbers are still as they are now
+  (the stage history isn't read; Meta's are as of the last sync).
 
 ## The PDF
 
 **Download PDF** sends `client_report.export_pdf(customer, from_date, to_date)` (the same
-check as the page) through `helpdesk.utils.send_report_pdf` (a print-ready page where
-wkhtmltopdf isn't installed), laid out like the page (owner's feedback, 2026-12-10: plain
-tables weren't attractive). wkhtmltopdf has no flexbox or grid, so every row of cards is a
-table. In order: a brand header band with the client, period, what it is compared with,
-accounts and the summary sentence; the highlights; the five number cards (`kpi_cards`:
-Total followers, Reach, Views, Engagements, Engagement rate, each
-with its change chip, ▲/▼ and the sign, and each platform's part); cards with Instagram pink
-and Facebook blue: daily reach as bars per platform; new followers per week; engagement rate
-by post format; what people did; profile actions with why a number is N/A; the best-time
-grid in four shades with the rate in each cell; the Instagram audience by age, gender and the
-10 largest cities; the top 15 posts by engagements; the content calendar's deliverables and
-approvals (`calendar_rows`, labelled in Python so Prettier can't split a translated string in
-the template); the definitions. The engagement rate by day and the follower growth line are
-left out (the weekly table says the same in print). A client with no Meta connection gets the
-band, the highlights and the content calendar.
+check as the page): a 16:9 **slide deck** on the company letterhead (`client_deck`, through
+`report_slides.send_deck`, as the other reports' downloads), at presentation size
+(`Deck(large=True)`: 18px body, 48px figures). Owner's feedback, 2026-12-15: the A4 page's
+type was hard to read and the client report should look like a presentation. Every word is
+written in Python, so Prettier can't split a translated string in a template. Instagram is
+pink and Facebook blue on every chart, always with the platform's name. Slides, in order:
+
+1. **Cover**: the client, the period and what it is compared with, and four headline numbers
+   (Total followers, Reach, Views, Engagements; without Meta: posts due, published, on their
+   planned day, missed).
+2. **Highlights**: the summary sentence, then each highlight with its tone (Going well,
+   Needs attention, Worth knowing).
+3. **The numbers**: the five number cards (`kpi_cards`), three to a row, each with its change
+   chip (▲/▼ and the sign; the colour only adds to it) and each platform's part with its own
+   chip, plus **Posts published** (published of due, the on-time rate, missed and still to
+   come). The accounts are named under the title.
+4. **Daily reach**: a column per day for each platform, every seventh day dated.
+5. **Growth and formats**: new followers per Monday-to-Sunday week (the platforms Meta
+   counts follows on, added together), and the engagement rate by post format.
+6. **What people did**: a ring per platform of likes, comments, shares and saves (Facebook
+   counts no saves).
+7. **Profile actions**: profile visits, website clicks and messages per platform, N/A with
+   the reason.
+8. **Best time to post**: the weekday by 3-hour grid in four teal shades with the rate in
+   each cell, and the best slot.
+9. **Audience**: Instagram followers by age, gender and the 10 largest cities, as shares.
+10. **Top posts**: the top 15 posts by engagements, eight to a slide.
+11. **Content calendar**: deliverables as bars (missed posts and overdue tasks in red) and a
+    ring of where the posts are in approval.
+12. **Metric definitions and notes**.
+
+The engagement rate by day and the follower growth line are left out (the weekly bars say
+the same). A client with no Meta connection gets the cover, the highlights and the content
+calendar.
 
 ## The merge with the Delivery report
 
 On 2026-12-11 the Delivery report page (`ContentReport.vue`), its button on the content
 calendar, its route (now a redirect), its endpoint `export_delivery_pdf` and its template
 `delivery_report_pdf.html` were removed: its page became `ContentClientReport.vue` and its
-template `client_report_pdf.html`, with the Client report's Highlights and Content calendar
+template `client_report_pdf.html` (replaced by the slide deck on 2026-12-15), with the Client report's Highlights and Content calendar
 added. Where both pages showed the same thing, the Delivery report's version stayed. The
 Client report's own **Video views** tile, its day-by-day chart, its
 **Lowest posts** and **What works best** (average reach per kind) were dropped with their

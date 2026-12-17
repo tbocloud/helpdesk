@@ -6,6 +6,7 @@
 export const CONTENT_ROUTES = new Set([
   "ContentCalendar",
   "ContentClientReport",
+  "ContentDmReport",
   "ContentPlans",
   "Performance",
 ]);
@@ -60,6 +61,8 @@ export const SALES_EMPLOYEE_ROUTES = new Set([
   "SalesTeam",
   "MyTargets",
   "LeadReport",
+  "SalesEmployeeReport",
+  "SalesHeadReport",
   "Expenses",
   "TeamDashboard",
   // their meetings, holidays and leave; the server lists them no tasks
@@ -80,6 +83,7 @@ export const CONTENT_TEAM_ROUTES = new Set([
   "Lead",
   "ContentCalendar",
   "ContentClientReport",
+  "ContentDmReport",
   "Performance",
   "TaskyProjects",
   "TaskyProject",

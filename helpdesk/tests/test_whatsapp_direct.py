@@ -11,8 +11,9 @@ from unittest.mock import MagicMock, call, patch
 import frappe
 import requests
 
-from helpdesk import channels
+from helpdesk import ai_receptionist, channels
 from helpdesk import whatsapp_outreach as outreach
+from helpdesk.api import messages as messages_api
 from helpdesk.channels import direct, whatsapp
 from helpdesk.channels.whatsapp import WhatsAppSender
 from helpdesk.chatwoot_bridge import ChatConversation
@@ -433,7 +434,11 @@ class TestWhatComesIn(WhatsAppCase):
 class TestDeliveryTicks(WhatsAppCase):
     def setUp(self):
         super().setUp()
-        self.says(answer=ai_chat_answer("We can help. What is the invoice number?"))
+        self.says()
+        # our message: a person's reply (purposes off, no AI answers a Messages chat)
+        messages_api.send_message(
+            self.row().name, "We can help. What is the invoice number?"
+        )
         self.ours = self.graph.sent()[0]
         self.wamid = "wamid.OUT1"
 
@@ -544,38 +549,20 @@ class TestTheCustomersChat(WhatsAppCase):
         self.says()
         self.assertEqual(self.row().name, old.name)
 
-    def test_a_resolved_chat_reopens_with_the_ai(self):
-        self.says(answer=ai_chat_answer("Hello!"))
+    def test_a_resolved_chat_reopens_for_a_person(self):
+        self.says()
         frappe.db.set_value(CONVERSATION, self.row().name, "status", "Resolved")
         self.says(text={"body": "One more thing"}, answer=ai_chat_answer("Sure."))
-        self.assertEqual(self.row().status, "Pending")
-        self.assertEqual(
-            [m["text"]["body"] for m in self.graph.sent()], ["Hello!", "Sure."]
-        )
+        # purposes off: never the ERP support chat (the owner, 17 Dec 2026)
+        self.assertEqual(self.row().status, "Open")
+        self.assertEqual(self.graph.sent(), [])
 
 
 class TestTheTimeMetaGivesDecides(WhatsAppCase):
     """Decision 2: a retried older message arrives after a newer one and gets the higher number;
     the time Meta gives decides which is newer."""
 
-    def test_a_late_older_message_is_not_answered_again(self):
-        now = int(time.time())
-        newer = wa_message(self.number, text={"body": "Second"}, timestamp=now)
-        older = wa_message(self.number, text={"body": "First"}, timestamp=now - 30)
-        self.deliver([newer], answer=ai_chat_answer("Got it."))
-        self.assertTrue(self.last_ai.called)
-        self.deliver([older], answer=ai_chat_answer("never"))
-        self.assertEqual(self.last_ai.call_count, 0)
-        late, first = self.kept(older["id"])[0], self.kept(newer["id"])[0]
-        self.assertGreater(late.chatwoot_message_id, first.chatwoot_message_id)
-        row = self.row().name
-        self.assertTrue(direct.newer_message(row, {"id": late.chatwoot_message_id}))
-        self.assertFalse(direct.newer_message(row, {"id": first.chatwoot_message_id}))
-        self.assertEqual([m["text"]["body"] for m in self.graph.sent()], ["Got it."])
-
     def test_the_receptionists_check_reads_the_time_too(self):
-        from helpdesk import ai_receptionist
-
         now = int(time.time())
         newer = wa_message(self.number, text={"body": "Second"}, timestamp=now)
         older = wa_message(self.number, text={"body": "First"}, timestamp=now - 30)
@@ -584,6 +571,41 @@ class TestTheTimeMetaGivesDecides(WhatsAppCase):
         chat = self.chat()
         late = self.kept(older["id"])[0].chatwoot_message_id
         self.assertTrue(ai_receptionist.newer_message(chat, {"id": late}))
+
+
+class TestTheReceptionistAnswersOnce(WhatsAppFakes, PurposesCase):
+    """Decision 2 with the AI receptionist, a Messages chat's only AI: a late older message is
+    not answered again."""
+
+    def setUp(self):
+        super().setUp()
+        self.use_whatsapp()
+
+    def deliver_read(self, messages, answer) -> FakeAI:
+        ai = FakeAI(read=reading(self.sales, 92), answer=answer)
+        with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, ai), patch(
+            SUMMARY_AI, ai
+        ):
+            call_whatsapp_webhook(wa_delivery(self.number_id, messages))
+        return ai
+
+    def test_a_late_older_message_is_not_answered_again(self):
+        now = int(time.time())
+        newer = wa_message(self.number, text={"body": "Second"}, timestamp=now)
+        older = wa_message(self.number, text={"body": "First"}, timestamp=now - 30)
+        first_ai = self.deliver_read([newer], reply("Got it."))
+        self.assertIn("inbox_reply", first_ai.jobs())
+        late_ai = self.deliver_read([older], reply("never"))
+        self.assertNotIn("inbox_reply", late_ai.jobs())
+        late, first = self.kept(older["id"])[0], self.kept(newer["id"])[0]
+        self.assertGreater(late.chatwoot_message_id, first.chatwoot_message_id)
+        row = self.row().name
+        self.assertTrue(direct.newer_message(row, {"id": late.chatwoot_message_id}))
+        self.assertFalse(direct.newer_message(row, {"id": first.chatwoot_message_id}))
+        self.assertEqual(
+            [m["text"]["body"] for m in self.graph.sent()],
+            [ai_receptionist.DISCLOSURE + "\n\nGot it."],
+        )
 
 
 class TestFilesFromMeta(WhatsAppCase):

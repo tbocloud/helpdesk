@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 import frappe
 
-from helpdesk import channels, chatwoot_bridge
+from helpdesk import ai_receptionist, channels, chatwoot_bridge
+from helpdesk.api import messages as messages_api
 from helpdesk.channels import adapter_for
 from helpdesk.channels.direct import ChatwootHistorySender
 from helpdesk.chatwoot_bridge import ChatConversation
@@ -20,6 +21,13 @@ from helpdesk.test_utils import (
 )
 from helpdesk.tests.test_chat_messages import TicketsCase
 from helpdesk.tests.test_chatwoot_bridge import AI_CONFIGURED, CALL_AI, ChatwootCase
+from helpdesk.tests.test_inbox_purposes import (
+    SUMMARY_AI,
+    FakeAI,
+    PurposesCase,
+    reading,
+    reply,
+)
 
 FILES = [("receipt.png", b"\x89PNG fake", "image/png")]
 TEMPLATE = {
@@ -275,20 +283,43 @@ class DirectCase(TicketsCase):
         return [s["text"] for s in FakeChannelSender.outbox]
 
 
-class TestTheAIsReply(DirectCase):
+class TestTheReceptionistOnADirectChannel(DirectCase, PurposesCase):
+    """A Messages chat's only AI is the receptionist: its reply goes out on the channel
+    directly."""
+
     def test_the_ais_reply_on_a_direct_channel_is_kept_with_the_channels_id(self):
-        self.write("Hi, do you do ERPNext?")
-        reply = self.kept(self.direct_row().name, direction="Out")
-        self.assertEqual(len(reply), 1)
+        ai = FakeAI(
+            read=reading(self.sales, 92), answer=reply("We do! What do you need?")
+        )
+        with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, ai), patch(
+            SUMMARY_AI, ai
+        ):
+            send_fake_channel(
+                self.account.name,
+                self.customer,
+                messages=[
+                    {
+                        "id": "fake.in.receptionist",
+                        "text": "Hi, do you do ERPNext?",
+                        "timestamp": time.time(),
+                    }
+                ],
+            )
+        sent = self.kept(self.direct_row().name, direction="Out")
+        self.assertEqual(len(sent), 1)
         self.assertEqual(
-            (reply[0].sender_type, reply[0].content, reply[0].status),
-            ("AI", "We do! What do you need?", "Sent"),
+            (sent[0].sender_type, sent[0].content, sent[0].status),
+            (
+                "AI",
+                ai_receptionist.DISCLOSURE + "\n\nWe do! What do you need?",
+                "Sent",
+            ),
         )
         self.assertEqual(
-            reply[0].channel_message_id,
+            sent[0].channel_message_id,
             FakeChannelSender.outbox[0]["channel_message_id"],
         )
-        self.assertGreaterEqual(reply[0].chatwoot_message_id, channels.FIRST_NUMBER)
+        self.assertGreaterEqual(sent[0].chatwoot_message_id, channels.FIRST_NUMBER)
         # it went on the fake channel only
         self.assertEqual(self.api.calls, [])
 
@@ -363,12 +394,14 @@ class TestOneConversationPerCustomer(DirectCase):
         self.assertTrue(self.write("Hi", mid="fake.same").get("duplicate"))
         self.assertEqual(len(self.kept(self.direct_row().name, direction="In")), 1)
 
-    def test_a_resolved_conversation_reopens_with_the_ai(self):
+    def test_a_resolved_conversation_reopens_for_a_person(self):
         self.write("Hi")
         row = self.direct_row()
         frappe.db.set_value("HD Chat Conversation", row.name, "status", "Resolved")
         self.write("One more question")
-        self.assertEqual(self.direct_row().status, "Pending")
+        # purposes off: never the ERP support chat (the owner, 17 Dec 2026)
+        self.assertEqual(self.direct_row().status, "Open")
+        self.assertEqual(FakeChannelSender.outbox, [])
 
     def test_a_batch_logs_each_message(self):
         with patch(AI_CONFIGURED, return_value=False):
@@ -430,6 +463,8 @@ class TestTakingOverChatwootsConversation(DirectCase):
 class TestDeliveryTicks(DirectCase):
     def test_a_tick_moves_our_message_forward(self):
         self.write("Hi")
+        # our message: a person's reply (purposes off, no AI answers a Messages chat)
+        messages_api.send_message(self.direct_row().name, "Hello, how can we help?")
         ours = FakeChannelSender.outbox[0]["channel_message_id"]
         send_fake_channel(
             self.account.name,

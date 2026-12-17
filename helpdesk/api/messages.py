@@ -1012,7 +1012,9 @@ def _no_ticket(chat):
 
 def _may_give_back(chat) -> bool:
     """A chat without a ticket that a person has, where the AI may answer: its inbox's AI
-    replies, the AI's first reply and the AI set up, as the bridge's first answer needs."""
+    replies, the AI's first reply and the AI set up, as the bridge's first answer needs. A
+    Messages chat's only AI is the receptionist, which answers on the Messages ticket the next
+    message opens: purposes and the tickets on (the owner, 17 Dec 2026)."""
     from helpdesk.chatwoot_bridge import is_ai_configured
 
     row, settings = chat.row, chat.settings
@@ -1024,6 +1026,10 @@ def _may_give_back(chat) -> bool:
         and chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
         and bool(cint(settings.get("ai_first_reply")))
         and is_ai_configured()
+        and (
+            not chat_messages.row_in_messages(settings, row)
+            or inbox_purposes.for_chats(settings)
+        )
     )
 
 
@@ -1056,7 +1062,8 @@ def give_back_to_ai(name: str) -> dict:
         frappe.throw(
             _(
                 "The AI doesn't answer this chat: its inbox's AI replies are off, the AI's "
-                "first reply is off, or the AI isn't set up."
+                "first reply is off, the AI isn't set up, or Read each chat's purpose or A "
+                "ticket for every conversation is off."
             )
         )
     chat.sender.set_status(chat, "pending")
@@ -1120,6 +1127,53 @@ def move_to_support(ticket: str) -> dict:
         "ticket": chat_messages.move_to_support(ticket),
         "section": chat_messages.SUPPORT,
     }
+
+
+@frappe.whitelist()
+@agent_only
+def move_to_messages_options(ticket: str) -> dict:
+    """The ticket page's *Move to Messages* (phase 47): whether this ticket can, and what its mail
+    may be about: the purposes a team answers, with the AI's own guess first chosen."""
+    # asked whenever a mail ticket opens: someone who can't move it isn't told off, only not offered
+    may_write = frappe.has_permission("HD Ticket", "write", doc=str(ticket))
+    doc = frappe.get_doc("HD Ticket", str(ticket)) if may_write else None
+    if not doc or chat_messages.why_not_to_messages(doc):
+        return {"can_move": False, "purposes": [], "purpose": ""}
+    purposes = [
+        {"name": p.name, "label": p.purpose_name}
+        for p in (inbox_purposes.purposes() if inbox_purposes.on() else [])
+        if p.routing == inbox_purposes.TEAM
+    ]
+    guess = doc.get("custom_ai_purpose") or ""
+    return {
+        "can_move": True,
+        "purposes": purposes,
+        "purpose": guess if guess in {p["name"] for p in purposes} else "",
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def move_to_messages(ticket: str, purpose: str | None = None) -> dict:
+    """A Support ticket from a mail that isn't support goes to Messages, to the team of what it is
+    about. `conversation` only for a person who may open it there."""
+    doc = _writable_ticket(ticket)
+    name = chat_messages.move_to_messages(doc.name, purpose)
+    chat = frappe.get_doc(chat_messages.CONVERSATION, name)
+    sees = chat_messages.can_use() and chat_messages.has_permission(chat)
+    return {"section": chat_messages.MESSAGES, "conversation": name if sees else ""}
+
+
+def _writable_ticket(ticket: str):
+    ticket = str(ticket or "").strip()
+    if not ticket or not frappe.db.exists("HD Ticket", ticket):
+        frappe.throw(_("Ticket {0} was not found.").format(ticket))
+    doc = frappe.get_doc("HD Ticket", ticket)
+    if not frappe.has_permission("HD Ticket", "write", doc=doc):
+        frappe.throw(
+            _("You may not change ticket {0}.").format(ticket), frappe.PermissionError
+        )
+    return doc
 
 
 @frappe.whitelist(methods=["POST"])

@@ -140,10 +140,11 @@ Home, the project cards' stats, the timesheet task pickers and task details.
 | The project's owner, its members with the Project Manager project role, its lead | Every task of that project (`can_manage_project`) |
 | Its members with the Project Coordinator project role | Every task of that project, and they run its tasks (`can_coordinate_project`, see [What a Project Coordinator may do](#what-a-project-coordinator-may-do)) |
 | A Project Manager (role) who is on the project's team | Every task of that project, but no manager powers |
-| Digital Marketing Head, DM Coordinators | Every task of content calendar projects and of Digital projects |
+| Digital Marketing Head | Every task of content calendar projects and of Digital projects, on the team or not, and they run those tasks as a coordinator does (`heads_project`); also every task given to a DM Employee in any other project, to read only |
+| DM Coordinators | Every task of content calendar projects and of Digital projects |
 | Everyone else (developers, functional consultants, content people) | Only their own tasks: assigned to them, given out by them (they assigned it to someone), or created by them, assigned or not |
 
-`sees_all_tasks(project)` answers the first five rows for one project, and
+`sees_all_tasks(project)` answers these rows, down to DM Coordinators, for one project, and
 `get_project_detail` returns it as `sees_all_tasks`. "Assigned to" and "given out by" come
 from the task's ToDos (`allocated_to`, `assigned_by`), matched exactly: a LIKE on `_assign`
 would read `_` in a user ID as a wildcard. A finished assignment (Closed ToDo) still counts,
@@ -204,6 +205,21 @@ project's tasks, without managing the project. One rule, `can_coordinate_project
 server checks; `get_project_detail` returns it as `can_coordinate`, and the board, checklist,
 task details, Edit task and the project dashboard show the task controls on it. The role
 counts only on the project where the person holds it.
+
+**The Digital Marketing Head has the same powers in every Digital and content calendar
+project** of their divisions without being on its team (2026-12-17: the head follows the
+whole team's tasks and gives them out). `is_project_coordinator` and
+`get_coordinated_projects` include them. One power more than a coordinator's: they may give
+a task to someone outside the team, which adds that person to it (`can_bring_in_people`,
+sent as `can_bring_in_people` by `get_project_detail`). The stand-up's team view reads only
+listed coordinators (`get_coordinator_memberships`), so it isn't widened by this.
+
+**Overview and Team for the head:** `can_see_team` (`helpdesk/api/work.py`, `canSeeTeam` in
+the store) opens the Overview, the Team page with its projects and capacity, and a team
+member's My Work. It is apart from `can_see_overview` on purpose: that one also opens
+everyone's meetings, the team's timesheets and the tickets' SLA. The Team page lists the DM
+Employees and DM Coordinators, not everyone else on a Digital project (picking a project
+shows that project's people).
 
 | Action | Coordinator | Where it's checked |
 | --- | --- | --- |

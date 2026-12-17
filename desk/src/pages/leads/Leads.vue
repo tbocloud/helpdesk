@@ -172,8 +172,10 @@
             :owner="filters.owner"
           />
 
+          <!-- overflow-clip, not hidden: it rounds the corners without becoming a scroll box,
+               which would keep the bulk bar below from sticking -->
           <section
-            class="overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
+            class="overflow-clip rounded-xl border border-outline-gray-2 bg-surface-base"
             :aria-label="__('Leads')"
           >
             <!-- one toolbar: search, the filters people use most, the rest behind More filters -->
@@ -339,6 +341,36 @@
                 }}</span>
                 {{ countText }}
               </p>
+              <!-- on every tab: a manager picks the whole list in one go, not page by page -->
+              <Button
+                v-if="canCategorise && data && data.total && !waitingForDates"
+                variant="ghost"
+                :label="
+                  allMatching
+                    ? __('All selected')
+                    : pickingAll
+                    ? __('Selecting…')
+                    : __('Select all')
+                "
+                :loading="pickingAll"
+                :disabled="allMatching || data.total > EXPORT_MAX"
+                :tooltip="
+                  data.total > EXPORT_MAX
+                    ? __(
+                        'Narrow the list to {0} leads or fewer to select them all.',
+                        EXPORT_MAX.toLocaleString()
+                      )
+                    : __(
+                        'Select all {0} leads in this list, on every page',
+                        data.total.toLocaleString()
+                      )
+                "
+                @click="pickAll"
+              >
+                <template #prefix>
+                  <LucideListChecks class="size-4" aria-hidden="true" />
+                </template>
+              </Button>
               <button
                 v-for="chip in hiddenChips"
                 :key="chip.key"
@@ -383,14 +415,41 @@
               </Button>
             </div>
 
-            <!-- bulk actions on the leads picked -->
+            <!-- bulk actions on the leads picked; it stays at the top of the screen while the list
+                 scrolls, so Send mail is in view after ticking a lead further down -->
             <div
               v-if="canCategorise && selected.size"
-              class="flex flex-wrap items-center gap-3 bg-surface-gray-10 px-4 py-2.5 text-[13px] text-ink-base md:px-4"
+              class="sticky top-0 z-20 flex flex-wrap items-center gap-3 bg-surface-gray-10 px-4 py-2.5 text-[13px] text-ink-base shadow-md md:px-4"
             >
               <strong class="tabular-nums" aria-live="polite">{{
-                __("{0} selected", String(selected.size))
+                allMatching
+                  ? __("All {0} leads selected", listTotal.toLocaleString())
+                  : __("{0} selected", String(selected.size))
               }}</strong>
+              <!-- the whole page is ticked: offer every lead of the list, on every page -->
+              <template v-if="allPicked && !allMatching && data">
+                <button
+                  v-if="data.total <= EXPORT_MAX"
+                  type="button"
+                  class="rounded font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight disabled:opacity-60"
+                  :disabled="pickingAll"
+                  @click="pickAll"
+                >
+                  {{
+                    pickingAll
+                      ? __("Selecting {0} leads…", listTotal.toLocaleString())
+                      : __("Select all {0} leads", listTotal.toLocaleString())
+                  }}
+                </button>
+                <span v-else class="text-ink-base/80">
+                  {{
+                    __(
+                      "Narrow the list to {0} leads or fewer to select them all.",
+                      EXPORT_MAX.toLocaleString()
+                    )
+                  }}
+                </span>
+              </template>
               <span class="flex-1" />
               <button
                 type="button"
@@ -403,6 +462,14 @@
               >
                 <LucideMerge class="size-4" aria-hidden="true" />
                 {{ __("Merge") }}
+              </button>
+              <button
+                type="button"
+                :class="BULK_BUTTON"
+                @click="showMail = true"
+              >
+                <LucideMail class="size-4" aria-hidden="true" />
+                {{ __("Send mail") }}
               </button>
               <button
                 type="button"
@@ -519,7 +586,7 @@
                           :model-value="allPicked"
                           :label="__('Select all leads on this page')"
                           class="[&_label]:sr-only"
-                          @update:model-value="togglePage"
+                          @update:model-value="(on) => pickPage(!!on)"
                         />
                       </th>
                       <th scope="col" class="px-3 first:pl-4 md:first:pl-4">
@@ -581,7 +648,7 @@
                           :model-value="selected.has(row.name)"
                           :label="__('Select {0}', row.lead_name || row.name)"
                           class="[&_label]:sr-only"
-                          @update:model-value="toggleRow(row.name)"
+                          @update:model-value="(on) => pickRow(row, !!on)"
                         />
                       </td>
                       <td
@@ -977,6 +1044,12 @@
       :second="[...selected][1]"
       @merged="mergedLeads"
     />
+    <LeadEmailDialog
+      v-model:open="showMail"
+      :leads="[...pickedRows.values()]"
+      @sent="clearSelection"
+      @email-added="emailAdded"
+    />
     <LeadSetCategoryDialog
       v-model:open="showSet"
       :leads="[...selected]"
@@ -1025,6 +1098,8 @@ import LucidePhone from "~icons/lucide/phone";
 import LucidePlus from "~icons/lucide/plus";
 import LucideRadar from "~icons/lucide/radar";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
+import LucideListChecks from "~icons/lucide/list-checks";
+import LucideMail from "~icons/lucide/mail";
 import LucideMerge from "~icons/lucide/merge";
 import LucideSearch from "~icons/lucide/search";
 import LucideSlidersHorizontal from "~icons/lucide/sliders-horizontal";
@@ -1032,6 +1107,7 @@ import LucideSearchX from "~icons/lucide/search-x";
 import LucideUserPlus from "~icons/lucide/user-plus";
 import LucideX from "~icons/lucide/x";
 import LeadCategoryFilters from "./LeadCategoryFilters.vue";
+import LeadEmailDialog from "./LeadEmailDialog.vue";
 import LeadFormDialog from "./LeadFormDialog.vue";
 import LeadSetCategoryDialog from "./LeadSetCategoryDialog.vue";
 import MergeLeadsDialog from "./MergeLeadsDialog.vue";
@@ -1333,16 +1409,23 @@ const canCategorise = computed(
     (authStore.isManager || authStore.isActiveDivisionAdmin) &&
     !!options.value?.org_sizes
 );
-const selected = ref(new Set<string>());
+// the rows themselves are kept, not only their names: Send mail needs each lead's email,
+// and a lead picked on another page isn't in `data` any more
+const pickedRows = ref(new Map<string, LeadRow>());
+const selected = computed(() => new Set(pickedRows.value.keys()));
 const showSet = ref(false);
 const showMerge = ref(false);
+const showMail = ref(false);
 function clearSelection() {
-  selected.value = new Set();
+  pickedRows.value = new Map();
 }
-function toggleRow(name: string) {
-  const next = new Set(selected.value);
-  if (!next.delete(name)) next.add(name);
-  selected.value = next;
+// set, never flipped: frappe-ui's Checkbox reports one click twice (its defineModel and an
+// explicit emit), and a flip would pick the lead and let it go again
+function pickRow(row: LeadRow, on: boolean) {
+  const next = new Map(pickedRows.value);
+  if (on) next.set(row.name, row);
+  else next.delete(row.name);
+  pickedRows.value = next;
 }
 const allPicked = computed(
   () =>
@@ -1350,12 +1433,57 @@ const allPicked = computed(
     data.value.rows.every((r) => selected.value.has(r.name))
 );
 // the header box picks every lead on this page, or lets them all go
-function togglePage() {
-  const rows = (data.value?.rows ?? []).map((r) => r.name);
-  const next = new Set(selected.value);
-  const all = allPicked.value;
-  rows.forEach((name) => (all ? next.delete(name) : next.add(name)));
-  selected.value = next;
+function pickPage(on: boolean) {
+  const next = new Map(pickedRows.value);
+  (data.value?.rows ?? []).forEach((row) =>
+    on ? next.set(row.name, row) : next.delete(row.name)
+  );
+  pickedRows.value = next;
+}
+// every lead of the list under its tab, filters and search; read like Export, so it holds
+// at most EXPORT_MAX
+const listTotal = computed(() => data.value?.total ?? 0);
+// every lead of the list is picked: the page's rows when it is all on one page
+const onOnePage = computed(
+  () => listTotal.value <= (data.value?.rows.length ?? 0)
+);
+const allMatching = computed(
+  () =>
+    !!listTotal.value &&
+    (onOnePage.value ? allPicked.value : selected.value.size >= listTotal.value)
+);
+const pickingAll = ref(false);
+async function pickAll() {
+  if (pickingAll.value) return;
+  // nothing to fetch: the list is the page
+  if (onOnePage.value) {
+    const next = new Map(pickedRows.value);
+    (data.value?.rows ?? []).forEach((row) => next.set(row.name, row));
+    pickedRows.value = next;
+    return;
+  }
+  pickingAll.value = true;
+  try {
+    const rows: LeadRow[] = await call(
+      "helpdesk.api.leads.pick_all_leads",
+      listFilters()
+    );
+    pickedRows.value = new Map(rows.map((row) => [row.name, row]));
+  } catch (e) {
+    toast.error(errorText(e, __("Couldn't select all the leads. Try again.")));
+  } finally {
+    pickingAll.value = false;
+  }
+}
+// an email saved from Send mail: the picked row carries it, and the list shows it
+function emailAdded(name: string, email: string) {
+  const row = pickedRows.value.get(name);
+  if (row) {
+    const next = new Map(pickedRows.value);
+    next.set(name, { ...row, email_id: email });
+    pickedRows.value = next;
+  }
+  leads.reload();
 }
 function categorised() {
   leads.reload();

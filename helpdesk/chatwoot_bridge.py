@@ -468,7 +468,8 @@ class ChatwootEvent:
                 conversation.set_values({"spam": 1})
             return True
         if in_messages and chat_messages.tickets_for_all(self.settings):
-            # the Messages section: every conversation has a ticket, and the AI still answers first
+            # the Messages section: every conversation has a ticket; the AI receptionist answers
+            # by its purpose, else a person does (answer_first)
             conversation.open_messages_ticket(self.payload)
             # a voice note or file still being read: the purpose is read, and the chat answered,
             # once it is (phase 35's reading job calls inbox_purposes.handle then)
@@ -513,12 +514,10 @@ class ChatwootEvent:
 
     def answer_first(self, conversation: "ChatConversation") -> bool:
         """The AI's first reply, unless the inbox's AI is off (Channels): a person answers then.
-        While purposes are on, a Messages chat is the AI receptionist's (inbox_purposes.handle):
-        one that reaches here without its ticket goes to a person, never to the ERP support
-        chat's questions about an error (the owner, 11 Dec 2026)."""
-        if inbox_purposes.on(self.settings) and chat_messages.row_in_messages(
-            self.settings, conversation.row
-        ):
+        A Messages chat is only ever the AI receptionist's (inbox_purposes.handle): one that
+        reaches here goes to a person, purposes on or off, never to the ERP support chat's
+        questions about an error (the owner, 11 and 17 Dec 2026)."""
+        if chat_messages.row_in_messages(self.settings, conversation.row):
             return (
                 conversation.hand_off()
                 if conversation.sender.can_answer_as_ai
@@ -820,10 +819,6 @@ class ChatConversation:
         if self.row.status != "Pending" or self.in_support():
             # a person or another job took the chat over while the AI was thinking
             return False
-        if decision["action"] == "ticket" and self.row.hd_ticket:
-            # a Messages chat has its ticket already: the AI's summary goes on it for the person
-            self.note_on_ticket(decision["ticket_subject"], decision["ticket_summary"])
-            return self.hand_off(decision["reply"] or handoff_text())
         if decision["action"] == "ticket":
             ticket = self.create_ticket(
                 decision["ticket_subject"] or self.fallback_subject(messages),
@@ -1095,26 +1090,6 @@ class ChatConversation:
             }
         )
         return str(ticket.name)
-
-    def note_on_ticket(self, subject: str | None, summary: str | None):
-        """The AI's subject and summary on the Messages ticket, for the person who takes over."""
-        name = self.row.hd_ticket
-        if subject:
-            frappe.db.set_value(
-                "HD Ticket",
-                name,
-                "subject",
-                truncate(one_line(subject), MAX_SUBJECT_CHARS - 2),
-            )
-        if summary:
-            frappe.get_doc(
-                {
-                    "doctype": "HD Ticket Comment",
-                    "reference_ticket": name,
-                    "content": text_to_html(summary),
-                    "commented_by": "Administrator",
-                }
-            ).insert(ignore_permissions=True)
 
     def ticket_description(self, summary: str, messages: list[dict]) -> str:
         parts = []

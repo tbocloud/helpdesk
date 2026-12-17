@@ -333,6 +333,20 @@ class TestWrittenReplies(ColleagueCase):
             logged.call_args.kwargs["title"], "Copilot could not write a reply"
         )
 
+    def test_a_press_actions_card_is_the_whole_reply(self):
+        # the owner, 17 Dec 2026: the written reply said the deploy card's words again
+        self.ai.written = "I asked Hari to approve the helpdesk deploy."
+        asked = assistant.card(
+            "Asked Hari to approve: Deploy helpdesk",
+            ["It runs as soon as they press Approve."],
+            facts=[("Approval", "TBO-ACT-0001")],
+        )
+        replies, cost = colleague.personalize(
+            self.dev, "deploy helpdesk on galom", "press_action", [asked], ""
+        )
+        self.assertEqual((replies, cost), ([asked], 0.0))
+        self.assertFalse(self.ai.jobs(colleague.WRITE_PROMPT))
+
     def test_switched_off_nothing_is_written(self):
         frappe.db.set_single_value(
             "HDS Copilot Settings", "assistant_writes_replies", 0

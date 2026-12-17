@@ -136,7 +136,8 @@ Graph calls).
 - **On the final failure** the post's owner, its digital marketer and the Digital Marketing
   Head(s) get a notification (`notify_users`) with the target and Meta's reason.
 - **Done**: when every target is Published the post becomes **Published**, with
-  `published_url` set to the Facebook link, else the Instagram one, and a line on its
+  each target's live link in `published_links` (beside any added by hand), `published_url`
+  set to the Facebook link, else the Instagram one, and a line on its
   timeline. If only some targets succeeded the post stays Scheduled / Approved and the failed
   one can be tried again from the dialog.
 - A post that is no longer Approved / Scheduled when its time comes (sent back, cancelled)

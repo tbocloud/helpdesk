@@ -913,7 +913,7 @@ def answer_now(conversation: str) -> bool:
         if inbox_purposes.handle(chat, event.payload):
             return True
         # only a guard: handle answers every chat it is for (a failed routing by the fallback's
-        # mode), and answer_first gives a Messages chat to a person while purposes are on
+        # mode), and answer_first gives any Messages chat to a person
         if chat.row.status != "Pending":
             return False
     return event.answer_first(chat)

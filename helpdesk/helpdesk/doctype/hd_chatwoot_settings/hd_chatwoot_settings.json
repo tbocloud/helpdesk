@@ -91,7 +91,7 @@
 			"fieldname": "ai_first_reply",
 			"fieldtype": "Check",
 			"label": "AI answers new chats first",
-			"description": "In inboxes where the AI replies (Channels), the AI answers from the knowledge base, raises a ticket when the team is needed, and hands the chat to a person when asked or unsure. Off: new chats go straight to a person."
+			"description": "In inboxes where the AI replies (Channels), the AI answers from the knowledge base, raises a ticket when the team is needed, and hands the chat to a person when asked or unsure. In the Messages section only the AI receptionist answers, by each chat's purpose (Read each chat's purpose); a chat it doesn't answer goes to a person. Off: new chats go straight to a person."
 		},
 		{
 			"default": "6",
@@ -165,7 +165,7 @@
 			"fieldtype": "Check",
 			"label": "A ticket for every conversation",
 			"depends_on": "messages_section",
-			"description": "Each conversation gets a ticket in the Messages section at its first message, while the AI still answers first. No Copilot, triage, coordinators' notice or emails for these tickets; Move to Support hands a customer's ERP problem to Support."
+			"description": "Each conversation gets a ticket in the Messages section at its first message; the AI receptionist answers first where the chat's purpose has its AI on (Read each chat's purpose), else a person does. No Copilot, triage, coordinators' notice or emails for these tickets; Move to Support hands a customer's ERP problem to Support."
 		},
 		{
 			"fieldname": "messages_team",
@@ -339,7 +339,7 @@
 		},
 		{
 			"default": "0",
-			"description": "Off: nothing changes. On: the AI reads what each new Messages ticket is about (its purpose, HD Inbox Purpose) from the first messages, routes it to the purpose's team and person, and answers per purpose: Off, Suggest or Automatic, set on each purpose (docs/messages.md, Phase 34). Chats are read only while A ticket for every conversation is on; the email accounts below are routed either way. Switching this off stops the reading, the routing and the AI's replies by purpose; the monthly WhatsApp warning below still runs while the Messages section is on.",
+			"description": "Off: no AI answers in the Messages section; a person answers each chat. On: the AI reads what each new Messages ticket is about (its purpose, HD Inbox Purpose) from the first messages, routes it to the purpose's team and person, and answers per purpose: Off, Suggest or Automatic, set on each purpose (docs/messages.md, Phase 34). Chats are read only while A ticket for every conversation is on; the email accounts below are routed either way. Switching this off stops the reading, the routing and the AI's replies by purpose; the monthly WhatsApp warning below still runs while the Messages section is on.",
 			"fieldname": "purposes_on",
 			"fieldtype": "Check",
 			"label": "Read each chat's purpose"
@@ -523,7 +523,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-11 15:00:00.000000",
+	"modified": "2026-12-17 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",

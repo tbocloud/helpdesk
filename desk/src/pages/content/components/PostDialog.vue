@@ -441,15 +441,18 @@
             </ul>
           </template>
         </div>
-        <FormControl
-          v-if="form.status === 'Published'"
-          v-model="form.published_url"
-          :disabled="!canEdit"
-          type="url"
-          :label="__('Published URL')"
-          :placeholder="__('https://instagram.com/p/…')"
-          required
-        />
+        <template v-if="form.status === 'Published'">
+          <FormControl
+            v-for="p in platforms"
+            :key="p"
+            v-model="links[p]"
+            :disabled="!canEdit"
+            type="url"
+            :label="__('{0} link', __(p))"
+            placeholder="https://…"
+            required
+          />
+        </template>
         <ErrorMessage :message="error" />
       </form>
     </template>
@@ -514,6 +517,7 @@ import {
   copyLine,
   copyPoints,
   platformsOf,
+  publishedLinksOf,
   TEAM_ROLES,
   type TeamRole,
   textToHtml,
@@ -552,7 +556,6 @@ const EMPTY = {
   reference_link: "",
   hashtags: "",
   brief: "",
-  published_url: "",
   // each role's estimated hours; empty leaves the task's estimate to AI
   writer_hours: null as number | string | null,
   designer_hours: null as number | string | null,
@@ -569,6 +572,8 @@ const emptyTeam = (): Record<TeamRole, string[]> => ({
   marketer: [],
 });
 const team = reactive(emptyTeam());
+// the live post's link on each platform, once it's published
+const links = ref<Record<string, string>>({});
 // every platform the post goes out on; the first is saved as its channel
 const platforms = ref<string[]>([EMPTY.channel]);
 const { platforms: platformOptions, postTypes } = useContentOptions();
@@ -616,6 +621,7 @@ watch(open, async (isOpen) => {
   Object.assign(form, EMPTY, { publish_on: toInput(props.post?.publish_on) });
   Object.assign(team, emptyTeam());
   platforms.value = [EMPTY.channel];
+  links.value = {};
   Object.assign(approval, {
     client_feedback: "",
     client_approval_ref: "",
@@ -646,6 +652,7 @@ watch(open, async (isOpen) => {
           .map((r: { user: string }) => r.user),
       ].filter(Boolean);
     platforms.value = platformsOf(doc);
+    links.value = { ...publishedLinksOf(doc) };
     form.publish_on = toInput(doc.publish_on);
     // Text Editor stores HTML; the dialog edits plain text
     form.caption = htmlToText(doc.caption);
@@ -934,6 +941,13 @@ function formValues(): Record<string, unknown> {
     special_day: form.special_day.trim(),
     channel: platforms.value[0],
     platforms: platforms.value.join(", "),
+    published_links: JSON.stringify(
+      Object.fromEntries(
+        platforms.value
+          .map((p) => [p, (links.value[p] || "").trim()])
+          .filter(([, url]) => url)
+      )
+    ),
     publish_on: toServer(form.publish_on),
     caption: textToHtml(form.caption),
     ...Object.fromEntries(

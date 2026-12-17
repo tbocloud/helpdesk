@@ -1,0 +1,13 @@
+{# the company letterhead (the site's default Letter Head, from helpdesk.utils.report_brand)
+   at the top and the bottom of an A4 report; nothing when the site has none #}
+{% macro head() -%}
+{% if brand and brand.letter_head %}
+<div style="margin: 0 0 12px">{{ brand.letter_head|replace("<img ", '<img style="width: 100%; height: auto;" ') }}</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro foot() -%}
+{% if brand and brand.letter_head_footer %}
+<div style="margin: 16px 0 0; page-break-inside: avoid">{{ brand.letter_head_footer|replace("<img ", '<img style="width: 100%; height: auto;" ') }}</div>
+{% endif %}
+{%- endmacro %}

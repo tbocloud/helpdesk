@@ -41,10 +41,14 @@ import LucideUserRoundCog from "~icons/lucide/user-round-cog";
 import LucideActivity from "~icons/lucide/activity";
 import LucideVideo from "~icons/lucide/video";
 import LucideFileChartColumn from "~icons/lucide/file-chart-column";
+import LucideFileUser from "~icons/lucide/file-user";
+import LucideMegaphone from "~icons/lucide/megaphone";
+import LucideReceiptText from "~icons/lucide/receipt-text";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartPie from "~icons/lucide/chart-pie";
 import LucideGlobe from "~icons/lucide/globe";
 import LucideUserMinus from "~icons/lucide/user-minus";
+import LucideUsersRound from "~icons/lucide/users-round";
 
 /** A page in the sidebar. The flags are the role rules; see `isNavItemVisible`. */
 export interface NavItem {
@@ -79,12 +83,20 @@ export interface NavItem {
   callPlannerOnly?: boolean;
   projectManagerOnly?: boolean;
   overviewOnly?: boolean;
+  /** Overview and Team: who sees the overview, and the Digital Marketing Head */
+  teamOnly?: boolean;
   adoptionOnly?: boolean;
   /** Handover: admins, Project Managers and department heads */
   handOverOnly?: boolean;
   customerReportOnly?: boolean;
   /** Business overview and Division reports: Super Admins and division managers */
   divisionOverviewOnly?: boolean;
+  hrReportOnly?: boolean;
+  financeReportOnly?: boolean;
+  /** the Sales Head report: Sales Heads, Sales Managers and whoever sets targets */
+  salesHeadReportOnly?: boolean;
+  /** the Project Head report: those who see everyone, and Project Managers */
+  projectReportOnly?: boolean;
   /** Assign sales targets and Team targets: Sales Heads (and admins) and Division Admins */
   salesHeadOnly?: boolean;
   /** Sales team: Sales Heads (and admins) */
@@ -97,6 +109,8 @@ export interface NavItem {
   salesManagersOnly?: boolean;
   /** Lead report: the people of a division that keeps it (KSA) */
   weeklyLeadReportOnly?: boolean;
+  /** Monthly report: the Digital Marketing Head and the Digital department's heads */
+  dmReportOnly?: boolean;
 }
 
 /** A page in the tree under a parent item (a saved view). */
@@ -250,14 +264,14 @@ export const agentNavAreas: NavArea[] = [
             label: __("Overview"),
             icon: LucideLayoutDashboard,
             to: "WorkOverview",
-            overviewOnly: true,
+            teamOnly: true,
           },
           {
             id: "team",
             label: __("Team"),
             icon: LucideUsers,
             to: "TeamWorkload",
-            overviewOnly: true,
+            teamOnly: true,
           },
           {
             id: "adoption",
@@ -460,6 +474,21 @@ export const agentNavAreas: NavArea[] = [
             to: "LeadReport",
             weeklyLeadReportOnly: true,
           },
+          // a salesperson's month and the team's, with slide decks (docs/sales-reports.md)
+          {
+            id: "sales-employee-report",
+            label: __("Sales report"),
+            icon: LucideFileChartColumn,
+            to: "SalesEmployeeReport",
+            leadsOnly: true,
+          },
+          {
+            id: "sales-head-report",
+            label: __("Sales Head report"),
+            icon: LucideChartNoAxesCombined,
+            to: "SalesHeadReport",
+            salesHeadReportOnly: true,
+          },
           // expense claims on the division's ERP site: claim and approve (docs/expenses.md)
           {
             id: "expenses",
@@ -620,6 +649,41 @@ export const agentNavAreas: NavArea[] = [
             icon: LucideFileChartColumn,
             to: "DivisionReports",
             divisionOverviewOnly: true,
+          },
+          {
+            id: "dm-report",
+            label: __("Digital Marketing report"),
+            icon: LucideMegaphone,
+            to: "ContentDmReport",
+            dmReportOnly: true,
+          },
+          {
+            id: "hr-dashboard",
+            label: __("HR dashboard"),
+            icon: LucideUsersRound,
+            to: "HrDashboard",
+            hrReportOnly: true,
+          },
+          {
+            id: "hr-report",
+            label: __("HR report"),
+            icon: LucideFileUser,
+            to: "HrReport",
+            hrReportOnly: true,
+          },
+          {
+            id: "finance-report",
+            label: __("Finance report"),
+            icon: LucideReceiptText,
+            to: "FinanceReport",
+            financeReportOnly: true,
+          },
+          {
+            id: "project-report",
+            label: __("Project report"),
+            icon: LucideFolderKanban,
+            to: "ProjectReport",
+            projectReportOnly: true,
           },
           {
             id: "summaries",

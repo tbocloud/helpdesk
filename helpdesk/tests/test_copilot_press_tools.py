@@ -482,6 +482,7 @@ class TestActions(PressCase):
         sources = ""
         for path in (
             "copilot/press_tools.py",
+            "copilot/press_new_site.py",
             "copilot/press.py",
             "copilot/mcp/tools_press.py",
             "api/copilot_press.py",
@@ -2592,18 +2593,15 @@ class TestASiteByAnyOfItsDomains(PressCase):
 
 
 class TestADeployAskedWhilePressDeploys(PressCase):
-    """The owner, 9 Dec 2026: while Press deploys a bench group (a deploy started in Press, not
-    through Copilot), a deploy asked in the chat sends no approval card. Copilot follows the running
-    deploy and tells the person when it ends, with a button to ask for what still has new code."""
+    """The owner, 17 Dec 2026 (in place of 9 Dec's "no card; told when it ends, with a button to
+    ask again"): while Press deploys a bench group (a deploy started in Press, not through
+    Copilot), a deploy asked in the chat gets its approval card all the same. Once approved, it
+    waits for that deploy and starts when it ends, and the person hears both."""
 
     def setUp(self):
         super().setUp()
         self.press.deploying = True
-        self.cards = []
-        patcher = patch(
-            "helpdesk.copilot.assistant.send",
-            side_effect=lambda user, reply, **links: self.cards.append((user, reply)),
-        )
+        patcher = patch("helpdesk.copilot.people.tell_infra")
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -2618,62 +2616,70 @@ class TestADeployAskedWhilePressDeploys(PressCase):
             },
         )
 
-    def watch_status(self, reply):
-        return frappe.db.get_value(assistant.MESSAGE, reply["message"], "action_status")
+    def told(self, user):
+        # the approvers' cards are names in the same list
+        return [
+            " ".join(s[1]) for s in self.sent if isinstance(s, tuple) and s[0] == user
+        ]
 
-    def test_no_card_while_press_deploys_and_told_once_when_it_ends(self):
+    def test_the_card_goes_and_says_the_deploy_waits(self):
         (reply,) = self.ask()
-        self.assertEqual(reply["title"], "Press is already deploying bench-group-1")
-        self.assertIn(
-            "No approval card was sent: a second deploy can't start while this one runs.",
-            reply["lines"],
-        )
-        self.assertEqual(frappe.db.count(actions.ACTION, {"kind": "Press"}), 0)
-        self.assertEqual(self.sent, [], "no card to an approver")
-        press_tools.tell_deploy_watchers()
-        self.assertEqual(self.cards, [], "nothing while Press deploys")
-        self.press.deploying = False
-        press_tools.tell_deploy_watchers()
-        ((user, card),) = self.cards
-        self.assertEqual(user, self.one)
-        self.assertEqual(card["title"], "Deploy finished: bench-group-1")
-        self.assertIn("Still new code, not deployed yet:\n- helpdesk", card["lines"])
-        (button,) = card["actions"]
+        self.assertTrue(reply["title"].startswith("Asked "), reply["title"])
         self.assertEqual(
-            (button["verb"], button["data"]),
-            ("press_deploy", {"target": "galom.tbo365.cloud", "apps": ["helpdesk"]}),
+            reply["lines"][-1],
+            "Press is deploying bench-group-1 now: once they approve, this deploy waits for it and starts as soon as it finishes. I will tell you when it starts and how it went. The request expires in an hour.",
         )
-        self.assertEqual(self.watch_status(reply), "Done")
-        press_tools.tell_deploy_watchers()
-        self.assertEqual(len(self.cards), 1, "told once")
-        # the button asks as the chat does: now an approver gets the card
-        pressed = assistant.press(self.one, "Web", "press_deploy", button["data"])
+        (name,) = frappe.get_all(
+            actions.ACTION, {"kind": "Press", "status": "Pending"}, pluck="name"
+        )
+        self.assertIn(
+            "Press is deploying bench-group-1 now: once approved, this deploy waits for it and starts as soon as it finishes.",
+            frappe.db.get_value(actions.ACTION, name, "details"),
+        )
+        self.assertTrue(
+            [s for s in self.sent if not isinstance(s, tuple)], "an approver's card"
+        )
+        # nothing is followed for the person outside the request
+        self.assertFalse(
+            frappe.db.get_value(assistant.MESSAGE, reply["message"], "action")
+        )
+
+    def test_approved_it_waits_then_starts_and_the_person_hears_both(self):
+        self.ask()
+        (name,) = frappe.get_all(
+            actions.ACTION, {"kind": "Press", "status": "Pending"}, pluck="name"
+        )
+        actions.decide(name, self.senior, True)
+        self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
+        (waiting,) = self.told(self.one)
+        self.assertIn(
+            "approved. Waiting: Press is already deploying bench-group-1. It starts as soon as that finishes",
+            waiting,
+        )
+        press_tools.start_waiting_deploys()
+        self.assertEqual(len(self.told(self.one)), 1, "told once while it waits")
+        self.press.deploying = False
+        press_tools.start_waiting_deploys()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, name, "status"), "Executed"
+        )
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
+        started = self.told(self.one)[-1]
+        self.assertIn("for the earlier deploy of bench-group-1.", started)
+        self.assertIn("Press accepted it", started)
+
+    def test_a_button_on_an_older_deploy_finished_card_still_asks(self):
+        # "Ask to deploy it", on a card sent before 17 Dec 2026
+        pressed = assistant.press(
+            self.one,
+            "Web",
+            "press_deploy",
+            {"target": "galom.tbo365.cloud", "apps": ["helpdesk"]},
+        )
         self.assertTrue(pressed["replies"][0]["title"].startswith("Asked "))
         self.assertEqual(
             frappe.db.count(actions.ACTION, {"kind": "Press", "status": "Pending"}), 1
         )
-
-    def test_nothing_left_to_deploy_says_so(self):
-        self.ask()
-        self.press.deploying = False
-        brought = {**DEPLOY_INFO, "apps": DEPLOY_INFO["apps"][:2]}
-        with patch(f"{__name__}.DEPLOY_INFO", brought):
-            press_tools.tell_deploy_watchers()
-        ((_user, card),) = self.cards
-        self.assertEqual(
-            card["lines"][1], "No new code is left for helpdesk: it is deployed."
-        )
-        self.assertEqual(card["actions"], [])
-
-    def test_still_deploying_after_the_hours_stops_following(self):
-        (reply,) = self.ask()
-        later = now_datetime() + timedelta(
-            hours=press_tools.DEPLOY_FOLLOW_HOURS, minutes=1
-        )
-        press_tools.tell_deploy_watchers(now=later)
-        ((_user, card),) = self.cards
-        self.assertEqual(card["title"], "Still deploying: bench-group-1")
-        self.assertEqual(self.watch_status(reply), "Expired")
 
     def test_the_desktop_app_still_gets_a_card_that_waits(self):
         # its request_action answers with the request; it learns of this behaviour later

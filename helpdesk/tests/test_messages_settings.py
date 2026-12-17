@@ -19,6 +19,7 @@ from helpdesk.test_utils import (
     make_team,
     send_chat_event,
 )
+from helpdesk.tests import test_inbox_purposes as purposes_tests
 from helpdesk.tests.test_chat_messages import MESSAGE, TicketsCase, epoch, kept
 
 CONVERSATION = "HD Chat Conversation"
@@ -123,8 +124,10 @@ class TestChannels(SettingsCase):
         )
         row = frappe.get_doc(CONVERSATION, {"conversation_id": facebook})
         self.assertFalse(row.hd_ticket)
-        # an inbox left out of Messages is treated as before Messages: its AI still answers
-        self.assertEqual(self.api.posted().count("We do! What do you need?"), 2)
+        # an inbox left out of Messages is treated as before Messages: its AI still answers;
+        # the Messages chat went to a person, as no purpose's AI has it (the owner, 17 Dec 2026)
+        self.assertEqual(self.api.posted(), ["We do! What do you need?"])
+        self.assertEqual(self.row().status, "Open")
 
     def test_an_inbox_missing_from_a_filled_table_is_left_out(self):
         self.configure(inboxes=[inbox_row(6)])
@@ -259,6 +262,8 @@ class TestResponseTarget(SettingsCase):
         self.assertEqual(self.overdue_in_sidebar(self.assignee()), 0)
 
     def test_the_ais_own_chats_and_no_target_never_count(self):
+        # the AI receptionist has the chat
+        frappe.db.set_value(CONVERSATION, self.chat, "status", "Pending")
         self.waited(60)
         self.assertEqual(self.row().status, "Pending")
         self.assertFalse(self.listed()["overdue"])
@@ -316,10 +321,9 @@ class TestSignature(SettingsCase):
             frappe.db.get_value(MESSAGE, sent["message"], "content"), signed
         )
 
-    def test_the_ais_replies_and_notes_are_not(self):
+    def test_a_note_is_not(self):
         from helpdesk.api import messages
 
-        self.assertEqual(self.api.posted()[0], "We do! What do you need?")
         messages.send_message(self.chat, "Call them tomorrow", private=1)
         self.assertEqual(self.api.posted(private=True)[-1], "Call them tomorrow")
 
@@ -335,6 +339,15 @@ class TestSignature(SettingsCase):
 
         with self.assertRaises(frappe.ValidationError):
             messages.send_message(self.chat, "x" * messages.MAX_TEXT)
+
+
+class TestTheReceptionistsReply(purposes_tests.PurposesCase):
+    def test_is_not_signed(self):
+        self.settings(reply_signature="— {first_name}, TBO")
+        self.sales_chat(answer=purposes_tests.reply("We do! Shall we book a demo?"))
+        posted = self.api.posted()
+        self.assertEqual(len(posted), 1)
+        self.assertTrue(posted[0].endswith("We do! Shall we book a demo?"))
 
 
 class TestSpam(SettingsCase):
@@ -423,7 +436,7 @@ class TestSpam(SettingsCase):
         row = frappe.get_doc(CONVERSATION, {"conversation_id": other})
         self.assertEqual((row.spam, row.hd_ticket), (1, None))
 
-    def test_not_spam_lets_the_next_message_open_a_ticket_and_the_ai_answer(self):
+    def test_not_spam_lets_the_next_message_open_a_ticket_for_a_person(self):
         from helpdesk.api import messages
 
         messages.mark_spam(self.chat)
@@ -432,7 +445,7 @@ class TestSpam(SettingsCase):
         self.write_in(6, "Sorry, real question", message_id=self.mid + 1)
         self.assertNotEqual(str(self.row().hd_ticket), str(self.first_ticket))
         self.assertEqual(self.ticket().custom_section, "Messages")
-        self.assertEqual(self.api.posted()[-1], "We do! What do you need?")
+        self.assertEqual(self.row().status, "Open")
 
     def test_only_people_who_may_use_messages_mark_spam(self):
         from helpdesk.api import messages

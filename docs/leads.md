@@ -262,7 +262,8 @@ stage is offered every stage the ERP site allows); the done steps keep their tic
 **Stage: Contacted** button that opens the same dialog. Left: the AI suggests and WhatsApp cards
 and the **Activity** timeline with the add-note box. Right (first on a phone): the duplicate
 notice (unchanged: Open and Merge), **Next step** (the follow-up date), **Numbers**
-(`LeadNumbers.vue`, old and wrong numbers struck through), **Details**, then place, photos,
+(`LeadNumbers.vue`, old and wrong numbers struck through), **Contacts** (`LeadContacts.vue`,
+only when the lead has one: see [One lead per number](#one-lead-per-number)), **Details**, then place, photos,
 attachments, why call, quotations and proposals.
 
 **By stage cards.** Above the list on every list tab but Follow-up (which has its own cards for
@@ -1011,6 +1012,21 @@ numbers, old and wrong ones too.
 - *New lead (hub):* typing a mobile number that a lead has shows that lead under the field
   ("This number is already on a lead: work that one instead") and the Create button is off. There
   is no Create anyway for a number; an email match still has it.
+- *Add as contact (hub, 2026-12-14):* often it is another person at the same business, on the
+  same number. Each phone match has **Add as contact**. It asks first (**Add as a contact?**,
+  listing the name, number, email, company and remarks typed), then puts them on that lead as a
+  note ("New contact: Ravi Menon", a line for each detail) and opens the lead. No lead is made.
+  When the lead has no email and one was typed, **Also save … as the lead's email** (ticked)
+  fills it; if the ERP site refuses that email the contact is still added and the toast says so.
+  A note is the place because a lead keeps a number once (TBO Smart refuses "This lead already
+  has …"), so there is no number row to put a second person's name on.
+  The note is not shown in Activity (2026-12-15): `get_lead` takes every "New contact: …" note
+  off the timeline (`add_contacts` / `read_contact_note` in `helpdesk/api/leads.py`) and sends it
+  as `contacts` (`name, number, email, company, remarks, added_by, added_on`, newest first). The
+  lead page shows them in a **Contacts** card under Numbers: name, a tap-to-call number, email,
+  company, remarks and who added them when. The labels are read in English and in the author's
+  language; a line without a label (remarks over several lines) goes on with the field above it.
+  The ERP site still keeps them as notes, so its desk and TBO AI see them there.
 - *Edit lead:* changing the Mobile to a number another lead has stops the save the same way. The
   lead's own number, even one it shares with an old duplicate, saves as before.
 - *Add number:* a number another lead has is shown with that lead and Save is off.
@@ -1041,7 +1057,12 @@ each, nine of them the same number typed differently (`+91…` and `0…`). One 
 **How it is built.** The ERP site is the rule (`refuse_taken_numbers` on Lead validate, so no path
 can skip it); the hub only says it early. `LeadFormDialog.vue` and `AddNumberDialog.vue` check
 with `find_duplicate_leads` before saving and stop on a `phone` match (`blockedByPhone`,
-`numberTaken`); `create_lead` sends `allow_duplicate` only for an email match. A refusal
+`numberTaken`); `create_lead` sends `allow_duplicate` only for an email match. Add as contact:
+`DuplicateLeadsNotice.vue`'s `can-add-contact` (New lead with a phone match) emits
+`add-contact`; `LeadFormDialog.vue` confirms and posts `helpdesk.api.leads.add_lead_contact`
+(`lead, contact_name, number, email, company, remarks, fill_email` → `{email_filled}`), which
+calls the ERP's `add_note` and, with `fill_email`, `update_lead` with the email. Tests:
+`test_lead_numbers.py`. A refusal
 mentioning "belongs to one lead" never turns into Create anyway.
 
 ## Merge duplicate leads
@@ -1074,6 +1095,75 @@ the lead's email and up to three numbers and lists the matches with `DuplicateLe
 (its `can-merge` prop adds the Merge button). `MergeLeadsDialog.vue` reads `get_merge_preview`,
 picks the lead to keep (further stage, else older), and posts `merge_leads`; the list's Select
 mode opens the same dialog for two ticked leads. Hub tests: `helpdesk/tests/test_lead_merge.py`.
+
+## Send mail to picked leads (2026-12-14)
+
+A manager or division admin emails many leads at once from the list, from one of the hub's
+own mail accounts. Nothing new is needed on the ERP site.
+
+### How to use (managers)
+
+1. On **Leads**, tick leads (the header box ticks every lead on the page; ticks on other
+   pages are kept), then **Send mail** in the bar that shows the count. **Select all**, beside
+   the list's count ("3,338 leads") on every tab (All, My leads, Call today, Follow-up,
+   Called), picks every lead of the list under its tab, filters and search, on every page (up
+   to 5,000, Export's limit; a longer list says to narrow it, and the button is off). A list on
+   one page is picked from the page itself; a longer one is read from the server. The button
+   then reads **All selected** and the bar **All N leads selected**. With the whole page ticked
+   by hand, the bar also offers **Select all N leads**.
+   The bar shows for any selection, one lead or all, and stays at the top of the screen while
+   the list scrolls, so Send mail is in view after ticking a lead further down (the leads card
+   is `overflow-clip`, not `overflow-hidden`, which would stop it sticking).
+   A tick box sets the lead's pick from the value it reports and never flips it: frappe-ui's
+   `Checkbox` (1.0.0-beta.24) emits `update:modelValue` twice per click (its `defineModel` and
+   an explicit emit), so a flip picked the lead and let it go again, and the bar never showed.
+2. Any picked lead without an email address is listed in a **Some leads have no email** popup
+   (**No email to send to** when none has one). Each has an email box and **Save** (or Enter):
+   the email is saved on the lead in ERPNext (`update_lead`, refused there as any edit would
+   be) and the lead joins the mail; the list shows the new email too. **Continue with N** goes
+   on with the leads that have one; when the last missing email is added it goes on by itself.
+3. In **Send mail**: **From** lists every outgoing Email Account (your own, from your User
+   Emails, first, then the default). **To** shows each lead's address as a chip; × takes one out
+   of this mail only. **Cc** is copied on every email. **Template** fills the subject and the
+   message from an Email Template; both stay editable (rich text).
+4. **Send to N**. Each lead gets an email of their own, so no lead sees another's address.
+   `{{ lead_name }}`, `{{ first_name }}` and `{{ company_name }}` (also written
+   `{{ doc.lead_name }}`, as a desk template does) are filled in for each lead.
+
+With no outgoing Email Account the dialog says to ask an admin for one, and Send is off.
+
+### How it is built
+
+`LeadEmailDialog.vue`, opened from the list's bulk bar. The list keeps the picked rows
+(`pickedRows`, by name), not only their names, because a lead ticked on another page is no longer
+in the page's data and the dialog needs its `email_id`. Its To chips and the no-email popup show
+the first 50 and count the rest.
+
+Select all is `helpdesk.api.leads.pick_all_leads`, which takes the list's own filters
+(`EXPORT_PARAMS`) and reads every page through `list_leads` with `lead_export.collect`, as
+Export does, so it holds exactly the list's leads and is refused above `MAX_ROWS` (5,000). It
+answers only `name`, `lead_name`, `company_name` and `email_id` per lead. The picked leads also
+reach Merge and Set category as before.
+
+The hub's `helpdesk/api/lead_email.py`:
+
+- `get_lead_email_options` → `{senders, templates}`: enabled outgoing Email Accounts (`own`
+  marks the person's) and Email Templates (`message` is `response_html` for an HTML template).
+- `send_lead_email(recipients, sender, subject, message, cc)` → `{queued, skipped}`: checks
+  everything, then queues `send_and_log` (queue `long`), which puts one `frappe.sendmail` per
+  address into the Email Queue. A select-all send of thousands would hold the page otherwise.
+  Leads without a valid address are skipped, a repeated address is sent once, and at most
+  5,000 go in one send (as many as Select all picks). The sender must be an enabled outgoing
+  account and every Cc address valid.
+- Placeholders are a fixed list replaced by a regex, never rendered as Jinja: the text is the
+  person's, and Jinja would run what they type. Values are HTML-escaped in the message.
+- The same job puts each email on its lead's timeline (`log_message_sent`, channel `email`,
+  the subject as filled in for that lead). The job is given the active division and the person
+  (`call(site_division=…, acting_user=…)`), since a job has no request to read the division
+  from. A lead the ERP site refuses only misses the entry.
+
+Both are for managers (`refuse_team`: not a BD, nor a Division Sales User), as the list's
+tick boxes are. Hub tests: `helpdesk/tests/test_lead_email.py`.
 
 ## Find prospects
 
@@ -1247,7 +1337,7 @@ Settings → CRM → **Referral (Lead Bank)** (`ReferralSettings.vue`), under th
 `helpdesk/api/leads.py`, thin typed proxies (writes are POST only): `get_options`,
 `list_leads`, `get_overview_page`, `get_overview`, `get_business_overview`, `get_lead_intake`, `get_proposal_money`, `get_lead`, `get_lead_ai`, `refresh_lead_ai`, `apply_ai_stage`,
 `dismiss_ai_stage`, `draft_lead_message`, `log_message_sent`, `create_lead`, `update_lead`,
-`set_stage`, `add_note`, `get_category_counts`, `add_industry`, `bulk_set_lead_category`, `find_duplicate_leads`, `get_stale_leads`, `get_lead_departments`, `save_lead_department`, `set_lead_department_active`, `add_lead_number`, `update_lead_number`, `remove_lead_number`, `get_merge_preview`, `merge_leads`, `click_to_call`, `refresh_call`, `call_recording`, `get_daily_report`, `log_call`, `get_lead_photos`, `upload_lead_photo`, `delete_lead_photo`, `lead_photo`, `get_lead_files`, `upload_lead_file`, `delete_lead_file`, `lead_file`. Find prospects has its own `helpdesk/api/prospects.py`: `estimate_prospect_run`, `start_prospect_run`, `get_prospect_runs`, `get_prospect_run`; Outreach has `helpdesk/api/outreach.py` (see [Outreach](#outreach)). They check
+`set_stage`, `add_note`, `get_category_counts`, `add_industry`, `bulk_set_lead_category`, `find_duplicate_leads`, `get_stale_leads`, `get_lead_departments`, `save_lead_department`, `set_lead_department_active`, `add_lead_number`, `update_lead_number`, `remove_lead_number`, `get_merge_preview`, `merge_leads`, `click_to_call`, `refresh_call`, `call_recording`, `get_daily_report`, `log_call`, `get_lead_photos`, `upload_lead_photo`, `delete_lead_photo`, `lead_photo`, `get_lead_files`, `upload_lead_file`, `delete_lead_file`, `lead_file`. Find prospects has its own `helpdesk/api/prospects.py`: `estimate_prospect_run`, `start_prospect_run`, `get_prospect_runs`, `get_prospect_run`; Outreach has `helpdesk/api/outreach.py` (see [Outreach](#outreach)); Send mail has `helpdesk/api/lead_email.py`: `get_lead_email_options`, `send_lead_email`, and Select all `pick_all_leads` in `leads.py` (see [Send mail to picked leads](#send-mail-to-picked-leads-2026-12-14)). They check
 `can_use_leads`, validate the view and page size, trim notes, and pass `acting_user`. The
 client is `CRMClient.call` in `helpdesk/integrations/crm/client.py`; the call and error
 mapping live in `helpdesk/integrations/crm/leads.py`. The API key and secret never reach the
@@ -1434,7 +1524,8 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   loading skeleton, error with Try again, "No leads match" when filtered to nothing, "No
   leads yet" on first use.
 - **New lead** (`LeadFormDialog.vue`, the one primary action on the list): contact name
-  (required), company, email, mobile, source, segment, territory, industry, owner (defaults
+  and mobile (required for a new lead), company, email (optional since 2026-12-14, the
+  owner's ask), source, segment, territory, industry, owner (defaults
   to you on the ERP site), next follow-up and remarks. Opens the new lead when it's created.
   Remarks aren't a lead field: the ERP site's `create_lead` takes only the `data` keys above,
   so the dialog saves them with `add_note` once the lead exists (they're the first entry on
@@ -1788,6 +1879,12 @@ product, the options' products, bulk set with a product and its refusal naming t
 rename), `test_call_batches.py` (`product`, `intro_line`, `calling_for` and `campaign_product`
 reach the person) and `test_whatsapp_outreach.py` (a template naming the product and its intro,
 and the lead page's facts).
+`helpdesk/tests/test_lead_email.py`: the From and template choices (own account first), one email
+per lead with placeholders filled and escaped, leads without an address skipped and a repeat sent
+once, a non-outgoing sender and a wrong Cc refused, placeholders never run as Jinja, and the
+timeline entries posted as the sender (a refusal not stopping the rest), and Select all reading
+every page with the list's filters. Helpers
+`make_email_template` and `lead_mail_recipient` in `test_utils.py`.
 `helpdesk/tests/test_lead_place.py`: the photo list (and the card staying out on an older ERP
 site), an upload passed on with a trimmed caption, an empty or oversize upload kept at the hub,
 the ERP site's refusal reaching the person, delete, the image streamed (and only image types),

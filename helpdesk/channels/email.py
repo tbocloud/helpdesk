@@ -14,7 +14,11 @@ account whose Channels row is ticked In Messages:
 - a reply typed in Messages goes out as the ticket's reply, through the same account and in the
   thread (`EmailSender`); a reply sent from the ticket page is kept too;
 - the AI only drafts (decision 2): nothing goes out by mail until a person sends it.
-Mail of a ticket made before the address was in Messages stays in Tickets (decision 3).
+Mail of a ticket made before the address was in Messages stays in Tickets (decision 3), until a
+person moves it (chat_messages.move_to_messages).
+
+An address can also send only part of its mail here (phase 47, helpdesk/mail_sorting.py): its
+account is *Only Sorted Mail*, and the AI's reading of each new mail decides.
 """
 
 import re
@@ -73,6 +77,16 @@ def in_messages(settings, account) -> bool:
     )
 
 
+def takes(account, sorting) -> bool:
+    """Whether this new mail goes to Messages: as it was sorted; unsorted, unless the account takes
+    sorted mail only."""
+    from helpdesk import mail_sorting
+
+    if sorting and sorting.acts:
+        return sorting.to == mail_sorting.MESSAGES
+    return not cint(account.get("sorted_mail_only"))
+
+
 def thread_row(ticket: str | None):
     """The conversation of the mail thread this ticket is, or None."""
     if not ticket:
@@ -95,10 +109,11 @@ def is_mail(row) -> bool:
 
 def on_ticket_before_insert(doc, method=None):
     """HD Ticket before_insert: a new mail to an address in Messages makes a Messages ticket, on
-    the front-desk team, without the acknowledgement mail or a Copilot run, as a chat's does
-    (chatwoot_bridge.create_messages_ticket). A ticket that came in by email is one with an
-    email account (intake.py reads them the same way); agents' and the portal's never have one."""
-    from helpdesk import chat_messages
+    the front-desk team (a sorted mail's: its purpose's), without the acknowledgement mail or a
+    Copilot run, as a chat's does (chatwoot_bridge.create_messages_ticket). A ticket that came in
+    by email is one with an email account (intake.py reads them the same way); agents' and the
+    portal's never have one."""
+    from helpdesk import chat_messages, inbox_purposes, mail_sorting
 
     try:
         # a new ticket's section is Support by default
@@ -108,16 +123,24 @@ def on_ticket_before_insert(doc, method=None):
             or cint(doc.get("via_customer_portal"))
         ):
             return
+        sorting = mail_sorting.current(doc.email_account)
+        if sorting:
+            mail_sorting.mark_ticket(doc, sorting)
         settings = frappe.get_cached_doc(SETTINGS)
         if not chat_messages.enabled(settings):
             return
         account = account_for(doc.email_account)
-        if not in_messages(settings, account):
+        if not in_messages(settings, account) or not takes(account, sorting):
             return
         doc.custom_section = chat_messages.MESSAGES
         doc.custom_came_in_by = chat_messages.came_in_by(CHANNEL)
-        if not doc.get("agent_group") and settings.get("messages_team"):
-            doc.agent_group = settings.messages_team
+        team = (
+            inbox_purposes.team_of(sorting.guess, settings)
+            if sorting and sorting.acts
+            else settings.get("messages_team")
+        )
+        if not doc.get("agent_group") and team:
+            doc.agent_group = team
         doc.flags.skip_acknowledgement = True
         doc.flags.no_copilot_run = True
     except Exception:  # noqa: BLE001 - the mail still makes its ticket, in Support
@@ -175,7 +198,7 @@ def start_thread(settings, comm):
         ],
         as_dict=True,
     )
-    from helpdesk import chat_messages
+    from helpdesk import chat_messages, mail_sorting
 
     if not ticket or ticket.custom_section != chat_messages.MESSAGES:
         return None
@@ -187,10 +210,12 @@ def start_thread(settings, comm):
     name = str(ticket.name)
     if frappe.db.exists(CONVERSATION, {"hd_ticket": name}):
         return None
+    sorting = mail_sorting.current(ticket.email_account)
     frappe.db.savepoint(THREAD_SAVEPOINT)
     try:
         frappe.get_doc(
             {
+                **(mail_sorting.thread_values(sorting) if sorting else {}),
                 "doctype": CONVERSATION,
                 "conversation_id": channels.next_number(),
                 # a person answers mail: the AI never has it (decision 2)
@@ -215,6 +240,30 @@ def start_thread(settings, comm):
         frappe.db.rollback(save_point=THREAD_SAVEPOINT)
         frappe.clear_last_message()
     return thread_row(name)
+
+
+def mails_of(ticket: str, limit: int) -> list:
+    """The ticket's own mails, the newest `limit`, oldest first (Move to Messages)."""
+    mails = frappe.get_all(
+        COMMUNICATION,
+        filters={
+            "reference_doctype": TICKET,
+            "reference_name": str(ticket),
+            "communication_type": "Communication",
+            "communication_medium": "Email",
+            "sent_or_received": ["in", ["Received", "Sent"]],
+        },
+        fields=[
+            "name",
+            "reference_name",
+            "sent_or_received",
+            "sender",
+            "sender_full_name",
+        ],
+        order_by="communication_date desc, creation desc",
+        limit_page_length=limit,
+    )
+    return mails[::-1]
 
 
 def log(row, comm) -> dict:

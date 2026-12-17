@@ -781,6 +781,40 @@ def make_sales_head(email: str, full_name: str):
     return make_tasky_user(email, full_name, roles=(SALES_HEAD_ROLE,))
 
 
+def make_sales_overview(pipeline: dict, totals: dict | None = None, by_owner=()):
+    """The ERP site's `get_overview` answer (TBO Smart hub-leads-api.md §2.4) for the sales
+    reports: `pipeline` is {stage: (type, colour, count)} in pipeline order, `by_owner`
+    each person's row as the site sends it."""
+    return {
+        "currency": "INR",
+        "stale_days": 21,
+        "people": [{"user": r["user"], "full_name": r["full_name"]} for r in by_owner],
+        "pipeline": [
+            {"stage": stage, "type": kind, "color": colour, "count": count}
+            for stage, (kind, colour, count) in pipeline.items()
+        ],
+        "totals": totals or {},
+        "lost_reasons": [],
+        "by_owner": list(by_owner),
+    }
+
+
+def make_lead_row(name: str, company: str, stage: str, **values) -> dict:
+    """A row of the ERP site's `list_leads` (hub-leads-api.md §2.1)."""
+    return {
+        "name": name,
+        "company_name": company,
+        "lead_name": values.pop("contact", company),
+        "mobile_no": values.pop("mobile", ""),
+        "tbo_stage": stage,
+        "lead_owner": values.pop("owner", None),
+        "owner_name": values.pop("owner_name", ""),
+        "latest_quotation": None,
+        "latest_proposal": None,
+        **values,
+    }
+
+
 def make_presales_executive(email: str, full_name: str):
     """Creates an agent with the Presales Executive role, who is given sales targets."""
     from helpdesk.content_team import PRESALES_EXECUTIVE_ROLE, ensure_role
@@ -3956,6 +3990,25 @@ def make_email_account(email_id: str, **kwargs):
     ).insert(ignore_permissions=True)
 
 
+def make_email_template(name: str, subject: str, response: str):
+    """Creates an Email Template the Leads page's Send mail can start from."""
+    if frappe.db.exists("Email Template", name):
+        frappe.delete_doc("Email Template", name, ignore_permissions=True, force=True)
+    return frappe.get_doc(
+        {
+            "doctype": "Email Template",
+            "name": name,
+            "subject": subject,
+            "response": response,
+        }
+    ).insert(ignore_permissions=True)
+
+
+def lead_mail_recipient(lead: str, email: str = "", **values) -> dict:
+    """One row of the Leads page's Send mail recipients, as the dialog posts it."""
+    return {"lead": lead, "email": email, "lead_name": "", "company_name": "", **values}
+
+
 def give_email_account(user: str, account: str):
     """Lets `user` send from the Email Account `account` (a row in their User Emails)."""
     doc = frappe.get_doc("User", user)
@@ -4082,9 +4135,36 @@ class FakeCRM:
         # the full method path of each call, e.g. tbo_smart.api.hub_proposals.get_proposal
         self.lead_paths: list[str] = []
         self.lead_error: Exception | None = None
+        # HRMS on the ERP site, read as its API user (helpdesk.api.hr_dashboard): each
+        # doctype's rows (a doctype not listed isn't installed) and an Exception every
+        # HRMS read raises
+        self.hr_rows: dict[str, list[dict]] = {}
+        self.hr_error: Exception | None = None
+        self.hr_reads: list[str] = []
 
     def logged_user(self):
         return "api@crm.example"
+
+    def doctype_fields(self, doctype):
+        """The fields of an HRMS doctype in `hr_rows`: those its rows have; none when
+        the doctype isn't there."""
+        if self.hr_error:
+            raise self.hr_error
+        if doctype not in self.hr_rows:
+            return []
+        names = {"name"} | {k for row in self.hr_rows[doctype] for k in row}
+        return [{"fieldname": n} for n in sorted(names)]
+
+    def get_list(self, doctype, fields, filters=None):
+        """The rows of an HRMS doctype, filters left to the reader (it checks them
+        again); Employee reads the leave sync's `employee_rows` when it has no HRMS rows."""
+        if self.hr_error:
+            raise self.hr_error
+        self.hr_reads.append(doctype)
+        rows = self.hr_rows.get(doctype)
+        if rows is None and doctype == "Employee":
+            rows = self.employee_rows
+        return [{f: row.get(f) for f in fields} for row in rows or []]
 
     def get_user(self, email):
         from helpdesk.integrations.crm.client import CRMError
@@ -4153,6 +4233,9 @@ class FakeCRM:
         if self.lead_error:
             raise self.lead_error
         answer = self.lead_answers.get(name)
+        if callable(answer):
+            # an answer that depends on what was asked (a list by stage or metric)
+            answer = answer(**params)
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -6522,6 +6605,39 @@ def boost_values(**overrides) -> dict:
     }
 
 
+def make_spent_boost(project: str, post: str, start, end, spend: float, **values):
+    """An HD Meta Boost of `post` that ran from `start` to `end` and spent `spend`
+    (Completed, INR unless `values` say otherwise). A boost can't be made with past
+    dates, so it is made for today and its dates and numbers are set after."""
+    from frappe.utils import today
+
+    boost = frappe.get_doc(
+        {
+            "doctype": "HD Meta Boost",
+            "project": project,
+            "customer": frappe.db.get_value("Project", project, "customer"),
+            "post": post,
+            "target": "Facebook",
+            "goal": "More reach",
+            "budget_type": "Total",
+            "budget_amount": spend,
+            "start_date": today(),
+            "end_date": today(),
+        }
+    ).insert(ignore_permissions=True)
+    boost.db_set(
+        {
+            "start_date": start,
+            "end_date": end,
+            "spend": spend,
+            "status": "Completed",
+            "currency": "INR",
+            **values,
+        }
+    )
+    return boost
+
+
 def ads_graph_routes(**overrides) -> dict:
     """FakeGraph routes for a boost that Meta accepts and that then shows its numbers."""
     return {
@@ -7781,3 +7897,398 @@ def call_lead_webhook(
         return meta.lead_webhook()
     finally:
         frappe.local.request = previous
+
+
+def render_deck(deck, title: str = "Report") -> str:
+    """A report's slide deck (helpdesk.report_slides.Deck) as the HTML its PDF is made
+    from, without the letterhead."""
+    from helpdesk import report_slides
+
+    return frappe.render_template(
+        "helpdesk/templates/slides/deck.html",
+        {
+            **report_slides.deck_context(deck, title),
+            "brand": {"letter_head": None},
+            "generated_by": "Ada",
+            "generated_on": "today",
+        },
+    )
+
+
+def make_finance_report(**summary) -> dict:
+    """What TBO Smart's hub_reports.get_finance_report answers for one month: one client
+    owing 1,000 (400 of it 90+ days overdue), one paid and one overdue invoice, one Ordered
+    and one Lost quotation, a 900 budget for 1,000 of Travel and one supplier bill.
+    `summary` overrides the month's totals."""
+    return {
+        "currency": "INR",
+        "company": "TBO Test Co",
+        "access": {"salaries": False},
+        "summary": {
+            "quotation_value": 3000,
+            "quotations": 2,
+            "invoiced": 2000,
+            "invoices": 2,
+            "advances": 100,
+            "collected": 1000,
+            "outstanding": 1000,
+            "expected_collections": 600,
+            "expenses": 1000,
+            "payroll": 5000,
+            "payables": 250,
+            "opening_balance": 10000,
+            "closing_balance": 9500,
+            "net_cash_flow": -500,
+            **summary,
+        },
+        "receivables": [
+            {
+                "customer": "Acme",
+                "invoiced": 2000,
+                "collected": 1000,
+                "outstanding": 1000,
+                "buckets": {"not_due": 600, "90_plus": 400},
+                "oldest_due": "2026-07-01",
+            }
+        ],
+        "forecast": [
+            {
+                "customer": "Acme",
+                "invoice": "ACC-SINV-1",
+                "due_date": "2026-11-20",
+                "amount": 600,
+            }
+        ],
+        "quotations": [
+            {
+                "name": "QTN-1",
+                "customer": "Acme",
+                "date": "2026-11-02",
+                "grand_total": 2000,
+                "status": "Ordered",
+            },
+            {
+                "name": "QTN-2",
+                "customer": "Beta",
+                "date": "2026-11-03",
+                "grand_total": 1000,
+                "status": "Lost",
+            },
+        ],
+        "invoices": [
+            {
+                "name": "ACC-SINV-1",
+                "customer": "Acme",
+                "posting_date": "2026-11-05",
+                "due_date": "2026-11-20",
+                "grand_total": 1000,
+                "outstanding_amount": 0,
+                "status": "Paid",
+            },
+            {
+                "name": "ACC-SINV-2",
+                "customer": "Acme",
+                "posting_date": "2026-11-06",
+                "due_date": "2026-11-10",
+                "grand_total": 1000,
+                "outstanding_amount": 1000,
+                "status": "Overdue",
+            },
+        ],
+        "payroll": {
+            "by_department": [
+                {"department": "Digital", "employees": 2, "gross": 5000, "net": 4500}
+            ],
+            "rows": None,
+        },
+        "expenses": {
+            "by_category": [{"category": "Travel", "amount": 1000, "budget": 900}],
+            "claims": 1000,
+            "purchase_invoices": 0,
+        },
+        "payables": [
+            {
+                "supplier": "Paper Co",
+                "invoice": "ACC-PINV-1",
+                "due_date": "2026-12-05",
+                "outstanding": 250,
+            }
+        ],
+        "cash_flow": {
+            "inflow": 1100,
+            "outflow": 1600,
+            "net": -500,
+            "opening": 10000,
+            "closing": 9500,
+            "by_account": [
+                {"account": "Bank - TBO", "opening": 10000, "closing": 9500}
+            ],
+        },
+    }
+
+
+def make_hr_data(user: str, hub_project: str, salary: float, amount: float) -> dict:
+    """What TBO Smart's hub_reports.get_hr_data answers for one month: `user` is an
+    Employee of Delivery earning `salary` a month, with one day of Casual Leave (reason
+    "Fever", 7 days left) and 20 days present; `hub_project` is a Monthly project worth
+    `amount`. The viewer may see reasons and salaries."""
+    return {
+        "currency": "INR",
+        "access": {"leave_reasons": True, "salaries": True},
+        "working_days": 22,
+        "employees": [
+            {
+                "user": user,
+                "employee": "HR-EMP-TEST",
+                "employee_name": user,
+                "department": "Delivery",
+                "designation": "Analyst",
+                "date_of_joining": "2025-01-01",
+            }
+        ],
+        "leaves": [
+            {
+                "user": user,
+                "employee": "HR-EMP-TEST",
+                "leave_type": "Casual Leave",
+                "from_date": "2026-01-05",
+                "to_date": "2026-01-05",
+                "days": 1,
+                "half_day": 0,
+                "reason": "Fever",
+            }
+        ],
+        "leave_balances": {"HR-EMP-TEST": {"Casual Leave": 7}},
+        "attendance": {
+            "HR-EMP-TEST": {
+                "present": 20,
+                "absent": 0,
+                "half_day": 0,
+                "on_leave": 1,
+                "work_from_home": 0,
+            }
+        },
+        "salaries": {user: salary},
+        "projects": {
+            hub_project: {
+                "amount": amount,
+                "currency": "INR",
+                "billing_type": "Monthly",
+                "proposal": "PROP-TEST",
+                "quotation": "QTN-TEST",
+                "customer": None,
+            }
+        },
+    }
+
+
+def make_hrms_rows(today) -> dict[str, list[dict]]:
+    """HRMS on the ERP site, around `today`, for FakeCRM.hr_rows: an open Developer
+    vacancy (2 posts) with two applicants (one Open, one Accepted) and a closed one with
+    one; Asha's interview in two days and one held five days ago; an offer waiting; last
+    month's and this month's salary slips (two people, one in Delivery, a draft among
+    them); an appraisal cycle in progress with two appraisals scored 4 and 3; and one
+    leave application waiting for approval."""
+    from frappe.utils import add_days, add_months, get_first_day, getdate
+
+    today = getdate(today)
+    this_month = get_first_day(today)
+    last_month = get_first_day(add_months(today, -1))
+
+    def slip(name, employee, department, start, gross, net, docstatus=1):
+        return {
+            "name": name,
+            "employee": employee,
+            "employee_name": employee.title(),
+            "department": department,
+            "start_date": start,
+            "end_date": add_days(add_months(start, 1), -1),
+            "gross_pay": gross,
+            "total_deduction": gross - net,
+            "net_pay": net,
+            "status": "Submitted" if docstatus else "Draft",
+            "docstatus": docstatus,
+            "currency": "INR",
+        }
+
+    return {
+        "Job Opening": [
+            {
+                "name": "HR-OPN-DEV",
+                "job_title": "Developer",
+                "designation": "Developer",
+                "department": "Delivery",
+                "status": "Open",
+                "planned_vacancies": 2,
+                "posted_on": add_days(today, -10),
+                "closes_on": add_days(today, 20),
+            },
+            {"name": "HR-OPN-OLD", "job_title": "Old role", "status": "Closed"},
+        ],
+        "Job Applicant": [
+            {
+                "name": "HR-APP-ASHA",
+                "applicant_name": "Asha",
+                "job_title": "HR-OPN-DEV",
+                "status": "Open",
+            },
+            {
+                "name": "HR-APP-BEN",
+                "applicant_name": "Ben",
+                "job_title": "HR-OPN-DEV",
+                "status": "Accepted",
+            },
+            {
+                "name": "HR-APP-CY",
+                "applicant_name": "Cy",
+                "job_title": "HR-OPN-OLD",
+                "status": "Open",
+            },
+        ],
+        "Interview": [
+            {
+                "name": "HR-INT-1",
+                "job_applicant": "HR-APP-ASHA",
+                "job_opening": "HR-OPN-DEV",
+                "interview_round": "Technical",
+                "scheduled_on": add_days(today, 2),
+                "from_time": "9:30:00",
+                "to_time": "10:15:00",
+                "status": "Pending",
+            },
+            {
+                "name": "HR-INT-0",
+                "job_applicant": "HR-APP-BEN",
+                "job_opening": "HR-OPN-DEV",
+                "interview_round": "HR",
+                "scheduled_on": add_days(today, -5),
+                "status": "Cleared",
+            },
+        ],
+        "Job Offer": [
+            {
+                "name": "HR-OFF-1",
+                "job_applicant": "HR-APP-BEN",
+                "applicant_name": "Ben",
+                "designation": "Developer",
+                "status": "Awaiting Response",
+                "offer_date": add_days(today, -1),
+            }
+        ],
+        "Salary Slip": [
+            slip("SAL-OLD-A", "anu", "Delivery", last_month, 50000, 45000),
+            slip("SAL-OLD-B", "bala", "Sales", last_month, 40000, 36000),
+            slip("SAL-NEW-A", "anu", "Delivery", this_month, 52000, 47000),
+            slip("SAL-NEW-B", "bala", "Sales", this_month, 40000, 36000, docstatus=0),
+        ],
+        "Appraisal Cycle": [
+            {
+                "name": "CYCLE-OLD",
+                "cycle_name": "2025",
+                "start_date": add_months(today, -14),
+                "status": "Completed",
+            },
+            {
+                "name": "CYCLE-NOW",
+                "cycle_name": "2026",
+                "start_date": add_months(today, -2),
+                "status": "In Progress",
+            },
+        ],
+        "Appraisal": [
+            {
+                "name": "APR-1",
+                "employee": "anu",
+                "employee_name": "Anu",
+                "department": "Delivery",
+                "appraisal_cycle": "CYCLE-NOW",
+                "status": "Completed",
+                "final_score": 4,
+                "docstatus": 1,
+            },
+            {
+                "name": "APR-2",
+                "employee": "bala",
+                "employee_name": "Bala",
+                "department": "Sales",
+                "appraisal_cycle": "CYCLE-NOW",
+                "status": "Submitted",
+                "final_score": 3,
+                "docstatus": 1,
+            },
+            {
+                "name": "APR-OLD",
+                "employee": "anu",
+                "employee_name": "Anu",
+                "department": "Delivery",
+                "appraisal_cycle": "CYCLE-OLD",
+                "status": "Completed",
+                "final_score": 5,
+                "docstatus": 1,
+            },
+        ],
+        "Leave Application": [
+            {
+                "name": "LA-WAITING",
+                "employee": "anu",
+                "employee_name": "Anu",
+                "department": "Delivery",
+                "leave_type": "Casual Leave",
+                "from_date": add_days(today, 5),
+                "to_date": add_days(today, 6),
+                "total_leave_days": 2,
+                "half_day": 0,
+                "status": "Open",
+                "posting_date": add_days(today, -1),
+                "docstatus": 0,
+                "description": "Family function",
+            },
+            {
+                "name": "LA-DONE",
+                "employee": "bala",
+                "employee_name": "Bala",
+                "leave_type": "Sick Leave",
+                "from_date": today,
+                "to_date": today,
+                "status": "Approved",
+                "docstatus": 1,
+            },
+        ],
+    }
+
+
+def make_project_finance(hub_project: str, amount: float, paid: float, due) -> dict:
+    """What TBO Smart's hub_reports.get_project_finance answers: `hub_project` is a Fixed
+    project worth `amount` with one invoice for all of it, `paid` of it received and the
+    rest due on `due` (an overdue invoice when `due` is past)."""
+    from frappe.utils import getdate, nowdate
+
+    owed = amount - paid
+    overdue = owed if owed and getdate(due) < getdate(nowdate()) else 0
+    return {
+        "currency": "INR",
+        "projects": {
+            hub_project: {
+                "amount": amount,
+                "currency": "INR",
+                "billing_type": "Fixed",
+                "quotation": "QTN-PROJECT-1",
+                "customer": "Acme",
+                "invoiced": amount,
+                "received": paid,
+                "outstanding": owed,
+                "overdue": overdue,
+                "next_due": str(due) if owed else None,
+                "invoices": [
+                    {
+                        "name": "ACC-SINV-PROJECT-1",
+                        "posting_date": str(due),
+                        "due_date": str(due),
+                        "grand_total": amount,
+                        "outstanding_amount": owed,
+                        "status": "Overdue" if overdue else "Unpaid",
+                    }
+                ],
+            }
+        },
+    }

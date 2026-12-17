@@ -159,6 +159,13 @@ const portalRoutes = [
     name: "ContentClientReport",
     component: () => import("@/pages/content/ContentClientReport.vue"),
   },
+  // the Digital Marketing Head's monthly report (docs/dm-monthly-report.md)
+  {
+    path: "/content/monthly-report",
+    name: "ContentDmReport",
+    component: () => import("@/pages/content/ContentDmReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeDmReport || { name: "Home" },
+  },
   // the Reach report's and the Delivery report's old addresses
   { path: "/content/reach", redirect: { name: "ContentClientReport" } },
   { path: "/content/report", redirect: { name: "ContentClientReport" } },
@@ -524,7 +531,7 @@ const portalRoutes = [
     path: "/overview",
     name: "WorkOverview",
     component: () => import("@/pages/work/Overview.vue"),
-    beforeEnter: () => useAuthStore().canSeeOverview || { name: "Home" },
+    beforeEnter: () => useAuthStore().canSeeTeam || { name: "Home" },
   },
   // everyone may open it: their own numbers and the champions, more for heads
   {
@@ -542,7 +549,7 @@ const portalRoutes = [
     path: "/team",
     name: "TeamWorkload",
     component: () => import("@/pages/work/Team.vue"),
-    beforeEnter: () => useAuthStore().canSeeOverview || { name: "Home" },
+    beforeEnter: () => useAuthStore().canSeeTeam || { name: "Home" },
   },
   {
     path: "/handover",
@@ -590,6 +597,46 @@ const portalRoutes = [
     name: "CustomerReport",
     component: () => import("@/pages/work/CustomerReport.vue"),
     beforeEnter: () => useAuthStore().canSeeCustomerReport || { name: "Home" },
+  },
+  // the HR and Finance monthly reports (docs/hr-monthly-report.md, docs/finance-monthly-report.md)
+  {
+    path: "/reports/hr",
+    name: "HrReport",
+    component: () => import("@/pages/reports/HrReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
+  // today's HR at a glance (docs/hr-dashboard.md)
+  {
+    path: "/reports/hr-dashboard",
+    name: "HrDashboard",
+    component: () => import("@/pages/reports/HrDashboard.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
+  {
+    path: "/reports/finance",
+    name: "FinanceReport",
+    component: () => import("@/pages/reports/FinanceReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeFinanceReport || { name: "Home" },
+  },
+  // the sales reports (docs/sales-reports.md): a salesperson's month and the team's
+  {
+    path: "/reports/sales",
+    name: "SalesEmployeeReport",
+    component: () => import("@/pages/reports/SalesEmployeeReport.vue"),
+    beforeEnter: () => useAuthStore().canUseLeads || { name: "Home" },
+  },
+  {
+    path: "/reports/sales-head",
+    name: "SalesHeadReport",
+    component: () => import("@/pages/reports/SalesHeadReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeSalesHeadReport || { name: "Home" },
+  },
+  // the Project Head report (docs/project-head-report.md)
+  {
+    path: "/reports/projects",
+    name: "ProjectReport",
+    component: () => import("@/pages/reports/ProjectReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeProjectReport || { name: "Home" },
   },
   {
     path: "/support-hours",

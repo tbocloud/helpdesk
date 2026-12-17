@@ -89,7 +89,13 @@
       >
         {{ b.part }}
       </p>
-      <section class="px-6 py-5">
+      <section
+        class="px-6 py-5 transition-shadow"
+        :class="
+          b.key === active ? 'shadow-[inset_3px_0_0_var(--highlight)]' : ''
+        "
+        :data-section="b.key"
+      >
         <h3
           class="mb-3 border-b-2 border-brand pb-2 text-lg font-semibold text-ink-gray-9"
           :class="b.number ? '' : 'sr-only'"
@@ -254,7 +260,9 @@
                   <span
                     class="font-sans text-xs"
                     :class="plan.recommended ? 'opacity-80' : 'text-ink-gray-6'"
-                    >{{ __("a year") }}</span
+                    >{{
+                      plan.gst ? __("a year, incl. GST") : __("a year")
+                    }}</span
                   >
                 </p>
               </div>
@@ -807,6 +815,7 @@ import { computed } from "vue";
 import LucideArrowRight from "~icons/lucide/arrow-right";
 import LucideCheck from "~icons/lucide/check";
 import LucideMinus from "~icons/lucide/minus";
+import { GST_SUFFIX } from "./amcFees";
 import LetterHeadPart from "./LetterHeadPart.vue";
 import {
   NO_IMAGE,
@@ -849,6 +858,8 @@ const props = defineProps<{
   letterHead?: LetterHeadPreview | null;
   /** the AMC plan recommended (its title), marked on its card */
   amcPlan?: string | null;
+  /** the section being edited (its index in `sections`), marked at its left edge */
+  active?: number | null;
 }>();
 
 type ModuleCard = {
@@ -1064,6 +1075,8 @@ const glance = computed(() => {
 type AmcPlan = {
   name: string;
   fee: string;
+  /** the fee includes GST ("₹8,260 incl. GST" in the table) */
+  gst: boolean;
   recommended: boolean;
   /** how many of the features it includes */
   included: number;
@@ -1093,9 +1106,12 @@ function amcPlans(table: { header: string[]; rows: string[][] }): AmcPlan[] {
         detail: on && !INCLUDED.includes(value.toLowerCase()) ? value : "",
       };
     });
+    const fee = fees?.[i + 1]?.trim() || "";
+    const gst = fee.endsWith(GST_SUFFIX);
     return {
       name,
-      fee: fees?.[i + 1]?.trim() || "",
+      fee: gst ? fee.slice(0, -GST_SUFFIX.length) : fee,
+      gst,
       recommended: !!props.amcPlan && name === props.amcPlan,
       included: list.filter((f) => f.on).length,
       features: list,

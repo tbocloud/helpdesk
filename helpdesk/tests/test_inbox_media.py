@@ -53,6 +53,8 @@ ITEM = "HD Company Knowledge"
 TRANSCRIBE = "helpdesk.ai_engine.transcribe"
 MALAYALAM = "എനിക്ക് ഒരു ഡെമോ വേണം"
 ENGLISH = "Hello, I would like a demo of your ERP software for my company please."
+# make_chatwoot_payload's inbox, set outside Messages where the AI's first reply still answers
+OUTSIDE_MESSAGES = 3
 
 
 def ogg(seconds: float) -> bytes:
@@ -691,11 +693,24 @@ class TestWhatTheAIReads(MediaCase):
 
 
 class TestTheAIAnswersIt(TicketsCase, MediaCase):
-    """The receptionist answers what it read; while a voice note is read, the answer waits."""
+    """The AI's first reply answers what it read; while a voice note is read, the answer waits.
+    In an inbox outside Messages: a Messages chat's only AI is the receptionist (the owner, 17
+    Dec 2026), which answers what was heard (TestPurposesWaitForTheReading)."""
 
     def setUp(self):
         super().setUp()
-        enable_chatwoot_bridge(voice_notes=1)
+        enable_chatwoot_bridge(
+            voice_notes=1,
+            inboxes=[
+                {
+                    "inbox_id": OUTSIDE_MESSAGES,
+                    "inbox_name": "Outside Messages",
+                    "channel_type": "Channel::Whatsapp",
+                    "in_messages": 0,
+                    "ai_replies": 1,
+                }
+            ],
+        )
 
     def voice(self):
         return [
@@ -705,16 +720,6 @@ class TestTheAIAnswersIt(TicketsCase, MediaCase):
                 "data_url": f"{META_CDN}/v/voice.ogg",
             }
         ]
-
-    def test_the_ai_answers_the_transcript(self):
-        with patch(DOWNLOAD, FakeDownload(ogg(4))), patch(
-            TRANSCRIBE, return_value=heard()
-        ):
-            ai = self.customer_says("", attachments=self.voice())
-        prompt = ai.call_args.args[1]
-        self.assertIn(f"[Voice note (en): {ENGLISH}]", prompt)
-        self.assertNotIn("[Attachment: audio]", prompt)
-        self.assertEqual(self.api.posted(), ["We do! What do you need?"])
 
     def test_the_answer_waits_while_the_note_is_read(self):
         chat = self.make_waiting_chat()
@@ -790,7 +795,7 @@ class TestTheAIAnswersIt(TicketsCase, MediaCase):
 
     def make_waiting_chat(self):
         return chatwoot_bridge.ChatConversation(
-            self.media_chat(), frappe.get_single(SETTINGS)
+            self.media_chat(inbox_id=OUTSIDE_MESSAGES), frappe.get_single(SETTINGS)
         )
 
 

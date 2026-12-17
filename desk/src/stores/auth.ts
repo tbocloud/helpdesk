@@ -47,6 +47,11 @@ export const useAuthStore = defineStore("auth", () => {
   const canSeeOverview: ComputedRef<boolean> = computed(
     () => !!user__.value.can_see_overview
   );
+  // the Overview and Team pages and a team member's My Work: who sees the overview, and
+  // the Digital Marketing Head (helpdesk.api.work.can_see_team)
+  const canSeeTeam: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_team
+  );
   // the Adoption page: managers and project coordinators (helpdesk.adoption)
   // hands a leaving person's work over (helpdesk.api.employee_handover)
   const canHandOver: ComputedRef<boolean> = computed(
@@ -67,6 +72,30 @@ export const useAuthStore = defineStore("auth", () => {
   // DM Coordinators, managers and System Managers; everyone else only attaches files
   const canEditContent: ComputedRef<boolean> = computed(
     () => !!user__.value.can_edit_content
+  );
+  // the Digital Marketing Head's monthly report (docs/dm-monthly-report.md)
+  const canSeeDmReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_dm_report
+  );
+  // an HR Manager who is no admin: Settings → Employees and Invite employees
+  // (docs/employee-onboarding.md); admins have Agents and Invite Agents
+  const isHrOnboarding: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_onboard && !isAdmin.value && !isManager.value
+  );
+  // the HR and Finance monthly reports (docs/hr-monthly-report.md, docs/finance-monthly-report.md)
+  const canSeeHrReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_hr_report
+  );
+  const canSeeFinanceReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_finance_report
+  );
+  // the Sales Head report (docs/sales-reports.md)
+  const canSeeSalesHeadReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_sales_head_report
+  );
+  // the Project Head report (docs/project-head-report.md)
+  const canSeeProjectReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_project_report
   );
   // the only people who see the content calendar and content performance
   const inContentTeam: ComputedRef<boolean> = computed(
@@ -274,6 +303,7 @@ export const useAuthStore = defineStore("auth", () => {
     isManager,
     isProjectManager,
     canSeeOverview,
+    canSeeTeam,
     canSeeAdoption,
     canHandOver,
     canSeeCustomerReport,
@@ -281,6 +311,12 @@ export const useAuthStore = defineStore("auth", () => {
     isContentTeam,
     isDmHead,
     canEditContent,
+    canSeeDmReport,
+    canSeeHrReport,
+    isHrOnboarding,
+    canSeeFinanceReport,
+    canSeeSalesHeadReport,
+    canSeeProjectReport,
     inContentTeam,
     isErpOnly,
     isDmEmployee,

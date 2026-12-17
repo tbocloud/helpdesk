@@ -7,6 +7,8 @@
 		"rules_section",
 		"rules",
 		"post_alerts_to_channel",
+		"sorting_section",
+		"sorted_mailboxes",
 		"routing_section",
 		"apply_triage",
 		"default_team",
@@ -35,6 +37,18 @@
 			"fieldname": "post_alerts_to_channel",
 			"fieldtype": "Check",
 			"label": "Post Monitor Alerts to the Infrastructure Channel"
+		},
+		{
+			"fieldname": "sorting_section",
+			"fieldtype": "Section Break",
+			"label": "Sort New Mail"
+		},
+		{
+			"description": "Each new mail of these mailboxes is read by the AI before it makes a ticket: notices nobody needs to act on are ignored, support opens a Support ticket, and the rest goes to Messages by its purpose. A mailbox not listed isn't sorted.",
+			"fieldname": "sorted_mailboxes",
+			"fieldtype": "Table",
+			"label": "Mailboxes",
+			"options": "HD Sorted Mailbox"
 		},
 		{
 			"fieldname": "routing_section",
@@ -93,7 +107,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-30 10:00:00.000000",
+	"modified": "2026-12-17 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Intake Settings",

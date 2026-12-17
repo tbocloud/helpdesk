@@ -26,7 +26,7 @@
       </template>
       <template #right-header>
         <!-- leads and managers can open a team member's list -->
-        <div v-if="authStore.canSeeOverview" class="w-40 sm:w-56">
+        <div v-if="authStore.canSeeTeam" class="w-40 sm:w-56">
           <Autocomplete
             :options="personOptions"
             :placeholder="__('Show work for…')"
@@ -620,7 +620,7 @@ function reload() {
 
 const people = createResource({
   url: "helpdesk.tasky.api.get_users",
-  auto: authStore.canSeeOverview,
+  auto: authStore.canSeeTeam,
 });
 
 const personOptions = computed(() => [
@@ -892,7 +892,7 @@ const emptyState = computed(() => {
       title: viewUser.value
         ? __("Nothing assigned to {0} right now", viewName.value)
         : __("Nothing assigned to you right now"),
-      message: authStore.canSeeOverview
+      message: authStore.canSeeTeam
         ? __(
             "Pick a team member above to see their work, or open the Team page for everyone."
           )

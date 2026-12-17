@@ -328,6 +328,8 @@ class TestMoveToSupport(TicketsCase):
     def test_copilots_progress_lines_and_peoples_replies_still_go(self):
         from helpdesk.copilot import conversation
 
+        # no AI answered this chat (purposes off: a person has it), so no reply made its TBO
+        # Chat record: the move makes it, and Copilot's lines still reach the customer
         self.move()
         conversation.tell_stage(
             frappe._dict(ticket=self.ticket_name, name=None),

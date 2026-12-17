@@ -391,8 +391,8 @@ const assigneeOptions = computed(() => {
   const others = assignableUsers.value.filter(
     (u) => !memberIds.value.has(u.name)
   );
-  // only the project's manager or lead brings new people onto the team
-  const canBringIn = !!projectDetail.data?.can_manage;
+  // only who runs the project or its department brings new people onto the team
+  const canBringIn = !!projectDetail.data?.can_bring_in_people;
   return [
     { label: __("Unassigned"), value: UNASSIGNED },
     ...(team.length
@@ -425,7 +425,7 @@ watch(
       detail &&
       form.assigned_to &&
       !memberIds.value.has(form.assigned_to) &&
-      !detail.can_manage
+      !detail.can_bring_in_people
     )
       form.assigned_to = "";
   }

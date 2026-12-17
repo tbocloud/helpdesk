@@ -20,6 +20,7 @@ from frappe.utils import (
     get_last_day,
     getdate,
     today,
+    validate_email_address,
 )
 
 from helpdesk import lead_export, lead_mirror_read, whatsapp_outreach
@@ -350,6 +351,24 @@ def export_leads(**params) -> None:
     lead_export.send_xlsx(rows)
 
 
+# what Select all hands the list for each lead: enough to tick it and to mail it
+PICK_FIELDS = ("name", "lead_name", "company_name", "email_id")
+
+
+@frappe.whitelist()
+def pick_all_leads(**params) -> list[dict]:
+    """Every lead of the list under its tab, filters and search, for the list's Select all
+    across pages (docs/leads.md, Send mail). Read like Export, so it is exactly the leads
+    the list holds, and refused the same way above lead_export.MAX_ROWS."""
+    asked = {key: params.get(key) for key in EXPORT_PARAMS if key in params}
+    rows = lead_export.collect(
+        lambda start, page_length: list_leads(
+            **asked, start=start, page_length=page_length
+        )
+    )
+    return [{key: row.get(key) for key in PICK_FIELDS} for row in rows]
+
+
 def read_or_copy(read, copy):
     """`read` from the ERP site; when it can't be used right now and the hub's copy of the
     leads is ready, `copy` instead (docs/lead-mirror.md, phase 2a). The ERP's error stands
@@ -455,17 +474,30 @@ def get_overview(
 
 
 def read_overview(
-    period, from_date, to_date, owner, fresh, source=None, department=None
+    period,
+    from_date,
+    to_date,
+    owner,
+    fresh,
+    source=None,
+    department=None,
+    stages_on=None,
 ) -> dict:
+    """The ERP site's overview. `stages_on` (a date) asks for the stages as the leads stood at
+    the end of that day; the answer's `stages_on` says whether the site could (an older TBO
+    Smart drops it and counts them now)."""
     when = erp_period(period, from_date, to_date)
     narrow = narrowing(source, department)
+    # sent only when asked, as source and department are
+    on = {"stages_on": stages_on} if stages_on else {}
     return cached_read(
         "overview",
-        {**when, "owner": owner or None, **narrow},
+        {**when, "owner": owner or None, **narrow, **on},
         READ_TTL,
         fresh,
         lambda: applied(
-            call("get_overview", **when, owner=owner or None, **narrow) or {}, narrow
+            call("get_overview", **when, owner=owner or None, **narrow, **on) or {},
+            narrow,
         ),
     )
 
@@ -886,7 +918,7 @@ def get_lead(name: str) -> dict:
         detail["documents"] = apply_department_documents(
             name, detail["documents"], lead["tbo_department"]
         )
-    return add_whatsapp_box(detail)
+    return add_whatsapp_box(add_contacts(detail))
 
 
 # --- the Documents box per lead department -----------------------------------------------
@@ -1028,6 +1060,63 @@ def apply_department_documents(lead: str, chain: dict, department: str) -> dict:
             "A step this department doesn't use is still open. Ask a manager to skip it."
         )
     return chain
+
+
+# what add_lead_contact writes on each line of its note, and the key it is read back under
+CONTACT_FIELDS = (
+    ("Number", "number"),
+    ("Email", "email"),
+    ("Company", "company"),
+    ("Remarks", "remarks"),
+)
+
+
+def add_contacts(detail: dict) -> dict:
+    """The notes add_lead_contact wrote come off the timeline and become the lead's
+    `contacts`, newest first: [{name, number, email, company, remarks, added_by, added_on}].
+    The ERP site has nowhere else to keep a second person on a number (docs/leads.md,
+    "One lead per number")."""
+    contacts, timeline = [], []
+    for entry in detail.get("timeline") or []:
+        contact = read_contact_note(entry) if entry.get("kind") == "note" else None
+        if contact:
+            contacts.append(contact)
+        else:
+            timeline.append(entry)
+    detail["timeline"] = timeline
+    detail["contacts"] = contacts
+    return detail
+
+
+def read_contact_note(entry: dict) -> dict | None:
+    """The contact a "New contact: <name>" note holds, or None for any other note. The note
+    was written in its author's language, so the English and the translated labels are read."""
+    lines = [line.strip() for line in (entry.get("text") or "").splitlines()]
+    heads = {"New contact: {0}", _("New contact: {0}")}
+    prefixes = {head.split("{0}")[0] for head in heads}
+    first = lines[0] if lines else ""
+    prefix = next((p for p in prefixes if first.startswith(p)), None)
+    if not prefix or not first[len(prefix) :].strip():
+        return None
+    labels = {}
+    for label, key in CONTACT_FIELDS:
+        labels[label.lower()] = key
+        labels[_(label).lower()] = key
+    contact = {
+        "name": first[len(prefix) :].strip(),
+        "added_by": entry.get("who_name") or entry.get("who"),
+        "added_on": entry.get("at"),
+    }
+    key = None
+    for line in lines[1:]:
+        label, _sep, value = line.partition(":")
+        if labels.get(label.strip().lower()):
+            key = labels[label.strip().lower()]
+            contact[key] = value.strip()
+        elif key and line:
+            # remarks typed over several lines go on with the field above them
+            contact[key] = f"{contact[key]}\n{line}".strip()
+    return {k: v for k, v in contact.items() if v}
 
 
 def add_whatsapp_box(detail: dict) -> dict:
@@ -1237,9 +1326,7 @@ def create_lead(data: dict | str, allow_duplicate: int | str = 0) -> dict:
     (docs/leads.md, "One lead per number")."""
     require_leads()
     data = parse_data(data)
-    # a new lead needs both ways to reach them (the form says so first)
-    if not (data.get("email_id") or "").strip():
-        frappe.throw(_("Give the email address."), title=_("Email"))
+    # a new lead needs a number to call (the form says so first); the email is optional
     if not (data.get("mobile_no") or "").strip():
         frappe.throw(_("Give the mobile number."), title=_("Mobile"))
     extra = {"allow_duplicate": 1} if cint(allow_duplicate) else {}
@@ -1528,6 +1615,48 @@ def add_note(name: str, note: str) -> dict:
     if not note:
         frappe.throw(_("Write the note first."))
     return call("add_note", post=True, name=name, note=note) or {}
+
+
+@frappe.whitelist(methods=["POST"])
+def add_lead_contact(
+    lead: str,
+    contact_name: str,
+    number: str | None = None,
+    email: str | None = None,
+    company: str | None = None,
+    remarks: str | None = None,
+    fill_email: int | str = 0,
+) -> dict:
+    """Someone typed in New lead whose number is already on `lead`: they go on that lead as
+    a contact, in a note on its timeline, instead of a second lead (docs/leads.md, "One lead
+    per number"). A lead keeps a number once, so the ERP site has nowhere else to put a second
+    person on it. With `fill_email` the typed email also becomes the lead's (the form sends
+    it only when the lead has none): {email_filled}."""
+    require_leads()
+    contact_name = (contact_name or "").strip()
+    if not contact_name:
+        frappe.throw(_("Type the contact's name first."))
+    email = (email or "").strip()
+    lines = [_("New contact: {0}").format(contact_name)]
+    for label, value in (
+        (_("Number"), number),
+        (_("Email"), email),
+        (_("Company"), company),
+        (_("Remarks"), remarks),
+    ):
+        if (value or "").strip():
+            lines.append(f"{label}: {value.strip()}")
+    call("add_note", post=True, name=lead, note="\n".join(lines))
+    filled = False
+    if cint(fill_email) and email and validate_email_address(email):
+        try:
+            call("update_lead", post=True, name=lead, data={"email_id": email})
+            filled = True
+        except LeadsError:
+            # the contact is on the lead; the email is only left unfilled
+            frappe.clear_last_message()
+    clear_cached_reads()
+    return {"email_filled": filled}
 
 
 # --- handover to another department (TBO Smart's sales/handover.py) -------------

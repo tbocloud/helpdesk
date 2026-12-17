@@ -29,7 +29,7 @@ from frappe.utils import (
 from frappe.utils.file_lock import LockTimeoutError
 from frappe.utils.synchronization import filelock
 
-from helpdesk.copilot import actions, press
+from helpdesk.copilot import actions, press, press_new_site
 from helpdesk.copilot.press import PressError
 from helpdesk.copilot.style import with_points
 
@@ -724,7 +724,9 @@ def arguments(action: str, target: str, extra: dict | None = None) -> dict:
             frappe.throw(_("The action {0} needs {1}.").format(action, key))
         args[key] = extra[key]
     if action == "new_site":
-        args = {"site": extra["site"]}
+        # the five fields Copilot builds and no other (Phase 45): never a server, restore files,
+        # app subscriptions or country apps
+        args = {"site": press_new_site.press_site(target, extra["site"])}
     if action == "deploy":
         # only these apps, and only these sites, when a person named them (the owner, 3 Dec
         # 2026: "update a particular app in a particular site, not all the bench")
@@ -809,21 +811,42 @@ def run(
     extra: dict | None = None,
     ticket: str | None = None,
     wait: bool = True,
-    follow_busy: bool = False,
 ) -> dict:
     """A logged action runs now; an approval action asks first and runs after Approve.
     `wait` False: answer once Press took it, with its job as it stands, instead of watching the
     job for up to FOLLOW_SECONDS (the desktop app asks for the status itself; Phase 23, C5).
-    `follow_busy` (a chat): a deploy asked while Press is deploying the bench group sends no
-    card; Copilot follows that deploy and tells the person when it ends (the owner, 9 Dec 2026).
+    A deploy asked while Press is deploying its bench group is asked for all the same: once
+    approved it waits for that deploy and starts when it ends (_deploy_approved; the owner, 17
+    Dec 2026). Its answer then has "busy": True.
 
-    Returns {"ran": True, "result": …}, {"approval": name, "title": …, "approver": …}, or with
-    `follow_busy`, {"busy": True, "title": …, "target": …} (nobody was asked).
+    Returns {"ran": True, "result": …} or {"approval": name, "title": …, "approver": …}.
     """
     from helpdesk.copilot.assistant import log_action
 
     rule = spec(action)
     for_site = None
+    approver_lines = []
+    if action == press_new_site.ACTION:
+        # the name, group, apps, plan and reason, each checked with Press before anyone is asked
+        # (Phase 45); one site name, one request: a second ask joins the open one
+        target, site, approver_lines = press_new_site.build(target, extra)
+        extra = {"site": site}
+        for existing in press_new_site.open_requests(target):
+            if not press_new_site.same_request(existing, site):
+                # another group, apps or plan: the approver reads one request per name
+                frappe.throw(press_new_site.other_request(existing))
+            found = joined(
+                existing,
+                user,
+                channel,
+                {"site": site},
+                target,
+                None,
+                ticket,
+                kind="press_new_site",
+            )
+            if found:
+                return found
     if action == "deploy":
         # a person may name the site; Press builds its bench group's new release (the owner,
         # 30 Nov 2026) and moves only that site to it (the owner, 3 Dec 2026)
@@ -837,8 +860,11 @@ def run(
             apps = []
         extra["apps"] = apps
     title, details = describe(action, target, extra)
+    if approver_lines:
+        details = "\n".join([*approver_lines, details])
     args = arguments(action, target, extra)
     overlap = []
+    busy = False
     if action == "deploy":
         # the same app on the same site, asked by anyone while a card is open: no second card
         # (the owner, 4 Dec 2026); a request that only partly meets an open one gets its own card,
@@ -883,23 +909,18 @@ def run(
                         ]
                     )
                 )
-        if follow_busy and press_busy(info):
-            log_action(
-                user,
-                channel,
-                "press_deploy",
-                "OK",
-                args,
-                f"Press busy: following {target}",
-                ticket=ticket,
+        busy = press_busy(info)
+        if busy:
+            # a deploy started in Press, or Copilot's own of other apps (one of the same apps is
+            # joined above): the approver reads that this one waits for it
+            details = "\n".join(
+                [
+                    details,
+                    _(
+                        "Press is deploying {0} now: once approved, this deploy waits for it and starts as soon as it finishes."
+                    ).format(target),
+                ]
             )
-            return {
-                "busy": True,
-                "title": title,
-                "target": target,
-                "for_site": for_site,
-                "apps": args.get("apps") or [],
-            }
         for existing, theirs in open_requests:
             shared = shared_apps(theirs, args)
             if shared:
@@ -957,6 +978,7 @@ def run(
         "for_site": for_site,
         "apps": args.get("apps") or [],
         "overlap": overlap,
+        "busy": busy,
     }
 
 
@@ -1012,6 +1034,8 @@ def execute_approved(name: str):
         return
     if action == "deploy":
         return _deploy_approved(approval, payload)
+    if action == press_new_site.ACTION:
+        return _new_site_approved(approval, payload)
     rule = ACTIONS[action]
     try:
         result = press.call(rule["method"], **args)
@@ -1032,6 +1056,33 @@ def execute_approved(name: str):
         frappe.clear_last_message()
         text, ok = _("Nothing ran: {0}").format(str(e)[:300]), False
     _report(approval, ok, text)
+
+
+def _new_site_approved(approval, payload: dict):
+    """A new site after Approve (Phase 45): checked once more (the name may have been taken
+    since), then asked of Press with the approved fields; its New Site job is followed in the
+    background (press_new_site.follow) and everyone who asked hears when it is ready."""
+    site, target = payload["args"]["site"], payload["target"]
+    try:
+        press_new_site.recheck(site)
+    except PressError as e:
+        return _report(
+            approval,
+            False,
+            _("Nothing ran: Press could not be read: {0}").format(str(e)[:300]),
+        )
+    except frappe.ValidationError as e:
+        frappe.clear_last_message()
+        return _report(approval, False, _("Nothing ran: {0}").format(str(e)[:300]))
+    try:
+        result = press.call(ACTIONS[press_new_site.ACTION]["method"], site=site)
+    except PressError as e:
+        if submission_unsure(e):
+            # a timeout or a dropped connection after the request left: Press may be creating
+            # the site anyway, so it is looked for, not reported as refused
+            return press_new_site.started(approval, None, target, unsure=True)
+        return _report(approval, False, _("Press refused: {0}").format(str(e)[:300]))
+    press_new_site.started(approval, result, target)
 
 
 def _report(approval, ok: bool, text: str, record: dict | None = None):
@@ -1274,7 +1325,15 @@ def press_busy(info: dict) -> bool:
 
 
 def joined(
-    existing, user, channel, args, target, for_site, ticket, running: bool = False
+    existing,
+    user,
+    channel,
+    args,
+    target,
+    for_site,
+    ticket,
+    running: bool = False,
+    kind: str = "press_deploy",
 ) -> dict | None:
     """`user` asked for what `existing` already brings: they are added to it and hear how it went,
     and no second card goes out. `running`: `existing` is approved and Press is deploying it. None
@@ -1286,7 +1345,7 @@ def joined(
     log_action(
         user,
         channel,
-        "press_deploy",
+        kind,
         "OK",
         args,
         f"already asked: {existing.name}",
@@ -1678,143 +1737,6 @@ def follow_started_deploys(now=None):
         except Exception:
             frappe.db.rollback()
             frappe.log_error(title=f"Copilot could not follow the deploy {name}")
-    # the same minute's look, so no new scheduled job (and no migrate) is needed
-    tell_deploy_watchers(now)
-
-
-# --- a deploy asked while Press was deploying its bench group (the owner, 9 Dec 2026) -----------
-
-WATCH = "deploy_watch"
-
-
-def watch(target: str, for_site: str | None, apps) -> dict:
-    """What a chat message keeps for a deploy asked while Press was busy (its `action`): which bench
-    group to look at, and what the person asked for there."""
-    return {
-        "type": WATCH,
-        "group": target,
-        "site": for_site or "",
-        "apps": names_of(apps),
-    }
-
-
-def tell_deploy_watchers(now=None):
-    """The people who asked for a deploy while Press was deploying its bench group: told once Press
-    has finished, with what of theirs still has new code and a button to ask for it; told after
-    DEPLOY_FOLLOW_HOURS that Copilot stopped following. Each message is told once, under its row's
-    lock, and committed alone."""
-    from helpdesk.copilot.assistant import MESSAGE
-
-    now = now or now_datetime()
-    rows = frappe.get_all(
-        MESSAGE,
-        filters={
-            "direction": "Out",
-            "action": ["like", f'%"type": "{WATCH}"%'],
-            "action_status": ["is", "not set"],
-            "creation": [">", add_to_date(now, hours=-(DEPLOY_FOLLOW_HOURS + 1))],
-        },
-        fields=["name", "user", "action", "creation", "ticket"],
-        order_by="creation asc",
-    )
-    looked = {}
-    for row in rows:
-        try:
-            asked = frappe.parse_json(row.action or "{}") or {}
-            group = asked.get("group")
-            if not group:
-                continue
-            if group not in looked:
-                looked[group] = press.deploy_information(group)
-            info = looked[group]
-            late = now - get_datetime(row.creation) > timedelta(
-                hours=DEPLOY_FOLLOW_HOURS
-            )
-            if press_busy(info) and not late:
-                continue  # still deploying: the next minute looks again
-            if frappe.db.get_value(MESSAGE, row.name, "action_status", for_update=True):
-                continue  # told by an overlapping run
-            reply, status = _watch_end(asked, info, timed_out=press_busy(info))
-            frappe.db.set_value(
-                MESSAGE,
-                row.name,
-                {"action_status": status, "result": "\n".join(reply["lines"])[:500]},
-                update_modified=False,
-            )
-            frappe.db.commit()  # kept before they are told, so never told twice - nosemgrep
-            from helpdesk.copilot import assistant
-
-            assistant.send(row.user, reply, ticket=row.ticket)
-            frappe.db.commit()  # one person at a time - nosemgrep
-        except PressError:
-            frappe.db.rollback()  # Press could not be asked: the next minute tries again
-            looked.pop(group, None)
-        except Exception:
-            frappe.db.rollback()
-            frappe.log_error(
-                title=f"Copilot could not tell the deploy watch {row.name}"
-            )
-
-
-def _watch_end(asked: dict, info: dict, timed_out: bool) -> tuple[dict, str]:
-    """The card for one person whose deploy waited on Press, and the message's new status."""
-    from helpdesk.copilot import assistant
-
-    group, site = asked["group"], asked.get("site") or ""
-    if timed_out:
-        return (
-            assistant.card(
-                _("Still deploying: {0}").format(group),
-                [
-                    _(
-                        "Press was still deploying {0} after {1} hours, so I stopped following it."
-                    ).format(group, DEPLOY_FOLLOW_HOURS),
-                    _(
-                        "Look at the bench group in Press, and ask again when it is free."
-                    ),
-                ],
-                tone="warning",
-            ),
-            "Expired",
-        )
-    wanted = set(names_of(asked.get("apps")))
-    left = [a for a in apps_with_updates(group, info) if not wanted or a in wanted]
-    lines = [_("Press has finished the deploy that was running on {0}.").format(group)]
-    buttons = []
-    if left:
-        lines.append(with_points(_("Still new code, not deployed yet:"), left))
-        buttons.append(
-            assistant.button(
-                _("Ask to deploy it"),
-                "press_deploy",
-                "positive",
-                target=site or group,
-                apps=left,
-            )
-        )
-    elif site and sites_left_behind(group, {"sites": [site]}, info):
-        lines.append(
-            _(
-                '{0} still runs an older build of {1}. Say "update {0}" to move it to the newest one.'
-            ).format(site_label(site), group)
-        )
-    else:
-        lines.append(
-            _("No new code is left for {0}: it is deployed.").format(
-                ", ".join(sorted(wanted))
-            )
-            if wanted
-            else _("No new code is left to deploy on {0}.").format(group)
-        )
-    return (
-        assistant.card(
-            _("Deploy finished: {0}").format(group),
-            lines,
-            actions=buttons,
-            tone="default" if left else "good",
-        ),
-        "Done",
-    )
 
 
 def follow_deploy(approval, now=None):

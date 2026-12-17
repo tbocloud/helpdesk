@@ -506,7 +506,84 @@ shows inline and stays on the page.
   real thing). It fits its column with no horizontal overflow at 1280, 1440 and 1920 px and at
   phone width: long words (links, emails) wrap, and a letter head's HTML with fixed widths is
   kept within it.
+- **The preview follows the editor** (the owner's request of 2026-12-14). At 1280 px and wider the
+  preview scrolls on its own, as tall as the page's scroll area (it used to be one sticky column
+  that scrolled with the page, so a section further down was out of sight). Opening a section,
+  or clicking or tabbing into one (`ProposalBlocks` emits `active` with its index and its card's
+  top on screen), scrolls the preview so that section sits level with the card on the left, or
+  at the preview's top when the card is above it. It never goes lower than halfway down. The section gets an
+  orange marker at its left edge. Moving within the same section doesn't scroll again, so
+  typing never makes the preview jump. Cover scrolls to the top. A section the client doesn't
+  see (off or empty) leaves the preview where it is. Smooth scrolling, or instant with reduced
+  motion. On narrower screens the preview stays below the editor and nothing scrolls.
 - States: skeleton while loading, an error with Try again and Back to the lead.
+
+#### AMC fees (`ProposalAmcFees.vue`, `amcFees.ts`)
+
+The owner's request of 2026-12-11: the AMC section's plans are priced either as a **percentage**
+of the project or by **manual pricing**, picked on a **Yearly fees** card at the top of the AMC
+section (shown once its text has the plan table, "What you get | Basic | Premium | …").
+
+- **Percentage:** each plan has its own percentage, starting at Basic 10%, Premium 12%,
+  Enterprise 15% (the owner's AMC card) and 15% for a plan by any other name. The base is the
+  quotation's **net total** (after discount, before tax); before the proposal is priced the card
+  says to price it first and writes nothing. Each fee is rounded to the whole unit and shown with
+  its amount **in words** (rupees in lakh and crore, "Rupees Twenty Eight Thousand only"; other
+  currencies "AED Fifteen Thousand only").
+- **Manual pricing:** a yearly fee box a plan; an emptied box writes "–".
+- **Include GST** (the owner's request of 2026-12-17): a switch on the card adds GST to every
+  fee, at the rate the proposal's price charges (its quotation's taxes over its net total, e.g.
+  18%; `taxRate`). Off until the price has GST. With it on, the fee row holds the amount with GST
+  and says so ("Yearly fee | ₹8,260 incl. GST | …", which is how the card knows it is on after a
+  reload), each percentage line reads "Basic: 10% of the project price before tax, ₹7,000 a year
+  + GST ₹1,260 = ₹8,260 (Rupees Eight Thousand Two Hundred Sixty only)", the words being the
+  amount with GST, and the preview's plan card shows the amount with "a year, incl. GST". Manual
+  boxes stay before GST (worked back from the cell at the rate) with the amount with GST beside
+  them. A repriced proposal with another GST rate rewrites the fees at it; switching it off
+  writes the fees before GST again.
+- **Where it is kept:** in the section's text, because the ERP site draws the client's page and
+  PDF from it and drops scoping keys it doesn't know (a new scoping field would need TBO Smart).
+  The table's last row becomes "Yearly fee | ₹28,000 | …" (added when missing), and in percentage
+  mode a paragraph a plan follows the text: "Basic: 10% of the project price before tax, ₹28,000
+  a year (Rupees Twenty Eight Thousand only)". Those lines are how the card knows the mode and the
+  percentages again after a reload, so their wording is fixed (English, not translated).
+  Switching to manual removes them and keeps the fees as they were.
+- **A repriced proposal:** Save reprices the quotation; when its net total changes the card
+  rewrites the percentage fees, so the text needs one more Save.
+- Typing in the text box itself is never overwritten; Reset to library brings back the library's
+  fees, read as manual pricing.
+
+#### AMC points (`ProposalAmcPoints.vue`, `amcFees.ts`)
+
+The owner's request of 2026-12-17: every point of the owner's AMC card shows on the plans, and the
+salesperson can add their own. Under Yearly fees, a **What each plan includes** card (shown with
+the plan table) lists the table's rows above its fee row, a point each: its name and a box a plan.
+
+- **Edit:** rename a point, write each plan's value (a detail; "Yes" when included with nothing
+  to add; an empty box is "–", not included), move it up or down, remove it (not the last one: a
+  table needs a row besides its fee row). **Add point** adds "New point" with every plan "–".
+  Written into the plan table as the text is typed, kept on one line with " | " made " / ", so
+  the ERP site's page and PDF show the same points.
+- **Standard points** (`STANDARD_POINTS`, the owner's card of 2026-12-16), by the plans' usual
+  names; a plan by another name gets "–":
+
+  | Point | Basic | Premium | Enterprise |
+  | --- | --- | --- | --- |
+  | Bug fixes | Yes | Yes | Yes |
+  | Support | Ticketing system, business hours | Ticketing and email, business hours | Ticketing, email and a dedicated contact person, extended hours |
+  | Health checks | Quarterly | Monthly | Monthly, with a report |
+  | Response | Next business day | 4 business hours | 2 hours for critical issues |
+  | New features | Quoted separately | 2 days a year included | 6 days a year included |
+  | Version upgrades | Minor updates and patches | Minor updates, 1 major upgrade a year | All minor and major upgrades |
+  | User training | – | 4 hours a year | 8 hours a year |
+  | Indian compliance updates | GST rule changes | GST, e-invoicing and e-way bill | GST, e-invoicing and e-way bill, priority rollout |
+
+  When the table misses any of them or words one differently, the card says how many and offers
+  **Use standard points**: the eight in this order, as above, then the table's own other points
+  as they were. The fee row and the percentage lines are kept. Nothing changes until it is
+  pressed, so a proposal is never rewritten by opening it.
+- New proposals take their AMC text from the ERP site's template (the AMC plans library); the
+  standard points there are the ERP site's to change.
 
 ### The documents after the proposal in the builder
 

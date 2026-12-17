@@ -2,8 +2,8 @@ import frappe
 from frappe import _
 from frappe.core.doctype.user_invitation.user_invitation import UserInvitation
 
-# what a division admin's invite may give: an agent, whose place is their division role
-DIVISION_INVITE_ROLES = {"Agent"}
+# what a division admin's or an HR Manager's invite may give: an agent, nothing more
+AGENT_INVITE_ROLES = {"Agent"}
 
 
 class HelpdeskUserInvitation(UserInvitation):
@@ -24,7 +24,12 @@ class HelpdeskUserInvitation(UserInvitation):
         # a division admin holds no inviting role of their own: their invite was checked
         # by helpdesk.api.divisions.invite_to_division and may only make an agent
         if self.flags.division_invite and self.division:
-            if {r.role for r in self.roles} != DIVISION_INVITE_ROLES:
+            if {r.role for r in self.roles} != AGENT_INVITE_ROLES:
                 frappe.throw(_("A division's invite makes an agent only."))
+            return
+        # an HR Manager neither: helpdesk.api.employee_onboarding.invite checked theirs
+        if self.flags.onboarding_invite:
+            if {r.role for r in self.roles} != AGENT_INVITE_ROLES:
+                frappe.throw(_("An HR invite makes an agent only."))
             return
         super()._validate_roles()

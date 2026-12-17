@@ -5,6 +5,7 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Count
 
+from helpdesk import mail_sorting
 from helpdesk.consts import TRIAGE_CATEGORIES
 from helpdesk.intake import LOG, SETTINGS, apply_cleanup, plan_cleanup
 from helpdesk.tasky.permissions import is_tasky_admin
@@ -20,7 +21,10 @@ FIELDS = (
 FILTER_FIELDS = ("ignore_automated_emails", "ignored_email_senders")
 RULE_FIELDS = ("enabled", "label", "sender_pattern", "subject_pattern", "action")
 ROUTE_FIELDS = ("category", "team", "ticket_type")
+MAILBOX_FIELDS = ("email_account", "mode")
 RECENT_LOGS = 20
+# of an ignored mail's text, on the page
+TEXT_CHARS = 1500
 
 
 def check_admin():
@@ -47,6 +51,11 @@ def save_settings(values: dict) -> dict:
         doc.set("rules", [pick(r, RULE_FIELDS) for r in values["rules"] or []])
     if "routes" in values:
         doc.set("routes", [pick(r, ROUTE_FIELDS) for r in values["routes"] or []])
+    if mail_sorting.MAILBOXES in values:
+        doc.set(
+            mail_sorting.MAILBOXES,
+            [pick(r, MAILBOX_FIELDS) for r in values[mail_sorting.MAILBOXES] or []],
+        )
     doc.save(ignore_permissions=True)
     filter_values = {f: values[f] for f in FILTER_FIELDS if f in values}
     if filter_values:
@@ -69,6 +78,21 @@ def apply_rules_to_open_tickets() -> dict:
     return apply_cleanup()
 
 
+@frappe.whitelist(methods=["POST"])
+def make_ticket(name: str) -> dict:
+    """*Make a ticket* of a mail the AI ignored (Recently kept out)."""
+    check_admin()
+    ticket = mail_sorting.make_ticket(name, frappe.session.user)
+    return {"ticket": ticket, "recent": recent_logs()}
+
+
+@frappe.whitelist(methods=["POST"])
+def always_ignore_sender(name: str) -> dict:
+    """*Always ignore this sender* of such a mail: the AI isn't asked about it again."""
+    check_admin()
+    return {"sender": mail_sorting.always_ignore(name), **payload()}
+
+
 def pick(row: dict, fields: tuple) -> dict:
     return {f: row.get(f) for f in fields}
 
@@ -82,19 +106,58 @@ def payload() -> dict:
             **{f: hd_settings.get(f) for f in FILTER_FIELDS},
             "rules": [pick(r.as_dict(), RULE_FIELDS) for r in doc.rules],
             "routes": [pick(r.as_dict(), ROUTE_FIELDS) for r in doc.routes],
+            mail_sorting.MAILBOXES: [
+                pick(r.as_dict(), MAILBOX_FIELDS)
+                for r in doc.get(mail_sorting.MAILBOXES)
+            ],
         },
+        "mailboxes": mail_sorting.mailboxes(),
+        "sorting_warnings": mail_sorting.warnings(),
         "categories": list(TRIAGE_CATEGORIES),
         "teams": teams(),
         "ticket_types": frappe.get_all(
             "HD Ticket Type", filters={"disabled": 0}, pluck="name", order_by="name"
         ),
-        "recent": frappe.get_all(
-            LOG,
-            fields=["action", "rule", "sender", "subject", "ticket", "creation"],
-            order_by="creation desc",
-            limit_page_length=RECENT_LOGS,
-        ),
+        "recent": recent_logs(),
     }
+
+
+def recent_logs() -> list[dict]:
+    """The newest lines of the intake log. `can_open`: an ignored mail kept whole, which can still
+    be made a ticket."""
+    rows = frappe.get_all(
+        LOG,
+        fields=[
+            "name",
+            "action",
+            "rule",
+            "sender",
+            "subject",
+            "ticket",
+            "creation",
+            "email_account",
+            "reason",
+            "mail_text",
+        ],
+        order_by="creation desc",
+        limit_page_length=RECENT_LOGS,
+    )
+    kept = set(
+        frappe.get_all(
+            LOG,
+            filters={
+                "name": ["in", [r.name for r in rows]],
+                "raw_mail": ["is", "set"],
+            },
+            pluck="name",
+        )
+        if rows
+        else []
+    )
+    for row in rows:
+        row.mail_text = (row.mail_text or "")[:TEXT_CHARS]
+        row.can_open = row.name in kept and not row.ticket
+    return rows
 
 
 def teams() -> list[dict]:

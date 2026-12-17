@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, formatdate, getdate
 
+from helpdesk import report_slides as slides
 from helpdesk.api.content_performance import client_delivery
 from helpdesk.api.meta_insights import build_report, clean_period, visible_connections
 from helpdesk.content_team import in_content_team
@@ -19,12 +20,16 @@ from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     member_customers,
 )
 from helpdesk.integrations.meta import connect
-from helpdesk.utils import send_report_pdf
 
-# tallest bar of the PDF's daily reach, in pixels
-BAR_HEIGHT = 80
 # rows of the PDF's top cities
 PDF_CITIES = 10
+# each platform's colour on every chart, as the page has them (--channel-*)
+PLATFORM_COLORS = {"Instagram": "#b8306f", "Facebook": "#2f5fc4"}
+# the column chart's width in a card that fills the slide, and in one of two side by
+# side; its height fills the card
+WIDE_CHART, HALF_CHART, CHART_HEIGHT = 1120, 530, 390
+# the brand teal, for bars whose colour means nothing
+BRAND = "#17657f"
 # the best-time grid's shades, from the faintest
 HEAT_LEVELS = 4
 # a change on the period before this big, either way, is a highlight
@@ -96,24 +101,14 @@ def get_client_report(
 
 @frappe.whitelist()
 def export_pdf(customer: str, from_date: str, to_date: str):
-    """The Client report as a PDF download, to send to the client: the page's sections
-    in its order, as tables where the page draws charts."""
+    """The Client report as a slide deck, to send to the client or show them: the
+    page's sections in its order (docs/client-report.md#the-pdf)."""
     require_client(customer)
     first, last = clean_period(from_date, to_date)
     report = build(customer, first, last)
-    social = report["social"]
-    send_report_pdf(
-        "helpdesk/templates/client_report_pdf.html",
-        {
-            "title": _("Client report"),
-            "customer": customer,
-            "accounts": account_names(report["accounts"]),
-            "period": _("{0} to {1}").format(formatdate(first), formatdate(last)),
-            "report": report,
-            "social": social,
-            "pdf": pdf_sections(social, first) if social else None,
-            "calendar": calendar_rows(report["calendar"]),
-        },
+    slides.send_deck(
+        client_deck(report, first, last),
+        _("Client report: {0}").format(customer),
         f"client-report-{frappe.scrub(customer)}-{first}-to-{last}",
     )
 
@@ -255,87 +250,498 @@ def account_names(connections) -> str:
     return " · ".join(names)
 
 
-def reach_bars(platform: str, social: dict) -> dict:
-    """Daily reach as bar heights for the PDF, which can't draw the page's chart. Every
-    seventh day carries its date under the bar."""
-    values = social["series"][platform]["reach"]
-    top = max(values, default=0)
-    return {
-        "platform": platform,
-        "top": top,
-        "bars": [
-            {
-                "label": getdate(day).strftime("%d %b"),
-                "value": value,
-                "height": round(value * BAR_HEIGHT / top) if top else 0,
-                "marked": i % 7 == 0,
-            }
-            for i, (day, value) in enumerate(zip(social["days"], values))
+def client_deck(report: dict, first, last) -> "slides.Deck":
+    """The report as slides at presentation size (helpdesk/report_slides.py), every
+    word written here. A client with no Meta connection gets the cover, the highlights
+    and the content calendar."""
+    customer, social = report["customer"], report["social"]
+    period = _("{0} to {1}").format(formatdate(first), formatdate(last))
+    deck = slides.Deck(
+        f"{_('Client report')} · {customer}", f"{customer} · {period}", large=True
+    )
+    compared = compared_with(first, len(social["days"])) if social else ""
+    cards = kpi_cards(social) if social else []
+    summary = report["calendar"]["summary"]
+    deck.cover(
+        _("Client report"),
+        customer,
+        " · ".join(filter(None, [period, compared])),
+        [(c["label"], c["value"]) for c in cards[:4]]
+        or [
+            (_("Posts due"), summary["posts"]),
+            (_("Published"), summary["published"]),
+            (_("On their planned day"), summary["on_time"]),
+            (_("Missed"), summary["missed"]),
         ],
+    )
+    deck.notes(
+        _("Highlights"),
+        summary_sentence(social)
+        if social
+        else _(
+            "No social media account is connected for this client, so only the "
+            "content calendar is reported."
+        ),
+        [
+            {"text": h["text"], "tone": HIGHLIGHT_TONES[h["tone"]]}
+            for h in report["highlights"]
+        ]
+        or [{"text": _("Nothing stood out in this period."), "tone": None}],
+        {
+            "success": _("Going well"),
+            "warning": _("Needs attention"),
+            "info": _("Worth knowing"),
+            None: _("Note"),
+        },
+    )
+    if social:
+        social_slides(deck, social, report["accounts"], cards, summary)
+    calendar_slide(deck, report["calendar"])
+    if social:
+        definitions_slide(deck, social)
+    return deck
+
+
+# the highlights' tones as the slides draw them
+HIGHLIGHT_TONES = {GOOD: "success", ATTENTION: "warning", INFO: "info"}
+
+
+def chip(change: int | None) -> dict | None:
+    """A change on the period before in words, ▲ or ▼ and its sign; the colour only
+    adds to it."""
+    if change is None:
+        return None
+    arrow = "▲" if change > 0 else "▼" if change < 0 else "–"
+    tone = "success" if change > 0 else "danger" if change < 0 else "neutral"
+    return {"text": f"{arrow} {change:+d}%", "tone": tone}
+
+
+def social_slides(deck, social: dict, connections, cards: list[dict], summary: dict):
+    platforms = social["platforms"]
+    names = [p["platform"] for p in platforms]
+    tiles = [
+        {
+            "label": c["label"],
+            "value": c["value"],
+            "sub": c["sub"],
+            "chip": chip(c["change"]),
+            "split": [
+                {
+                    "label": _(part["platform"]),
+                    "value": part["value"],
+                    "color": PLATFORM_COLORS[part["platform"]],
+                    "chip": chip(part["change"]),
+                }
+                for part in c["split"]
+            ],
+        }
+        for c in cards
+    ]
+    tiles.append(
+        {
+            "label": _("Posts published"),
+            "value": f"{summary['published']} / {summary['posts']}"
+            if summary["posts"]
+            else "—",
+            "sub": _("{0}% on their planned day").format(summary["on_time_pct"])
+            if summary["on_time_pct"] is not None
+            else _("No post was due in this period."),
+            "tone": "danger" if summary["missed"] else None,
+            "split": [
+                {
+                    "label": _("Missed"),
+                    "value": summary["missed"],
+                    "color": slides.TONE_COLORS["danger"],
+                },
+                {
+                    "label": _("Still to come"),
+                    "value": summary["upcoming"],
+                    "color": slides.TONE_COLORS[None],
+                },
+            ]
+            if summary["posts"]
+            else [],
+        }
+    )
+    deck.tiles(
+        _("The numbers"),
+        account_names(connections),
+        tiles,
+        per_row=3,
+    )
+
+    width = WIDE_CHART if len(names) == 1 else HALF_CHART
+    labels = [getdate(day).strftime("%d %b") for day in social["days"]]
+    deck.charts(
+        _("Daily reach"),
+        _("People reached each day on each platform."),
+        *(
+            {
+                "title": _("{0} · {1} people").format(
+                    _(name), f"{sum(social['series'][name]['reach']):,}"
+                ),
+                "kind": "columns",
+                "accent": PLATFORM_COLORS[name],
+                "empty": _("Nobody was reached in this period."),
+                "data": slides.columns(
+                    social["series"][name]["reach"],
+                    labels,
+                    PLATFORM_COLORS[name],
+                    width,
+                    CHART_HEIGHT,
+                ),
+            }
+            for name in names
+        ),
+    )
+
+    weeks = weekly_follows(social)
+    deck.charts(
+        _("Growth and formats"),
+        _(
+            "New followers in each week from Monday, and which kinds of post people "
+            "engaged with."
+        ),
+        {
+            "title": _("New followers per week"),
+            "kind": "bars",
+            "empty": _("Instagram gives follows only from 100 followers."),
+            "data": slides.bars(
+                [
+                    {
+                        "label": row["week"],
+                        "value": sum(row["values"]),
+                        "text": f"{sum(row['values']):,}",
+                        "color": BRAND,
+                    }
+                    for row in weeks["rows"]
+                ]
+            )
+            if weeks["platforms"]
+            else [],
+        },
+        {
+            "title": _("Engagement rate by post format"),
+            "kind": "bars",
+            "empty": _("No post in this period has reach from Meta yet."),
+            "data": slides.bars(
+                [
+                    {
+                        "label": f"{_(f['kind'])} · {_(f['platform'])}",
+                        "value": f["rate"],
+                        "text": _("{0}% · {1} posts").format(f["rate"], f["posts"]),
+                        "color": PLATFORM_COLORS[f["platform"]],
+                    }
+                    for f in social["formats"][:8]
+                ]
+            ),
+        },
+    )
+
+    interactions = interaction_shares(platforms)
+    deck.charts(
+        _("What people did"),
+        _("Interactions on the period's posts. Facebook counts no saves."),
+        *(
+            {
+                "title": _(name),
+                "kind": "donut",
+                "center": _("interactions"),
+                "accent": PLATFORM_COLORS[name],
+                "empty": _("No interaction on this period's posts."),
+                "data": slides.ring(
+                    [
+                        (row["label"], row["cells"][i]["count"], slides.color(j))
+                        for j, row in enumerate(interactions)
+                        if not row["cells"][i]["missing"]
+                    ]
+                ),
+            }
+            for i, name in enumerate(names)
+        ),
+    )
+
+    actions = (
+        ("profile_visits", _("Profile visits")),
+        ("link_clicks", _("Website clicks")),
+        ("messages", _("Messages")),
+    )
+    deck.table(
+        _("Profile actions"),
+        " ".join(profile_notes(platforms))
+        or _("What people did on the profile, not on a post."),
+        [
+            {"key": "action", "label": _("Action"), "width": "40%"},
+            *({"key": p, "label": _(p), "num": True} for p in names),
+        ],
+        [
+            {
+                "action": label,
+                **{
+                    p["platform"]: _("N/A")
+                    if field in p["unavailable"]
+                    else f"{p['current'][field]:,}"
+                    for p in platforms
+                },
+            }
+            for field, label in actions
+        ],
+        "",
+    )
+
+    best = best_time_grid(social["best_times"])
+    winner = best["best"]
+    deck.heat(
+        _("Best time to post"),
+        _(
+            "The average engagement rate of the posts made in each slot since {0}, "
+            "in this site's time zone. Empty cells had no posts."
+        ).format(best["since"]),
+        {
+            "hours": [f"{hour}:00" for hour in best["hours"]],
+            "rows": [
+                {
+                    "day": row["day"],
+                    "cells": [
+                        cell and {"level": cell["level"], "text": f"{cell['rate']}%"}
+                        for cell in row["cells"]
+                    ],
+                }
+                for row in best["rows"]
+            ]
+            if winner
+            else [],
+        },
+        _(
+            "Best so far: {0} {1}, {2}% engagement rate ({3}). A slot with few posts "
+            "is a hint, not a rule."
+        ).format(
+            winner["day"],
+            winner["time"],
+            winner["rate"],
+            _("1 post")
+            if winner["posts"] == 1
+            else _("{0} posts").format(winner["posts"]),
+        )
+        if winner
+        else "",
+        _("No posts reached anyone in the last 90 days."),
+    )
+
+    audience_slide(deck, social)
+
+    deck.table(
+        _("Top posts"),
+        _("The period's posts with the most engagements."),
+        [
+            {"key": "rank", "label": "#", "width": "5%"},
+            {"key": "post", "label": _("Post"), "width": "34%"},
+            {"key": "platform", "label": _("Platform")},
+            {"key": "format", "label": _("Format"), "muted": True},
+            {"key": "posted", "label": _("Posted"), "muted": True},
+            {"key": "reach", "label": _("Reach"), "num": True},
+            {"key": "engagements", "label": _("Engagements"), "num": True},
+            {"key": "rate", "label": _("Eng. rate"), "num": True},
+        ],
+        [
+            {
+                "rank": i,
+                "post": shorten(post.get("caption"), 36) or _("No caption"),
+                "platform": _(post["platform"]),
+                "format": _(post.get("kind") or "Other"),
+                "_tone_platform": PLATFORM_COLORS[post["platform"]],
+                "posted": formatdate(post["posted_on"]),
+                "reach": f"{post['reach'] or 0:,}",
+                "engagements": f"{post['interactions'] or 0:,}",
+                "rate": f"{post['interactions'] * 100 / post['reach']:.1f}%"
+                if post["reach"]
+                else "—",
+            }
+            for i, post in enumerate(social["by_engagement"], start=1)
+        ],
+        _("No posts in this period."),
+    )
+
+
+def audience_slide(deck, social: dict):
+    """The Instagram followers by age, gender and city: the reason when Meta gives none,
+    and that it no longer gives Facebook's."""
+    tables = {
+        t["key"]: t for t in audience_tables(social["audience"].get("Instagram") or {})
     }
+    unavailable = social["audience_unavailable"]
+    missing = unavailable.get("Instagram") or _("Instagram hasn't given this yet.")
+    instagram = PLATFORM_COLORS["Instagram"]
+
+    def shares(key):
+        return slides.bars(
+            [
+                {
+                    "label": row["label"],
+                    "value": row["share"],
+                    "text": f"{row['share']}%",
+                    "color": instagram,
+                }
+                for row in tables[key]["rows"]
+            ]
+        )
+
+    deck.charts(
+        _("Audience"),
+        " ".join(
+            filter(
+                None,
+                [_("Instagram followers this month."), unavailable.get("Facebook")],
+            )
+        ),
+        {
+            "title": tables["age"]["title"],
+            "kind": "bars",
+            "accent": instagram,
+            "empty": missing,
+            "data": shares("age"),
+        },
+        {
+            "title": tables["gender"]["title"],
+            "kind": "bars",
+            "accent": instagram,
+            "empty": missing,
+            "data": shares("gender"),
+        },
+        {
+            "title": tables["city"]["title"],
+            "kind": "bars",
+            "accent": instagram,
+            "empty": missing,
+            "data": shares("city"),
+        },
+    )
 
 
-def pdf_posts(posts: list[dict]) -> list[dict]:
-    return [{**post, "posted": formatdate(post["posted_on"])} for post in posts]
-
-
-def calendar_rows(calendar: dict) -> dict:
-    """The PDF's content calendar tables, labelled here so the template only loops; no
-    rows when nothing was due. A missed post or an overdue task is marked."""
+def calendar_slide(deck, calendar: dict):
+    """What the content calendar delivered, and where the period's posts are in
+    approval; a missed post or an overdue task in the danger colour."""
     summary, approvals, tasks = (
         calendar["summary"],
         calendar["approvals"],
         calendar["tasks"],
     )
-    if not summary["posts"]:
-        return {"deliverables": [], "approvals": []}
+    due = summary["posts"]
+    danger = slides.TONE_COLORS["danger"]
     deliverables = [
-        (_("Due in the period"), summary["posts"], False),
-        (_("Published"), summary["published"], False),
-        (_("On their planned day"), summary["on_time"], False),
-        (_("Missed"), summary["missed"], bool(summary["missed"])),
-        (_("Still to come"), summary["upcoming"], False),
-        (_("Open tasks"), tasks["pending"], False),
-        (_("Overdue tasks"), tasks["overdue"], bool(tasks["overdue"])),
+        (_("Due in the period"), summary["posts"], BRAND),
+        (_("Published"), summary["published"], BRAND),
+        (_("On their planned day"), summary["on_time"], BRAND),
+        (_("Missed"), summary["missed"], danger),
+        (_("Still to come"), summary["upcoming"], BRAND),
+        (_("Open tasks"), tasks["pending"], BRAND),
+        (_("Overdue tasks"), tasks["overdue"], danger),
     ]
-    stages = [
-        (_("In production"), "in_production"),
-        (_("Waiting on the client"), "with_client"),
-        (_("Changes requested"), "changes_requested"),
-        (_("Approved or scheduled"), "approved"),
-        (_("Published"), "published"),
-    ]
-    return {
-        "deliverables": [
-            {"label": label, "value": value, "alert": alert}
-            for label, value, alert in deliverables
-        ],
-        "approvals": [
-            {
-                "label": label,
-                "value": approvals.get(key) or 0,
-                "share": round((approvals.get(key) or 0) * 100 / summary["posts"]),
-            }
-            for label, key in stages
-        ],
-    }
+    stages = (
+        (_("In production"), "in_production", slides.STAGE_COLORS["gray"]),
+        (_("Waiting on the client"), "with_client", slides.STAGE_COLORS["amber"]),
+        (_("Changes requested"), "changes_requested", slides.STAGE_COLORS["orange"]),
+        (_("Approved or scheduled"), "approved", slides.STAGE_COLORS["blue"]),
+        (_("Published"), "published", slides.STAGE_COLORS["green"]),
+    )
+    deck.charts(
+        _("Content calendar"),
+        _(
+            "The client's posts due in this period, where they are in approval, "
+            "and their open tasks."
+        ),
+        {
+            "title": _("Deliverables"),
+            "kind": "bars",
+            "empty": _("No posts were due in this period."),
+            "data": slides.bars(
+                [
+                    {"label": label, "value": value, "text": str(value), "color": c}
+                    for label, value, c in deliverables
+                ],
+                top=max(due, tasks["pending"], 1),
+            )
+            if due
+            else [],
+        },
+        {
+            "title": _("Approval"),
+            "kind": "donut",
+            "center": _("posts"),
+            "empty": _("No posts were due in this period."),
+            "data": slides.ring(
+                [(label, approvals.get(key) or 0, c) for label, key, c in stages]
+            ),
+        },
+    )
 
 
-def pdf_sections(social: dict, first) -> dict:
-    """What the PDF's social part shows beyond `build_report`, worked out the way the
-    page does (docs/client-report.md#the-pdf)."""
-    return {
-        "compared": compared_with(first, len(social["days"])),
-        "summary": summary_sentence(social),
-        "cards": kpi_cards(social),
-        "bars": [reach_bars(platform, social) for platform in social["series"]],
-        "weeks": weekly_follows(social),
-        "interactions": interaction_shares(social["platforms"]),
-        "profile_notes": profile_notes(social["platforms"]),
-        "best_times": best_time_grid(social["best_times"]),
-        "audience": audience_tables(social["audience"].get("Instagram") or {}),
-        "top_posts": pdf_posts(social["by_engagement"]),
-    }
+def definitions_slide(deck, social: dict):
+    deck.table(
+        _("Metric definitions and notes"),
+        _("Social numbers come from Meta, synced every night; they run a day behind."),
+        [
+            {"key": "term", "label": _("Number"), "width": "22%"},
+            {"key": "meaning", "label": _("What it means")},
+        ],
+        [
+            {"term": term, "meaning": meaning}
+            for term, meaning in (
+                (
+                    _("Reach"),
+                    _(
+                        "People who saw the account's content, counted each day on "
+                        "each platform; the same person on both platforms counts twice."
+                    ),
+                ),
+                (
+                    _("Views"),
+                    _(
+                        "Times the account's content was played or shown. Views "
+                        "replace impressions, which Meta retired."
+                    ),
+                ),
+                (
+                    _("Engagements"),
+                    _(
+                        "Likes (Facebook's reactions), comments, shares and saves on "
+                        "the whole account, each day."
+                    ),
+                ),
+                (
+                    _("Engagement rate"),
+                    _("The period's posts' interactions per person they reached."),
+                ),
+                (
+                    _("Profile actions"),
+                    _(
+                        "Profile visits and website clicks as each platform counts "
+                        "them; messages once the client allowed Meta to share them."
+                    ),
+                ),
+                (
+                    _("Audience"),
+                    _(
+                        "Instagram followers this month, for accounts with 100 "
+                        "followers or more. Meta no longer gives Facebook's audience."
+                    ),
+                ),
+                (
+                    _("Changes"),
+                    " ".join(
+                        filter(
+                            None,
+                            [
+                                _("Against the same number of days just before."),
+                                social["unavailable"].get("impressions"),
+                            ],
+                        )
+                    ),
+                ),
+            )
+        ],
+        "",
+    )
 
 
 def kpi_cards(social: dict) -> list[dict]:
@@ -566,6 +972,7 @@ def audience_tables(audience: dict) -> list[dict]:
             items = items[:PDF_CITIES]
         tables.append(
             {
+                "key": key,
                 "title": title,
                 "rows": [
                     {

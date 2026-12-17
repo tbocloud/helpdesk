@@ -262,13 +262,16 @@ class TestTheSettings(PurposesCase):
         name = self.purpose("Junk", routing="Close as spam", creates_lead=1)
         self.assertFalse(frappe.db.get_value(PURPOSE, name, "creates_lead"))
 
-    def test_with_the_switch_off_nothing_changes(self):
+    def test_with_the_switch_off_a_person_answers(self):
         from helpdesk.test_utils import ai_chat_answer
 
         self.settings(purposes_on=0)
         ai = self.say(answer=ai_chat_answer("Hello! What do you need?")["response"])
+        # nothing read, and no AI answers: never the ERP support chat (the owner, 17 Dec 2026)
         self.assertNotIn("inbox_purpose", ai.jobs())
-        self.assertEqual(self.public_posts(), ["Hello! What do you need?"])
+        self.assertNotIn("inbox_reply", ai.jobs())
+        self.assertEqual(self.public_posts(), [])
+        self.assertEqual(self.row().status, "Open")
         ticket = frappe.get_doc("HD Ticket", self.row().hd_ticket)
         self.assertEqual((ticket.agent_group, ticket.custom_purpose), (self.team, None))
 

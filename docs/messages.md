@@ -80,8 +80,9 @@ more settings: **Front-desk team** and **Reopen within (hours)** (24).
    - **Later than that, or the ticket was Closed:** a new ticket starts on the same conversation. A new topic, a new
      ticket.
 2. **The message is linked to that ticket** (HD Chat Message's ticket).
-3. **The AI answers as before** while the chat is with the bot. When it decides a person is needed, it writes its
-   subject and summary on the ticket (a comment) and hands over; no second ticket is made.
+3. **Who answers:** with *Read each chat's purpose* on, the AI receptionist, by the chat's purpose (Phase 34).
+   Otherwise a person, from the first message: no AI answers a Messages chat outside its purpose, and the ERP support
+   chat's questions about an error never reach it (the owner, 17 Dec 2026; see "Never the ERP support chat" below).
 4. **A person's chat:** the message is kept, and nothing more happens. The chat is read in Messages, not as replies
    on the ticket.
 
@@ -109,10 +110,12 @@ arrival runs then:
 From then on the chat is the ticket's channel, as for any chat ticket:
 - the customer's next messages become replies on the ticket, but not the earlier ones, which stay in Messages;
 - the AI stays out;
-- Copilot's stage lines reach the chat.
+- Copilot's stage lines reach the chat. The chat's TBO Chat record, which carries them
+  (`copilot.conversation.tbo_chat_ticket`), is made on the move when no AI reply made one.
 
 **Not changed:** WhatsApp outreach replies from leads still go to the ERP lead, with no ticket. With the switch off,
-chats behave as before: a ticket only when the AI raises one or an agent adds the label `ticket`.
+a Messages chat goes to a person and gets a ticket only when an agent adds the label `ticket`; an inbox outside
+Messages behaves as before (a ticket when the AI raises one, or the label).
 
 ## Step 3: Support's lists leave Messages tickets out (built)
 
@@ -163,8 +166,9 @@ hooks.py): other agents get no rows; managers always may read.
   conversation* is off) has no ticket to close or give back, so its header has:
   - **Close chat** (`close_chat`): closed in TBO Chat too; the customer's next message opens it again;
   - **Back to the AI** (`give_back_to_ai`), on a chat with a person where the AI may answer (its inbox's *AI replies*,
-    the AI's first reply on, the AI set up): the AI answers the customer's next message, its reply count starting
-    afresh. A chat with a ticket goes with its ticket.
+    the AI's first reply on, the AI set up, and, the chat's only AI being the receptionist, *Read each chat's
+    purpose* and *A ticket for every conversation* on): the AI answers the customer's next message, on the ticket it
+    opens, its reply count starting afresh. A chat with a ticket goes with its ticket.
 - **Reply box:**
   - a reply, or an internal note;
   - sending a reply takes the chat over from the AI;
@@ -573,10 +577,13 @@ by the fallback's mode (*Other*): the earlier ticket's purpose and details, whic
 and the next message is read again. A failed **Read again** of a ticket keeps its purpose, and the AI goes on by that
 purpose's mode.
 
-**Never the ERP support chat on a new contact** (the owner, 11 Dec 2026): with purposes on, a Messages chat is
-answered only by the AI receptionist. One that reaches the bridge's first answer without its Messages ticket (purposes
-on, *A ticket for every conversation* off) goes to a person, not to step 8's engine, which asks about an error, what was
-expected and the steps. Switching to purposes on with the tickets off warns about this (once, when a switch changes). The reader is also told whether the
+**Never the ERP support chat in Messages** (the owner, 11 and 17 Dec 2026): a Messages chat is answered only by the
+AI receptionist, by its purpose. One that reaches the bridge's first answer (`ChatwootEvent.answer_first`) goes to a
+person, purposes on or off and with or without its Messages ticket, never to step 8's engine
+(`conversation.chatwoot_decision`), which asks about an error, what was expected and the steps: a job seeker on
+WhatsApp was asked what went wrong. That engine still answers first in an inbox outside Messages (Channels) whose AI
+replies are on. Switching to purposes on with the tickets off warns that a person answers every new chat (once, when
+a switch changes). The reader is also told whether the
 sender is a known TBO customer (a real customer, the chat's identity verified): someone new is usually not writing
 about an error, though a customer may write from a new number, so their words still decide. A mail's From proves
 nothing, so mail is read without that line.
@@ -1542,8 +1549,9 @@ No new fields: no `bench migrate`; a desk build.
 
 The general addresses' mail (for example info@, sales@, careers@) can be worked in the Messages screen, beside the
 chats, instead of in Tickets. The owner's decisions (11 Dec 2026, plan `design/phases/phase-44.md`):
-1. only the general addresses go to Messages; **support@ stays in Tickets** (customers' ERP support belongs to
-   Support). This is a setup choice: an address goes to Messages only once it has an Email messaging account;
+1. only the general addresses go to Messages; **the support mailbox stays in Tickets** (customers' ERP support belongs
+   to Support). This is a setup choice: an address goes to Messages only once it has an Email messaging account. Since
+   phase 47 a mailbox can also send only part of its mail here (*Sorted mail*, below);
 2. **the AI only drafts** on mail; nothing goes out by mail until a person presses Send;
 3. **only mail that arrives after the switch**: a thread that started before stays in Tickets, its new replies too;
 4. a mail shows **its new text only** (the quoted earlier mail and the signature cut off); *Show the whole mail* opens
@@ -1576,7 +1584,7 @@ of the thread is a Communication on it, and replies go out through the same acco
   mailbox). Switched on first, the address's mail goes to Messages from the moment it connects, never to Tickets.
 - **support@ (stays in Tickets):** on its Email Account (desk `/app/email-account`), **Connect with Microsoft 365**,
   then the same sign-in. It gets no messaging account, so its mail keeps opening Support tickets (intake rules, monitor
-  alerts and all). This is how the hub takes support@ over from TBO Chat: switch TBO Chat's email inbox off first, as
+  alerts and all), unless it is listed in *Sort new mail* (below). This is how the hub takes support@ over from TBO Chat: switch TBO Chat's email inbox off first, as
   both would otherwise read the same mail. Any other address whose mail should stay in Tickets is connected the same
   way; an address with an Email messaging account is connected for Messages wherever the sign-in starts.
 - **Back from Microsoft**, the hub keeps the sign-in's token, makes the address's Email Account (or switches an existing
@@ -1619,6 +1627,14 @@ of the thread is a Communication on it, and replies go out through the same acco
 thread, no 24-hour window, and a search that also finds the subject and the sender's address. A received mail has
 **Show the whole mail**, which opens it as it came, cleaned, in a sandboxed frame (no scripts; links open in a new tab).
 The ticket page shows the mail itself, never the thread again as a chat.
+
+**Sorted mail (phase 47):** a support mailbox's new mail can be sorted by the AI before it makes a ticket
+([ticket-intake.md](ticket-intake.md#sort-new-mail)): only mail whose purpose has the routing *Team* comes to Messages,
+on that purpose's team; the rest stays in Tickets or is ignored. Such a mailbox has *Only Sorted Mail* ticked on its
+messaging account, which Settings → Ticket intake makes by itself. With it ticked, mail that wasn't sorted stays in
+Tickets. A Support ticket that came in by mail can be moved here by hand: **Move to Messages** in the ticket's More
+menu, the reverse of *Move to Support*. The AI's reading from the sorting routes the new thread, so it isn't asked
+twice.
 
 **Careful:** unticking *In Messages* hides that address's mail threads from the Messages screen while their tickets stay
 in the Messages section. Before unticking, move the open ones to Support (*Move to Support*), or tick it back.

@@ -20,7 +20,8 @@ from helpdesk.api.work import (
     _assignees,
     _full_names,
     _team_members,
-    can_see_overview,
+    can_see_team,
+    run_projects,
 )
 from helpdesk.task_estimates import (
     DEFAULT_MAX_DAYS,
@@ -28,11 +29,7 @@ from helpdesk.task_estimates import (
     reference_durations,
     weekly_off_days,
 )
-from helpdesk.tasky.permissions import (
-    get_led_projects,
-    get_managed_projects,
-    is_tasky_admin,
-)
+from helpdesk.tasky.permissions import is_tasky_admin
 from helpdesk.utils import agent_only
 from helpdesk.work_calendar import is_saturday_off, leave_fractions, saturday_rule
 
@@ -58,7 +55,7 @@ def get_capacity(
 ) -> dict:
     """Per person: available and planned hours per day and week over the next `weeks` weeks."""
     user = frappe.session.user
-    if not can_see_overview(user):
+    if not can_see_team(user):
         frappe.throw(
             _("Only project managers and leads can plan the team's capacity."),
             frappe.PermissionError,
@@ -67,7 +64,7 @@ def get_capacity(
 
     projects = _scoped_projects(user, department, project)
     people = _team_members(user, projects) if projects != [] else set()
-    visible = None if is_tasky_admin(user) else _own_projects(user)
+    visible = None if is_tasky_admin(user) else run_projects(user)
 
     holiday_dates = holidays()
     start, end = planning_window(getdate(nowdate()), weeks, holiday_dates)
@@ -141,12 +138,8 @@ def _scoped_projects(
     projects = frappe.get_all("Project", filters=filters, pluck="name")
     if is_tasky_admin(user):
         return projects
-    mine = _own_projects(user)
+    mine = run_projects(user)
     return [p for p in projects if p in mine]
-
-
-def _own_projects(user: str) -> set[str]:
-    return set(get_managed_projects(user)) | set(get_led_projects(user))
 
 
 # ---- the work calendar ---------------------------------------------------------------

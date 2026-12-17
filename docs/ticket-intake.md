@@ -113,6 +113,9 @@ The vendor list holds only vendors' own domains, never mail services customers s
 The page lists the last 20 HD Intake Log rows. Log Settings clears rows older than 30 days
 (`default_log_clearing_doctypes`).
 
+A mail the AI ignored (*Sort new mail*, below) is kept whole: the row shows the AI's reason and the
+mail's text, and *Make a ticket* opens it. On Try the rows say *Tried*, with the ticket.
+
 ### Apply rules to open tickets (one-off cleanup)
 
 The rules only see new mail. **Apply rules to open tickets** applies them to the open
@@ -132,6 +135,75 @@ runs on its own. Steps:
 Grouping doesn't use the ticket merge action (`hd_ticket/api.merge_ticket`), which emails
 the sender (here Grafana) about the merge. No feedback mail goes out for a cleaned-up ticket
 (`flags.skip_feedback`). A step that fails is reported and the others still run.
+
+## Sort new mail
+
+Phase 47 (the owner, 17 Dec 2026): a support mailbox also gets newsletters, notices and people
+who aren't customers, such as job seekers and salespeople. `helpdesk/mail_sorting.py` sorts a
+mailbox's new mail **before** it makes a ticket: noise is ignored, support opens a Support
+ticket, and the rest goes to Messages for the team it concerns.
+
+No mailbox, team, person or purpose is named in the code. The mailbox is the Email Account the
+mail came in through; which ones are sorted is a list in the settings.
+
+### Steps
+
+Only new mail is sorted, never a reply to a ticket. The mail rules and the built-in filter run
+first, as before. What they leave goes through these steps; the first that matches decides:
+
+| Step | The mail | Where it goes |
+| --- | --- | --- |
+| 1 | From a known customer (a contact of an HD Customer, or an address on a customer's domain) | Support ticket. The AI isn't asked, and it is never ignored. |
+| 2 | The AI names a purpose with the routing *Close as spam*, and is at least 90% sure | Ignored, and kept whole in the log |
+| 3 | A purpose with the routing *Move to Support* | Support ticket |
+| 4 | A purpose with the routing *Team* | Messages ticket for that purpose's team; with none set, the front-desk team |
+| 5 | Unsure, the fallback purpose, spam under 90%, over 5 MB, or no answer from the AI | Support ticket, with an internal note saying why |
+
+- **The AI** reads the mail as it reads a chat (the `inbox_purpose` job of the AI models page, the
+  purposes of HD Inbox Purpose and their *sure enough* percentage), with rules for mail: an
+  automatic notice somebody must act on (a failed payment, a domain or certificate about to
+  expire) is support, not spam. It sees the sender, the subject, the attachments' names and the
+  first 3,000 characters. A *List-Unsubscribe* header is a hint, never the decision.
+- **It is asked once.** Its reading goes with the mail to the ticket and to the thread in
+  Messages, which is routed by it.
+- **Why before the ticket:** a ticket that exists has already sent its acknowledgement and started
+  its triage. So the mail is read inside the job that fetches it, with little time: 30 seconds a
+  mail, 120 a fetch. After one failure, the rest of that fetch isn't asked. A mail that isn't read
+  opens a Support ticket.
+- **A mail is never lost:** if it can't be kept in the log, it isn't ignored.
+
+### Turning it on
+
+1. HD Chatwoot Settings: the Messages section and *Read each chat's purpose* must be on, each
+   purpose with the routing *Team* needs its team, and the front-desk team must be set. The page
+   lists what is missing.
+2. **Settings → Ticket intake → Sort new mail → Add mailbox.** It offers the Email Accounts that
+   receive mail into HD Ticket. Choose **Try** and save.
+3. Read the results for about a week, then choose **On**.
+
+| Sorting | What happens |
+| --- | --- |
+| **Off** | As before: every new mail opens a Support ticket. |
+| **Try** | Every mail still opens its Support ticket. Where the AI would have ignored it or sent it to Messages, the ticket gets an internal note and the log a *Tried* line. |
+| **On** | The steps above. |
+
+Saving with Try or On makes the mailbox's Email messaging account once (`ensure_account`), with
+*Only Sorted Mail* ticked and *In Messages* and *AI replies* on (on mail the AI only drafts). An
+account made by hand for that mailbox is left as it is. To stop sorting, choose Off: with *Only
+Sorted Mail*, nothing more goes to Messages, and the threads there stay.
+
+### Putting a mail right
+
+- **Ignored, but wanted:** *Recently kept out* → **Make a ticket**. The mail opens its Support
+  ticket as if it had just come in, with its files; the rules and the AI aren't asked again. Once
+  per mail.
+- **Ignored, and always unwanted:** **Always ignore this sender** adds the address to *Always
+  ignore mail from*, which runs before the AI.
+- **In Support, but not support:** the ticket's More menu → **Move to Messages**, and choose what
+  it is about. The ticket's newest 20 mails become its thread, that purpose's team gets it, and a
+  Copilot run that can still be cancelled stops. Offered only for a ticket that came in by mail,
+  through a mailbox that is on in Messages.
+- **In Messages, but support:** *Move to Support*, as for a chat.
 
 ## Routing
 
@@ -250,6 +322,11 @@ client sites.
 - Doctypes: `hd_intake_settings`, `hd_intake_rule`, `hd_intake_route`, `hd_intake_log`;
   fields `HD Ticket.alert_key`, `HD Ticket.feedback_requested_on`,
   `HD Customer.email_domains`
+- Sort new mail: `helpdesk/mail_sorting.py`, doctype `hd_sorted_mailbox`; fields
+  `HD Intake Settings.sorted_mailboxes`, `HD Messaging Account.sorted_mail_only` and, on
+  `HD Intake Log`, `email_account`, `purpose`, `reason`, `mail_text`, `message_id`, `raw_mail`;
+  `helpdesk/channels/email.py` (`takes`), `helpdesk/inbox_purposes.py` (`read_text`,
+  `read_at_intake`), `helpdesk/chat_messages.py` (`move_to_messages`), `helpdesk/api/messages.py`
 - `helpdesk/helpdesk/doctype/hd_ticket/hd_ticket.py` (`apply_intake_rules`, `is_alert`,
   `announce_alert`, `set_sla`/`clear_sla`, `set_customer_from_domain`,
   `link_sender_to_customer`, `should_request_feedback`, `is_customer_sender`,
@@ -266,9 +343,12 @@ client sites.
 - `desk/src/components/Settings/Intake/IntakeSettings.vue`,
   `desk/src/components/Settings/SettingsPreviewAction.vue`, `settingsModal.ts`,
   `desk/src/composables/customer.ts`, `desk/src/components/customer/EditCustomerDialog.vue`
+- `desk/src/components/Settings/Intake/SortMailSection.vue`, `KeptOutList.vue`,
+  `desk/src/components/ticket-agent/MoveToMessagesDialog.vue`
 - Tests: `helpdesk/tests/test_ticket_intake.py` (helpers `set_intake_settings`,
   `make_mail_ticket`, `make_intake_mail`, `get_intake_logs`, `get_ticket_comments`,
-  `make_domain_customer`, `make_ticket_type`, `log_activity_as` in `test_utils.py`)
+  `make_domain_customer`, `make_ticket_type`, `log_activity_as` in `test_utils.py`);
+  `helpdesk/tests/test_mail_sorting.py`
 
 ## After deploy
 
@@ -280,3 +360,5 @@ client sites.
    default team and the category teams; the page warns about teams without members.
 5. **Set customer domains**: Preview domains / Fill from the CRM, then add the rest on each
    customer (Edit → Domain, Other email domains).
+6. **Sort new mail** (phase 47) needs a `bench migrate` and a desk build. No mailbox is sorted
+   until one is added: follow *Turning it on* above.

@@ -110,3 +110,87 @@ class TestLeadNumbers(FrappeTestCase):
         calls = pending_calls.start_call("LEAD-2", "Other", "9847012345")["calls"]
         self.assertIsNone(calls[1]["number"])
         frappe.cache.delete_value(pending_calls.key_of(BDE))
+
+    # --- the person whose number is already on a lead goes on it as a contact ---
+
+    def test_a_contact_is_a_note_on_the_lead_with_the_number(self):
+        self.crm.lead_answers["add_note"] = {}
+        result = leads_api.add_lead_contact(
+            "LEAD-1",
+            "  Ravi Menon ",
+            number=NEW,
+            email="ravi@client.example",
+            company="",
+            remarks=" Accounts head ",
+        )
+        self.assertEqual(result, {"email_filled": False})
+        post, params = self.sent("add_note")
+        self.assertTrue(post)
+        self.assertEqual((params["name"], params["acting_user"]), ("LEAD-1", BDE))
+        self.assertEqual(
+            params["note"],
+            f"New contact: Ravi Menon\nNumber: {NEW}\nEmail: ravi@client.example\n"
+            "Remarks: Accounts head",
+        )
+        # no email asked for: the lead is not changed
+        self.assertFalse([c for c in self.crm.lead_calls if c[0] == "update_lead"])
+
+    def test_the_typed_email_fills_a_lead_without_one_when_asked(self):
+        self.crm.lead_answers.update(add_note={}, update_lead={})
+        result = leads_api.add_lead_contact(
+            "LEAD-1", "Ravi", email="ravi@client.example", fill_email=1
+        )
+        self.assertTrue(result["email_filled"])
+        _post, params = self.sent("update_lead")
+        self.assertEqual(params["data"], {"email_id": "ravi@client.example"})
+
+    def test_an_email_the_erp_site_refuses_leaves_the_contact_added(self):
+        self.crm.lead_answers.update(
+            add_note={}, update_lead=CRMError("x", 409, "email taken")
+        )
+        result = leads_api.add_lead_contact(
+            "LEAD-1", "Ravi", email="ravi@client.example", fill_email=1
+        )
+        self.assertFalse(result["email_filled"])
+        self.sent("add_note")
+
+    def test_contact_notes_leave_the_timeline_for_the_contacts(self):
+        call = {"kind": "call", "text": "Connected"}
+        detail = leads_api.add_contacts(
+            {
+                "timeline": [
+                    {
+                        "kind": "note",
+                        "at": "2026-12-15 10:00:00",
+                        "who_name": "Asha",
+                        "text": f"New contact: Ravi Menon\nNumber: {NEW}\n"
+                        "Company: tbo\nRemarks: Accounts head\nsees the bills",
+                    },
+                    call,
+                    {"kind": "note", "text": "Spoke to the owner"},
+                    {"kind": "ai", "text": "New contact: not a note"},
+                ]
+            }
+        )
+        self.assertEqual(
+            detail["contacts"],
+            [
+                {
+                    "name": "Ravi Menon",
+                    "number": NEW,
+                    "company": "tbo",
+                    "remarks": "Accounts head\nsees the bills",
+                    "added_by": "Asha",
+                    "added_on": "2026-12-15 10:00:00",
+                }
+            ],
+        )
+        self.assertEqual(
+            [e.get("text") for e in detail["timeline"]],
+            ["Connected", "Spoke to the owner", "New contact: not a note"],
+        )
+
+    def test_a_contact_needs_a_name(self):
+        with self.assertRaises(frappe.ValidationError):
+            leads_api.add_lead_contact("LEAD-1", "  ", number=NEW)
+        self.assertEqual(self.crm.lead_calls, [])

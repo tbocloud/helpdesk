@@ -519,8 +519,8 @@ class TicketsCase(MessagesCase):
 
 
 class TestMessagesTickets(TicketsCase):
-    def test_the_first_message_opens_a_messages_ticket_and_the_ai_still_answers(self):
-        self.customer_says("Hi, do you do ERPNext?")
+    def test_the_first_message_opens_a_messages_ticket_for_the_front_desk(self):
+        ai = self.customer_says("Hi, do you do ERPNext?")
         ticket = self.ticket()
         self.assertEqual(
             (ticket.custom_section, ticket.custom_came_in_by, ticket.agent_group),
@@ -528,38 +528,27 @@ class TestMessagesTickets(TicketsCase):
         )
         self.assertEqual(ticket.subject, "Hi, do you do ERPNext?")
         self.assertEqual(kept(self.mid).hd_ticket, ticket.name)
-        self.assertIn("We do! What do you need?", self.api.posted())
-        self.assertEqual(self.row().ai_reply_count, 1)
+        # purposes off: a person answers, never the ERP support chat (the owner, 17 Dec 2026)
+        self.assert_a_person_has_it(ai)
 
-    def test_more_messages_stay_on_the_same_ticket_with_the_ai(self):
+    def test_more_messages_stay_on_the_same_ticket(self):
         self.customer_says("Hi")
         first = self.row().hd_ticket
-        self.customer_says("We need payroll", message_id=self.mid + 1)
+        ai = self.customer_says("We need payroll", message_id=self.mid + 1)
         self.assertEqual(self.row().hd_ticket, first)
-        self.assertEqual(self.row().ai_reply_count, 2)
         self.assertEqual(kept(self.mid + 1).hd_ticket, first)
+        self.assert_a_person_has_it(ai)
 
-    def test_the_ais_ticket_decision_notes_the_ticket_and_hands_over(self):
-        self.customer_says("Hi")
-        first = self.row().hd_ticket
-        self.customer_says(
-            "I want a quote for 20 users",
-            message_id=self.mid + 1,
-            answer=ai_chat_answer(
-                "Thanks, a colleague will send it.",
-                "ticket",
-                ticket_subject="Quote for 20 ERPNext users",
-                ticket_summary="Wants a quote for 20 users.",
-            ),
-        )
-        ticket = self.ticket()
-        self.assertEqual(ticket.name, first)
-        self.assertEqual(ticket.subject, "Quote for 20 ERPNext users")
-        self.assertTrue(
-            frappe.db.exists("HD Ticket Comment", {"reference_ticket": first})
-        )
-        self.assertEqual(self.row().status, "Open")
-        self.assertEqual(frappe.db.count("HD Ticket", {"name": first}), 1)
+    def test_without_the_tickets_a_person_answers_too(self):
+        enable_chatwoot_bridge(ticket_every_conversation=0)
+        ai = self.customer_says("Hello, I am applying for the support job")
+        self.assertFalse(self.row().hd_ticket)
+        self.assert_a_person_has_it(ai)
+
+    def assert_a_person_has_it(self, ai):
+        self.assertEqual(ai.call_count, 0)
+        self.assertEqual(self.api.posted(), [])
+        self.assertEqual((self.row().status, self.row().ai_reply_count), ("Open", 0))
 
 
 class TestNoSupportMachinery(TicketsCase):
@@ -808,6 +797,9 @@ class TestMessagesScreen(TicketsCase):
         self.customer_says("Hi, do you do ERPNext?")
         self.chat = self.row().name
         self.ticket_name = str(self.row().hd_ticket)
+        # the AI receptionist has the chat, as a purpose with its AI on leaves it (its answers
+        # are tested in test_inbox_purposes)
+        frappe.db.set_value("HD Chat Conversation", self.chat, "status", "Pending")
 
     def listed(self, view="all"):
         from helpdesk.api import messages
@@ -819,16 +811,6 @@ class TestMessagesScreen(TicketsCase):
     def test_the_list_and_its_views(self):
         self.assertIn(self.chat, self.listed("all"))
         self.assertIn(self.chat, self.listed("ai"))
-        # the AI answered: the customer is next
-        self.assertNotIn(self.chat, self.listed("waiting"))
-        # a second later: our reply's time has microseconds, Meta's times whole seconds
-        with patch(AI_CONFIGURED, return_value=False):
-            self.send(
-                content="Hello?",
-                message_id=self.mid + 1,
-                channel="Channel::Whatsapp",
-                msg_created_at=int(time.time()) + 1,
-            )
         self.assertIn(self.chat, self.listed("waiting"))
 
     def test_a_chat_moved_to_support_leaves_the_list(self):
@@ -1011,6 +993,8 @@ class TestAChatWithoutATicket(MessagesCase):
     def test_it_goes_back_to_the_ai_with_a_fresh_count(self):
         from helpdesk.api import messages
 
+        # a Messages chat's AI is the receptionist, on the ticket its next message opens
+        enable_chatwoot_bridge(purposes_on=1, ticket_every_conversation=1)
         self.assertTrue(self.opened()["can_give_back"])
         with patch(AI_CONFIGURED, return_value=True):
             self.assertEqual(
@@ -1025,13 +1009,20 @@ class TestAChatWithoutATicket(MessagesCase):
     def test_only_where_the_ai_answers(self):
         from helpdesk.api import messages
 
-        enable_chatwoot_bridge(messages_section=1, ai_first_reply=0)
-        self.assertFalse(self.opened()["can_give_back"])
-        with patch(AI_CONFIGURED, return_value=True), self.assertRaises(
-            frappe.ValidationError
+        for switches in (
+            {"ai_first_reply": 0, "purposes_on": 1, "ticket_every_conversation": 1},
+            # no receptionist: never the ERP support chat instead (the owner, 17 Dec 2026)
+            {"ai_first_reply": 1, "purposes_on": 0, "ticket_every_conversation": 1},
+            {"ai_first_reply": 1, "purposes_on": 1, "ticket_every_conversation": 0},
         ):
-            messages.give_back_to_ai(self.chat)
-        self.assertEqual(self.row().status, "Open")
+            with self.subTest(**switches):
+                enable_chatwoot_bridge(messages_section=1, **switches)
+                self.assertFalse(self.opened()["can_give_back"])
+                with patch(AI_CONFIGURED, return_value=True), self.assertRaises(
+                    frappe.ValidationError
+                ):
+                    messages.give_back_to_ai(self.chat)
+                self.assertEqual(self.row().status, "Open")
 
     def test_a_chat_with_a_ticket_goes_with_its_ticket(self):
         from helpdesk.api import messages

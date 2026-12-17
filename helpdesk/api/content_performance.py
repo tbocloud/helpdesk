@@ -24,11 +24,10 @@ from helpdesk.api.performance import check_range, resolve_scope, sees_everyone
 from helpdesk.content_team import in_content_team
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     CLIENT_REVIEW,
-    DONE_TASK_STATUSES,
     TASK_ROLES,
     team_of,
 )
-from helpdesk.work_calendar import overdue_cutoff
+from helpdesk.work_calendar import counted_to, done_by, period_cutoff
 
 ROLES = tuple(TASK_ROLES)
 ON_TIME, LATE, MISSED = 100, 60, 0
@@ -71,6 +70,8 @@ def period_posts(start, end, customer: str | None = None) -> list[dict]:
             Post.designer,
             Post.marketer,
             Post.video_editor,
+            Post.campaign,
+            Post.client_decided_on,
         )
         .where(Post.publish_on[f"{start} 00:00:00":f"{end} 23:59:59"])
         .where(Post.status != "Cancelled")
@@ -130,12 +131,15 @@ def change_requests(post_names: list[str]) -> dict[str, int]:
     return counts
 
 
-def timing(post, today) -> str:
+def timing(post, today, upto=None) -> str:
     """How a post went: On time, Late, Missed, or Upcoming when not due yet.
 
-    By date, like Late: a post has until the end of its publish day.
+    By date, like Late: a post has until the end of its publish day. `upto`: the last day
+    counted (a past period's last day); a post published after it was not published then.
     """
-    if post.status == "Published":
+    if post.status == "Published" and not (
+        upto and post.published_on and getdate(post.published_on) > getdate(upto)
+    ):
         if post.published_on and getdate(post.published_on) > getdate(post.publish_on):
             return "Late"
         return "On time"
@@ -192,15 +196,17 @@ def summarise(posts: list[dict]) -> dict:
 
 
 def scored_posts(start, end, customer: str | None = None) -> list[dict]:
-    """The period's posts with their timing, change requests, score and team."""
-    today = getdate()
+    """The period's posts with their timing, change requests, score and team, as the
+    period ended (today while it runs)."""
+    today = period_cutoff(end)
+    upto = counted_to(end)
     raw = period_posts(start, end, customer)
     names = [p.name for p in raw]
     changes = change_requests(names)
     extras = extra_teams(names)
     posts = []
     for p in raw:
-        t = timing(p, today)
+        t = timing(p, today, upto)
         n = changes.get(p.name, 0)
         posts.append(
             {
@@ -215,6 +221,8 @@ def scored_posts(start, end, customer: str | None = None) -> list[dict]:
                 "changes": n,
                 "times_postponed": p.times_postponed or 0,
                 "score": score(t, n),
+                "campaign": " ".join((p.campaign or "").split()),
+                "client_decided": bool(p.client_decided_on),
                 "team": team_of(frappe._dict(p, extra_team=extras.get(p.name, []))),
             }
         )
@@ -494,24 +502,29 @@ def client_delivery(customer: str, start, end) -> dict:
     return {
         "summary": summarise(posts),
         "approvals": stages,
-        "tasks": open_tasks([p["name"] for p in posts]),
+        "tasks": open_tasks([p["name"] for p in posts], end),
     }
 
 
-def open_tasks(post_names: list[str]) -> dict:
-    """The posts' tasks not done yet, and how many of them are overdue (by the work
-    calendar, so a task due on a day off isn't overdue before the next working day)."""
+def open_tasks(post_names: list[str], end) -> dict:
+    """The posts' tasks not done by the period's end (now while it runs), and how many of
+    them are overdue (by the work calendar, so a task due on a day off isn't overdue before
+    the next working day)."""
     if not post_names:
         return {"pending": 0, "overdue": 0}
     Task = frappe.qb.DocType("Task")
-    rows = (
-        frappe.qb.from_(Task)
-        .select(Task.exp_end_date)
-        .where(Task.content_post.isin(post_names))
-        .where(Task.status.notin(DONE_TASK_STATUSES))
-        .run(as_dict=True)
-    )
-    cutoff = overdue_cutoff()
+    rows = [
+        r
+        for r in (
+            frappe.qb.from_(Task)
+            .select(Task.exp_end_date, Task.status, Task.completed_on)
+            .where(Task.content_post.isin(post_names))
+            .where(Task.status != "Cancelled")
+            .run(as_dict=True)
+        )
+        if not done_by(r.status, r.completed_on, end)
+    ]
+    cutoff = period_cutoff(end)
     return {
         "pending": len(rows),
         "overdue": sum(

@@ -1037,6 +1037,7 @@ const BOARD_FIELDS = [
   "marketer_hours",
   "published_on",
   "published_url",
+  "published_links",
   "times_postponed",
 ];
 const monthPosts = createResource({

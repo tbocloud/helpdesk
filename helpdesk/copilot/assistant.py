@@ -100,12 +100,12 @@ engineer, in a chat. You decide what they want; you never act yourself. Answer w
  "summary": for new_work, a short title of the problem (at most 12 words), or "",
  "question": for question, their question, or "",
  "hours": for snooze, how many hours if they say, else 0,
- "site": for press_status, press_backup, press_action, press_download or deploy_updates, the hosted site or bench they name, like "galom", "galom.tbo365.cloud" or "bench-0020", or "",
+ "site": for press_status, press_backup, press_action, press_download or deploy_updates, the hosted site or bench they name, like "galom", "galom.tbo365.cloud" or "bench-0020"; for new_site, the new site's name they want, like "acmeco"; or "",
  "files": for press_download, what they want: "database" unless they ask for files ("public", "private", or "files" for both), comma-separated, or "",
  "job": for press_job, the Press job they name, like "m39c6j6bbn", or "",
  "press_action": for press_action, one of "restart_bench" | "update_site" | "migrate_site" | "change_plan" | "deploy" | "restore" | "new_site", or "",
- "plan": for change_plan, the plan they name, or "",
- "apps": for deploy or deploy_updates, the app or apps they name, comma-separated as they name them, like "helpdesk" or "helpdesk, helpdesk_client"; "all" when they say all apps; else "",
+ "plan": for change_plan or new_site, the plan they name, or "",
+ "apps": for deploy, deploy_updates or new_site, the app or apps they name, comma-separated as they name them, like "helpdesk" or "helpdesk, helpdesk_client"; "all" when they say all apps; else "",
  "repo": for pull_request, the repository they name, like "helpdesk_client" or "tbocloud/helpdesk", or "",
  "pr": for pull_request, the pull request's number, like "6", or "",
  "pr_action": for pull_request, "merge" when they want it merged or taken live, else "status",
@@ -427,12 +427,8 @@ def keep(chat, replies: list[dict]) -> list[dict]:
         # a card about an action request that has no buttons of its own (the "Asked … to approve"
         # card): linked to the request, so it changes with it (actions.refresh_cards)
         action_approval = reply.pop("action_approval", None)
-        # a deploy asked while Press was busy: what Copilot follows for the person
-        follow = reply.pop("follow", None)
         if not reply.get("message"):
             links = {"action_approval": action_approval} if action_approval else {}
-            if follow:
-                links["action"] = json.dumps(follow, ensure_ascii=False)
             for action in reply.get("actions") or []:
                 if action.get("data", {}).get("approval"):
                     # an action's buttons name its HDS Action Approval under the same key as a
@@ -1230,11 +1226,17 @@ def press_reply(
         if kind == "press_action" and action == "deploy":
             target, problem = deploy_target(named)
         elif kind == "press_action" and action == "new_site":
+            # a form: the bench group and name, then the apps, plan and reason (Phase 45)
+            from helpdesk.copilot import press_new_site
+
             return [
-                text_card(
-                    _(
-                        "A new site needs its subdomain, bench group, apps and plan: ask for it from the desktop app, where the form is."
-                    )
+                press_new_site.form_card(
+                    user,
+                    {
+                        "site_name": named or "",
+                        "plan": str(intent.get("plan") or ""),
+                        "apps": ",".join(press_tools.names_of(intent.get("apps"))),
+                    },
                 )
             ]
         else:
@@ -1310,23 +1312,25 @@ def press_reply(
                 return [deploy_which_app(target)]
             extra["apps"] = apps
         with as_user(user):
-            asked = press_tools.run(
-                action, target, user, channel, extra=extra, follow_busy=True
-            )
+            asked = press_tools.run(action, target, user, channel, extra=extra)
     except (PressError, frappe.ValidationError, frappe.PermissionError) as e:
         frappe.clear_last_message()
         return [text_card(str(e), "warning")]
     also_known = alias_line(named, asked.get("for_site") or site_named)
-    if asked.get("busy"):
-        return [press_busy_card(asked, also_known)]
+    return [asked_card(user, asked, also_known)]
+
+
+def asked_card(user: str, asked: dict, also_known=()) -> dict:
+    """The answer to a Press request (press_tools.run): who was asked to approve it, or the open
+    request the person joined."""
     who = (
         frappe.utils.get_fullname(asked["approver"])
         if asked.get("approver")
         else _("the Agent Managers")
     )
     if asked.get("joined"):
-        return [already_asked_card(user, asked, who)]
-    return [
+        return already_asked_card(user, asked, who)
+    return (
         card(
             _("Asked {0} to approve: {1}").format(who, asked["title"]),
             [
@@ -1346,15 +1350,21 @@ def press_reply(
                     else []
                 ),
                 *(asked.get("overlap") or []),
-                _(
-                    "It runs as soon as they press Approve, and I will tell you how it went. The request expires in an hour."
+                (
+                    _(
+                        "Press is deploying {0} now: once they approve, this deploy waits for it and starts as soon as it finishes. I will tell you when it starts and how it went. The request expires in an hour."
+                    ).format(asked["target"])
+                    if asked.get("busy")
+                    else _(
+                        "It runs as soon as they press Approve, and I will tell you how it went. The request expires in an hour."
+                    )
                 ),
             ],
             facts=[(_("Approval"), asked["approval"])],
         )
         # the card changes with the request: approved, rejected (with the reason), expired
         | {"action_approval": asked["approval"]}
-    ]
+    )
 
 
 def named_site(named: str, text: str) -> str:
@@ -1393,35 +1403,6 @@ def alias_line(named: str, site: str | None) -> list[str]:
     return [
         _("{0} is the site {1} in Press (one of its domains).").format(address, site)
     ]
-
-
-def press_busy_card(asked: dict, also_known: list[str]) -> dict:
-    """A deploy asked while Press is deploying its bench group: no card for an approver (the owner,
-    9 Dec 2026); Copilot follows the running deploy and tells the person when it ends, with a
-    button to ask for what still has new code then (press_tools.tell_deploy_watchers)."""
-    from helpdesk.copilot import press_tools
-
-    what = ", ".join(asked.get("apps") or []) or _("the new code")
-    reply = card(
-        _("Press is already deploying {0}").format(asked["target"]),
-        [
-            *also_known,
-            _(
-                "No approval card was sent: a second deploy can't start while this one runs."
-            ),
-            _(
-                "I will tell you when it ends. If {0} still has new code then, you can ask for it with one button."
-            ).format(what),
-        ],
-        facts=[
-            (_("Bench group"), asked["target"]),
-            (_("Site"), asked.get("for_site")),
-        ],
-    )
-    reply["follow"] = press_tools.watch(
-        asked["target"], asked.get("for_site"), asked.get("apps")
-    )
-    return reply
 
 
 def already_asked_card(user: str, asked: dict, approver: str) -> dict:
@@ -2239,9 +2220,18 @@ def _press(user: str, channel: str, chat, verb: str, data: dict, inputs: dict) -
             verb == "action_approve",
             (inputs.get("reason") or "").strip(),
         )
+    if verb in ("new_site_start", "new_site_next", "new_site_ask"):
+        # the new-site form's buttons (Phase 45)
+        from helpdesk.copilot import press_new_site
+
+        return {
+            **press_new_site.press_form(user, channel, verb, data, inputs),
+            "card": None,
+        }
     if verb == "press_deploy":
-        # "Ask to deploy it" after a deploy that ran on Press: the same as asking in the chat, so
-        # an approver gets a card, or the person joins one already open
+        # "Ask to deploy it" on a "Deploy finished" card sent before 17 Dec 2026 (no new ones
+        # since: a deploy asked while Press deploys gets its approval card and waits): the same
+        # as asking in the chat, so an approver gets a card, or the person joins one already open
         intent = {
             "site": str(data.get("target") or ""),
             "press_action": "deploy",

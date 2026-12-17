@@ -3,7 +3,12 @@ import frappe
 from helpdesk import chat_messages, company_knowledge
 from helpdesk.adoption import can_see_adoption
 from helpdesk.api import customer_chats
-from helpdesk.api.work import can_see_overview
+from helpdesk.api.dm_report import can_see_report as can_see_dm_report
+from helpdesk.api.finance_report import can_see_report as can_see_finance_report
+from helpdesk.api.hr_report import can_see_report as can_see_hr_report
+from helpdesk.api.project_report import can_see_report as can_see_project_report
+from helpdesk.api.sales_report import can_see_head_report as can_see_sales_head_report
+from helpdesk.api.work import can_see_overview, can_see_team
 from helpdesk.content_team import (
     can_edit_content,
     can_work_tickets,
@@ -30,7 +35,7 @@ from helpdesk.sales_targets import (
     has_own_targets,
     hides_todays_calls,
 )
-from helpdesk.tasky.permissions import can_hand_over
+from helpdesk.tasky.permissions import can_hand_over, can_onboard
 from helpdesk.tasky.permissions import is_project_manager as tasky_is_project_manager
 from helpdesk.utils import agent_only, get_agent_name, get_agents_team
 from helpdesk.utils import is_agent as _is_agent
@@ -103,12 +108,28 @@ def get_user():
         "can_set_ticket_owner": can_set_ticket_owner(current_user),
         "can_see_overview": can_see_overview(current_user)
         and not is_content_only(current_user),
+        # the Overview and Team pages: the same people, and the Digital Marketing Head
+        "can_see_team": can_see_team(current_user)
+        and not is_content_only(current_user),
         "can_see_adoption": can_see_adoption(current_user),
         # the Handover page (helpdesk.api.employee_handover)
         "can_hand_over": can_hand_over(current_user),
+        # Settings → Agents and Invite employees, for HR (docs/employee-onboarding.md)
+        "can_onboard": can_onboard(current_user),
         "is_content_team": is_content_only(current_user),
         "is_dm_head": is_dm_head(current_user),
         "can_edit_content": can_edit_content(current_user),
+        # the Digital Marketing Head's monthly report (docs/dm-monthly-report.md)
+        "can_see_dm_report": can_see_dm_report(current_user),
+        # the HR and Finance monthly reports (docs/hr-monthly-report.md,
+        # docs/finance-monthly-report.md)
+        "can_see_hr_report": can_see_hr_report(current_user),
+        "can_see_finance_report": can_see_finance_report(current_user),
+        # the Sales Head report (docs/sales-reports.md); the Sales Employee report
+        # follows Leads
+        "can_see_sales_head_report": can_see_sales_head_report(current_user),
+        # the Project Head report (docs/project-head-report.md)
+        "can_see_project_report": can_see_project_report(current_user),
         # the only people who see the content calendar and content performance
         "in_content_team": in_content_team(current_user),
         # ERP Employees: no work Calendar either (and no Digital department, server side)

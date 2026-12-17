@@ -133,6 +133,8 @@ scheduler_events = {
         # 09:00: from the planning day on, next month's content plans
         "0 9 * * *": [
             "helpdesk.helpdesk.doctype.hd_content_package.hd_content_package.plan_upcoming_months",
+            # HR people hear of each work anniversary today (docs/hr-dashboard.md)
+            "helpdesk.api.hr_dashboard.notify_work_anniversaries",
         ],
         # 11:00: remind clients about posts waiting for approval, then alert the team
         "0 11 * * *": [

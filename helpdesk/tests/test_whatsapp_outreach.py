@@ -366,13 +366,17 @@ class TestIncoming(WhatsAppCase):
         self.last_ai.assert_not_called()
         self.assertEqual(self.graph.sent(), [], "the support AI never answers a lead")
         self.assertFalse(self.row().hd_ticket)
+        # the BD has it: it isn't handed to the people who answer Messages
+        self.assertNotEqual(self.row().status, "Open")
 
-    def test_a_chat_from_someone_else_carries_on_as_support(self):
+    def test_a_chat_from_someone_else_goes_to_a_person(self):
         self.crm.lead_answers["receive_whatsapp"] = {"matched": False}
         self.lead_says("Hi, I need help with my invoice")
         self.assertEqual(len(self.erp_calls("receive_whatsapp")), 1)
-        self.last_ai.assert_called()
-        self.assertEqual(self.graph.sent()[0]["text"]["body"], "Hello, how can I help?")
+        # purposes off: never the ERP support chat (the owner, 17 Dec 2026)
+        self.assertEqual(self.row().status, "Open")
+        self.last_ai.assert_not_called()
+        self.assertEqual(self.graph.sent(), [])
 
     def test_another_accounts_chats_are_not_asked_about(self):
         other = connect_whatsapp(f"WA other {self.cid}")

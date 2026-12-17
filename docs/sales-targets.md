@@ -282,10 +282,14 @@ decrypt), so the reason shows once, on the card, and not as toasts too.
 | `won` Leads won | `totals.won` | — |
 | `contacted` Leads contacted | `totals.contacted`: a call, note, email, stage change or follow-up done | — |
 | `new_leads` New leads | `totals.new` | — |
+| `positive` Positive / Interested | `totals.positive`: leads that entered Positive / Interested in the month (stage log), each once, even if moved on since (2026-12-14) | — |
+| `follow_up_required` Follow-up required | `totals.follow_up_required`: leads that entered Follow-up Required in the month, the same way (2026-12-14) | — |
 | `meeting_rate` Meeting rate | meetings ÷ contacted × 100 | `7 ÷ 40 × 100 = 17.5%` |
 | `win_rate` Win rate | won ÷ (won + lost) × 100 | `2 ÷ (2 + 2) × 100 = 50%` |
 
-A rate with nothing to divide by is "nothing to count yet", not 0%.
+A rate with nothing to divide by is "nothing to count yet", not 0%. A figure the ERP site doesn't send (a TBO Smart older than it;
+the two stage counts need tbocloud/tbo_smart `feat/TASK-2026-00010-stage-targets`) is also
+"nothing to count yet", not 0.
 
 **Where a person stands** (`progressOf` in `salesTargets.ts`), with every sum under **How it's
 counted** on the card:
