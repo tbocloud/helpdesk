@@ -337,6 +337,38 @@ class TestHrDashboard(FrappeTestCase):
         self.assertIn("Omid Other (Sales) completes 2 years", notices[0].message)
         self.assertEqual(notices[0].link, "/reports/hr-dashboard")
 
+    def test_hr_managers_hear_a_week_ahead(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        frappe.get_doc("User", WORKER).add_roles("HR User")
+        soon = add_days(add_years(self.today, -3), 7)
+        self.crm.employee_rows = [
+            {
+                "name": "HR-EMP-OTHER",
+                "employee_name": "Omid Other",
+                "department": "Sales",
+                "date_of_joining": soon,
+                "status": "Active",
+            },
+            {
+                "name": "HR-EMP-LATER",
+                "employee_name": "Later Joiner",
+                "date_of_joining": add_days(add_years(self.today, -1), 8),
+                "status": "Active",
+            },
+        ]
+        hr_dashboard.notify_work_anniversaries()
+        hr_dashboard.notify_work_anniversaries()
+        notices = frappe.get_all(
+            "HD Notification",
+            filters={"dedupe_key": ("like", "work-anniversary-soon:%")},
+            fields=["user_to", "message"],
+        )
+        # the HR Manager only, once, and not yet for an anniversary 8 days away
+        self.assertEqual([n.user_to for n in notices], [HR])
+        self.assertIn("Omid Other (Sales) completes 3 years", notices[0].message)
+        self.assertIn("in 7 days", notices[0].message)
+
     def test_no_notice_without_hr_people(self):
         self.crm.employee_rows = [
             {

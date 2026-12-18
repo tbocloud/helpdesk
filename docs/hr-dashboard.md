@@ -340,6 +340,12 @@ rules): "Omid Other (Sales) completes 2 years at work today: joined 16-12-2024."
 to the dashboard. `dedupe_key` `work-anniversary:<employee>:<year>` sends one per person a
 year, however often the job runs.
 
+**A week ahead** (asked for on 2026-12-18): each HR Manager (not HR Users) also gets one notice
+when an anniversary is up to seven days away (`SOON_DAYS`): "Omid Other (Sales) completes 2
+years at work in 7 days, on Fri 25 Dec: joined 25-12-2024.", once per employee and year
+(`work-anniversary-soon:<employee>:<year>`). It is sent from seven days before; a day the job
+missed still gets it within the week, with the days left.
+
 An anniversary is the joining day in a later year: none in the year someone joined; a 29
 February joiner's is 28 February in other years (`anniversary_on`).
 
@@ -351,7 +357,7 @@ February joiner's is 28 February in other years (`anniversary_on`).
 today's leave and logged time, upcoming leave, balances for people without leave, an
 employee without a hub account, employee leave with and without the ERP site, no salaries in the department rows,
 anniversaries (and the leap day and first-year rules), the notice once and only to HR
-people, recruitment, payroll only with salary access, the appraisal cycle in progress,
+people, the week-ahead notice once and only to HR Managers, recruitment, payroll only with salary access, the appraisal cycle in progress,
 leave waiting without reasons, a site without HRMS or access, reads through TBO Smart as
 the person, an older TBO Smart, the cache and Refresh, the roles; HR's work through TBO
 Smart as the person, a decision forgetting the parts, a stage list with the ERP address,
