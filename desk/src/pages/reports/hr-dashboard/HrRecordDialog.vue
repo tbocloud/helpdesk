@@ -32,35 +32,76 @@
       <div
         v-for="field in fields"
         :key="field.fieldname"
-        :class="WIDE.has(field.fieldtype) ? 'sm:col-span-2' : ''"
+        :class="WIDE_TYPES.has(field.fieldtype) ? 'sm:col-span-2' : ''"
       >
-        <HrLinkField
-          v-if="field.fieldtype === 'Link'"
+        <HrFormField
           v-model="values[field.fieldname]"
-          :doctype="field.options!"
-          :label="field.label"
-          :required="!!field.reqd"
+          :field="field"
           :filters="linkFilters(field)"
-          :can-create="field.can_create"
-          @create="setup = field"
-        />
-        <FormControl
-          v-else-if="field.fieldtype === 'Check'"
-          type="checkbox"
-          :label="field.label"
-          :model-value="!!values[field.fieldname]"
-          @update:model-value="values[field.fieldname] = $event ? 1 : 0"
-        />
-        <FormControl
-          v-else
-          v-model="values[field.fieldname]"
-          :type="inputType(field)"
-          :label="field.label"
-          :required="!!field.reqd"
-          :description="field.description ?? undefined"
-          :options="selectOptions(field)"
+          @create="setup = { field, into: values }"
         />
       </div>
+
+      <!-- rows the record is made of, as the desk's grid fills them (an expense claim's
+           expenses): one block per row -->
+      <section
+        v-for="table in tables"
+        :key="table.fieldname"
+        class="flex flex-col gap-3 sm:col-span-2"
+        :aria-label="table.label"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-base font-medium text-ink-gray-9">
+            {{ table.label }}
+            <span v-if="table.reqd" class="text-danger" aria-hidden="true"
+              >*</span
+            >
+          </h3>
+          <p
+            v-if="tableTotal(table)"
+            class="font-mono text-sm tabular-nums text-ink-gray-7"
+          >
+            {{ __("Total {0}", tableTotal(table)!) }}
+          </p>
+        </div>
+        <fieldset
+          v-for="(row, index) in rows[table.fieldname]"
+          :key="index"
+          class="grid grid-cols-1 gap-3 rounded-lg border border-outline-gray-2 p-3 sm:grid-cols-3"
+        >
+          <legend class="sr-only">
+            {{ __("{0} {1}", table.label, index + 1) }}
+          </legend>
+          <div
+            v-for="field in table.fields"
+            :key="field.fieldname"
+            :class="WIDE_TYPES.has(field.fieldtype) ? 'sm:col-span-3' : ''"
+          >
+            <HrFormField
+              v-model="row[field.fieldname]"
+              :field="field"
+              @create="setup = { field, into: row }"
+            />
+          </div>
+          <div class="flex justify-end sm:col-span-3">
+            <Button
+              variant="ghost"
+              :label="__('Remove')"
+              :aria-label="__('Remove {0} {1}', table.label, index + 1)"
+              @click="rows[table.fieldname].splice(index, 1)"
+            >
+              <template #prefix>
+                <LucideTrash2 class="size-4" aria-hidden="true" />
+              </template>
+            </Button>
+          </div>
+        </fieldset>
+        <Button class="w-fit" :label="__('Add a row')" @click="addRow(table)">
+          <template #prefix>
+            <LucidePlus class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
+      </section>
     </form>
     <p
       v-if="saveError"
@@ -74,7 +115,7 @@
     <HrRecordDialog
       v-if="setup"
       v-model:open="setupOpen"
-      :doctype="setup.options!"
+      :doctype="setup.field.options!"
       @created="picked"
     />
 
@@ -108,26 +149,20 @@ import {
   Button,
   createResource,
   Dialog,
-  FormControl,
   LoadingIndicator,
   toast,
 } from "frappe-ui";
 import { computed, reactive, ref, watch } from "vue";
-import HrLinkField from "./HrLinkField.vue";
-
-type FormField = {
-  fieldname: string;
-  label: string;
-  fieldtype: string;
-  options: string | null;
-  reqd: number;
-  default: string | null;
-  description: string | null;
-  /** a Link field whose record may be made on the spot */
-  can_create?: boolean;
-  /** {field: value or {field: a field of this form}} the linked record must have */
-  link_filters?: Record<string, unknown> | null;
-};
+import LucidePlus from "~icons/lucide/plus";
+import LucideTrash2 from "~icons/lucide/trash-2";
+import HrFormField from "./HrFormField.vue";
+import {
+  isFilled,
+  startValue,
+  WIDE_TYPES,
+  type FormField,
+  type FormTable,
+} from "./hrForm";
 
 const props = defineProps<{
   doctype: string;
@@ -137,10 +172,10 @@ const props = defineProps<{
 const open = defineModel<boolean>("open", { required: true });
 const emit = defineEmits<{ (e: "created", name: string): void }>();
 
-const WIDE = new Set(["Small Text", "Text", "Long Text"]);
-const NUMBERS = new Set(["Int", "Float", "Currency", "Percent"]);
+type Row = Record<string, any>;
 
 const values = reactive<Record<string, any>>({});
+const rows = reactive<Record<string, Row[]>>({});
 const saveError = ref("");
 const submitting = ref(false);
 
@@ -151,11 +186,14 @@ const form = createResource({
     from_doctype: props.fromDoctype,
     from_name: props.fromName,
   }),
-  onSuccess(data: { fields: FormField[] }) {
+  onSuccess(data: { fields: FormField[]; tables?: FormTable[] }) {
     for (const key of Object.keys(values)) delete values[key];
-    for (const f of data.fields) {
-      values[f.fieldname] =
-        f.fieldtype === "Check" ? Number(f.default ?? 0) : f.default ?? "";
+    for (const key of Object.keys(rows)) delete rows[key];
+    for (const f of data.fields) values[f.fieldname] = startValue(f);
+    for (const table of data.tables ?? []) {
+      rows[table.fieldname] = [];
+      // a record that needs rows starts with one to fill
+      if (table.reqd) addRow(table);
     }
   },
 });
@@ -170,17 +208,39 @@ watch(
 );
 
 const fields = computed<FormField[]>(() => form.data?.fields ?? []);
+const tables = computed<FormTable[]>(() => form.data?.tables ?? []);
 const submittable = computed(() => !!form.data?.submittable);
 const ready = computed(
   () =>
     fields.value.length > 0 &&
-    fields.value.every(
-      (f) =>
-        !f.reqd ||
-        f.fieldtype === "Check" ||
-        `${values[f.fieldname] ?? ""}`.trim()
-    )
+    fields.value.every((f) => isFilled(f, values[f.fieldname])) &&
+    tables.value.every((table) => {
+      const filled = rows[table.fieldname] ?? [];
+      return (
+        (!table.reqd || filled.length > 0) &&
+        filled.every((row) =>
+          table.fields.every((f) => isFilled(f, row[f.fieldname]))
+        )
+      );
+    })
 );
+
+function addRow(table: FormTable) {
+  rows[table.fieldname].push(
+    Object.fromEntries(table.fields.map((f) => [f.fieldname, startValue(f)]))
+  );
+}
+
+/** The rows' sum of the table's first amount, for a claim's total; none without one. */
+function tableTotal(table: FormTable) {
+  const amount = table.fields.find((f) => f.fieldtype === "Currency");
+  if (!amount) return null;
+  const sum = (rows[table.fieldname] ?? []).reduce(
+    (total, row) => total + (Number(row[amount.fieldname]) || 0),
+    0
+  );
+  return sum ? sum.toLocaleString() : null;
+}
 
 /** The field's filters with this form's values put in: none for a value not chosen yet. */
 function linkFilters(field: FormField) {
@@ -196,7 +256,8 @@ function linkFilters(field: FormField) {
   return out;
 }
 
-const setup = ref<FormField | null>(null);
+/** the setup record being made on the spot: its field, and the values or row it goes in */
+const setup = ref<{ field: FormField; into: Row } | null>(null);
 const setupOpen = computed({
   get: () => !!setup.value,
   set: (isOpen) => {
@@ -204,25 +265,7 @@ const setupOpen = computed({
   },
 });
 function picked(name: string) {
-  if (setup.value) values[setup.value.fieldname] = name;
-}
-
-function inputType(field: FormField) {
-  if (field.fieldtype === "Select") return "select";
-  if (WIDE.has(field.fieldtype)) return "textarea";
-  if (field.fieldtype === "Date") return "date";
-  if (field.fieldtype === "Datetime") return "datetime";
-  if (field.fieldtype === "Time") return "time";
-  if (NUMBERS.has(field.fieldtype)) return "number";
-  if (field.fieldtype === "Phone") return "tel";
-  return "text";
-}
-
-function selectOptions(field: FormField) {
-  if (field.fieldtype !== "Select") return undefined;
-  return (field.options ?? "")
-    .split("\n")
-    .map((o) => ({ label: o || __("—"), value: o }));
+  if (setup.value) setup.value.into[setup.value.field.fieldname] = name;
 }
 
 const create = createResource({
@@ -248,7 +291,7 @@ function save(submit: boolean) {
   saveError.value = "";
   create.submit({
     doctype: props.doctype,
-    values: { ...values },
+    values: { ...values, ...rows },
     submit: submit ? 1 : 0,
     from_doctype: props.fromDoctype,
     from_name: props.fromName,
