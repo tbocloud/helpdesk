@@ -177,6 +177,20 @@ function hrStep(step: HrStepKey, label: string, icon: Component): NavItem {
   };
 }
 
+/** Leave: its dashboard, its record types' lists, and every employee's balances (HrLeave)
+ * after the allocations. */
+function leaveStep(): NavItem {
+  const item = hrStep("leave", __("Leave"), LucidePlane);
+  const children = [...(item.children ?? [])];
+  const after = children.findIndex((c) => c.label === __("Leave Allocation"));
+  children.splice(after + 1, 0, {
+    id: "HrLeave",
+    label: __("Leave balances"),
+    to: { name: "HrLeave" },
+  });
+  return { ...item, children };
+}
+
 export const agentNavAreas: NavArea[] = [
   {
     id: "home",
@@ -675,7 +689,7 @@ export const agentNavAreas: NavArea[] = [
         items: [
           hrStep("employees", __("Employees"), LucideUsers),
           hrStep("attendance", __("Attendance & shifts"), LucideClock),
-          { ...hrStep("leave", __("Leave"), LucidePlane), also: ["HrLeave"] },
+          leaveStep(),
           hrStep("timesheets", __("Timesheets"), LucideCalendarCheck),
         ],
       },
