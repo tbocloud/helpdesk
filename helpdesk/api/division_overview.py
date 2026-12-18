@@ -49,6 +49,15 @@ def get_division_cards(
 
 
 @frappe.whitelist()
+def get_division_sales(
+    from_date: str | None = None,
+    to_date: str | None = None,
+    fresh: int | str = 0,
+) -> dict:
+    return overview_data.division_sales(from_date, to_date, fresh)
+
+
+@frappe.whitelist()
 def get_division_dashboard(
     division: str, from_date: str | None = None, to_date: str | None = None
 ) -> dict:

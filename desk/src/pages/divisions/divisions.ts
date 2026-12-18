@@ -419,3 +419,74 @@ export function siteHealth(site: DivisionCard["site"]): {
     ? { label: `${site.name} · ${when}`, tone: null }
     : { label: __("{0} · sync off, {1}", site.name, when), tone: "warning" };
 }
+
+/** The money a division's won deals bring in (helpdesk.division_overview.division_sales). */
+export interface DivisionMoney {
+  proposals_value: number;
+  won_value: number;
+  advances: number;
+  to_collect: number;
+  overdue: number;
+}
+
+/** One division's sales, money and team activity for the period, in its site currency. */
+export interface DivisionSalesRow {
+  name: string;
+  division_name: string;
+  country: string;
+  currency: string;
+  /** site currency → reporting currency */
+  rate: number;
+  /** its members' won value targets of the period's months */
+  target: number;
+  won_value: number;
+  won: number;
+  new: number;
+  contacted: number;
+  calls: number;
+  talk_seconds: number;
+  meetings_held: number;
+  quotations_sent: number;
+  follow_ups_overdue: number;
+  /** null while its site can't read the whole site's money (TBO Smart to update) */
+  money: DivisionMoney | null;
+  /** why the site couldn't be read; its figures are then unknown, not zero */
+  error: string | null;
+}
+
+export interface DivisionSalesPerson {
+  user: string;
+  full_name: string;
+  division: string;
+  division_name: string;
+  currency: string;
+  won: number;
+  won_value: number;
+  reporting_won_value: number;
+  new: number;
+  calls: number;
+}
+
+export interface DivisionSales {
+  from_date: string;
+  to_date: string;
+  months: string[];
+  /** the reporting currency of `totals`' amounts */
+  currency: string | null;
+  divisions: DivisionSalesRow[];
+  /** every division read together; null when none could be read */
+  totals: Record<
+    | "won_value"
+    | "target"
+    | "won"
+    | "new"
+    | "calls"
+    | "contacted"
+    | "follow_ups_overdue"
+    | "advances"
+    | "to_collect"
+    | "overdue",
+    number | null
+  >;
+  top_people: DivisionSalesPerson[];
+}
