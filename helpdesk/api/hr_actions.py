@@ -6,15 +6,20 @@ the hub keeps nothing but forgets the person's cached HR parts after a change.""
 
 import frappe
 
-from helpdesk.api.hr_dashboard import HR_API, forget_parts
+from helpdesk.api.hr_dashboard import HR_API, forget_parts, not_deployed_message
 from helpdesk.api.hr_report import require_access
 from helpdesk.divisions import crm_client
-from helpdesk.integrations.crm.leads import call
+from helpdesk.integrations.crm.leads import LeadsNotDeployedError, call
 
 
 def hr_call(method: str, post: bool = False, **params):
     require_access()
-    return call(method, post=post, api=HR_API, **params)
+    try:
+        return call(method, post=post, api=HR_API, **params)
+    except LeadsNotDeployedError:
+        # call's message speaks of Leads; this is an HR page
+        frappe.clear_last_message()
+        frappe.throw(not_deployed_message(), exc=LeadsNotDeployedError)
 
 
 @frappe.whitelist()

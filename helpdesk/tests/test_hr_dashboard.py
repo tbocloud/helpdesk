@@ -7,6 +7,7 @@ from frappe.utils import add_days, add_years, getdate, today
 
 from helpdesk.api import hr_actions, hr_dashboard, hr_leave
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
+from helpdesk.integrations.crm.leads import LeadsNotDeployedError
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     FakeCRM,
@@ -380,6 +381,15 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(listed["erp_url"], self.crm.base)
         self.assertEqual(self.crm.lead_calls[-1][2]["doctype"], "Job Opening")
         self.assertIn("tbo_smart.api.hub_hr.get_hr_list", self.crm.lead_paths)
+
+    def test_an_older_tbo_smart_says_so_for_hr_not_leads(self):
+        self.crm.lead_answers["get_hr_list"] = CRMError(
+            "no", 417, "AttributeError: module has no attribute 'get_hr_list'"
+        )
+        with self.assertRaises(LeadsNotDeployedError) as raised:
+            run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
+        self.assertIn("for the HR pages", str(raised.exception))
+        self.assertNotIn("Leads", str(raised.exception))
 
     def test_hr_work_is_only_for_hr(self):
         with self.assertRaises(frappe.PermissionError):

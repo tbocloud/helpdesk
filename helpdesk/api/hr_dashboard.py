@@ -558,7 +558,7 @@ def get_part(part: str) -> dict:
         answer["erp_url"] = crm_client().base
     except LeadsNotDeployedError:
         frappe.clear_last_message()
-        return {"error": _("The ERP site needs the latest TBO Smart for the HR pages.")}
+        return {"error": not_deployed_message()}
     except LeadsError as e:
         frappe.clear_last_message()
         return {"error": str(e)}
@@ -1105,3 +1105,9 @@ READERS = {
     "leave_requests": leave_requests,
     **hr_steps.READERS,
 }
+
+
+def not_deployed_message() -> str:
+    """What an HR page says when the ERP site's TBO Smart lacks the hub HR call it made,
+    instead of the Leads wording `call` gives."""
+    return _("The ERP site needs the latest TBO Smart for the HR pages.")

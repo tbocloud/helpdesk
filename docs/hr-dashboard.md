@@ -65,7 +65,8 @@ card shows a skeleton, then its data or the reason (`HrPartState.vue`): an error
 Retry, "HRMS isn't installed" (`get_hr_rows` answers `{missing: true}`), "The ERP site
 didn't allow this" (a 403: the person lacks HR Manager, HR User or System Manager there),
 or "The ERP site needs the latest TBO Smart for the HR pages" (its TBO Smart has no
-`hub_hr`). `HrSite.rows` sends the fields and filters as JSON; TBO Smart answers only the
+`hub_hr`, or not the call made). The stage lists, forms and decisions (`hr_actions.hr_call`)
+say the same, not `call`'s Leads wording. `HrSite.rows` sends the fields and filters as JSON; TBO Smart answers only the
 fields the site has, since HRMS versions differ, and never private text (reasons,
 descriptions, grievance details, bank and pay details). A part is kept in Redis for 5
 minutes per person and division (`hr_dashboard:<part>:<division>:<user>`), since each
