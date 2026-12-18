@@ -120,9 +120,9 @@ so with an empty table every job runs as before. A change applies from the job's
 
 | Job | Who calls it |
 |---|---|
-| `triage` | `triage.py`, `api/ticket_ai.py`, the Chatwoot chat answer |
+| `triage` | `triage.py`, `api/ticket_ai.py`, the customer chat's answer (`chatwoot_bridge.py`) |
 | `draft` | `ai_suggestion.py`, `kb_drafts.py`, `content_topics.py`, `api/content.py` |
-| `summary` | `work_summary.py`, `team_dashboard.py`, `team_insights.py`, `home_plan.py`, `repeat_issues.py`, `standup.py`, the Chatwoot transcript summary |
+| `summary` | `work_summary.py`, `team_dashboard.py`, `team_insights.py`, `home_plan.py`, `repeat_issues.py`, `standup.py`, the customer chat's transcript summary |
 | `task` | `task_descriptions.py`, `task_estimates.py` |
 | `chat` | the staff assistant (Teams and the Copilot panel) and the customer chat (the ERP chat and TBO Chat's bot) |
 | `investigate`, `fix`, `review` | the TBO Copilot worker (below) |

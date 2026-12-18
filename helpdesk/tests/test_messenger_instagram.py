@@ -468,7 +468,9 @@ class TestWhatComesIn(PageCase):
             ],
         )
         self.assertEqual(self.download.calls, [])
-        self.assertIn("isn't served", self.kept(message["mid"])[0].files[0].note)
+        self.assertIn(
+            "isn't on Meta's servers", self.kept(message["mid"])[0].files[0].note
+        )
 
     def test_a_reply_a_reaction_a_tap_and_a_quick_reply(self):
         first = self.says("Do you do VAT returns?")

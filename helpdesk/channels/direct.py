@@ -6,8 +6,7 @@
 Out: `DirectSender`, the base of each channel's sender (36.3 to 36.5 write its `deliver`).
 - each message it sends gets our message number, and the channel's own id when it gives one;
 - **a note is never sent**: it stays in TBO Support;
-- status, team and labels are our own row's, which the caller sets: there is nothing to tell the
-  channel;
+- the status is our own row's, which the caller sets: there is nothing to tell the channel;
 - the chat's history is its kept messages.
 
 In: an adapter turns its webhook into the shape with `customer_message` and `receipt`, which find
@@ -34,8 +33,8 @@ MIN_PHONE_DIGITS = 7
 
 class DirectSender:
     """The base of a directly connected channel's sender: `account` is its HD Messaging Account.
-    A subclass writes `deliver`. Like ChatwootSender, it never raises: a failure answers None,
-    with `last_error` in words."""
+    A subclass writes `deliver`. It never raises: a failure answers None, with `last_error` in
+    words."""
 
     connection = ""
 
@@ -83,14 +82,6 @@ class DirectSender:
         """Our own row is the chat's status (the caller sets it): nothing to tell the channel."""
         return None
 
-    def assign_team(self, chat, team_id: int, as_ai: bool = False):
-        """Chatwoot's teams only: the Messages ticket's team does this job."""
-        return None
-
-    def set_labels(self, chat, labels: list[str]):
-        """Chatwoot's labels only."""
-        return None
-
     def history(self, chat) -> list[dict]:
         """The chat's kept messages, in the shape."""
         from helpdesk.ai_receptionist import stored_messages
@@ -114,6 +105,22 @@ class UnconnectedSender(DirectSender):
             title=self.last_error,
             message=f"{CONVERSATION} {chat.row.name}",
         )
+        return None
+
+
+class ChatwootHistorySender(DirectSender):
+    """A chat Chatwoot carried, kept as history since Chatwoot was switched off (phase 36.6b):
+    nothing goes out, in words, and the AI doesn't answer on it. The customer's next message on a
+    direct channel takes the chat over (`open_conversation`), and it is sent on as usual then."""
+
+    connection = channels.CHATWOOT
+
+    @property
+    def can_answer_as_ai(self) -> bool:
+        return False
+
+    def deliver(self, chat, text, files=None, template=None):
+        self.last_error = channels.chatwoot_history_text()
         return None
 
 
