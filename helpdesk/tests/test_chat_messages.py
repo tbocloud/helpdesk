@@ -1289,6 +1289,43 @@ class TestAfterTheWindow(TicketsCase):
         self.assertTrue(self.chat().post_agent_reply("<p>We fixed it.</p>"))
         self.assertEqual(self.api.posted()[-1], "We fixed it.")
 
+    def as_chatwoots_old_chat(self):
+        # Chatwoot carried it until 36.6b: its sender sends nothing (TestChatwootsOldChats)
+        frappe.db.set_value("HD Chat Conversation", self.row().name, "connection", "")
+
+    def history_notes(self):
+        return [n for n in self.notes() if "Not delivered on WhatsApp" in n]
+
+    def test_on_a_chat_chatwoot_carried_the_note_gives_that_reason(self):
+        # the template is set and found; Chatwoot being off is why it can't go
+        self.with_template()
+        self.as_chatwoots_old_chat()
+        before = len(self.api.sent())
+        self.assertFalse(
+            self.chat().post_agent_reply("<p>We fixed it.</p>", author="Administrator")
+        )
+        self.assertEqual(len(self.api.sent()), before)
+        notes = self.history_notes()
+        self.assertEqual(len(notes), 1)
+        self.assertIn("Chatwoot, which is switched off", notes[0])
+        self.assertNotIn("ticket update template", notes[0])
+
+    def test_in_the_window_a_chat_chatwoot_carried_notes_the_reply(self):
+        self.close_window(hours=5)
+        self.as_chatwoots_old_chat()
+        chat = self.chat()
+        self.assertFalse(
+            chat.post_agent_reply("<p>We fixed it.</p>", author="Administrator")
+        )
+        self.assertEqual(chat.last_outcome, "noted")
+        notes = self.history_notes()
+        self.assertEqual(len(notes), 1)
+        self.assertIn("Chatwoot, which is switched off", notes[0])
+        self.assertIn("We fixed it.", notes[0])
+        # the same reply again (a job tried twice): never the same note twice
+        self.chat().post_agent_reply("<p>We fixed it.</p>", author="Administrator")
+        self.assertEqual(len(self.history_notes()), 1)
+
 
 class TestTicketChat(TicketsCase):
     """Phase 39: the ticket page shows the chat a ticket came from (get_ticket_chat)."""

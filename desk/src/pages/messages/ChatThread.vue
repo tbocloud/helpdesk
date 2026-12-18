@@ -231,23 +231,24 @@
             class="mb-2 rounded-lg bg-surface-amber-1 px-3 py-2 text-p-sm text-ink-gray-8"
           >
             {{
-              isWhatsApp
+              !chat?.window?.direct
+                ? __(
+                    "The 24-hour window closed {0}. This chat was in Chatwoot, which is switched off: it goes on here when they write again. You can still add an internal note.",
+                    closedWhen
+                  )
+                : isWhatsApp
                 ? __(
                     "The 24-hour window closed {0}. WhatsApp takes only an approved template now. You can still add an internal note.",
                     closedWhen
                   )
-                : chat?.window?.direct
-                ? __(
+                : __(
                     "The 24-hour window closed {0}. Instagram and Facebook take no more replies from here: reply by email. You can still add an internal note.",
                     closedWhen
                   )
-                : __(
-                    "The 24-hour window closed {0}. This chat was in Chatwoot, which is switched off: it goes on here when they write again. You can still add an internal note.",
-                    closedWhen
-                  )
             }}
+            <!-- a chat Chatwoot carried is history: nothing, a template neither, goes out on it -->
             <Button
-              v-if="isWhatsApp"
+              v-if="isWhatsApp && chat?.window?.direct"
               class="mt-2"
               size="sm"
               variant="solid"

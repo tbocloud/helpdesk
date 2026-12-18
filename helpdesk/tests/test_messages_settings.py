@@ -7,7 +7,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, now_datetime
-from frappe.utils.password import set_encrypted_password
+from frappe.utils.password import get_decrypted_password, set_encrypted_password
 
 from helpdesk import chat_messages, chatwoot_bridge
 from helpdesk.patches.v16_0_3 import chatwoot_settings_removed
@@ -505,6 +505,8 @@ class TestChatwootsSettingsLeave(FrappeTestCase):
         settings = chatwoot_settings_removed.SETTINGS
         for field in ("api_access_token", "platform_api_token"):
             set_encrypted_password(settings, settings, "old-secret", field)
+        # Microsoft 365 mail sign-in's secret stays with the settings
+        set_encrypted_password(settings, settings, "mail-secret", "mail_client_secret")
         for field, value in (
             ("base_url", "https://chat.example.com"),
             ("sso_enabled", "1"),
@@ -517,7 +519,19 @@ class TestChatwootsSettingsLeave(FrappeTestCase):
 
         chatwoot_settings_removed.execute()
 
-        self.assertFalse(frappe.db.exists("__Auth", {"doctype": settings}))
+        self.assertFalse(
+            frappe.db.exists(
+                "__Auth",
+                {
+                    "doctype": settings,
+                    "fieldname": ("in", chatwoot_settings_removed.SECRETS),
+                },
+            )
+        )
+        self.assertEqual(
+            get_decrypted_password(settings, settings, "mail_client_secret"),
+            "mail-secret",
+        )
         left = frappe.db.sql(
             "select field from tabSingles where doctype = %s and field in %s",
             (settings, ("base_url", "sso_enabled")),

@@ -36,10 +36,12 @@ With it on:
 - **Delivery receipts** (message updated) move a message's status forward only: Sent → Delivered → Read. Failed
   keeps Meta's reason, for example the 24 hours having passed.
 - **Files** are copied into private Files by a background job (`chat_messages.copy_files`):
-  - **only from TBO Chat:** the file's address must be on Chatwoot's own host (the setting's base URL), so a message
-    can never make TBO Support fetch another address;
-  - **redirects:** at most 3 are followed, each only to Meta's media servers (36.6b; until then also to Chatwoot's
-    host or a host in the site config `chat_file_hosts`). Any other redirect is refused, and the file keeps a note;
+  - **only from known places:** a direct channel's file is fetched by its own connection (WhatsApp's media id,
+    a website visitor's upload, a mail's attachment: `chat_messages.MEDIA_FETCHERS`); any other address must be on
+    Meta's media servers, so a message can never make TBO Support fetch another address. (Until 36.6b, files on
+    Chatwoot's own host or a host in the site config `chat_file_hosts` were fetched too.)
+  - **redirects:** at most 3 are followed, each only to Meta's media servers. Any other redirect is refused, and the
+    file keeps a note;
   - **size:** at most *Largest file to keep* (25 MB by default); a bigger file keeps a note;
   - **Instagram story mentions:** no media is kept, only a note (Meta's rule);
   - **locations:** kept as a map link.
@@ -398,8 +400,12 @@ All of these are in **HD Chatwoot Settings** (`/app/hd-chatwoot-settings`), each
 - **In Messages:** its messages are kept and get Messages tickets;
 - **AI replies:** the AI answers its new chats first (where TBO AI is the inbox's agent bot).
 
-**Load inboxes** (the button at the top of the form; `helpdesk.api.messages.load_inboxes`, System Managers) reads the
-account's inboxes from TBO Chat (`GET /inboxes`):
+**Since 36.6b** each HD Messaging Account adds and names its own row when it is saved, and removes it when it is
+deleted; the Chatwoot inboxes' rows stay for the history. The rest of this part is how the table was filled until
+36.6b.
+
+**Load inboxes** (until 36.6b, which removes it: the button at the top of the form;
+`helpdesk.api.messages.load_inboxes`, System Managers) read the account's inboxes from TBO Chat (`GET /inboxes`):
 - inboxes already in the table keep their ticks; their names are refreshed;
 - new inboxes start with both ticks on, except email inboxes, which start with both off;
 - inboxes TBO Chat no longer has leave the table;
@@ -408,8 +414,9 @@ account's inboxes from TBO Chat (`GET /inboxes`):
 **The rule** (`chat_messages.inbox_switch`), decided for this step:
 - **An empty table:** every inbox is in Messages and has the AI, except email inboxes. support@ reaches TBO Support
   through its own email account already, and its TBO Chat inbox also gets the Grafana alert mails.
-- **A table with rows is the list:** an inbox missing from it is out of Messages and has no AI until *Load inboxes*
-  adds it. A new inbox in TBO Chat therefore changes nothing until someone looks at it.
+- **A table with rows is the list:** an inbox missing from it is out of Messages and has no AI until it is added (by
+  *Load inboxes* until 36.6b; since then by its HD Messaging Account). A new inbox therefore changes nothing until
+  someone looks at it.
 - **The table applies while *Keep messages in TBO Support* is on.** With that switch off, the AI answers in every bot
   inbox, as before.
 
@@ -1142,7 +1149,8 @@ last wrote: WhatsApp takes only an approved template now."
 
 **Templates and outreach:**
 - WhatsApp outreach sends from the account when HD Chatwoot Settings → **WhatsApp inbox ID** is the account's
-  **Channels Row** number (Settings → TBO Chat → WhatsApp outreach); otherwise it goes through Chatwoot as before;
+  **Channels Row** number (Settings → TBO Chat → WhatsApp outreach). Until 36.6b it otherwise went through Chatwoot;
+  since 36.6b nothing is sent without that account (see 36.6b, "WhatsApp outreach");
 - the lead's chat is found or made in TBO Support (`start_chat`: nothing is asked of Meta, an old Chatwoot chat is
   taken over by the number; the ids the ERP remembers are Chatwoot's and are not needed), the message is kept in
   Messages at once, and its ticks reach the ERP as before;
@@ -1449,9 +1457,33 @@ copy's worker stopped. Needs `bench migrate`.
 ### 36.6b Chatwoot out of the code (built, held)
 
 On its own branch (`feature/TASK-2026-00010-chatwoot-removal`; on main, `feature/TASK-2026-00010-chatwoot-out-main`). It is deployed only after every live channel has
-moved to its direct connection and the last copy of Chatwoot's history (36.6a) has run. Needs `bench migrate`.
+moved to its direct connection and the last copy of Chatwoot's history (36.6a) has run cleanly. Needs `bench migrate`.
 Deploy it in the same window as Chatwoot is switched off: staff sign-in to Chatwoot and the removal of leavers
 from it go with this step ([chatwoot-sso.md](chatwoot-sso.md), "Deploy 36.6b together with switching Chatwoot off").
+
+**Before the deploy, in this order** (on the code live before 36.6b):
+1. **A backup of the live site.** Keep it until step 6 is done.
+2. **Stop new Chatwoot deliveries.** In Chatwoot, delete the account webhook that points at the hub
+   (`helpdesk.api.chatwoot.account_webhook`) and detach the TBO AI agent bot from its inboxes (its outgoing URL is
+   `helpdesk.api.chatwoot.bot_webhook`). From then on nothing new arrives from Chatwoot.
+3. **Drain what Chatwoot already delivered.** `/app/hd-chatwoot-event`, *Webhook* `account` or `bot`: wait until no
+   row is **Queued** or **Processing** (the 5-minute `requeue_lost_events` picks up lost ones). Open any **Failed**
+   row from the last days and decide: each is a delivery the hub never kept. 36.6b's code can't read these two
+   sources any more (`adapter_for` refuses them), so a row left Queued would only fail after the deploy.
+4. **The last copy of the history**, after step 2 so nothing arrives behind it: Settings → TBO Chat → Chatwoot's
+   history → *Copy again*, and wait for **Done**.
+5. **A clean report.** *Done* only means the list of conversations was read to its end: a conversation that failed
+   is listed and the copy goes on. Open HD Chatwoot Settings → `history_report`: `failed_count` must be **0** (else
+   *Copy again* until it is; each run retries the failed ones) and `error` empty.
+6. **Files left on Chatwoot.** `files_not_copied` in the report counts files of messages this run copied that
+   couldn't be kept (bigger than *Largest file to keep*, or not served). A message kept earlier (by the bridge, or a
+   previous run) is skipped by *Copy again* before its files are looked at, so its missing files are not counted:
+   find them in HD Chat Message File rows with a `source_url` on Chatwoot's host and no `file`. After 36.6b these
+   files are never fetched (only Meta's servers are), and their links die with the server. If any count isn't 0,
+   decide before the server stops: they stay in the server's snapshot.
+
+Then deploy 36.6b with `bench migrate` and a desk build, move the WhatsApp app's callback to the hub, and stop the
+Chatwoot server with a snapshot kept.
 
 **What goes:**
 - the Chatwoot webhooks (`helpdesk.api.chatwoot`) and the Chatwoot client, sender and adapter
@@ -1474,7 +1506,10 @@ from it go with this step ([chatwoot-sso.md](chatwoot-sso.md), "Deploy 36.6b tog
 **A chat Chatwoot carried** (its row has no connection, or "Chatwoot") is history:
 - it shows in Messages, as its Channels row (an inbox of Chatwoot) says;
 - nothing can be sent on it, and the AI does not answer on it. The reply box says "This chat was in Chatwoot, which
-  is switched off: it goes on here when they write again." An internal note can still be added;
+  is switched off: it goes on here when they write again." An internal note can still be added. Its thread shows
+  that notice first and no *Send a template* button;
+- a reply or an update from its linked Support ticket is not sent either, inside the window or after it: the ticket
+  gets a note "Not delivered on …" with the same reason (`note_undelivered`), never "no template is set";
 - the person's next message on a direct channel takes the chat over, as in 36.3 to 36.5.
 
 **WhatsApp outreach** sends only from the WhatsApp account whose inbox is the *WhatsApp inbox ID* (36.3). Without

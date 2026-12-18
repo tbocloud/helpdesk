@@ -31,8 +31,9 @@ Never paste a token or secret into chat, a ticket or a document: only into the H
    test number from part A. It makes an HD Messaging Account for the number and points the test number's webhook at
    demo-tbo.
 2. **Website:** `/app/hd-messaging-account/new`, Connection **Website**, *Website Addresses*
-   `https://demo-tbo.tbocloud.in`, tick **Enabled**, Save (`docs/messages.md`, "36.5"). To chat as a visitor, open
-   `https://demo-tbo.tbocloud.in/api/method/helpdesk.api.website_chat.test_page?key=<its key>` in a private window.
+   `https://demo-tbo.tbocloud.in`, tick **Enabled**, Save (`docs/messages.md`, "36.5"). To chat as a visitor, open a
+   private window, sign in to demo-tbo there as a System Manager (the test page is for System Managers only), then
+   open `https://demo-tbo.tbocloud.in/api/method/helpdesk.api.website_chat.test_page?key=<its key>`.
 3. Optional: a test Facebook Page and its Instagram account (`docs/messages.md`, "36.4").
 
 ## Part C: the settings on demo-tbo

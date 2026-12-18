@@ -67,6 +67,13 @@ WhatsApp**, then **Mark sent**).
   in words, or `manual` when there is no WhatsApp account or no template, which leaves the message
   Approved with the Open WhatsApp button. The contact id is empty: a direct chat has none. The ids
   the ERP remembers from Chatwoot are ignored; the number finds the chat.
+- **No WhatsApp account at all.** Without the account (or with automatic sending off) approving
+  does not ask the ERP to send: the message is Approved with the Open WhatsApp button straight
+  away. Messages the ERP had already queued for sending are different: `send_pending` stops before
+  it reads the queue, so they are neither sent nor reported `manual`; they stay queued in the ERP
+  and go out (or come back `manual`) at the next minute after the account is connected. Until 36.6b
+  such a queue went through Chatwoot; after 36.6b is deployed, connect the WhatsApp account first,
+  or withdraw the queued messages (`cancel_outreach`) if they should not go out late.
 - **Replies.** Meta's webhook (`helpdesk.api.meta_messages.whatsapp`) verifies every delivery (the
   `X-Hub-Signature-256` of the app secret) exactly as for support chats, and a delivery Meta sends
   again is handled once. A message in the WhatsApp inbox is kept in Messages and first offered to `whatsapp_outreach.on_incoming`, which sends it to the ERP
@@ -93,9 +100,11 @@ WhatsApp**, then **Mark sent**).
    wording intact and means a first message can never be rejected for its content.
 3. **Setup gaps fall back to manual, never to a lost message**: no inbox, no template, or the
    switch off all leave **Open WhatsApp** as today.
-4. **Templates are read from Meta** (the WhatsApp Business Account's template list, every page) and
-   can also be typed by hand; one sync pass puts templates Meta no longer approves out of use. They
-   are read again daily.
+4. **Templates are read from Meta** (the WhatsApp Business Account's template list, page by page,
+   100 a page, at most 20 pages: `MAX_TEMPLATE_PAGES` in `helpdesk/channels/whatsapp.py`) and can
+   also be typed by hand; one sync pass puts templates Meta no longer approves out of use. They are
+   read again daily. An account with more than 2,000 templates is read only to the 20th page, and an
+   approved template past it would be put out of use: raise the limit before an account gets there.
 5. **Ids**: the chat's conversation number is kept on the lead (ERP custom fields), the message
    number and the template on the outreach message. Leads that were written to through Chatwoot keep
    Chatwoot's ids; the number still finds their chat.

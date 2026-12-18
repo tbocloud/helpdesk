@@ -1159,6 +1159,10 @@ class ChatConversation:
         finally:
             self.person_replying = False
         if posted is None:
+            if not channels.is_direct(self.row):
+                # a chat Chatwoot carried (36.6b) sends nothing, window or not: the ticket says so
+                self.note_undelivered(text)
+                self.last_outcome = "noted"
             return False
         self.keep_posted(posted, author, sender_type)
         self.last_outcome = "posted"
@@ -1259,11 +1263,15 @@ class ChatConversation:
         )
 
     def note_undelivered(self, text: str):
-        """A note on the ticket: what could not reach the customer, and why."""
+        """A note on the ticket: what could not reach the chat, and why."""
         if not self.row.hd_ticket:
             return
         channel = CHANNEL_LABELS.get(self.row.channel or "", self.row.channel or "")
-        if self.row.channel == "Channel::Whatsapp":
+        history = not channels.is_direct(self.row)
+        if history:
+            # not the window nor a missing template: Chatwoot, which carried it, is switched off
+            why = channels.chatwoot_history_text()
+        elif self.row.channel == "Channel::Whatsapp":
             why = _(
                 "the 24-hour window closed and no ticket update template is set (Settings → TBO Chat)"
             )
@@ -1277,7 +1285,7 @@ class ChatConversation:
         # Instagram and Facebook allow nothing automatic after the window (docs/messages.md)
         heading = (
             ""
-            if self.row.channel == "Channel::Whatsapp"
+            if history or self.row.channel == "Channel::Whatsapp"
             else "<p><strong>{}</strong></p>".format(
                 escape_html(_("Chat window closed. Update by email."))
             )
