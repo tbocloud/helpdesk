@@ -8311,6 +8311,275 @@ def make_hrms_rows(today) -> dict[str, list[dict]]:
     }
 
 
+def make_hrms_journey_rows(today) -> dict[str, list[dict]]:
+    """HRMS on the ERP site for the employee journey's steps (helpdesk.api.hr_steps), around
+    `today`, for FakeCRM.hr_rows (no Employee Transfer or Travel Request doctype):
+    - Employees: Anu (Delivery) active, three years in five days' time, a birthday in
+      three days; Bala (Sales) joining today with probation ending in ten days, onboarding
+      with one task overdue; Cy (Sales) leaving today, with a separation under way and an
+      unpaid full and final statement.
+    - A promotion today and one four months ago; today's attendance: Anu present and late,
+      Bala absent; one shift request waiting.
+    - Two training events today, the completed one with feedback but no result; one
+      programme scheduled.
+    - Grievances: one open (its subject is private), one resolved today, one invalid.
+    - Expense claims today: one draft, one approved, one rejected; an advance paid out and
+      not settled; an employee loan disbursed.
+    - A goal past its end date, one performance feedback in draft, and an additional
+      salary this month (another cancelled)."""
+    from frappe.utils import add_days, add_months, add_years, getdate
+
+    today = getdate(today)
+
+    def employee(name, employee_name, department, status, joined, **more):
+        return {
+            "name": name,
+            "employee_name": employee_name,
+            "department": department,
+            "designation": "Executive",
+            "status": status,
+            "date_of_joining": joined,
+            "date_of_birth": None,
+            "relieving_date": None,
+            "final_confirmation_date": None,
+            **more,
+        }
+
+    return {
+        "Employee": [
+            employee(
+                "EMP-ANU",
+                "Anu",
+                "Delivery",
+                "Active",
+                add_years(add_days(today, 5), -3),
+                date_of_birth=add_years(add_days(today, 3), -30),
+            ),
+            employee(
+                "EMP-BALA",
+                "Bala",
+                "Sales",
+                "Active",
+                today,
+                final_confirmation_date=add_days(today, 10),
+            ),
+            employee(
+                "EMP-CY",
+                "Cy",
+                "Sales",
+                "Left",
+                add_years(today, -5),
+                relieving_date=today,
+            ),
+        ],
+        "Employee Onboarding": [
+            {
+                "name": "ONB-BALA",
+                "employee": "EMP-BALA",
+                "employee_name": "Bala",
+                "department": "Sales",
+                "date_of_joining": today,
+                "boarding_status": "Pending",
+                "project": "PROJ-ONB",
+                "docstatus": 0,
+            },
+            {
+                "name": "ONB-DONE",
+                "employee_name": "Anu",
+                "boarding_status": "Completed",
+                "project": "PROJ-DONE",
+                "docstatus": 1,
+            },
+        ],
+        "Task": [
+            {
+                "name": "T-LATE",
+                "project": "PROJ-ONB",
+                "status": "Open",
+                "exp_end_date": add_days(today, -1),
+            },
+            {
+                "name": "T-DONE",
+                "project": "PROJ-ONB",
+                "status": "Completed",
+                "exp_end_date": add_days(today, -1),
+            },
+        ],
+        "Employee Promotion": [
+            {
+                "name": "PROM-NOW",
+                "employee": "EMP-ANU",
+                "employee_name": "Anu",
+                "promotion_date": today,
+                "docstatus": 1,
+            },
+            {
+                "name": "PROM-OLD",
+                "employee": "EMP-ANU",
+                "employee_name": "Anu",
+                "promotion_date": add_months(today, -4),
+                "docstatus": 1,
+            },
+        ],
+        "Attendance": [
+            {
+                "name": "ATT-ANU",
+                "employee": "EMP-ANU",
+                "employee_name": "Anu",
+                "attendance_date": today,
+                "status": "Present",
+                "late_entry": 1,
+                "docstatus": 1,
+            },
+            {
+                "name": "ATT-BALA",
+                "employee": "EMP-BALA",
+                "employee_name": "Bala",
+                "attendance_date": today,
+                "status": "Absent",
+                "docstatus": 1,
+            },
+            {
+                "name": "ATT-OLD",
+                "employee": "EMP-BALA",
+                "employee_name": "Bala",
+                "attendance_date": add_days(today, -1),
+                "status": "Present",
+                "docstatus": 1,
+            },
+        ],
+        "Shift Request": [
+            {"name": "SR-WAIT", "employee_name": "Anu", "docstatus": 0},
+            {"name": "SR-DONE", "employee_name": "Anu", "docstatus": 1},
+        ],
+        "Training Event": [
+            {
+                "name": "EV-NEXT",
+                "event_name": "Security basics",
+                "start_time": f"{today} 10:00:00",
+                "event_status": "Scheduled",
+                "docstatus": 0,
+            },
+            {
+                "name": "EV-DONE",
+                "event_name": "Onboarding day",
+                "start_time": f"{today} 09:00:00",
+                "event_status": "Completed",
+                "docstatus": 1,
+            },
+        ],
+        "Training Program": [
+            {"name": "PRG-ON", "status": "Scheduled"},
+            {"name": "PRG-OFF", "status": "Completed"},
+        ],
+        "Training Result": [{"training_event": "EV-OTHER", "docstatus": 1}],
+        "Training Feedback": [{"training_event": "EV-DONE", "docstatus": 1}],
+        "Employee Grievance": [
+            {
+                "name": "GRV-OPEN",
+                "raised_by": "EMP-ANU",
+                "employee_name": "Anu",
+                "subject": "A private matter",
+                "date": add_days(today, -2),
+                "status": "Open",
+                "docstatus": 0,
+            },
+            {
+                "name": "GRV-DONE",
+                "raised_by": "EMP-BALA",
+                "employee_name": "Bala",
+                "status": "Resolved",
+                "resolution_date": today,
+                "docstatus": 1,
+            },
+            {"name": "GRV-NO", "status": "Invalid", "docstatus": 1},
+        ],
+        "Expense Claim": [
+            {
+                "name": "EXP-DRAFT",
+                "employee_name": "Anu",
+                "posting_date": today,
+                "total_claimed_amount": 1200,
+                "approval_status": "Draft",
+                "docstatus": 0,
+            },
+            {
+                "name": "EXP-OK",
+                "employee_name": "Anu",
+                "posting_date": today,
+                "approval_status": "Approved",
+                "docstatus": 1,
+            },
+            {
+                "name": "EXP-NO",
+                "employee_name": "Bala",
+                "posting_date": today,
+                "approval_status": "Rejected",
+                "docstatus": 0,
+            },
+        ],
+        "Employee Advance": [
+            {
+                "name": "ADV-OPEN",
+                "employee_name": "Anu",
+                "posting_date": today,
+                "advance_amount": 5000,
+                "pending_amount": 5000,
+                "status": "Paid",
+                "docstatus": 1,
+            },
+            {"name": "ADV-DONE", "status": "Claimed", "docstatus": 1},
+        ],
+        "Loan": [
+            {
+                "name": "LOAN-1",
+                "applicant_type": "Employee",
+                "applicant_name": "Anu",
+                "status": "Disbursed",
+                "docstatus": 1,
+            }
+        ],
+        "Employee Separation": [
+            {
+                "name": "SEP-CY",
+                "employee": "EMP-CY",
+                "employee_name": "Cy",
+                "boarding_status": "In Process",
+                "resignation_letter_date": add_days(today, -30),
+                "docstatus": 0,
+            }
+        ],
+        "Full and Final Statement": [
+            {
+                "name": "FNF-CY",
+                "employee_name": "Cy",
+                "status": "Unpaid",
+                "docstatus": 0,
+            },
+            {"name": "FNF-OLD", "status": "Paid", "docstatus": 1},
+        ],
+        "Goal": [
+            {
+                "name": "GOAL-LATE",
+                "status": "In Progress",
+                "end_date": add_days(today, -2),
+                "is_group": 0,
+            },
+            {
+                "name": "GOAL-DONE",
+                "status": "Completed",
+                "end_date": add_days(today, -2),
+                "is_group": 0,
+            },
+        ],
+        "Employee Performance Feedback": [{"name": "EPF-1", "docstatus": 0}],
+        "Additional Salary": [
+            {"name": "ADS-1", "payroll_date": today, "docstatus": 1},
+            {"name": "ADS-OFF", "payroll_date": today, "docstatus": 2},
+        ],
+    }
+
+
 def make_project_finance(hub_project: str, amount: float, paid: float, due) -> dict:
     """What TBO Smart's hub_reports.get_project_finance answers: `hub_project` is a Fixed
     project worth `amount` with one invoice for all of it, `paid` of it received and the

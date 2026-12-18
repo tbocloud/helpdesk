@@ -15,6 +15,7 @@ from helpdesk.test_utils import (
     hold_commits,
     make_hd_leave,
     make_hr_data,
+    make_hrms_journey_rows,
     make_hrms_rows,
     make_project,
     make_timesheet,
@@ -324,6 +325,134 @@ class TestHrDashboard(FrappeTestCase):
         run_as_user(HR, hr_dashboard.refresh)
         self.part("recruitment")
         self.assertGreater(len(self.crm.hr_reads), reads)
+
+    # --- the employee journey's steps (helpdesk.api.hr_steps) ------------------------
+
+    def journey(self, name):
+        self.crm.hr_rows = {
+            **make_hrms_rows(self.today),
+            **make_hrms_journey_rows(self.today),
+        }
+        return self.part(name)
+
+    def test_onboarding(self):
+        data = self.journey("onboarding")
+        self.assertEqual(
+            data["counts"],
+            {"joining": 1, "in_progress": 1, "tasks_overdue": 1, "probation_ending": 1},
+        )
+        self.assertEqual(data["rows"]["onboarding"][0]["tasks_overdue"], 1)
+        self.assertEqual(data["chart"][-1]["value"], 1)
+        self.assertEqual(len(data["chart"]), 12)
+
+    def test_employees_without_birth_dates(self):
+        data = self.journey("employees")
+        self.assertEqual(
+            data["counts"],
+            {"active": 2, "promotions": 1, "transfers": None, "anniversaries": 1},
+        )
+        self.assertEqual(
+            {r["label"]: r["value"] for r in data["chart"]}, {"Delivery": 1, "Sales": 1}
+        )
+        self.assertEqual(data["anniversaries"]["rows"][0]["years"], 3)
+        for row in data["rows"]["employees"]:
+            self.assertNotIn("date_of_birth", row)
+
+    def test_attendance_today(self):
+        counts = self.journey("attendance")["counts"]
+        self.assertEqual(
+            counts,
+            {"present": 1, "absent": 1, "late": 1, "marked": 2, "shift_requests": 1},
+        )
+
+    def test_training_follow_up(self):
+        counts = self.journey("training")["counts"]
+        self.assertEqual(
+            counts,
+            {"this_month": 2, "programs": 1, "results_due": 1, "feedback_due": 0},
+        )
+
+    def test_engagement_keeps_birth_years_and_grievance_subjects_back(self):
+        data = self.journey("engagement")
+        counts = data["counts"]
+        self.assertEqual(
+            (
+                counts["birthdays"],
+                counts["grievances_open"],
+                counts["grievances_resolved"],
+            ),
+            (1, 1, 1),
+        )
+        birthday = data["rows"]["birthdays"][0]
+        self.assertEqual(birthday["in_days"], 3)
+        self.assertEqual(getdate(birthday["date"]).year, add_days(self.today, 3).year)
+        grievance = data["rows"]["grievances"][0]
+        self.assertNotIn("subject", grievance)
+        self.assertNotIn("A private matter", frappe.as_json(data))
+
+    def test_expenses_and_advances(self):
+        data = self.journey("expenses")
+        self.assertEqual(
+            data["counts"],
+            {
+                "claims_pending": 1,
+                "advances_outstanding": 1,
+                "travel_pending": None,
+                "loans": 1,
+            },
+        )
+        self.assertEqual(
+            {r["label"]: r["value"] for r in data["chart"]},
+            {"Draft": 1, "Approved": 1, "Rejected": 1},
+        )
+
+    def test_separation_and_attrition(self):
+        data = self.journey("separation")
+        # Anu and Cy were there a year ago, Anu and Bala are now: one leaver in two
+        self.assertEqual(
+            data["counts"],
+            {
+                "exits": 1,
+                "in_progress": 1,
+                "settlements_due": 1,
+                "attrition_pct": 50.0,
+            },
+        )
+        self.assertEqual(data["rows"]["exits"][0]["employee_name"], "Cy")
+
+    def test_goals_feedback_and_self_appraisals(self):
+        rows = {**make_hrms_rows(self.today), **make_hrms_journey_rows(self.today)}
+        rows["Appraisal"].append(
+            {
+                "name": "APR-DRAFT",
+                "employee": "cy",
+                "appraisal_cycle": "CYCLE-NOW",
+                "status": "Draft",
+                "docstatus": 0,
+            }
+        )
+        self.crm.hr_rows = rows
+        data = self.part("appraisals")
+        self.assertEqual(
+            (
+                data["in_progress"],
+                data["self_due"],
+                data["goals_off_track"],
+                data["feedback_open"],
+            ),
+            (1, 1, 1, 1),
+        )
+
+    def test_payroll_history_and_additional_salary(self):
+        self.erp(salaries=True)
+        data = self.journey("payroll")
+        self.assertEqual([p["net"] for p in data["history"]], [81000, 83000])
+        self.assertEqual(data["additional"], 1)
+
+    def test_a_step_without_its_doctypes_reads_dashes(self):
+        data = self.part("separation")
+        self.assertEqual(set(data["counts"].values()), {None})
+        self.assertEqual(data["erp_url"], self.crm.base)
 
     def test_roles_are_created(self):
         hr_dashboard.ensure_roles()
