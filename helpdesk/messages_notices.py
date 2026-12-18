@@ -218,10 +218,15 @@ def several_given_text(chats: list) -> str:
 # --- wrote again ------------------------------------------------------------------------------------
 
 
+# what is not a message written by the person or by staff: a note, an activity line
+NOT_WRITTEN = ("Note", "Activity")
+
+
 def on_message_kept(conversation: str, doc):
     """A message just kept (chat_messages.keep): after the person's own, the chat waits a minute
     for someone to open it (`tell_due`); a person's reply clears the wrote-again mark."""
-    if doc.kind not in ("Text", "Template"):
+    # a file, picture or voice note on its own counts too; only notes and activity lines don't
+    if doc.kind in NOT_WRITTEN:
         return
     if doc.direction == "In" and doc.sender_type == "Customer":
         later("due", conversation=conversation)
@@ -268,7 +273,7 @@ def tell_due(now: float | None = None):
                 "conversation": conversation,
                 "direction": "In",
                 "sender_type": "Customer",
-                "kind": ("in", ["Text", "Template"]),
+                "kind": ("not in", list(NOT_WRITTEN)),
             },
             "name",
             order_by="creation desc",

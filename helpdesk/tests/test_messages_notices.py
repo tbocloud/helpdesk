@@ -17,6 +17,7 @@ from frappe.utils import now_datetime, nowdate
 from helpdesk import inbox_purposes, messages_notices
 from helpdesk.api import messages as api
 from helpdesk.test_utils import (
+    CHATWOOT_TEST_URL,
     bot_cards,
     enable_chat_notifications,
     enable_teams_bot,
@@ -26,6 +27,7 @@ from helpdesk.test_utils import (
     make_team,
     make_ticket,
 )
+from helpdesk.tests.test_chat_messages import DOWNLOAD, FakeDownload
 from helpdesk.tests.test_inbox_purposes import PurposesCase, agent, reading
 
 NOTIFICATION = "HD Notification"
@@ -282,6 +284,28 @@ class TestWroteAgain(NoticesCase):
         self.committed()
         self.minute_later()
         self.assertEqual(len(bot_cards(self, self.bde_chat)), 1)
+
+    def test_a_file_on_its_own_counts_as_writing_again(self):
+        self.write(APPLYING)
+        self.minute_later()
+        cv = {
+            "id": 1,
+            "file_type": "file",
+            "data_url": f"{CHATWOOT_TEST_URL}/rails/active_storage/blobs/redirect/x/cv.pdf",
+        }
+        with patch(DOWNLOAD, FakeDownload(b"%PDF-1.4 fake")):
+            self.say(
+                "",
+                read=reading(self.jobs, 95),
+                message_id=self.mid + 1,
+                attachments=[cv],
+            )
+        self.committed()
+        self.minute_later()
+        self.assertEqual(
+            self.texts(self.hr_chat)[1:],
+            ["Anita Rao wrote again on WhatsApp. The reply window closes in 23 h."],
+        )
 
     def test_nothing_before_the_minute_one_after_it(self):
         self.write(APPLYING)
