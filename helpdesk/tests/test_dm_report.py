@@ -6,15 +6,19 @@ from helpdesk.api import dm_report
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     create_customer,
+    enable_meta,
+    enable_meta_insights,
     hold_commits,
     make_content_option,
     make_content_package,
     make_content_post,
     make_content_project,
     make_content_user,
+    make_daily_insight,
     make_department,
     make_dm_head,
     make_done_task,
+    make_insights_connection,
     make_project,
     make_spent_boost,
     make_task,
@@ -143,6 +147,34 @@ class TestDmReport(FrappeTestCase):
                 }
             ],
         )
+
+    def test_client_meta_is_the_month_of_the_clients_accounts(self):
+        enable_meta()
+        enable_meta_insights()
+        make_insights_connection(self.project, customer=CUSTOMER)
+        make_daily_insight(self.project, "Facebook", self.day(1), reach=100)
+        make_daily_insight(self.project, "Facebook", self.day(20), reach=50)
+        # the month before is only the comparison
+        make_daily_insight(self.project, "Facebook", add_days(self.first, -1), reach=7)
+
+        month = str(self.first)[:7]
+        meta = run_as_user(HEAD, lambda: dm_report.get_client_meta(month, CUSTOMER))
+        self.assertEqual([a["project"] for a in meta["accounts"]], [self.project])
+        facebook = next(
+            p for p in meta["social"]["platforms"] if p["platform"] == "Facebook"
+        )
+        self.assertEqual(facebook["current"]["reach"], 150)
+        self.assertEqual(len(meta["social"]["days"]), (self.last - self.first).days + 1)
+
+        create_customer("DM Report No Meta")
+        quiet = run_as_user(
+            HEAD, lambda: dm_report.get_client_meta(month, "DM Report No Meta")
+        )
+        self.assertEqual(quiet["accounts"], [])
+        self.assertIsNone(quiet["social"])
+
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(EMPLOYEE, lambda: dm_report.get_client_meta(month, CUSTOMER))
 
     def test_boost_spend_is_shared_by_the_days_in_each_month(self):
         post = self.post("Boosted", True)

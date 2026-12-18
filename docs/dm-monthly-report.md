@@ -11,11 +11,12 @@ the hub has no source for shows **N/A** with the reason (`UNAVAILABLE`), never a
 - Page: `desk/src/pages/content/ContentDmReport.vue` (route `ContentDmReport`,
   `/content/monthly-report`, sidebar Reports → **Digital Marketing report**, next to the HR and Finance reports), with its sections in
   `desk/src/pages/content/components/dm-report/` (`DmDepartmentSection`,
-  `DmClientsSection`, `DmTeamSection`) and its types and formatting in
+  `DmClientsSection`, `DmClientMeta`, `DmTeamSection`) and its types and formatting in
   `desk/src/pages/content/dmReport.ts`. The link keeps
   `?month=2026-12&section=team&client=…`. The three monthly reports are separate sidebar
   items, with no switcher on the pages.
-- API: `helpdesk/api/dm_report.py`: `get_report(month)`, `export_pdf(month)`.
+- API: `helpdesk/api/dm_report.py`: `get_report(month)`, `get_client_meta(month, customer)`,
+  `export_pdf(month)`.
 - Download: a slide deck (`dm_deck`), on the shared slide templates (`docs/sales-reports.md`).
 - Tests: `helpdesk/tests/test_dm_report.py` (factory `make_spent_boost` in `test_utils.py`).
 
@@ -70,6 +71,22 @@ the last sync), leads, revisions and who is on a task.
 to that client; sections 1 and 3 stay department-wide (section 1 says so), because the
 department score and the team's ratings are about everyone's work. The PDF is always the
 whole department.
+
+### Meta insights
+
+With one client picked, section 2 ends with that client's Instagram and Facebook numbers
+for the month, the same cards and charts as the Client report (`DmClientMeta.vue`, which
+shows the shared `components/MetaInsights.vue` and `components/MetaDefinitions.vue`; see
+`docs/client-report.md`): the summary, followers, reach, views, engagements and engagement
+rate against the days just before, the daily charts, follower growth, post formats,
+interactions, profile actions, best time to post, the Instagram audience and the top posts.
+`get_client_meta(month, customer)` reads them with `meta_insights.build_report` for the
+first to the last day of the month, after the report's own check (`require_access`), from
+the client's Meta connections the viewer may see (`visible_connections`), so a Digital
+department head reads them without being able to open the Client report. A client with no
+connection, or whose numbers are missing, gets the Client report's notices
+(`MetaAccountNotices`). **Open the Client report** opens it on the same client and month.
+The PDF doesn't carry these charts.
 
 **Drill-downs**: a number card (StatTile `action`), a person's name, a client card's Posts
 / Tasks / Boosts buttons and a campaign's name open a side panel (`SlideOver`) listing what
