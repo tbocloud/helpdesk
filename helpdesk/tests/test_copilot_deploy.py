@@ -11,7 +11,8 @@ import frappe
 from frappe.utils import get_datetime, get_system_timezone
 
 from helpdesk.api import copilot as api
-from helpdesk.copilot import deploy, fixes
+from helpdesk.copilot import build_line, deploy, fixes
+from helpdesk.copilot.press import PressError
 from helpdesk.test_utils import (
     FakePress,
     make_hd_pull_request,
@@ -184,18 +185,21 @@ class TestWhenAndWhere(DeployCase):
             self.cron()
         self.assertTrue(deploy._take_lock("TBO-DEP-NEXT"))
 
-    def test_a_deploy_that_cannot_start_moves_to_the_next_window(self):
-        self.press.deploy_in_progress = True
+    def test_a_deploy_that_cannot_start_for_its_own_reason_moves_to_the_next_window(
+        self,
+    ):
+        self.press.apps[0]["next_hash"] = OLD  # Press never offers the merged commit
         self.request(self.senior, "now", riyadh(22))
         self.cron(riyadh(22))
         request = frappe.get_doc(deploy.DEPLOY, self.current_run().deploy_request)
         self.assertEqual(request.status, "Waiting for Press")
+        self.assertIsNone(build_line.holder())
 
         self.cron(riyadh(23, 30))
         request.reload()
         self.assertEqual(request.status, "Scheduled")
         self.assertGreater(request.scheduled_for, riyadh(23, 30))
-        self.assertIn("already deploying", request.error)
+        self.assertIn("does not offer the merged commit", request.error)
 
     def test_cancel_before_it_starts_and_mark_deployed_waits_for_it(self):
         self.request(self.approver)
@@ -232,6 +236,195 @@ class TestWhenAndWhere(DeployCase):
         self.cron()
         self.assertTrue(self.press.deploys[0]["sites"][0]["skip_backups"])
         self.assertFalse(self.events("deploy_started")[-1]["backups"])
+
+
+GUARD = (
+    "Another deployment is in progress (Deploy Candidate DC-9 on bench-9). Only one deployment "
+    "can run at a time. Please try again after it finishes."
+)
+
+
+class TestOneBuildAtATime(DeployCase):
+    """Phase 46, plan v3 (the owner, 18 Dec 2026): when its time comes a fix deploy checks whether
+    any deploy is running; if one is, it waits until that finishes, with no time limit, and the
+    approver and the person who asked hear it once; then it starts, and they hear it started and
+    when it finished."""
+
+    def deploy_request(self):
+        return frappe.get_doc(deploy.DEPLOY, self.current_run().deploy_request)
+
+    def press_action_started(self, owner, since):
+        """A Press deploy action took its turn and started (press_tools does as much)."""
+        self.assertIsNone(build_line.turn(owner, since))
+        build_line.leave(owner)
+
+    def heard(self, words):
+        """What the approver and the person who asked were told that has `words`."""
+        return [a for a in self.notified if words in str(a[-1])]
+
+    def test_waiting_for_another_deploy_has_no_limit_and_is_told_once(self):
+        self.press.deploy_in_progress = True
+        self.request(self.senior, "now", riyadh(22))
+        self.cron(riyadh(22))
+        request = self.deploy_request()
+        self.assertEqual(request.status, "Waiting for Press")
+        self.assertEqual(request.error, "Press is already deploying this bench")
+        (told,) = self.heard("Another deploy is running now")
+        self.assertEqual(told[0], [self.approver, self.senior])
+        self.assertEqual(
+            told[-1],
+            f"Deploy {request.name}: Another deploy is running now. Yours starts as soon as it "
+            "finishes; no need to ask again.",
+        )
+
+        # past the hour a deploy's own reasons are allowed, and past two hours: it keeps waiting,
+        # and nobody hears it again
+        for moment in (riyadh(23, 30), riyadh(0, 5, days=1), riyadh(1, 0, days=1)):
+            self.cron(moment)
+        request.reload()
+        self.assertEqual(request.status, "Waiting for Press")
+        self.assertEqual(len(self.heard("Another deploy is running now")), 1)
+        self.assertEqual(len(self.events("deploy_waiting")), 1)
+
+        self.press.deploy_in_progress = False
+        self.cron(riyadh(1, 5, days=1))
+        request.reload()
+        self.assertEqual(request.status, "Deploying")
+        self.assertEqual(len(self.press.deploys), 1)
+        (started,) = self.heard("started on Press")
+        self.assertEqual(started[0], [self.approver, self.senior])
+        self.assertIn(
+            "for site1.example.com. Copilot tells you when it finishes.", started[-1]
+        )
+
+    def test_with_nothing_running_it_starts_at_once_then_both_hear_it_finished(self):
+        self.checked_site()
+        self.request(self.senior, "now", riyadh(22))
+        self.cron(riyadh(22))
+        self.assertEqual(self.deploy_request().status, "Deploying")
+        self.assertEqual(self.heard("Another deploy is running now"), [])
+        self.assertEqual(len(self.heard("started on Press")), 1)
+        self.press.finish("Success")
+        self.cron()
+        self.cron()
+        request = self.deploy_request()
+        self.assertEqual(request.status, "Succeeded")
+        (finished,) = self.heard("finished: live on")
+        self.assertEqual(finished[0], [self.approver, self.senior])
+        self.assertEqual(
+            finished[-1],
+            f"Deploy {request.name} finished: live on site1.example.com and checked.",
+        )
+
+    def test_a_deploy_running_on_another_bench_group_holds_it(self):
+        self.press.builds.append(
+            {"name": "DCB-9", "group": "bench-9", "status": "Running"}
+        )
+        self.request(self.senior, "now", riyadh(22))
+        self.cron(riyadh(22))
+        request = self.deploy_request()
+        self.assertEqual(request.status, "Waiting for Press")
+        self.assertEqual(request.error, "Press is building bench-9")
+        self.assertEqual(self.press.deploys, [])
+        self.press.builds[-1]["status"] = "Success"
+        self.cron()
+        self.assertEqual(len(self.press.deploys), 1)
+
+    def test_tonight_it_checks_when_its_time_comes(self):
+        self.press.builds.append(
+            {"name": "DCB-9", "group": "bench-9", "status": "Running"}
+        )
+        request = self.request(self.approver)  # tonight
+        self.assertEqual(request.status, "Scheduled")
+        self.assertEqual(self.heard("Another deploy is running now"), [])
+        self.cron(riyadh(21, 5))
+        self.assertEqual(self.deploy_request().status, "Waiting for Press")
+        self.assertEqual(len(self.heard("Another deploy is running now")), 1)
+
+    def test_the_guard_refusal_waits_and_tries_again(self):
+        self.press.refusal = PressError(417, GUARD)
+        self.request(self.senior, "now", riyadh(22))
+        self.cron(riyadh(22))
+        request = self.deploy_request()
+        self.assertEqual(request.status, "Waiting for Press")
+        self.assertEqual(request.error, "Press refused: " + GUARD)
+        self.assertIsNone(build_line.holder())  # a refused start holds nobody up
+        self.assertEqual(len(self.heard("Another deploy is running now")), 1)
+
+        self.cron(riyadh(23, 30))
+        self.assertEqual(self.deploy_request().status, "Waiting for Press")
+        self.assertEqual(len(self.heard("Another deploy is running now")), 1)
+
+        self.press.refusal = None
+        self.cron(riyadh(23, 35))
+        self.assertEqual(len(self.press.deploys), 1)
+        self.assertEqual(
+            build_line.holder(), build_line.fix_deploy(self.deploy_request().name)
+        )
+
+    def test_any_other_press_error_is_still_its_own_reason(self):
+        self.press.refusal = PressError(417, "Bench group bench-1 has no such app")
+        self.request(self.senior, "now", riyadh(22))
+        self.cron(riyadh(22))
+        request = self.deploy_request()
+        self.assertEqual(request.error, "Press: Bench group bench-1 has no such app")
+        self.assertEqual(self.heard("Another deploy is running now"), [])
+        self.cron(riyadh(23, 30))
+        self.assertEqual(self.deploy_request().status, "Scheduled")
+
+    def test_it_waits_while_a_press_deploy_action_builds_then_starts(self):
+        self.press_action_started("press:HDS-AA-1", riyadh(21))
+        self.request(self.senior, "now", riyadh(22))
+        self.cron(riyadh(22))
+        self.assertEqual(
+            self.deploy_request().error, "another Copilot deploy is building"
+        )
+        self.assertEqual(self.press.deploys, [])
+
+        build_line.free("press:HDS-AA-1")
+        self.cron()
+        self.assertEqual(len(self.press.deploys), 1)
+
+    def test_an_older_press_deploy_action_goes_first_whichever_path_it_came_by(self):
+        self.press_action_started("press:HDS-AA-1", riyadh(20))
+        build_line.wait("press:HDS-AA-2", riyadh(21))
+        self.request(self.senior, "now", riyadh(22))
+        self.cron(riyadh(22))
+        build_line.free("press:HDS-AA-1")
+        self.cron()  # nothing builds, but the action approved earlier is next
+        self.assertEqual(
+            self.deploy_request().error, "a deploy approved earlier goes first"
+        )
+        self.assertEqual(self.press.deploys, [])
+
+        self.press_action_started("press:HDS-AA-2", riyadh(21))
+        build_line.free("press:HDS-AA-2")
+        self.cron()
+        self.assertEqual(len(self.press.deploys), 1)
+
+    def test_it_holds_the_slot_until_press_updated_the_sites(self):
+        self.request(self.senior, "now", riyadh(22))
+        self.cron(riyadh(22))
+        request = self.deploy_request()
+        self.assertEqual(request.status, "Deploying")
+        self.assertEqual(build_line.holder(), build_line.fix_deploy(request.name))
+        self.assertTrue(build_line.turn("press:HDS-AA-1", riyadh(22, 1)))
+
+        self.cron()  # still building: the slot stays the deploy's
+        self.assertEqual(build_line.holder(), build_line.fix_deploy(request.name))
+
+        self.press.finish()
+        self.cron()
+        self.assertEqual(self.deploy_request().status, "Checking")
+        self.assertIsNone(build_line.turn("press:HDS-AA-1", riyadh(22, 1)))
+
+    def test_the_slot_is_freed_when_the_build_fails(self):
+        self.request(self.senior, "now", riyadh(22))
+        self.cron(riyadh(22))
+        self.press.fail_build()
+        self.cron()
+        self.assertEqual(self.deploy_request().status, "Failed")
+        self.assertIsNone(build_line.holder())
 
 
 class TestSharedBench(DeployCase):

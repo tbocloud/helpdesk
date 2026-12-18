@@ -17,7 +17,7 @@ from frappe.utils import get_datetime, get_fullname, now_datetime
 from frappe.utils.synchronization import filelock
 
 from helpdesk.api import copilot_press as api
-from helpdesk.copilot import actions, assistant, press_tools
+from helpdesk.copilot import actions, assistant, build_line, press_tools
 from helpdesk.copilot.press import PressError
 from helpdesk.test_utils import (
     create_agent,
@@ -113,6 +113,9 @@ class FakePress:
         self.calls = []
         # Press deploying the bench group: set once a deploy starts, as Press shows it
         self.deploying = False
+        # what Press answers a deploy or a bench restart while it is set (a PressError): Arun's
+        # one-deployment guard, or any other refusal (Phase 46)
+        self.refusal = None
         # sites still on an older bench of their group, with the apps a move would change
         self.behind = {}
         # a deploy's end as Press shows it: Press's answer to the deploy (the deploy candidate it
@@ -199,10 +202,14 @@ class FakePress:
         if method == "press.api.site.backup":
             return "Site Backup 48213"
         if method == "press.api.bench.restart":
+            if self.refusal:
+                raise self.refusal
             return None
         if method == "press.api.bench.deploy_information":
             return {**DEPLOY_INFO, "deploy_in_progress": self.deploying}
         if method == "press.api.bench.deploy_and_update":
+            if self.refusal:
+                raise self.refusal
             if self.deploying:
                 # Press's Bench Update refuses a second deploy of a deploying group
                 # (validate_pending_updates)
@@ -404,6 +411,10 @@ class PressCase(FrappeTestCase):
 
     def calls(self, method):
         return [args for m, args in self.press.calls if m == method]
+
+    def build_ended(self):
+        """Press finished the deploy holding Copilot's build slot (its follow frees it)."""
+        build_line.free(build_line.holder() or "-")
 
 
 class TestReads(PressCase):
@@ -1046,18 +1057,21 @@ class TestOneDeployAtATime(PressCase):
         approval = frappe.get_doc(actions.ACTION, asked["approval"])
         self.assertEqual(approval.status, "Approved")
         self.assertTrue(approval.waiting_since)
-        self.assertIn(
-            "Press is already deploying bench-group-1", approval.execution_log
+        self.assertEqual(approval.execution_log, build_line.waiting_text())
+        # the person who asked and the approver, in plain words; the reason to Infrastructure
+        for person in (self.one, self.senior):
+            (said,) = self.told(person)
+            self.assertIn(
+                "Another deploy is running now. Yours starts as soon as it finishes; no need to ask again.",
+                said,
+            )
+        expected = (
+            "A deploy of bench-group-1 waits until the deploy running now finishes (Press "
+            'is already deploying bench-group-1): "Deploy helpdesk to the site '
+            'galom.tbo365.cloud (bench group bench-group-1)", asked by '
+            f"{get_fullname(self.one)}. It starts by itself."
         )
-        (said,) = self.told(self.one)
-        self.assertIn("It starts as soon as that finishes", said)
-        self.assertEqual(
-            self.infra_told,
-            [
-                'A deploy of bench-group-1 waits for the one running now: "Deploy helpdesk to the site galom.tbo365.cloud (bench group bench-group-1)", asked by '
-                f"{get_fullname(self.one)}."
-            ],
-        )
+        self.assertEqual(self.infra_told, [expected])
         # the hourly expiry leaves it alone, and so does a minute with Press still busy
         actions.remind_and_escalate(now=frappe.utils.add_to_date(None, hours=2))
         press_tools.start_waiting_deploys()
@@ -1073,7 +1087,7 @@ class TestOneDeployAtATime(PressCase):
         (sent,) = self.calls("press.api.bench.deploy_and_update")
         self.assertEqual([a["app"] for a in sent["apps"]], ["helpdesk"])
         self.assertIn(
-            "Waited 0 min for the earlier deploy of bench-group-1.",
+            "Waited 0 min for the other deploy to finish.",
             approval.execution_log,
         )
 
@@ -1091,13 +1105,17 @@ class TestOneDeployAtATime(PressCase):
         third = self.ask(self.one, "demoerp.tbo365.cloud", ["helpdesk"])
         self.press.deploying = False
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        self.build_ended()
         self.assertTrue(press_tools._take_deploy_lock("bench-group-1", "someone-else"))
         # never taken twice, not even by the same request
         self.assertFalse(press_tools._take_deploy_lock("bench-group-1", "someone-else"))
         actions.decide(third["approval"], self.senior, True)
-        self.assertIn(
-            "another approved deploy of bench-group-1 is starting",
+        self.assertEqual(
             frappe.db.get_value(actions.ACTION, third["approval"], "execution_log"),
+            build_line.waiting_text(),
+        )
+        self.assertIn(
+            "another approved deploy of bench-group-1 is starting", self.infra_told[-1]
         )
         self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
 
@@ -1112,6 +1130,7 @@ class TestOneDeployAtATime(PressCase):
         # lock kept for a moment after its start has lapsed
         self.press.deploying = False
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        self.build_ended()
         brought = {
             **DEPLOY_INFO,
             "apps": [DEPLOY_INFO["apps"][0], DEPLOY_INFO["apps"][1]],
@@ -1131,6 +1150,7 @@ class TestOneDeployAtATime(PressCase):
         )
         self.press.deploying = False
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        self.build_ended()
         # the first deploy moved only galom: galom-test still runs the older bench (CodeRabbit,
         # PR #410), so the request is never called deployed; moving it is its own action
         self.press.behind = {"galom-test.tbo365.cloud": ["helpdesk"]}
@@ -1159,6 +1179,7 @@ class TestOneDeployAtATime(PressCase):
         actions.decide(again["approval"], self.senior, True)
         self.press.deploying = False
         frappe.cache().delete(press_tools._deploy_lock_key("bench-group-1"))
+        self.build_ended()
         brought = {**DEPLOY_INFO, "apps": DEPLOY_INFO["apps"][:2]}
         with patch(f"{__name__}.DEPLOY_INFO", brought):
             press_tools.start_waiting_deploys()
@@ -1207,8 +1228,9 @@ class TestOneDeployAtATime(PressCase):
         self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
         approval = frappe.get_doc(actions.ACTION, asked["approval"])
         self.assertEqual(approval.status, "Approved")
+        self.assertEqual(approval.execution_log, build_line.waiting_text())
         self.assertIn(
-            "another approved deploy of bench-group-1 took over", approval.execution_log
+            "another approved deploy of bench-group-1 took over", self.infra_told[-1]
         )
         # neither renewed nor freed by the request that lost it
         held = frappe.cache().get(key)
@@ -1237,8 +1259,10 @@ class TestOneDeployAtATime(PressCase):
         approval = frappe.get_doc(actions.ACTION, asked["approval"])
         self.assertEqual(approval.status, "Approved")
         self.assertTrue(approval.waiting_since)
+        self.assertEqual(approval.execution_log, build_line.waiting_text())
         self.assertIn(
-            "Press is already deploying bench-group-1", approval.execution_log
+            "Press refused: A deploy for this bench is already in progress",
+            self.infra_told[-1],
         )
 
     def test_a_late_join_after_the_request_ended_gets_its_own_card(self):
@@ -1297,7 +1321,10 @@ class TestOneDeployAtATime(PressCase):
             actions.ACTION, second["approval"], ["status", "execution_log"]
         )
         self.assertEqual(status, "Approved")
-        self.assertIn("another approved deploy of bench-group-1 is starting", log)
+        self.assertEqual(log, build_line.waiting_text())
+        self.assertIn(
+            "another approved deploy of bench-group-1 is starting", self.infra_told[-1]
+        )
         self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
 
     def test_only_an_answer_or_an_unopened_connection_is_certain(self):
@@ -1385,27 +1412,35 @@ class TestOneDeployAtATime(PressCase):
         self.assertEqual(second["approval"], first["approval"])
         self.assertTrue(second["joined"])
 
-    def test_a_deploy_that_waits_too_long_is_not_run(self):
+    def test_a_deploy_waiting_hours_is_never_given_up_nor_told_again(self):
+        # the owner, 18 Dec 2026 (Phase 46): it waits until the other deploy ends, however long;
+        # no "not run" after two hours, no second message
         self.press.deploying = True
         asked = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
         self.ask(self.two, "galom.tbo365.cloud", ["helpdesk"])
         actions.decide(asked["approval"], self.senior, True)
-        press_tools.start_waiting_deploys(
-            now=frappe.utils.now_datetime()
-            + timedelta(minutes=press_tools.DEPLOY_WAIT_MINUTES)
-        )
-        status, log = frappe.db.get_value(
-            actions.ACTION, asked["approval"], ["status", "execution_log"]
-        )
-        self.assertEqual(status, "Failed")
-        self.assertEqual(
-            log,
-            "Not run: bench-group-1 stayed busy with another deploy for 2 hours. Ask again when it is free.",
-        )
+        for hours in (1, 2, 3, 5):
+            press_tools.start_waiting_deploys(
+                now=frappe.utils.add_to_date(None, hours=hours)
+            )
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        self.assertEqual(approval.status, "Approved")
         self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
-        for person in (self.one, self.two):
-            self.assertIn("Not run:", self.told(person)[-1])
-        self.assertIn("was not run after waiting 2 hours", self.infra_told[-1])
+        for person in (self.one, self.two, self.senior):
+            self.assertEqual(len(self.told(person)), 1, person)
+        self.assertEqual(len(self.infra_told), 1)
+        # still live: someone asking for the same joins it
+        self.assertGreater(
+            approval.expires_at, frappe.utils.add_to_date(None, minutes=20)
+        )
+        # Press is free: it starts
+        self.press.deploying = False
+        press_tools.start_waiting_deploys()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, asked["approval"], "status"),
+            "Executed",
+        )
+        self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
 
     def test_a_second_person_in_chat_hears_it_is_asked_already(self):
         first = self.ask(self.one, "galom.tbo365.cloud", ["helpdesk"])
@@ -1438,6 +1473,296 @@ class TestOneDeployAtATime(PressCase):
         self.assertTrue(got["joined"])
         self.assertEqual(got["name"], first["approval"])
         self.assertEqual(got["also_asked_by"], [self.two])
+
+
+# Arun's tbo_press_guard, 17 Dec 2026: Press refuses a second deployment across every Press team
+GUARD = (
+    "Another deployment is in progress (Deploy Candidate DC-0042 of bench-group-9). Only one "
+    "deployment can run at a time. Please try again after it finishes."
+)
+
+
+class TestOneBuildAtATime(PressCase):
+    """Phase 46, plan v3 (the owner, 18 Dec 2026): after the approval Copilot checks whether any
+    deploy is running; if one is, it waits until that finishes, tells the person who asked and the
+    approver once (no need to ask again), then starts, and tells them it started and when it
+    finished. Press's one-deployment guard means "wait", never "failed"."""
+
+    def setUp(self):
+        super().setUp()
+        self.infra_told = []
+        for target, kw in (
+            (
+                "helpdesk.copilot.people.tell_infra",
+                {
+                    "side_effect": lambda subject, *a, **k: self.infra_told.append(
+                        subject
+                    )
+                },
+            ),
+            (f"{__name__}.GROUPS", {"new": ["bench-group-1", "bench-group-2"]}),
+        ):
+            patcher = patch(target, **kw)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        frappe.cache().delete(press_tools._deploy_lock_key("bench-group-2"))
+        self.addCleanup(
+            frappe.cache().delete, press_tools._deploy_lock_key("bench-group-2")
+        )
+
+    def asked(self, user, target, apps):
+        return press_tools.run(
+            "deploy", target, user, "Teams", extra={"apps": list(apps)}
+        )["approval"]
+
+    def approved(self, user, target, apps):
+        name = self.asked(user, target, apps)
+        actions.decide(name, self.senior, True)
+        return frappe.get_doc(actions.ACTION, name)
+
+    def told(self, user):
+        return [
+            " ".join(s[1]) for s in self.sent if isinstance(s, tuple) and s[0] == user
+        ]
+
+    def cards(self):
+        return [s for s in self.sent if not isinstance(s, tuple)]
+
+    def deploys(self):
+        return self.calls("press.api.bench.deploy_and_update")
+
+    def another_build(self, status="Running"):
+        """A build of another bench group on Press: what Copilot's look at Press sees."""
+        self.press.builds = [b for b in self.press.builds if b["name"] != "DCB-9"] + [
+            {"name": "DCB-9", "group": "bench-group-2", "status": status}
+        ]
+
+    def site_updated(self, *sites):
+        # a minute after the deploy's build ended
+        at = now_datetime() + timedelta(minutes=1)
+        self.press.updates = [
+            {"name": f"SU-{i}", "site": site, "status": "Success", "creation": str(at)}
+            for i, site in enumerate(sites)
+        ]
+
+    def test_approved_while_another_deploy_runs_it_waits_then_starts_and_finishes(self):
+        self.another_build()
+        name = self.asked(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        cards = self.cards()
+        actions.decide(name, self.senior, True)
+        approval = frappe.get_doc(actions.ACTION, name)
+        self.assertEqual(approval.status, "Approved")
+        self.assertEqual(self.deploys(), [])
+        # the person who asked and the approver hear it once, in plain words
+        waiting = build_line.waiting_text()
+        for person in (self.one, self.senior):
+            (said,) = self.told(person)
+            self.assertIn(waiting, said)
+        expected = (
+            "A deploy of bench-group-1 waits until the deploy running now finishes (Press "
+            'is building bench-group-2): "Deploy helpdesk to the site galom.tbo365.cloud '
+            f'(bench group bench-group-1)", asked by {get_fullname(self.one)}. It starts '
+            "by itself."
+        )
+        self.assertEqual(self.infra_told, [expected])
+        # the minutes pass with the other deploy still running: nothing new, no new card
+        for _minute in range(3):
+            press_tools.start_waiting_deploys()
+        self.assertEqual(
+            (len(self.told(self.one)), len(self.told(self.senior))), (1, 1)
+        )
+        self.assertEqual(self.cards(), cards)
+        self.assertEqual(self.deploys(), [])
+        # the other deploy finished: the next minute starts this one, and both hear it started
+        self.another_build("Success")
+        press_tools.start_waiting_deploys()
+        approval.reload()
+        self.assertEqual(approval.status, "Executed")
+        self.assertEqual(len(self.deploys()), 1)
+        for person in (self.one, self.senior):
+            started = self.told(person)[-1]
+            self.assertIn("Waited 0 min for the other deploy to finish.", started)
+            self.assertIn("Press accepted it", started)
+        self.assertEqual(build_line.holder(), build_line.press_deploy(name))
+        # Press built it and updated the site: both hear it finished; the slot is free
+        self.site_updated("galom.tbo365.cloud")
+        press_tools.follow_started_deploys()
+        for person in (self.one, self.senior):
+            self.assertIn(
+                "Finished: Press updated galom.tbo365.cloud.", self.told(person)[-1]
+            )
+            self.assertEqual(len(self.told(person)), 3)
+        self.assertIsNone(build_line.holder())
+        self.assertEqual(self.cards(), cards)
+
+    def test_with_nothing_running_it_starts_at_once_and_both_hear_it(self):
+        approval = self.approved(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.assertEqual(approval.status, "Executed")
+        self.assertFalse(approval.waiting_since)
+        self.assertEqual(len(self.deploys()), 1)
+        for person in (self.one, self.senior):
+            (started,) = self.told(person)
+            self.assertIn("Press accepted it", started)
+            self.assertNotIn("Waited", started)
+        # the look at Press asked for what is at work on every bench group
+        looked = {
+            a["doctype"]
+            for a in self.calls("press.api.client.get_list")
+            if a["filters"].get("status")
+        }
+        self.assertEqual(
+            looked, {"Deploy Candidate Build", "Release Pipeline", "Site Update"}
+        )
+
+    def test_another_copilot_deploy_building_holds_it_until_its_build_ends(self):
+        first = self.approved(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.assertEqual(build_line.holder(), build_line.press_deploy(first.name))
+        # Press shows the other group free; Copilot's own build still runs
+        self.press.deploying = False
+        second = self.approved(self.two, "bench-group-2", ["galom"])
+        self.assertEqual(second.status, "Approved")
+        self.assertEqual(second.execution_log, build_line.waiting_text())
+        press_tools.start_waiting_deploys()
+        self.assertEqual(len(self.deploys()), 1)
+        # the first build ends: the next minute starts the second
+        self.site_updated("galom.tbo365.cloud")
+        press_tools.follow_started_deploys()
+        self.assertIsNone(build_line.holder())
+        press_tools.start_waiting_deploys()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, second.name, "status"), "Executed"
+        )
+        self.assertEqual(
+            [d["name"] for d in self.deploys()], ["bench-group-1", "bench-group-2"]
+        )
+
+    def test_the_slot_is_freed_when_the_build_fails(self):
+        first = self.approved(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.press.builds[0]["status"] = "Failure"
+        press_tools.follow_started_deploys()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, first.name, "deploy_end"), "Failed"
+        )
+        self.assertIsNone(build_line.holder())
+
+    def test_two_waiting_start_oldest_approval_first(self):
+        self.another_build()
+        older = self.approved(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        younger = self.approved(self.two, "demoerp.tbo365.cloud", ["galom"])
+        self.assertEqual((older.status, younger.status), ("Approved", "Approved"))
+        self.another_build("Success")
+        # the younger looks first (a new approval at that moment): the older goes first anyway
+        press_tools.execute_approved(younger.name)
+        self.assertEqual(self.deploys(), [])
+        press_tools.start_waiting_deploys()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, older.name, "status"), "Executed"
+        )
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, younger.name, "status"), "Approved"
+        )
+        (sent,) = self.deploys()
+        self.assertEqual([a["app"] for a in sent["apps"]], ["helpdesk"])
+        # each heard of the wait once
+        for person in (self.one, self.two):
+            self.assertEqual(
+                sum(build_line.waiting_text() in said for said in self.told(person)), 1
+            )
+
+    def test_a_waiter_its_cron_stopped_looking_at_holds_nobody_up(self):
+        build_line.wait("press:TBO-ACT-GONE", frappe.utils.add_to_date(None, hours=-1))
+        frappe.cache().delete(build_line._key(build_line.SEEN + "press:TBO-ACT-GONE"))
+        approval = self.approved(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.assertEqual(approval.status, "Executed")
+
+    def test_the_guard_refusal_keeps_it_waiting_silently_then_it_starts(self):
+        # told once while Copilot saw the other deploy; it ended, but Press's guard still refuses
+        # (a build Copilot cannot see): it keeps waiting, with no new message
+        self.another_build()
+        approval = self.approved(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.another_build("Success")
+        self.press.refusal = PressError(417, GUARD)
+        press_tools.start_waiting_deploys()
+        press_tools.start_waiting_deploys()
+        approval.reload()
+        self.assertEqual(approval.status, "Approved")
+        self.assertEqual(len(self.deploys()), 2)  # asked each minute, refused each time
+        self.assertIsNone(build_line.holder())  # a refused start holds nobody up
+        for person in (self.one, self.senior):
+            self.assertEqual(len(self.told(person)), 1, person)
+        self.assertEqual(len(self.infra_told), 1)
+        # the other deployment ended: Press takes it
+        self.press.refusal = None
+        press_tools.start_waiting_deploys()
+        approval.reload()
+        self.assertEqual(approval.status, "Executed")
+        self.assertIn("Press accepted it", approval.execution_log)
+
+    def test_the_guard_refusing_at_once_waits_and_tells_once(self):
+        # Copilot saw nothing running, but Press's guard refused: it waits as for any deploy
+        self.press.refusal = PressError(417, GUARD)
+        approval = self.approved(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.assertEqual(approval.status, "Approved")
+        self.assertEqual(approval.execution_log, build_line.waiting_text())
+        for person in (self.one, self.senior):
+            (said,) = self.told(person)
+            self.assertIn(build_line.waiting_text(), said)
+        self.assertIn("Press refused: " + GUARD, self.infra_told[0])
+        self.press.refusal = None
+        press_tools.start_waiting_deploys()
+        self.assertEqual(
+            frappe.db.get_value(actions.ACTION, approval.name, "status"), "Executed"
+        )
+
+    def test_any_other_refusal_still_fails(self):
+        self.press.refusal = PressError(417, "This bench group has no apps to deploy")
+        approval = self.approved(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.assertEqual(approval.status, "Failed")
+        self.assertIn("Press refused:", approval.execution_log)
+        self.assertIsNone(build_line.holder())
+        self.assertEqual(frappe.cache().zcard(build_line._key(build_line.LINE)), 0)
+
+    def test_press_not_saying_what_runs_leaves_it_to_presss_own_checks(self):
+        # the look at Press fails: the deploy goes to Press, whose guard still refuses a second one
+        with patch.object(
+            build_line, "_at_work", side_effect=PressError(502, "Bad Gateway")
+        ):
+            approval = self.approved(self.one, "galom.tbo365.cloud", ["helpdesk"])
+        self.assertEqual(approval.status, "Executed")
+
+    def test_another_press_action_the_guard_refuses_waits_too(self):
+        # decision 3a: a restart (or a site update, a new site) Press's guard refuses waits and
+        # tries again, with the same one message; it takes no place in the build line
+        self.press.refusal = PressError(417, GUARD)
+        asked = press_tools.run("restart_bench", "bench-0020", self.one, "Teams")
+        actions.decide(asked["approval"], self.two, True)
+        approval = frappe.get_doc(actions.ACTION, asked["approval"])
+        self.assertEqual(approval.status, "Approved")
+        self.assertEqual(approval.execution_log, build_line.waiting_text())
+        for person in (self.one, self.two):
+            (said,) = self.told(person)
+            self.assertIn(build_line.waiting_text(), said)
+        expected = (
+            "A Press action on bench-0020 waits until the deploy running now finishes "
+            f'(Press refused: {GUARD}): "Restart bench-0020", asked by '
+            f"{get_fullname(self.one)}. It starts by itself."
+        )
+        self.assertEqual(self.infra_told, [expected])
+        self.assertEqual(frappe.cache().zcard(build_line._key(build_line.LINE)), 0)
+        press_tools.start_waiting_deploys()
+        self.assertEqual(len(self.told(self.one)), 1)
+        self.press.refusal = None
+        press_tools.start_waiting_deploys()
+        approval.reload()
+        self.assertEqual(approval.status, "Executed")
+        self.assertTrue(
+            approval.execution_log.startswith(
+                "Waited 0 min for the other deploy to finish."
+            ),
+            approval.execution_log,
+        )
+        # the approver heard the wait, so they hear how it went
+        self.assertEqual(len(self.told(self.two)), 2)
 
 
 class TestADeployFollowedToItsEnd(PressCase):
@@ -1480,6 +1805,15 @@ class TestADeployFollowedToItsEnd(PressCase):
 
     def deploy_end(self, approval):
         return frappe.db.get_value(actions.ACTION, approval.name, "deploy_end")
+
+    def site_update_reads(self):
+        """The follow's reads of its sites' updates (Copilot's look at what runs on Press before
+        a start, build_line.press_busy, names no site)."""
+        return [
+            a
+            for a in self.calls("press.api.client.get_list")
+            if a["doctype"] == "Site Update" and "site" in a["filters"]
+        ]
 
     def follow(self, **kw):
         press_tools.follow_started_deploys(**kw)
@@ -2083,11 +2417,7 @@ class TestADeployFollowedToItsEnd(PressCase):
         self.site_updates("Success", *sites)
         with patch.object(press_tools, "UPDATE_BATCH", 2):
             self.follow()
-        reads = [
-            a["filters"]["site"][1]
-            for a in self.calls("press.api.client.get_list")
-            if a["doctype"] == "Site Update"
-        ]
+        reads = [a["filters"]["site"][1] for a in self.site_update_reads()]
         self.assertEqual(reads, [sites[:2], sites[2:]])
         self.assertEqual(self.deploy_end(approval), "Finished")
 
@@ -2119,8 +2449,8 @@ class TestADeployFollowedToItsEnd(PressCase):
         self.assertEqual(self.deploy_end(approval), "Finished")
         alone = [
             a["filters"]["site"]
-            for a in self.calls("press.api.client.get_list")
-            if a["doctype"] == "Site Update" and isinstance(a["filters"]["site"], str)
+            for a in self.site_update_reads()
+            if isinstance(a["filters"]["site"], str)
         ]
         self.assertEqual(alone, [sites[1]], "read alone only when the batch was cut")
 
@@ -2159,11 +2489,7 @@ class TestADeployFollowedToItsEnd(PressCase):
         self.start()
         self.site_updates("Running")
         self.follow()
-        (args,) = [
-            a
-            for a in self.calls("press.api.client.get_list")
-            if a["doctype"] == "Site Update"
-        ]
+        (args,) = self.site_update_reads()
         self.assertEqual(
             args["filters"]["creation"], [">=", self.press.builds[0]["build_end"]]
         )
@@ -2652,10 +2978,7 @@ class TestADeployAskedWhilePressDeploys(PressCase):
         actions.decide(name, self.senior, True)
         self.assertEqual(self.calls("press.api.bench.deploy_and_update"), [])
         (waiting,) = self.told(self.one)
-        self.assertIn(
-            "approved. Waiting: Press is already deploying bench-group-1. It starts as soon as that finishes",
-            waiting,
-        )
+        self.assertIn(build_line.waiting_text(), waiting)
         press_tools.start_waiting_deploys()
         self.assertEqual(len(self.told(self.one)), 1, "told once while it waits")
         self.press.deploying = False
@@ -2665,7 +2988,7 @@ class TestADeployAskedWhilePressDeploys(PressCase):
         )
         self.assertEqual(len(self.calls("press.api.bench.deploy_and_update")), 1)
         started = self.told(self.one)[-1]
-        self.assertIn("for the earlier deploy of bench-group-1.", started)
+        self.assertIn("Waited 0 min for the other deploy to finish.", started)
         self.assertIn("Press accepted it", started)
 
     def test_a_button_on_an_older_deploy_finished_card_still_asks(self):

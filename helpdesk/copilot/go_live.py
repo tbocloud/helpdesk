@@ -72,6 +72,9 @@ def _next_step(doc) -> str:
             if doc.when == "Now"
             else _("tonight ({0})").format(str(doc.scheduled_for or "")[:16])
         )
+    if doc.status == "Waiting for Press" and doc.get("waiting_told_at"):
+        # another deploy is running: it starts by itself when that finishes (Phase 46)
+        return _("Another deploy is running now; it starts as soon as that finishes.")
     if doc.status in ("Waiting for Press", "Deploying", "Checking"):
         return _("Press is deploying it.")
     if doc.status == "Succeeded":
@@ -202,6 +205,7 @@ def alert_deploy(request: str, stage: str, detail: str = "", also=()):
 
 
 STAGES = {
+    "waiting": "Waiting for another deploy to finish: {what} on {group}",
     "started": "Press is deploying {what} on {group}",
     "live": "Live: {what} on {group}",
     "failed": "Deploy failed: {what} on {group}",
