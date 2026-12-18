@@ -217,9 +217,13 @@ listed coordinators (`get_coordinator_memberships`), so it isn't widened by this
 **Overview and Team for the head:** `can_see_team` (`helpdesk/api/work.py`, `canSeeTeam` in
 the store) opens the Overview, the Team page with its projects and capacity, and a team
 member's My Work. It is apart from `can_see_overview` on purpose: that one also opens
-everyone's meetings, the team's timesheets and the tickets' SLA. The Team page lists the DM
-Employees and DM Coordinators, not everyone else on a Digital project (picking a project
-shows that project's people).
+everyone's meetings, the team's timesheets and the tickets' SLA. The Team page lists only
+the DM Employees and DM Coordinators (and the head), never anyone else: not the rest of a
+Digital project's team, and not ERP people, even when the head also holds an admin role
+(Agent Manager, System Manager), leads or manages other projects, or manages a division
+(2026-12-18). Picking a project shows that project's DM people. `_team_members` narrows it, so
+Capacity and opening a team member's My Work follow the same list (an admin head may still
+open anyone's My Work by link).
 
 | Action | Coordinator | Where it's checked |
 | --- | --- | --- |

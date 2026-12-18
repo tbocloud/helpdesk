@@ -1047,12 +1047,24 @@ def create_task_from_ticket(
 def _team_members(user: str, projects: list[str] | None) -> set[str]:
     """Whose workload the viewer sees: every active agent for admins, else their projects'
     people and, for a division's managers, its members; narrowed to the active division
-    (docs/divisions.md, `divisions.team_scope`)."""
+    (docs/divisions.md, `divisions.team_scope`). The Digital Marketing Head sees only the
+    Digital team, even with an admin role or ERP projects of their own."""
     from helpdesk.divisions import team_scope
 
     scope = team_scope(user)
     people = _team_members_unscoped(user, projects)
+    if leads_digital_team(user):
+        people &= _digital_team() | {user}
     return people if scope is None else people & scope
+
+
+def _digital_team() -> set[str]:
+    """The DM Employees and DM Coordinators: the people the Digital Marketing Head runs."""
+    return {
+        u
+        for role in (DM_EMPLOYEE_ROLE, DM_COORDINATOR_ROLE)
+        for u in _users_with_role(role)
+    }
 
 
 def _team_members_unscoped(user: str, projects: list[str] | None) -> set[str]:
@@ -1064,9 +1076,8 @@ def _team_members_unscoped(user: str, projects: list[str] | None) -> set[str]:
         return {u.name for u in get_users()}
     overseen = division_members(team_divisions(user)) if projects is None else set()
     if projects is None and leads_digital_team(user):
-        # their people, on a project or not; not everyone else on a Digital project
-        for role in (DM_EMPLOYEE_ROLE, DM_COORDINATOR_ROLE):
-            overseen |= set(_users_with_role(role))
+        # their people, on a project or not
+        overseen |= _digital_team()
     projects = projects or list(
         set(get_managed_projects(user)) | set(get_led_projects(user))
     )
