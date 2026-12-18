@@ -147,5 +147,5 @@ def unconnected_text(connection: str) -> str:
 
 def chatwoot_history_text() -> str:
     return _(
-        "This chat was in Chatwoot, which is switched off. It goes on here when the customer writes again."
+        "This chat was in Chatwoot, which is switched off. It goes on here when they write again."
     )

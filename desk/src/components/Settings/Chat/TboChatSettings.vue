@@ -3,7 +3,7 @@
     :title="__('TBO Chat')"
     :description="
       __(
-        'Customers\' chats come straight to TBO Support: each WhatsApp number, Facebook Page, Instagram account and website is an HD Messaging Account. Here: WhatsApp outreach to leads.'
+        'Chats come straight to TBO Support: each WhatsApp number, Facebook Page, Instagram account and website is an HD Messaging Account. Here: WhatsApp outreach to leads.'
       )
     "
   >

@@ -242,7 +242,7 @@
                     closedWhen
                   )
                 : __(
-                    "The 24-hour window closed {0}. This chat was in Chatwoot, which is switched off: it goes on here when the customer writes again. You can still add an internal note.",
+                    "The 24-hour window closed {0}. This chat was in Chatwoot, which is switched off: it goes on here when they write again. You can still add an internal note.",
                     closedWhen
                   )
             }}

@@ -1474,8 +1474,8 @@ from it go with this step ([chatwoot-sso.md](chatwoot-sso.md), "Deploy 36.6b tog
 **A chat Chatwoot carried** (its row has no connection, or "Chatwoot") is history:
 - it shows in Messages, as its Channels row (an inbox of Chatwoot) says;
 - nothing can be sent on it, and the AI does not answer on it. The reply box says "This chat was in Chatwoot, which
-  is switched off: it goes on here when the customer writes again." An internal note can still be added;
-- the customer's next message on a direct channel takes the chat over, as in 36.3 to 36.5.
+  is switched off: it goes on here when they write again." An internal note can still be added;
+- the person's next message on a direct channel takes the chat over, as in 36.3 to 36.5.
 
 **WhatsApp outreach** sends only from the WhatsApp account whose inbox is the *WhatsApp inbox ID* (36.3). Without
 one, the lead page says WhatsApp isn't connected and the BD sends from their own phone (Open WhatsApp), as before;
