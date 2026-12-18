@@ -43,8 +43,17 @@
         <div
           v-for="figure in figures"
           :key="figure.label"
-          class="flex flex-col-reverse justify-end gap-1 rounded-lg bg-surface-gray-1 px-3 py-2.5"
+          class="relative flex flex-col-reverse justify-end gap-1 rounded-lg bg-surface-gray-1 px-3 py-2.5 transition-colors focus-within:ring-2 focus-within:ring-highlight hover:bg-surface-gray-2"
         >
+          <!-- the whole box opens what the figure counts on the step's page -->
+          <RouterLink
+            :to="{
+              name: hrStepRoute(step.key),
+              query: { show: figure.show },
+            }"
+            class="absolute inset-0 rounded-lg focus-visible:outline-none"
+            :aria-label="`${figure.label}: ${figure.value ?? '—'}`"
+          />
           <dt class="text-xs leading-snug text-ink-gray-6">
             {{ figure.label }}
           </dt>

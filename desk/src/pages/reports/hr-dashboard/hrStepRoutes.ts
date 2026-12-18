@@ -1,5 +1,5 @@
 /**
- * The employee journey's twelve steps in order, each with its page at /hr/<step>
+ * The employee journey's eleven steps in order, each with its page at /hr/<step>
  * (docs/hr-dashboard.md). Kept apart from hrSteps.ts so the router and the sidebar
  * don't load the pages' code.
  */
@@ -11,7 +11,6 @@ export const HR_STEP_KEYS = [
   "leave",
   "timesheets",
   "performance",
-  "training",
   "engagement",
   "expenses",
   "separation",

@@ -25,7 +25,6 @@ import LucideFolderKanban from "~icons/lucide/folder-kanban";
 import LucideGoal from "~icons/lucide/goal";
 import LucideHandshake from "~icons/lucide/handshake";
 import LucideGauge from "~icons/lucide/gauge";
-import LucideGraduationCap from "~icons/lucide/graduation-cap";
 import LucideHeart from "~icons/lucide/heart";
 import LucideHome from "~icons/lucide/home";
 import LucideHourglass from "~icons/lucide/hourglass";
@@ -674,7 +673,6 @@ export const agentNavAreas: NavArea[] = [
         label: __("3 · Grow"),
         items: [
           hrStep("performance", __("Performance"), LucideTrendingUp),
-          hrStep("training", __("Training"), LucideGraduationCap),
           hrStep("engagement", __("Engagement"), LucideHeart),
         ],
       },

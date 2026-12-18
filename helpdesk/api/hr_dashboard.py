@@ -38,7 +38,8 @@ from helpdesk.api.hr_report import (
 )
 from helpdesk.api.performance import visible_employees
 from helpdesk.divisions import NoDivisionSiteError, crm_client
-from helpdesk.integrations.crm.client import CRMClient, CRMError, CRMPermissionError
+from helpdesk.integrations.crm.client import CRMClient, CRMError
+from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError, call
 from helpdesk.team_dashboard import logged_hours
 from helpdesk.work_calendar import is_half_day
 from helpdesk.work_hours import max_hours
@@ -55,8 +56,8 @@ LEVELS = ("Excellent", "Good", "Average", "Needs improvement")
 OPEN_GOAL_DONE = ("Completed", "Archived", "Closed")
 # pay periods on the payroll card's chart
 PAY_PERIODS = 6
-# every doctype read always has these
-STANDARD_FIELDS = {"name", "creation", "modified", "docstatus"}
+# TBO Smart's HR API on the ERP site (its docs/hub-leads-api.md §2.39)
+HR_API = "tbo_smart.api.hub_hr"
 
 
 # --- the dashboard ------------------------------------------------------------------
@@ -97,6 +98,11 @@ def get_dashboard() -> dict:
 def refresh():
     """Forget the ERP parts read in the last few minutes, so the next reads are fresh."""
     require_access()
+    forget_parts()
+
+
+def forget_parts():
+    """The signed-in person's ERP parts; others' are read again within CACHE_SECONDS."""
     for part in PARTS:
         frappe.cache.delete_value(cache_key(part))
 
@@ -547,29 +553,29 @@ def get_part(part: str) -> dict:
     if cached is not None:
         return cached
     try:
-        client = crm_client()
+        answer = READERS[part](HrSite(), getdate(nowdate()))
+        # the step pages open each record on the ERP site
+        answer["erp_url"] = crm_client().base
+    except LeadsNotDeployedError:
+        frappe.clear_last_message()
+        return {"error": _("The ERP site needs the latest TBO Smart for the HR pages.")}
+    except LeadsError as e:
+        frappe.clear_last_message()
+        return {"error": str(e)}
     except (NoDivisionSiteError, CRMError) as e:
         return {"error": str(e)}
-    try:
-        answer = READERS[part](HrSite(client), getdate(nowdate()))
-    except CRMPermissionError as e:
-        return {
-            "error": _("The ERP site's API user may not read this: {0}").format(str(e))
-        }
-    except CRMError as e:
-        return {"error": str(e)}
-    # the step pages open each record on the ERP site
-    answer["erp_url"] = client.base
     frappe.cache.set_value(key, answer, expires_in_sec=CACHE_SECONDS)
     return answer
 
 
-def cache_key(part: str) -> str:
-    """The same for everyone in a division: what the ERP's API user reads doesn't
-    depend on who asks (payroll is checked before the cache)."""
+def cache_key(part: str, user: str | None = None) -> str:
+    """Per person and division: the ERP site answers each person what their own
+    permissions there let them read."""
     from helpdesk.divisions import active_division
 
-    return f"hr_dashboard:{part}:{active_division() or ''}"
+    return (
+        f"hr_dashboard:{part}:{active_division() or ''}:{user or frappe.session.user}"
+    )
 
 
 def remember_salary_access(erp: dict | None) -> bool:
@@ -597,24 +603,30 @@ def salary_access() -> bool:
 
 
 class HrSite:
-    """Reads HRMS doctypes, asking only for the fields the site has (they differ
-    between HRMS versions)."""
+    """Reads HRMS doctypes through TBO Smart's hub_hr.get_hr_rows as the signed-in person,
+    so the ERP site's own permissions decide what they see. It answers only the asked
+    fields the site has (they differ between HRMS versions); a field it hasn't reads None."""
 
-    def __init__(self, client):
-        self.client = client
+    def __init__(self):
         self.missing: list[str] = []
 
     def rows(self, doctype: str, wanted: list[str], filters=None) -> list[dict] | None:
         """The rows, or None when the site has no such doctype (HRMS not installed)."""
-        known = {f["fieldname"] for f in self.client.doctype_fields(doctype)}
-        if not known:
+        answer = call(
+            "get_hr_rows",
+            api=HR_API,
+            permission_message=_(
+                "The ERP site didn't allow this: it needs HR Manager, HR User or "
+                "System Manager there."
+            ),
+            doctype=doctype,
+            fields=frappe.as_json(wanted),
+            filters=frappe.as_json(filters or []),
+        )
+        if answer.get("missing"):
             self.missing.append(doctype)
             return None
-        fields = [f for f in wanted if f in known or f in STANDARD_FIELDS]
-        return [
-            {f: row.get(f) for f in wanted}
-            for row in self.client.get_list(doctype, fields, filters or [])
-        ]
+        return [{f: row.get(f) for f in wanted} for row in answer.get("rows") or []]
 
 
 def recruitment(site: HrSite, today) -> dict:

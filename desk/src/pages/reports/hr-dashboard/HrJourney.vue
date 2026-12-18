@@ -1,5 +1,5 @@
 <template>
-  <!-- the twelve steps in the order an employee moves through them, each in its phase's
+  <!-- the steps in the order an employee moves through them, each in its phase's
        colour and a link to its page; the phases are named in the sections below -->
   <section
     class="rounded-xl border border-outline-gray-2 bg-surface-base p-4"
