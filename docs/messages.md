@@ -637,6 +637,15 @@ Language, Name and Company given) and the ticket (**Purpose**, **Purpose the AI 
   withdrawn too, quietly, at every save of the ticket before Frappe's assignment rule runs: the rule reopens every
   Closed one, and a rule with a close condition closes withdrawn ones too, which would open the chat to them again
   after a close and reopen (`inbox_purposes.on_ticket_update`).
+- **Chats that waited for a team** (18 Dec 2026): a chat is routed when it comes in, so one that came while its purpose
+  had no team (and no front desk was set) went to nobody. A team set on an enabled *Team* purpose, or the front desk
+  set in HD Chatwoot Settings, routes again that purpose's (or the unsure and team-less) open Messages chats that
+  nobody has, as above, with a note on each (`inbox_purposes.route_waiting`, in the background after the save, up to
+  200 routed at a time). It looks at up to 2,000 of them, oldest first, a page at a time, so older chats that still
+  can't go anywhere (their team has nobody working today) don't keep newer ones out. A chat someone has, a closed one
+  and spam are left alone; clearing a team does nothing. If the database undoes the run (a deadlock), the chats stay as
+  they were for the next run or *Read again*, with one Error Log. The patch `purpose_waiting_chats` does the same once
+  at the deploy.
 - **Salespeople** may take Messages chats: the Sales wall still keeps Support tickets and tasks from them
   (`tasky/permissions.check_sales_assignment`), but a Messages ticket is worked in Messages, which the sales team uses.
 - **Who works Messages:** with purposes on, the members of every purpose's team too (`chat_messages.can_use`).
