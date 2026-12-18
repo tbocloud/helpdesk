@@ -862,6 +862,179 @@ def returning_person(conversation, ticket: str | None = None) -> str | None:
     return person if person and person in available([person]) else None
 
 
+# --- chats that waited for a team -------------------------------------------------------------------
+# A chat is routed when it comes in. One that came in while its purpose had no team (or no front
+# desk was set) went to nobody, and stayed so (live, 17 Dec 2026: a job chat came in at 14:20, HR
+# was set on the purpose at 17:55). The owner, 18 Dec: "change it so old chats get assigned". So a
+# team set on a purpose, or the front desk set, reaches the open chats nobody has.
+
+# chats routed per run; the rest wait for the next change, or Read again
+WAITING_CAP = 200
+CLOSED_STATUSES = ("Resolved", "Closed")
+
+
+def on_purpose_update(doc):
+    """HD Inbox Purpose on_update: an enabled Team purpose that got a team (or became enabled or
+    a Team purpose with one) reaches its chats that waited for one. A team cleared does nothing."""
+    if (
+        not doc.get("team")
+        or not cint(doc.get("enabled"))
+        or doc.get("routing") != TEAM
+    ):
+        return
+    if not any(doc.has_value_changed(f) for f in ("team", "enabled", "routing")):
+        return
+    queue_waiting(purpose=doc.name)
+
+
+def on_settings_update(doc):
+    """HD Chatwoot Settings on_update: a front desk set (or changed) reaches the chats that went to
+    nobody because there was none."""
+    if doc.get("messages_team") and doc.has_value_changed("messages_team"):
+        queue_waiting(front_desk=True, settings=doc)
+
+
+def queue_waiting(purpose: str | None = None, front_desk: bool = False, settings=None):
+    """`route_waiting` after the commit (it reads the team as saved); at once in tests."""
+    if not on(settings):
+        return
+    frappe.enqueue(
+        "helpdesk.inbox_purposes.route_waiting",
+        queue="short",
+        purpose=purpose,
+        front_desk=front_desk,
+        enqueue_after_commit=True,
+        now=frappe.flags.in_test,
+    )
+
+
+def waiting_tickets(purpose: str | None = None, front_desk: bool = False) -> list[str]:
+    """Open Messages tickets nobody has (no open assignment) that a team should have had, oldest
+    first: those of `purpose` (and, for the purpose used when the AI is unsure, the unsure ones);
+    with `front_desk`, the unsure ones and those of a Team purpose without a team of its own.
+    Spam and Move to Support purposes are never among them."""
+    if not frappe.db.has_column(TICKET, "custom_purpose"):
+        return []
+    ticket = frappe.qb.DocType(TICKET)
+    todo = frappe.qb.DocType("ToDo")
+    taken = (
+        frappe.qb.from_(todo)
+        .select(todo.reference_name)
+        .where(todo.reference_type == TICKET)
+        .where(todo.status == "Open")
+        .where(todo.reference_name.isnotnull())
+    )
+    unsure = ticket.custom_purpose.isnull() | (ticket.custom_purpose == "")
+    if purpose:
+        which = ticket.custom_purpose == purpose
+        if is_fallback(purpose):
+            which = which | unsure
+    elif front_desk:
+        teamless = [
+            p.name
+            for p in purposes()
+            if p.routing == TEAM
+            and not (p.team and not frappe.db.get_value("HD Team", p.team, "disabled"))
+        ]
+        which = (ticket.custom_purpose.isin(teamless) | unsure) if teamless else unsure
+    else:
+        return []
+    return (
+        frappe.qb.from_(ticket)
+        .select(ticket.name)
+        .where(ticket.custom_section == chat_messages.MESSAGES)
+        .where(ticket.status.notin(CLOSED_STATUSES))
+        .where(ticket.status_category.isnull() | (ticket.status_category != "Resolved"))
+        .where(ticket.name.notin(taken))
+        .where(which)
+        .orderby(ticket.creation)
+        .limit(WAITING_CAP)
+        .run(pluck=True)
+    )
+
+
+def route_waiting(purpose: str | None = None, front_desk: bool = False) -> int:
+    """Background job: the chats that waited for a team (`waiting_tickets`) routed as a new chat
+    is (`route`: a returning contact's person, else the team's least busy one working today),
+    each with a note for its people. Nothing while purposes are off, or once the purpose lost its
+    team or the front desk was cleared again. Returns how many were routed."""
+    from helpdesk.chatwoot_bridge import ChatConversation
+
+    settings = frappe.get_single(SETTINGS)
+    if not on(settings):
+        return 0
+    if purpose:
+        chosen = get(purpose)
+        own_team = chosen and chosen.team
+        if (
+            not chosen
+            or not cint(chosen.enabled)
+            or chosen.routing != TEAM
+            or not own_team
+            or frappe.db.get_value("HD Team", own_team, "disabled")
+        ):
+            return 0
+    elif not (front_desk and team_of(None, settings)):
+        return 0
+    routed = 0
+    for ticket in waiting_tickets(purpose, front_desk):
+        conversation = ChatConversation.for_ticket(ticket)
+        if not conversation or not chat_messages.row_in_messages(
+            settings, conversation.row
+        ):
+            continue
+        frappe.db.savepoint("route_waiting")
+        try:
+            routed += route_one_waiting(conversation, str(ticket))
+        except Exception:  # noqa: BLE001 - one chat that can't be routed leaves the others
+            frappe.db.rollback(save_point="route_waiting")
+            frappe.log_error(
+                title=_("Chat of ticket {0} not routed to its team").format(ticket)
+            )
+    frappe.logger("helpdesk").info(
+        f"route_waiting purpose={purpose!r} front_desk={front_desk}: {routed} routed"
+    )
+    return routed
+
+
+def route_one_waiting(conversation, ticket: str) -> int:
+    """One waiting chat routed again; 1 when it got a team or a person, with a note saying so."""
+    purpose = get(frappe.db.get_value(TICKET, ticket, "custom_purpose"))
+    team_before = frappe.db.get_value(TICKET, ticket, "agent_group")
+    route(conversation, ticket, purpose)
+    team = frappe.db.get_value(TICKET, ticket, "agent_group")
+    people = [t.allocated_to for t in open_todos(ticket)]
+    if not people and team == team_before:
+        return 0
+    if people:
+        text = _(
+            "This chat came in before its team was set. It went to {0} now ({1})."
+        ).format(
+            team or _("no team"),
+            ", ".join(frappe.utils.get_fullname(p) for p in people),
+        )
+    else:
+        text = _(
+            "This chat came in before its team was set. It is with {0} now; nobody of the team is working today."
+        ).format(team)
+    ai_receptionist.note(ticket, text)
+    return 1
+
+
+def route_all_waiting() -> int:
+    """Every enabled Team purpose with a team, then the front desk: their waiting chats routed
+    (the patch at deploy). Nothing while purposes are off or no team is set."""
+    if not frappe.db.table_exists(PURPOSE) or not on():
+        return 0
+    routed = 0
+    for purpose in purposes():
+        if purpose.routing == TEAM and purpose.team:
+            routed += route_waiting(purpose=purpose.name)
+    if team_of(None):
+        routed += route_waiting(front_desk=True)
+    return routed
+
+
 # --- what the purpose does --------------------------------------------------------------------------
 
 
