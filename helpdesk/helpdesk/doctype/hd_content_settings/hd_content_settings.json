@@ -16,6 +16,7 @@
 		"missed_post_message",
 		"portal_section",
 		"enable_client_portal",
+		"all_approvals_emails",
 		"portal_code_template_section",
 		"portal_code_subject",
 		"portal_code_message",
@@ -109,6 +110,12 @@
 			"fieldtype": "Check",
 			"label": "Enable Client Portal",
 			"default": "1"
+		},
+		{
+			"fieldname": "all_approvals_emails",
+			"fieldtype": "Small Text",
+			"label": "See Every Manager Approval",
+			"description": "These emails see and decide on every post sent for manager approval in the portal, one per line or comma separated. Everyone else sees only the posts they sent for approval. Leave empty and each manager sees the posts sent to them."
 		},
 		{
 			"fieldname": "portal_code_template_section",
@@ -239,7 +246,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-07 15:00:00.000000",
+	"modified": "2026-12-18 11:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Content Settings",
