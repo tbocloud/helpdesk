@@ -171,9 +171,11 @@ hooks.py): other agents get no rows; managers always may read.
   - A chat without a ticket: on the ticket that message opens.
   - A chat with its ticket (since 18 Dec 2026; a chat that came in while the AI was off stayed with a person until
     its ticket closed): on that ticket, which keeps its team and people, so when the AI hands over they have the
-    chat again. Only while its purpose (the fallback's while the AI is unsure) answers by itself (*Automatic*):
-    *Off* or *Suggest* would hand it straight back, spam is closed. Never mail (the AI only drafts there) and never
-    a chat moved to Support. A note on the ticket says who gave it back.
+    chat again. Only while its purpose (the fallback's while the AI is unsure) answers by itself (*Automatic*) and
+    doesn't hand over *At once*: otherwise the AI would hand it straight back, and spam is closed. Never on a resolved
+    ticket (the next message would open another one), never mail (the AI only drafts there) and never a chat moved to
+    Support. Checked under the chat's and the ticket's row locks; TBO Chat is told last, so a refusal there changes
+    nothing. A note on the ticket says who gave it back.
 - **Reply box:**
   - a reply, or an internal note;
   - sending a reply takes the chat over from the AI;

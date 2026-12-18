@@ -1139,6 +1139,8 @@ class TestGivingBackAChatWithItsTicket(MessagesCase):
             # the AI only drafts: a person sends
             {"ai_mode": "Suggest"},
             {"ai_mode": "Automatic", "routing": "Close as spam"},
+            # the AI would hand the chat straight back (ai_receptionist.answer)
+            {"ai_mode": "Automatic", "routing": "Team", "hand_over_when": "At once"},
         ):
             with self.subTest(**values):
                 frappe.db.set_value("HD Inbox Purpose", self.purpose, values)
@@ -1169,6 +1171,28 @@ class TestGivingBackAChatWithItsTicket(MessagesCase):
             messages_section=1, purposes_on=0, ticket_every_conversation=1
         )
         self.refused()
+
+    def test_never_on_a_resolved_ticket(self):
+        # its next message would open another ticket, without this one's people
+        frappe.db.set_value(
+            "HD Ticket",
+            self.ticket,
+            {"status": "Resolved", "status_category": "Resolved"},
+        )
+        self.refused()
+
+    def test_tbo_chat_refusing_leaves_the_chat_with_its_person(self):
+        self.api.answers["POST /toggle_status"] = None  # TBO Chat answers HTTP 500
+        with patch.object(frappe, "log_error"), self.assertRaises(
+            frappe.ValidationError
+        ):
+            self.give_back()
+        row = self.row()
+        self.assertEqual((row.status, row.ai_reply_count), ("Open", 6))
+        notes = frappe.get_all(
+            "HD Ticket Comment", {"reference_ticket": self.ticket}, pluck="content"
+        )
+        self.assertFalse(any("gave the chat back to the AI" in n for n in notes))
 
 
 class TestFilesAndTemplates(TicketsCase):
