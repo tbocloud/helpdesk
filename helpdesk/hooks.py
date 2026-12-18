@@ -60,6 +60,8 @@ scheduler_events = {
             "helpdesk.copilot.press_tools.start_waiting_deploys",
             # a deploy Press took, followed until it ends; then the people are told
             "helpdesk.copilot.press_tools.follow_started_deploys",
+            # a Messages chat nobody opened a minute after the person wrote again: its people told
+            "helpdesk.messages_notices.tell_due",
         ],
         # every 15 minutes: follow-ups and escalation for tasks and tickets, and the
         # digests at their times (docs/follow-ups.md)

@@ -4,8 +4,10 @@
 """Teams notices for Messages chats (docs/messages.md, "Teams notices"): a chat given to a person,
 and the person in it writing again. The TBO Copilot bot is faked (enable_teams_bot): nothing
 reaches Microsoft. Commits are held in these tests: what a commit would start
-(`messages_notices.send_later`) runs when a test says the transaction committed (`committed`)."""
+(`messages_notices.send_later`) runs when a test says the transaction committed (`committed`), and
+the minute a chat waits for someone to open it passes when a test says so (`minute_later`)."""
 
+import time
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -42,6 +44,10 @@ class NoticesCase(PurposesCase):
         self.spam = self.purpose("Spam", routing="Close as spam", ai_mode="Automatic")
         messages_notices.forget_later()
         self.addCleanup(messages_notices.forget_later)
+        # the chats waiting their minute (Redis): only this test's
+        due = messages_notices.due_key()
+        frappe.cache().delete(due)  # the site's own key - nosemgrep
+        self.addCleanup(frappe.cache().delete, due)
         sendmail = patch("frappe.sendmail")
         self.sendmail = sendmail.start()
         self.addCleanup(sendmail.stop)
@@ -56,6 +62,17 @@ class NoticesCase(PurposesCase):
             text, read=reading(purpose or self.jobs, 95), message_id=self.mid + n, **o
         )
         self.committed()
+
+    def minute_later(self):
+        """A minute passed: the every-minute check (`tell_due`) runs."""
+        messages_notices.tell_due(now=time.time() + messages_notices.WAIT_SECONDS + 1)
+
+    def waiting(self) -> list[str]:
+        """The chats waiting their minute."""
+        members = frappe.cache().zrange(  # the site's own key - nosemgrep
+            messages_notices.due_key(), 0, -1
+        )
+        return [m.decode() if isinstance(m, bytes) else m for m in members]
 
     def staff_reply(self, n, text="Thanks, we will call you today"):
         self.send(
@@ -220,19 +237,23 @@ class TestGivenToYou(NoticesCase):
 class TestWroteAgain(NoticesCase):
     def test_once_until_a_person_replies(self):
         self.write(APPLYING)
+        self.minute_later()
         self.assertEqual(self.row().status, "Open")
         # the first message: only the "given to you" notice
         self.assertEqual(len(bot_cards(self, self.hr_chat)), 1)
         self.write("Here is my CV", 1)
+        self.minute_later()
         again = "Anita Rao wrote again on WhatsApp. The reply window closes in 23 h."
         self.assertEqual(self.texts(self.hr_chat)[1:], [again])
         self.assertTrue(
             bot_cards(self, self.hr_chat)[1]["links"][0].endswith(self.link())
         )
         self.write("Are you there?", 2)
+        self.minute_later()
         self.assertEqual(self.texts(self.hr_chat)[1:], [again])
         self.staff_reply(3)
         self.write("Thank you, what time?", 4)
+        self.minute_later()
         self.assertEqual(self.texts(self.hr_chat)[1:], [again, again])
         for text in self.texts(self.hr_chat):
             self.assertNothingOfTheirs(text)
@@ -242,6 +263,7 @@ class TestWroteAgain(NoticesCase):
     def test_a_chat_closed_or_reopened_tells_afresh(self):
         self.write(APPLYING)
         self.write("Here is my CV", 1)
+        self.minute_later()
         name = self.row().name
         self.assertTrue(frappe.db.get_value(CONVERSATION, name, "wrote_again_told_at"))
         ticket = frappe.get_doc("HD Ticket", self.row().hd_ticket)
@@ -258,14 +280,50 @@ class TestWroteAgain(NoticesCase):
         self.assertEqual(len(bot_cards(self, self.bde_chat)), 1)
         self.sales_chat(message_id=self.mid + 1)
         self.committed()
+        self.minute_later()
         self.assertEqual(len(bot_cards(self, self.bde_chat)), 1)
 
-    def test_not_once_someone_opened_the_chat(self):
+    def test_nothing_before_the_minute_one_after_it(self):
         self.write(APPLYING)
-        self.say("Here is my CV", message_id=self.mid + 1)
-        api.get_conversation(self.row().name)
-        self.committed()
+        self.minute_later()
+        self.write("Here is my CV", 1)
+        # the person who has it may be reading it right now
+        messages_notices.tell_due()
         self.assertEqual(len(bot_cards(self, self.hr_chat)), 1)
+        self.assertEqual(self.waiting(), [self.row().name])
+        self.minute_later()
+        self.assertEqual(
+            self.texts(self.hr_chat)[1:],
+            ["Anita Rao wrote again on WhatsApp. The reply window closes in 23 h."],
+        )
+        self.assertEqual(self.waiting(), [])
+
+    def test_read_within_the_minute_tells_nobody(self):
+        self.write(APPLYING)
+        self.minute_later()
+        self.write("Here is my CV", 1)
+        api.get_conversation(self.row().name)
+        self.minute_later()
+        self.assertEqual(len(bot_cards(self, self.hr_chat)), 1)
+        self.assertEqual(self.waiting(), [])
+
+    def test_two_messages_in_the_minute_are_one_notice(self):
+        self.write(APPLYING)
+        self.minute_later()
+        self.write("Here is my CV", 1)
+        self.write("And my portfolio", 2)
+        self.assertEqual(self.waiting(), [self.row().name])
+        self.minute_later()
+        self.assertEqual(
+            self.texts(self.hr_chat)[1:],
+            ["Anita Rao wrote again on WhatsApp. The reply window closes in 23 h."],
+        )
+
+    def test_the_check_runs_every_minute(self):
+        self.assertIn(
+            "helpdesk.messages_notices.tell_due",
+            frappe.get_hooks("scheduler_events")["cron"]["* * * * *"],
+        )
 
     def test_with_nobody_on_it_the_team_working_today_hears(self):
         away = agent(f"away-{self.cid}@example.com", "Away", "Bee")
@@ -275,6 +333,7 @@ class TestWroteAgain(NoticesCase):
         self.write(APPLYING)
         self.give_up_the_chat()
         self.write("Here is my CV", 1)
+        self.minute_later()
         self.assertEqual(
             self.texts(self.hr_chat)[1:],
             ["Anita Rao wrote again on WhatsApp. The reply window closes in 23 h."],
@@ -289,6 +348,7 @@ class TestWroteAgain(NoticesCase):
         make_hd_leave(self.hr, nowdate(), nowdate())
         self.give_up_the_chat()
         self.write("Here is my CV", 1)
+        self.minute_later()
         self.assertEqual(len(bot_cards(self, self.hr_chat)), 1)
         self.assertEqual(
             self.texts(front_chat),
@@ -301,6 +361,7 @@ class TestSpam(NoticesCase):
         self.write("Win a free phone!!!", purpose=self.spam, answer=None)
         self.assertEqual(self.notices(), [])
         self.write("Click here", 1, purpose=self.spam)
+        self.minute_later()
         self.assertEqual(self.notices(), [])
 
     def test_a_chat_marked_spam_by_a_person_gets_nothing_more(self):
@@ -308,6 +369,7 @@ class TestSpam(NoticesCase):
         api.mark_spam(self.row().name)
         self.committed()
         self.write("Hello?", 1)
+        self.minute_later()
         self.assertEqual(len(bot_cards(self, self.hr_chat)), 1)
 
     def test_a_closed_chat_gets_nothing(self):

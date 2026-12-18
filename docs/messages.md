@@ -1614,16 +1614,22 @@ again, a purpose set by hand, Assign):
 - none when the person took the chat themselves (*I'll answer*), and none for the automation's own users; once for each
   assignment.
 
-**Wrote again.** The person in a chat that is with a person writes again:
+**Wrote again.** The person in a chat that is with a person writes again, and nobody opens the chat within about a
+minute:
 
 > Abhay krishna wrote again on WhatsApp. The reply window closes in 2 h.
 
+- the chat waits a minute for someone to open it, then the every-minute check (`messages_notices.tell_due`) looks at it
+  (so one to two minutes after the message): someone chatting with the person reads each message as it comes and hears
+  nothing, and someone who replied and then left is told. Several messages in that minute are one check;
 - the people who have the chat are told; with nobody on it, the ticket team's people working today (not on leave, not
   *Unavailable*), else the front desk's;
-- one notice until a person replies (HD Chat Conversation's **Wrote Again Notice Sent At**); a new or reopened ticket
-  starts afresh;
+- one notice until a person replies (HD Chat Conversation's **Wrote Again Notice Sent At**); a closed, reopened or new
+  ticket starts afresh;
 - none while the AI is talking, none once someone has opened the chat since the message came, and none for the message
-  that opened the ticket or got it assigned: *Given to you* covers that one.
+  that opened the ticket or got it assigned: *Given to you* covers that one (it goes at once).
+
+The waiting chats are kept in Redis (cache); if Redis is restarted in that minute, that notice is skipped.
 
 **Never in a notice:** what the person wrote, or a word that takes them for a client (they may be a job seeker, or
 spam): only their name as Messages shows it (else their number or address), the channel, the purpose and the link. Spam,

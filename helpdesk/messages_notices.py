@@ -12,24 +12,28 @@ ticket: a Sales Employee is never told about tickets, and sales chats are theirs
   purpose routing, the front desk's rule, Read again, a purpose set by hand, Assign. None when the
   person took it themselves (I'll answer) and none for the automation's own users; once for each
   assignment.
-- **Wrote again**: the person in a chat that is with a person (not the AI's) writes again. The
-  people who have the chat are told; with nobody on it, the ticket team's people working today,
-  else the front desk's. One notice until a person replies (`wrote_again_told_at`). None for the
-  message that opened the ticket or got it assigned: the first notice covers that one.
+- **Wrote again**: the person in a chat that is with a person (not the AI's) writes again and
+  nobody opens it within a minute (`tell_due`, every minute: the chat waits in a Redis sorted set
+  meanwhile). The people who have the chat are told; with nobody on it, the ticket team's people
+  working today, else the front desk's. One notice until a person replies (`wrote_again_told_at`).
+  None for the message that opened the ticket or got it assigned: the first notice covers that one.
+  Someone chatting with them reads each message as it comes, so hears nothing.
 
-Both are decided once the transaction commits, in the background: an assignment that routing
-replaced a moment later in the same transaction (the front desk's rule, then the purpose's team)
-tells nobody, and the chats one transaction gives a person (old chats given to a team at once) are
-one notice. Neither carries what the person wrote: only their name, the channel, the purpose and
-the link to the chat in Messages. Spam, a chat whose purpose closes it as spam and a closed chat
-get none.
+Both are decided once the transaction commits: an assignment that routing replaced a moment later
+in the same transaction (the front desk's rule, then the purpose's team) tells nobody, and the
+chats one transaction gives a person (old chats given to a team at once) are one notice. Neither
+carries what the person wrote: only their name, the channel, the purpose and the link to the chat
+in Messages. Spam, a chat whose purpose closes it as spam and a closed chat get none.
 """
 
+import contextlib
+import time
 from urllib.parse import urlencode
 
 import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime, now_datetime
+from redis.exceptions import RedisError
 
 from helpdesk import chat_messages
 
@@ -46,6 +50,9 @@ GIVEN_KEY = "messages-given:{0}"
 PENDING = "messages_notices_pending"
 # the chats named in one notice for several
 NAMED_AT_MOST = 3
+# "wrote again" waits this long for someone to open the chat: {conversation: when it is due}
+DUE_KEY = "helpdesk:messages-wrote-again-due"
+WAIT_SECONDS = 60
 WEBSITE, API, MAIL = "Channel::WebWidget", "Channel::Api", "Channel::Email"
 # what kind of chat a notice names (`channel_of`)
 BY_MAIL, ON_WEBSITE, NAMED = "mail", "website", "named"
@@ -90,14 +97,15 @@ def later(method: str, **kwargs):
 
 
 def send_later():
-    """After the commit: the jobs queued, the transaction's assignments in one."""
+    """After the commit: the transaction's assignments told in one job; the chats the person
+    wrote in wait a minute for someone to open them (`tell_due`)."""
     pending = forget_later()
     todos = [kwargs["todo"] for method, kwargs in pending if method == "tell_given"]
     if todos:
         _enqueue("tell_given", {"todos": todos})
-    for method, kwargs in pending:
-        if method != "tell_given":
-            _enqueue(method, kwargs)
+    chats = [kwargs["conversation"] for method, kwargs in pending if method == "due"]
+    for conversation in dict.fromkeys(chats):
+        wait_a_minute(conversation)
 
 
 def forget_later() -> list:
@@ -211,14 +219,72 @@ def several_given_text(chats: list) -> str:
 
 
 def on_message_kept(conversation: str, doc):
-    """A message just kept (chat_messages.keep): the person's own is checked after the commit
-    (`tell_wrote_again`); a person's reply clears the wrote-again mark."""
+    """A message just kept (chat_messages.keep): after the person's own, the chat waits a minute
+    for someone to open it (`tell_due`); a person's reply clears the wrote-again mark."""
     if doc.kind not in ("Text", "Template"):
         return
     if doc.direction == "In" and doc.sender_type == "Customer":
-        later("tell_wrote_again", message=doc.name)
+        later("due", conversation=conversation)
     elif doc.direction == "Out" and doc.sender_type == "Staff":
         clear_told(conversation)
+
+
+def due_key() -> str:
+    return frappe.cache().make_key(DUE_KEY)
+
+
+def wait_a_minute(conversation: str):
+    """The chat checked a minute from now; a chat already waiting keeps its time, so several
+    messages in that minute are one check. Without Redis, no notice: nothing else fails."""
+    with contextlib.suppress(RedisError):
+        frappe.cache().zadd(  # the site's own key (due_key) - nosemgrep
+            due_key(), {conversation: time.time() + WAIT_SECONDS}, nx=True
+        )
+
+
+def tell_due(now: float | None = None):
+    """Every minute: the chats whose wait is over, each checked for its newest message from the
+    person (`tell_wrote_again`). Each is taken from the set first (ZREM), so of two runs at once
+    only one checks it."""
+    cache = frappe.cache()
+    try:
+        due = cache.zrangebyscore(  # the site's own key (due_key) - nosemgrep
+            due_key(), "-inf", time.time() if now is None else now
+        )
+    except RedisError:
+        return
+    for member in due:
+        try:
+            taken = cache.zrem(due_key(), member)  # the site's own key - nosemgrep
+        except RedisError:
+            return
+        if not taken:
+            # another run took it
+            continue
+        conversation = member.decode() if isinstance(member, bytes) else member
+        message = frappe.db.get_value(
+            MESSAGE,
+            {
+                "conversation": conversation,
+                "direction": "In",
+                "sender_type": "Customer",
+                "kind": ("in", ["Text", "Template"]),
+            },
+            "name",
+            order_by="creation desc",
+        )
+        if not message:
+            continue
+        frappe.db.savepoint("wrote_again")
+        try:
+            tell_wrote_again(message)
+        except Exception:  # noqa: BLE001 - one chat's failure leaves the others told
+            frappe.db.rollback(save_point="wrote_again")
+            frappe.log_error(
+                title=_("Messages: wrote-again notice for {0} not sent").format(
+                    conversation
+                )
+            )
 
 
 def on_ticket_update(doc, method=None):
@@ -253,9 +319,9 @@ def clear_told(conversation: str | None = None, ticket: str | None = None):
 
 
 def tell_wrote_again(message: str):
-    """Background job: the people with the chat told that the person wrote again; once until a
-    person replies. Not while the AI talks, not once someone opened the chat, and not for the
-    message that opened the ticket or got it assigned."""
+    """The people with the chat told that the person wrote again; once until a person replies. Not
+    while the AI talks, not once someone opened the chat, and not for the message that opened the
+    ticket or got it assigned."""
     from helpdesk.work_reminders import notify_users
 
     msg = frappe.db.get_value(
