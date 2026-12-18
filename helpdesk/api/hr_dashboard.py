@@ -133,8 +133,9 @@ def leave_today(staff: dict, today, erp: dict | None) -> list[dict]:
         if key and key not in mirrored and covers:
             rows.append(frappe._dict(leave, user=key))
     out = []
-    for leave in rows:
-        person = staff.get(leave.user) or {}
+    # only the people listed: the ERP site's Employee permissions decide who they are
+    for leave in (leave for leave in rows if leave.user in staff):
+        person = staff[leave.user]
         out.append(
             {
                 "user": leave.user,
@@ -260,8 +261,9 @@ def upcoming_leave(staff: dict, today) -> list[dict]:
         order_by="from_date asc, employee_name asc",
     )
     out = []
-    for leave in rows:
-        person = staff.get(leave.user) or {}
+    # only the people listed: the ERP site's Employee permissions decide who they are
+    for leave in (leave for leave in rows if leave.user in staff):
+        person = staff[leave.user]
         days = sum(
             1
             for i in range(date_diff(leave.to_date, leave.from_date) + 1)

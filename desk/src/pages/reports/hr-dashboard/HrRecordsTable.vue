@@ -1,6 +1,8 @@
 <template>
   <!-- the records behind a step: each opens on the ERP site, and a waiting one has the
-       table's actions (approve, reject, submit), done there as the signed-in person -->
+       table's actions (approve, reject, submit), done there as the signed-in person; a
+       submitted one what it offers after (`done_actions`: an onboarding's Create employee
+       and Mark completed) -->
   <section
     class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
     :style="{ '--accent': `var(--cc-${accent})` }"
@@ -36,7 +38,7 @@
             >
               {{ column.label }}
             </th>
-            <th v-if="table.actions?.length" scope="col" class="pr-4">
+            <th v-if="hasActions" scope="col" class="pr-4">
               <span class="sr-only">{{ __("Actions") }}</span>
             </th>
           </tr>
@@ -75,15 +77,38 @@
               </a>
               <template v-else>{{ cell(row, column) }}</template>
             </td>
-            <td v-if="table.actions?.length && table.doctype" class="pr-4">
+            <td v-if="hasActions && table.doctype" class="pr-4">
               <!-- only a record still in draft waits on a decision -->
               <HrRecordActions
-                v-if="row.docstatus == null || Number(row.docstatus) === 0"
+                v-if="
+                  table.actions?.length &&
+                  (row.docstatus == null || Number(row.docstatus) === 0)
+                "
                 :doctype="table.doctype"
                 :name="row[idKey]"
                 :actions="table.actions"
                 @done="emit('changed')"
               />
+              <div
+                v-else-if="row.done_actions?.length"
+                class="flex items-center justify-end gap-1.5"
+              >
+                <Button
+                  v-if="row.done_actions.includes('create_employee')"
+                  size="sm"
+                  variant="subtle"
+                  :label="__('Create employee')"
+                  :aria-label="__('Create the employee of {0}', row[idKey])"
+                  @click="emit('create', 'Employee', row[idKey])"
+                />
+                <HrRecordActions
+                  v-if="row.done_actions.includes('complete')"
+                  :doctype="table.doctype"
+                  :name="row[idKey]"
+                  :actions="['complete']"
+                  @done="emit('changed')"
+                />
+              </div>
             </td>
           </tr>
         </tbody>
@@ -119,11 +144,20 @@ const props = defineProps<{
   /** the ERP site, to open each record there */
   erpUrl?: string | null;
 }>();
-const emit = defineEmits<{ (e: "changed"): void }>();
+const emit = defineEmits<{
+  (e: "changed"): void;
+  /** make a `doctype` from the row `name` (an Employee from its onboarding) */
+  (e: "create", doctype: string, name: string): void;
+}>();
 
 const headingId = `hr-records-${useId()}`;
 const shown = ref(PAGE);
 const idKey = computed(() => props.table.id ?? "name");
+const hasActions = computed(
+  () =>
+    !!props.table.actions?.length ||
+    props.rows.some((row) => row.done_actions?.length)
+);
 
 function link(row: Record<string, any>) {
   const name = row[idKey.value];

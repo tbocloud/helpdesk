@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, add_years, getdate, today
+from frappe.utils import add_days, add_years, get_first_day, getdate, today
 
 from helpdesk.api import hr_actions, hr_dashboard, hr_leave
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
@@ -22,7 +22,7 @@ from helpdesk.test_utils import (
     make_timesheet,
     run_as_user,
 )
-from helpdesk.work_hours import max_hours
+from helpdesk.work_hours import is_working_day, max_hours
 
 HR = "hr-dash-hr@example.com"
 WORKER = "hr-dash-worker@example.com"
@@ -189,6 +189,92 @@ class TestHrDashboard(FrappeTestCase):
         # unknown, never 0
         self.assertIsNone(worker["taken"])
         self.assertEqual(worker["balance"], {})
+
+    # --- the Leave dashboard (helpdesk.api.hr_leave.get_leave_dashboard) -------------
+
+    def leave_board(self):
+        data = self.erp()
+        first = get_first_day(self.today)
+        data["leaves"] = [
+            {
+                "user": WORKER,
+                "employee": "HR-EMP-TEST",
+                "leave_type": "Casual Leave",
+                "from_date": str(first),
+                "to_date": str(add_days(first, 1)),
+                "days": 2,
+                "half_day": False,
+                "reason": "Fever",
+            },
+            {
+                "user": OTHER,
+                "employee": "HR-EMP-OTHER",
+                "leave_type": "Sick Leave",
+                "from_date": str(self.today),
+                "to_date": str(self.today),
+                "days": 1,
+                "half_day": False,
+                "reason": "Flu",
+            },
+        ]
+        data["leave_balances"] = {
+            "HR-EMP-TEST": {"Casual Leave": 7},
+            "HR-EMP-OTHER": {"Casual Leave": 5, "Sick Leave": 3},
+        }
+        return run_as_user(HR, hr_leave.get_leave_dashboard)
+
+    def test_the_leave_dashboard_from_the_erp(self):
+        self.crm.hr_rows["Leave Allocation"] = [
+            {
+                "employee": "HR-EMP-TEST",
+                "leave_type": "Casual Leave",
+                "total_leaves_allocated": 12,
+            },
+            {
+                "employee": "HR-EMP-OTHER",
+                "leave_type": "Casual Leave",
+                "total_leaves_allocated": 10,
+            },
+        ]
+        board = self.leave_board()
+        self.assertEqual(board["headcount"], 2)
+        self.assertEqual(
+            {r["label"]: r["days"] for r in board["by_type"]},
+            {"Casual Leave": 2, "Sick Leave": 1},
+        )
+        self.assertEqual(board["by_month"][-1]["days"], 3)
+        self.assertEqual(len(board["by_month"]), self.today.month)
+        self.assertEqual((board["month"]["days"], board["month"]["people"]), (3, 2))
+        self.assertEqual(
+            {r["label"]: r["people"] for r in board["month"]["by_department"]},
+            {"Delivery": 1, "Sales": 1},
+        )
+        self.assertEqual([p["user"] for p in board["out_today"]], [OTHER])
+        casual = next(
+            t for t in board["balances"]["types"] if t["leave_type"] == "Casual Leave"
+        )
+        self.assertEqual((casual["left"], casual["allocated"]), (6, 11))
+        self.assertEqual(board["balances"]["total"], 7.5)
+        day = next(d for d in board["calendar"] if d["date"] == str(self.today))
+        if is_working_day(self.today):
+            self.assertEqual(day["people"], 1)
+        # reasons stay on the ERP site
+        self.assertNotIn("Fever", frappe.as_json(board))
+        self.assertNotIn("Flu", frappe.as_json(board))
+
+    def test_the_leave_dashboard_without_allocations(self):
+        board = self.leave_board()
+        self.assertTrue(board["balances"]["types"])
+        self.assertTrue(all(t["allocated"] is None for t in board["balances"]["types"]))
+
+    def test_leave_shows_only_the_employees_the_erp_lists(self):
+        self.erp()
+        make_hd_leave(OUTSIDER, self.today, self.today)
+        make_hd_leave(OUTSIDER, add_days(self.today, 2), add_days(self.today, 2))
+        data = self.dashboard()
+        away = [p["user"] for p in data["today_status"]["people_on_leave"]]
+        self.assertNotIn(OUTSIDER, away)
+        self.assertNotIn(OUTSIDER, [l["user"] for l in data["leave"]["upcoming"]])
 
     def test_departments_never_carry_salaries(self):
         self.erp()
@@ -390,6 +476,44 @@ class TestHrDashboard(FrappeTestCase):
             run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
         self.assertIn("for the HR pages", str(raised.exception))
         self.assertNotIn("Leads", str(raised.exception))
+
+    def test_lists_filter_and_forms_map_through_tbo_smart(self):
+        self.crm.lead_answers["get_hr_list"] = {"doctype": "Employee", "rows": []}
+        run_as_user(
+            HR,
+            lambda: hr_actions.get_hr_list(
+                "Employee", filters='{"status": "Active"}', search="Wafa"
+            ),
+        )
+        params = self.crm.lead_calls[-1][2]
+        self.assertEqual(frappe.parse_json(params["filters"]), {"status": "Active"})
+        self.assertEqual(params["search"], "Wafa")
+        self.crm.lead_answers["search_hr_link"] = []
+        run_as_user(
+            HR,
+            lambda: hr_actions.search_hr_link(
+                "Job Offer", "", filters={"job_applicant": "APP-1", "docstatus": 1}
+            ),
+        )
+        self.assertEqual(
+            frappe.parse_json(self.crm.lead_calls[-1][2]["filters"]),
+            {"job_applicant": "APP-1", "docstatus": 1},
+        )
+        self.crm.lead_answers["create_hr_record"] = {"name": "EMP-9", "docstatus": 0}
+        run_as_user(
+            HR,
+            lambda: hr_actions.create_hr_record(
+                "Employee",
+                '{"gender": "Female"}',
+                from_doctype="Employee Onboarding",
+                from_name="HR-EMP-ONB-1",
+            ),
+        )
+        params = self.crm.lead_calls[-1][2]
+        self.assertEqual(
+            (params["from_doctype"], params["from_name"]),
+            ("Employee Onboarding", "HR-EMP-ONB-1"),
+        )
 
     def test_hr_work_is_only_for_hr(self):
         with self.assertRaises(frappe.PermissionError):

@@ -1,8 +1,9 @@
 """HR's work from the hub's HR pages (docs/hr-dashboard.md, "Doing HR's work"): each record
-type's own list, a form for a new record built from the ERP doctype's own fields, its Link
-searches, creating the record and approving, rejecting or submitting one. Each goes to TBO Smart's hub_hr API on the ERP
-site as the signed-in person, so the ERP site's roles, workflows and validations decide;
-the hub keeps nothing but forgets the person's cached HR parts after a change."""
+type's own list with its filters, a form for a new record built from the ERP doctype's own
+fields (or mapped from another record), its Link searches, creating the record and
+approving, rejecting or submitting one. Each goes to TBO Smart's hub_hr API on the ERP site
+as the signed-in person, so the ERP site's roles, permissions, workflows and validations
+decide; the hub keeps nothing but forgets the person's cached HR parts after a change."""
 
 import frappe
 
@@ -23,35 +24,66 @@ def hr_call(method: str, post: bool = False, **params):
 
 
 @frappe.whitelist()
-def get_hr_list(doctype: str) -> dict:
+def get_hr_list(
+    doctype: str, filters: dict | str | None = None, search: str | None = None
+) -> dict:
     """A record type's own list (TBO Smart's get_hr_list): {doctype, columns, rows, actions,
-    can_create, erp_url}; erp_url opens each record on the ERP site."""
-    answer = hr_call("get_hr_list", doctype=doctype)
+    submittable, can_create, erp_url}, narrowed by `filters` ({column: value}) and `search`;
+    erp_url opens each record on the ERP site."""
+    answer = hr_call(
+        "get_hr_list",
+        doctype=doctype,
+        filters=as_json(filters),
+        search=search or "",
+    )
     answer["erp_url"] = crm_client().base
     return answer
 
 
 @frappe.whitelist()
-def get_hr_form(doctype: str) -> dict:
-    """{doctype, submittable, fields} for a new `doctype` (TBO Smart's get_hr_form)."""
-    return hr_call("get_hr_form", doctype=doctype)
+def get_hr_form(
+    doctype: str, from_doctype: str | None = None, from_name: str | None = None
+) -> dict:
+    """{doctype, submittable, fields} for a new `doctype` (TBO Smart's get_hr_form), filled
+    from `from_doctype` `from_name` when it is made from that record (an Employee from its
+    onboarding)."""
+    return hr_call(
+        "get_hr_form",
+        doctype=doctype,
+        from_doctype=from_doctype or "",
+        from_name=from_name or "",
+    )
 
 
 @frappe.whitelist()
-def search_hr_link(doctype: str, txt: str = "") -> list[dict]:
-    """[{value, label}] for a Link field of a form."""
-    return hr_call("search_hr_link", doctype=doctype, txt=txt or "")
+def search_hr_link(
+    doctype: str, txt: str = "", filters: dict | str | None = None
+) -> list[dict]:
+    """[{value, label}] for a Link field of a form or a list's filter; `filters` narrow them
+    to those that fit the form (an applicant's own job offers)."""
+    return hr_call(
+        "search_hr_link", doctype=doctype, txt=txt or "", filters=as_json(filters)
+    )
 
 
 @frappe.whitelist(methods=["POST"])
-def create_hr_record(doctype: str, values: dict | str, submit: int = 0) -> dict:
-    """Create the record on the ERP site (and submit it when asked): {doctype, name, docstatus}."""
+def create_hr_record(
+    doctype: str,
+    values: dict | str,
+    submit: int = 0,
+    from_doctype: str | None = None,
+    from_name: str | None = None,
+) -> dict:
+    """Create the record on the ERP site (and submit it when asked), made from `from_doctype`
+    `from_name` when given: {doctype, name, docstatus}."""
     answer = hr_call(
         "create_hr_record",
         post=True,
         doctype=doctype,
         values=frappe.parse_json(values) if isinstance(values, str) else values,
         submit=frappe.utils.cint(submit),
+        from_doctype=from_doctype or None,
+        from_name=from_name or None,
     )
     forget_parts()
     return answer
@@ -61,7 +93,8 @@ def create_hr_record(doctype: str, values: dict | str, submit: int = 0) -> dict:
 def act_on_hr_record(
     doctype: str, name: str, action: str, reason: str | None = None
 ) -> dict:
-    """approve, reject (with a reason) or submit a record: {doctype, name, docstatus}."""
+    """approve, reject (with a reason) or submit a record, or `complete` a submitted
+    onboarding: {doctype, name, docstatus}."""
     answer = hr_call(
         "act_on_hr_record",
         post=True,
@@ -72,3 +105,10 @@ def act_on_hr_record(
     )
     forget_parts()
     return answer
+
+
+def as_json(value: dict | str | None) -> str:
+    """A GET parameter for TBO Smart: JSON text, "{}" for none."""
+    if isinstance(value, str):
+        return value or "{}"
+    return frappe.as_json(value or {})

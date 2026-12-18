@@ -120,16 +120,6 @@
             :working-day="dash.working_day"
           />
         </template>
-        <template v-else-if="step === 'leave' && dash">
-          <HrLeaveCard
-            id="hr-show-card"
-            :leave="dash.leave"
-            :requests="part"
-            :show="tab ?? undefined"
-            @retry="reloadPart"
-            @changed="refresh"
-          />
-        </template>
         <template v-else-if="step === 'timesheets' && dash">
           <HrDepartmentsCard
             id="hr-show-card"
@@ -198,7 +188,6 @@ import LucidePlus from "~icons/lucide/plus";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import HrAnniversariesCard from "./HrAnniversariesCard.vue";
 import HrDepartmentsCard from "./HrDepartmentsCard.vue";
-import HrLeaveCard from "./HrLeaveCard.vue";
 import HrMiniChart from "./HrMiniChart.vue";
 import HrPartState from "./HrPartState.vue";
 import HrPayrollCard from "./HrPayrollCard.vue";

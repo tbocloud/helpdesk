@@ -1,5 +1,6 @@
 <template>
-  <!-- approve, reject (with a reason) or submit one ERP record, as the signed-in person -->
+  <!-- approve, reject (with a reason) or submit one ERP record, or mark a submitted
+       onboarding completed, as the signed-in person -->
   <div class="flex shrink-0 items-center justify-end gap-1.5">
     <Button
       v-for="action in actions"
@@ -58,6 +59,7 @@ const LABELS: Record<RecordAction, string> = {
   approve: __("Approve"),
   reject: __("Reject"),
   submit: __("Submit"),
+  complete: __("Mark completed"),
 };
 const rejecting = ref(false);
 const reason = ref("");
@@ -70,6 +72,7 @@ const act = createResource({
       approve: __("{0} approved", props.name),
       reject: __("{0} rejected", props.name),
       submit: __("{0} submitted", props.name),
+      complete: __("{0} marked completed", props.name),
     };
     toast.success(done[doing.value ?? "submit"]);
     rejecting.value = false;

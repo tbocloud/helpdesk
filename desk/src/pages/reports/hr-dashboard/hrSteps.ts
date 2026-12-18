@@ -110,7 +110,8 @@ export type Column = {
 };
 
 /** What HR may do to a waiting record from the hub (TBO Smart's act_on_hr_record). */
-export type RecordAction = "approve" | "reject" | "submit";
+/** what a row's buttons do: a draft's decision, or `complete` a submitted onboarding */
+export type RecordAction = "approve" | "reject" | "submit" | "complete";
 
 export type Table = {
   key: string;
@@ -484,22 +485,22 @@ export const STEPS: Step[] = [
     ],
     figures: (ctx) => [
       {
-        show: "card:month",
+        show: "month",
         label: __("Leave days this month"),
         value: ctx.dash?.leave.days ?? null,
       },
       {
-        show: "card:balances",
+        show: "balances",
         label: __("People on leave this month"),
         value: ctx.dash?.leave.people ?? null,
       },
       {
-        show: "card:requests",
+        show: "requests",
         label: __("Waiting approval"),
         value: data<LeaveRequests>(ctx, "leave_requests")?.rows.length ?? null,
       },
       {
-        show: "card:upcoming",
+        show: "upcoming",
         label: __("Starting in 30 days"),
         value: ctx.dash?.leave.upcoming.length ?? null,
       },

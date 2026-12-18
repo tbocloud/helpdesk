@@ -1,40 +1,72 @@
 <template>
-  <!-- a Link field of an HR form: picks a record on the ERP site, searched as you type -->
-  <Combobox
-    :model-value="modelValue || null"
-    :options="options"
-    :label="label"
-    :required="required"
-    :loading="search.loading"
-    :placeholder="__('Search {0}', doctype)"
-    :empty-text="search.loading ? __('Searching…') : __('Nothing found')"
-    open-on-focus
-    @update:query="query = $event"
-    @update:model-value="emit('update:modelValue', $event ?? '')"
-  />
+  <!-- a Link field of an HR form or a list's filter: picks a record on the ERP site,
+       searched as you type among those that fit (`filters`); `canCreate` adds a button that
+       makes a new one on the spot (an Interview Type the site hasn't yet) -->
+  <div class="flex flex-col gap-1">
+    <Combobox
+      :model-value="modelValue || null"
+      :options="options"
+      :label="label"
+      :required="required"
+      :loading="search.loading"
+      :placeholder="placeholder ?? __('Search {0}', doctype)"
+      :empty-text="search.loading ? __('Searching…') : __('Nothing found')"
+      open-on-focus
+      @update:query="query = $event"
+      @update:model-value="emit('update:modelValue', $event ?? '')"
+    />
+    <button
+      v-if="canCreate"
+      type="button"
+      class="inline-flex w-fit items-center gap-1 rounded text-xs font-medium text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+      @click="emit('create')"
+    >
+      <LucidePlus class="size-3.5" aria-hidden="true" />
+      {{ __("New {0}", doctype) }}
+    </button>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { __ } from "@/translation";
 import { watchDebounced } from "@vueuse/core";
 import { Combobox, createResource } from "frappe-ui";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import LucidePlus from "~icons/lucide/plus";
 
 const props = defineProps<{
   doctype: string;
-  label: string;
+  label?: string;
   required?: boolean;
+  placeholder?: string;
   modelValue: string;
+  /** {field: value} the records must have, e.g. the applicant a job offer is for */
+  filters?: Record<string, unknown> | null;
+  canCreate?: boolean;
 }>();
-const emit = defineEmits<{ (e: "update:modelValue", value: string): void }>();
+const emit = defineEmits<{
+  (e: "update:modelValue", value: string): void;
+  (e: "create"): void;
+}>();
 
 const query = ref("");
 const search = createResource({
   url: "helpdesk.api.hr_actions.search_hr_link",
-  makeParams: () => ({ doctype: props.doctype, txt: query.value }),
+  makeParams: () => ({
+    doctype: props.doctype,
+    txt: query.value,
+    filters: JSON.stringify(props.filters ?? {}),
+  }),
   auto: true,
 });
 watchDebounced(query, () => search.reload(), { debounce: 300 });
+// another field of the form changed what fits (a different applicant)
+watch(
+  () => JSON.stringify(props.filters ?? {}),
+  () => search.reload()
+);
+/** after a new record is made here, it is among those found */
+defineExpose({ reload: () => search.reload() });
 
 // the record's name goes in the label too: the list filters by label, and a search can
 // match the name alone (an employee ID)

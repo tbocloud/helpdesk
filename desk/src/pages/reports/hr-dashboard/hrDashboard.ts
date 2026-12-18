@@ -298,6 +298,7 @@ export type Appraisals = PartProblem & {
 export type LeaveRequests = PartProblem & {
   rows: {
     name: string;
+    employee: string;
     employee_name: string | null;
     department: string | null;
     leave_type: string | null;
@@ -396,3 +397,52 @@ export const APPLICANT_STAGES = [
   "Accepted",
   "Rejected",
 ];
+
+/** A day of the Leave dashboard's calendar: people on leave, or why it is off. */
+export type LeaveDay = {
+  date: string;
+  people: number;
+  off: "weekly" | "holiday" | null;
+  holiday: string | null;
+};
+
+/** The Leave dashboard (helpdesk.api.hr_leave.get_leave_dashboard). */
+export type LeaveDashboard = {
+  today: string;
+  erp: { available: boolean; reason: string | null };
+  headcount: number | null;
+  out_today: LeaveToday[];
+  by_month: { month: string; days: number }[];
+  by_type: { label: string; days: number }[];
+  month: {
+    days: number;
+    people: number;
+    last_month_days: number | null;
+    by_department: { label: string; days: number; people: number }[];
+  };
+  calendar: LeaveDay[];
+  upcoming: UpcomingLeave[];
+  balances: {
+    types: {
+      leave_type: string;
+      people: number;
+      left: number;
+      allocated: number | null;
+    }[];
+    total: number | null;
+  };
+  /** {employee: {leave type: days left}} */
+  employee_balances: Record<string, Record<string, number>>;
+};
+
+/** The --cc-* colours leave types take, in the order of the year's most taken. */
+export const LEAVE_COLOURS = [
+  "blue",
+  "green",
+  "amber",
+  "violet",
+  "pink",
+  "cyan",
+  "orange",
+  "red",
+] as const;
