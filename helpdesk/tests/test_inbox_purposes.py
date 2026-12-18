@@ -18,6 +18,7 @@ from helpdesk.test_utils import (
     create_agent,
     enable_chatwoot_bridge,
     enable_leads,
+    get_chat_conversation,
     make_chat_conversation,
     make_chatwoot_payload,
     make_email_account,
@@ -768,6 +769,73 @@ class TestWaitingChats(PurposesCase):
         ).insert(ignore_permissions=True)
         self.give_team(self.partner, self.hr_team)
         self.assertEqual(self.assignees(), [self.bde])
+
+    def test_an_older_chat_that_cant_go_anywhere_doesnt_keep_a_newer_one_out(self):
+        self.say(
+            "We would like to resell ERPNext",
+            read=reading(self.partner, 92),
+            answer=reply("Thanks!"),
+            conversation_id=self.cid + 1,
+            message_id=self.mid + 1,
+            contact_id=88,
+            name="Ravi Kumar",
+            phone="+971500000088",
+        )
+        older = str(get_chat_conversation(self.cid + 1).hd_ticket)
+        frappe.db.set_value(
+            "HD Ticket",
+            older,
+            "creation",
+            add_days(now_datetime(), -1),
+            update_modified=False,
+        )
+        self.waiting_chat()
+        newer = str(self.ticket().name)
+        real = inbox_purposes.route_one_waiting
+
+        def route_one(conversation, ticket):
+            # the older one stands for a chat whose team has nobody working today
+            return 0 if ticket == older else real(conversation, ticket)
+
+        # one routed per run, one looked at per page: the older one alone filled the run before
+        with patch.object(inbox_purposes, "WAITING_CAP", 1), patch.object(
+            inbox_purposes, "WAITING_PAGE", 1
+        ), patch.object(
+            inbox_purposes, "route_one_waiting", side_effect=route_one
+        ) as routed:
+            self.give_team(self.partner, self.hr_team)
+        self.assertEqual([c.args[1] for c in routed.call_args_list], [older, newer])
+        self.assertEqual(self.assignees(), [self.hr])
+
+    def test_a_run_the_database_undid_stops_and_leaves_the_chats(self):
+        from pymysql.err import OperationalError
+
+        self.waiting_chat()
+        frappe.db.set_value(PURPOSE, self.partner, "team", self.hr_team)
+
+        def rollback(save_point=None, **kwargs):
+            if save_point:
+                # the savepoint went with the transaction
+                raise OperationalError(1305, "SAVEPOINT route_waiting does not exist")
+
+        failures = (
+            # a deadlock: MariaDB undid the transaction
+            OperationalError(1213, "Deadlock found when trying to get lock"),
+            # anything else, after which the savepoint is gone too
+            RuntimeError("lost the connection"),
+        )
+        for failure in failures:
+            with self.subTest(failure=failure), patch.object(
+                inbox_purposes, "route_one_waiting", side_effect=failure
+            ), patch.object(frappe.db, "rollback", side_effect=rollback) as undo, patch(
+                "frappe.log_error"
+            ) as logged:
+                self.assertEqual(inbox_purposes.route_waiting(purpose=self.partner), 0)
+                # the whole transaction rolled back once more, for Frappe's own after-commit work
+                undo.assert_any_call()
+                self.assertEqual(logged.call_count, 1)
+                self.assertIn("the run was undone", logged.call_args.kwargs["title"])
+        self.assertEqual(self.assignees(), [])
 
     def test_the_patch_routes_the_waiting_chats(self):
         from helpdesk.patches.v16_0_3 import purpose_waiting_chats

@@ -30,6 +30,7 @@ The AI receptionist's replies per purpose are in helpdesk.ai_receptionist (`take
 import contextlib
 import json
 import re
+from collections.abc import Iterator
 from statistics import median
 
 import frappe
@@ -870,6 +871,10 @@ def returning_person(conversation, ticket: str | None = None) -> str | None:
 
 # chats routed per run; the rest wait for the next change, or Read again
 WAITING_CAP = 200
+# chats looked at per run, a page at a time: older ones that can't go anywhere (their team has
+# nobody working today) don't keep newer ones out, and a run still ends
+WAITING_PAGE = 100
+WAITING_SCAN = 10 * WAITING_CAP
 CLOSED_STATUSES = ("Resolved", "Closed")
 
 
@@ -908,21 +913,32 @@ def queue_waiting(purpose: str | None = None, front_desk: bool = False, settings
     )
 
 
-def waiting_tickets(purpose: str | None = None, front_desk: bool = False) -> list[str]:
+def waiting_tickets(
+    purpose: str | None = None, front_desk: bool = False, settings=None
+) -> Iterator[str]:
     """Open Messages tickets nobody has (no open assignment) that a team should have had, oldest
-    first: those of `purpose` (and, for the purpose used when the AI is unsure, the unsure ones);
-    with `front_desk`, the unsure ones and those of a Team purpose without a team of its own.
-    Spam and Move to Support purposes are never among them."""
+    first, a page at a time (at most WAITING_SCAN): those of `purpose` (and, for the purpose used
+    when the AI is unsure, the unsure ones); with `front_desk`, the unsure ones and those of a
+    Team purpose without a team of its own. Only chats of an inbox in Messages; spam and Move to
+    Support purposes are never among them."""
     if not frappe.db.has_column(TICKET, "custom_purpose"):
-        return []
+        return
+    settings = settings or frappe.get_single(SETTINGS)
     ticket = frappe.qb.DocType(TICKET)
     todo = frappe.qb.DocType("ToDo")
+    chat = frappe.qb.DocType(chat_messages.CONVERSATION)
     taken = (
         frappe.qb.from_(todo)
         .select(todo.reference_name)
         .where(todo.reference_type == TICKET)
         .where(todo.status == "Open")
         .where(todo.reference_name.isnotnull())
+    )
+    in_messages = (
+        frappe.qb.from_(chat)
+        .select(chat.hd_ticket)
+        .where(chat.hd_ticket.isnotnull())
+        .where(chat_messages.inbox_condition(chat, settings))
     )
     unsure = ticket.custom_purpose.isnull() | (ticket.custom_purpose == "")
     if purpose:
@@ -938,26 +954,43 @@ def waiting_tickets(purpose: str | None = None, front_desk: bool = False) -> lis
         ]
         which = (ticket.custom_purpose.isin(teamless) | unsure) if teamless else unsure
     else:
-        return []
-    return (
+        return
+    query = (
         frappe.qb.from_(ticket)
-        .select(ticket.name)
+        .select(ticket.name, ticket.creation)
         .where(ticket.custom_section == chat_messages.MESSAGES)
         .where(ticket.status.notin(CLOSED_STATUSES))
         .where(ticket.status_category.isnull() | (ticket.status_category != "Resolved"))
         .where(ticket.name.notin(taken))
+        .where(ticket.name.isin(in_messages))
         .where(which)
         .orderby(ticket.creation)
-        .limit(WAITING_CAP)
-        .run(pluck=True)
+        .orderby(ticket.name)
     )
+    seen, after = 0, None
+    while seen < WAITING_SCAN:
+        page = query
+        if after:
+            # past the last one looked at: the ones routed meanwhile don't shift the pages
+            page = page.where(
+                (ticket.creation > after[1])
+                | ((ticket.creation == after[1]) & (ticket.name > after[0]))
+            )
+        size = min(WAITING_PAGE, WAITING_SCAN - seen)
+        rows = page.limit(size).run()
+        for name, _creation in rows:
+            yield name
+        seen += len(rows)
+        if len(rows) < size:
+            return
+        after = rows[-1]
 
 
 def route_waiting(purpose: str | None = None, front_desk: bool = False) -> int:
     """Background job: the chats that waited for a team (`waiting_tickets`) routed as a new chat
     is (`route`: a returning contact's person, else the team's least busy one working today),
-    each with a note for its people. Nothing while purposes are off, or once the purpose lost its
-    team or the front desk was cleared again. Returns how many were routed."""
+    each with a note for its people, up to WAITING_CAP. Nothing while purposes are off, or once
+    the purpose lost its team or the front desk was cleared again. Returns how many were routed."""
     from helpdesk.chatwoot_bridge import ChatConversation
 
     settings = frappe.get_single(SETTINGS)
@@ -977,7 +1010,9 @@ def route_waiting(purpose: str | None = None, front_desk: bool = False) -> int:
     elif not (front_desk and team_of(None, settings)):
         return 0
     routed = 0
-    for ticket in waiting_tickets(purpose, front_desk):
+    for ticket in waiting_tickets(purpose, front_desk, settings):
+        if routed >= WAITING_CAP:
+            break
         conversation = ChatConversation.for_ticket(ticket)
         if not conversation or not chat_messages.row_in_messages(
             settings, conversation.row
@@ -986,8 +1021,17 @@ def route_waiting(purpose: str | None = None, front_desk: bool = False) -> int:
         frappe.db.savepoint("route_waiting")
         try:
             routed += route_one_waiting(conversation, str(ticket))
-        except Exception:  # noqa: BLE001 - one chat that can't be routed leaves the others
-            frappe.db.rollback(save_point="route_waiting")
+        except Exception as error:  # noqa: BLE001 - one chat that can't be routed leaves the others
+            if whole_run_undone(error):
+                # the database undid the run (a deadlock): every chat stays as it was, for the
+                # next run or Read again; Frappe's after-commit work of the run goes too
+                frappe.db.rollback()
+                frappe.log_error(
+                    title=_(
+                        "Chats waiting for a team: the run was undone at ticket {0}"
+                    ).format(ticket)
+                )
+                return 0
             frappe.log_error(
                 title=_("Chat of ticket {0} not routed to its team").format(ticket)
             )
@@ -995,6 +1039,18 @@ def route_waiting(purpose: str | None = None, front_desk: bool = False) -> int:
         f"route_waiting purpose={purpose!r} front_desk={front_desk}: {routed} routed"
     )
     return routed
+
+
+def whole_run_undone(error: Exception) -> bool:
+    """After a chat failed inside the savepoint: False once its own writes are undone; True when
+    the database undid the whole transaction instead (a deadlock), the savepoint with it."""
+    if frappe.db.is_deadlocked(error):
+        return True
+    try:
+        frappe.db.rollback(save_point="route_waiting")
+    except Exception:  # noqa: BLE001 - the savepoint went with the transaction
+        return True
+    return False
 
 
 def route_one_waiting(conversation, ticket: str) -> int:
