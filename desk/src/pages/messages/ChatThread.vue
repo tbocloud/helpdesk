@@ -52,7 +52,7 @@
             :loading="busy === 'take'"
             @click="takeOver"
           />
-          <!-- a chat without a ticket: closed, or given back to the AI, here -->
+          <!-- a chat with a person, given back to the AI: with its ticket or without -->
           <Button
             v-if="data?.can_give_back"
             :label="__('Back to the AI')"

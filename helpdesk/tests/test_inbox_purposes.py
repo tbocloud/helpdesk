@@ -1758,6 +1758,29 @@ class TestTheReceptionist(PurposesCase):
         self.assertEqual(self.public_posts(), [])
         self.assertEqual(self.row().status, "Open")
 
+    def test_a_chat_given_back_to_the_ai_is_answered_on_its_ticket(self):
+        # the owner, 18 Dec 2026: a chat that came in while its purpose's AI was off stays with a
+        # person once the AI is on, until a person gives it back ("Back to the AI")
+        frappe.db.set_value(PURPOSE, self.sales, "ai_mode", "Off")
+        self.sales_chat()
+        ticket = self.row().hd_ticket
+        frappe.db.set_value(PURPOSE, self.sales, "ai_mode", "Automatic")
+        # a person has the chat since the hand-over
+        ai = self.sales_chat(message_id=self.mid + 1, status="open")
+        self.assertNotIn("inbox_reply", ai.jobs())
+        self.assertEqual(self.public_posts(), [])
+        with patch(AI_CONFIGURED, return_value=True):
+            api.give_back_to_ai(self.row().name)
+        # the AI's again: it answers on the same ticket
+        self.sales_chat(message_id=self.mid + 2, answer=reply("A demo is free."))
+        row = self.row()
+        self.assertEqual(
+            (row.hd_ticket, row.status, row.ai_reply_count), (ticket, "Pending", 1)
+        )
+        self.assertEqual(
+            self.public_posts(), [ai_receptionist.DISCLOSURE + "\n\nA demo is free."]
+        )
+
     def test_messenger_gets_a_holding_line_after_twenty_seconds(self):
         ai = self.sales_chat(channel="Channel::FacebookPage", seconds_ago=25)
         self.assertNotIn("inbox_reply", ai.jobs())

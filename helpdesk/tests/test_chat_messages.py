@@ -1024,7 +1024,7 @@ class TestAChatWithoutATicket(MessagesCase):
                     messages.give_back_to_ai(self.chat)
                 self.assertEqual(self.row().status, "Open")
 
-    def test_a_chat_with_a_ticket_goes_with_its_ticket(self):
+    def test_a_chat_with_a_ticket_is_closed_on_its_ticket(self):
         from helpdesk.api import messages
 
         ticket = make_ticket(subject="A chat's ticket").name
@@ -1032,13 +1032,11 @@ class TestAChatWithoutATicket(MessagesCase):
             "HD Ticket", ticket, "custom_section", chat_messages.MESSAGES
         )
         frappe.db.set_value(chat_messages.CONVERSATION, self.chat, "hd_ticket", ticket)
-        opened = self.opened()
-        self.assertEqual((opened["can_close"], opened["can_give_back"]), (False, False))
-        for action in (messages.close_chat, messages.give_back_to_ai):
-            with patch(AI_CONFIGURED, return_value=True), self.assertRaises(
-                frappe.ValidationError
-            ):
-                action(self.chat)
+        self.assertFalse(self.opened()["can_close"])
+        with patch(AI_CONFIGURED, return_value=True), self.assertRaises(
+            frappe.ValidationError
+        ):
+            messages.close_chat(self.chat)
         self.assertEqual(self.statuses_told(), [])
 
     def test_an_old_chatwoot_chat_is_closed_but_never_given_back(self):
@@ -1055,6 +1053,146 @@ class TestAChatWithoutATicket(MessagesCase):
         self.assertEqual(
             frappe.db.get_value(chat_messages.CONVERSATION, old, "status"), "Resolved"
         )
+
+
+class TestGivingBackAChatWithItsTicket(MessagesCase):
+    """A Messages chat with its ticket that a person has goes back to the AI too, while its
+    purpose lets the AI answer by itself (the owner, 18 Dec 2026): a chat that came in while the
+    AI was off stays with a person otherwise, until its ticket closes."""
+
+    def setUp(self):
+        super().setUp()
+        from helpdesk.utils import add_assignment
+
+        enable_chatwoot_bridge(
+            messages_section=1, purposes_on=1, ticket_every_conversation=1
+        )
+        self.purpose = f"Other {self.cid}"
+        frappe.get_doc(
+            {
+                "doctype": "HD Inbox Purpose",
+                "purpose_name": self.purpose,
+                "description": "Anything else.",
+                "ai_mode": "Automatic",
+            }
+        ).insert(ignore_permissions=True)
+        self.ticket = make_ticket(subject="A chat's ticket").name
+        frappe.db.set_value(
+            "HD Ticket", self.ticket, "custom_section", chat_messages.MESSAGES
+        )
+        self.chat = make_chat_conversation(
+            self.cid,
+            channel="Channel::Whatsapp",
+            ai_reply_count=6,
+            hd_ticket=self.ticket,
+            purpose=self.purpose,
+        ).name
+        self.person = make_agent(f"front-{self.cid}@example.com")
+        add_assignment(
+            {"assign_to": [self.person], "doctype": "HD Ticket", "name": self.ticket},
+            ignore_permissions=True,
+        )
+
+    def opened(self):
+        from helpdesk.api import messages
+
+        with patch(AI_CONFIGURED, return_value=True):
+            return messages.get_conversation(self.chat)
+
+    def give_back(self):
+        from helpdesk.api import messages
+
+        with patch(AI_CONFIGURED, return_value=True):
+            return messages.give_back_to_ai(self.chat)
+
+    def statuses_told(self) -> list[str]:
+        return self.api.statuses()
+
+    def refused(self):
+        self.assertFalse(self.opened()["can_give_back"])
+        with self.assertRaises(frappe.ValidationError):
+            self.give_back()
+        self.assertEqual(self.row().status, "Open")
+        self.assertEqual(self.statuses_told(), [])
+
+    def test_it_goes_back_to_the_ai_and_keeps_its_ticket_and_people(self):
+        opened = self.opened()
+        self.assertEqual((opened["can_close"], opened["can_give_back"]), (False, True))
+        self.assertEqual(self.give_back(), {"state": "AI talking"})
+        row = self.row()
+        self.assertEqual(
+            (row.status, row.ai_reply_count, row.hd_ticket),
+            ("Pending", 0, self.ticket),
+        )
+        self.assertEqual(self.statuses_told(), ["pending"])
+        # when the AI hands over, the ticket's people have the chat again
+        self.assertIn(
+            self.person,
+            frappe.parse_json(frappe.db.get_value("HD Ticket", self.ticket, "_assign")),
+        )
+        notes = frappe.get_all(
+            "HD Ticket Comment", {"reference_ticket": self.ticket}, pluck="content"
+        )
+        self.assertTrue(any("gave the chat back to the AI" in n for n in notes))
+        self.assertFalse(self.opened()["can_give_back"])
+
+    def test_only_while_its_purpose_lets_the_ai_answer_by_itself(self):
+        for values in (
+            {"ai_mode": "Off"},
+            # the AI only drafts: a person sends
+            {"ai_mode": "Suggest"},
+            {"ai_mode": "Automatic", "routing": "Close as spam"},
+            # the AI would hand the chat straight back (ai_receptionist.answer)
+            {"ai_mode": "Automatic", "routing": "Team", "hand_over_when": "At once"},
+        ):
+            with self.subTest(**values):
+                frappe.db.set_value("HD Inbox Purpose", self.purpose, values)
+                self.refused()
+
+    def test_an_unsure_chat_goes_by_the_fallback_purpose(self):
+        frappe.db.set_value(chat_messages.CONVERSATION, self.chat, "purpose", None)
+        fallback = frappe.get_doc("HD Inbox Purpose", self.purpose)
+        with patch("helpdesk.inbox_purposes.fallback", return_value=fallback):
+            self.assertTrue(self.opened()["can_give_back"])
+            fallback.ai_mode = "Off"
+            self.refused()
+
+    def test_never_a_chat_moved_to_support(self):
+        # the AI said its last line there, for good
+        frappe.db.set_value(chat_messages.CONVERSATION, self.chat, "ai_stopped", 1)
+        self.refused()
+        frappe.db.set_value(chat_messages.CONVERSATION, self.chat, "ai_stopped", 0)
+        frappe.db.set_value(
+            "HD Ticket", self.ticket, "custom_section", chat_messages.SUPPORT
+        )
+        with self.assertRaises(frappe.ValidationError):
+            self.give_back()
+        self.assertEqual(self.row().status, "Open")
+
+    def test_never_while_purposes_are_off(self):
+        enable_chatwoot_bridge(
+            messages_section=1, purposes_on=0, ticket_every_conversation=1
+        )
+        self.refused()
+
+    def test_never_on_a_resolved_ticket(self):
+        # its next message would open another ticket, without this one's people
+        frappe.db.set_value(
+            "HD Ticket",
+            self.ticket,
+            {"status": "Resolved", "status_category": "Resolved"},
+        )
+        self.refused()
+
+    def test_never_a_chat_chatwoot_carried(self):
+        # history since 36.6b, which the AI never answers: the person's next direct message
+        # takes the chat over
+        frappe.db.set_value(chat_messages.CONVERSATION, self.chat, "connection", "")
+        self.refused()
+        notes = frappe.get_all(
+            "HD Ticket Comment", {"reference_ticket": self.ticket}, pluck="content"
+        )
+        self.assertFalse(any("gave the chat back to the AI" in n for n in notes))
 
 
 class TestFilesAndTemplates(TicketsCase):
