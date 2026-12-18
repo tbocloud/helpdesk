@@ -697,6 +697,11 @@ def keep(
             now=frappe.flags.in_test,
         )
     notify(conversation.row.name, doc.direction)
+    # the people with the chat told when the person writes again (docs/messages.md, "Teams
+    # notices"); a person's reply ends the wait
+    from helpdesk import messages_notices
+
+    messages_notices.on_message_kept(conversation.row.name, doc)
     return doc.name
 
 

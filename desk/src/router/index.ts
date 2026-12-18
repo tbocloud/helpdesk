@@ -11,6 +11,13 @@ import {
   LEAD_BANK_ROUTES,
   SALES_EMPLOYEE_ROUTES,
 } from "@/pages/content/contentTeam";
+import {
+  HR_STAGES,
+  HR_STEP_KEYS,
+  hrStageRoute,
+  hrStepRoute,
+  stageSlug,
+} from "@/pages/reports/hr-dashboard/hrStepRoutes";
 import { createRouter, createWebHistory } from "vue-router";
 import { rememberScroll } from "./scrollMemory";
 const { isMobileView } = useScreenSize();
@@ -610,6 +617,31 @@ const portalRoutes = [
     path: "/reports/hr-dashboard",
     name: "HrDashboard",
     component: () => import("@/pages/reports/HrDashboard.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
+  // the employee journey, one page per step (docs/hr-dashboard.md)
+  ...HR_STEP_KEYS.map((step) => ({
+    path: `/hr/${step}`,
+    name: hrStepRoute(step),
+    component: () => import("@/pages/reports/HrStep.vue"),
+    props: { step },
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  })),
+  // each step's stages, one list page per ERP record type
+  ...HR_STEP_KEYS.flatMap((step) =>
+    HR_STAGES[step].map((doctype) => ({
+      path: `/hr/${step}/${stageSlug(doctype)}`,
+      name: hrStageRoute(step, doctype),
+      component: () => import("@/pages/reports/HrStage.vue"),
+      props: { step, doctype },
+      beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+    }))
+  ),
+  // every employee's leave balances and leave (docs/hr-dashboard.md)
+  {
+    path: "/reports/hr-leave",
+    name: "HrLeave",
+    component: () => import("@/pages/reports/HrLeave.vue"),
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
   {

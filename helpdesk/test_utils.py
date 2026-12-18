@@ -4135,9 +4135,9 @@ class FakeCRM:
         # the full method path of each call, e.g. tbo_smart.api.hub_proposals.get_proposal
         self.lead_paths: list[str] = []
         self.lead_error: Exception | None = None
-        # HRMS on the ERP site, read as its API user (helpdesk.api.hr_dashboard): each
-        # doctype's rows (a doctype not listed isn't installed) and an Exception every
-        # HRMS read raises
+        # HRMS on the ERP site, read through TBO Smart's hub_hr.get_hr_rows
+        # (helpdesk.api.hr_dashboard): each doctype's rows (a doctype not listed isn't
+        # installed) and an Exception every HRMS read raises
         self.hr_rows: dict[str, list[dict]] = {}
         self.hr_error: Exception | None = None
         self.hr_reads: list[str] = []
@@ -4145,22 +4145,24 @@ class FakeCRM:
     def logged_user(self):
         return "api@crm.example"
 
-    def doctype_fields(self, doctype):
-        """The fields of an HRMS doctype in `hr_rows`: those its rows have; none when
-        the doctype isn't there."""
+    def hr_answer(self, doctype, fields, filters=None, acting_user=None):
+        """TBO Smart's get_hr_rows (hub_hr): an HRMS doctype's rows with the asked fields
+        its rows have, filters left to the reader (it checks them again); {missing} when
+        `hr_rows` hasn't the doctype."""
+        import json as _json
+
         if self.hr_error:
             raise self.hr_error
         if doctype not in self.hr_rows:
-            return []
-        names = {"name"} | {k for row in self.hr_rows[doctype] for k in row}
-        return [{"fieldname": n} for n in sorted(names)]
+            return {"missing": True}
+        self.hr_reads.append(doctype)
+        rows = self.hr_rows[doctype]
+        known = {"name"} | {k for row in rows for k in row}
+        wanted = [f for f in _json.loads(fields) if f in known]
+        return {"rows": [{f: row.get(f) for f in wanted} for row in rows]}
 
     def get_list(self, doctype, fields, filters=None):
-        """The rows of an HRMS doctype, filters left to the reader (it checks them
-        again); Employee reads the leave sync's `employee_rows` when it has no HRMS rows."""
-        if self.hr_error:
-            raise self.hr_error
-        self.hr_reads.append(doctype)
+        """The rows of a doctype for the leave sync: Employee reads `employee_rows`."""
         rows = self.hr_rows.get(doctype)
         if rows is None and doctype == "Employee":
             rows = self.employee_rows
@@ -4233,6 +4235,8 @@ class FakeCRM:
         if self.lead_error:
             raise self.lead_error
         answer = self.lead_answers.get(name)
+        if answer is None and name == "get_hr_rows":
+            answer = self.hr_answer
         if callable(answer):
             # an answer that depends on what was asked (a list by stage or metric)
             answer = answer(**params)
@@ -5207,6 +5211,12 @@ def make_copilot_settings(templates: dict[str, str] | None = None, **values):
             "HDS Copilot Settings", "HDS Copilot Settings"
         )
     )
+    # Copilot's build slot and line live in Redis (Phase 46): a deploy of another test, rolled
+    # back, would otherwise still hold them, under a name the next test's request may reuse
+    from helpdesk.copilot import build_line
+
+    build_line.forget_all()
+    frappe.db.after_rollback.add(build_line.forget_all)
     return settings
 
 
@@ -5235,7 +5245,7 @@ def make_site_registry(
 def press_filters_keep(row: dict, filters: dict, skip: tuple = ()) -> bool:
     """Whether a fake Press keeps `row` for a get_list's `filters` (fields in `skip` are not
     compared): a plain value is equality; ["is", "set"|"not set"], ["!=", x], [">", x] and
-    [">=", x] as Frappe reads them, times compared as text. A row without the field passes ">=",
+    [">=", x] and ["in", [...]] as Frappe reads them, times compared as text. A row without the field passes ">=",
     as the tests' builds without a time do."""
     for key, value in filters.items():
         if key in skip:
@@ -5246,7 +5256,9 @@ def press_filters_keep(row: dict, filters: dict, skip: tuple = ()) -> bool:
                 return False
             continue
         op, want = value
-        if op == "is":
+        if op == "in":
+            ok = have in want
+        elif op == "is":
             ok = bool(have) == (want == "set")
         elif op == "!=":
             ok = have != want
@@ -5892,6 +5904,8 @@ class FakePress:
         self.site_updates: list = []
         self.builds: list = []
         self.on_fetch = None
+        # a PressError deploy_and_update raises instead of deploying (Press's one-deployment guard)
+        self.refusal = None
 
     @staticmethod
     def _as_press(app: dict) -> dict:
@@ -5955,6 +5969,8 @@ class FakePress:
                 self.on_fetch()
             return None
         if name == "deploy_and_update":
+            if self.refusal:
+                raise self.refusal
             self.deploys.append(copy.deepcopy(args))
             self.builds.insert(
                 0,
@@ -5978,21 +5994,18 @@ class FakePress:
                 )
             return f"DC-{len(self.deploys)}"
         if name == "get_list" and args.get("doctype") == "Site Update":
-            if "name" in args["filters"]:
-                return [
-                    dict(update)
-                    for update in self.site_updates
-                    if update["name"] == args["filters"]["name"]
-                ]
-            wanted = set(args["filters"]["site"][1])
+            # by name, by site, or what is still at work on the team (build_line.press_busy);
+            # the tests' clock is not Press's, so times are not compared
             return [
-                dict(update) for update in self.site_updates if update["site"] in wanted
+                dict(update)
+                for update in self.site_updates
+                if press_filters_keep(update, args["filters"], skip=("creation",))
             ]
         if name == "get_list" and args.get("doctype") == "Deploy Candidate Build":
             return [
                 dict(build)
                 for build in self.builds
-                if build["group"] == args["filters"]["group"]
+                if press_filters_keep(build, args["filters"], skip=("creation",))
             ]
         raise PressError(404, f"no fake route for {method}")
 
@@ -8253,6 +8266,234 @@ def make_hrms_rows(today) -> dict[str, list[dict]]:
                 "status": "Approved",
                 "docstatus": 1,
             },
+        ],
+    }
+
+
+def make_hrms_journey_rows(today) -> dict[str, list[dict]]:
+    """HRMS on the ERP site for the employee journey's steps (helpdesk.api.hr_steps), around
+    `today`, for FakeCRM.hr_rows (no Travel Request doctype):
+    - Employees: Anu (Delivery) active, three years in five days' time, a birthday in
+      three days; Bala (Sales) joining today with probation ending in ten days, onboarding
+      with one task overdue; Cy (Sales) leaving today, with a separation under way and an
+      unpaid full and final statement.
+    - Today's attendance: Anu present and late, Bala absent; one shift request waiting.
+    - Grievances: one open (its subject is private), one resolved today, one invalid.
+    - Expense claims today: one draft, one approved, one rejected; an advance paid out and
+      not settled; an employee loan disbursed.
+    - A goal past its end date, one performance feedback in draft, and an additional
+      salary this month (another cancelled)."""
+    from frappe.utils import add_days, add_months, add_years, getdate
+
+    today = getdate(today)
+
+    def employee(name, employee_name, department, status, joined, **more):
+        return {
+            "name": name,
+            "employee_name": employee_name,
+            "department": department,
+            "designation": "Executive",
+            "status": status,
+            "date_of_joining": joined,
+            "date_of_birth": None,
+            "relieving_date": None,
+            "final_confirmation_date": None,
+            **more,
+        }
+
+    return {
+        "Employee": [
+            employee(
+                "EMP-ANU",
+                "Anu",
+                "Delivery",
+                "Active",
+                add_years(add_days(today, 5), -3),
+                date_of_birth=add_years(add_days(today, 3), -30),
+            ),
+            employee(
+                "EMP-BALA",
+                "Bala",
+                "Sales",
+                "Active",
+                today,
+                final_confirmation_date=add_days(today, 10),
+            ),
+            employee(
+                "EMP-CY",
+                "Cy",
+                "Sales",
+                "Left",
+                add_years(today, -5),
+                relieving_date=today,
+            ),
+        ],
+        "Employee Onboarding": [
+            {
+                "name": "ONB-BALA",
+                "employee": "EMP-BALA",
+                "employee_name": "Bala",
+                "department": "Sales",
+                "date_of_joining": today,
+                "boarding_status": "Pending",
+                "project": "PROJ-ONB",
+                "docstatus": 0,
+            },
+            {
+                "name": "ONB-DONE",
+                "employee_name": "Anu",
+                "boarding_status": "Completed",
+                "project": "PROJ-DONE",
+                "docstatus": 1,
+            },
+        ],
+        "Task": [
+            {
+                "name": "T-LATE",
+                "project": "PROJ-ONB",
+                "status": "Open",
+                "exp_end_date": add_days(today, -1),
+            },
+            {
+                "name": "T-DONE",
+                "project": "PROJ-ONB",
+                "status": "Completed",
+                "exp_end_date": add_days(today, -1),
+            },
+        ],
+        "Attendance": [
+            {
+                "name": "ATT-ANU",
+                "employee": "EMP-ANU",
+                "employee_name": "Anu",
+                "attendance_date": today,
+                "status": "Present",
+                "late_entry": 1,
+                "docstatus": 1,
+            },
+            {
+                "name": "ATT-BALA",
+                "employee": "EMP-BALA",
+                "employee_name": "Bala",
+                "attendance_date": today,
+                "status": "Absent",
+                "docstatus": 1,
+            },
+            {
+                "name": "ATT-OLD",
+                "employee": "EMP-BALA",
+                "employee_name": "Bala",
+                "attendance_date": add_days(today, -1),
+                "status": "Present",
+                "docstatus": 1,
+            },
+        ],
+        "Shift Request": [
+            {"name": "SR-WAIT", "employee_name": "Anu", "docstatus": 0},
+            {"name": "SR-DONE", "employee_name": "Anu", "docstatus": 1},
+        ],
+        "Employee Grievance": [
+            {
+                "name": "GRV-OPEN",
+                "raised_by": "EMP-ANU",
+                "employee_name": "Anu",
+                "subject": "A private matter",
+                "date": add_days(today, -2),
+                "status": "Open",
+                "docstatus": 0,
+            },
+            {
+                "name": "GRV-DONE",
+                "raised_by": "EMP-BALA",
+                "employee_name": "Bala",
+                "status": "Resolved",
+                "resolution_date": today,
+                "docstatus": 1,
+            },
+            {"name": "GRV-NO", "status": "Invalid", "docstatus": 1},
+        ],
+        "Expense Claim": [
+            {
+                "name": "EXP-DRAFT",
+                "employee_name": "Anu",
+                "posting_date": today,
+                "total_claimed_amount": 1200,
+                "approval_status": "Draft",
+                "docstatus": 0,
+            },
+            {
+                "name": "EXP-OK",
+                "employee_name": "Anu",
+                "posting_date": today,
+                "approval_status": "Approved",
+                "docstatus": 1,
+            },
+            {
+                "name": "EXP-NO",
+                "employee_name": "Bala",
+                "posting_date": today,
+                "approval_status": "Rejected",
+                "docstatus": 0,
+            },
+        ],
+        "Employee Advance": [
+            {
+                "name": "ADV-OPEN",
+                "employee_name": "Anu",
+                "posting_date": today,
+                "advance_amount": 5000,
+                "pending_amount": 5000,
+                "status": "Paid",
+                "docstatus": 1,
+            },
+            {"name": "ADV-DONE", "status": "Claimed", "docstatus": 1},
+        ],
+        "Loan": [
+            {
+                "name": "LOAN-1",
+                "applicant_type": "Employee",
+                "applicant_name": "Anu",
+                "status": "Disbursed",
+                "docstatus": 1,
+            }
+        ],
+        "Employee Separation": [
+            {
+                "name": "SEP-CY",
+                "employee": "EMP-CY",
+                "employee_name": "Cy",
+                "boarding_status": "In Process",
+                "resignation_letter_date": add_days(today, -30),
+                "docstatus": 0,
+            }
+        ],
+        "Full and Final Statement": [
+            {
+                "name": "FNF-CY",
+                "employee_name": "Cy",
+                "status": "Unpaid",
+                "docstatus": 0,
+            },
+            {"name": "FNF-OLD", "status": "Paid", "docstatus": 1},
+        ],
+        "Goal": [
+            {
+                "name": "GOAL-LATE",
+                "status": "In Progress",
+                "end_date": add_days(today, -2),
+                "is_group": 0,
+            },
+            {
+                "name": "GOAL-DONE",
+                "status": "Completed",
+                "end_date": add_days(today, -2),
+                "is_group": 0,
+            },
+        ],
+        "Employee Performance Feedback": [{"name": "EPF-1", "docstatus": 0}],
+        "Additional Salary": [
+            {"name": "ADS-1", "payroll_date": today, "docstatus": 1},
+            {"name": "ADS-OFF", "payroll_date": today, "docstatus": 2},
         ],
     }
 

@@ -101,6 +101,11 @@
             :customer="client || undefined"
             @drill="openDrill"
           />
+          <DmClientMeta
+            v-if="shows('clients') && client"
+            :month="month"
+            :customer="client"
+          />
           <DmTeamSection
             v-if="shows('team')"
             :team="data.team"
@@ -146,6 +151,7 @@ import { Button, createResource, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
+import DmClientMeta from "./components/dm-report/DmClientMeta.vue";
 import DmClientsSection from "./components/dm-report/DmClientsSection.vue";
 import DmDepartmentSection from "./components/dm-report/DmDepartmentSection.vue";
 import DmTeamSection from "./components/dm-report/DmTeamSection.vue";
@@ -175,7 +181,8 @@ const section = ref<Section>(
     : "all"
 );
 
-// one client, or "" for all of them (Section 2 only; Sections 1 and 3 stay department-wide)
+// one client, or "" for all of them (Section 2 only, with the client's Meta insights;
+// Sections 1 and 3 stay department-wide)
 const client = ref(String(route.query.client ?? ""));
 
 const report = createResource({

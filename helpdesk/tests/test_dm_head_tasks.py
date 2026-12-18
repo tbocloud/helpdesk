@@ -29,6 +29,7 @@ DESIGNER = ("designer@dm-head-tasks.example", "Digital Designer")
 WRITER = ("writer@dm-head-tasks.example", "Digital Writer")
 DEV = ("dev@dm-head-tasks.example", "Other Developer")
 PM = ("pm@dm-head-tasks.example", "Project Manager")
+ADMIN_HEAD = ("admin-head@dm-head-tasks.example", "Admin Digital Head")
 
 
 class TestDmHeadTasks(FrappeTestCase):
@@ -123,6 +124,19 @@ class TestDmHeadTasks(FrappeTestCase):
         )
         self.call("api.work.get_project_portfolio")
         self.call("api.capacity.get_capacity")
+
+    def test_the_team_page_keeps_to_the_dm_team_for_an_admin_head(self):
+        # an Agent Manager sees every agent; as the head they see only their own people
+        make_dm_head(*ADMIN_HEAD, "Agent Manager")
+        frappe.db.set_value("Project", self.other, "project_lead", ADMIN_HEAD[0])
+        for kwargs in ({}, {"project": self.other}):
+            team = call_as_user(
+                ADMIN_HEAD[0], "helpdesk.api.work.get_team_workload", **kwargs
+            )
+            people = {row["user"] for row in team["people"]}
+            self.assertIn(DESIGNER[0], people)
+            self.assertNotIn(DEV[0], people)
+            self.assertNotIn(PM[0], people)
 
     def test_everyones_meetings_stay_closed(self):
         self.assertFalse(can_see_overview(HEAD[0]))

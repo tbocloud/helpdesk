@@ -18,6 +18,7 @@ from helpdesk.test_utils import (
     create_agent,
     enable_chatwoot_bridge,
     enable_leads,
+    get_chat_conversation,
     make_chat_conversation,
     make_chatwoot_payload,
     make_email_account,
@@ -649,6 +650,210 @@ class TestRouting(PurposesCase):
                 "sent_at": add_days(now_datetime(), -days_ago),
             }
         ).insert(ignore_permissions=True)
+
+
+class TestWaitingChats(PurposesCase):
+    """A chat that came in while its purpose had no team (or no front desk was set) went to
+    nobody; a team set later reaches it (the owner, 18 Dec 2026: "change it so old chats get
+    assigned")."""
+
+    JOB = "helpdesk.inbox_purposes.route_waiting"
+
+    def setUp(self):
+        super().setUp()
+        # no front desk: a chat of a purpose without a team goes to nobody
+        self.settings(messages_team="")
+        self.partner = self.purpose("Partner")
+
+    def waiting_chat(self, purpose=None, sure=92):
+        self.say(
+            "We would like to resell ERPNext",
+            read=reading(purpose or self.partner, sure),
+            answer=reply("Thanks!"),
+        )
+        self.assertEqual(self.assignees(), [])
+        self.assertFalse(self.ticket().agent_group)
+
+    def give_team(self, purpose: str, team: str):
+        doc = frappe.get_doc(PURPOSE, purpose)
+        doc.team = team
+        doc.save(ignore_permissions=True)
+
+    def test_a_team_set_on_the_purpose_reaches_its_waiting_chat(self):
+        self.waiting_chat()
+        self.give_team(self.partner, self.hr_team)
+        self.assertEqual(self.ticket().agent_group, self.hr_team)
+        self.assertEqual(self.assignees(), [self.hr])
+        self.assertIn("came in before its team was set", self.notes())
+
+    def test_a_chat_a_person_took_stays_with_them(self):
+        from helpdesk.utils import add_assignment
+
+        self.waiting_chat()
+        helper = agent(f"helper-{self.cid}@example.com", "Hel", "Per")
+        frappe.set_user(helper)
+        add_assignment(
+            {"assign_to": [helper], "doctype": "HD Ticket", "name": self.ticket().name},
+            ignore_permissions=True,
+        )
+        frappe.set_user("Administrator")
+        self.give_team(self.partner, self.hr_team)
+        self.assertEqual(self.assignees(), [helper])
+        self.assertFalse(self.ticket().agent_group)
+
+    def test_a_closed_chat_is_left_alone(self):
+        self.waiting_chat()
+        frappe.db.set_value("HD Ticket", self.ticket().name, "status", "Closed")
+        self.give_team(self.partner, self.hr_team)
+        self.assertEqual(self.assignees(), [])
+
+    def test_spam_is_left_alone(self):
+        spam = self.purpose("Junk", routing=inbox_purposes.SPAM)
+        self.waiting_chat(spam, 97)
+        self.give_team(spam, self.hr_team)
+        self.assertEqual(self.assignees(), [])
+        self.assertEqual(inbox_purposes.route_waiting(purpose=spam), 0)
+
+    def test_a_team_set_queues_the_routing_and_a_team_cleared_doesnt(self):
+        with patch(self.JOB) as job:
+            self.give_team(self.partner, self.hr_team)
+            job.assert_called_once_with(purpose=self.partner, front_desk=False)
+            job.reset_mock()
+            self.give_team(self.partner, "")
+            job.assert_not_called()
+
+    def test_nothing_is_queued_while_purposes_are_off(self):
+        self.settings(purposes_on=0, messages_team="")
+        with patch(self.JOB) as job:
+            self.give_team(self.partner, self.hr_team)
+            self.settings(purposes_on=0, messages_team=self.team)
+        job.assert_not_called()
+
+    def test_the_front_desk_set_reaches_an_unsure_chat(self):
+        self.say("Hello", read=reading("", 0), answer=reply("Hi!"))
+        self.assertEqual(self.assignees(), [])
+        self.settings(messages_team=self.team)
+        self.assertEqual(self.ticket().agent_group, self.team)
+        self.assertEqual(len(self.assignees()), 1)
+
+    def test_the_front_desk_set_reaches_a_chat_of_a_purpose_without_a_team(self):
+        self.waiting_chat()
+        self.settings(messages_team=self.team)
+        self.assertEqual(self.ticket().agent_group, self.team)
+        self.assertEqual(len(self.assignees()), 1)
+
+    def test_the_purpose_used_when_unsure_reaches_an_unsure_chat(self):
+        self.say("Hello", read=reading("", 0), answer=reply("Hi!"))
+        self.assertEqual(self.assignees(), [])
+        self.give_team(self.other, self.hr_team)
+        self.assertEqual(self.ticket().agent_group, self.hr_team)
+        self.assertEqual(self.assignees(), [self.hr])
+
+    def test_a_returning_contact_goes_to_their_person(self):
+        self.waiting_chat()
+        earlier = make_chat_conversation(
+            self.cid + 1, chatwoot_contact_id=77, channel="Channel::Whatsapp"
+        )
+        frappe.get_doc(
+            {
+                "doctype": chat_messages.MESSAGE,
+                "conversation": earlier.name,
+                "chatwoot_message_id": self.mid + 500,
+                "direction": "Out",
+                "sender_type": "Staff",
+                "author": self.bde,
+                "kind": "Text",
+                "content": "Happy to help.",
+                "sent_at": add_days(now_datetime(), -3),
+            }
+        ).insert(ignore_permissions=True)
+        self.give_team(self.partner, self.hr_team)
+        self.assertEqual(self.assignees(), [self.bde])
+
+    def test_an_older_chat_that_cant_go_anywhere_doesnt_keep_a_newer_one_out(self):
+        self.say(
+            "We would like to resell ERPNext",
+            read=reading(self.partner, 92),
+            answer=reply("Thanks!"),
+            conversation_id=self.cid + 1,
+            message_id=self.mid + 1,
+            contact_id=88,
+            name="Ravi Kumar",
+            phone="+971500000088",
+        )
+        older = str(get_chat_conversation(self.cid + 1).hd_ticket)
+        frappe.db.set_value(
+            "HD Ticket",
+            older,
+            "creation",
+            add_days(now_datetime(), -1),
+            update_modified=False,
+        )
+        self.waiting_chat()
+        newer = str(self.ticket().name)
+        real = inbox_purposes.route_one_waiting
+
+        def route_one(conversation, ticket):
+            # the older one stands for a chat whose team has nobody working today
+            return 0 if ticket == older else real(conversation, ticket)
+
+        # one routed per run, one looked at per page: the older one alone filled the run before
+        with patch.object(inbox_purposes, "WAITING_CAP", 1), patch.object(
+            inbox_purposes, "WAITING_PAGE", 1
+        ), patch.object(
+            inbox_purposes, "route_one_waiting", side_effect=route_one
+        ) as routed:
+            self.give_team(self.partner, self.hr_team)
+        self.assertEqual([c.args[1] for c in routed.call_args_list], [older, newer])
+        self.assertEqual(self.assignees(), [self.hr])
+
+    def test_a_run_the_database_undid_stops_and_leaves_the_chats(self):
+        from pymysql.err import OperationalError
+
+        self.waiting_chat()
+        frappe.db.set_value(PURPOSE, self.partner, "team", self.hr_team)
+
+        def rollback(save_point=None, **kwargs):
+            if save_point:
+                # the savepoint went with the transaction
+                raise OperationalError(1305, "SAVEPOINT route_waiting does not exist")
+
+        failures = (
+            # a deadlock: MariaDB undid the transaction
+            OperationalError(1213, "Deadlock found when trying to get lock"),
+            # anything else, after which the savepoint is gone too
+            RuntimeError("lost the connection"),
+        )
+        for failure in failures:
+            with self.subTest(failure=failure), patch.object(
+                inbox_purposes, "route_one_waiting", side_effect=failure
+            ), patch.object(frappe.db, "rollback", side_effect=rollback) as undo, patch(
+                "frappe.log_error"
+            ) as logged:
+                self.assertEqual(inbox_purposes.route_waiting(purpose=self.partner), 0)
+                # the whole transaction rolled back once more, for Frappe's own after-commit work
+                undo.assert_any_call()
+                self.assertEqual(logged.call_count, 1)
+                self.assertIn("the run was undone", logged.call_args.kwargs["title"])
+        self.assertEqual(self.assignees(), [])
+
+    def test_the_patch_routes_the_waiting_chats(self):
+        from helpdesk.patches.v16_0_3 import purpose_waiting_chats
+
+        self.waiting_chat()
+        frappe.db.set_value(PURPOSE, self.partner, "team", self.hr_team)
+        purpose_waiting_chats.execute()
+        self.assertEqual(self.assignees(), [self.hr])
+        # once is enough: it has its person now
+        self.assertEqual(inbox_purposes.route_all_waiting(), 0)
+
+    def test_the_patch_does_nothing_without_teams_or_with_purposes_off(self):
+        self.waiting_chat()
+        self.assertEqual(inbox_purposes.route_all_waiting(), 0)
+        self.settings(purposes_on=0, messages_team="")
+        frappe.db.set_value(PURPOSE, self.partner, "team", self.hr_team)
+        self.assertEqual(inbox_purposes.route_all_waiting(), 0)
+        self.assertEqual(self.assignees(), [])
 
 
 class TestSupportAndSpam(PurposesCase):

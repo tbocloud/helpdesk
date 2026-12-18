@@ -74,45 +74,107 @@
         </h3>
         <ul class="flex flex-col gap-0.5">
           <li v-for="item in group.items" :key="item.id">
-            <RouterLink
-              custom
-              :to="{ name: item.to, query: item.query }"
-              v-slot="{ href, navigate }"
-            >
-              <a
-                :href="href"
-                :class="[rowClass, isActive(item.id) ? activeClass : idleClass]"
-                :aria-current="isActive(item.id) ? 'page' : undefined"
-                @click="navigate"
+            <div class="relative">
+              <RouterLink
+                custom
+                :to="{ name: item.to, query: item.query }"
+                v-slot="{ href, navigate }"
               >
-                <component
-                  :is="item.icon"
-                  class="size-[18px] shrink-0"
+                <a
+                  :href="href"
+                  :class="[
+                    rowClass,
+                    item.children?.length && 'pe-9',
+                    isActive(item.id) ? activeClass : idleClass,
+                  ]"
+                  :aria-current="isActive(item.id) ? 'page' : undefined"
+                  @click="navigate"
+                >
+                  <component
+                    :is="item.icon"
+                    class="size-[18px] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span class="flex-1 truncate">{{ item.label }}</span>
+                  <span
+                    v-if="badge(item.alertKey)"
+                    class="rounded-full bg-surface-red-6 px-2 py-0.5 text-xs font-semibold tabular-nums text-white"
+                    :aria-label="
+                      __(
+                        '{0} over the response target',
+                        String(badge(item.alertKey))
+                      )
+                    "
+                    :title="__('Over the response target')"
+                  >
+                    {{
+                      badge(item.alertKey) > 99 ? "99+" : badge(item.alertKey)
+                    }}
+                  </span>
+                  <span
+                    v-if="badge(item.countKey)"
+                    class="rounded-full bg-brand px-2 py-0.5 text-xs font-semibold tabular-nums text-brand-on"
+                    :aria-label="
+                      __('{0} waiting', String(badge(item.countKey)))
+                    "
+                  >
+                    {{
+                      badge(item.countKey) > 99 ? "99+" : badge(item.countKey)
+                    }}
+                  </span>
+                </a>
+              </RouterLink>
+              <!-- the item's own pages (an HR step's stages) fold open beneath it -->
+              <button
+                v-if="item.children?.length"
+                type="button"
+                class="absolute end-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-ink-gray-5 hover:bg-surface-gray-4 hover:text-ink-gray-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                :aria-expanded="sidebarStore.isFoldOpen(item.id)"
+                :aria-controls="`nav-fold-${item.id}`"
+                :aria-label="__('{0}: show its pages', item.label)"
+                @click="
+                  sidebarStore.setTreeOpen(
+                    item.id,
+                    !sidebarStore.isFoldOpen(item.id)
+                  )
+                "
+              >
+                <LucideChevronRight
+                  class="size-4 transition-transform motion-reduce:transition-none"
+                  :class="sidebarStore.isFoldOpen(item.id) && 'rotate-90'"
                   aria-hidden="true"
                 />
-                <span class="flex-1 truncate">{{ item.label }}</span>
-                <span
-                  v-if="badge(item.alertKey)"
-                  class="rounded-full bg-surface-red-6 px-2 py-0.5 text-xs font-semibold tabular-nums text-white"
-                  :aria-label="
-                    __(
-                      '{0} over the response target',
-                      String(badge(item.alertKey))
-                    )
-                  "
-                  :title="__('Over the response target')"
-                >
-                  {{ badge(item.alertKey) > 99 ? "99+" : badge(item.alertKey) }}
-                </span>
-                <span
-                  v-if="badge(item.countKey)"
-                  class="rounded-full bg-brand px-2 py-0.5 text-xs font-semibold tabular-nums text-brand-on"
-                  :aria-label="__('{0} waiting', String(badge(item.countKey)))"
-                >
-                  {{ badge(item.countKey) > 99 ? "99+" : badge(item.countKey) }}
-                </span>
-              </a>
-            </RouterLink>
+              </button>
+            </div>
+            <ul
+              v-if="item.children?.length"
+              v-show="sidebarStore.isFoldOpen(item.id)"
+              :id="`nav-fold-${item.id}`"
+              class="ms-[1.15rem] mt-0.5 flex flex-col gap-0.5 border-s border-outline-gray-3 ps-2"
+            >
+              <li v-for="child in item.children" :key="child.id">
+                <RouterLink custom :to="child.to" v-slot="{ href, navigate }">
+                  <a
+                    :href="href"
+                    :class="[
+                      rowClass,
+                      isActive(child.id) ? activeClass : idleClass,
+                    ]"
+                    :aria-current="isActive(child.id) ? 'page' : undefined"
+                    @click="navigate"
+                  >
+                    <span
+                      class="size-1.5 shrink-0 rounded-full"
+                      :class="
+                        isActive(child.id) ? 'bg-brand' : 'bg-surface-gray-5'
+                      "
+                      aria-hidden="true"
+                    />
+                    <span class="flex-1 truncate">{{ child.label }}</span>
+                  </a>
+                </RouterLink>
+              </li>
+            </ul>
           </li>
 
           <li v-for="tree in group.trees" :key="tree.id">

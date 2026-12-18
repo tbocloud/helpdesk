@@ -230,6 +230,8 @@ def build(filters: dict) -> dict:
         people = [r for r in people if r["assigned"] or r["hours"]]
     period.add_estimates(people)
 
+    projects = [p for p in projects if ran_in(p, filters, period, today)]
+    names = [p.name for p in projects]
     erp = erp_payments(names)
     rows = project_rows(projects, logged, period, erp, today)
     summary = project_summary(rows)
@@ -350,6 +352,7 @@ def task_stats(tasks: list[dict]) -> dict:
         "completion_pct": pct(done, len(tasks)),
         "assignees": {u for t in tasks for u in t["users"]},
         "overdue_tasks": sorted(overdue, key=lambda t: -t["days_overdue"]),
+        "tasks": tasks,
     }
 
 
@@ -383,6 +386,27 @@ def keeps(p, filters: dict) -> bool:
     if member and member not in p.members and member not in p.stats["assignees"]:
         return False
     return True
+
+
+def ran_in(p, filters: dict, period, today) -> bool:
+    """Whether the project belongs to the range: its dates overlap it (an open project
+    runs until today, however late), or the team worked on it then (a task due or done
+    in it, or hours logged in it). A project with no dates spans all time."""
+    first, last = filters["first"], filters["last"]
+    start = getdate(p.expected_start_date) if p.expected_start_date else None
+    end = getdate(p.expected_end_date) if p.expected_end_date else None
+    if end and p.status not in ("Completed", "Cancelled"):
+        end = max(end, today)
+    if (not start or start <= last) and (not end or end >= first):
+        return True
+    if any(t["project"] == p.name for t in period.tasks):
+        return True
+    if any(
+        t["completed_on"] and getdate(t["completed_on"]) >= first
+        for t in p.stats["tasks"]
+    ):
+        return True
+    return any(h["by_project"].get(p.name) for h in period.hours.values())
 
 
 def filter_options(projects: list, scope) -> dict:

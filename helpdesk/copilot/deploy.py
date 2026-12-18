@@ -6,8 +6,10 @@
 A person presses Deploy on the ticket: Tonight (the next deploy window) or
 Now (the Seniors, the Leaders and the Agent Managers only). A cron every five minutes
 moves each deploy request along: it waits for Press (one Copilot deploy at a
-time, none while Press is deploying the bench, the merged commit registered
-on the bench), asks Press to update only the customer's sites (Press takes
+time; none while any deploy runs, on any bench group, or Press refuses a second
+deployment, oldest approval first with the Press deploy action: build_line,
+Phase 46; the merged commit registered on the bench), asks Press to update only
+the customer's sites (Press takes
 its own backups first unless Skip Press's backup is on, for test benches, and
 restores a site whose update fails), follows Press
 until the sites are updated, then hands over to the check after
@@ -22,7 +24,7 @@ import frappe
 from frappe import _
 from frappe.utils import get_datetime, get_system_timezone, now_datetime
 
-from helpdesk.copilot import approvals, press, runs
+from helpdesk.copilot import approvals, build_line, press, runs
 from helpdesk.copilot import settings as copilot_settings
 from helpdesk.copilot.press import PressError
 
@@ -463,6 +465,7 @@ def cancel_deploy(run, user: str):
         frappe.throw(_("Only a deploy that has not started can be cancelled."))
     request.db_set({"status": "Cancelled", "finished_at": now_datetime()})
     _release_lock(request.name)
+    _out_of_line(request)
     runs.add_event(
         run, "deploy_cancelled", {"request": request.name, "by": user}, runs.AGENT
     )
@@ -493,6 +496,25 @@ def _take_lock(owner: str) -> bool:
 def _release_lock(owner: str):
     if _lock_holder() == owner:
         frappe.cache().delete(_lock_key())
+
+
+# --- Copilot's one build line (Phase 46) ---------------------------------------------------
+
+
+def _line_name(request) -> str:
+    """The request's name in the build line; a train's riders go under the request that leads it."""
+    return build_line.fix_deploy(request.get("train") or request.name)
+
+
+def _due_at(request):
+    """Its place in the build line: when it became due (Now: when it was asked for)."""
+    return request.scheduled_for or request.requested_at or request.creation
+
+
+def _out_of_line(request):
+    """It ended, or never builds now: out of the line, and the build slot let go if it held it."""
+    build_line.leave(build_line.fix_deploy(request.name))
+    build_line.free(_line_name(request))
 
 
 # --- the cron -----------------------------------------------------------------------
@@ -615,6 +637,7 @@ def _already_running(request, run):
             }
         )
         _release_lock(request.name)
+        _out_of_line(request)
         runs.add_event(
             run,
             "deploy_not_needed",
@@ -625,6 +648,7 @@ def _already_running(request, run):
     request.db_set(
         {"status": "Checking", "started_at": now_datetime(), "waiting_since": None}
     )
+    _out_of_line(request)
     if run:
         runs.transition(run, "Deploying", runs.SYSTEM, note="already on Press")
         runs.transition(
@@ -634,13 +658,24 @@ def _already_running(request, run):
 
 def _start(request):
     run = _run_of(request)
+    owner = build_line.fix_deploy(request.name)
     if not _take_lock(request.name):
-        return _wait(request, _("another Copilot deploy is running"))
+        # another fix or release deploy is going out or being checked: that check is no build,
+        # so this one takes no place in the build line and holds up no Press deploy action
+        build_line.leave(owner)
+        return _wait(request, _("another Copilot deploy is running"), others=True)
+    busy = build_line.turn(owner, _due_at(request))
+    if busy:
+        _release_lock(request.name)
+        return _wait(request, busy, others=True)
+    started = unsure = False
     try:
         info = press.deploy_information(request.release_group)
         if info.get("deploy_in_progress") or info.get("has_running_release_pipeline"):
             _release_lock(request.name)
-            return _wait(request, _("Press is already deploying this bench"))
+            return _wait(
+                request, _("Press is already deploying this bench"), others=True
+            )
         offer = _offer(info, request)
         if offer == "current":
             return _already_running(request, run)
@@ -649,6 +684,7 @@ def _start(request):
                 return fail(request, offer)
             press.fetch_latest_app_update(request.release_group, request.apps[0].app)
             _release_lock(request.name)
+            # a reason of its own: out of the build line, so it holds up nobody behind it
             return _wait(request, offer)
         train = [request]
         for rider in _riders(request):
@@ -680,22 +716,45 @@ def _start(request):
                     "hash": press.app_commits(row)[1],
                 }
             )
-        reference = press.deploy_and_update(request.release_group, apps, sites)
+        try:
+            reference = press.deploy_and_update(request.release_group, apps, sites)
+        except PressError as e:
+            from helpdesk.copilot.press_tools import submission_unsure
+
+            # a timeout or a dropped connection after the request left: Press may be building
+            # it, so the build slot is kept until its expiry and nothing else starts meanwhile
+            unsure = submission_unsure(e)
+            raise
+        started = True
     except PressError as e:
         _release_lock(request.name)
+        if build_line.press_deploying(e):
+            # another deployment is running on Press (Press's own check of the bench, or Arun's
+            # one-deployment guard, even for a build Copilot cannot see): it waits until that
+            # finishes, as for any other deploy (Phase 46)
+            return _wait(
+                request, _("Press refused: {0}").format(e.message), others=True
+            )
         return _wait(request, _("Press: {0}").format(e.message))
     except Exception:
         # anything else rolls this request back (run_due): it must not keep every other
-        # deploy waiting behind its lock until the lock expires
+        # deploy waiting behind its lock until the lock expires, nor in the line
         _release_lock(request.name)
+        build_line.leave(owner)
         raise
+    finally:
+        if not started and not unsure:
+            build_line.free(owner)
     for member in train:
+        # the riders go out in this build: none of them waits in the line any more
+        build_line.leave(build_line.fix_deploy(member.name))
         member.db_set(
             {
                 "status": "Deploying",
                 "started_at": now_datetime(),
                 "press_reference": str(reference or "")[:140],
                 "waiting_since": None,
+                "waiting_told_at": None,
                 "error": None,
                 "train": request.name if len(train) > 1 else None,
             }
@@ -725,34 +784,49 @@ def _start(request):
         _("Press {0}").format(reference),
         also=[m.name for m in train[1:]],
     )
+    for member in train:
+        # the owner, 18 Dec 2026 (Phase 46): "after starting their deploy just inform them started"
+        _tell(
+            member,
+            _(
+                "Deploy {0} started on Press for {1}. Copilot tells you when it finishes."
+            ).format(member.name, ", ".join(sorted(row.site for row in member.sites))),
+        )
 
 
-def _wait(request, reason: str):
-    """Press cannot take it yet: wait, and after the allowed wait move it to the next window."""
+def _wait(request, reason: str, others: bool = False):
+    """Press cannot take it yet. Waiting for another deploy (`others`: another Copilot deploy, a
+    deploy at work on Press, Press's one-deployment guard): no time limit, it starts as soon as
+    that finishes, and the approver and the person who asked are told once (Phase 46). Waiting for
+    a reason of its own (the merged commit not on Press yet, Press not answering): out of the
+    line, and after the allowed wait it moves to the next window."""
     now = now_datetime()
     since = get_datetime(request.waiting_since) if request.waiting_since else now
-    limit = copilot_settings.get_settings().get("deploy_start_wait_minutes") or 60
-    if (now - since).total_seconds() / 60 > limit:
-        request.db_set(
-            {
-                "status": "Scheduled",
-                "scheduled_for": next_opening(
-                    now + timedelta(hours=1), now_counts=False
-                ),
-                "waiting_since": None,
-                "error": str(reason)[:1000],
-            }
-        )
-        _note(
-            request,
-            "deploy_rescheduled",
-            {
-                "request": request.name,
-                "reason": reason,
-                "to": str(request.scheduled_for),
-            },
-        )
-        return
+    if not others:
+        build_line.leave(build_line.fix_deploy(request.name))
+        limit = copilot_settings.get_settings().get("deploy_start_wait_minutes") or 60
+        if (now - since).total_seconds() / 60 > limit:
+            request.db_set(
+                {
+                    "status": "Scheduled",
+                    "scheduled_for": next_opening(
+                        now + timedelta(hours=1), now_counts=False
+                    ),
+                    "waiting_since": None,
+                    "waiting_told_at": None,
+                    "error": str(reason)[:1000],
+                }
+            )
+            _note(
+                request,
+                "deploy_rescheduled",
+                {
+                    "request": request.name,
+                    "reason": reason,
+                    "to": str(request.scheduled_for),
+                },
+            )
+            return
     request.db_set(
         {
             "status": "Waiting for Press",
@@ -760,6 +834,55 @@ def _wait(request, reason: str):
             "error": str(reason)[:1000],
         }
     )
+    if others and not request.get("waiting_told_at"):
+        _tell_waiting(request, reason)
+
+
+def _tell_waiting(request, reason: str):
+    """Once per wait: the approver and the person who asked hear, in plain words, that another
+    deploy is running and theirs starts by itself; the deploy notice people hear it with the
+    reason (the owner, 18 Dec 2026, Phase 46)."""
+    from helpdesk.copilot import go_live
+
+    request.db_set("waiting_told_at", now_datetime(), update_modified=False)
+    _note(request, "deploy_waiting", {"request": request.name, "reason": reason})
+    go_live.alert_deploy(request.name, "waiting", reason)
+    _tell(
+        request,
+        _("Deploy {0}: {1}").format(request.name, build_line.waiting_text()),
+    )
+
+
+def _people(request) -> list[str]:
+    """Who hears a deploy's wait, start and end: its approver (the fix's approval, or the
+    release's), then the person who asked for it."""
+    approver = (
+        frappe.db.get_value("HDS Copilot Approval", request.approval, "decided_by")
+        if request.get("approval")
+        else None
+    )
+    return [
+        person
+        for person in dict.fromkeys(
+            [approver, request.get("decided_by"), request.requested_by]
+        )
+        if person
+    ]
+
+
+def _tell(request, message: str):
+    from helpdesk.work_reminders import notify_users
+
+    people = _people(request)
+    if not people:
+        return
+    ticket = request.ticket or (
+        frappe.db.get_value("HDS Copilot Run", request.run, "ticket")
+        if request.run
+        else None
+    )
+    doctype, name = ("HD Ticket", ticket) if ticket else (DEPLOY, request.name)
+    notify_users(people, doctype, name, message, once=False)
 
 
 def _follow(request):
@@ -769,6 +892,8 @@ def _follow(request):
     are not read, since some fail by design on TBO's Press ("Add User to Proxy"
     on every new bench) without the deploy failing.
     """
+    # the build slot stays this deploy's while Copilot follows it (Phase 46)
+    build_line.hold(_line_name(request))
     started = get_datetime(request.started_at)
     if (now_datetime() - started).total_seconds() > PRESS_HOURS * 3600:
         return fail(
@@ -818,6 +943,9 @@ def _follow(request):
         )
     if done:
         request.db_set({"status": "Checking"})
+        # Press has built it and updated the sites: the next deploy in the line may start while
+        # this one is checked
+        build_line.free(_line_name(request))
         if request.run:
             run = runs.transition(
                 request.run, "Verifying", runs.SYSTEM, note="Press updated the sites"
@@ -886,6 +1014,7 @@ def fail(request, reason: str):
     from helpdesk.copilot import customer, go_live
 
     reason = str(reason)[:1000]
+    _out_of_line(request)
     go_live.alert_deploy(request.name, "failed", reason)
     if not request.run:
         from helpdesk.copilot import releases
@@ -948,6 +1077,7 @@ def succeed(request, results: list[dict]):
     from helpdesk.copilot import customer, go_live
 
     go_live.alert_deploy(request.name, "live")
+    _out_of_line(request)
 
     if not request.run:
         from helpdesk.copilot import releases
@@ -962,6 +1092,14 @@ def succeed(request, results: list[dict]):
         }
     )
     _release_lock(request.name)
+    # "notify them when finishes also" (the owner, 18 Dec 2026, Phase 46); a release tells its
+    # people itself (releases.succeeded), and a failure tells them in fail()
+    _tell(
+        request,
+        _("Deploy {0} finished: live on {1} and checked.").format(
+            request.name, ", ".join(sorted(row.site for row in request.sites))
+        ),
+    )
     from helpdesk.copilot import changes
 
     data = changes.approved_with_code(frappe.get_doc("HDS Copilot Run", request.run))

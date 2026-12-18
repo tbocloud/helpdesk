@@ -216,7 +216,7 @@
 			"label": "Execution"
 		},
 		{
-			"description": "Approved, but Press was already deploying this bench group: it starts when that deploy finishes (helpdesk.copilot.press_tools.start_waiting_deploys), or is not run after two hours.",
+			"description": "Approved, but another deploy was running (or Press refused a second deployment): it starts by itself when that finishes, with no time limit (helpdesk.copilot.press_tools.start_waiting_deploys, Phase 46). The people were told once when it began waiting.",
 			"fieldname": "waiting_since",
 			"fieldtype": "Datetime",
 			"label": "Waiting since",
@@ -264,7 +264,7 @@
 		}
 	],
 	"links": [],
-	"modified": "2026-12-05 17:30:00.000000",
+	"modified": "2026-12-18 10:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Action Approval",

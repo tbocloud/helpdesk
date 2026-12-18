@@ -60,6 +60,8 @@ scheduler_events = {
             "helpdesk.copilot.press_tools.start_waiting_deploys",
             # a deploy Press took, followed until it ends; then the people are told
             "helpdesk.copilot.press_tools.follow_started_deploys",
+            # a Messages chat nobody opened a minute after the person wrote again: its people told
+            "helpdesk.messages_notices.tell_due",
         ],
         # every 15 minutes: follow-ups and escalation for tasks and tickets, and the
         # digests at their times (docs/follow-ups.md)
@@ -308,6 +310,8 @@ doc_events = {
             "helpdesk.tasky.new_assignments.notify_assignee",
             # a ticket given to someone else by hand ends a coordinator's choice (Phase 23, A15)
             "helpdesk.copilot.people.on_ticket_assigned",
+            # a Messages chat given to someone: a Teams notice (docs/messages.md, "Teams notices")
+            "helpdesk.messages_notices.on_todo_insert",
         ],
         # In progress and Overview reload when a task changes hands
         "on_update": "helpdesk.tasky.api.notify_task_assignment",
@@ -362,6 +366,8 @@ doc_events = {
             # assignment rule; docs/messages.md)
             "helpdesk.inbox_purposes.on_ticket_update",
             "helpdesk.chatwoot_bridge.on_ticket_update",
+            # a chat closed or reopened starts its "wrote again" notices afresh
+            "helpdesk.messages_notices.on_ticket_update",
             # a ticket the customer gave to a person: its chat asks "Is it fixed?" (testing fixes 2)
             "helpdesk.copilot.conversation.on_ticket_update",
             "helpdesk.kb_drafts.on_ticket_update",

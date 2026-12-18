@@ -20,6 +20,12 @@ class HDChatwootSettings(Document):
         self.mail_client_id = (self.mail_client_id or "").strip()
         self.mail_tenant_id = (self.mail_tenant_id or "").strip()
 
+    def on_update(self):
+        # a front desk set reaches the chats that went to nobody without one
+        from helpdesk import inbox_purposes
+
+        inbox_purposes.on_settings_update(self)
+
     def show_mail_redirect_uri(self):
         """Phase 44: the address to add to the Microsoft app that Connect Mailbox signs in with."""
         from helpdesk.channels import mail_signin

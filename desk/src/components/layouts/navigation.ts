@@ -1,10 +1,17 @@
 import { __ } from "@/translation";
 import type { Component } from "vue";
+import {
+  HR_STAGES,
+  hrStageRoute,
+  hrStepRoute,
+  type HrStepKey,
+} from "@/pages/reports/hr-dashboard/hrStepRoutes";
 import { OrganizationsIcon } from "../icons";
 import LucideBadgeIndianRupee from "~icons/lucide/badge-indian-rupee";
 import LucideBookOpen from "~icons/lucide/book-open";
 import LucideBot from "~icons/lucide/bot";
 import LucideBriefcase from "~icons/lucide/briefcase";
+import LucideBriefcaseBusiness from "~icons/lucide/briefcase-business";
 import LucideCalendarCheck from "~icons/lucide/calendar-check";
 import LucideCalendarClock from "~icons/lucide/calendar-clock";
 import LucideCalendarDays from "~icons/lucide/calendar-days";
@@ -20,24 +27,31 @@ import LucideFolderKanban from "~icons/lucide/folder-kanban";
 import LucideGoal from "~icons/lucide/goal";
 import LucideHandshake from "~icons/lucide/handshake";
 import LucideGauge from "~icons/lucide/gauge";
+import LucideHeart from "~icons/lucide/heart";
 import LucideHome from "~icons/lucide/home";
 import LucideHourglass from "~icons/lucide/hourglass";
+import LucideIdCard from "~icons/lucide/id-card";
 import LucideLayoutDashboard from "~icons/lucide/layout-dashboard";
 import LucideLifeBuoy from "~icons/lucide/life-buoy";
 import LucideLibrary from "~icons/lucide/library";
 import LucideListTodo from "~icons/lucide/list-todo";
+import LucideLogOut from "~icons/lucide/log-out";
 import LucideMessageCircle from "~icons/lucide/message-circle";
 import LucideMessagesSquare from "~icons/lucide/messages-square";
 import LucideNewspaper from "~icons/lucide/newspaper";
 import LucidePhoneCall from "~icons/lucide/phone-call";
+import LucidePlane from "~icons/lucide/plane";
 import LucideReceipt from "~icons/lucide/receipt";
 import LucideShapes from "~icons/lucide/shapes";
 import LucideSquareKanban from "~icons/lucide/square-kanban";
 import LucideTarget from "~icons/lucide/target";
 import LucideTicket from "~icons/lucide/ticket";
+import LucideTrendingUp from "~icons/lucide/trending-up";
 import LucideTrophy from "~icons/lucide/trophy";
 import LucideUsers from "~icons/lucide/users";
+import LucideUserPlus from "~icons/lucide/user-plus";
 import LucideUserRoundCog from "~icons/lucide/user-round-cog";
+import LucideWallet from "~icons/lucide/wallet";
 import LucideActivity from "~icons/lucide/activity";
 import LucideVideo from "~icons/lucide/video";
 import LucideFileChartColumn from "~icons/lucide/file-chart-column";
@@ -48,7 +62,6 @@ import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartPie from "~icons/lucide/chart-pie";
 import LucideGlobe from "~icons/lucide/globe";
 import LucideUserMinus from "~icons/lucide/user-minus";
-import LucideUsersRound from "~icons/lucide/users-round";
 
 /** A page in the sidebar. The flags are the role rules; see `isNavItemVisible`. */
 export interface NavItem {
@@ -59,6 +72,8 @@ export interface NavItem {
   to: string;
   /** other routes of the same page (detail pages), so they keep it highlighted */
   also?: string[];
+  /** pages under it, folded open beneath its link (an HR step's stages) */
+  children?: NavChild[];
   /** a tab of the Leads page (`?view=`); `useNavigation` decides who gets it, per the
    * rules the page itself applies */
   leadTab?: "all" | "today" | "overview" | "business" | "commission";
@@ -143,6 +158,37 @@ export interface NavArea {
   label: string;
   icon: Component;
   groups: NavGroup[];
+}
+
+/** A step of the employee journey in the HR area: its page, with its stages' lists folded
+ * beneath it, for the HR report's people. */
+function hrStep(step: HrStepKey, label: string, icon: Component): NavItem {
+  return {
+    id: `hr-${step}`,
+    label,
+    icon,
+    to: hrStepRoute(step),
+    hrReportOnly: true,
+    children: HR_STAGES[step].map((doctype) => ({
+      id: hrStageRoute(step, doctype),
+      label: __(doctype),
+      to: { name: hrStageRoute(step, doctype) },
+    })),
+  };
+}
+
+/** Leave: its dashboard, its record types' lists, and every employee's balances (HrLeave)
+ * after the allocations. */
+function leaveStep(): NavItem {
+  const item = hrStep("leave", __("Leave"), LucidePlane);
+  const children = [...(item.children ?? [])];
+  const after = children.findIndex((c) => c.label === __("Leave Allocation"));
+  children.splice(after + 1, 0, {
+    id: "HrLeave",
+    label: __("Leave balances"),
+    to: { name: "HrLeave" },
+  });
+  return { ...item, children };
 }
 
 export const agentNavAreas: NavArea[] = [
@@ -613,6 +659,68 @@ export const agentNavAreas: NavArea[] = [
       },
     ],
   },
+  // the HR dashboard, the employee journey's steps by phase and the month's report
+  // (docs/hr-dashboard.md)
+  {
+    id: "hr",
+    label: __("HR"),
+    icon: LucideIdCard,
+    groups: [
+      {
+        items: [
+          {
+            id: "hr-dashboard",
+            label: __("HR dashboard"),
+            icon: LucideLayoutDashboard,
+            to: "HrDashboard",
+            hrReportOnly: true,
+          },
+        ],
+      },
+      {
+        label: __("1 · Hire"),
+        items: [
+          hrStep("recruitment", __("Recruitment"), LucideBriefcaseBusiness),
+          hrStep("onboarding", __("Onboarding"), LucideUserPlus),
+        ],
+      },
+      {
+        label: __("2 · Work"),
+        items: [
+          hrStep("employees", __("Employees"), LucideUsers),
+          hrStep("attendance", __("Attendance & shifts"), LucideClock),
+          leaveStep(),
+          hrStep("timesheets", __("Timesheets"), LucideCalendarCheck),
+        ],
+      },
+      {
+        label: __("3 · Grow"),
+        items: [
+          hrStep("performance", __("Performance"), LucideTrendingUp),
+          hrStep("engagement", __("Engagement"), LucideHeart),
+        ],
+      },
+      {
+        label: __("4 · Pay & exit"),
+        items: [
+          hrStep("expenses", __("Expenses & advances"), LucideReceipt),
+          hrStep("separation", __("Separation"), LucideLogOut),
+          hrStep("payroll", __("Payroll"), LucideWallet),
+        ],
+      },
+      {
+        items: [
+          {
+            id: "hr-report",
+            label: __("HR report"),
+            icon: LucideFileUser,
+            to: "HrReport",
+            hrReportOnly: true,
+          },
+        ],
+      },
+    ],
+  },
   {
     id: "reports",
     label: __("Reports"),
@@ -656,20 +764,6 @@ export const agentNavAreas: NavArea[] = [
             icon: LucideMegaphone,
             to: "ContentDmReport",
             dmReportOnly: true,
-          },
-          {
-            id: "hr-dashboard",
-            label: __("HR dashboard"),
-            icon: LucideUsersRound,
-            to: "HrDashboard",
-            hrReportOnly: true,
-          },
-          {
-            id: "hr-report",
-            label: __("HR report"),
-            icon: LucideFileUser,
-            to: "HrReport",
-            hrReportOnly: true,
           },
           {
             id: "finance-report",

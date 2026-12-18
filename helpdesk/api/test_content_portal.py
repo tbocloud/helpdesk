@@ -293,6 +293,43 @@ class TestManagerApproval(FrappeTestCase):
             with self.assertRaises(frappe.DoesNotExistError):
                 content_portal.approve(mine.name)
 
+    def test_with_a_see_every_list_others_see_only_what_they_sent(self):
+        sender = make_tasky_user(*WRITER, roles=("DM Coordinator",))
+        theirs = self.post("Sent by the writer")
+        run_as_user(sender, lambda: self.send(theirs))
+        ours = self.post("Sent by the admin")
+        self.send(ours)
+        set_content_settings(all_approvals_emails=self.OTHER_MANAGER)
+
+        def visible(email):
+            session = {"email": email, "customers": [], "branches": []}
+            posts = content_portal.get_portal_posts(
+                content_portal.MANAGER_ACCOUNT, session
+            )
+            return {p.name: p for p in posts}
+
+        # the head of approvals sees and decides on every post, though not sent to them
+        every = visible(self.OTHER_MANAGER)
+        self.assertEqual(set(every), {theirs.name, ours.name})
+        self.assertTrue(every[theirs.name].can_decide)
+        self.assertEqual(every[theirs.name].sent_by, WRITER[1])
+        # the manager it was sent to, who sent none, no longer sees them
+        self.assertEqual(visible(self.MANAGER), {})
+        # whoever sent it follows it, but the managers decide
+        own = visible(sender)
+        self.assertEqual(set(own), {theirs.name})
+        self.assertFalse(own[theirs.name].can_decide)
+        with self.manager_session(sender):
+            with self.assertRaises(frappe.PermissionError):
+                content_portal.approve(theirs.name)
+            self.assertEqual(content_portal.approve_many([theirs.name])["approved"], [])
+        with self.manager_session(self.OTHER_MANAGER):
+            content_portal.approve(theirs.name)
+        self.assertEqual(
+            frappe.db.get_value("HD Content Post", theirs.name, "status"),
+            "Manager Approved",
+        )
+
     def test_manager_approves_one_or_many(self):
         one, two, three = (self.post(t) for t in ("One", "Two", "Three"))
         self.send(one, two, three)

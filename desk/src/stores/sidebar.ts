@@ -40,6 +40,8 @@ export const useSidebarStore = defineStore("sidebar", () => {
 
   // trees open until their person closes them
   const isTreeOpen = (id: string) => openTrees.value[id] !== false;
+  // an item's sub-items (an HR step's stages) stay folded until opened or navigated into
+  const isFoldOpen = (id: string) => openTrees.value[id] === true;
   function setTreeOpen(id: string, open: boolean) {
     openTrees.value = { ...openTrees.value, [id]: open };
   }
@@ -49,6 +51,7 @@ export const useSidebarStore = defineStore("sidebar", () => {
     selectedAreaId,
     width,
     isTreeOpen,
+    isFoldOpen,
     setTreeOpen,
   };
 });

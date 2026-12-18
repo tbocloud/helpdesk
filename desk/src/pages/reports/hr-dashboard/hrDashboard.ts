@@ -2,6 +2,7 @@
 import type { Tone } from "@/components/tone";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
+import type { RouteLocationRaw } from "vue-router";
 
 export {
   LEVEL_LABELS,
@@ -131,6 +132,8 @@ export type Dashboard = {
   };
   currency: string | null;
   headcount: number;
+  /** hours the listed people logged from Monday to today */
+  week_hours: number;
   today_status: {
     on_leave: number;
     half_day: number;
@@ -173,6 +176,15 @@ export type Dashboard = {
     rows: Anniversary[];
   };
   hr_people: number;
+};
+
+/** A chip on the dashboard's hero: a count worth a look today, linking to its step. */
+export type HeroChip = {
+  count: number | string;
+  text: string;
+  to: RouteLocationRaw;
+  /** something waiting on HR: amber, with an icon */
+  attention?: boolean;
 };
 
 /** What every ERP part may answer instead of its data. */
@@ -244,6 +256,10 @@ export type Payroll = PartProblem & {
       })
     | null;
   previous: (PayTotals & { start: string; slips: number }) | null;
+  /** the net pay of the last six periods, oldest first */
+  history?: { start: string; net: number }[];
+  /** this month's Additional Salary entries; null without the doctype */
+  additional?: number | null;
   by_department: {
     department: string;
     people: number;
@@ -260,11 +276,16 @@ export type Appraisals = PartProblem & {
     end_date: string | null;
     status: string | null;
   } | null;
-  count: number;
-  by_status: Record<string, number>;
-  average: number | null;
-  by_department: { department: string; average: number; rated: number }[];
-  rows: {
+  count?: number;
+  in_progress?: number;
+  self_due?: number;
+  /** null when the site has no Goal / Employee Performance Feedback */
+  goals_off_track: number | null;
+  feedback_open: number | null;
+  by_status?: Record<string, number>;
+  average?: number | null;
+  by_department?: { department: string; average: number; rated: number }[];
+  rows?: {
     employee: string;
     employee_name: string | null;
     department: string | null;
@@ -277,6 +298,7 @@ export type Appraisals = PartProblem & {
 export type LeaveRequests = PartProblem & {
   rows: {
     name: string;
+    employee: string;
     employee_name: string | null;
     department: string | null;
     leave_type: string | null;
@@ -287,6 +309,48 @@ export type LeaveRequests = PartProblem & {
     posting_date: string | null;
     waiting_days: number | null;
   }[];
+};
+
+/**
+ * An employee journey step read from HRMS (helpdesk.api.hr_steps): its card's counts
+ * (null when the ERP site has no such doctype), its chart and its page's rows.
+ */
+export type StepPart = PartProblem & {
+  counts: Record<string, number | null>;
+  chart?: { label?: string; month?: string; value: number }[];
+  rows: Record<string, Record<string, any>[]>;
+  anniversaries?: Dashboard["anniversaries"];
+  hr_people?: number;
+  /** the ERP site, to open a record there */
+  erp_url?: string;
+};
+
+/** One employee on HR → Employee leave (helpdesk.api.hr_leave). */
+export type EmployeeLeave = {
+  user: string;
+  name: string;
+  department: string | null;
+  designation: string | null;
+  away: LeaveToday | null;
+  upcoming: UpcomingLeave[];
+  /** this year's leave up to today, latest first */
+  leaves: {
+    leave_type: string | null;
+    from_date: string;
+    to_date: string;
+    days: number;
+  }[];
+  /** null when the ERP site didn't answer */
+  taken: number | null;
+  balance: Record<string, number>;
+};
+
+export type EmployeeLeaveList = {
+  today: string;
+  year: number;
+  erp: { available: boolean; reason: string | null };
+  leave_types: string[];
+  people: EmployeeLeave[];
 };
 
 /** "Today", "Tomorrow", "in 3 days". */
@@ -333,3 +397,52 @@ export const APPLICANT_STAGES = [
   "Accepted",
   "Rejected",
 ];
+
+/** A day of the Leave dashboard's calendar: people on leave, or why it is off. */
+export type LeaveDay = {
+  date: string;
+  people: number;
+  off: "weekly" | "holiday" | null;
+  holiday: string | null;
+};
+
+/** The Leave dashboard (helpdesk.api.hr_leave.get_leave_dashboard). */
+export type LeaveDashboard = {
+  today: string;
+  erp: { available: boolean; reason: string | null };
+  headcount: number | null;
+  out_today: LeaveToday[];
+  by_month: { month: string; days: number }[];
+  by_type: { label: string; days: number }[];
+  month: {
+    days: number;
+    people: number;
+    last_month_days: number | null;
+    by_department: { label: string; days: number; people: number }[];
+  };
+  calendar: LeaveDay[];
+  upcoming: UpcomingLeave[];
+  balances: {
+    types: {
+      leave_type: string;
+      people: number;
+      left: number;
+      allocated: number | null;
+    }[];
+    total: number | null;
+  };
+  /** {employee: {leave type: days left}} */
+  employee_balances: Record<string, Record<string, number>>;
+};
+
+/** The --cc-* colours leave types take, in the order of the year's most taken. */
+export const LEAVE_COLOURS = [
+  "blue",
+  "green",
+  "amber",
+  "violet",
+  "pink",
+  "cyan",
+  "orange",
+  "red",
+] as const;

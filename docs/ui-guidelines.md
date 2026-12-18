@@ -198,6 +198,25 @@ for the pages to match. What that allows, on those pages only:
   groups under 11 px uppercase headings, 36 px rows (the current one `brand-soft`), counts
   as brand pills, and the "Needs your attention" card at the foot.
 
+### The owner's exception: the HR dashboard (2026-12-18)
+
+The owner sent a mockup of the HR dashboard (`Main.dc.html`) and asked for the HR module to
+follow it. What that allows, on HR → HR dashboard and the HR step pages only:
+
+- **The hero panel**: the dark `bg-hero` panel of the targets pages at the top of the HR
+  dashboard, with `text-hero-muted` secondary lines, a white button for the monthly report
+  and white-on-glass chips. A chip that waits on HR (leave to approve) is `warning-soft`
+  with an icon. Three faint rings (12% white, behind the text, hidden on phones) are the
+  mockup's decoration and the only decoration allowed.
+- **A colour per phase** of the employee journey, from the `--cc-*` palette: Hire violet,
+  Work cyan, Grow blue, Pay & exit green. It marks the phase pill, the step's number in the
+  journey, each step card's top edge, icon square, step label and chart bars. The phase or
+  step is always named beside the colour. Filled pills and numbers use `--cc-card` for their
+  text: white on the deep light colours, navy on the neon dark ones.
+- Unchanged: brand teal for links (**Open**) and the current menu item, status colours only
+  with their meaning (present green, on leave blue, half day amber), the highlight orange
+  for focus.
+
 ### The owner's exception: the command center look, everywhere (2026-11-25)
 
 The owner sent photos of a neon "command center" sales dashboard, had Sales → Team dashboard

@@ -29,7 +29,7 @@ from frappe.utils import (
 from frappe.utils.file_lock import LockTimeoutError
 from frappe.utils.synchronization import filelock
 
-from helpdesk.copilot import actions, press, press_new_site
+from helpdesk.copilot import actions, build_line, press, press_new_site
 from helpdesk.copilot.press import PressError
 from helpdesk.copilot.style import with_points
 
@@ -40,11 +40,15 @@ FOLLOW_SECONDS = 180  # how long an approved action's job is watched before repo
 FOLLOW_EVERY = 15
 MAX_SITES = 500
 CLIP = 4000
-# one deploy at a time per bench group (the owner, 4 Dec 2026): an approved deploy waits this
-# long for Press to finish another; the group's lock is held while one checks Press and starts,
-# and kept a little after a start, until Press shows the new deploy as running
-DEPLOY_WAIT_MINUTES = 120
+# one deploy at a time per bench group (the owner, 4 Dec 2026), and nothing while any deploy runs
+# (Phase 46, build_line): an approved deploy waits until the other ends, with no time limit. The
+# group's lock is held while one checks Press and starts, and kept a little after a start, until
+# Press shows the new deploy as running
 DEPLOY_LOCK_SECONDS = 600
+# a waiting request stays live (joinable) this long past each look at it
+WAIT_KEEP_MINUTES = 60
+# how far back an earlier deploy that already brought the apps is looked for (already_deployed)
+ALREADY_DEPLOYED_HOURS = 6
 DEPLOY_SETTLE_SECONDS = 120
 # a deploy Press took is followed to its end (the owner, 5 Dec 2026), for this long at most
 DEPLOY_FOLLOW_HOURS = 2
@@ -1033,29 +1037,33 @@ def execute_approved(name: str):
         )
         return
     if action == "deploy":
-        return _deploy_approved(approval, payload)
+        try:
+            return _deploy_approved(approval, payload)
+        except Exception:
+            # out of the line: a deploy that cannot even be looked at holds up nobody
+            build_line.leave(build_line.press_deploy(approval.name))
+            raise
     if action == press_new_site.ACTION:
         return _new_site_approved(approval, payload)
     rule = ACTIONS[action]
+    target = payload.get("target") or args.get("name")
     try:
         result = press.call(rule["method"], **args)
-        followed = (
-            follow(rule, payload.get("target") or args.get("name"))
-            if rule.get("job")
-            else None
-        )
-        text = outcome_text(
-            action, payload.get("target") or args.get("name"), followed, result
-        )
+        followed = follow(rule, target) if rule.get("job") else None
+        text = outcome_text(action, target, followed, result)
         ok = not (followed and followed.get("status") == "Failure")
     except PressError as e:
+        if build_line.refused(e):
+            # Press runs one deployment at a time (Arun's guard): the action waits and tries
+            # again, as a deploy does (Phase 46, decision 3a)
+            return _wait(approval, target, _("Press refused: {0}").format(e.message))
         text, ok = _("Press refused: {0}").format(str(e)[:300]), False
     except frappe.ValidationError as e:
         # what changed between the card and Approve (a site moved): nothing ran, and the person
         # who asked is told why
         frappe.clear_last_message()
         text, ok = _("Nothing ran: {0}").format(str(e)[:300]), False
-    _report(approval, ok, text)
+    _report(approval, ok, _waited(approval, text))
 
 
 def _new_site_approved(approval, payload: dict):
@@ -1081,6 +1089,10 @@ def _new_site_approved(approval, payload: dict):
             # a timeout or a dropped connection after the request left: Press may be creating
             # the site anyway, so it is looked for, not reported as refused
             return press_new_site.started(approval, None, target, unsure=True)
+        if build_line.refused(e):
+            # Press runs one deployment at a time: the new site waits and tries again (Phase 46,
+            # decision 3a); the name is checked again then
+            return _wait(approval, target, _("Press refused: {0}").format(e.message))
         return _report(approval, False, _("Press refused: {0}").format(str(e)[:300]))
     press_new_site.started(approval, result, target)
 
@@ -1091,8 +1103,13 @@ def _report(approval, ok: bool, text: str, record: dict | None = None):
     follows to its end), kept with it before anyone is told."""
     from helpdesk.copilot import assistant
 
+    # a deploy's start, and the outcome of an action that waited, go to the approver too: they
+    # heard the wait (Phase 46)
+    also_approver = (
+        bool(approval.get("waiting_since")) or _action_of(approval) == "deploy"
+    )
     approval = actions.mark_executed(approval.name, ok, text, record=record)
-    for person in actions.askers(approval):
+    for person in _told(approval) if also_approver else actions.askers(approval):
         try:
             assistant.send(
                 person,
@@ -1413,18 +1430,31 @@ def _release_deploy_lock(group: str, owner: str):
     )
 
 
+def _approved_at(approval):
+    """Its place in Copilot's build line: when it was approved."""
+    return approval.decided_at or approval.creation
+
+
 def _deploy_approved(approval, payload: dict):
-    """An approved deploy starts only while nothing else deploys its bench group; otherwise it
-    waits, and start_waiting_deploys tries again when Press is free. It reaches Press only while
-    it still holds the group's lock."""
+    """An approved deploy starts only while no deploy runs (build_line.turn, Phase 46: no Copilot
+    deploy building, nothing at work on Press, no deploy approved earlier still waiting);
+    otherwise it waits with its approval kept, the people are told once, and
+    start_waiting_deploys tries again every minute. It reaches Press only while it still holds
+    the group's lock and the build slot; the slot stays held until Copilot sees the build end
+    (follow_started_deploys)."""
     args = payload.get("args") or {}
     group = args["name"]
+    owner = build_line.press_deploy(approval.name)
     if not _take_deploy_lock(group, approval.name):
         return _wait(
             approval,
             group,
             _("another approved deploy of {0} is starting").format(group),
         )
+    busy = build_line.turn(owner, _approved_at(approval))
+    if busy:
+        _release_deploy_lock(group, approval.name)
+        return _wait(approval, group, busy)
     started = unsure = False
     follow_sites = reference = None
     try:
@@ -1488,12 +1518,11 @@ def _deploy_approved(approval, payload: dict):
                 )
             ok = True
     except PressError as e:
-        if not started and "already in progress" in str(e).lower():
+        if not started and build_line.press_deploying(e):
             # Press refuses a second deploy of a group that is deploying (its Bench Update checks
-            # deploy_in_progress): a request that reached Press late waits instead of failing
-            return _wait(
-                approval, group, _("Press is already deploying {0}").format(group)
-            )
+            # deploy_in_progress), and Arun's guard any second deployment while one runs, even one
+            # Copilot cannot see (Phase 46): it waits as for any other deploy, approval kept
+            return _wait(approval, group, _("Press refused: {0}").format(e.message))
         if unsure:
             text = _(
                 "Press did not answer in time, so the deploy may have started anyway ({0}). Copilot keeps {1} locked for {2} minutes; look at the bench group in Press before asking again."
@@ -1509,7 +1538,9 @@ def _deploy_approved(approval, payload: dict):
     finally:
         if started:
             # kept a little, until Press shows the deploy as running (only if still ours); kept
-            # longer when Press did not answer, so nothing else starts while it may be building
+            # longer when Press did not answer, so nothing else starts while it may be building.
+            # The build slot stays held: freed when the build ends, or after its expiry when
+            # Press did not answer and nothing follows the deploy
             _hold_deploy_lock(
                 group,
                 approval.name,
@@ -1517,19 +1548,9 @@ def _deploy_approved(approval, payload: dict):
             )
         else:
             _release_deploy_lock(group, approval.name)
-    if approval.get("waiting_since"):
-        waited = int(
-            (now_datetime() - get_datetime(approval.waiting_since)).total_seconds()
-            // 60
-        )
-        text = " ".join(
-            [
-                _("Waited {0} min for the earlier deploy of {1}.").format(
-                    waited, group
-                ),
-                text,
-            ]
-        )
+            build_line.free(owner)
+    build_line.leave(owner)
+    text = _waited(approval, text)
     following = None
     if ok and follow_sites is not None:
         # followed by follow_started_deploys until Press has finished (the owner, 5 Dec 2026), and
@@ -1576,29 +1597,36 @@ def sites_left_behind(group: str, request: dict, info: dict) -> list[str]:
     ]
 
 
-def _wait(approval, group: str, reason: str):
-    """Press is busy with the bench group: the approved deploy stays Approved and waits. The people
-    who asked and the Infrastructure people hear it once."""
+def _wait(approval, target: str, reason: str):
+    """Another deploy runs: the approved action stays Approved and waits, with no time limit, and
+    start_waiting_deploys tries again every minute until it starts (Phase 46). A deploy keeps its
+    place in Copilot's line (build_line), oldest approval first; another action (decision 3a:
+    Press's guard refused it) just tries again. Told once, in plain words, to the people who
+    asked and the approver (no need to ask again), and to the Infrastructure people with
+    `reason`; a later look that still finds a deploy running tells nobody."""
     from helpdesk.copilot import assistant, people
 
+    deploy = _action_of(approval) == "deploy"
+    if deploy:
+        # in the line (or kept there) on every look, so it keeps its turn
+        build_line.wait(build_line.press_deploy(approval.name), _approved_at(approval))
     if approval.get("waiting_since"):
         return  # still waiting: they were told
     now = now_datetime()
-    text = _(
-        "Waiting: {0}. It starts as soon as that finishes (for up to {1} hours)."
-    ).format(reason, DEPLOY_WAIT_MINUTES // 60)
+    text = build_line.waiting_text()
     approval.db_set(
         {
             "waiting_since": now,
-            # live while it waits, past the hour an approval normally keeps
-            "expires_at": add_to_date(now, minutes=DEPLOY_WAIT_MINUTES + 30),
+            # live (joinable) while it waits, past the hour an approval normally keeps;
+            # start_waiting_deploys keeps it so
+            "expires_at": add_to_date(now, minutes=WAIT_KEEP_MINUTES),
             "execution_log": text,
         },
         update_modified=False,
     )
     actions.refresh_cards(approval.name)
     actions.locked(approval, "also_asked_by")
-    for person in actions.askers(approval):
+    for person in _told(approval):
         try:
             assistant.send(
                 person,
@@ -1613,11 +1641,43 @@ def _wait(approval, group: str, reason: str):
                 title=f"Copilot could not tell the wait of {approval.name}"
             )
     people.tell_infra(
-        _('A deploy of {0} waits for the one running now: "{1}", asked by {2}.').format(
-            group, approval.title, get_fullname(approval.requested_by)
+        _(
+            '{0} waits until the deploy running now finishes ({1}): "{2}", asked by {3}. It starts by itself.'
+        ).format(
+            _("A deploy of {0}").format(target)
+            if deploy
+            else _("A Press action on {0}").format(target),
+            reason,
+            approval.title,
+            get_fullname(approval.requested_by),
         ),
         actions.ACTION,
         approval.name,
+    )
+
+
+def _action_of(approval) -> str | None:
+    return (frappe.parse_json(approval.payload or "{}") or {}).get("action")
+
+
+def _told(approval) -> list[str]:
+    """Who hears a deploy's wait, start and end: everyone who asked, then the approver."""
+    return [
+        person
+        for person in dict.fromkeys([*actions.askers(approval), approval.decided_by])
+        if person
+    ]
+
+
+def _waited(approval, text: str) -> str:
+    """The outcome of an action that waited for another deploy, with how long it waited."""
+    if not approval.get("waiting_since"):
+        return text
+    waited = int(
+        (now_datetime() - get_datetime(approval.waiting_since)).total_seconds() // 60
+    )
+    return " ".join(
+        [_("Waited {0} min for the other deploy to finish.").format(waited), text]
     )
 
 
@@ -1638,7 +1698,7 @@ def already_deployed(approval, group: str, apps: str) -> str:
             "name": ["!=", approval.name],
             "executed_at": [
                 ">=",
-                add_to_date(now_datetime(), minutes=-3 * DEPLOY_WAIT_MINUTES),
+                add_to_date(now_datetime(), hours=-ALREADY_DEPLOYED_HOURS),
             ],
             # a deploy Press took, not another request that found nothing new
             "execution_log": ["like", "%Press accepted%"],
@@ -1669,11 +1729,9 @@ def already_deployed(approval, group: str, apps: str) -> str:
 
 
 def start_waiting_deploys(now=None):
-    """Cron, every minute: each approved deploy waiting for Press tries again, oldest first. One
-    that has waited DEPLOY_WAIT_MINUTES is not run, and the people who asked and the
-    Infrastructure people are told."""
-    from helpdesk.copilot import people
-
+    """Cron, every minute: each approved Press action waiting for another deploy tries again,
+    oldest approval first, until it starts: no time limit and no second message (the owner,
+    18 Dec 2026, Phase 46). One still waiting is kept live."""
     for name in frappe.get_all(
         actions.ACTION,
         filters={
@@ -1681,41 +1739,32 @@ def start_waiting_deploys(now=None):
             "status": actions.APPROVED,
             "waiting_since": ["is", "set"],
         },
-        order_by="waiting_since asc",
+        order_by="decided_at asc",
         pluck="name",
     ):
         try:
+            execute_approved(name)
             approval = frappe.get_doc(actions.ACTION, name)
-            waited = (now or now_datetime()) - get_datetime(approval.waiting_since)
-            if waited.total_seconds() >= DEPLOY_WAIT_MINUTES * 60:
-                group = (
-                    frappe.parse_json(approval.payload or "{}").get("args") or {}
-                ).get("name")
-                _report(
-                    approval,
-                    False,
-                    _(
-                        "Not run: {0} stayed busy with another deploy for {1} hours. Ask again when it is free."
-                    ).format(group, DEPLOY_WAIT_MINUTES // 60),
-                )
-                people.tell_infra(
-                    _(
-                        'A deploy of {0} was not run after waiting {1} hours: "{2}", asked by {3}.'
-                    ).format(
-                        group,
-                        DEPLOY_WAIT_MINUTES // 60,
-                        approval.title,
-                        get_fullname(approval.requested_by),
-                    ),
-                    actions.ACTION,
-                    name,
-                )
-            else:
-                execute_approved(name)
-            frappe.db.commit()  # one deploy at a time; a failure on the next must not undo this - nosemgrep
+            if approval.status == actions.APPROVED and approval.get("waiting_since"):
+                _keep_live(approval)
+            frappe.db.commit()  # one action at a time; a failure on the next must not undo this - nosemgrep
         except Exception:
             frappe.db.rollback()
+            # out of the line until its next look: one that keeps failing holds up nobody
+            build_line.leave(build_line.press_deploy(name))
             frappe.log_error(title=f"Copilot could not start the waiting deploy {name}")
+
+
+def _keep_live(approval):
+    """A Press action still waiting stays live (joinable) while it waits."""
+    if get_datetime(approval.expires_at) < add_to_date(
+        now_datetime(), minutes=WAIT_KEEP_MINUTES // 2
+    ):
+        approval.db_set(
+            "expires_at",
+            add_to_date(now_datetime(), minutes=WAIT_KEEP_MINUTES),
+            update_modified=False,
+        )
 
 
 # --- a deploy Press took, followed to its end (the owner, 5 Dec 2026) ---------------------------
@@ -1732,6 +1781,8 @@ def follow_started_deploys(now=None):
         pluck="name",
     ):
         try:
+            # the build slot stays this deploy's while Copilot follows its build (Phase 46)
+            build_line.hold(build_line.press_deploy(name))
             follow_deploy(frappe.get_doc(actions.ACTION, name), now)
             frappe.db.commit()  # each deploy told once; a failure on the next must not undo it - nosemgrep
         except Exception:
@@ -1977,6 +2028,8 @@ def _deploy_told(approval, end: str, text: str):
     # kept before the first message: a worker stopped while it tells people never leaves the deploy
     # Following, to be told again the next minute (CodeRabbit, PR #416)
     frappe.db.commit()  # runs in the cron - nosemgrep
+    # the build ended: the next deploy in Copilot's line may start (Phase 46)
+    build_line.free(build_line.press_deploy(approval.name))
     for person in dict.fromkeys([*actions.askers(approval), approval.decided_by]):
         if not person:
             continue

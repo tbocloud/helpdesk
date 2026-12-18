@@ -8,7 +8,9 @@ customers, so a session holds every customer that email reaches.
 Managers approve posts before the client sees them. A post sent to a manager waits
 in Internal Review; the manager signs in the same way, sees the posts sent to their
 email under "Manager approval", and approving one makes it Manager Approved. The
-client's portal email then sends those posts on to Client Review.
+client's portal email then sends those posts on to Client Review. When Content
+Settings lists who sees every manager approval, those people see and decide on all of
+them, and everyone else sees only the posts they sent for approval.
 
 A customer's branches (HD Customer Branch) have their own approvers. An approver's
 session also holds their branches, and they see only those branches' posts; the
@@ -39,6 +41,9 @@ from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     MANAGER_CHANGES_DECISION,
     MANAGER_REJECTED,
     MANAGER_REJECTED_DECISION,
+)
+from helpdesk.helpdesk.doctype.hd_content_settings.hd_content_settings import (
+    HDContentSettings,
 )
 from helpdesk.helpdesk.doctype.hd_customer.hd_customer import add_customer_contact
 from helpdesk.helpdesk.doctype.hd_customer_branch.hd_customer_branch import (
@@ -161,11 +166,13 @@ def portal_emails(customer: str, branch: str | None = None) -> list[str]:
 
 
 def manager_posts(email: str) -> list[str]:
-    """The posts sent to this email for manager approval that haven't gone to the client,
-    while that round is open (see HDContentPost.manager_round_open)."""
+    """The posts sent for manager approval that haven't gone to the client, while that
+    round is open (see HDContentPost.manager_round_open), that this email sees (see
+    manager_sees)."""
+    email = normalize_email(email)
     Post = frappe.qb.DocType("HD Content Post")
     Manager = frappe.qb.DocType("HD Customer Branch Approver")
-    return (
+    query = (
         frappe.qb.from_(Manager)
         .join(Post)
         .on(Post.name == Manager.parent)
@@ -173,7 +180,6 @@ def manager_posts(email: str) -> list[str]:
         .distinct()
         .where(Manager.parenttype == "HD Content Post")
         .where(Manager.parentfield == "manager_approvers")
-        .where(Manager.email == normalize_email(email))
         .where(
             (Post.status == MANAGER_APPROVED)
             | (
@@ -181,8 +187,55 @@ def manager_posts(email: str) -> list[str]:
                 & (Coalesce(Post.manager_decision, "") == "")
             )
         )
+    )
+    every = all_approvals_emails()
+    if not every:
+        query = query.where(Manager.email == email)
+    elif email not in every:
+        query = query.where(Post.manager_requested_by.isin(users_for_email(email)))
+    return query.run(pluck=True)
+
+
+def manager_sees(email: str, doc) -> bool:
+    """Those in Settings → See Every Manager Approval see every post sent for approval;
+    with that list set, everyone else sees the posts they sent; with it empty, each
+    manager sees the posts sent to them."""
+    every = all_approvals_emails()
+    if not every:
+        return doc.is_manager(email)
+    senders = {u.lower() for u in users_for_email(email)}
+    return email in every or (doc.manager_requested_by or "").lower() in senders
+
+
+def may_decide(email: str, doc) -> bool:
+    """Approving or sending back is for the managers it was sent to and those who see
+    every approval; whoever only sent it follows it."""
+    return email in all_approvals_emails() or doc.is_manager(email)
+
+
+def ensure_may_decide(session: dict, doc):
+    if doc.status == INTERNAL_REVIEW and not may_decide(session["email"], doc):
+        frappe.throw(
+            _("{0} waits for the managers it was sent to.").format(doc.label),
+            frappe.PermissionError,
+        )
+
+
+def all_approvals_emails() -> list[str]:
+    raw = frappe.db.get_single_value("HD Content Settings", "all_approvals_emails")
+    return [e.lower() for e in HDContentSettings.email_list(raw)]
+
+
+def users_for_email(email: str) -> list[str]:
+    """The users behind an email: `manager_requested_by` holds a user, not an email."""
+    User = frappe.qb.DocType("User")
+    users = (
+        frappe.qb.from_(User)
+        .select(User.name)
+        .where((User.name == email) | (User.email == email))
         .run(pluck=True)
     )
+    return list(dict.fromkeys([*users, email]))
 
 
 def normalize_email(email) -> str:
@@ -254,7 +307,7 @@ def session_sees(session: dict, doc) -> bool:
     sent to them until then."""
     if doc.status in CLIENT_STATUSES and not sent_back_by_manager(doc):
         return session_reaches(session, doc)
-    return doc.manager_round_open() and doc.is_manager(session["email"])
+    return doc.manager_round_open() and manager_sees(session["email"], doc)
 
 
 def sent_back_by_manager(post) -> bool:
@@ -429,7 +482,7 @@ def get_portal_posts(account: str, session: dict) -> list[dict]:
     or_filters = None
     if account == MANAGER_ACCOUNT:
         filters = {"name": ("in", manager_posts(session["email"]) or [""])}
-        fields = MANAGER_FIELDS
+        fields = (*MANAGER_FIELDS, "manager_requested_by")
     else:
         key = "customer" if account in session["customers"] else "branch"
         filters = {key: account, "status": ("in", CLIENT_STATUSES)}
@@ -451,7 +504,33 @@ def get_portal_posts(account: str, session: dict) -> list[dict]:
     for post in posts:
         post.caption = sanitize_html(post.caption or "", always_sanitize=True)
         post.images = [image.name for image in post_images(post.name)]
+    if account == MANAGER_ACCOUNT:
+        add_approval_details(posts, session["email"])
     return posts
+
+
+def add_approval_details(posts: list[dict], email: str):
+    """Who sent each post for approval (the page filters by it), and whether this email
+    may decide on it."""
+    every = email in all_approvals_emails()
+    Manager = frappe.qb.DocType("HD Customer Branch Approver")
+    sent_to_me = set(
+        frappe.qb.from_(Manager)
+        .select(Manager.parent)
+        .where(Manager.parenttype == "HD Content Post")
+        .where(Manager.parentfield == "manager_approvers")
+        .where(Manager.email == email)
+        .where(Manager.parent.isin([p.name for p in posts] or [""]))
+        .run(pluck=True)
+    )
+    names = {}
+    for post in posts:
+        # the user ID stays in the building: the page gets the name
+        sender = post.pop("manager_requested_by", None) or ""
+        if sender not in names:
+            names[sender] = get_fullname(sender) if sender else ""
+        post.sent_by = names[sender]
+        post.can_decide = every or post.name in sent_to_me
 
 
 # ---------------------------------------------------------------- actions --
@@ -469,6 +548,7 @@ def approve(post: str):
 def approve_post(session: dict, doc):
     """A manager's yes on a post in Internal Review, else the client's."""
     if doc.status == INTERNAL_REVIEW:
+        ensure_may_decide(session, doc)
         doc.approve_as_manager(session["email"])
     else:
         doc.approve_from_portal(session["email"])
@@ -494,6 +574,8 @@ def approve_many(posts: str | list):
             continue
         if doc.status not in (CLIENT_REVIEW, INTERNAL_REVIEW):
             continue
+        if doc.status == INTERNAL_REVIEW and not may_decide(session["email"], doc):
+            continue
         approve_post(session, doc)
         approved.append(doc.name)
         statuses[doc.name] = doc.status
@@ -509,6 +591,7 @@ def request_changes(post: str, notes: str):
         frappe.throw(_("Tell us what should change."))
     session, doc = require_post(post)
     if doc.status == INTERNAL_REVIEW:
+        ensure_may_decide(session, doc)
         doc.request_changes_as_manager(session["email"], notes)
     else:
         doc.request_changes_from_portal(session["email"], notes)
@@ -524,6 +607,7 @@ def reject(post: str, reason: str):
     if not reason:
         frappe.throw(_("Say why you are rejecting it."))
     session, doc = require_post(post)
+    ensure_may_decide(session, doc)
     doc.reject_as_manager(session["email"], reason)
     return {"success": True, "status": doc.status}
 

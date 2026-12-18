@@ -223,7 +223,18 @@ export function useNavigation() {
     for (const area of areas.value) {
       for (const group of area.groups) {
         const item = group.items.find((i) => isOnItem(i, name, view));
-        if (item) return { areaId: area.id, itemId: item.id };
+        // an item with pages under it opens to show them
+        if (item)
+          return {
+            areaId: area.id,
+            itemId: item.id,
+            treeId: item.children?.length ? item.id : undefined,
+          };
+        for (const parent of group.items) {
+          const child = parent.children?.find((c) => c.to.name === name);
+          if (child)
+            return { areaId: area.id, itemId: child.id, treeId: parent.id };
+        }
       }
     }
     return null;

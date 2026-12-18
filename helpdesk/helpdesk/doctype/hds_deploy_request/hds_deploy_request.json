@@ -59,6 +59,7 @@
 		"other_sites",
 		"column_break_press",
 		"waiting_since",
+		"waiting_told_at",
 		"started_at",
 		"finished_at",
 		"sites_section",
@@ -419,6 +420,13 @@
 			"read_only": 1
 		},
 		{
+			"description": "When the approver and the person who asked were told that another deploy is running and this one starts by itself when it finishes (Phase 46): once per wait.",
+			"fieldname": "waiting_told_at",
+			"fieldtype": "Datetime",
+			"label": "Told it waits for another deploy at",
+			"read_only": 1
+		},
+		{
 			"fieldname": "started_at",
 			"fieldtype": "Datetime",
 			"label": "Started at",
@@ -469,7 +477,7 @@
 		}
 	],
 	"links": [],
-	"modified": "2026-10-24 16:00:00.000000",
+	"modified": "2026-12-18 10:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Deploy Request",

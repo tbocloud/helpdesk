@@ -3,10 +3,11 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, add_years, getdate, today
+from frappe.utils import add_days, add_years, get_first_day, getdate, today
 
-from helpdesk.api import hr_dashboard
-from helpdesk.integrations.crm.client import CRMPermissionError
+from helpdesk.api import hr_actions, hr_dashboard, hr_leave
+from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
+from helpdesk.integrations.crm.leads import LeadsNotDeployedError
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     FakeCRM,
@@ -15,12 +16,13 @@ from helpdesk.test_utils import (
     hold_commits,
     make_hd_leave,
     make_hr_data,
+    make_hrms_journey_rows,
     make_hrms_rows,
     make_project,
     make_timesheet,
     run_as_user,
 )
-from helpdesk.work_hours import max_hours
+from helpdesk.work_hours import is_working_day, max_hours
 
 HR = "hr-dash-hr@example.com"
 WORKER = "hr-dash-worker@example.com"
@@ -46,7 +48,7 @@ class TestHrDashboard(FrappeTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         for part in hr_dashboard.PARTS:
-            frappe.cache.delete_value(hr_dashboard.cache_key(part))
+            frappe.cache.delete_value(hr_dashboard.cache_key(part, HR))
         frappe.cache.delete_value(f"hr_dashboard:salaries:{HR}")
         self.today = getdate(today())
 
@@ -81,6 +83,7 @@ class TestHrDashboard(FrappeTestCase):
             hr_dashboard.get_dashboard,
             lambda: hr_dashboard.get_part("recruitment"),
             hr_dashboard.refresh,
+            hr_leave.get_employee_leave,
         ):
             with self.assertRaises(frappe.PermissionError):
                 run_as_user(OUTSIDER, call)
@@ -108,6 +111,170 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual([r["user"] for r in upcoming], [OTHER])
         self.assertEqual(upcoming[0]["starts_in"], 3)
         self.assertEqual(data["headcount"], 2)
+
+    def test_balances_list_people_without_leave_this_month(self):
+        data = self.erp()
+        data["attendance"] = {}
+        data["leave_balances"]["HR-EMP-OTHER"] = {"Sick Leave": 4}
+        people = {p["user"]: p for p in self.dashboard()["leave"]["per_person"]}
+        self.assertEqual(people[WORKER]["balance"], {"Casual Leave": 7})
+        self.assertEqual(people[OTHER]["balance"], {"Sick Leave": 4})
+        self.assertEqual(people[OTHER]["days"], 0)
+
+    def test_an_employee_without_a_hub_account_is_on_leave_too(self):
+        self.erp_with_no_account()
+        away = self.dashboard()["today_status"]["people_on_leave"]
+        self.assertEqual([p["name"] for p in away], ["Nora Noaccount"])
+        self.assertNotIn("reason", away[0])
+
+    # --- employee leave -------------------------------------------------------------
+
+    def erp_with_no_account(self):
+        """The ERP's employees and Nora, who has no hub user and is on leave today."""
+        data = self.erp()
+        data["employees"].append(
+            {
+                "user": None,
+                "employee": "HR-EMP-NORA",
+                "employee_name": "Nora Noaccount",
+                "department": "Sales",
+            }
+        )
+        data["leaves"] = [
+            {
+                "user": None,
+                "employee": "HR-EMP-NORA",
+                "leave_type": "Sick Leave",
+                "from_date": str(self.today),
+                "to_date": str(self.today),
+                "days": 1,
+                "half_day": False,
+                "reason": "Fever",
+            }
+        ]
+        data["leave_balances"]["HR-EMP-NORA"] = {"Casual Leave": 5, "Sick Leave": 2}
+        return data
+
+    def employee_leave(self):
+        return run_as_user(HR, hr_leave.get_employee_leave)
+
+    def test_employee_leave_lists_everyone_with_balances(self):
+        self.erp_with_no_account()
+        make_hd_leave(OTHER, add_days(self.today, 3), add_days(self.today, 3))
+        data = self.employee_leave()
+        self.assertEqual(data["leave_types"], ["Casual Leave", "Sick Leave"])
+        self.assertEqual(len(data["people"]), 3)
+        # away today comes first
+        nora = data["people"][0]
+        self.assertEqual(nora["name"], "Nora Noaccount")
+        self.assertEqual(nora["away"]["leave_type"], "Sick Leave")
+        self.assertEqual(nora["balance"], {"Casual Leave": 5, "Sick Leave": 2})
+        self.assertEqual((nora["taken"], len(nora["leaves"])), (1, 1))
+        people = {p["user"]: p for p in data["people"]}
+        self.assertEqual(people[WORKER]["balance"], {"Casual Leave": 7})
+        self.assertEqual(people[WORKER]["taken"], 0)
+        self.assertIsNone(people[WORKER]["away"])
+        self.assertEqual(people[OTHER]["upcoming"][0]["starts_in"], 3)
+        # reasons and salaries stay on the ERP site
+        self.assertNotIn("Fever", frappe.as_json(data))
+        self.assertNotIn("salary", frappe.as_json(data))
+
+    def test_employee_leave_without_the_erp(self):
+        self.crm.lead_answers["get_hr_data"] = CRMPermissionError("refused", 403)
+        make_hd_leave(WORKER, self.today, self.today)
+        data = self.employee_leave()
+        self.assertFalse(data["erp"]["available"])
+        worker = next(p for p in data["people"] if p["user"] == WORKER)
+        self.assertTrue(worker["away"])
+        # unknown, never 0
+        self.assertIsNone(worker["taken"])
+        self.assertEqual(worker["balance"], {})
+
+    # --- the Leave dashboard (helpdesk.api.hr_leave.get_leave_dashboard) -------------
+
+    def leave_board(self):
+        data = self.erp()
+        first = get_first_day(self.today)
+        data["leaves"] = [
+            {
+                "user": WORKER,
+                "employee": "HR-EMP-TEST",
+                "leave_type": "Casual Leave",
+                "from_date": str(first),
+                "to_date": str(add_days(first, 1)),
+                "days": 2,
+                "half_day": False,
+                "reason": "Fever",
+            },
+            {
+                "user": OTHER,
+                "employee": "HR-EMP-OTHER",
+                "leave_type": "Sick Leave",
+                "from_date": str(self.today),
+                "to_date": str(self.today),
+                "days": 1,
+                "half_day": False,
+                "reason": "Flu",
+            },
+        ]
+        data["leave_balances"] = {
+            "HR-EMP-TEST": {"Casual Leave": 7},
+            "HR-EMP-OTHER": {"Casual Leave": 5, "Sick Leave": 3},
+        }
+        return run_as_user(HR, hr_leave.get_leave_dashboard)
+
+    def test_the_leave_dashboard_from_the_erp(self):
+        self.crm.hr_rows["Leave Allocation"] = [
+            {
+                "employee": "HR-EMP-TEST",
+                "leave_type": "Casual Leave",
+                "total_leaves_allocated": 12,
+            },
+            {
+                "employee": "HR-EMP-OTHER",
+                "leave_type": "Casual Leave",
+                "total_leaves_allocated": 10,
+            },
+        ]
+        board = self.leave_board()
+        self.assertEqual(board["headcount"], 2)
+        self.assertEqual(
+            {r["label"]: r["days"] for r in board["by_type"]},
+            {"Casual Leave": 2, "Sick Leave": 1},
+        )
+        self.assertEqual(board["by_month"][-1]["days"], 3)
+        self.assertEqual(len(board["by_month"]), self.today.month)
+        self.assertEqual((board["month"]["days"], board["month"]["people"]), (3, 2))
+        self.assertEqual(
+            {r["label"]: r["people"] for r in board["month"]["by_department"]},
+            {"Delivery": 1, "Sales": 1},
+        )
+        self.assertEqual([p["user"] for p in board["out_today"]], [OTHER])
+        casual = next(
+            t for t in board["balances"]["types"] if t["leave_type"] == "Casual Leave"
+        )
+        self.assertEqual((casual["left"], casual["allocated"]), (6, 11))
+        self.assertEqual(board["balances"]["total"], 7.5)
+        day = next(d for d in board["calendar"] if d["date"] == str(self.today))
+        if is_working_day(self.today):
+            self.assertEqual(day["people"], 1)
+        # reasons stay on the ERP site
+        self.assertNotIn("Fever", frappe.as_json(board))
+        self.assertNotIn("Flu", frappe.as_json(board))
+
+    def test_the_leave_dashboard_without_allocations(self):
+        board = self.leave_board()
+        self.assertTrue(board["balances"]["types"])
+        self.assertTrue(all(t["allocated"] is None for t in board["balances"]["types"]))
+
+    def test_leave_shows_only_the_employees_the_erp_lists(self):
+        self.erp()
+        make_hd_leave(OUTSIDER, self.today, self.today)
+        make_hd_leave(OUTSIDER, add_days(self.today, 2), add_days(self.today, 2))
+        data = self.dashboard()
+        away = [p["user"] for p in data["today_status"]["people_on_leave"]]
+        self.assertNotIn(OUTSIDER, away)
+        self.assertNotIn(OUTSIDER, [l["user"] for l in data["leave"]["upcoming"]])
 
     def test_departments_never_carry_salaries(self):
         self.erp()
@@ -169,6 +336,63 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(notices[0].user_to, HR)
         self.assertIn("Omid Other (Sales) completes 2 years", notices[0].message)
         self.assertEqual(notices[0].link, "/reports/hr-dashboard")
+
+    def test_hr_managers_hear_a_week_ahead(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        frappe.get_doc("User", WORKER).add_roles("HR User")
+        soon = add_days(add_years(self.today, -3), 7)
+        self.crm.employee_rows = [
+            {
+                "name": "HR-EMP-OTHER",
+                "employee_name": "Omid Other",
+                "department": "Sales",
+                "date_of_joining": soon,
+                "status": "Active",
+            },
+            {
+                "name": "HR-EMP-LATER",
+                "employee_name": "Later Joiner",
+                "date_of_joining": add_days(add_years(self.today, -1), 8),
+                "status": "Active",
+            },
+        ]
+        hr_dashboard.notify_work_anniversaries()
+        hr_dashboard.notify_work_anniversaries()
+        notices = frappe.get_all(
+            "HD Notification",
+            filters={"dedupe_key": ("like", "work-anniversary-soon:%")},
+            fields=["user_to", "message"],
+        )
+        # the HR Manager only, once, and not yet for an anniversary 8 days away
+        self.assertEqual([n.user_to for n in notices], [HR])
+        self.assertIn("Omid Other (Sales) completes 3 years", notices[0].message)
+        self.assertIn("in 7 days", notices[0].message)
+
+    def test_anniversary_notices_are_emailed_with_chat_on(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        self.crm.employee_rows = [
+            {
+                "name": "HR-EMP-OTHER",
+                "employee_name": "Omid Other",
+                "date_of_joining": add_days(add_years(self.today, -2), 7),
+                "status": "Active",
+            }
+        ]
+        # chat on: the notice goes to chat (left out here), and the email is the job's
+        notice = "helpdesk.helpdesk.doctype.hd_notification.hd_notification"
+        with patch.object(hr_dashboard, "chat_is_on", return_value=True), patch(
+            "helpdesk.chat_notifications.is_enabled", return_value=True
+        ), patch(f"{notice}.HDNotification.queue_chat"), patch(
+            "frappe.sendmail"
+        ) as sendmail:
+            hr_dashboard.notify_work_anniversaries()
+        mails = [c.kwargs for c in sendmail.call_args_list]
+        self.assertEqual([m["recipients"] for m in mails], [HR])
+        self.assertIn(
+            "Omid Other completes 2 years at work in 7 days", mails[0]["subject"]
+        )
 
     def test_no_notice_without_hr_people(self):
         self.crm.employee_rows = [
@@ -232,9 +456,22 @@ class TestHrDashboard(FrappeTestCase):
 
     def test_a_site_without_hrms_or_access_says_why(self):
         self.assertIn("HRMS", self.part("recruitment")["missing"])
-        frappe.cache.delete_value(hr_dashboard.cache_key("appraisals"))
         self.crm.hr_error = CRMPermissionError("refused", 403)
-        self.assertIn("may not read", self.part("appraisals")["error"])
+        self.assertIn("didn't allow", self.part("appraisals")["error"])
+
+    def test_parts_are_read_as_the_person_through_tbo_smart(self):
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        self.part("recruitment")
+        self.assertIn("tbo_smart.api.hub_hr.get_hr_rows", self.crm.lead_paths)
+        calls = [c for c in self.crm.lead_calls if c[0] == "get_hr_rows"]
+        self.assertTrue(calls)
+        self.assertTrue(all(c[2]["acting_user"] == HR for c in calls))
+
+    def test_an_older_tbo_smart_says_it_needs_the_latest(self):
+        self.crm.lead_answers["get_hr_rows"] = CRMError(
+            "no", 417, "AttributeError: module has no attribute 'get_hr_rows'"
+        )
+        self.assertIn("latest TBO Smart", self.part("recruitment")["error"])
 
     def test_parts_are_kept_until_refresh(self):
         self.crm.hr_rows = make_hrms_rows(self.today)
@@ -245,6 +482,224 @@ class TestHrDashboard(FrappeTestCase):
         run_as_user(HR, hr_dashboard.refresh)
         self.part("recruitment")
         self.assertGreater(len(self.crm.hr_reads), reads)
+
+    # --- doing HR's work from the hub (helpdesk.api.hr_actions) ----------------------
+
+    def test_hr_work_goes_to_tbo_smart_as_the_person(self):
+        self.crm.lead_answers["get_hr_form"] = {"doctype": "Goal", "fields": []}
+        self.crm.lead_answers["create_hr_record"] = {"name": "GOAL-1", "docstatus": 0}
+        run_as_user(HR, lambda: hr_actions.get_hr_form("Goal"))
+        run_as_user(
+            HR,
+            lambda: hr_actions.create_hr_record(
+                "Goal", '{"goal_name": "Ship"}', submit=1
+            ),
+        )
+        name, post, params = self.crm.lead_calls[-1]
+        self.assertEqual(name, "create_hr_record")
+        self.assertTrue(post)
+        self.assertEqual(params["values"], {"goal_name": "Ship"})
+        self.assertEqual(params["submit"], 1)
+        self.assertEqual(params["acting_user"], HR)
+        self.assertIn("tbo_smart.api.hub_hr.get_hr_form", self.crm.lead_paths)
+
+    def test_a_decision_forgets_the_parts_read(self):
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        self.part("leave_requests")
+        reads = len(self.crm.hr_reads)
+        self.crm.lead_answers["act_on_hr_record"] = {"name": "LA-WAITING"}
+        run_as_user(
+            HR,
+            lambda: hr_actions.act_on_hr_record(
+                "Leave Application", "LA-WAITING", "reject", reason="Clash"
+            ),
+        )
+        self.assertEqual(self.crm.lead_calls[-1][2]["reason"], "Clash")
+        self.part("leave_requests")
+        self.assertGreater(len(self.crm.hr_reads), reads)
+
+    def test_a_stage_list_comes_from_tbo_smart_with_the_erp_address(self):
+        self.crm.lead_answers["get_hr_list"] = {"doctype": "Job Opening", "rows": []}
+        listed = run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
+        self.assertEqual(listed["erp_url"], self.crm.base)
+        self.assertEqual(self.crm.lead_calls[-1][2]["doctype"], "Job Opening")
+        self.assertIn("tbo_smart.api.hub_hr.get_hr_list", self.crm.lead_paths)
+
+    def test_an_older_tbo_smart_says_so_for_hr_not_leads(self):
+        self.crm.lead_answers["get_hr_list"] = CRMError(
+            "no", 417, "AttributeError: module has no attribute 'get_hr_list'"
+        )
+        with self.assertRaises(LeadsNotDeployedError) as raised:
+            run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
+        self.assertIn("for the HR pages", str(raised.exception))
+        self.assertNotIn("Leads", str(raised.exception))
+
+    def test_lists_filter_and_forms_map_through_tbo_smart(self):
+        self.crm.lead_answers["get_hr_list"] = {"doctype": "Employee", "rows": []}
+        run_as_user(
+            HR,
+            lambda: hr_actions.get_hr_list(
+                "Employee", filters='{"status": "Active"}', search="Wafa"
+            ),
+        )
+        params = self.crm.lead_calls[-1][2]
+        self.assertEqual(frappe.parse_json(params["filters"]), {"status": "Active"})
+        self.assertEqual(params["search"], "Wafa")
+        self.crm.lead_answers["search_hr_link"] = []
+        run_as_user(
+            HR,
+            lambda: hr_actions.search_hr_link(
+                "Job Offer", "", filters={"job_applicant": "APP-1", "docstatus": 1}
+            ),
+        )
+        self.assertEqual(
+            frappe.parse_json(self.crm.lead_calls[-1][2]["filters"]),
+            {"job_applicant": "APP-1", "docstatus": 1},
+        )
+        self.crm.lead_answers["create_hr_record"] = {"name": "EMP-9", "docstatus": 0}
+        run_as_user(
+            HR,
+            lambda: hr_actions.create_hr_record(
+                "Employee",
+                '{"gender": "Female"}',
+                from_doctype="Employee Onboarding",
+                from_name="HR-EMP-ONB-1",
+            ),
+        )
+        params = self.crm.lead_calls[-1][2]
+        self.assertEqual(
+            (params["from_doctype"], params["from_name"]),
+            ("Employee Onboarding", "HR-EMP-ONB-1"),
+        )
+
+    def test_hr_work_is_only_for_hr(self):
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, lambda: hr_actions.get_hr_form("Goal"))
+        self.assertFalse(self.crm.lead_calls)
+
+    # --- the employee journey's steps (helpdesk.api.hr_steps) ------------------------
+
+    def journey(self, name):
+        self.crm.hr_rows = {
+            **make_hrms_rows(self.today),
+            **make_hrms_journey_rows(self.today),
+        }
+        return self.part(name)
+
+    def test_onboarding(self):
+        data = self.journey("onboarding")
+        self.assertEqual(
+            data["counts"],
+            {"joining": 1, "in_progress": 1, "tasks_overdue": 1, "probation_ending": 1},
+        )
+        self.assertEqual(data["rows"]["onboarding"][0]["tasks_overdue"], 1)
+        self.assertEqual(data["chart"][-1]["value"], 1)
+        self.assertEqual(len(data["chart"]), 12)
+
+    def test_employees_without_birth_dates(self):
+        data = self.journey("employees")
+        self.assertEqual(
+            data["counts"],
+            {"active": 2, "anniversaries": 1},
+        )
+        self.assertEqual(
+            {r["label"]: r["value"] for r in data["chart"]}, {"Delivery": 1, "Sales": 1}
+        )
+        self.assertEqual(data["anniversaries"]["rows"][0]["years"], 3)
+        for row in data["rows"]["employees"]:
+            self.assertNotIn("date_of_birth", row)
+
+    def test_attendance_today(self):
+        counts = self.journey("attendance")["counts"]
+        self.assertEqual(
+            counts,
+            {"present": 1, "absent": 1, "late": 1, "marked": 2, "shift_requests": 1},
+        )
+
+    def test_engagement_keeps_birth_years_and_grievance_subjects_back(self):
+        data = self.journey("engagement")
+        counts = data["counts"]
+        self.assertEqual(
+            (
+                counts["birthdays"],
+                counts["grievances_open"],
+                counts["grievances_resolved"],
+            ),
+            (1, 1, 1),
+        )
+        birthday = data["rows"]["birthdays"][0]
+        self.assertEqual(birthday["in_days"], 3)
+        self.assertEqual(getdate(birthday["date"]).year, add_days(self.today, 3).year)
+        grievance = data["rows"]["grievances"][0]
+        self.assertNotIn("subject", grievance)
+        self.assertNotIn("A private matter", frappe.as_json(data))
+
+    def test_expenses_and_advances(self):
+        data = self.journey("expenses")
+        self.assertEqual(
+            data["counts"],
+            {
+                "claims_pending": 1,
+                "advances_outstanding": 1,
+                "travel_pending": None,
+                "loans": 1,
+            },
+        )
+        self.assertEqual(
+            {r["label"]: r["value"] for r in data["chart"]},
+            {"Draft": 1, "Approved": 1, "Rejected": 1},
+        )
+        self.assertEqual([r["name"] for r in data["rows"]["loans"]], ["LOAN-1"])
+        self.assertEqual(data["rows"]["travel"], [])
+
+    def test_separation_and_attrition(self):
+        data = self.journey("separation")
+        # Anu and Cy were there a year ago, Anu and Bala are now: one leaver in two
+        self.assertEqual(
+            data["counts"],
+            {
+                "exits": 1,
+                "in_progress": 1,
+                "settlements_due": 1,
+                "attrition_pct": 50.0,
+            },
+        )
+        self.assertEqual(data["rows"]["exits"][0]["employee_name"], "Cy")
+        self.assertEqual([r["name"] for r in data["rows"]["settlements"]], ["FNF-CY"])
+
+    def test_goals_feedback_and_self_appraisals(self):
+        rows = {**make_hrms_rows(self.today), **make_hrms_journey_rows(self.today)}
+        rows["Appraisal"].append(
+            {
+                "name": "APR-DRAFT",
+                "employee": "cy",
+                "appraisal_cycle": "CYCLE-NOW",
+                "status": "Draft",
+                "docstatus": 0,
+            }
+        )
+        self.crm.hr_rows = rows
+        data = self.part("appraisals")
+        self.assertEqual(
+            (
+                data["in_progress"],
+                data["self_due"],
+                data["goals_off_track"],
+                data["feedback_open"],
+            ),
+            (1, 1, 1, 1),
+        )
+
+    def test_payroll_history_and_additional_salary(self):
+        self.erp(salaries=True)
+        data = self.journey("payroll")
+        self.assertEqual([p["net"] for p in data["history"]], [81000, 83000])
+        self.assertEqual(data["additional"], 1)
+
+    def test_a_step_without_its_doctypes_reads_dashes(self):
+        data = self.part("separation")
+        self.assertEqual(set(data["counts"].values()), {None})
+        self.assertEqual(data["erp_url"], self.crm.base)
 
     def test_roles_are_created(self):
         hr_dashboard.ensure_roles()

@@ -12,6 +12,7 @@ import frappe
 from frappe import _
 from frappe.utils import (
     add_days,
+    add_months,
     cint,
     date_diff,
     flt,
@@ -21,6 +22,7 @@ from frappe.utils import (
     nowdate,
 )
 
+from helpdesk.api import hr_steps
 from helpdesk.api.hr_report import (
     HrMonth,
     employee_records,
@@ -35,8 +37,10 @@ from helpdesk.api.hr_report import (
     usable,
 )
 from helpdesk.api.performance import visible_employees
+from helpdesk.chat_notifications import is_enabled as chat_is_on
 from helpdesk.divisions import NoDivisionSiteError, crm_client
-from helpdesk.integrations.crm.client import CRMClient, CRMError, CRMPermissionError
+from helpdesk.integrations.crm.client import CRMClient, CRMError
+from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError, call
 from helpdesk.team_dashboard import logged_hours
 from helpdesk.work_calendar import is_half_day
 from helpdesk.work_hours import max_hours
@@ -47,10 +51,17 @@ UPCOMING_DAYS = 30
 # how long an ERP part is kept before it is read again (Refresh reads it at once)
 CACHE_SECONDS = 300
 NOTICE_PREFIX = "work-anniversary"
+SOON_PREFIX = "work-anniversary-soon"
+# HR Managers hear of an anniversary this many days ahead
+SOON_DAYS = 7
 DASHBOARD_LINK = "/reports/hr-dashboard"
 LEVELS = ("Excellent", "Good", "Average", "Needs improvement")
-# every doctype read always has these
-STANDARD_FIELDS = {"name", "creation", "modified", "docstatus"}
+# a goal in one of these is no longer being worked on
+OPEN_GOAL_DONE = ("Completed", "Archived", "Closed")
+# pay periods on the payroll card's chart
+PAY_PERIODS = 6
+# TBO Smart's HR API on the ERP site (its docs/hub-leads-api.md §2.39)
+HR_API = "tbo_smart.api.hub_hr"
 
 
 # --- the dashboard ------------------------------------------------------------------
@@ -68,7 +79,7 @@ def get_dashboard() -> dict:
     records = employee_records(erp)
     staff = staff_rows(visible_employees(), records)
     rows = month.person_rows(staff, erp)
-    on_leave = leave_today(staff, today)
+    on_leave = leave_today(staff, today, erp)
     logged = logged_today(today)
     return {
         "today": str(today),
@@ -78,6 +89,7 @@ def get_dashboard() -> dict:
         "currency": (erp or {}).get("currency"),
         "headcount": headcount(records, today) if records is not None else len(staff),
         "today_status": today_status(staff, on_leave, logged, today),
+        "week_hours": week_hours(staff, today),
         "leave": leave_overview(staff, month, erp, today),
         "departments": department_rows(rows, staff, on_leave, logged),
         "performance": performance(rows),
@@ -90,13 +102,19 @@ def get_dashboard() -> dict:
 def refresh():
     """Forget the ERP parts read in the last few minutes, so the next reads are fresh."""
     require_access()
+    forget_parts()
+
+
+def forget_parts():
+    """The signed-in person's ERP parts; others' are read again within CACHE_SECONDS."""
     for part in PARTS:
         frappe.cache.delete_value(cache_key(part))
 
 
-def leave_today(staff: dict, today) -> list[dict]:
-    """Who is on leave today (HD Leave: the ERP site's approved leave, mirrored hourly);
-    the reason given is never read."""
+def leave_today(staff: dict, today, erp: dict | None) -> list[dict]:
+    """Who is on leave today: HD Leave (the ERP site's approved leave, mirrored hourly),
+    and from the ERP's own answer anyone the mirror lacks, such as an employee without a
+    hub account; the reason given is never read."""
     rows = frappe.get_all(
         "HD Leave",
         filters={"from_date": ("<=", today), "to_date": (">=", today)},
@@ -111,9 +129,17 @@ def leave_today(staff: dict, today) -> list[dict]:
         ],
         order_by="employee_name asc",
     )
+    mirrored = {leave.user for leave in rows}
+    key_of = {person["employee"]: key for key, person in staff.items()}
+    for leave in usable(erp).get("leaves") or []:
+        key = key_of.get(leave.get("employee"))
+        covers = getdate(leave["from_date"]) <= today <= getdate(leave["to_date"])
+        if key and key not in mirrored and covers:
+            rows.append(frappe._dict(leave, user=key))
     out = []
-    for leave in rows:
-        person = staff.get(leave.user) or {}
+    # only the people listed: the ERP site's Employee permissions decide who they are
+    for leave in (leave for leave in rows if leave.user in staff):
+        person = staff[leave.user]
         out.append(
             {
                 "user": leave.user,
@@ -127,7 +153,7 @@ def leave_today(staff: dict, today) -> list[dict]:
                 "back_on": str(next_working_day(leave.to_date)),
             }
         )
-    return out
+    return sorted(out, key=lambda r: r["name"])
 
 
 def next_working_day(day) -> date:
@@ -146,6 +172,14 @@ def logged_today(today) -> dict[str, float]:
     for row in logged_hours(today, today):
         hours[row["user"]] += flt(row["hours"])
     return {user: round(h, 1) for user, h in hours.items() if h}
+
+
+def week_hours(staff: dict, today) -> float:
+    """Hours the listed people logged from Monday to today (the Scoreboard's hours)."""
+    monday = add_days(today, -today.weekday())
+    return tidy(
+        sum(flt(r["hours"]) for r in logged_hours(monday, today) if r["user"] in staff)
+    )
 
 
 def today_status(staff: dict, on_leave: list[dict], logged: dict, today) -> dict:
@@ -177,7 +211,7 @@ def today_status(staff: dict, on_leave: list[dict], logged: dict, today) -> dict
 
 
 def leave_overview(staff: dict, month: HrMonth, erp: dict | None, today) -> dict:
-    """The month's leave by type and department, each person's (with balances when the
+    """The month's leave by type and department, everyone's days and balances (when the
     ERP site sends them), and who is away in the next 30 days."""
     by_type, by_department = defaultdict(float), defaultdict(float)
     for user, leaves in month.leaves.items():
@@ -190,7 +224,7 @@ def leave_overview(staff: dict, month: HrMonth, erp: dict | None, today) -> dict
             k: r[k]
             for k in ("user", "name", "department", "days", "instances", "balance")
         }
-        for r in month.leave_rows(staff, erp)
+        for r in month.leave_rows(staff, erp, everyone=True)
     ]
     return {
         "days": tidy(sum(by_type.values())),
@@ -231,8 +265,9 @@ def upcoming_leave(staff: dict, today) -> list[dict]:
         order_by="from_date asc, employee_name asc",
     )
     out = []
-    for leave in rows:
-        person = staff.get(leave.user) or {}
+    # only the people listed: the ERP site's Employee permissions decide who they are
+    for leave in (leave for leave in rows if leave.user in staff):
+        person = staff[leave.user]
         days = sum(
             1
             for i in range(date_diff(leave.to_date, leave.from_date) + 1)
@@ -404,8 +439,9 @@ def anniversaries(records: list[dict] | None, today) -> dict:
     }
 
 
-def hr_users() -> list[str]:
-    """Enabled users with HR Manager or HR User: the people told about anniversaries."""
+def hr_users(roles: tuple = HR_ROLES) -> list[str]:
+    """Enabled users with any of `roles` (HR Manager or HR User): the people told about
+    anniversaries."""
     has_role = frappe.qb.DocType("Has Role")
     user = frappe.qb.DocType("User")
     return sorted(
@@ -416,7 +452,7 @@ def hr_users() -> list[str]:
             .select(has_role.parent)
             .where(
                 (has_role.parenttype == "User")
-                & has_role.role.isin(HR_ROLES)
+                & has_role.role.isin(roles)
                 & (user.enabled == 1)
             )
             .run(pluck=True)
@@ -426,11 +462,14 @@ def hr_users() -> list[str]:
 
 def notify_work_anniversaries():
     """Daily: each HR person gets a notice (the bell, and their phone with push on) for
-    every employee whose work anniversary is today. Joining dates are the ERP site's
-    Employee records, read through the CRM connection as the leave sync reads them."""
+    every employee whose work anniversary is today, and each HR Manager one SOON_DAYS
+    ahead (asked for on 2026-12-18), so there is time to plan. Joining dates are the ERP
+    site's Employee records, read through the CRM connection as the leave sync reads
+    them."""
     if not frappe.db.get_single_value("HD CRM Settings", "enabled"):
         return
     recipients = hr_users()
+    managers = hr_users(("HR Manager",))
     if not recipients:
         return
     try:
@@ -450,31 +489,53 @@ def notify_work_anniversaries():
         frappe.log_error(f"Work anniversaries: {e}", "HR dashboard")
         return
     today = getdate(nowdate())
-    for row in anniversary_rows(employees, today, 0):
-        for user in recipients:
-            send_notice(user, row, today)
+    for row in anniversary_rows(employees, today, SOON_DAYS):
+        if row["in_days"] == 0:
+            for user in recipients:
+                send_notice(user, row, NOTICE_PREFIX)
+        else:
+            # within the week: a day the job missed still gets its notice, once
+            for user in managers:
+                send_notice(user, row, SOON_PREFIX)
 
 
-def send_notice(user: str, row: dict, today):
-    key = f"{NOTICE_PREFIX}:{row['employee']}:{today.year}"
+def send_notice(user: str, row: dict, prefix: str):
+    """One notice a year per person and anniversary: today's (NOTICE_PREFIX) or the week
+    ahead's (SOON_PREFIX), in the bell and on the phone, and by email."""
+    key = f"{prefix}:{row['employee']}:{getdate(row['date']).year}"
     if frappe.db.exists("HD Notification", {"user_to": user, "dedupe_key": key}):
         return
     where = f" ({row['department']})" if row.get("department") else ""
+    years = _("1 year") if row["years"] == 1 else _("{0} years").format(row["years"])
+    joined = frappe.format(row["date_of_joining"], "Date")
+    if prefix == NOTICE_PREFIX:
+        message = _("{0}{1} completes {2} at work today: joined {3}.").format(
+            row["name"], where, years, joined
+        )
+    else:
+        message = _("{0}{1} completes {2} at work in {3}, on {4}: joined {5}.").format(
+            row["name"],
+            where,
+            years,
+            _("1 day") if row["in_days"] == 1 else _("{0} days").format(row["in_days"]),
+            getdate(row["date"]).strftime("%a %d %b"),
+            joined,
+        )
     # the Employee is the ERP site's, so its name isn't checked against the hub's
-    new_notification(
+    notice = new_notification(
         user,
         "Employee",
         row["employee"],
-        _("{0}{1} completes {2} at work today: joined {3}.").format(
-            row["name"],
-            where,
-            _("1 year") if row["years"] == 1 else _("{0} years").format(row["years"]),
-            frappe.format(row["date_of_joining"], "Date"),
-        ),
+        message,
         DASHBOARD_LINK,
         dedupe_key=key,
         ignore_links=True,
     )
+    # by email too (asked for on 2026-12-18): a notice goes by chat when chat is on and
+    # by email only otherwise, so with chat on it is emailed here as well; the person's
+    # own "email notifications" setting still decides
+    if notice and chat_is_on():
+        notice.send_reminder_email()
 
 
 def ensure_roles():
@@ -495,7 +556,13 @@ def ensure_roles():
 
 # --- the ERP parts: read from HRMS on the ERP site ----------------------------------
 
-PARTS = ("recruitment", "payroll", "appraisals", "leave_requests")
+PARTS = (
+    "recruitment",
+    "payroll",
+    "appraisals",
+    "leave_requests",
+    *hr_steps.READERS,
+)
 
 
 @frappe.whitelist()
@@ -514,41 +581,41 @@ def get_part(part: str) -> dict:
             ),
         }
     key = cache_key(part)
-    cached = frappe.cache.get_value(key)
+    cached = frappe.cache.get_value(key, expires=True)
     if cached is not None:
         return cached
     try:
-        client = crm_client()
-    except (NoDivisionSiteError, CRMError) as e:
+        answer = READERS[part](HrSite(), getdate(nowdate()))
+        # the step pages open each record on the ERP site
+        answer["erp_url"] = crm_client().base
+    except LeadsNotDeployedError:
+        frappe.clear_last_message()
+        return {"error": not_deployed_message()}
+    except LeadsError as e:
+        frappe.clear_last_message()
         return {"error": str(e)}
-    try:
-        answer = READERS[part](HrSite(client), getdate(nowdate()))
-    except CRMPermissionError as e:
-        return {
-            "error": _("The ERP site's API user may not read this: {0}").format(str(e))
-        }
-    except CRMError as e:
+    except (NoDivisionSiteError, CRMError) as e:
         return {"error": str(e)}
     frappe.cache.set_value(key, answer, expires_in_sec=CACHE_SECONDS)
     return answer
 
 
-def cache_key(part: str) -> str:
-    """The same for everyone in a division: what the ERP's API user reads doesn't
-    depend on who asks (payroll is checked before the cache)."""
+def cache_key(part: str, user: str | None = None) -> str:
+    """Per person and division: the ERP site answers each person what their own
+    permissions there let them read."""
     from helpdesk.divisions import active_division
 
-    return f"hr_dashboard:{part}:{active_division() or ''}"
+    return (
+        f"hr_dashboard:{part}:{active_division() or ''}:{user or frappe.session.user}"
+    )
 
 
-def remember_salary_access(erp: dict | None):
+def remember_salary_access(erp: dict | None) -> bool:
     """The ERP site's word on whether the person may see salaries, kept for the payroll
     part (which reads as the API user) so it needn't ask again."""
-    frappe.cache.set_value(
-        salary_key(),
-        bool((usable(erp).get("access") or {}).get("salaries")),
-        expires_in_sec=CACHE_SECONDS * 2,
-    )
+    allowed = bool((usable(erp).get("access") or {}).get("salaries"))
+    frappe.cache.set_value(salary_key(), allowed, expires_in_sec=CACHE_SECONDS * 2)
+    return allowed
 
 
 def salary_key() -> str:
@@ -556,33 +623,42 @@ def salary_key() -> str:
 
 
 def salary_access() -> bool:
-    allowed = frappe.cache.get_value(salary_key())
+    # expires=True: a miss kept in the request's local cache would hide the answer
+    # remembered just below, and refuse someone the ERP site lets see salaries
+    allowed = frappe.cache.get_value(salary_key(), expires=True)
     if allowed is None:
         today = getdate(nowdate())
-        remember_salary_access(erp_data(get_first_day(today), get_last_day(today), []))
-        allowed = frappe.cache.get_value(salary_key())
+        return remember_salary_access(
+            erp_data(get_first_day(today), get_last_day(today), [])
+        )
     return bool(allowed)
 
 
 class HrSite:
-    """Reads HRMS doctypes, asking only for the fields the site has (they differ
-    between HRMS versions)."""
+    """Reads HRMS doctypes through TBO Smart's hub_hr.get_hr_rows as the signed-in person,
+    so the ERP site's own permissions decide what they see. It answers only the asked
+    fields the site has (they differ between HRMS versions); a field it hasn't reads None."""
 
-    def __init__(self, client):
-        self.client = client
+    def __init__(self):
         self.missing: list[str] = []
 
     def rows(self, doctype: str, wanted: list[str], filters=None) -> list[dict] | None:
         """The rows, or None when the site has no such doctype (HRMS not installed)."""
-        known = {f["fieldname"] for f in self.client.doctype_fields(doctype)}
-        if not known:
+        answer = call(
+            "get_hr_rows",
+            api=HR_API,
+            permission_message=_(
+                "The ERP site didn't allow this: it needs HR Manager, HR User or "
+                "System Manager there."
+            ),
+            doctype=doctype,
+            fields=frappe.as_json(wanted),
+            filters=frappe.as_json(filters or []),
+        )
+        if answer.get("missing"):
             self.missing.append(doctype)
             return None
-        fields = [f for f in wanted if f in known or f in STANDARD_FIELDS]
-        return [
-            {f: row.get(f) for f in wanted}
-            for row in self.client.get_list(doctype, fields, filters or [])
-        ]
+        return [{f: row.get(f) for f in wanted} for row in answer.get("rows") or []]
 
 
 def recruitment(site: HrSite, today) -> dict:
@@ -752,8 +828,9 @@ def hhmm(value) -> str | None:
 
 def payroll(site: HrSite, today) -> dict:
     """The latest pay period's salary slips (this month's, else the last with any):
-    gross, deductions and net, by department, against the period before."""
-    since = get_first_day(add_days(get_first_day(today), -40))
+    gross, deductions and net, by department, against the period before; the net pay of
+    the last six periods, and this month's additional salary entries."""
+    since = get_first_day(add_months(today, -(PAY_PERIODS - 1)))
     slips = site.rows(
         "Salary Slip",
         [
@@ -786,8 +863,9 @@ def payroll(site: HrSite, today) -> dict:
         and str(s["start_date"]) >= str(since)
     ]
     periods = sorted({str(s["start_date"]) for s in slips}, reverse=True)
+    additional = additional_salary(site, today)
     if not periods:
-        return {"period": None, "currency": None}
+        return {"period": None, "currency": None, "additional": additional}
     current = [s for s in slips if str(s["start_date"]) == periods[0]]
     before = [
         s for s in slips if len(periods) > 1 and str(s["start_date"]) == periods[1]
@@ -813,6 +891,16 @@ def payroll(site: HrSite, today) -> dict:
         "previous": {"start": periods[1], "slips": len(before), **totals(before)}
         if before
         else None,
+        "history": [
+            {
+                "start": start,
+                "net": totals([s for s in slips if str(s["start_date"]) == start])[
+                    "net"
+                ],
+            }
+            for start in reversed(periods[:PAY_PERIODS])
+        ],
+        "additional": additional,
         "by_department": sorted(
             (
                 {
@@ -829,6 +917,26 @@ def payroll(site: HrSite, today) -> dict:
     }
 
 
+def additional_salary(site: HrSite, today) -> int | None:
+    """Additional Salary entries (bonuses, arrears) for this month's payroll, not
+    cancelled; None when the site has none of them."""
+    first, last = get_first_day(today), get_last_day(today)
+    rows = site.rows(
+        "Additional Salary",
+        ["name", "payroll_date", "docstatus"],
+        [["payroll_date", "between", [str(first), str(last)]], ["docstatus", "<", 2]],
+    )
+    if rows is None:
+        return None
+    return sum(
+        1
+        for r in rows
+        if cint(r["docstatus"]) < 2
+        and r["payroll_date"]
+        and first <= getdate(r["payroll_date"]) <= last
+    )
+
+
 def totals(slips: list[dict]) -> dict:
     return {
         "gross": round(sum(flt(s["gross_pay"]) for s in slips), 2),
@@ -839,7 +947,8 @@ def totals(slips: list[dict]) -> dict:
 
 def appraisals(site: HrSite, today) -> dict:
     """The appraisal cycle under way (else the latest): each appraisal's status and final
-    score, and the averages by department."""
+    score, and the averages by department; with the goals past their end date and the
+    performance feedback still in draft."""
     cycles = site.rows(
         "Appraisal Cycle",
         ["name", "cycle_name", "start_date", "end_date", "status"],
@@ -850,8 +959,9 @@ def appraisals(site: HrSite, today) -> dict:
                 "HRMS on the ERP site has no appraisal cycles (HRMS 15 or later)."
             )
         }
+    follow_up = goals_and_feedback(site, today)
     if not cycles:
-        return {"cycle": None}
+        return {"cycle": None, **follow_up}
     cycle = sorted(
         cycles,
         key=lambda c: (c["status"] == "In Progress", str(c["start_date"] or "")),
@@ -869,6 +979,7 @@ def appraisals(site: HrSite, today) -> dict:
                 "appraisal_cycle",
                 "status",
                 "final_score",
+                "self_score",
                 "docstatus",
             ],
             [["appraisal_cycle", "=", cycle["name"]]],
@@ -898,6 +1009,11 @@ def appraisals(site: HrSite, today) -> dict:
             "status": cycle["status"],
         },
         "count": len(rows),
+        "in_progress": sum(1 for r in rows if cint(r["docstatus"]) == 0),
+        "self_due": sum(
+            1 for r in rows if cint(r["docstatus"]) == 0 and not flt(r["self_score"])
+        ),
+        **follow_up,
         "by_status": dict(by_status),
         "average": round(sum(scores) / len(scores), 2) if scores else None,
         "by_department": sorted(
@@ -924,6 +1040,34 @@ def appraisals(site: HrSite, today) -> dict:
             ),
             key=lambda r: (-(flt(r["final_score"]) or 0), r["employee_name"] or ""),
         ),
+    }
+
+
+def goals_and_feedback(site: HrSite, today) -> dict:
+    """Goals still open past their end date, and performance feedback not submitted;
+    None for either when the site has no such doctype."""
+    goals = site.rows(
+        "Goal",
+        ["name", "status", "end_date", "is_group"],
+        [["status", "not in", list(OPEN_GOAL_DONE)], ["end_date", "<", str(today)]],
+    )
+    feedback = site.rows(
+        "Employee Performance Feedback", ["name", "docstatus"], [["docstatus", "=", 0]]
+    )
+    return {
+        "goals_off_track": None
+        if goals is None
+        else sum(
+            1
+            for g in goals
+            if not cint(g["is_group"])
+            and g["status"] not in OPEN_GOAL_DONE
+            and g["end_date"]
+            and getdate(g["end_date"]) < today
+        ),
+        "feedback_open": None
+        if feedback is None
+        else sum(1 for f in feedback if cint(f["docstatus"]) == 0),
     }
 
 
@@ -991,4 +1135,11 @@ READERS = {
     "payroll": payroll,
     "appraisals": appraisals,
     "leave_requests": leave_requests,
+    **hr_steps.READERS,
 }
+
+
+def not_deployed_message() -> str:
+    """What an HR page says when the ERP site's TBO Smart lacks the hub HR call it made,
+    instead of the Leads wording `call` gives."""
+    return _("The ERP site needs the latest TBO Smart for the HR pages.")

@@ -37,12 +37,9 @@
             <Tooltip :text="itemLabel(item)" placement="right" :hover-delay="0">
               <a
                 :href="hrefOf({ name: item.to, query: item.query })"
-                :class="[
-                  buttonClass,
-                  isActive(item.id) ? activeClass : idleClass,
-                ]"
+                :class="[buttonClass, onItem(item) ? activeClass : idleClass]"
                 :aria-label="itemLabel(item)"
-                :aria-current="isActive(item.id) ? 'page' : undefined"
+                :aria-current="onItem(item) ? 'page' : undefined"
                 @click="go($event, { name: item.to, query: item.query })"
               >
                 <component :is="item.icon" class="size-4" aria-hidden="true" />
@@ -147,6 +144,10 @@ const itemLabel = (item: NavItem) =>
     : badge(item.countKey)
     ? __("{0} ({1} waiting)", item.label, String(badge(item.countKey)))
     : item.label;
+
+// an item stays lit on its own pages (an HR step on its stages' lists)
+const onItem = (item: NavItem) =>
+  isActive(item.id) || !!item.children?.some((child) => isActive(child.id));
 
 const treeHasActive = (tree: NavTree) =>
   tree.children.some((child) => isActive(child.id));

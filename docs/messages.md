@@ -637,6 +637,15 @@ Language, Name and Company given) and the ticket (**Purpose**, **Purpose the AI 
   withdrawn too, quietly, at every save of the ticket before Frappe's assignment rule runs: the rule reopens every
   Closed one, and a rule with a close condition closes withdrawn ones too, which would open the chat to them again
   after a close and reopen (`inbox_purposes.on_ticket_update`).
+- **Chats that waited for a team** (18 Dec 2026): a chat is routed when it comes in, so one that came while its purpose
+  had no team (and no front desk was set) went to nobody. A team set on an enabled *Team* purpose, or the front desk
+  set in HD Chatwoot Settings, routes again that purpose's (or the unsure and team-less) open Messages chats that
+  nobody has, as above, with a note on each (`inbox_purposes.route_waiting`, in the background after the save, up to
+  200 routed at a time). It looks at up to 2,000 of them, oldest first, a page at a time, so older chats that still
+  can't go anywhere (their team has nobody working today) don't keep newer ones out. A chat someone has, a closed one
+  and spam are left alone; clearing a team does nothing. If the database undoes the run (a deadlock), the chats stay as
+  they were for the next run or *Read again*, with one Error Log. The patch `purpose_waiting_chats` does the same once
+  at the deploy.
 - **Salespeople** may take Messages chats: the Sales wall still keeps Support tickets and tasks from them
   (`tasky/permissions.check_sales_assignment`), but a Messages ticket is worked in Messages, which the sales team uses.
 - **Who works Messages:** with purposes on, the members of every purpose's team too (`chat_messages.can_use`).
@@ -1641,6 +1650,56 @@ in the Messages section. Before unticking, move the open ones to Support (*Move 
 
 `bench migrate` (new fields on HD Messaging Account and HD Chatwoot Settings, two on Email Account, *Email* in the
 connection lists, `email` in HD Chatwoot Event's sources) and a desk build. Tests: `helpdesk/tests/test_mail_in_messages.py`.
+
+## Teams notices (built)
+
+Two short notices reach people the way a Support ticket's *assigned to you* does: the helpdesk bell, and a Teams message
+from the TBO Copilot bot, or an email, as **HD Chat Settings** says (Teams on or off, *email when unreachable*). No new
+setting. `helpdesk/messages_notices.py`.
+
+**Given to you.** A Messages chat assigned to a person, whatever gave it (purpose routing, the front desk's rule, Read
+again, a purpose set by hand, Assign):
+
+> New WhatsApp chat from Abhay krishna given to you: Job or internship. The reply window closes in 2 h.
+
+- the channel (WhatsApp, Instagram, Facebook, website chat; *New mail from …* for a mail thread) and the purpose, when
+  there is one;
+- the reply window only for WhatsApp, Instagram and Facebook, and only while it is open;
+- the *Open* link opens that chat in Messages (`/helpdesk/messages?c=…`), not the ticket page;
+- none when the person took the chat themselves (*I'll answer*), and none for the automation's own users; once for each
+  assignment, also when one notice named several chats (the chat keeps the assignments told, in a hidden field).
+
+**Wrote again.** The person in a chat that is with a person writes again, and nobody opens the chat within about a
+minute:
+
+> Abhay krishna wrote again on WhatsApp. The reply window closes in 2 h.
+
+- the chat waits a minute for someone to open it, then the every-minute check (`messages_notices.tell_due`) looks at it
+  (so one to two minutes after the message): someone chatting with the person reads each message as it comes and hears
+  nothing, and someone who replied and then left is told. Several messages in that minute are one check;
+- the people who have the chat are told; with nobody on it, the ticket team's people working today (not on leave, not
+  *Unavailable*), else the front desk's;
+- one notice until a person replies (HD Chat Conversation's **Wrote Again Notice Sent At**); a closed, reopened or new
+  ticket starts afresh;
+- a person's reply ends the minute's wait too, also a reply from the phone (which leaves the chat unread); the person's
+  next message waits afresh;
+- only people with an enabled account count: with none, nobody is told and nothing is marked;
+- none while the AI is talking, none once someone has opened the chat or replied since the message came, and none for
+  the message that opened the ticket or got it assigned: *Given to you* covers that one (it goes at once).
+
+The waiting chats are kept in Redis (cache); if Redis is restarted in that minute, that notice is skipped.
+
+**Never in a notice:** what the person wrote, or a word that takes them for a client (they may be a job seeker, or
+spam): only their name as Messages shows it (else their number or address), the channel, the purpose and the link. Spam,
+a chat whose purpose closes it as spam, and a closed chat get no notice.
+
+Both are decided once the transaction commits, in the background: an assignment the purpose's routing replaced a moment
+later (the front desk's rule, then the purpose's team) tells nobody. The chats one change gives a person together (old
+chats given to a team at once) come as one notice, with the *Mine* list as its link:
+
+> 3 new chats given to you: Abhay krishna (WhatsApp), Asha Nair (mail), Riya (website chat).
+
+`bench migrate` (the two new fields). Tests: `helpdesk/tests/test_messages_notices.py`.
 
 ## Next steps
 

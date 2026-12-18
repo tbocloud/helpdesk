@@ -873,6 +873,22 @@ A manager can approve posts in the content portal before they go to the client.
    all to that client; it filters in the page, since each post already carries its client. On both
    pages, once the last post in the chosen filter is decided (say Approve selected empties
    "Awaiting review"), the list falls back to All instead of showing an empty view.
+   **Who sees which approvals (owner's request, 2026-12-18):** Settings → Content → **See
+   Every Manager Approval** (`all_approvals_emails`, emails one per line or comma separated,
+   for TBO shari@ and faris@) lists the people who see and decide on every post in an open
+   manager round, whoever it was sent to. With that list set, everyone else sees only the
+   posts **they sent** for approval (`manager_requested_by`, a user, matched to the email
+   through `users_for_email`), whether or not they are a listed manager on them; with it
+   empty, each manager sees the posts sent to them, as before (`manager_posts`,
+   `manager_sees`, used by `session_sees`). Approving, requesting changes and rejecting stay
+   with the listed managers and the see-every list (`may_decide`, enforced by
+   `ensure_may_decide`; `approve_many` skips the rest): a sender who isn't a listed manager
+   follows the post, its card reads "Waiting for the manager" with no buttons, and it isn't
+   counted in the "waiting for your review" banner. Each card says **Sent by** and the
+   sender's name (`add_approval_details` sends the name, never the user ID, plus
+   `can_decide`), and a **Sent by** picker beside the Customer picker ("Sent by anyone" or
+   one sender, each with its count) narrows the list, tiles and customer counts; it shows
+   when the posts come from more than one sender.
 5. **Approve** (`approve`/`approve_many` dispatch on status: Internal Review is the
    manager's, Client Review the client's) → **Manager Approved**, with `manager_decided_by`
    and `manager_decided_on`, an Info comment, and a bell/Teams note to whoever sent it.

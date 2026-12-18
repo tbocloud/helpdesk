@@ -10,3 +10,7 @@ class HDInboxPurpose(Document):
     # the rules live in helpdesk.inbox_purposes (docs/messages.md, Phase 34)
     def validate(self):
         inbox_purposes.validate_purpose(self)
+
+    def on_update(self):
+        # a team set on the purpose reaches the chats that waited for one
+        inbox_purposes.on_purpose_update(self)

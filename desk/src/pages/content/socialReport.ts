@@ -205,3 +205,6 @@ export function accountNotices(accounts: Account[]): AccountNotice[] {
     return [];
   });
 }
+
+// the fewest people a day must reach for its engagement rate to be drawn
+export const MIN_RATE_REACH = 20;
