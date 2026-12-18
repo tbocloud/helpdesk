@@ -723,12 +723,32 @@ class TestTheSender(PageCase):
         self.assertEqual(upload["data"]["messaging_type"], "RESPONSE")
         self.assertEqual(posted["channel_message_id"], "m_OUT1")
 
+    def test_instagram_names_its_own_permission(self):
+        from helpdesk.integrations.meta.graph import MetaError
+
+        words = platform.error_words(
+            channels.INSTAGRAM, MetaError("Meta said: (#10) refused", code=10)
+        )
+        self.assertIn("Meta said: (#10) refused (error 10)", words)
+        self.assertIn("instagram_manage_messages", words)
+
     def test_metas_refusals_in_words(self):
         for answer, words in (
             (refusal(10, 2018278), "24 hours have passed"),
             (refusal(551, 1545041), "isn't receiving messages"),
             (refusal(200, 2018028), "people with a role"),
+            # Standard access, a system user's token (live, 18 Dec 2026): Meta's code 10 alone
+            (
+                meta_refusal(
+                    10,
+                    "(#10) Cannot message users who are not admins, developers or "
+                    "testers of the app",
+                ),
+                "made by a person who is an admin of the Page",
+            ),
             (refusal(190), "Page token"),
+            # Meta's own reason shows, not only a guess at a permission
+            (meta_refusal(200, "(#200) Requires pages_messaging"), "Requires"),
         ):
             with self.subTest(words=words):
                 self.graph.routes["POST me/messages"] = answer
