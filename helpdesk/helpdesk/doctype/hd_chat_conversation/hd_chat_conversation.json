@@ -45,6 +45,7 @@
 		"update_email",
 		"fixed_asked_at",
 		"waiting_since",
+		"wrote_again_told_at",
 		"spam_section",
 		"spam",
 		"column_break_spam",
@@ -342,6 +343,13 @@
 			"description": "The customer's first message that no person has answered yet (the AI's replies don't count). Cleared by a person's reply and when the chat is resolved. Measured against the response target."
 		},
 		{
+			"fieldname": "wrote_again_told_at",
+			"fieldtype": "Datetime",
+			"label": "Wrote Again Notice Sent At",
+			"read_only": 1,
+			"description": "When the people with the chat were told in Teams (or by email) that the person wrote again. One such notice until a person replies; a person's reply clears it."
+		},
+		{
 			"fieldname": "spam_section",
 			"fieldtype": "Section Break",
 			"label": "Spam"
@@ -509,7 +517,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-11 12:00:00.000000",
+	"modified": "2026-12-18 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Conversation",
