@@ -439,6 +439,136 @@ class TestMinutes(BoardCase):
                 OTHER[0], meetings.save_minutes, name, json.dumps(self.minutes())
             )
 
+    def test_the_organiser_lets_people_in_it_view_them_before_and_after(self):
+        name = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+        # before the meeting
+        detail = self.as_user(
+            ORGANISER[0], meetings.set_minutes_access, name, json.dumps([COLLEAGUE[0]])
+        )
+        self.assertEqual(
+            {p["email"]: p["can_view_minutes"] for p in detail["attendees"]},
+            {COLLEAGUE[0]: True, OTHER[0]: False},
+        )
+        self.assertTrue(
+            any(
+                "let you view the minutes" in m
+                for m in get_reminder_messages(COLLEAGUE[0], name)
+            )
+        )
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+        self.as_user(ORGANISER[0], meetings.start_meeting, name)
+        self.as_user(
+            ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
+        )
+
+        # they view and download them, and don't write them
+        read = self.as_user(COLLEAGUE[0], meetings.get_minutes, name)
+        self.assertTrue(read["exists"])
+        self.assertFalse(read["can_edit"])
+        with patch("shutil.which", return_value=None):
+            self.as_user(COLLEAGUE[0], meetings.download_minutes, name)
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(
+                COLLEAGUE[0], meetings.save_minutes, name, json.dumps(self.minutes())
+            )
+        detail = self.as_user(COLLEAGUE[0], meetings.get_meeting, name)
+        self.assertTrue(detail["can_see_minutes"])
+        self.assertFalse(detail["can_write_minutes"])
+        [row] = self.board(COLLEAGUE[0], view="all")["meetings"]
+        self.assertTrue(row["can_see_minutes"])
+        self.assertFalse(row["can_write_minutes"])
+        # someone in it who wasn't let in doesn't
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(OTHER[0], meetings.get_minutes, name)
+
+        # after the meeting: one more in, and one out again
+        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        self.as_user(
+            ORGANISER[0], meetings.set_minutes_access, name, json.dumps([OTHER[0]])
+        )
+        self.assertTrue(self.as_user(OTHER[0], meetings.get_minutes, name)["exists"])
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(COLLEAGUE[0], meetings.get_minutes, name)
+
+    def test_only_whoever_writes_them_says_who_views_them(self):
+        name = self.schedule()["name"]
+
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(
+                COLLEAGUE[0],
+                meetings.set_minutes_access,
+                name,
+                json.dumps([COLLEAGUE[0]]),
+            )
+        frappe.get_doc("User", OTHER[0]).add_roles("Agent Manager")
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(
+                OTHER[0], meetings.set_minutes_access, name, json.dumps([COLLEAGUE[0]])
+            )
+        # only the people in it
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(
+                ORGANISER[0], meetings.set_minutes_access, name, json.dumps([OTHER[0]])
+            )
+
+    def test_changing_the_meeting_keeps_who_views_them(self):
+        name = self.schedule()["name"]
+        self.as_user(
+            ORGANISER[0], meetings.set_minutes_access, name, json.dumps([COLLEAGUE[0]])
+        )
+
+        self.as_user(
+            ORGANISER[0],
+            meetings.update_team_meeting,
+            meeting=name,
+            subject="Sales review",
+            starts_on=self.at("11:00"),
+            ends_on=self.at("11:30"),
+            attendees=json.dumps([COLLEAGUE[0], OTHER[0]]),
+            meeting_type=MEETING_TYPE,
+            agenda="Go through the numbers",
+        )
+
+        rows = frappe.get_doc("HD Meeting", name).attendees
+        self.assertEqual(
+            {r.email: r.can_view_minutes for r in rows},
+            {COLLEAGUE[0]: 1, OTHER[0]: 0},
+        )
+
+    def test_a_meetings_admin_does_all_the_organiser_does(self):
+        meetings.ensure_role()
+        name = self.schedule()["name"]
+        frappe.get_doc("User", OTHER[0]).add_roles(meetings.MEETINGS_ADMIN_ROLE)
+
+        # every meeting, theirs or not
+        self.assertTrue(
+            frappe.has_permission("HD Meeting", "read", doc=name, user=OTHER[0])
+        )
+        team = self.board(OTHER[0], view="all", team=1)
+        self.assertTrue(team["can_see_team"])
+        self.assertIn(name, [m["name"] for m in team["meetings"]])
+        detail = self.as_user(OTHER[0], meetings.get_meeting, name)
+        self.assertTrue(detail["can_manage"])
+        self.assertTrue(detail["can_write_minutes"])
+
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+        self.as_user(OTHER[0], meetings.start_meeting, name)
+        self.as_user(OTHER[0], meetings.save_minutes, name, json.dumps(self.minutes()))
+        self.assertTrue(self.as_user(OTHER[0], meetings.get_minutes, name)["can_edit"])
+        self.as_user(
+            OTHER[0], meetings.set_minutes_access, name, json.dumps([COLLEAGUE[0]])
+        )
+        self.assertTrue(
+            self.as_user(COLLEAGUE[0], meetings.get_minutes, name)["exists"]
+        )
+        self.as_user(OTHER[0], meetings.stop_meeting, name)
+        # and the organiser keeps all of it
+        self.assertTrue(
+            self.as_user(ORGANISER[0], meetings.get_minutes, name)["can_edit"]
+        )
+
     def test_the_minutes_print_on_the_letterhead(self):
         name = self.started(client="Green Bio Products")
         self.as_user(

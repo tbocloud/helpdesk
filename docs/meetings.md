@@ -21,7 +21,7 @@ page shows those too.
 - **Filters**: search (subject or client), client (the clients of my meetings), type, from / to
   date, and the order: date soonest or latest first, client, or type (meetings without one go
   last). Completed and All read latest first; Today and Upcoming soonest first. Project
-  leads and managers (`can_see_overview`) switch Mine / Team. On a phone the filters fold
+  leads, managers and Meetings Admins (`sees_every_meeting`) switch Mine / Team. On a phone the filters fold
   behind **Filters (n)**.
 - **The list**, 50 at a time (**Show more**): grouped by day (today marked), or by client or
   type when sorted that way. Each meeting is a card of its own, with a stripe on its left in
@@ -32,7 +32,8 @@ page shows those too.
   row opens the meeting.
 - **A meeting** (`components/meetings/MeetingDetailDialog.vue`, `get_meeting`): when, type,
   client, organizer, the meeting it follows and its follow-ups (each opens), the agenda, and the
-  people with **Assigned** / **Requested** and a requested person's reply. Its actions follow its
+  people with **Assigned** / **Requested** and a requested person's reply (and, for whoever
+  writes the minutes, a **Can view MOM** box under each person, below). Its actions follow its
   status: Start, Create / Edit MOM, Stop, View MOM, Download, Accept / Decline, Cancel meeting
   (only before it starts), **Schedule follow-up**. `?meeting=<name>` opens it, so a reminder or
   a shared link lands on the meeting (`work_reminders.helpdesk_path`).
@@ -62,8 +63,8 @@ length be a real meeting's. A past meeting gets no "starts soon" reminder. Then:
   System Managers see every lead; others the leads of their ERP scope once a sync has given
   it, else the leads they own or are assigned to. `HD Meeting.client` keeps the name shown and sorted on; `customer`
   or `lead` the link.
-- **Follows meeting**: an earlier meeting, not cancelled, of mine (anyone's for project leads and
-  managers). Picking one fills the agenda with its action items, one a line ("• action
+- **Follows meeting**: an earlier meeting, not cancelled, of mine (anyone's for project leads,
+  managers and Meetings Admins). Picking one fills the agenda with its action items, one a line ("• action
   (responsible, by deadline)", `parent_agenda`); a typed agenda is never replaced. Without a
   follow-up, or when the earlier meeting has no action items, the agenda must be written. The
   server fills it the same way when left empty.
@@ -80,14 +81,15 @@ length be a real meeting's. A past meeting gets no "starts soon" reminder. Then:
 
 ## Editing (`update_team_meeting`)
 
-**Edit** in a meeting's details, and the pencil on its row: the organizer (or a manager)
-changes a team meeting until it starts, in the same form, filled from the meeting (it keeps
+**Edit** in a meeting's details, and the pencil on its row: the organizer (or a manager or
+Meetings Admin) changes a team meeting until it starts, in the same form, filled from the meeting (it keeps
 its length; a Teams meeting keeps its link, so the Teams box is not offered). The same checks
 as scheduling apply, but the meeting doesn't make its own people busy. A meeting about a ticket
 or task is changed from it.
 
 - People added are told they were assigned or requested, as when scheduling; a person whose
-  role changed too. A requested person who stays requested keeps their answer.
+  role changed too. A requested person who stays requested keeps their answer, and everyone
+  who stays keeps **Can view MOM**.
 - People removed are told they were removed (a note and an email).
 - Everyone else hears "moved the meeting to …" when the time changes, or "changed the
   meeting" when the subject, type, agenda, client or meeting link does. A Teams meeting keeps
@@ -103,10 +105,28 @@ its assigned people, the requested ones once they accept, and whoever scheduled 
 hasn't come yet: it will have stopped by then). Completing or cancelling a meeting frees them
 at once. Accepting a request that now clashes is refused.
 
+## Who may do what
+
+| Who | Sees the meeting | Edits, cancels, starts, stops | Writes the MOM, says who views it | Views and downloads the MOM |
+| --- | --- | --- | --- | --- |
+| Whoever scheduled it (`scheduled_by`) | yes | yes | yes | yes |
+| **Meetings Admin** (role) | every meeting | every meeting | every meeting | every meeting |
+| Agent Manager / System Manager | every meeting | every meeting | no | no |
+| Project lead (`can_see_overview`) | every meeting | no | no | no |
+| A person in it (assigned or requested) | yes | no | no | when let in (**Can view MOM**) |
+
+- **Meetings Admin** (`MEETINGS_ADMIN_ROLE`, `is_meetings_admin`) is created on migrate
+  (`meetings.ensure_role`, from `setup.after_migrate`) and given from the user's Roles; the
+  person must be an agent, as for all of Meetings. They see every meeting (`sees_every_meeting`:
+  the board's Team switch, HD Meeting's permission hooks) and do all the organizer does
+  (`can_change_meeting`, `can_write_minutes`). Meeting types stay with Agent Managers and
+  System Managers.
+- Managers still don't see the minutes: those are given by the role or by the organizer.
+
 ## Running a meeting (organizer only)
 
-Only whoever scheduled it, or an Agent Manager / System Manager (`can_change_meeting`; the
-minutes are the organizer's alone, below):
+Only whoever scheduled it, an Agent Manager / System Manager or a Meetings Admin
+(`can_change_meeting`; the minutes are below):
 
 - **Start** (`start_meeting`): from 15 minutes before its time; Scheduled → In Progress,
   `started_at`. It can still be started after its end (someone forgot).
@@ -125,13 +145,29 @@ meeting's part is filled in as it goes ([lead-checklists.md](lead-checklists.md)
 
 `HD Meeting Minutes`, named after its meeting (one each): agenda, attendees (name,
 designation, organisation), discussion points (discussion, outcome), action items (action,
-responsible, deadline), next meeting. **The organizer's alone** (`can_see_minutes`: whoever
-scheduled the meeting, not the people in it and not managers): they write them once the meeting
-has started (`save_minutes`), view them (`get_minutes`) and download them (`download_minutes`);
-anyone else gets "Only the person who scheduled this meeting can see its minutes." The board and
-a meeting's details offer **Create / Edit MOM**, **View MOM** and **Download** to the organizer
-only (`can_see_minutes` on each row). A follow-up still takes the earlier meeting's action items
-as its agenda (`parent_agenda`).
+responsible, deadline), next meeting.
+
+- **Who writes them** (`can_write_minutes`): whoever scheduled the meeting, and Meetings
+  Admins; not the people in it and not managers. They write them once the meeting has started
+  (`save_minutes`); anyone else gets "Only the person who scheduled this meeting or a Meetings
+  Admin can write its minutes."
+- **Who views them** (`can_see_minutes`): those who write them, and the people in the meeting
+  they let in. They view them (`get_minutes`, read-only for the let-in: `can_edit` false) and
+  download them (`download_minutes`); anyone else gets "The person who scheduled this meeting
+  hasn't let you view its minutes."
+- **Letting people in** (`set_minutes_access(meeting, emails)`): in a meeting's details, whoever
+  writes the minutes ticks **Can view MOM** under each person (assigned or requested), at any
+  time: before the meeting, while it runs, after it, even before the minutes exist; unticking
+  takes it back. Each tick saves at once. `emails` is the full list let in; anyone not in the
+  meeting is refused. It is kept on the person's row (`HD Meeting Attendee.can_view_minutes`),
+  written straight to the database so the meeting's own checks and emails don't run. Someone
+  newly let in gets a note in TBO Support ("… let you view the minutes of the meeting on …").
+  Editing the meeting keeps it for whoever stays.
+- The board and a meeting's details offer **Create / Edit MOM** to whoever writes them
+  (`can_write_minutes`), **View MOM** and **Download** to whoever views them
+  (`can_see_minutes` on each row). A lead's **Checklist** follows `can_write_minutes`. A
+  follow-up takes the earlier meeting's action items as its agenda (`parent_agenda`) when its
+  organizer may view the earlier minutes.
 
 - **The draft** starts with the meeting's agenda and its people (the organizer first, then the
   assigned and the accepted), our organisation (the brand name), and each person's designation
@@ -239,5 +275,6 @@ whose earlier meeting was cancelled afterwards can still be started, stopped, mo
 ## Tests
 
 `helpdesk/tests/test_meeting_board.py` (assign or request, client, follow-ups, start and stop,
-busy and free, minutes and the PDF, the organizer's reminders, the board);
+busy and free, minutes and the PDF, who views the minutes and the Meetings Admin, the
+organizer's reminders, the board);
 `test_team_meetings.py` and `test_teams_meetings.py` for scheduling and Teams.
