@@ -66,7 +66,7 @@
         </div>
         <fieldset
           v-for="(row, index) in rows[table.fieldname]"
-          :key="index"
+          :key="rowKey(row)"
           class="grid grid-cols-1 gap-3 rounded-lg border border-outline-gray-2 p-3 sm:grid-cols-3"
         >
           <legend class="sr-only">
@@ -224,6 +224,15 @@ const ready = computed(
       );
     })
 );
+
+// each row's own key, kept off the row so it isn't sent: removing a row from the middle
+// mustn't hand its inputs (and their search results) to the row after it
+const rowKeys = new WeakMap<Row, number>();
+let lastKey = 0;
+function rowKey(row: Row) {
+  if (!rowKeys.has(row)) rowKeys.set(row, ++lastKey);
+  return rowKeys.get(row)!;
+}
 
 function addRow(table: FormTable) {
   rows[table.fieldname].push(

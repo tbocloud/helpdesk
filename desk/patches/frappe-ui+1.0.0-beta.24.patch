@@ -109,13 +109,14 @@ diff --git a/node_modules/frappe-ui/src/components/Button/Button.vue b/node_modu
 index 0000000..0000000 100644
 --- a/node_modules/frappe-ui/src/components/Button/Button.vue
 +++ b/node_modules/frappe-ui/src/components/Button/Button.vue
-@@ -285,7 +285,8 @@
+@@ -285,7 +285,9 @@
          ...rootProps,
          ...restAttrs,
          class: [attrClass, buttonClasses.value],
 -        'aria-label': props.label,
-+        // helpdesk patch: an icon-only button keeps the aria-label it was given
-+        'aria-label': props.label || restAttrs['aria-label'],
++        // helpdesk patch: an aria-label given wins (it names the row a button acts on),
++        // else the label names it, also for an icon-only button
++        'aria-label': restAttrs['aria-label'] || props.label,
          'aria-busy': props.loading || undefined,
          ref: rootRef,
        }
