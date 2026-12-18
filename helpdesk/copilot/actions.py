@@ -499,8 +499,9 @@ def remind_and_escalate(now=None):
     ):
         approval = frappe.get_doc(ACTION, name)
         if approval.get("waiting_since"):
-            # an approved deploy waiting for Press: press_tools.start_waiting_deploys starts it,
-            # or ends it after its own limit with the reason (never "not decided in time")
+            # an approved Press action waiting for another deploy: press_tools.start_waiting_deploys
+            # starts it when that finishes, with no time limit (Phase 46; never "not decided in
+            # time")
             continue
         if is_expired(approval, now):
             expire(approval)

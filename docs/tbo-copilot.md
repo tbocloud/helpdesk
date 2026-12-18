@@ -17,7 +17,7 @@ Code: `helpdesk/copilot/` (one module per concern), `helpdesk/api/copilot*.py` (
 | Messages to the customer | One row per stage (Received, Working on it, Fix scheduled, Resolved, With our team, Waiting for you); an empty or missing row uses the built-in text in `helpdesk/copilot/settings.py`. Placeholders: `{date}`, `{resolution}` |
 | Press URL, API key and secret, team | Copilot's own Press user in TBO's Press team, for deploys (see **Deploying through Press**). Without them Deploy is refused and Mark deployed stays the way |
 | Deploy window starts, ends, timezone | Deploy Tonight goes out in this window (default 21:00 to 06:00, Asia/Riyadh) |
-| Wait for Press (minutes) | How long a deploy waits for Press (another deploy running, the merged commit not yet on the bench) before it moves to the next window (default 60) |
+| Wait for Press (minutes) | How long a deploy waits for a reason of its own (the merged commit not yet on the bench, Press not answering) before it moves to the next window (default 60). Waiting for another deploy has no limit (Phase 46) |
 | Check after deploy (minutes) | How long the check after a deploy may keep asking a site that does not answer (default 30) |
 | Skip Press's backup | Test benches only (off by default): Press updates the sites without a backup first, so a failed update cannot be restored from one. The Deploy dialog says so. Leave it off for customers' live sites |
 | Auto-deploy categories | Empty in the pilot. Root-cause categories or risk levels, one per line, whose approved fixes are scheduled for the window by themselves |
@@ -176,10 +176,10 @@ After the merge, a person presses **Deploy** on the ticket's Copilot card: **Ton
 **The steps** (the cron `deploy.run_due`, every 5 minutes):
 
 1. **Scheduled** until its time.
-2. **Starting.** One Copilot deploy at a time across TBO's Press (a lock, freed after 3 hours at the latest), none while Press is deploying that bench, and the merged commit must be Press's next release for the app (else the hub asks Press to fetch it and waits). While it cannot start it is **Waiting for Press**; after **Wait for Press** minutes it moves to the next window. A bench that already runs the merged commit goes straight to the check.
+2. **Starting.** When its time comes (Tonight's window, or Now) it first checks that no deploy is running (Phase 46, below): no other Copilot deploy going out or being checked (a lock, freed after 3 hours at the latest), none building (Copilot's build slot), nothing at work on TBO's Press on any bench group, no deploy approved earlier still waiting, and Press not deploying that bench. If one is, it is **Waiting for Press** until that finishes, with no time limit, and the approver and the person who pressed Deploy hear it once. The merged commit must also be Press's next release for the app (else the hub asks Press to fetch it and waits); that wait is its own, and after **Wait for Press** minutes it moves to the next window. When it starts, the approver and the person who pressed Deploy hear it ("Deploy TBO-DEP-… started on Press for …"). A bench that already runs the merged commit goes straight to the check.
 3. **Deploying.** `deploy_and_update` for those sites only, with Press's backup first (unless **Skip Press's backup** is on) and Press's check that the update will not fail; the run is Deploying. The hub follows each site's Site Update. Failure, Fatal, Recovered or Recovery Failed (Press puts the site back on its old code), or no answer in 2 hours, fails the deploy. It also reads the bench's newest Deploy Candidate Build (Deploy Candidate itself has no status on TBO's Press): a build in Failure fails the deploy at once, with a link to the build, since Press then updates no site. Agent Jobs are not read: some fail by design on TBO's Press ("Add User to Proxy" on every new bench) without the deploy failing. With Press's new deploy flow on (Release Pipelines, as on TBO's Press) the hub follows the same Site Updates.
 4. **Checking.** The run is Verifying, and the hub checks the site through the customer's connection: it runs the merged commit; no error signature since the deploy began that the week before did not have (the connector's own left out); the scheduler is on and maintenance mode off; the documents the diagnosis names still open. A site that does not answer is asked again for **Check after deploy** minutes. A ticket without a connection is not checked, and the card says so.
-5. **Succeeded.** The run is Resolved, and the customer sees Resolved ("The fix is live") and is asked to confirm.
+5. **Succeeded.** The run is Resolved, the customer sees Resolved ("The fix is live") and is asked to confirm, and the approver and the person who pressed Deploy hear it finished ("Deploy TBO-DEP-… finished: live on … and checked").
 
 **When it fails**, the request is Failed with Press's reason or the failed check, the run is Escalated, a note goes on the ticket, and the approver, the person who pressed Deploy and the Leaders are told. **Cancel deploy** works while the request has not started.
 
@@ -197,7 +197,17 @@ API (agents): `helpdesk.api.copilot.request_deploy(ticket, when)`, `cancel_deplo
 2. **Press failed the update** (Recovered): Press put the site back on its old code from its own backup. Open the site to confirm, read Press's Site Update for the step that failed (often a patch), then fix forward with a new fix, or Undo.
 3. **The check failed after a good update:** the site runs the new code. If the customer is hurt, Undo and deploy the revert Now (a senior); otherwise fix forward.
 4. **Data changed by a failed patch:** only a person restores from Press's backup (the site's Backups on Press), after telling the customer.
-5. A deploy stuck in Deploying fails by itself after 2 hours; a lock left by a crash frees itself after 3 hours.
+5. A deploy stuck in Deploying fails by itself after 2 hours; a lock left by a crash frees itself after 3 hours, and Copilot's build slot 20 minutes after nothing follows its build any more.
+
+**One deploy at a time, day or night (Phase 46, `build_line.py`; the owner, 18 Dec 2026).** The owner: "if a person ask deploy, and after arun approval check any deploy currently running - if yes then copilot wait until that finish - also inform arun and user other deploy is running now after that i will deploy that only - not need again send request - after starting their deploy just inform them started and notify them when finishes also". Every Copilot deploy that builds follows it: the Press deploy action (Press tools), a customer's fix and a release or pull request taken live.
+
+- **The approvals don't change.** The card goes to the approver as before; Tonight and Now for a fix are as before (a Tonight deploy checks when its time comes).
+- **After the approval, Copilot checks whether any deploy is running** (`build_line.turn`): a Copilot deploy building (one build slot in Redis, `copilot:build-slot`, held from the start until Copilot sees Press's build end, renewed while the build is followed, lapsing 20 minutes after that stops), anything at work on the Press team Copilot sees on any bench group (`build_line.press_busy`: a Deploy Candidate Build pending, preparing or running, a Release Pipeline running, a Site Update running; records left at work more than 12 hours are not counted), or a deploy approved earlier still waiting. Copilot sees only its own Press team; when Press cannot answer the look, the deploy goes on to Press, whose own checks still refuse a second deployment.
+- **If one is running, it waits until that finishes**, with its approval kept: no new request, no new card, no time limit and no "still waiting" message. The person who asked and the approver hear once, in plain words: "Another deploy is running now. Yours starts as soon as it finishes; no need to ask again." The Infrastructure people (a Press action) or the deploy notice people (a fix or a release) get one line with the reason. The Press deploy action looks again every minute (`press_tools.start_waiting_deploys`), a fix or a release every five (`deploy.run_due`).
+- **Oldest approval first.** Waiting deploys start in the order they were approved (a fix: when it became due), whichever path they came by (`copilot:build-line`, a Redis sorted set). A waiter keeps its place while its cron keeps looking at it (`copilot:build-line-seen:<name>`, 12 minutes): one that ended, or whose cron stopped, drops out. A deploy waiting for a reason of its own (its commit not on Press yet), or one that cannot even be looked at (an error), is out of the line and holds up nobody.
+- **When nothing is running it starts**, and the person who asked and the approver hear it started; when the build ends they hear it finished or failed, as before.
+- **Press's one-deployment guard** (Arun's `tbo_press_guard`, 17 Dec 2026: "Another deployment is in progress (…). Only one deployment can run at a time. Please try again after it finishes.") refusing a deploy because of a build Copilot cannot see (another team's) counts as "still running": the deploy keeps waiting and tries again at the next look (told once, if it was not told already). The refusal is matched by its words in one place (`build_line.REFUSALS`). Any other refusal fails as before.
+- **Other Press actions** (decision 3a): a restart, a site update or a new site that the guard refuses waits and tries again the same way, with the same one message; they take no place in the line.
 
 ## Releases of every merge (Phase 7: `releases.py`)
 
@@ -901,9 +911,9 @@ is the guard**:
     `has_running_release_pipeline`), the approval card goes as always, in the chat as in the
     desktop app. The approver's card and the person's say Press is deploying the group now and
     that, once approved, this deploy waits for it and starts as soon as it finishes. After
-    Approve it waits as below ("Waiting: Press is already deploying …"), starts when Press is
-    free ("Waited 12 min for the earlier deploy of … Press accepted it"), and its end is told as
-    any deploy's. An **Ask to deploy it** button on a *Deploy finished* card sent before then
+    Approve it waits as below ("Another deploy is running now. Yours starts as soon as it
+    finishes; no need to ask again."), starts when Press is free ("Waited 12 min for the other
+    deploy to finish. … Press accepted it"), and its end is told as any deploy's. An **Ask to deploy it** button on a *Deploy finished* card sent before then
     still asks as if the person had typed it.
   - **A Press action's card is the whole reply** (the owner, 17 Dec 2026): Copilot's written
     reply (Phase 41) is not put over the card a Press action asked in the chat answers with
@@ -922,12 +932,13 @@ is the guard**:
     Press may be building it anyway: the group stays locked for the lock's full ten minutes,
     nothing retries by itself, and the request fails with "Press did not answer in time, so the
     deploy may have started anyway … look at the bench group in Press before asking again". Copilot asks Press
-    (`deploy_information`: `deploy_in_progress`, `has_running_release_pipeline`). Busy: the
-    request stays Approved with `waiting_since`, its card says "Approved, waiting for the running
-    deploy", the people who asked hear it once, and the Infrastructure people get one line (from
-    Copilot People, never a name in code). `press_tools.start_waiting_deploys` (every minute)
-    starts the oldest waiting deploy of a group once Press is free; the hourly expiry leaves a
-    waiting request alone.
+    (`deploy_information`: `deploy_in_progress`, `has_running_release_pipeline`), after Copilot's
+    check that no deploy runs anywhere (Phase 46, "One deploy at a time, day or night"). Busy:
+    the request stays Approved with `waiting_since`, its card says "Approved, waiting for the
+    running deploy", the people who asked and the approver hear it once, and the Infrastructure
+    people get one line with the reason (from Copilot People, never a name in code).
+    `press_tools.start_waiting_deploys` (every minute) starts the oldest waiting deploy once
+    nothing runs; the hourly expiry leaves a waiting request alone.
   - **What the earlier deploy brought is skipped.** At the start, an app with no new code any
     more is left out ("helpdesk had no new code any more (already deployed), so only galom
     went"). With nothing new at the group, each named site (every site when none is named) is
@@ -937,9 +948,10 @@ is the guard**:
     (`update_site`, whose job Copilot follows). With no site behind, nothing is deployed and the
     request is done, not failed: "Already deployed with the deploy *Name* asked for at 11:20",
     naming a deploy only when exactly one Copilot deploy of the last hours could have brought it.
-  - **Two hours at most** (`DEPLOY_WAIT_MINUTES`): then "Not run: … stayed busy with another
-    deploy for 2 hours. Ask again when it is free", to the people who asked and the
-    Infrastructure people.
+  - **No time limit** (Phase 46, the owner, 18 Dec 2026; before, it was not run after two
+    hours): it waits until the other deploy finishes, kept live (joinable) while it waits, and
+    nobody is told again until it starts. The start ("Press accepted it") goes to the people who
+    asked and the approver.
   - **Told when it ends** (the owner, 5 Dec 2026: after "Press accepted it" nobody heard when the
     deploy finished). The start says "Copilot tells you when Press has finished it", and the
     request is marked **Following** (`deploy_end`, with the sites it moves in `deploy_sites` and

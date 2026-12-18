@@ -5238,6 +5238,12 @@ def make_copilot_settings(templates: dict[str, str] | None = None, **values):
             "HDS Copilot Settings", "HDS Copilot Settings"
         )
     )
+    # Copilot's build slot and line live in Redis (Phase 46): a deploy of another test, rolled
+    # back, would otherwise still hold them, under a name the next test's request may reuse
+    from helpdesk.copilot import build_line
+
+    build_line.forget_all()
+    frappe.db.after_rollback.add(build_line.forget_all)
     return settings
 
 
@@ -5266,7 +5272,7 @@ def make_site_registry(
 def press_filters_keep(row: dict, filters: dict, skip: tuple = ()) -> bool:
     """Whether a fake Press keeps `row` for a get_list's `filters` (fields in `skip` are not
     compared): a plain value is equality; ["is", "set"|"not set"], ["!=", x], [">", x] and
-    [">=", x] as Frappe reads them, times compared as text. A row without the field passes ">=",
+    [">=", x] and ["in", [...]] as Frappe reads them, times compared as text. A row without the field passes ">=",
     as the tests' builds without a time do."""
     for key, value in filters.items():
         if key in skip:
@@ -5277,7 +5283,9 @@ def press_filters_keep(row: dict, filters: dict, skip: tuple = ()) -> bool:
                 return False
             continue
         op, want = value
-        if op == "is":
+        if op == "in":
+            ok = have in want
+        elif op == "is":
             ok = bool(have) == (want == "set")
         elif op == "!=":
             ok = have != want
@@ -5923,6 +5931,8 @@ class FakePress:
         self.site_updates: list = []
         self.builds: list = []
         self.on_fetch = None
+        # a PressError deploy_and_update raises instead of deploying (Press's one-deployment guard)
+        self.refusal = None
 
     @staticmethod
     def _as_press(app: dict) -> dict:
@@ -5986,6 +5996,8 @@ class FakePress:
                 self.on_fetch()
             return None
         if name == "deploy_and_update":
+            if self.refusal:
+                raise self.refusal
             self.deploys.append(copy.deepcopy(args))
             self.builds.insert(
                 0,
@@ -6009,21 +6021,18 @@ class FakePress:
                 )
             return f"DC-{len(self.deploys)}"
         if name == "get_list" and args.get("doctype") == "Site Update":
-            if "name" in args["filters"]:
-                return [
-                    dict(update)
-                    for update in self.site_updates
-                    if update["name"] == args["filters"]["name"]
-                ]
-            wanted = set(args["filters"]["site"][1])
+            # by name, by site, or what is still at work on the team (build_line.press_busy);
+            # the tests' clock is not Press's, so times are not compared
             return [
-                dict(update) for update in self.site_updates if update["site"] in wanted
+                dict(update)
+                for update in self.site_updates
+                if press_filters_keep(update, args["filters"], skip=("creation",))
             ]
         if name == "get_list" and args.get("doctype") == "Deploy Candidate Build":
             return [
                 dict(build)
                 for build in self.builds
-                if build["group"] == args["filters"]["group"]
+                if press_filters_keep(build, args["filters"], skip=("creation",))
             ]
         raise PressError(404, f"no fake route for {method}")
 
