@@ -10,7 +10,11 @@ per step in four phases) with every HR workflow read from the ERP site. It sits 
 The sidebar's **HR** area holds the dashboard, then the steps under their phases (**1 · Hire**:
 Recruitment, Onboarding; **2 · Work**: Employees, Attendance & shifts, Leave, Timesheets;
 **3 · Grow**: Performance, Engagement; **4 · Pay & exit**: Expenses & advances,
-Separation, Payroll), then the HR report. [Employee leave](#employee-leave) opens from the Leave
+Separation, Payroll), then the HR report. Each step folds open (its chevron) to its
+**stages**, the ERP record types HR works on in it, each with its own list (see
+[Stage lists](#stage-lists)); a step opens itself when you are on it or one of its stages, and
+otherwise stays folded until you open it (`NavItem.children`, `sidebarStore.isFoldOpen`). In the
+folded sidebar the step's icon stays lit on its stages. [Employee leave](#employee-leave) opens from the Leave
 step and keeps Leave highlighted. The area moved from Reports on 2026-12-17; the old addresses
 still open. Only the people below see the area.
 
@@ -199,15 +203,15 @@ to TBO Smart's `hub_hr` on the active division's ERP site (`leads.call`, the HR 
 `require_access` only), which acts as the person: their roles, the doctype's workflow and
 HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
 
-- **New** (the step page's header; a menu when the step has more than one doctype,
-  `Step.creates` in `hrSteps.ts`) opens `HrRecordDialog.vue`, a form built from the doctype's
+- **New** (the step page's header; a menu when the step has more than one stage,
+  `HR_STAGES` in `hrStepRoutes.ts`) opens `HrRecordDialog.vue`, a form built from the doctype's
   own fields (`get_hr_form`: required ones first, then those HRMS lists, filters by or marks
   bold, with a new record's defaults). Link fields search the ERP site as you type
   (`HrLinkField.vue`, `search_hr_link`, 20 at a time, name and title). **Save** creates it
   (`create_hr_record`); a submittable doctype also has **Save and submit**, and its Save
   reads **Save as draft**. The ERP site's refusal shows in the form.
 
-  | Step | Creates |
+  | Step | Stages (what New creates) |
   | --- | --- |
   | Recruitment | Job Requisition, Job Opening, Job Applicant, Interview, Job Offer |
   | Onboarding | Employee Onboarding, Employee |
@@ -227,6 +231,19 @@ HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
   Leave, claims and advances go through the TBO Smart mobile app's approval path, a Shift
   Request takes Approved or Rejected and is submitted, anything else follows its workflow.
 - After a change the page reads the step again (Refresh).
+
+### Stage lists
+
+`/hr/<step>/<stage>` (route `HrStage:<step>:<stage>`, e.g. `/hr/recruitment/job-opening`;
+`HrStage.vue` keys `hr-dashboard/HrStagePage.vue` by step and stage), asked for by the owner on
+2026-12-18 so every step's stages sit under it in the sidebar. The page is one record type's
+own list from the ERP site (`hr_actions.get_hr_list`, TBO Smart's `get_hr_list`): its latest
+100 the person may read, newest first; the record's ID (opening it on the ERP site), then the
+doctype's title, the fields HRMS lists and its status (at most six, never private text).
+**New <doctype>** when the person may create it there; a draft row has the doctype's
+actions (Approve and Reject where it has an approval, else Submit where it is submittable).
+Its header links back to the step. States: a skeleton, an error with Retry, "the ERP site
+hasn't …" for a doctype not installed there, and an empty list.
 
 Every chart has its numbers in words beside it or as its accessible name. The phone view
 stacks the cards and the journey scrolls sideways. All states: skeletons, an error with Retry,
@@ -277,7 +294,8 @@ anniversaries (and the leap day and first-year rules), the notice once and only 
 people, recruitment, payroll only with salary access, the appraisal cycle in progress,
 leave waiting without reasons, a site without HRMS or access, reads through TBO Smart as
 the person, an older TBO Smart, the cache and Refresh, the roles; HR's work through TBO
-Smart as the person, a decision forgetting the parts, and HR's work only for HR; and each journey step: onboarding, employees without birth dates, attendance,
+Smart as the person, a decision forgetting the parts, a stage list with the ERP address, and
+HR's work only for HR; and each journey step: onboarding, employees without birth dates, attendance,
 engagement without birth years or grievance subjects, expenses,
 separation and attrition, goals, feedback and self-appraisals, payroll history and
 additional salary, and dashes for a step whose doctypes the site lacks.

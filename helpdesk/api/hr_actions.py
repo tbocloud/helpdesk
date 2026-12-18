@@ -1,6 +1,6 @@
-"""HR's work from the hub's HR pages (docs/hr-dashboard.md, "Doing HR's work"): a form for
-a new record built from the ERP doctype's own fields, its Link searches, creating the record
-and approving, rejecting or submitting one. Each goes to TBO Smart's hub_hr API on the ERP
+"""HR's work from the hub's HR pages (docs/hr-dashboard.md, "Doing HR's work"): each record
+type's own list, a form for a new record built from the ERP doctype's own fields, its Link
+searches, creating the record and approving, rejecting or submitting one. Each goes to TBO Smart's hub_hr API on the ERP
 site as the signed-in person, so the ERP site's roles, workflows and validations decide;
 the hub keeps nothing but forgets the person's cached HR parts after a change."""
 
@@ -8,12 +8,22 @@ import frappe
 
 from helpdesk.api.hr_dashboard import HR_API, forget_parts
 from helpdesk.api.hr_report import require_access
+from helpdesk.divisions import crm_client
 from helpdesk.integrations.crm.leads import call
 
 
 def hr_call(method: str, post: bool = False, **params):
     require_access()
     return call(method, post=post, api=HR_API, **params)
+
+
+@frappe.whitelist()
+def get_hr_list(doctype: str) -> dict:
+    """A record type's own list (TBO Smart's get_hr_list): {doctype, columns, rows, actions,
+    can_create, erp_url}; erp_url opens each record on the ERP site."""
+    answer = hr_call("get_hr_list", doctype=doctype)
+    answer["erp_url"] = crm_client().base
+    return answer
 
 
 @frappe.whitelist()

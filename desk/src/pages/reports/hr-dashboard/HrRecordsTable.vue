@@ -76,7 +76,9 @@
               <template v-else>{{ cell(row, column) }}</template>
             </td>
             <td v-if="table.actions?.length && table.doctype" class="pr-4">
+              <!-- only a record still in draft waits on a decision -->
               <HrRecordActions
+                v-if="row.docstatus == null || Number(row.docstatus) === 0"
                 :doctype="table.doctype"
                 :name="row[idKey]"
                 :actions="table.actions"

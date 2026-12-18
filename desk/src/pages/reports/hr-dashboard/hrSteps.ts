@@ -140,8 +140,6 @@ export type Step = {
   figures: (ctx: StepContext) => Figure[];
   chart: (ctx: StepContext) => Chart;
   tables?: Table[];
-  /** the ERP doctypes HR creates from this step's page (TBO Smart's create_hr_record) */
-  creates?: string[];
 };
 
 /** A step part's data when it answered (not an error, not missing). */
@@ -183,13 +181,6 @@ export const STEPS: Step[] = [
     icon: LucideBriefcaseBusiness,
     part: "recruitment",
     module: __("ERPNext · Recruitment"),
-    creates: [
-      "Job Requisition",
-      "Job Opening",
-      "Job Applicant",
-      "Interview",
-      "Job Offer",
-    ],
     doctypes: [
       "Staffing Plan",
       "Job Requisition",
@@ -250,7 +241,6 @@ export const STEPS: Step[] = [
     icon: LucideUserPlus,
     part: "onboarding",
     module: __("ERPNext · Employee lifecycle"),
-    creates: ["Employee Onboarding", "Employee"],
     doctypes: [
       "Employee Onboarding",
       "Employee Onboarding Template",
@@ -340,7 +330,6 @@ export const STEPS: Step[] = [
     icon: LucideUsers,
     part: "employees",
     module: __("ERPNext · Employee lifecycle"),
-    creates: ["Employee"],
     doctypes: ["Employee", "Department", "Designation"],
     figures: (ctx) => [
       {
@@ -386,12 +375,6 @@ export const STEPS: Step[] = [
     part: "attendance",
     hub: true,
     module: __("ERPNext · Shift & attendance"),
-    creates: [
-      "Attendance",
-      "Attendance Request",
-      "Shift Request",
-      "Shift Assignment",
-    ],
     doctypes: [
       "Attendance",
       "Employee Checkin",
@@ -490,11 +473,6 @@ export const STEPS: Step[] = [
     part: "leave_requests",
     hub: true,
     module: __("ERPNext · Leaves"),
-    creates: [
-      "Leave Application",
-      "Leave Allocation",
-      "Compensatory Leave Request",
-    ],
     doctypes: [
       "Leave Application",
       "Leave Allocation",
@@ -604,7 +582,6 @@ export const STEPS: Step[] = [
     part: "appraisals",
     hub: true,
     module: __("ERPNext · Performance"),
-    creates: ["Appraisal", "Goal", "Employee Performance Feedback"],
     doctypes: [
       "Appraisal Cycle",
       "Appraisal",
@@ -656,7 +633,6 @@ export const STEPS: Step[] = [
     icon: LucideHeart,
     part: "engagement",
     module: __("ERPNext · Employee lifecycle"),
-    creates: ["Employee Grievance"],
     doctypes: [
       "Employee Grievance",
       "Grievance Type",
@@ -734,7 +710,6 @@ export const STEPS: Step[] = [
     icon: LucideReceipt,
     part: "expenses",
     module: __("ERPNext · Expense claims"),
-    creates: ["Expense Claim", "Employee Advance", "Travel Request"],
     doctypes: ["Expense Claim", "Employee Advance", "Travel Request", "Loan"],
     figures: (ctx) => [
       {
@@ -822,7 +797,6 @@ export const STEPS: Step[] = [
     icon: LucideLogOut,
     part: "separation",
     module: __("ERPNext · Employee lifecycle"),
-    creates: ["Employee Separation", "Full and Final Statement"],
     doctypes: [
       "Employee Separation",
       "Exit Interview",
@@ -904,7 +878,6 @@ export const STEPS: Step[] = [
     icon: LucideWallet,
     part: "payroll",
     module: __("ERPNext · Payroll"),
-    creates: ["Additional Salary", "Salary Structure Assignment"],
     doctypes: [
       "Salary Structure",
       "Salary Structure Assignment",

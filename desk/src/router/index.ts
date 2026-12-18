@@ -12,8 +12,11 @@ import {
   SALES_EMPLOYEE_ROUTES,
 } from "@/pages/content/contentTeam";
 import {
+  HR_STAGES,
   HR_STEP_KEYS,
+  hrStageRoute,
   hrStepRoute,
+  stageSlug,
 } from "@/pages/reports/hr-dashboard/hrStepRoutes";
 import { createRouter, createWebHistory } from "vue-router";
 import { rememberScroll } from "./scrollMemory";
@@ -624,6 +627,16 @@ const portalRoutes = [
     props: { step },
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   })),
+  // each step's stages, one list page per ERP record type
+  ...HR_STEP_KEYS.flatMap((step) =>
+    HR_STAGES[step].map((doctype) => ({
+      path: `/hr/${step}/${stageSlug(doctype)}`,
+      name: hrStageRoute(step, doctype),
+      component: () => import("@/pages/reports/HrStage.vue"),
+      props: { step, doctype },
+      beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+    }))
+  ),
   // every employee's leave balances and leave (docs/hr-dashboard.md)
   {
     path: "/reports/hr-leave",

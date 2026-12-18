@@ -374,6 +374,13 @@ class TestHrDashboard(FrappeTestCase):
         self.part("leave_requests")
         self.assertGreater(len(self.crm.hr_reads), reads)
 
+    def test_a_stage_list_comes_from_tbo_smart_with_the_erp_address(self):
+        self.crm.lead_answers["get_hr_list"] = {"doctype": "Job Opening", "rows": []}
+        listed = run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
+        self.assertEqual(listed["erp_url"], self.crm.base)
+        self.assertEqual(self.crm.lead_calls[-1][2]["doctype"], "Job Opening")
+        self.assertIn("tbo_smart.api.hub_hr.get_hr_list", self.crm.lead_paths)
+
     def test_hr_work_is_only_for_hr(self):
         with self.assertRaises(frappe.PermissionError):
             run_as_user(OUTSIDER, lambda: hr_actions.get_hr_form("Goal"))

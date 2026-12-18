@@ -208,7 +208,7 @@ import HrRecordsTable from "./HrRecordsTable.vue";
 import HrRecruitmentCard from "./HrRecruitmentCard.vue";
 import HrTodayCard from "./HrTodayCard.vue";
 import type { StepPart } from "./hrDashboard";
-import { hrStepRoute, type HrStepKey } from "./hrStepRoutes";
+import { HR_STAGES, hrStepRoute, type HrStepKey } from "./hrStepRoutes";
 import { phaseOf, stepNumber, stepOf, type StepContext } from "./hrSteps";
 import { useHrData } from "./useHrData";
 
@@ -284,7 +284,7 @@ async function reveal(show: string) {
 }
 
 // the "New" menu: one form for every doctype, built from its fields on the ERP site
-const creates = def.creates ?? [];
+const creates = HR_STAGES[props.step];
 const creating = ref<string | null>(null);
 const dialogOpen = computed({
   get: () => !!creating.value,
