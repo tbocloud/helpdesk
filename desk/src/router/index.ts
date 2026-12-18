@@ -191,6 +191,19 @@ const portalRoutes = [
     component: () => import("@/pages/leads/Proposal.vue"),
     props: true,
   },
+  // Business Health Checks from the TBO website: managers see every one, others the
+  // checks of the leads they own (docs/business-health-check.md)
+  {
+    path: "/health-checks",
+    name: "HealthChecks",
+    component: () => import("@/pages/health-checks/HealthChecks.vue"),
+  },
+  {
+    path: "/health-checks/:name",
+    name: "HealthCheck",
+    component: () => import("@/pages/health-checks/HealthCheck.vue"),
+    props: true,
+  },
   // the Lead Bank: any active agent adds leads by photo and sees their own (docs/lead-bank.md)
   {
     path: "/lead-bank",

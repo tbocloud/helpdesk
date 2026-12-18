@@ -12,7 +12,22 @@
     "phone",
     "email",
     "section_break_report",
-    "report_link"
+    "report_link",
+    "section_break_stage2",
+    "stage2_report_link",
+    "stage2_summary",
+    "section_break_erp",
+    "erp_report_link",
+    "erp_summary",
+    "section_break_client",
+    "problem_summary",
+    "client_note",
+    "voice_note",
+    "section_break_lead",
+    "lead",
+    "column_break_lead",
+    "lead_name",
+    "lead_owner"
   ],
   "fields": [
     {
@@ -50,17 +65,121 @@
       "fieldtype": "Section Break"
     },
     {
-      "description": "The client's full report on the website. Opens with the Open Report button.",
+      "description": "The Stage 1 report. A record needs at least one report link: Stage 1, Stage 2 or the ERP check.",
       "fieldname": "report_link",
       "fieldtype": "Data",
-      "label": "Report Link",
+      "label": "Report Link (Stage 1)",
+      "options": "URL"
+    },
+    {
+      "fieldname": "section_break_stage2",
+      "fieldtype": "Section Break",
+      "label": "Stage 2: Their Numbers"
+    },
+    {
+      "description": "The Stage 2 report (profit, growth ideas, customers, cash), from the client's own figures.",
+      "fieldname": "stage2_report_link",
+      "fieldtype": "Data",
+      "label": "Stage 2 Report Link",
       "options": "URL",
-      "reqd": 1
+      "read_only": 1
+    },
+    {
+      "description": "Key figures from Stage 2, for a quick read before calling.",
+      "fieldname": "stage2_summary",
+      "fieldtype": "Text",
+      "label": "Stage 2 Summary",
+      "no_copy": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_break_erp",
+      "fieldtype": "Section Break",
+      "label": "ERP Check"
+    },
+    {
+      "description": "The ERP check report: what they use today, their size, the modules they need and how ready they are.",
+      "fieldname": "erp_report_link",
+      "fieldtype": "Data",
+      "label": "ERP Check Report Link",
+      "options": "URL",
+      "read_only": 1
+    },
+    {
+      "description": "Key points from the ERP check, for a quick read before calling.",
+      "fieldname": "erp_summary",
+      "fieldtype": "Text",
+      "label": "ERP Check Summary",
+      "no_copy": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_break_client",
+      "fieldtype": "Section Break",
+      "label": "What the Client Told Us"
+    },
+    {
+      "description": "Short points summarising the client's note (written by the website's AI).",
+      "fieldname": "problem_summary",
+      "fieldtype": "Text",
+      "label": "Problem Summary",
+      "no_copy": 1,
+      "read_only": 1
+    },
+    {
+      "description": "The client's own words: the note they wrote at the end of the check.",
+      "fieldname": "client_note",
+      "fieldtype": "Long Text",
+      "label": "Client's Own Words",
+      "no_copy": 1,
+      "read_only": 1
+    },
+    {
+      "description": "The client's voice note from the end of the check (private file). Its words are in Client's Own Words when the website has an AI key.",
+      "fieldname": "voice_note",
+      "fieldtype": "Attach",
+      "label": "Voice Note",
+      "no_copy": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_break_lead",
+      "fieldtype": "Section Break",
+      "label": "Lead"
+    },
+    {
+      "description": "Filled when you create the lead here. To link a lead that already exists, type its ID (e.g. CRM-LEAD-2026-00012) and save: its name is filled in.",
+      "fieldname": "lead",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Lead ID",
+      "no_copy": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "column_break_lead",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "lead_name",
+      "fieldtype": "Data",
+      "label": "Lead Name",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "description": "The lead's owner on the ERP site: the person who sees this check in Health checks (managers see every check).",
+      "fieldname": "lead_owner",
+      "fieldtype": "Data",
+      "in_standard_filter": 1,
+      "label": "Lead Owner",
+      "no_copy": 1,
+      "read_only": 1
     }
   ],
   "index_web_pages_for_search": 0,
   "links": [],
-  "modified": "2026-11-03 12:00:00.000000",
+  "modified": "2026-11-11 10:00:00.000000",
   "modified_by": "Administrator",
   "module": "Helpdesk",
   "name": "Business Health Check",
@@ -68,7 +187,6 @@
   "owner": "Administrator",
   "permissions": [
     {
-      "role": "System Manager",
       "create": 1,
       "delete": 1,
       "email": 1,
@@ -76,25 +194,26 @@
       "print": 1,
       "read": 1,
       "report": 1,
+      "role": "System Manager",
       "share": 1,
       "write": 1
     },
     {
-      "role": "Agent Manager",
       "email": 1,
       "export": 1,
       "print": 1,
       "read": 1,
       "report": 1,
+      "role": "Agent Manager",
       "share": 1,
       "write": 1
     },
     {
-      "role": "Agent",
       "email": 1,
       "print": 1,
       "read": 1,
-      "report": 1
+      "report": 1,
+      "role": "Agent"
     }
   ],
   "search_fields": "business_name,phone,email",

@@ -21,6 +21,7 @@ import LucideTrophy from "~icons/lucide/trophy";
 import LucideActivity from "~icons/lucide/activity";
 import LucideMessagesSquare from "~icons/lucide/messages-square";
 import LucideHandshake from "~icons/lucide/handshake";
+import LucideHeartPulse from "~icons/lucide/heart-pulse";
 import LucideBot from "~icons/lucide/bot";
 import LucideCamera from "~icons/lucide/camera";
 import { __ } from "@/translation";
@@ -128,6 +129,16 @@ export const agentPortalSidebarOptions = [
     label: __("Leads"),
     icon: LucideHandshake,
     to: "Leads",
+    tone: "teal",
+    section: "Workspace",
+    leadsOnly: true,
+  },
+  // Business Health Checks from the TBO website: managers see every one, others the
+  // checks of the leads they own (docs/business-health-check.md)
+  {
+    label: __("Health checks"),
+    icon: LucideHeartPulse,
+    to: "HealthChecks",
     tone: "teal",
     section: "Workspace",
     leadsOnly: true,

@@ -218,6 +218,10 @@ doc_events = {
         # content tasks made before the customer had a content project join it
         "on_update": "helpdesk.helpdesk.doctype.hd_content_post.hd_content_post.attach_content_tasks",
     },
+    # a check follows its lead's owner on the ERP site (docs/business-health-check.md)
+    "HD Lead Mirror": {
+        "on_update": "helpdesk.helpdesk.doctype.business_health_check.business_health_check.follow_lead_mirror",
+    },
     "ToDo": {
         # nobody is given a task in a department their team keeps out of
         "validate": "helpdesk.tasky.permissions.check_assignment_department",
@@ -326,6 +330,7 @@ permission_query_conditions = {
     "HD Content Campaign": "helpdesk.helpdesk.doctype.hd_content_campaign.hd_content_campaign.permission_query",
     "HD Work Summary": "helpdesk.helpdesk.doctype.hd_work_summary.hd_work_summary.permission_query",
     "HD Project Status Update": "helpdesk.helpdesk.doctype.hd_project_status_update.hd_project_status_update.permission_query",
+    "Business Health Check": "helpdesk.helpdesk.doctype.business_health_check.business_health_check.permission_query",
 }
 
 has_permission = {
@@ -340,6 +345,7 @@ has_permission = {
     "HD Content Campaign": "helpdesk.helpdesk.doctype.hd_content_campaign.hd_content_campaign.has_permission",
     "HD Work Summary": "helpdesk.helpdesk.doctype.hd_work_summary.hd_work_summary.has_permission",
     "HD Project Status Update": "helpdesk.helpdesk.doctype.hd_project_status_update.hd_project_status_update.has_permission",
+    "Business Health Check": "helpdesk.helpdesk.doctype.business_health_check.business_health_check.has_permission",
 }
 
 

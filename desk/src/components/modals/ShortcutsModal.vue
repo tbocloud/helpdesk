@@ -81,6 +81,7 @@ const shortcutGroups = computed<ShortcutGroup[]>(() => [
       { keys: [metaIcon, ","], description: __("Open settings") },
       { keys: [metaIcon, "/"], description: __("Show keyboard shortcuts") },
       { keys: [metaIcon, "H"], description: __("Open help") },
+      { keys: [metaIcon, "J"], description: __("Open or close TBO Copilot") },
     ],
   },
   {

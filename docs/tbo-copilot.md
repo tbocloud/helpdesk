@@ -338,6 +338,16 @@ The Support button in a customer's ERP opens a chat with TBO Copilot instead of 
 
 One engine for the **TBO Copilot bot in Teams** (personal chat) and the **TBO Copilot panel** in the agent app (sidebar → TBO Copilot). Chats and messages: **HDS Copilot Chat** and **HDS Copilot Chat Message** (kept 90 days, `assistant.prune` daily).
 
+**The panel** (`desk/src/components/copilot/CopilotChatPanel.vue`, store `stores/copilotChat.ts`; desktop only, as before). Front end only: the three endpoints below are unchanged.
+- **Docked beside the page.** The page shrinks to make room, like an editor's side panel, while it keeps at least 560 px; on a narrower window the panel floats over the page instead. Drag its inner edge to resize it (320 to 720 px), or focus the edge and use the arrow keys (Home and End for the narrowest and widest); a double-click resets 400 px. Open or closed and the width are kept per browser (`localStorage`: `tbo-copilot-open`, `tbo-copilot-width`). A panel reopened by a reload loads the chat but leaves the focus where the page put it.
+- **Keys.** ⌘J / Ctrl+J opens and closes it (listed in the shortcuts dialog); inside the panel it closes it even while typing, as Escape does, and the focus goes back to the sidebar's TBO Copilot item.
+- **Sending.** `send` waits for Copilot's answer, so the person's message shows at once with **Working on it** until the answer replaces it. Enter sends, Shift+Enter adds a line, and the box grows to six lines. Attached files show as chips that can be removed before sending.
+- **Failures** stay in the panel until dismissed: the server's reason, and for a send, the words and files go back into the box with **Try again**. Both calls pass their own `onError`, because frappe-ui otherwise also raises the app's fallback toast, which reported each failure twice. A chat that cannot load says so with **Try again**.
+- **The conversation:** day lines (Today, Yesterday, then the date), the exact time on hover, Teams messages marked, each card's outcome under it (Done, Cancelled, Did not go through, Expired: ask again), and **Jump to latest** when a message arrives while the person reads older ones.
+- **First use:** a greeting and three starters: *What's waiting for me?* and *What can you do?* send themselves; *Report new work* only explains in the box what to write (the customer and what they need), since a guessed customer or summary would become the ticket.
+- **Icon buttons take `label`, not `aria-label`.** frappe-ui's Button sets `aria-label` from its `label` prop after any attribute passed to it, so the old panel's Close and Attach buttons had no accessible name.
+- The card's default background was `bg-surface-white`, a v1 token that compiles to nothing; it is `bg-surface-base`.
+
 **How it works.** The model only reads what the person wants: `call_haiku(job="chat")` returns one intent as JSON (`question`, `approve`, `reject`, `change_request`, `new_work`, `waiting`, `snooze`, `build`, `fix`, `help`, `report_problem`, `unclear`) with the ticket, task, reason, customer or summary it names. The code then:
 
 | Intent | What happens |
