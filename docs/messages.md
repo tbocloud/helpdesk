@@ -1621,7 +1621,7 @@ again, a purpose set by hand, Assign):
 - the reply window only for WhatsApp, Instagram and Facebook, and only while it is open;
 - the *Open* link opens that chat in Messages (`/helpdesk/messages?c=…`), not the ticket page;
 - none when the person took the chat themselves (*I'll answer*), and none for the automation's own users; once for each
-  assignment.
+  assignment, also when one notice named several chats (the chat keeps the assignments told, in a hidden field).
 
 **Wrote again.** The person in a chat that is with a person writes again, and nobody opens the chat within about a
 minute:
@@ -1635,8 +1635,11 @@ minute:
   *Unavailable*), else the front desk's;
 - one notice until a person replies (HD Chat Conversation's **Wrote Again Notice Sent At**); a closed, reopened or new
   ticket starts afresh;
-- none while the AI is talking, none once someone has opened the chat since the message came, and none for the message
-  that opened the ticket or got it assigned: *Given to you* covers that one (it goes at once).
+- a person's reply ends the minute's wait too, also a reply from the phone (which leaves the chat unread); the person's
+  next message waits afresh;
+- only people with an enabled account count: with none, nobody is told and nothing is marked;
+- none while the AI is talking, none once someone has opened the chat or replied since the message came, and none for
+  the message that opened the ticket or got it assigned: *Given to you* covers that one (it goes at once).
 
 The waiting chats are kept in Redis (cache); if Redis is restarted in that minute, that notice is skipped.
 
@@ -1650,7 +1653,7 @@ chats given to a team at once) come as one notice, with the *Mine* list as its l
 
 > 3 new chats given to you: Abhay krishna (WhatsApp), Asha Nair (mail), Riya (website chat).
 
-`bench migrate` (the new field). Tests: `helpdesk/tests/test_messages_notices.py`.
+`bench migrate` (the two new fields). Tests: `helpdesk/tests/test_messages_notices.py`.
 
 ## Next steps
 

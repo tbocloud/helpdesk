@@ -46,6 +46,8 @@ MESSAGE = chat_messages.MESSAGE
 # new-ticket tone in the helpdesk
 NOTICE = "New Ticket"
 GIVEN_KEY = "messages-given:{0}"
+# the assignments a chat keeps as told (HD Chat Conversation.given_told_todos), newest last
+TOLD_KEPT = 20
 # this transaction's notices to decide once it commits (`later`), on frappe.local
 PENDING = "messages_notices_pending"
 # the chats named in one notice for several
@@ -98,14 +100,17 @@ def later(method: str, **kwargs):
 
 def send_later():
     """After the commit: the transaction's assignments told in one job; the chats the person
-    wrote in wait a minute for someone to open them (`tell_due`)."""
+    wrote in wait a minute for someone to open them (`tell_due`), and a person's reply ends the
+    wait, in the order they came."""
     pending = forget_later()
     todos = [kwargs["todo"] for method, kwargs in pending if method == "tell_given"]
     if todos:
         _enqueue("tell_given", {"todos": todos})
-    chats = [kwargs["conversation"] for method, kwargs in pending if method == "due"]
-    for conversation in dict.fromkeys(chats):
-        wait_a_minute(conversation)
+    for method, kwargs in pending:
+        if method == "due":
+            wait_a_minute(kwargs["conversation"])
+        elif method == "answered":
+            stop_waiting(kwargs["conversation"])
 
 
 def forget_later() -> list:
@@ -145,7 +150,7 @@ def on_todo_insert(doc, method=None):
 def tell_given(todos: list[str]):
     """Background job: each person told which chats are theirs now, one notice for each person;
     not for an assignment that is gone (a team's rule that routing replaced), a chat that is spam
-    or closed, or an assignment told already."""
+    or closed, or an assignment told already (alone or in a notice for several)."""
     from helpdesk.work_reminders import enabled_users, new_notification
 
     given: dict[str, list] = {}
@@ -161,13 +166,12 @@ def tell_given(todos: list[str]):
         if frappe.db.exists("HD Notification", {"dedupe_key": GIVEN_KEY.format(todo)}):
             continue
         chat = chat_to_tell(row.reference_name)
-        if not chat:
+        if not chat or todo in told_todos(chat.name):
             continue
-        theirs = given.setdefault(row.allocated_to, [])
-        if chat.name not in {c.name for _todo, c in theirs}:
-            theirs.append((todo, chat))
+        given.setdefault(row.allocated_to, []).append((todo, chat))
     for user in enabled_users(given):
-        chats = [chat for _todo, chat in given[user]]
+        # each chat named once, though two of its assignments were theirs
+        chats = list({chat.name: chat for _todo, chat in given[user]}.values())
         one = len(chats) == 1
         new_notification(
             user,
@@ -176,9 +180,45 @@ def tell_given(todos: list[str]):
             given_text(chats[0]) if one else several_given_text(chats),
             link_to(chats[0]) if one else "/messages?" + urlencode({"view": "mine"}),
             notification_type=NOTICE,
-            # a notice for several keeps the first one's assignment
+            # a notice for several keeps the first one's assignment; each chat keeps its own
             dedupe_key=GIVEN_KEY.format(given[user][0][0]),
         )
+        for todo, chat in given[user]:
+            keep_told(chat.name, todo)
+
+
+def told_todos(conversation: str) -> list[str]:
+    """The chat's assignments told already (`keep_told`); none before the migrate."""
+    chat = frappe.qb.DocType(CONVERSATION)
+    try:
+        rows = (
+            frappe.qb.from_(chat)
+            .select(chat.given_told_todos)
+            .where(chat.name == conversation)
+        ).run()
+    except Exception as e:
+        if frappe.db.is_missing_column(e):
+            return []
+        raise
+    return (rows[0][0] or "").split() if rows else []
+
+
+def keep_told(conversation: str, todo: str):
+    """The assignment kept as told on its chat, in the notice's own transaction: a notice that is
+    rolled back keeps nothing. The newest TOLD_KEPT stay."""
+    told = [t for t in told_todos(conversation) if t != todo] + [todo]
+    chat = frappe.qb.DocType(CONVERSATION)
+    try:
+        (
+            frappe.qb.update(chat)
+            .set(chat.given_told_todos, "\n".join(told[-TOLD_KEPT:]))
+            .where(chat.name == conversation)
+        ).run()
+    except Exception as e:
+        # the code arrived before its migrate: the notice's own key still keeps it to one
+        if frappe.db.is_missing_column(e):
+            return
+        raise
 
 
 def given_text(chat) -> str:
@@ -224,7 +264,8 @@ NOT_WRITTEN = ("Note", "Activity")
 
 def on_message_kept(conversation: str, doc):
     """A message just kept (chat_messages.keep): after the person's own, the chat waits a minute
-    for someone to open it (`tell_due`); a person's reply clears the wrote-again mark."""
+    for someone to open it (`tell_due`); a person's reply clears the wrote-again mark and ends
+    the wait (a reply from the phone leaves the chat unread)."""
     # a file, picture or voice note on its own counts too; only notes and activity lines don't
     if doc.kind in NOT_WRITTEN:
         return
@@ -232,6 +273,7 @@ def on_message_kept(conversation: str, doc):
         later("due", conversation=conversation)
     elif doc.direction == "Out" and doc.sender_type == "Staff":
         clear_told(conversation)
+        later("answered", conversation=conversation)
 
 
 def due_key() -> str:
@@ -245,6 +287,13 @@ def wait_a_minute(conversation: str):
         frappe.cache().zadd(  # the site's own key (due_key) - nosemgrep
             due_key(), {conversation: time.time() + WAIT_SECONDS}, nx=True
         )
+
+
+def stop_waiting(conversation: str):
+    """A person replied: the chat no longer waits its minute. The person's next message waits
+    afresh."""
+    with contextlib.suppress(RedisError):
+        frappe.cache().zrem(due_key(), conversation)  # the site's own key - nosemgrep
 
 
 def tell_due(now: float | None = None):
@@ -325,8 +374,8 @@ def clear_told(conversation: str | None = None, ticket: str | None = None):
 
 def tell_wrote_again(message: str):
     """The people with the chat told that the person wrote again; once until a person replies. Not
-    while the AI talks, not once someone opened the chat, and not for the message that opened the
-    ticket or got it assigned."""
+    while the AI talks, not once someone opened the chat or replied, and not for the message that
+    opened the ticket or got it assigned."""
     from helpdesk.work_reminders import notify_users
 
     msg = frappe.db.get_value(
@@ -345,7 +394,7 @@ def tell_wrote_again(message: str):
         or not cint(chat.unread)
     ):
         return
-    if opened_the_ticket(msg) or got_it_assigned(msg):
+    if opened_the_ticket(msg) or got_it_assigned(msg) or answered(msg):
         return
     people = people_to_tell(chat)
     if not people or not claim(chat.name, chat.marks_from):
@@ -374,6 +423,22 @@ def opened_the_ticket(msg) -> bool:
     )
 
 
+def answered(msg) -> bool:
+    """A person replied after the message (a check that started before the reply came)."""
+    return bool(
+        frappe.db.exists(
+            MESSAGE,
+            {
+                "conversation": msg.conversation,
+                "direction": "Out",
+                "sender_type": "Staff",
+                "kind": ("not in", list(NOT_WRITTEN)),
+                "creation": (">", msg.creation),
+            },
+        )
+    )
+
+
 def got_it_assigned(msg) -> bool:
     """The message got the chat assigned (a reopened ticket, a returning person, a hand-over):
     its assignment is newer than it, and its own notice says it all."""
@@ -392,27 +457,29 @@ def got_it_assigned(msg) -> bool:
 
 def people_to_tell(chat) -> list[str]:
     """The people who have the chat; with nobody on it, the ticket team's people working today who
-    may see it, else the front desk's."""
+    may see it, else the front desk's. Only people who can get a notice (an enabled account): the
+    mark is set only when someone is told."""
     from helpdesk import inbox_purposes
+    from helpdesk.work_reminders import enabled_users
 
     machines = machine_users()
-    holders = {
+    holders = enabled_users(
         t.allocated_to
         for t in inbox_purposes.open_todos(chat.hd_ticket)
         if t.allocated_to not in machines
-    }
+    )
     if holders:
-        return sorted(holders)
+        return holders
     front_desk = frappe.db.get_single_value(chat_messages.SETTINGS, "messages_team")
     for team in dict.fromkeys(t for t in (chat.agent_group, front_desk) if t):
         members = frappe.get_all(MEMBER, filters={"parent": team}, pluck="user")
-        working = {
+        working = enabled_users(
             u
             for u in inbox_purposes.available(members)
             if u not in machines and inbox_purposes.may_see_chat(chat, u)
-        }
+        )
         if working:
-            return sorted(working)
+            return working
     return []
 
 

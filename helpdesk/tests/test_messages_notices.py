@@ -33,6 +33,7 @@ from helpdesk.tests.test_inbox_purposes import PurposesCase, agent, reading
 NOTIFICATION = "HD Notification"
 CONVERSATION = "HD Chat Conversation"
 APPLYING = "Hi, I am applying for the support job"
+AGAIN = "Anita Rao wrote again on WhatsApp. The reply window closes in 23 h."
 
 
 class NoticesCase(PurposesCase):
@@ -179,6 +180,28 @@ class TestGivenToYou(NoticesCase):
             "2 new chats given to you: Anita Rao (WhatsApp), Riya Menon (WhatsApp).",
         )
         self.assertTrue(card["links"][0].endswith("/helpdesk/messages?view=mine"))
+
+    def test_a_notice_for_several_is_never_repeated_for_any_of_them(self):
+        self.say(APPLYING, read=reading(self.jobs, 95))
+        self.say(
+            "Do you have internships?",
+            read=reading(self.jobs, 95),
+            conversation_id=self.cid + 1,
+            message_id=self.mid + 50,
+            contact_id=78,
+            name="Riya Menon",
+            phone="+971500000002",
+        )
+        self.committed()
+        todos = frappe.get_all(
+            "ToDo", filters={"allocated_to": self.hr, "status": "Open"}, pluck="name"
+        )
+        self.assertEqual(len(todos), 2)
+        # the whole notice again, or either of its chats alone
+        messages_notices.tell_given(todos)
+        messages_notices.tell_given(todos[:1])
+        messages_notices.tell_given(todos[1:])
+        self.assertEqual(len(bot_cards(self, self.hr_chat)), 1)
 
     def test_a_rule_assignment_the_purpose_replaced_tells_nobody(self):
         # the front desk's rule gave the new ticket to its member, then the purpose's routing gave
@@ -330,6 +353,73 @@ class TestWroteAgain(NoticesCase):
         self.minute_later()
         self.assertEqual(len(bot_cards(self, self.hr_chat)), 1)
         self.assertEqual(self.waiting(), [])
+
+    def test_a_reply_ends_the_wait(self):
+        self.write(APPLYING)
+        self.minute_later()
+        self.write("Here is my CV", 1)
+        self.assertEqual(self.waiting(), [self.row().name])
+        self.staff_reply(2)
+        self.assertEqual(self.waiting(), [])
+        self.minute_later()
+        self.assertEqual(len(bot_cards(self, self.hr_chat)), 1)
+        # their next message waits afresh
+        self.write("Thank you, what time?", 3)
+        self.assertEqual(self.waiting(), [self.row().name])
+        self.minute_later()
+        self.assertEqual(self.texts(self.hr_chat)[1:], [AGAIN])
+
+    def test_a_message_answered_before_its_check_tells_nobody(self):
+        self.write(APPLYING)
+        self.minute_later()
+        self.write("Here is my CV", 1)
+        # a reply from the phone, which leaves the chat unread, while the check has the chat already
+        self.send(
+            source="account",
+            message_type="outgoing",
+            sender_type="user",
+            channel="Channel::Whatsapp",
+            content="Thanks, we will call you today",
+            message_id=self.mid + 2,
+        )
+        messages_notices.forget_later()
+        frappe.db.set_value(CONVERSATION, self.row().name, "unread", 1)
+        self.minute_later()
+        self.assertEqual(len(bot_cards(self, self.hr_chat)), 1)
+        self.assertIsNone(
+            frappe.db.get_value(CONVERSATION, self.row().name, "wrote_again_told_at")
+        )
+        self.write("Thank you, what time?", 3)
+        self.minute_later()
+        self.assertEqual(self.texts(self.hr_chat)[1:], [AGAIN])
+
+    def test_a_disabled_account_is_not_told_and_leaves_no_mark(self):
+        self.write(APPLYING)
+        self.minute_later()
+        # nobody else to fall back on: the front desk is that person too
+        make_team(self.team, [self.hr])
+        frappe.db.set_value("User", self.hr, "enabled", 0)
+        self.write("Here is my CV", 1)
+        self.minute_later()
+        self.assertEqual(self.notices(self.hr)[1:], [])
+        self.assertIsNone(
+            frappe.db.get_value(CONVERSATION, self.row().name, "wrote_again_told_at")
+        )
+        # back at work: the next message tells them
+        frappe.db.set_value("User", self.hr, "enabled", 1)
+        self.write("Are you there?", 2)
+        self.minute_later()
+        self.assertEqual(self.texts(self.hr_chat)[1:], [AGAIN])
+
+    def test_a_disabled_holder_lets_the_front_desk_hear(self):
+        front = agent(f"front-{self.cid}@example.com", "Fran", "Desk")
+        self.write(APPLYING)
+        self.minute_later()
+        make_team(self.team, [front])
+        frappe.db.set_value("User", self.hr, "enabled", 0)
+        self.write("Here is my CV", 1)
+        self.minute_later()
+        self.assertEqual([n.message for n in self.notices(front)], [AGAIN])
 
     def test_two_messages_in_the_minute_are_one_notice(self):
         self.write(APPLYING)

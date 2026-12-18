@@ -46,6 +46,7 @@
 		"fixed_asked_at",
 		"waiting_since",
 		"wrote_again_told_at",
+		"given_told_todos",
 		"spam_section",
 		"spam",
 		"column_break_spam",
@@ -350,6 +351,15 @@
 			"description": "When the people with the chat were told in Teams (or by email) that the person wrote again. One such notice until a person replies; a person's reply clears it."
 		},
 		{
+			"fieldname": "given_told_todos",
+			"fieldtype": "Small Text",
+			"label": "Given To You Notices Sent For",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"description": "The assignments (ToDo) of this chat whose Given to you notice went out in Teams (or by email), newest last: each is told once, also when one notice named several chats."
+		},
+		{
 			"fieldname": "spam_section",
 			"fieldtype": "Section Break",
 			"label": "Spam"
@@ -517,7 +527,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-18 12:00:00.000000",
+	"modified": "2026-12-18 13:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Conversation",
