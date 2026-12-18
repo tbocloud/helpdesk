@@ -5,8 +5,8 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_years, getdate, today
 
-from helpdesk.api import hr_dashboard, hr_leave
-from helpdesk.integrations.crm.client import CRMPermissionError
+from helpdesk.api import hr_actions, hr_dashboard, hr_leave
+from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     FakeCRM,
@@ -47,7 +47,7 @@ class TestHrDashboard(FrappeTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         for part in hr_dashboard.PARTS:
-            frappe.cache.delete_value(hr_dashboard.cache_key(part))
+            frappe.cache.delete_value(hr_dashboard.cache_key(part, HR))
         frappe.cache.delete_value(f"hr_dashboard:salaries:{HR}")
         self.today = getdate(today())
 
@@ -312,9 +312,22 @@ class TestHrDashboard(FrappeTestCase):
 
     def test_a_site_without_hrms_or_access_says_why(self):
         self.assertIn("HRMS", self.part("recruitment")["missing"])
-        frappe.cache.delete_value(hr_dashboard.cache_key("appraisals"))
         self.crm.hr_error = CRMPermissionError("refused", 403)
-        self.assertIn("may not read", self.part("appraisals")["error"])
+        self.assertIn("didn't allow", self.part("appraisals")["error"])
+
+    def test_parts_are_read_as_the_person_through_tbo_smart(self):
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        self.part("recruitment")
+        self.assertIn("tbo_smart.api.hub_hr.get_hr_rows", self.crm.lead_paths)
+        calls = [c for c in self.crm.lead_calls if c[0] == "get_hr_rows"]
+        self.assertTrue(calls)
+        self.assertTrue(all(c[2]["acting_user"] == HR for c in calls))
+
+    def test_an_older_tbo_smart_says_it_needs_the_latest(self):
+        self.crm.lead_answers["get_hr_rows"] = CRMError(
+            "no", 417, "AttributeError: module has no attribute 'get_hr_rows'"
+        )
+        self.assertIn("latest TBO Smart", self.part("recruitment")["error"])
 
     def test_parts_are_kept_until_refresh(self):
         self.crm.hr_rows = make_hrms_rows(self.today)
@@ -325,6 +338,53 @@ class TestHrDashboard(FrappeTestCase):
         run_as_user(HR, hr_dashboard.refresh)
         self.part("recruitment")
         self.assertGreater(len(self.crm.hr_reads), reads)
+
+    # --- doing HR's work from the hub (helpdesk.api.hr_actions) ----------------------
+
+    def test_hr_work_goes_to_tbo_smart_as_the_person(self):
+        self.crm.lead_answers["get_hr_form"] = {"doctype": "Goal", "fields": []}
+        self.crm.lead_answers["create_hr_record"] = {"name": "GOAL-1", "docstatus": 0}
+        run_as_user(HR, lambda: hr_actions.get_hr_form("Goal"))
+        run_as_user(
+            HR,
+            lambda: hr_actions.create_hr_record(
+                "Goal", '{"goal_name": "Ship"}', submit=1
+            ),
+        )
+        name, post, params = self.crm.lead_calls[-1]
+        self.assertEqual(name, "create_hr_record")
+        self.assertTrue(post)
+        self.assertEqual(params["values"], {"goal_name": "Ship"})
+        self.assertEqual(params["submit"], 1)
+        self.assertEqual(params["acting_user"], HR)
+        self.assertIn("tbo_smart.api.hub_hr.get_hr_form", self.crm.lead_paths)
+
+    def test_a_decision_forgets_the_parts_read(self):
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        self.part("leave_requests")
+        reads = len(self.crm.hr_reads)
+        self.crm.lead_answers["act_on_hr_record"] = {"name": "LA-WAITING"}
+        run_as_user(
+            HR,
+            lambda: hr_actions.act_on_hr_record(
+                "Leave Application", "LA-WAITING", "reject", reason="Clash"
+            ),
+        )
+        self.assertEqual(self.crm.lead_calls[-1][2]["reason"], "Clash")
+        self.part("leave_requests")
+        self.assertGreater(len(self.crm.hr_reads), reads)
+
+    def test_a_stage_list_comes_from_tbo_smart_with_the_erp_address(self):
+        self.crm.lead_answers["get_hr_list"] = {"doctype": "Job Opening", "rows": []}
+        listed = run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
+        self.assertEqual(listed["erp_url"], self.crm.base)
+        self.assertEqual(self.crm.lead_calls[-1][2]["doctype"], "Job Opening")
+        self.assertIn("tbo_smart.api.hub_hr.get_hr_list", self.crm.lead_paths)
+
+    def test_hr_work_is_only_for_hr(self):
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, lambda: hr_actions.get_hr_form("Goal"))
+        self.assertFalse(self.crm.lead_calls)
 
     # --- the employee journey's steps (helpdesk.api.hr_steps) ------------------------
 
@@ -349,7 +409,7 @@ class TestHrDashboard(FrappeTestCase):
         data = self.journey("employees")
         self.assertEqual(
             data["counts"],
-            {"active": 2, "promotions": 1, "transfers": None, "anniversaries": 1},
+            {"active": 2, "anniversaries": 1},
         )
         self.assertEqual(
             {r["label"]: r["value"] for r in data["chart"]}, {"Delivery": 1, "Sales": 1}
@@ -363,13 +423,6 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(
             counts,
             {"present": 1, "absent": 1, "late": 1, "marked": 2, "shift_requests": 1},
-        )
-
-    def test_training_follow_up(self):
-        counts = self.journey("training")["counts"]
-        self.assertEqual(
-            counts,
-            {"this_month": 2, "programs": 1, "results_due": 1, "feedback_due": 0},
         )
 
     def test_engagement_keeps_birth_years_and_grievance_subjects_back(self):
@@ -405,6 +458,8 @@ class TestHrDashboard(FrappeTestCase):
             {r["label"]: r["value"] for r in data["chart"]},
             {"Draft": 1, "Approved": 1, "Rejected": 1},
         )
+        self.assertEqual([r["name"] for r in data["rows"]["loans"]], ["LOAN-1"])
+        self.assertEqual(data["rows"]["travel"], [])
 
     def test_separation_and_attrition(self):
         data = self.journey("separation")
@@ -419,6 +474,7 @@ class TestHrDashboard(FrappeTestCase):
             },
         )
         self.assertEqual(data["rows"]["exits"][0]["employee_name"], "Cy")
+        self.assertEqual([r["name"] for r in data["rows"]["settlements"]], ["FNF-CY"])
 
     def test_goals_feedback_and_self_appraisals(self):
         rows = {**make_hrms_rows(self.today), **make_hrms_journey_rows(self.today)}

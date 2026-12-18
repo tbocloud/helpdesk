@@ -1,6 +1,8 @@
 import { __ } from "@/translation";
 import type { Component } from "vue";
 import {
+  HR_STAGES,
+  hrStageRoute,
   hrStepRoute,
   type HrStepKey,
 } from "@/pages/reports/hr-dashboard/hrStepRoutes";
@@ -25,7 +27,6 @@ import LucideFolderKanban from "~icons/lucide/folder-kanban";
 import LucideGoal from "~icons/lucide/goal";
 import LucideHandshake from "~icons/lucide/handshake";
 import LucideGauge from "~icons/lucide/gauge";
-import LucideGraduationCap from "~icons/lucide/graduation-cap";
 import LucideHeart from "~icons/lucide/heart";
 import LucideHome from "~icons/lucide/home";
 import LucideHourglass from "~icons/lucide/hourglass";
@@ -71,6 +72,8 @@ export interface NavItem {
   to: string;
   /** other routes of the same page (detail pages), so they keep it highlighted */
   also?: string[];
+  /** pages under it, folded open beneath its link (an HR step's stages) */
+  children?: NavChild[];
   /** a tab of the Leads page (`?view=`); `useNavigation` decides who gets it, per the
    * rules the page itself applies */
   leadTab?: "all" | "today" | "overview" | "business" | "commission";
@@ -157,7 +160,8 @@ export interface NavArea {
   groups: NavGroup[];
 }
 
-/** A step of the employee journey in the HR area: its page, for the HR report's people. */
+/** A step of the employee journey in the HR area: its page, with its stages' lists folded
+ * beneath it, for the HR report's people. */
 function hrStep(step: HrStepKey, label: string, icon: Component): NavItem {
   return {
     id: `hr-${step}`,
@@ -165,6 +169,11 @@ function hrStep(step: HrStepKey, label: string, icon: Component): NavItem {
     icon,
     to: hrStepRoute(step),
     hrReportOnly: true,
+    children: HR_STAGES[step].map((doctype) => ({
+      id: hrStageRoute(step, doctype),
+      label: __(doctype),
+      to: { name: hrStageRoute(step, doctype) },
+    })),
   };
 }
 
@@ -674,7 +683,6 @@ export const agentNavAreas: NavArea[] = [
         label: __("3 · Grow"),
         items: [
           hrStep("performance", __("Performance"), LucideTrendingUp),
-          hrStep("training", __("Training"), LucideGraduationCap),
           hrStep("engagement", __("Engagement"), LucideHeart),
         ],
       },

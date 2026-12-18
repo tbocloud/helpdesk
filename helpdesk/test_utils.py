@@ -4166,9 +4166,9 @@ class FakeCRM:
         # the full method path of each call, e.g. tbo_smart.api.hub_proposals.get_proposal
         self.lead_paths: list[str] = []
         self.lead_error: Exception | None = None
-        # HRMS on the ERP site, read as its API user (helpdesk.api.hr_dashboard): each
-        # doctype's rows (a doctype not listed isn't installed) and an Exception every
-        # HRMS read raises
+        # HRMS on the ERP site, read through TBO Smart's hub_hr.get_hr_rows
+        # (helpdesk.api.hr_dashboard): each doctype's rows (a doctype not listed isn't
+        # installed) and an Exception every HRMS read raises
         self.hr_rows: dict[str, list[dict]] = {}
         self.hr_error: Exception | None = None
         self.hr_reads: list[str] = []
@@ -4176,22 +4176,24 @@ class FakeCRM:
     def logged_user(self):
         return "api@crm.example"
 
-    def doctype_fields(self, doctype):
-        """The fields of an HRMS doctype in `hr_rows`: those its rows have; none when
-        the doctype isn't there."""
+    def hr_answer(self, doctype, fields, filters=None, acting_user=None):
+        """TBO Smart's get_hr_rows (hub_hr): an HRMS doctype's rows with the asked fields
+        its rows have, filters left to the reader (it checks them again); {missing} when
+        `hr_rows` hasn't the doctype."""
+        import json as _json
+
         if self.hr_error:
             raise self.hr_error
         if doctype not in self.hr_rows:
-            return []
-        names = {"name"} | {k for row in self.hr_rows[doctype] for k in row}
-        return [{"fieldname": n} for n in sorted(names)]
+            return {"missing": True}
+        self.hr_reads.append(doctype)
+        rows = self.hr_rows[doctype]
+        known = {"name"} | {k for row in rows for k in row}
+        wanted = [f for f in _json.loads(fields) if f in known]
+        return {"rows": [{f: row.get(f) for f in wanted} for row in rows]}
 
     def get_list(self, doctype, fields, filters=None):
-        """The rows of an HRMS doctype, filters left to the reader (it checks them
-        again); Employee reads the leave sync's `employee_rows` when it has no HRMS rows."""
-        if self.hr_error:
-            raise self.hr_error
-        self.hr_reads.append(doctype)
+        """The rows of a doctype for the leave sync: Employee reads `employee_rows`."""
         rows = self.hr_rows.get(doctype)
         if rows is None and doctype == "Employee":
             rows = self.employee_rows
@@ -4264,6 +4266,8 @@ class FakeCRM:
         if self.lead_error:
             raise self.lead_error
         answer = self.lead_answers.get(name)
+        if answer is None and name == "get_hr_rows":
+            answer = self.hr_answer
         if callable(answer):
             # an answer that depends on what was asked (a list by stage or metric)
             answer = answer(**params)
@@ -8313,15 +8317,12 @@ def make_hrms_rows(today) -> dict[str, list[dict]]:
 
 def make_hrms_journey_rows(today) -> dict[str, list[dict]]:
     """HRMS on the ERP site for the employee journey's steps (helpdesk.api.hr_steps), around
-    `today`, for FakeCRM.hr_rows (no Employee Transfer or Travel Request doctype):
+    `today`, for FakeCRM.hr_rows (no Travel Request doctype):
     - Employees: Anu (Delivery) active, three years in five days' time, a birthday in
       three days; Bala (Sales) joining today with probation ending in ten days, onboarding
       with one task overdue; Cy (Sales) leaving today, with a separation under way and an
       unpaid full and final statement.
-    - A promotion today and one four months ago; today's attendance: Anu present and late,
-      Bala absent; one shift request waiting.
-    - Two training events today, the completed one with feedback but no result; one
-      programme scheduled.
+    - Today's attendance: Anu present and late, Bala absent; one shift request waiting.
     - Grievances: one open (its subject is private), one resolved today, one invalid.
     - Expense claims today: one draft, one approved, one rejected; an advance paid out and
       not settled; an employee loan disbursed.
@@ -8405,22 +8406,6 @@ def make_hrms_journey_rows(today) -> dict[str, list[dict]]:
                 "exp_end_date": add_days(today, -1),
             },
         ],
-        "Employee Promotion": [
-            {
-                "name": "PROM-NOW",
-                "employee": "EMP-ANU",
-                "employee_name": "Anu",
-                "promotion_date": today,
-                "docstatus": 1,
-            },
-            {
-                "name": "PROM-OLD",
-                "employee": "EMP-ANU",
-                "employee_name": "Anu",
-                "promotion_date": add_months(today, -4),
-                "docstatus": 1,
-            },
-        ],
         "Attendance": [
             {
                 "name": "ATT-ANU",
@@ -8452,28 +8437,6 @@ def make_hrms_journey_rows(today) -> dict[str, list[dict]]:
             {"name": "SR-WAIT", "employee_name": "Anu", "docstatus": 0},
             {"name": "SR-DONE", "employee_name": "Anu", "docstatus": 1},
         ],
-        "Training Event": [
-            {
-                "name": "EV-NEXT",
-                "event_name": "Security basics",
-                "start_time": f"{today} 10:00:00",
-                "event_status": "Scheduled",
-                "docstatus": 0,
-            },
-            {
-                "name": "EV-DONE",
-                "event_name": "Onboarding day",
-                "start_time": f"{today} 09:00:00",
-                "event_status": "Completed",
-                "docstatus": 1,
-            },
-        ],
-        "Training Program": [
-            {"name": "PRG-ON", "status": "Scheduled"},
-            {"name": "PRG-OFF", "status": "Completed"},
-        ],
-        "Training Result": [{"training_event": "EV-OTHER", "docstatus": 1}],
-        "Training Feedback": [{"training_event": "EV-DONE", "docstatus": 1}],
         "Employee Grievance": [
             {
                 "name": "GRV-OPEN",

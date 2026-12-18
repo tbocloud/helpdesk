@@ -1,5 +1,5 @@
 """The employee journey's steps on the HR dashboard (docs/hr-dashboard.md) that read only
-HRMS on the ERP site: onboarding, employees, attendance, training, engagement, expenses and
+HRMS on the ERP site: onboarding, employees, attendance, engagement, expenses and
 separation. Each answers the counts its card shows (None when the site has no such doctype,
 so the card reads "—"), a chart and the rows its page lists. They run as ERP parts
 (`hr_dashboard.get_part`), so each is read on its own and kept a few minutes. Reasons,
@@ -35,9 +35,6 @@ EMPLOYEE_FIELDS = [
 ]
 UPCOMING_DAYS = 30
 CHART_MONTHS = 12
-TRAINING_MONTHS = 6
-# how far back a finished training still needs its results and feedback
-TRAINING_FOLLOW_UP_DAYS = 90
 DONE_TASK = ("Completed", "Cancelled", "Template")
 
 
@@ -111,11 +108,6 @@ def person(e: dict) -> dict:
         "designation": e.get("designation"),
         "date_of_joining": text(e.get("date_of_joining")),
     }
-
-
-def quarter_start(today):
-    today = getdate(today)
-    return today.replace(month=3 * ((today.month - 1) // 3) + 1, day=1)
 
 
 # --- 02 onboarding ------------------------------------------------------------------
@@ -222,43 +214,16 @@ def onboarding(site, today) -> dict:
 
 
 def employee_steps(site, today) -> dict:
-    """The active headcount by department, promotions and transfers this quarter, and the
-    work anniversaries of the next 30 days."""
+    """The active headcount by department and the work anniversaries of the next 30
+    days."""
     from helpdesk.api.hr_dashboard import anniversaries, hr_users
 
     people = employees(site)
     staff = active(people)
-    start = quarter_start(today)
-    moves = {}
-    for doctype, day in (
-        ("Employee Promotion", "promotion_date"),
-        ("Employee Transfer", "transfer_date"),
-    ):
-        rows = site.rows(
-            doctype,
-            ["name", "employee", "employee_name", "department", day, "docstatus"],
-            [["docstatus", "=", 1], [day, ">=", str(start)]],
-        )
-        moves[doctype] = (
-            None
-            if rows is None
-            else [
-                {
-                    "name": r["name"],
-                    "employee_name": r["employee_name"] or r["employee"],
-                    "department": r["department"],
-                    "date": text(r[day]),
-                }
-                for r in rows
-                if cint(r["docstatus"]) == 1 and within(r[day], start, today)
-            ]
-        )
     turning = anniversaries(staff if people is not None else None, today)
     return {
         "counts": {
             "active": None if people is None else len(staff),
-            "promotions": count(moves["Employee Promotion"]),
-            "transfers": count(moves["Employee Transfer"]),
             "anniversaries": None if people is None else len(turning["rows"]),
         },
         "chart": by_label([e.get("department") for e in staff]),
@@ -268,8 +233,6 @@ def employee_steps(site, today) -> dict:
             "employees": sorted(
                 (person(e) for e in staff), key=lambda r: r["employee_name"]
             ),
-            "promotions": moves["Employee Promotion"] or [],
-            "transfers": moves["Employee Transfer"] or [],
         },
     }
 
@@ -365,80 +328,7 @@ def attendance(site, today) -> dict:
     }
 
 
-# --- 08 training --------------------------------------------------------------------
-
-
-def training(site, today) -> dict:
-    """This month's training events, the programmes running, and the events of the last
-    90 days still waiting for their results or feedback."""
-    events = site.rows(
-        "Training Event",
-        [
-            "name",
-            "event_name",
-            "training_program",
-            "type",
-            "start_time",
-            "end_time",
-            "event_status",
-            "docstatus",
-        ],
-        [["start_time", ">=", str(get_first_day(add_months(today, -TRAINING_MONTHS)))]],
-    )
-    events = live(events) if events is not None else None
-    programs = site.rows("Training Program", ["name", "status"])
-    recorded = {
-        r["training_event"]
-        for r in live(site.rows("Training Result", ["training_event", "docstatus"]))
-    }
-    answered = {
-        r["training_event"]
-        for r in live(site.rows("Training Feedback", ["training_event", "docstatus"]))
-    }
-    first, last = get_first_day(today), get_last_day(today)
-    since = add_days(today, -TRAINING_FOLLOW_UP_DAYS)
-    finished = [
-        e
-        for e in events or []
-        if e["event_status"] == "Completed" and within(e["start_time"], since, today)
-    ]
-    return {
-        "counts": {
-            "this_month": count(events, lambda e: within(e["start_time"], first, last)),
-            "programs": count(programs, lambda p: p.get("status") == "Scheduled"),
-            "results_due": None
-            if events is None
-            else sum(1 for e in finished if e["name"] not in recorded),
-            "feedback_due": None
-            if events is None
-            else sum(1 for e in finished if e["name"] not in answered),
-        },
-        "chart": month_series(
-            [e["start_time"] for e in events or []], today, TRAINING_MONTHS
-        ),
-        "rows": {
-            "events": sorted(
-                (
-                    {
-                        "name": e["name"],
-                        "event_name": e["event_name"] or e["name"],
-                        "training_program": e["training_program"],
-                        "type": e["type"],
-                        "start": text(e["start_time"]),
-                        "status": e["event_status"],
-                        "results": e["name"] in recorded,
-                        "feedback": e["name"] in answered,
-                    }
-                    for e in events or []
-                    if getdate(e["start_time"]) >= add_days(today, -UPCOMING_DAYS)
-                ),
-                key=lambda r: r["start"] or "",
-            ),
-        },
-    }
-
-
-# --- 09 engagement ------------------------------------------------------------------
+# --- 08 engagement ------------------------------------------------------------------
 
 
 def engagement(site, today) -> dict:
@@ -522,7 +412,7 @@ def engagement(site, today) -> dict:
     }
 
 
-# --- 10 expenses and advances -------------------------------------------------------
+# --- 09 expenses and advances -------------------------------------------------------
 
 
 def expenses(site, today) -> dict:
@@ -597,17 +487,20 @@ def expenses(site, today) -> dict:
         ],
         [["applicant_type", "=", "Employee"], ["docstatus", "=", 1]],
     )
+    waiting_travel = [t for t in travel or [] if cint(t["docstatus"]) == 0]
+    running_loans = [
+        loan
+        for loan in loans or []
+        if loan["applicant_type"] == "Employee"
+        and cint(loan["docstatus"]) == 1
+        and loan["status"] not in ("Closed", "Loan Closure Requested")
+    ]
     return {
         "counts": {
             "claims_pending": None if claims is None else len(pending),
             "advances_outstanding": None if advances is None else len(outstanding),
-            "travel_pending": count(travel, lambda t: cint(t["docstatus"]) == 0),
-            "loans": count(
-                loans,
-                lambda loan: loan["applicant_type"] == "Employee"
-                and cint(loan["docstatus"]) == 1
-                and loan["status"] not in ("Closed", "Loan Closure Requested"),
-            ),
+            "travel_pending": None if travel is None else len(waiting_travel),
+            "loans": None if loans is None else len(running_loans),
         },
         "chart": by_label(
             [
@@ -648,11 +541,28 @@ def expenses(site, today) -> dict:
                 ),
                 key=lambda r: r["date"] or "",
             ),
+            "travel": [
+                {
+                    "name": t["name"],
+                    "employee_name": t["employee_name"] or t["employee"],
+                    "travel_type": t["travel_type"],
+                    "purpose": t["purpose_of_travel"],
+                }
+                for t in waiting_travel
+            ],
+            "loans": [
+                {
+                    "name": loan["name"],
+                    "employee_name": loan["applicant_name"],
+                    "status": loan["status"],
+                }
+                for loan in running_loans
+            ],
         },
     }
 
 
-# --- 11 separation ------------------------------------------------------------------
+# --- 10 separation ------------------------------------------------------------------
 
 
 def separation(site, today) -> dict:
@@ -688,16 +598,14 @@ def separation(site, today) -> dict:
         ["name", "employee", "employee_name", "status", "docstatus"],
         [["docstatus", "<", 2]],
     )
+    unpaid = [s for s in live(settlements) if s["status"] != "Paid"]
     return {
         "counts": {
             "exits": count(
                 people, lambda e: within(e.get("relieving_date"), first, last)
             ),
             "in_progress": None if separations is None else len(running),
-            "settlements_due": count(
-                live(settlements) if settlements is not None else None,
-                lambda s: s["status"] != "Paid",
-            ),
+            "settlements_due": None if settlements is None else len(unpaid),
             "attrition_pct": None
             if people is None
             else attrition(people, leavers, year_ago),
@@ -728,6 +636,14 @@ def separation(site, today) -> dict:
                 key=lambda r: r["relieving_date"],
                 reverse=True,
             ),
+            "settlements": [
+                {
+                    "name": s["name"],
+                    "employee_name": s["employee_name"] or s["employee"],
+                    "status": s["status"],
+                }
+                for s in unpaid
+            ],
         },
     }
 
@@ -752,7 +668,6 @@ READERS = {
     "onboarding": onboarding,
     "employees": employee_steps,
     "attendance": attendance,
-    "training": training,
     "engagement": engagement,
     "expenses": expenses,
     "separation": separation,

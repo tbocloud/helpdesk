@@ -2,24 +2,31 @@
 
 HR → HR dashboard (`/reports/hr-dashboard`, route `HrDashboard`): the whole employee
 journey, from recruitment and onboarding to payroll, on one page, with a page for each of
-its twelve steps. The owner asked for the dashboard on 2026-12-16 and, on 2026-12-18, for
+its eleven steps. The owner asked for the dashboard on 2026-12-16 and, on 2026-12-18, for
 it to follow their mockup (`Main.dc.html`: a dark hero, a stat row, the journey and a card
 per step in four phases) with every HR workflow read from the ERP site. It sits beside the
 [HR monthly report](hr-monthly-report.md), which covers one month in depth, and links to it.
 
 The sidebar's **HR** area holds the dashboard, then the steps under their phases (**1 · Hire**:
 Recruitment, Onboarding; **2 · Work**: Employees, Attendance & shifts, Leave, Timesheets;
-**3 · Grow**: Performance, Training, Engagement; **4 · Pay & exit**: Expenses & advances,
-Separation, Payroll), then the HR report. [Employee leave](#employee-leave) opens from the Leave
+**3 · Grow**: Performance, Engagement; **4 · Pay & exit**: Expenses & advances,
+Separation, Payroll), then the HR report. Each step folds open (its chevron) to its
+**stages**, the ERP record types HR works on in it, each with its own list (see
+[Stage lists](#stage-lists)); a step opens itself when you are on it or one of its stages, and
+otherwise stays folded until you open it (`NavItem.children`, `sidebarStore.isFoldOpen`). In the
+folded sidebar the step's icon stays lit on its stages. [Employee leave](#employee-leave) opens from the Leave
 step and keeps Leave highlighted. The area moved from Reports on 2026-12-17; the old addresses
 still open. Only the people below see the area.
 
 **The backend is the ERP site.** Everything HR does (recruitment, onboarding, attendance,
-leave, appraisals, training, grievances, claims, separations, payroll) is read from HRMS on
+leave, appraisals, grievances, claims, separations, payroll) is read from HRMS on
 the active division's ERP site, the one its HD CRM Source names (the CRM connection without a
 division): `india.teambackoffice.com` for India in production. The hub adds only what it owns:
-who logged time, its mirror of approved leave and its holiday calendar. The pages are read
-only; records are made and approved on the ERP site, and every listed record opens there.
+who logged time, its mirror of approved leave and its holiday calendar. HRMS is read, and
+HR's work done, through TBO Smart's HR API on that site (`tbo_smart.api.hub_hr`, its
+docs/hub-leads-api.md §2.39) as the signed-in person, so the ERP site's own roles and
+permissions decide what each person sees and may do. Every listed record opens there.
+Training was taken off the journey on 2026-12-18 at the owner's request.
 
 ## Who sees it
 
@@ -42,8 +49,8 @@ An HR Manager also invites employees ([employee-onboarding.md](employee-onboardi
 | Logged time today | `team_dashboard.logged_hours(today, today)` |
 | Employees, departments, joining dates, leave balances | TBO Smart `hub_reports.get_hr_data`, through `hr_report.erp_data`, as the signed-in person: the HR report's call |
 | Timesheets and scores by department | `HrMonth.person_rows` for this month (the HR report's rules), grouped by department, else the person's first HD Team, else "No department" |
-| Recruitment, payroll, appraisals, leave waiting for approval | HRMS on the ERP site, read by `hr_dashboard.get_part` through the division's ERP connection (`crm_client`) as its API user |
-| Onboarding, employees, attendance, training, engagement, expenses, separation | The same, through the step parts in `helpdesk/api/hr_steps.py` |
+| Recruitment, payroll, appraisals, leave waiting for approval | HRMS on the ERP site, read by `hr_dashboard.get_part` through TBO Smart's `hub_hr.get_hr_rows` as the signed-in person (`leads.call` on the active division's ERP site) |
+| Onboarding, employees, attendance, engagement, expenses, separation | The same, through the step parts in `helpdesk/api/hr_steps.py` |
 | Hours this week, holidays this month | The hub: `logged_hours` from Monday (`week_hours` in `get_dashboard`), and its holiday calendar (`holidays_between`, named holidays only) |
 
 Without the ERP site the page still shows the hub's part (today, leave, timesheets, scores)
@@ -55,10 +62,17 @@ department in the hub, so without the ERP everyone is under "No department".
 
 Each part is its own request, so a slow or refused one never holds up the page; each
 card shows a skeleton, then its data or the reason (`HrPartState.vue`): an error with
-Retry, "HRMS isn't installed" (the doctype isn't on the site: `doctype_fields` is empty),
-or "may not read" (403 for the API user). `HrSite.rows` asks only for the fields the site
-has, since HRMS versions differ. A part is kept in Redis for 5 minutes per division
-(`hr_dashboard:<part>:<division>`); **Refresh** (`hr_dashboard.refresh`) clears them.
+Retry, "HRMS isn't installed" (`get_hr_rows` answers `{missing: true}`), "The ERP site
+didn't allow this" (a 403: the person lacks HR Manager, HR User or System Manager there),
+or "The ERP site needs the latest TBO Smart for the HR pages" (its TBO Smart has no
+`hub_hr`). `HrSite.rows` sends the fields and filters as JSON; TBO Smart answers only the
+fields the site has, since HRMS versions differ, and never private text (reasons,
+descriptions, grievance details, bank and pay details). A part is kept in Redis for 5
+minutes per person and division (`hr_dashboard:<part>:<division>:<user>`), since each
+person's answer is what the ERP site lets them read; **Refresh** (`hr_dashboard.refresh`)
+and every create or decision from the hub clear the person's own (`forget_parts`); other
+people's are read again within the 5 minutes. Until 2026-12-18 the parts were read with the
+connection's API user over REST and kept per division.
 Payroll is checked against the person's salary access before the cache. Every answer
 carries `erp_url`, the ERP site's address, so the step pages open records there.
 
@@ -95,15 +109,12 @@ passed on.
   with the open Tasks of their projects past their expected end (`tasks_overdue`); active
   employees whose confirmation date (`final_confirmation_date`, the end of probation) is in
   the next 30 days; joiners by month for 12 months.
-- **employees**: the active headcount by department; Employee Promotions and Transfers
-  (submitted) since the quarter began; work anniversaries in the next 30 days (with the HR
-  people's count, for the anniversaries card on the page).
+- **employees**: the active headcount by department and the work anniversaries in the next
+  30 days (with the HR people's count, for the anniversaries card on the page). Promotions and
+  transfers were taken off on 2026-12-18 at the owner's request.
 - **attendance**: today's submitted Attendance (present = Present or Work From Home, absent,
   late entries) and Shift Requests in draft. The step's "Present today" is the ERP's when
   attendance was marked today, else the hub's: everyone not on leave all day.
-- **training**: Training Events this month; Training Programs Scheduled; events Completed in the
-  last 90 days with no Training Result (`results_due`) or no Training Feedback
-  (`feedback_due`); events by month for 6 months.
 - **engagement**: birthdays in the next 30 days (the day only); this month's holidays from the
   hub's calendar; Employee Grievances open (Open, Investigated) and resolved this month, by
   status.
@@ -133,7 +144,7 @@ the sidebar; `useHrData.ts` reads the dashboard call and the parts and runs Refr
 - **Tiles**: open roles (vacancies and applicants), employees, present today (out of everyone
   listed, with a meter), on leave today, leave to approve, timesheets logged today (with a
   meter). Each opens its step.
-- **Employee journey** (`HrJourney.vue`): the twelve steps in order, numbered in their phase's
+- **Employee journey** (`HrJourney.vue`): the eleven steps in order, numbered in their phase's
   colour, each a link to its page; "—" means no records on the ERP site yet.
 - **Phases**: Hire (violet), Work (cyan), Grow (blue), Pay & exit (green), each a pill with a
   line under it and its steps' cards (`HrStepCard.vue`): the step number and name, **Open**,
@@ -145,16 +156,15 @@ the sidebar; `useHrData.ts` reads the dashboard call and the parts and runs Refr
 | --- | --- | --- |
 | 01 Recruitment | open job openings, applicants, interviews this week, offers waiting | hiring funnel |
 | 02 Onboarding | joining this month, onboarding in progress, tasks overdue, probation ending in 30 days | joiners by month |
-| 03 Employees | active, promotions and transfers this quarter, anniversaries in 30 days | headcount by department |
+| 03 Employees | active employees, anniversaries in 30 days | headcount by department |
 | 04 Attendance & shifts | present, absent and late today, shift requests waiting | today: present, half day, on leave |
 | 05 Leave | leave days and people on leave this month, waiting approval, starting in 30 days | waiting vs starting |
 | 06 Timesheets | logged today, not logged yet, hours this week and this month (the hub's) | logged vs not logged |
 | 07 Performance | appraisals in progress, self-appraisals due, goals off track, feedback open | appraisals by status |
-| 08 Training | events this month, programmes running, results and feedback to record | events by month |
-| 09 Engagement | birthdays in 30 days, holidays this month, grievances open and resolved this month | grievances by status |
-| 10 Expenses & advances | claims pending, advances outstanding, travel requests pending, employee loans | this month's claims by status |
-| 11 Separation | exits this month, separations in progress, full and final pending, attrition | exits by month |
-| 12 Payroll (salary access only) | net and gross pay of the latest period, draft slips, additional salary entries | net pay of the last 6 periods |
+| 08 Engagement | birthdays in 30 days, holidays this month, grievances open and resolved this month | grievances by status |
+| 09 Expenses & advances | claims pending, advances outstanding, travel requests pending, employee loans | this month's claims by status |
+| 10 Separation | exits this month, separations in progress, full and final pending, attrition | exits by month |
+| 11 Payroll (salary access only) | net and gross pay of the latest period, draft slips, additional salary entries | net pay of the last 6 periods |
 
 The mockup's "Overtime hours this month" became shift requests waiting (Overtime Slip is only
 in the newest HRMS) and "Billable hours this week" hours this month (hub time logs have no
@@ -172,10 +182,68 @@ as tiles, its chart, then:
   Performance (scores and the appraisal cycle), Payroll (the period against the last),
   Employees (work anniversaries);
 - the records behind it (`HrRecordsTable.vue`, 20 at a time, then **Show all**), each opening
-  on the ERP site in a new tab: onboardings, joiners and probations; active employees,
-  promotions and transfers; today's attendance and shift requests; training events;
+  on the ERP site in a new tab: onboardings, joiners and probations; active employees;
+  today's attendance and shift requests;
   birthdays, holidays and open grievances (raised by, type, date and status only); pending
-  claims and advances; separations and exits.
+  claims and advances, travel requests and employee loans; separations, exits and unpaid
+  full and final statements.
+
+**Every figure opens what it counts.** A tile on a step page, and a figure box on the
+dashboard's step card, links to the step's page with `?show=<target>` (`Figure.show` in
+`hrSteps.ts`): a table's key, `chart`, or `card` for the detail card, with `:<tab>` for its
+tab (Leave's figures open This month, Per person, Waiting approval or Upcoming). The page
+scrolls to the target once its data is in, focuses it and rings it briefly in the highlight
+orange; clicking the same figure again opens it again.
+
+### Doing HR's work from the hub
+
+The owner asked on 2026-12-18 for all HR work to be done from the hub: one generic form, and
+approve, reject and submit as the signed-in person. `helpdesk/api/hr_actions.py` passes each
+to TBO Smart's `hub_hr` on the active division's ERP site (`leads.call`, the HR people of
+`require_access` only), which acts as the person: their roles, the doctype's workflow and
+HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
+
+- **New** (the step page's header; a menu when the step has more than one stage,
+  `HR_STAGES` in `hrStepRoutes.ts`) opens `HrRecordDialog.vue`, a form built from the doctype's
+  own fields (`get_hr_form`: required ones first, then those HRMS lists, filters by or marks
+  bold, with a new record's defaults). Link fields search the ERP site as you type
+  (`HrLinkField.vue`, `search_hr_link`, 20 at a time, name and title). **Save** creates it
+  (`create_hr_record`); a submittable doctype also has **Save and submit**, and its Save
+  reads **Save as draft**. The ERP site's refusal shows in the form.
+
+  | Step | Stages (what New creates) |
+  | --- | --- |
+  | Recruitment | Job Requisition, Job Opening, Job Applicant, Interview, Job Offer |
+  | Onboarding | Employee Onboarding, Employee |
+  | Employees | Employee |
+  | Attendance & shifts | Attendance, Attendance Request, Shift Request, Shift Assignment |
+  | Leave | Leave Application, Leave Allocation, Compensatory Leave Request |
+  | Performance | Appraisal, Goal, Employee Performance Feedback |
+  | Engagement | Employee Grievance |
+  | Expenses & advances | Expense Claim, Employee Advance, Travel Request |
+  | Separation | Employee Separation, Full and Final Statement |
+  | Payroll | Additional Salary, Salary Structure Assignment (salary roles only, on the ERP site too) |
+
+- **Approve / Reject / Submit** on each waiting record (`HrRecordActions.vue`,
+  `act_on_hr_record`; `Table.actions`): leave waiting for approval (the Leave card's tab),
+  shift requests waiting and expense claims pending (approve, reject), travel requests pending
+  (submit: HRMS gives them no approval). A rejection asks for a reason, kept on the record.
+  Leave, claims and advances go through the TBO Smart mobile app's approval path, a Shift
+  Request takes Approved or Rejected and is submitted, anything else follows its workflow.
+- After a change the page reads the step again (Refresh).
+
+### Stage lists
+
+`/hr/<step>/<stage>` (route `HrStage:<step>:<stage>`, e.g. `/hr/recruitment/job-opening`;
+`HrStage.vue` keys `hr-dashboard/HrStagePage.vue` by step and stage), asked for by the owner on
+2026-12-18 so every step's stages sit under it in the sidebar. The page is one record type's
+own list from the ERP site (`hr_actions.get_hr_list`, TBO Smart's `get_hr_list`): its latest
+100 the person may read, newest first; the record's ID (opening it on the ERP site), then the
+doctype's title, the fields HRMS lists and its status (at most six, never private text).
+**New <doctype>** when the person may create it there; a draft row has the doctype's
+actions (Approve and Reject where it has an approval, else Submit where it is submittable).
+Its header links back to the step. States: a skeleton, an error with Retry, "the ERP site
+hasn't …" for a doctype not installed there, and an empty list.
 
 Every chart has its numbers in words beside it or as its accessible name. The phone view
 stacks the cards and the journey scrolls sideways. All states: skeletons, an error with Retry,
@@ -198,7 +266,7 @@ not, for the same people as the dashboard.
   month. The leave ahead is HD Leave, so it needs a hub account.
 - Without the ERP site a notice says so; today and the leave ahead still show, and balances
   and days taken read "—", never 0 (the hub mirrors only the last 30 days of leave).
-- Read only: leave is applied for and approved on the ERP site.
+- Read only here: leave is applied for on the Leave step's **New** and approved in its waiting tab.
 
 ## Work anniversary notices
 
@@ -217,15 +285,17 @@ February joiner's is 28 February in other years (`anniversary_on`).
 
 ## Tests
 
-`helpdesk/tests/test_hr_dashboard.py` (FakeCRM's `hr_rows` stand in for HRMS, `get_list`
-and `doctype_fields` on FakeCRM; `make_hrms_rows` and `make_hrms_journey_rows` in
+`helpdesk/tests/test_hr_dashboard.py` (FakeCRM's `hr_rows` stand in for HRMS, answered to
+`get_hr_rows` by `FakeCRM.hr_answer`; `make_hrms_rows` and `make_hrms_journey_rows` in
 `helpdesk/test_utils.py`): access,
 today's leave and logged time, upcoming leave, balances for people without leave, an
 employee without a hub account, employee leave with and without the ERP site, no salaries in the department rows,
 anniversaries (and the leap day and first-year rules), the notice once and only to HR
 people, recruitment, payroll only with salary access, the appraisal cycle in progress,
-leave waiting without reasons, a site without HRMS or access, the cache and Refresh, the
-roles; and each journey step: onboarding, employees without birth dates, attendance,
-training follow-up, engagement without birth years or grievance subjects, expenses,
+leave waiting without reasons, a site without HRMS or access, reads through TBO Smart as
+the person, an older TBO Smart, the cache and Refresh, the roles; HR's work through TBO
+Smart as the person, a decision forgetting the parts, a stage list with the ERP address, and
+HR's work only for HR; and each journey step: onboarding, employees without birth dates, attendance,
+engagement without birth years or grievance subjects, expenses,
 separation and attrition, goals, feedback and self-appraisals, payroll history and
 additional salary, and dashes for a step whose doctypes the site lacks.

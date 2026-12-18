@@ -1,5 +1,5 @@
 /**
- * The employee journey (docs/hr-dashboard.md): twelve steps in four phases, each with the
+ * The employee journey (docs/hr-dashboard.md): eleven steps in four phases, each with the
  * figures and chart of its dashboard card and page, the tables its page lists, and the
  * ERPNext doctypes it reads. One definition serves the dashboard, the step pages and the
  * sidebar's order.
@@ -10,7 +10,6 @@ import type { Component } from "vue";
 import LucideBriefcaseBusiness from "~icons/lucide/briefcase-business";
 import LucideCalendarCheck from "~icons/lucide/calendar-check";
 import LucideClock from "~icons/lucide/clock";
-import LucideGraduationCap from "~icons/lucide/graduation-cap";
 import LucideHeart from "~icons/lucide/heart";
 import LucideLogOut from "~icons/lucide/log-out";
 import LucidePlane from "~icons/lucide/plane";
@@ -74,8 +73,16 @@ export type StepContext = {
   parts: Record<string, PartState>;
 };
 
-/** A figure on a step's card and page; null reads "—" (no records on the ERP site yet). */
-export type Figure = { label: string; value: string | number | null };
+/**
+ * A figure on a step's card and page; null reads "—" (no records on the ERP site yet).
+ * `show` is what it opens on the step's page: a table's key, "chart", or "card" (the
+ * step's detail card), with ":<tab>" for the card's tab.
+ */
+export type Figure = {
+  label: string;
+  value: string | number | null;
+  show: string;
+};
 
 export type ChartItem = {
   label: string;
@@ -102,6 +109,9 @@ export type Column = {
   kind?: "date" | "datetime" | "money" | "yes";
 };
 
+/** What HR may do to a waiting record from the hub (TBO Smart's act_on_hr_record). */
+export type RecordAction = "approve" | "reject" | "submit";
+
 export type Table = {
   key: string;
   title: string;
@@ -110,6 +120,8 @@ export type Table = {
   doctype?: string;
   id?: string;
   columns: Column[];
+  /** the buttons each row has, for records still waiting on a decision */
+  actions?: RecordAction[];
 };
 
 export type Step = {
@@ -182,13 +194,22 @@ export const STEPS: Step[] = [
     figures: (ctx) => {
       const t = data<Recruitment>(ctx, "recruitment")?.totals;
       return [
-        { label: __("Open job openings"), value: t?.openings ?? null },
-        { label: __("Applicants"), value: t?.applicants ?? null },
         {
+          show: "card",
+          label: __("Open job openings"),
+          value: t?.openings ?? null,
+        },
+        { show: "card", label: __("Applicants"), value: t?.applicants ?? null },
+        {
+          show: "card",
           label: __("Interviews this week"),
           value: t?.interviews_this_week ?? null,
         },
-        { label: __("Offers waiting"), value: t?.offers_waiting ?? null },
+        {
+          show: "card",
+          label: __("Offers waiting"),
+          value: t?.offers_waiting ?? null,
+        },
       ];
     },
     chart: (ctx) => {
@@ -227,18 +248,22 @@ export const STEPS: Step[] = [
     ],
     figures: (ctx) => [
       {
+        show: "joiners",
         label: __("Joining this month"),
         value: counted(ctx, "onboarding", "joining"),
       },
       {
+        show: "onboarding",
         label: __("Onboarding in progress"),
         value: counted(ctx, "onboarding", "in_progress"),
       },
       {
+        show: "onboarding",
         label: __("Onboarding tasks overdue"),
         value: counted(ctx, "onboarding", "tasks_overdue"),
       },
       {
+        show: "probation",
         label: __("Probation ending in 30 days"),
         value: counted(ctx, "onboarding", "probation_ending"),
       },
@@ -305,27 +330,15 @@ export const STEPS: Step[] = [
     icon: LucideUsers,
     part: "employees",
     module: __("ERPNext · Employee lifecycle"),
-    doctypes: [
-      "Employee",
-      "Employee Promotion",
-      "Employee Transfer",
-      "Department",
-      "Designation",
-    ],
+    doctypes: ["Employee", "Department", "Designation"],
     figures: (ctx) => [
       {
+        show: "employees",
         label: __("Active employees"),
         value: counted(ctx, "employees", "active"),
       },
       {
-        label: __("Promotions this quarter"),
-        value: counted(ctx, "employees", "promotions"),
-      },
-      {
-        label: __("Transfers this quarter"),
-        value: counted(ctx, "employees", "transfers"),
-      },
-      {
+        show: "card",
         label: __("Anniversaries in 30 days"),
         value: counted(ctx, "employees", "anniversaries"),
       },
@@ -349,28 +362,6 @@ export const STEPS: Step[] = [
           department,
           designation,
           { key: "date_of_joining", label: __("Joined"), kind: "date" },
-        ],
-      },
-      {
-        key: "promotions",
-        title: __("Promotions this quarter"),
-        empty: __("No promotions this quarter."),
-        doctype: "Employee Promotion",
-        columns: [
-          employee,
-          department,
-          { key: "date", label: __("Date"), kind: "date" },
-        ],
-      },
-      {
-        key: "transfers",
-        title: __("Transfers this quarter"),
-        empty: __("No transfers this quarter."),
-        doctype: "Employee Transfer",
-        columns: [
-          employee,
-          department,
-          { key: "date", label: __("Date"), kind: "date" },
         ],
       },
     ],
@@ -397,20 +388,24 @@ export const STEPS: Step[] = [
       return [
         {
           // attendance marked on the ERP site, else the hub's: everyone not on leave
+          show: "card",
           label: __("Present today"),
           value: marked
             ? counted(ctx, "attendance", "present")
             : atWork(ctx.dash),
         },
         {
+          show: "today",
           label: __("Absent today"),
           value: counted(ctx, "attendance", "absent"),
         },
         {
+          show: "today",
           label: __("Late entries today"),
           value: counted(ctx, "attendance", "late"),
         },
         {
+          show: "shift_requests",
           label: __("Shift requests waiting"),
           value: counted(ctx, "attendance", "shift_requests"),
         },
@@ -458,6 +453,7 @@ export const STEPS: Step[] = [
         title: __("Shift requests waiting"),
         empty: __("No shift requests waiting."),
         doctype: "Shift Request",
+        actions: ["approve", "reject"],
         columns: [
           employee,
           department,
@@ -488,18 +484,22 @@ export const STEPS: Step[] = [
     ],
     figures: (ctx) => [
       {
+        show: "card:month",
         label: __("Leave days this month"),
         value: ctx.dash?.leave.days ?? null,
       },
       {
+        show: "card:balances",
         label: __("People on leave this month"),
         value: ctx.dash?.leave.people ?? null,
       },
       {
+        show: "card:requests",
         label: __("Waiting approval"),
         value: data<LeaveRequests>(ctx, "leave_requests")?.rows.length ?? null,
       },
       {
+        show: "card:upcoming",
         label: __("Starting in 30 days"),
         value: ctx.dash?.leave.upcoming.length ?? null,
       },
@@ -533,15 +533,22 @@ export const STEPS: Step[] = [
     doctypes: ["Timesheet", "Project", "Task"],
     figures: (ctx) => [
       {
+        show: "card",
         label: __("Logged today"),
         value: ctx.dash?.today_status.logged ?? null,
       },
       {
+        show: "card",
         label: __("Not logged yet"),
         value: ctx.dash?.today_status.not_logged ?? null,
       },
-      { label: __("Hours this week"), value: ctx.dash?.week_hours ?? null },
       {
+        show: "card",
+        label: __("Hours this week"),
+        value: ctx.dash?.week_hours ?? null,
+      },
+      {
+        show: "card",
         label: __("Hours this month"),
         value: ctx.dash
           ? Math.round(ctx.dash.departments.reduce((s, d) => s + d.hours, 0))
@@ -587,12 +594,22 @@ export const STEPS: Step[] = [
       const a = data<Appraisals>(ctx, "appraisals");
       return [
         {
+          show: "card",
           label: __("Appraisals in progress"),
           value: a ? a.in_progress ?? 0 : null,
         },
-        { label: __("Self-appraisals due"), value: a ? a.self_due ?? 0 : null },
-        { label: __("Goals off track"), value: a?.goals_off_track ?? null },
         {
+          show: "card",
+          label: __("Self-appraisals due"),
+          value: a ? a.self_due ?? 0 : null,
+        },
+        {
+          show: "card",
+          label: __("Goals off track"),
+          value: a?.goals_off_track ?? null,
+        },
+        {
+          show: "card",
           label: __("Feedback requests open"),
           value: a?.feedback_open ?? null,
         },
@@ -609,64 +626,8 @@ export const STEPS: Step[] = [
     }),
   },
   {
-    key: "training",
-    number: 8,
-    phase: "grow",
-    label: __("Training"),
-    icon: LucideGraduationCap,
-    part: "training",
-    module: __("ERPNext · Employee lifecycle"),
-    doctypes: [
-      "Training Program",
-      "Training Event",
-      "Training Result",
-      "Training Feedback",
-    ],
-    figures: (ctx) => [
-      {
-        label: __("Training events this month"),
-        value: counted(ctx, "training", "this_month"),
-      },
-      {
-        label: __("Active programs"),
-        value: counted(ctx, "training", "programs"),
-      },
-      {
-        label: __("Results to record"),
-        value: counted(ctx, "training", "results_due"),
-      },
-      {
-        label: __("Feedback pending"),
-        value: counted(ctx, "training", "feedback_due"),
-      },
-    ],
-    chart: (ctx) => ({
-      title: __("Training events by month"),
-      caption: __("Last 6 months"),
-      kind: "months",
-      items: monthItems(data(ctx, "training")?.chart),
-      empty: __("Fills in from Training Event records"),
-    }),
-    tables: [
-      {
-        key: "events",
-        title: __("Training events"),
-        empty: __("No training events from the last 30 days on."),
-        doctype: "Training Event",
-        columns: [
-          { key: "event_name", label: __("Event") },
-          { key: "training_program", label: __("Program") },
-          { key: "start", label: __("Starts"), kind: "datetime" },
-          status,
-          { key: "results", label: __("Results"), kind: "yes" },
-          { key: "feedback", label: __("Feedback"), kind: "yes" },
-        ],
-      },
-    ],
-  },
-  {
     key: "engagement",
-    number: 9,
+    number: 8,
     phase: "grow",
     label: __("Engagement"),
     icon: LucideHeart,
@@ -680,18 +641,22 @@ export const STEPS: Step[] = [
     ],
     figures: (ctx) => [
       {
+        show: "birthdays",
         label: __("Birthdays in 30 days"),
         value: counted(ctx, "engagement", "birthdays"),
       },
       {
+        show: "holidays",
         label: __("Holidays this month"),
         value: counted(ctx, "engagement", "holidays"),
       },
       {
+        show: "grievances",
         label: __("Open grievances"),
         value: counted(ctx, "engagement", "grievances_open"),
       },
       {
+        show: "chart",
         label: __("Grievances resolved this month"),
         value: counted(ctx, "engagement", "grievances_resolved"),
       },
@@ -739,7 +704,7 @@ export const STEPS: Step[] = [
   },
   {
     key: "expenses",
-    number: 10,
+    number: 9,
     phase: "exit",
     label: __("Expenses & advances"),
     icon: LucideReceipt,
@@ -748,18 +713,22 @@ export const STEPS: Step[] = [
     doctypes: ["Expense Claim", "Employee Advance", "Travel Request", "Loan"],
     figures: (ctx) => [
       {
+        show: "claims",
         label: __("Expense claims pending"),
         value: counted(ctx, "expenses", "claims_pending"),
       },
       {
+        show: "advances",
         label: __("Advances outstanding"),
         value: counted(ctx, "expenses", "advances_outstanding"),
       },
       {
+        show: "travel",
         label: __("Travel requests pending"),
         value: counted(ctx, "expenses", "travel_pending"),
       },
       {
+        show: "loans",
         label: __("Active employee loans"),
         value: counted(ctx, "expenses", "loans"),
       },
@@ -777,6 +746,7 @@ export const STEPS: Step[] = [
         title: __("Expense claims pending"),
         empty: __("No expense claims waiting."),
         doctype: "Expense Claim",
+        actions: ["approve", "reject"],
         columns: [
           employee,
           department,
@@ -798,11 +768,30 @@ export const STEPS: Step[] = [
           status,
         ],
       },
+      {
+        key: "travel",
+        title: __("Travel requests pending"),
+        empty: __("No travel requests waiting."),
+        doctype: "Travel Request",
+        actions: ["submit"],
+        columns: [
+          employee,
+          { key: "travel_type", label: __("Type") },
+          { key: "purpose", label: __("Purpose") },
+        ],
+      },
+      {
+        key: "loans",
+        title: __("Active employee loans"),
+        empty: __("No employee loans running."),
+        doctype: "Loan",
+        columns: [employee, status],
+      },
     ],
   },
   {
     key: "separation",
-    number: 11,
+    number: 10,
     phase: "exit",
     label: __("Separation"),
     icon: LucideLogOut,
@@ -817,18 +806,22 @@ export const STEPS: Step[] = [
       const attrition = counted(ctx, "separation", "attrition_pct");
       return [
         {
+          show: "exits",
           label: __("Exits this month"),
           value: counted(ctx, "separation", "exits"),
         },
         {
+          show: "separations",
           label: __("Separations in progress"),
           value: counted(ctx, "separation", "in_progress"),
         },
         {
+          show: "settlements",
           label: __("Full and final pending"),
           value: counted(ctx, "separation", "settlements_due"),
         },
         {
+          show: "exits",
           label: __("Attrition, last 12 months"),
           value: attrition == null ? null : `${attrition}%`,
         },
@@ -868,11 +861,18 @@ export const STEPS: Step[] = [
           { key: "relieving_date", label: __("Left on"), kind: "date" },
         ],
       },
+      {
+        key: "settlements",
+        title: __("Full and final pending"),
+        empty: __("No full and final settlements waiting."),
+        doctype: "Full and Final Statement",
+        columns: [employee, status],
+      },
     ],
   },
   {
     key: "payroll",
-    number: 12,
+    number: 11,
     phase: "exit",
     label: __("Payroll"),
     icon: LucideWallet,
@@ -889,15 +889,22 @@ export const STEPS: Step[] = [
       const p = data<Payroll>(ctx, "payroll");
       return [
         {
+          show: "card",
           label: __("Net pay, latest period"),
           value: p?.period ? moneyText(p.period.net, p.currency) : null,
         },
         {
+          show: "card",
           label: __("Gross pay, latest period"),
           value: p?.period ? moneyText(p.period.gross, p.currency) : null,
         },
-        { label: __("Draft salary slips"), value: p?.period?.draft ?? null },
         {
+          show: "card",
+          label: __("Draft salary slips"),
+          value: p?.period?.draft ?? null,
+        },
+        {
+          show: "card",
           label: __("Additional salary entries"),
           value: p?.additional ?? null,
         },

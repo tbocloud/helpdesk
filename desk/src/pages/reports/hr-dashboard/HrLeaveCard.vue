@@ -155,7 +155,7 @@
           <li
             v-for="r in requests.data.rows"
             :key="r.name"
-            class="flex items-center gap-3 py-2.5"
+            class="flex flex-wrap items-center gap-3 py-2.5"
           >
             <PersonAvatar :name="r.employee_name" size="sm" />
             <span class="flex min-w-0 flex-1 flex-col">
@@ -191,6 +191,12 @@
                 }}
               </span>
             </span>
+            <HrRecordActions
+              doctype="Leave Application"
+              :name="r.name"
+              :actions="['approve', 'reject']"
+              @done="emit('changed')"
+            />
           </li>
         </ul>
       </HrPartState>
@@ -260,12 +266,13 @@
 import PersonAvatar from "@/components/PersonAvatar.vue";
 import { __ } from "@/translation";
 import { Button, dayjs, TabButtons } from "frappe-ui";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideInfo from "~icons/lucide/info";
 import LucidePlane from "~icons/lucide/plane";
 import HrCard from "./HrCard.vue";
 import HrPartState from "./HrPartState.vue";
+import HrRecordActions from "./HrRecordActions.vue";
 import {
   barWidth,
   daysText,
@@ -275,13 +282,24 @@ import {
   type LeaveRequests,
 } from "./hrDashboard";
 
+type LeaveView = "upcoming" | "month" | "requests" | "balances";
+
 const props = defineProps<{
   leave: Dashboard["leave"];
   requests: { loading: boolean; error: unknown; data: LeaveRequests | null };
+  /** the tab a figure on the Leave page asked for */
+  show?: string;
 }>();
-const emit = defineEmits<{ (e: "retry"): void }>();
+const emit = defineEmits<{ (e: "retry"): void; (e: "changed"): void }>();
 
-const view = ref<"upcoming" | "month" | "requests" | "balances">("upcoming");
+const view = ref<LeaveView>("upcoming");
+watch(
+  () => props.show,
+  (tab) => {
+    if (tab) view.value = tab as LeaveView;
+  },
+  { immediate: true }
+);
 
 const waiting = computed(() => props.requests.data?.rows?.length ?? null);
 const tabs = computed(() => [

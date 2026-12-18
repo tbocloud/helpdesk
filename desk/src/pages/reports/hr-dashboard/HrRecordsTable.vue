@@ -1,5 +1,6 @@
 <template>
-  <!-- the records behind a step, read only: each opens on the ERP site, where HR acts on it -->
+  <!-- the records behind a step: each opens on the ERP site, and a waiting one has the
+       table's actions (approve, reject, submit), done there as the signed-in person -->
   <section
     class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
     :style="{ '--accent': `var(--cc-${accent})` }"
@@ -34,6 +35,9 @@
               :class="column.kind === 'money' ? 'text-right' : ''"
             >
               {{ column.label }}
+            </th>
+            <th v-if="table.actions?.length" scope="col" class="pr-4">
+              <span class="sr-only">{{ __("Actions") }}</span>
             </th>
           </tr>
         </thead>
@@ -71,6 +75,16 @@
               </a>
               <template v-else>{{ cell(row, column) }}</template>
             </td>
+            <td v-if="table.actions?.length && table.doctype" class="pr-4">
+              <!-- only a record still in draft waits on a decision -->
+              <HrRecordActions
+                v-if="row.docstatus == null || Number(row.docstatus) === 0"
+                :doctype="table.doctype"
+                :name="row[idKey]"
+                :actions="table.actions"
+                @done="emit('changed')"
+              />
+            </td>
           </tr>
         </tbody>
       </table>
@@ -92,6 +106,7 @@ import { __ } from "@/translation";
 import { Button, dayjs } from "frappe-ui";
 import { computed, ref, useId } from "vue";
 import LucideExternalLink from "~icons/lucide/external-link";
+import HrRecordActions from "./HrRecordActions.vue";
 import { moneyText } from "./hrDashboard";
 import type { Accent, Column, Table } from "./hrSteps";
 
@@ -104,6 +119,7 @@ const props = defineProps<{
   /** the ERP site, to open each record there */
   erpUrl?: string | null;
 }>();
+const emit = defineEmits<{ (e: "changed"): void }>();
 
 const headingId = `hr-records-${useId()}`;
 const shown = ref(PAGE);
