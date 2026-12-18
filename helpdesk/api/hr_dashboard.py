@@ -37,6 +37,7 @@ from helpdesk.api.hr_report import (
     usable,
 )
 from helpdesk.api.performance import visible_employees
+from helpdesk.chat_notifications import is_enabled as chat_is_on
 from helpdesk.divisions import NoDivisionSiteError, crm_client
 from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError, call
@@ -500,7 +501,7 @@ def notify_work_anniversaries():
 
 def send_notice(user: str, row: dict, prefix: str):
     """One notice a year per person and anniversary: today's (NOTICE_PREFIX) or the week
-    ahead's (SOON_PREFIX)."""
+    ahead's (SOON_PREFIX), in the bell and on the phone, and by email."""
     key = f"{prefix}:{row['employee']}:{getdate(row['date']).year}"
     if frappe.db.exists("HD Notification", {"user_to": user, "dedupe_key": key}):
         return
@@ -521,7 +522,7 @@ def send_notice(user: str, row: dict, prefix: str):
             joined,
         )
     # the Employee is the ERP site's, so its name isn't checked against the hub's
-    new_notification(
+    notice = new_notification(
         user,
         "Employee",
         row["employee"],
@@ -530,6 +531,11 @@ def send_notice(user: str, row: dict, prefix: str):
         dedupe_key=key,
         ignore_links=True,
     )
+    # by email too (asked for on 2026-12-18): a notice goes by chat when chat is on and
+    # by email only otherwise, so with chat on it is emailed here as well; the person's
+    # own "email notifications" setting still decides
+    if notice and chat_is_on():
+        notice.send_reminder_email()
 
 
 def ensure_roles():

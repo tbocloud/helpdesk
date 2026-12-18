@@ -369,6 +369,31 @@ class TestHrDashboard(FrappeTestCase):
         self.assertIn("Omid Other (Sales) completes 3 years", notices[0].message)
         self.assertIn("in 7 days", notices[0].message)
 
+    def test_anniversary_notices_are_emailed_with_chat_on(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        self.crm.employee_rows = [
+            {
+                "name": "HR-EMP-OTHER",
+                "employee_name": "Omid Other",
+                "date_of_joining": add_days(add_years(self.today, -2), 7),
+                "status": "Active",
+            }
+        ]
+        # chat on: the notice goes to chat (left out here), and the email is the job's
+        notice = "helpdesk.helpdesk.doctype.hd_notification.hd_notification"
+        with patch.object(hr_dashboard, "chat_is_on", return_value=True), patch(
+            "helpdesk.chat_notifications.is_enabled", return_value=True
+        ), patch(f"{notice}.HDNotification.queue_chat"), patch(
+            "frappe.sendmail"
+        ) as sendmail:
+            hr_dashboard.notify_work_anniversaries()
+        mails = [c.kwargs for c in sendmail.call_args_list]
+        self.assertEqual([m["recipients"] for m in mails], [HR])
+        self.assertIn(
+            "Omid Other completes 2 years at work in 7 days", mails[0]["subject"]
+        )
+
     def test_no_notice_without_hr_people(self):
         self.crm.employee_rows = [
             {
