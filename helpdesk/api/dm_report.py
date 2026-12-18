@@ -28,6 +28,7 @@ from frappe.utils import (
 from helpdesk import report_slides as slides
 from helpdesk.api.content_performance import members, scored_posts, summarise
 from helpdesk.api.meta_insights import (
+    build_report,
     content_totals,
     engagement_rate,
     latest_followers,
@@ -122,6 +123,25 @@ def export_pdf(month: str):
         _("Digital Marketing monthly report"),
         f"digital-marketing-report-{report['month']}",
     )
+
+
+@frappe.whitelist()
+def get_client_meta(month: str, customer: str) -> dict:
+    """One client's Instagram and Facebook numbers for the month, the same as the
+    Client report gives for that period (docs/dm-monthly-report.md#meta-insights).
+    Only the client's Meta accounts the viewer may see are read."""
+    require_access()
+    first = month_start(month)
+    connections = [c for c in visible_connections() if c.customer == customer]
+    return {
+        "insights_enabled": connect.insights_enabled(),
+        "accounts": connections,
+        "social": (
+            build_report(connections, first, get_last_day(first))
+            if connections
+            else None
+        ),
+    }
 
 
 def kind_labels() -> dict:
@@ -311,21 +331,24 @@ def dm_deck(report: dict) -> "slides.Deck":
             "title": _("Delivered of planned"),
             "kind": "bars",
             "empty": _("No post was planned this month."),
-            "data": slides.bar_chart(
-                [
-                    (
-                        label,
-                        d["kinds"][kind]["delivered"],
-                        _("{0} of {1}").format(
-                            d["kinds"][kind]["delivered"], d["kinds"][kind]["planned"]
-                        ),
-                    )
-                    for kind, label in kinds.items()
-                ],
-                top=max(planned, 1),
-            )
-            if planned
-            else [],
+            "data": (
+                slides.bar_chart(
+                    [
+                        (
+                            label,
+                            d["kinds"][kind]["delivered"],
+                            _("{0} of {1}").format(
+                                d["kinds"][kind]["delivered"],
+                                d["kinds"][kind]["planned"],
+                            ),
+                        )
+                        for kind, label in kinds.items()
+                    ],
+                    top=max(planned, 1),
+                )
+                if planned
+                else []
+            ),
         },
         {
             "title": _("Leads by client"),
@@ -359,9 +382,11 @@ def dm_deck(report: dict) -> "slides.Deck":
                 "customer": c["customer"],
                 "published": _("{0} of {1}").format(c["published"], c["planned_total"]),
                 "target": c["target"] or "—",
-                "_tone_published": tone["danger"]
-                if c["target"] and c["published"] < c["target"]
-                else None,
+                "_tone_published": (
+                    tone["danger"]
+                    if c["target"] and c["published"] < c["target"]
+                    else None
+                ),
                 "on_time": pct_text(c["on_time_pct"]),
                 "approval": pct_text(c["approval"]["rate"]),
                 "pending": c["pending"]["posts"],
@@ -728,9 +753,11 @@ class MonthData:
                     "on_time": bool(done and due and completed and completed <= due),
                     "delayed": bool(done and due and completed and completed > due),
                     "overdue": bool(not done and due and due < cutoff),
-                    "days": date_diff(completed, began)
-                    if done and completed and completed >= began
-                    else None,
+                    "days": (
+                        date_diff(completed, began)
+                        if done and completed and completed >= began
+                        else None
+                    ),
                     "role": r.content_role,
                     "kind": kind_of(r.format) if r.format else None,
                     "revisions": sent_back.get(r.name, 0) + cint(r.reopen_count),
@@ -1023,7 +1050,9 @@ class Money:
             .left_join(Project)
             .on(Project.name == Lead.project)
             .select(Project.customer, Lead.name)
-            .where(Lead.submitted_on[f"{self.first} 00:00:00":f"{self.last} 23:59:59"])
+            .where(
+                Lead.submitted_on[f"{self.first} 00:00:00" : f"{self.last} 23:59:59"]
+            )
             .where(Lead.status != "Ignored")
             .run(as_dict=True)
         )
@@ -1148,9 +1177,11 @@ class Social:
             platforms[platform] = {
                 "opening": opening,
                 "closing": closing,
-                "growth": closing - opening
-                if opening is not None and closing is not None
-                else None,
+                "growth": (
+                    closing - opening
+                    if opening is not None and closing is not None
+                    else None
+                ),
             }
         month_totals = totals(month)
         content = content_totals(posts)
@@ -1188,13 +1219,15 @@ def client_row(customer: str, month: MonthData, money: Money, social: Social) ->
         "planned_total": len(posts),
         "kinds": month.kind_counts(posts),
         "ad_spend": Money.as_list(spend),
-        "cost_per_lead": [
-            {"currency": c, "amount": round(a / leads, 2)}
-            for c, a in spend.items()
-            if a
-        ]
-        if leads
-        else [],
+        "cost_per_lead": (
+            [
+                {"currency": c, "amount": round(a / leads, 2)}
+                for c, a in spend.items()
+                if a
+            ]
+            if leads
+            else []
+        ),
         "campaigns": client_campaigns(customer, posts, money),
         "approval": approval_rate(posts),
         "pending": {

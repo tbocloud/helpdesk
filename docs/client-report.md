@@ -24,7 +24,10 @@ numbers in `helpdesk/api/meta_insights.py` (`build_report`), the calendar number
 `/content/client-report`; the old `/content/reach` and `/content/report` redirect there),
 with the types, periods and account notices in `pages/content/socialReport.ts`, the client,
 period, report, **Sync now** and PDF in `pages/content/useSocialReport.ts`, and
-`components/SocialReportFilters.vue` and `components/MetaAccountNotices.vue`.
+`components/SocialReportFilters.vue` and `components/MetaAccountNotices.vue`. The Instagram
+and Facebook part (summary, the five numbers, the charts, the audience, the top posts) is
+`components/MetaInsights.vue` and its definitions `components/MetaDefinitions.vue`, which
+the Digital Marketing monthly report also shows for its picked client.
 Tests: `helpdesk/tests/test_client_report.py`, `helpdesk/tests/test_meta_insights.py`.
 
 The Digital Marketing Head's **Monthly report** ([dm-monthly-report.md](dm-monthly-report.md))
