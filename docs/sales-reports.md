@@ -134,8 +134,10 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   it, such as a client's ID under its name), and `send_deck` renders them with
   `helpdesk/templates/slides/deck.html`. `Deck(large=True)` sets the type at presentation
   size (18px body, 48px figures) with eight table rows to a slide: the Client report, shown
-  to clients, uses it. The HR, Finance, Digital Marketing, Project Head and Client report
-  downloads use the deck.
+  to clients, uses it. `Deck.section(eyebrow, foot)` changes the running head and foot
+  for the slides added after it (each slide keeps its own), so the Digital Marketing deck
+  can carry a client's Client report slides under that report's head. The HR, Finance,
+  Digital Marketing, Project Head and Client report downloads use the deck.
 - **Slides**: a cover with the four headline numbers; At a glance (the seven number cards,
   where the leads stand, the month's work from new lead to won); Leads by stage (a ring and
   bars, in the ERP site's stage colours); for the Sales Head report Sales (money cards, won

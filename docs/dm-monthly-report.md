@@ -11,12 +11,12 @@ the hub has no source for shows **N/A** with the reason (`UNAVAILABLE`), never a
 - Page: `desk/src/pages/content/ContentDmReport.vue` (route `ContentDmReport`,
   `/content/monthly-report`, sidebar Reports → **Digital Marketing report**, next to the HR and Finance reports), with its sections in
   `desk/src/pages/content/components/dm-report/` (`DmDepartmentSection`,
-  `DmClientsSection`, `DmClientMeta`, `DmTeamSection`) and its types and formatting in
+  `DmClientsSection`, `DmClientReport`, `DmTeamSection`) and its types and formatting in
   `desk/src/pages/content/dmReport.ts`. The link keeps
   `?month=2026-12&section=team&client=…`. The three monthly reports are separate sidebar
   items, with no switcher on the pages.
-- API: `helpdesk/api/dm_report.py`: `get_report(month)`, `get_client_meta(month, customer)`,
-  `export_pdf(month)`.
+- API: `helpdesk/api/dm_report.py`: `get_report(month)`, `get_client_report(month, customer)`,
+  `export_pdf(month, customer=None)`.
 - Download: a slide deck (`dm_deck`), on the shared slide templates (`docs/sales-reports.md`).
 - Tests: `helpdesk/tests/test_dm_report.py` (factory `make_spent_boost` in `test_utils.py`).
 
@@ -69,24 +69,26 @@ the last sync), leads, revisions and who is on a task.
 
 **Client**: All clients, or one of the month's clients (`?client=`). It narrows section 2
 to that client; sections 1 and 3 stay department-wide (section 1 says so), because the
-department score and the team's ratings are about everyone's work. The PDF is always the
-whole department.
+department score and the team's ratings are about everyone's work. The PDF is the whole
+department, followed by the picked client's Client report (see *The download*).
 
-### Meta insights
+### The picked client
 
-With one client picked, section 2 ends with that client's Instagram and Facebook numbers
-for the month, the same cards and charts as the Client report (`DmClientMeta.vue`, which
-shows the shared `components/MetaInsights.vue` and `components/MetaDefinitions.vue`; see
-`docs/client-report.md`): the summary, followers, reach, views, engagements and engagement
-rate against the days just before, the daily charts, follower growth, post formats,
-interactions, profile actions, best time to post, the Instagram audience and the top posts.
-`get_client_meta(month, customer)` reads them with `meta_insights.build_report` for the
-first to the last day of the month, after the report's own check (`require_access`), from
-the client's Meta connections the viewer may see (`visible_connections`), so a Digital
-department head reads them without being able to open the Client report. A client with no
-connection, or whose numbers are missing, gets the Client report's notices
-(`MetaAccountNotices`). **Open the Client report** opens it on the same client and month.
-The PDF doesn't carry these charts.
+With one client picked, section 2 ends with that client's **Client report** for the month,
+the same as the Client report page shows for the first to the last day of the month
+(`DmClientReport.vue`, which shows the shared `components/ClientReportBody.vue`; see
+`docs/client-report.md`): the Meta account notices, the highlights, the Instagram and
+Facebook numbers (summary, followers, reach, views, engagements and engagement rate against
+the days just before, the daily charts, follower growth, post formats, interactions,
+profile actions, best time to post, the Instagram audience and the top posts), the content
+calendar (posts due, published, on time, missed, still to come, open and overdue tasks, and
+where the posts are in approval) and the definitions. Owner's ask, 2026-12-18: "need full
+details in the same like client report based on the selected client", on the page and in
+the PDF. `get_client_report(month, customer)` builds it with `client_report.build`, after
+the report's own check (`require_access`); only the client's Meta connections the viewer
+may see are read (`visible_connections`), so a Digital department head sees it without
+being able to open the Client report. **Open the Client report** opens it on the same
+client and month.
 
 **Drill-downs**: a number card (StatTile `action`), a person's name, a client card's Posts
 / Tasks / Boosts buttons and a campaign's name open a side panel (`SlideOver`) listing what
@@ -186,7 +188,7 @@ phones.
 
 ## The download
 
-**Download PDF** (`export_pdf(month)`, the same check as the page) sends a 16:9 slide deck
+**Download PDF** (`export_pdf(month, customer)`, the same check as the page) sends a 16:9 slide deck
 (`dm_deck`, on the shared slide templates; see *The download* in `docs/sales-reports.md`).
 Slides: the cover; the department's work (clients, campaigns, tasks, productivity, with
 last month); content, ads and leads (posters, reels and videos delivered of planned, leads,
@@ -196,6 +198,12 @@ table (published of planned in red under the monthly target); social media (foll
 the start to the end of the month, reach, engagement) when a client has Meta connected; the
 team (performance and content made, bars); the team table. Every sentence is worded in
 Python.
+
+With a client picked, the page sends it as `customer` and the deck goes on with that
+client's Client report for the month: the Client report PDF's slides (`client_report.client_slides`, its
+cover first), at the deck's normal size, under the Client report's own running head and
+foot (`Deck.section`, so a slide always says which report it belongs to). The file is
+named `digital-marketing-report-<month>-<client>`.
 
 ## Not done yet
 

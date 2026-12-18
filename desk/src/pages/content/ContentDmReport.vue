@@ -12,7 +12,14 @@
         <Button
           size="md"
           :label="__('Download PDF')"
-          :tooltip="__('Download this month\'s report as a PDF')"
+          :tooltip="
+            client
+              ? __(
+                  'Download this month\'s report, with {0}\'s Client report, as a PDF',
+                  [client]
+                )
+              : __('Download this month\'s report as a PDF')
+          "
           :disabled="!data"
           @click="downloadPdf"
         >
@@ -101,7 +108,7 @@
             :customer="client || undefined"
             @drill="openDrill"
           />
-          <DmClientMeta
+          <DmClientReport
             v-if="shows('clients') && client"
             :month="month"
             :customer="client"
@@ -151,7 +158,7 @@ import { Button, createResource, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
-import DmClientMeta from "./components/dm-report/DmClientMeta.vue";
+import DmClientReport from "./components/dm-report/DmClientReport.vue";
 import DmClientsSection from "./components/dm-report/DmClientsSection.vue";
 import DmDepartmentSection from "./components/dm-report/DmDepartmentSection.vue";
 import DmTeamSection from "./components/dm-report/DmTeamSection.vue";
@@ -262,6 +269,7 @@ const shows = (key: Exclude<Section, "all">) =>
 
 function downloadPdf() {
   const params = new URLSearchParams({ month: month.value });
+  if (client.value) params.set("customer", client.value);
   window.open(
     `/api/method/helpdesk.api.dm_report.export_pdf?${params}`,
     "_blank"

@@ -152,7 +152,9 @@ class Deck:
     against last), `notes`, `heat` (a weekday by time-of-day grid).
 
     `large` sets the type at presentation size (the Client report, which is shown to
-    the client), with fewer table rows to a slide to make room."""
+    the client), with fewer table rows to a slide to make room. `section` changes the
+    running head and foot for the slides added after it, for a deck that carries
+    another report's slides (the Digital Marketing report's client pages)."""
 
     TABLE_ROWS = 11
     LARGE_TABLE_ROWS = 8
@@ -164,7 +166,21 @@ class Deck:
         self.slides: list[dict] = []
 
     def add(self, kind: str, title: str = "", note: str | None = None, **parts):
-        self.slides.append({"kind": kind, "title": title, "note": note, **parts})
+        self.slides.append(
+            {
+                "kind": kind,
+                "title": title,
+                "note": note,
+                "eyebrow": self.eyebrow,
+                "foot": self.foot,
+                **parts,
+            }
+        )
+        return self
+
+    def section(self, eyebrow: str, foot: str):
+        self.eyebrow = eyebrow
+        self.foot = foot
         return self
 
     def cover(self, kicker: str, title: str, lede: str, hero: list[tuple]):

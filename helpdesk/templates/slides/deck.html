@@ -25,7 +25,7 @@
 {{ s.cover(slide.kicker, slide.title, slide.lede, slide.hero) }}
 
 {% elif slide.kind == "tiles" %}
-{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+{% call s.slide(slide.eyebrow, slide.title, slide.note, slide.foot) %}
 <table class="cols gap-y">
   {% for row in slide.rows %}
   <tr>
@@ -42,7 +42,7 @@
 {% endcall %}
 
 {% elif slide.kind == "charts" %}
-{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+{% call s.slide(slide.eyebrow, slide.title, slide.note, slide.foot) %}
 <table class="cols">
   <tr>
     {% for card in slide.cards %}
@@ -53,7 +53,7 @@
 {% endcall %}
 
 {% elif slide.kind == "table" %}
-{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+{% call s.slide(slide.eyebrow, slide.title, slide.note, slide.foot) %}
 {% if slide.rows %}
 <table class="data">
   <tr>
@@ -79,7 +79,7 @@
 {% endcall %}
 
 {% elif slide.kind == "review" %}
-{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+{% call s.slide(slide.eyebrow, slide.title, slide.note, slide.foot) %}
 <table class="cols gap-y">
   {% for pair in slide.cards|batch(2) %}
   {% set row_index = loop.index0 %}
@@ -113,7 +113,7 @@
 {% endcall %}
 
 {% elif slide.kind == "notes" %}
-{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+{% call s.slide(slide.eyebrow, slide.title, slide.note, slide.foot) %}
 {% for n in slide.entries %}
 <table class="note">
   <tr>
@@ -128,7 +128,7 @@
 {% endcall %}
 
 {% elif slide.kind == "heat" %}
-{% call s.slide(deck.eyebrow, slide.title, slide.note, deck.foot) %}
+{% call s.slide(slide.eyebrow, slide.title, slide.note, slide.foot) %}
 {% if slide.grid.rows %}
 <div class="card" style="border-top-color: #17657f">
   <table class="heat">

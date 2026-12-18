@@ -2,7 +2,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_months, get_first_day, get_last_day, today
 
-from helpdesk.api import dm_report
+from helpdesk.api import client_report, dm_report
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     create_customer,
@@ -148,7 +148,7 @@ class TestDmReport(FrappeTestCase):
             ],
         )
 
-    def test_client_meta_is_the_month_of_the_clients_accounts(self):
+    def test_client_report_is_the_month_of_the_client(self):
         enable_meta()
         enable_meta_insights()
         make_insights_connection(self.project, customer=CUSTOMER)
@@ -156,25 +156,34 @@ class TestDmReport(FrappeTestCase):
         make_daily_insight(self.project, "Facebook", self.day(20), reach=50)
         # the month before is only the comparison
         make_daily_insight(self.project, "Facebook", add_days(self.first, -1), reach=7)
+        self.post("Client report post", True)
 
         month = str(self.first)[:7]
-        meta = run_as_user(HEAD, lambda: dm_report.get_client_meta(month, CUSTOMER))
-        self.assertEqual([a["project"] for a in meta["accounts"]], [self.project])
+        client = run_as_user(
+            HEAD, lambda: dm_report.get_client_report(month, CUSTOMER)
+        )["report"]
+        self.assertEqual([a["project"] for a in client["accounts"]], [self.project])
         facebook = next(
-            p for p in meta["social"]["platforms"] if p["platform"] == "Facebook"
+            p for p in client["social"]["platforms"] if p["platform"] == "Facebook"
         )
         self.assertEqual(facebook["current"]["reach"], 150)
-        self.assertEqual(len(meta["social"]["days"]), (self.last - self.first).days + 1)
+        self.assertEqual(
+            len(client["social"]["days"]), (self.last - self.first).days + 1
+        )
+        self.assertEqual(client["calendar"]["summary"]["posts"], 1)
+        self.assertEqual(client["calendar"]["summary"]["published"], 1)
+        self.assertIsInstance(client["highlights"], list)
 
         create_customer("DM Report No Meta")
         quiet = run_as_user(
-            HEAD, lambda: dm_report.get_client_meta(month, "DM Report No Meta")
-        )
+            HEAD, lambda: dm_report.get_client_report(month, "DM Report No Meta")
+        )["report"]
         self.assertEqual(quiet["accounts"], [])
         self.assertIsNone(quiet["social"])
+        self.assertEqual(quiet["calendar"]["summary"]["posts"], 0)
 
         with self.assertRaises(frappe.PermissionError):
-            run_as_user(EMPLOYEE, lambda: dm_report.get_client_meta(month, CUSTOMER))
+            run_as_user(EMPLOYEE, lambda: dm_report.get_client_report(month, CUSTOMER))
 
     def test_boost_spend_is_shared_by_the_days_in_each_month(self):
         post = self.post("Boosted", True)
@@ -260,3 +269,23 @@ class TestDmReport(FrappeTestCase):
         self.assertIn(CUSTOMER, html)
         designer = next(r for r in report["team"] if r["user"] == DESIGNER)
         self.assertIn(designer["name"], html)
+
+    def test_the_pdf_carries_the_picked_clients_report(self):
+        self.post("Client deck post", True)
+        report = dm_report.build(self.first)
+        deck = dm_report.dm_deck(report)
+        own = len(deck.slides)
+        client = client_report.build(CUSTOMER, self.first, self.last)
+        deck.section(*client_report.client_heads(client, self.first, self.last))
+        client_report.client_slides(deck, client, self.first, self.last)
+
+        # the month's slides keep their head; the client's get the Client report's
+        self.assertTrue(deck.slides[own - 1]["eyebrow"].startswith("Digital"))
+        self.assertEqual(deck.slides[own]["kind"], "cover")
+        self.assertEqual(deck.slides[own]["title"], CUSTOMER)
+        self.assertTrue(
+            all(CUSTOMER in s["eyebrow"] for s in deck.slides[own:]), deck.slides[own:]
+        )
+        html = render_deck(deck, "Digital Marketing")
+        for heading in ("Team performance", "Highlights", "Content calendar"):
+            self.assertIn(heading, html)
