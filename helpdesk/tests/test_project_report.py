@@ -163,6 +163,28 @@ class TestProjectReport(FrappeTestCase):
         )
         self.assertEqual(row["actual_hours"], 0)
 
+    def test_only_projects_that_ran_in_the_range(self):
+        before = add_days(self.first, -40)
+        ended = self.project("PR Ended before", end=add_days(self.first, -10))
+        frappe.db.set_value("Project", ended, "status", "Completed")
+        worked = self.project("PR Ended, worked on", end=add_days(self.first, -10))
+        frappe.db.set_value("Project", worked, "status", "Completed")
+        run_as_user(
+            WORKER, lambda: make_timesheet(worked, 2, f"{self.days[0]} 10:00:00")
+        )
+        late = self.project("PR Late, still open", end=add_days(self.first, -10))
+        later = self.project("PR Starts later", end=add_days(self.last, 60))
+        frappe.db.set_value(
+            "Project", later, "expected_start_date", add_days(self.last, 5)
+        )
+        for name in (ended, worked, late):
+            frappe.db.set_value("Project", name, "expected_start_date", before)
+        names = [r["project"] for r in self.report()["projects"]]
+        self.assertNotIn(ended, names)
+        self.assertNotIn(later, names)
+        self.assertIn(worked, names)
+        self.assertIn(late, names)
+
     def test_payments_from_the_erp_site(self):
         project = self.project("PR Paid", end=add_days(today(), 30))
         unbilled = self.project("PR Unbilled", end=add_days(today(), 30))

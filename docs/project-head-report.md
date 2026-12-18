@@ -36,6 +36,11 @@ ended** (today while it runs, 2026-12-15): a task is done when completed by the 
 (`period_cutoff`), and hours count when logged by then; a task completed later reads Open. The
 **range** decides the team's work: tasks due in it and hours logged in it (the HR report's
 `HrMonth`, run for any range as `ProjectPeriod`), and each project's "In range" hours.
+It also decides **which projects are listed** (`ran_in`, 2026-12-18): those whose start and
+expected end overlap the range (an open project runs until today, however late; a missing
+date is open-ended), and any other the team worked on then (a task due or done in it, or
+hours logged in it). A completed project that ended before the range, or one starting after
+it, is left out of the list, the counts and the downloads; the filters still offer it.
 
 ## 1. Overall project summary
 
