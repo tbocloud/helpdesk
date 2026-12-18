@@ -37,6 +37,7 @@ from helpdesk.api.hr_report import (
     usable,
 )
 from helpdesk.api.performance import visible_employees
+from helpdesk.chat_notifications import is_enabled as chat_is_on
 from helpdesk.divisions import NoDivisionSiteError, crm_client
 from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError, call
@@ -50,6 +51,9 @@ UPCOMING_DAYS = 30
 # how long an ERP part is kept before it is read again (Refresh reads it at once)
 CACHE_SECONDS = 300
 NOTICE_PREFIX = "work-anniversary"
+SOON_PREFIX = "work-anniversary-soon"
+# HR Managers hear of an anniversary this many days ahead
+SOON_DAYS = 7
 DASHBOARD_LINK = "/reports/hr-dashboard"
 LEVELS = ("Excellent", "Good", "Average", "Needs improvement")
 # a goal in one of these is no longer being worked on
@@ -435,8 +439,9 @@ def anniversaries(records: list[dict] | None, today) -> dict:
     }
 
 
-def hr_users() -> list[str]:
-    """Enabled users with HR Manager or HR User: the people told about anniversaries."""
+def hr_users(roles: tuple = HR_ROLES) -> list[str]:
+    """Enabled users with any of `roles` (HR Manager or HR User): the people told about
+    anniversaries."""
     has_role = frappe.qb.DocType("Has Role")
     user = frappe.qb.DocType("User")
     return sorted(
@@ -447,7 +452,7 @@ def hr_users() -> list[str]:
             .select(has_role.parent)
             .where(
                 (has_role.parenttype == "User")
-                & has_role.role.isin(HR_ROLES)
+                & has_role.role.isin(roles)
                 & (user.enabled == 1)
             )
             .run(pluck=True)
@@ -457,11 +462,14 @@ def hr_users() -> list[str]:
 
 def notify_work_anniversaries():
     """Daily: each HR person gets a notice (the bell, and their phone with push on) for
-    every employee whose work anniversary is today. Joining dates are the ERP site's
-    Employee records, read through the CRM connection as the leave sync reads them."""
+    every employee whose work anniversary is today, and each HR Manager one SOON_DAYS
+    ahead (asked for on 2026-12-18), so there is time to plan. Joining dates are the ERP
+    site's Employee records, read through the CRM connection as the leave sync reads
+    them."""
     if not frappe.db.get_single_value("HD CRM Settings", "enabled"):
         return
     recipients = hr_users()
+    managers = hr_users(("HR Manager",))
     if not recipients:
         return
     try:
@@ -481,31 +489,53 @@ def notify_work_anniversaries():
         frappe.log_error(f"Work anniversaries: {e}", "HR dashboard")
         return
     today = getdate(nowdate())
-    for row in anniversary_rows(employees, today, 0):
-        for user in recipients:
-            send_notice(user, row, today)
+    for row in anniversary_rows(employees, today, SOON_DAYS):
+        if row["in_days"] == 0:
+            for user in recipients:
+                send_notice(user, row, NOTICE_PREFIX)
+        else:
+            # within the week: a day the job missed still gets its notice, once
+            for user in managers:
+                send_notice(user, row, SOON_PREFIX)
 
 
-def send_notice(user: str, row: dict, today):
-    key = f"{NOTICE_PREFIX}:{row['employee']}:{today.year}"
+def send_notice(user: str, row: dict, prefix: str):
+    """One notice a year per person and anniversary: today's (NOTICE_PREFIX) or the week
+    ahead's (SOON_PREFIX), in the bell and on the phone, and by email."""
+    key = f"{prefix}:{row['employee']}:{getdate(row['date']).year}"
     if frappe.db.exists("HD Notification", {"user_to": user, "dedupe_key": key}):
         return
     where = f" ({row['department']})" if row.get("department") else ""
+    years = _("1 year") if row["years"] == 1 else _("{0} years").format(row["years"])
+    joined = frappe.format(row["date_of_joining"], "Date")
+    if prefix == NOTICE_PREFIX:
+        message = _("{0}{1} completes {2} at work today: joined {3}.").format(
+            row["name"], where, years, joined
+        )
+    else:
+        message = _("{0}{1} completes {2} at work in {3}, on {4}: joined {5}.").format(
+            row["name"],
+            where,
+            years,
+            _("1 day") if row["in_days"] == 1 else _("{0} days").format(row["in_days"]),
+            getdate(row["date"]).strftime("%a %d %b"),
+            joined,
+        )
     # the Employee is the ERP site's, so its name isn't checked against the hub's
-    new_notification(
+    notice = new_notification(
         user,
         "Employee",
         row["employee"],
-        _("{0}{1} completes {2} at work today: joined {3}.").format(
-            row["name"],
-            where,
-            _("1 year") if row["years"] == 1 else _("{0} years").format(row["years"]),
-            frappe.format(row["date_of_joining"], "Date"),
-        ),
+        message,
         DASHBOARD_LINK,
         dedupe_key=key,
         ignore_links=True,
     )
+    # by email too (asked for on 2026-12-18): a notice goes by chat when chat is on and
+    # by email only otherwise, so with chat on it is emailed here as well; the person's
+    # own "email notifications" setting still decides
+    if notice and chat_is_on():
+        notice.send_reminder_email()
 
 
 def ensure_roles():
