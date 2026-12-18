@@ -12,6 +12,7 @@ import frappe
 from frappe import _
 from frappe.utils import (
     add_days,
+    add_months,
     cint,
     date_diff,
     flt,
@@ -21,6 +22,7 @@ from frappe.utils import (
     nowdate,
 )
 
+from helpdesk.api import hr_steps
 from helpdesk.api.hr_report import (
     HrMonth,
     employee_records,
@@ -49,6 +51,10 @@ CACHE_SECONDS = 300
 NOTICE_PREFIX = "work-anniversary"
 DASHBOARD_LINK = "/reports/hr-dashboard"
 LEVELS = ("Excellent", "Good", "Average", "Needs improvement")
+# a goal in one of these is no longer being worked on
+OPEN_GOAL_DONE = ("Completed", "Archived", "Closed")
+# pay periods on the payroll card's chart
+PAY_PERIODS = 6
 # every doctype read always has these
 STANDARD_FIELDS = {"name", "creation", "modified", "docstatus"}
 
@@ -78,6 +84,7 @@ def get_dashboard() -> dict:
         "currency": (erp or {}).get("currency"),
         "headcount": headcount(records, today) if records is not None else len(staff),
         "today_status": today_status(staff, on_leave, logged, today),
+        "week_hours": week_hours(staff, today),
         "leave": leave_overview(staff, month, erp, today),
         "departments": department_rows(rows, staff, on_leave, logged),
         "performance": performance(rows),
@@ -154,6 +161,14 @@ def logged_today(today) -> dict[str, float]:
     for row in logged_hours(today, today):
         hours[row["user"]] += flt(row["hours"])
     return {user: round(h, 1) for user, h in hours.items() if h}
+
+
+def week_hours(staff: dict, today) -> float:
+    """Hours the listed people logged from Monday to today (the Scoreboard's hours)."""
+    monday = add_days(today, -today.weekday())
+    return tidy(
+        sum(flt(r["hours"]) for r in logged_hours(monday, today) if r["user"] in staff)
+    )
 
 
 def today_status(staff: dict, on_leave: list[dict], logged: dict, today) -> dict:
@@ -503,7 +518,13 @@ def ensure_roles():
 
 # --- the ERP parts: read from HRMS on the ERP site ----------------------------------
 
-PARTS = ("recruitment", "payroll", "appraisals", "leave_requests")
+PARTS = (
+    "recruitment",
+    "payroll",
+    "appraisals",
+    "leave_requests",
+    *hr_steps.READERS,
+)
 
 
 @frappe.whitelist()
@@ -522,7 +543,7 @@ def get_part(part: str) -> dict:
             ),
         }
     key = cache_key(part)
-    cached = frappe.cache.get_value(key)
+    cached = frappe.cache.get_value(key, expires=True)
     if cached is not None:
         return cached
     try:
@@ -537,6 +558,8 @@ def get_part(part: str) -> dict:
         }
     except CRMError as e:
         return {"error": str(e)}
+    # the step pages open each record on the ERP site
+    answer["erp_url"] = client.base
     frappe.cache.set_value(key, answer, expires_in_sec=CACHE_SECONDS)
     return answer
 
@@ -549,14 +572,12 @@ def cache_key(part: str) -> str:
     return f"hr_dashboard:{part}:{active_division() or ''}"
 
 
-def remember_salary_access(erp: dict | None):
+def remember_salary_access(erp: dict | None) -> bool:
     """The ERP site's word on whether the person may see salaries, kept for the payroll
     part (which reads as the API user) so it needn't ask again."""
-    frappe.cache.set_value(
-        salary_key(),
-        bool((usable(erp).get("access") or {}).get("salaries")),
-        expires_in_sec=CACHE_SECONDS * 2,
-    )
+    allowed = bool((usable(erp).get("access") or {}).get("salaries"))
+    frappe.cache.set_value(salary_key(), allowed, expires_in_sec=CACHE_SECONDS * 2)
+    return allowed
 
 
 def salary_key() -> str:
@@ -564,11 +585,14 @@ def salary_key() -> str:
 
 
 def salary_access() -> bool:
-    allowed = frappe.cache.get_value(salary_key())
+    # expires=True: a miss kept in the request's local cache would hide the answer
+    # remembered just below, and refuse someone the ERP site lets see salaries
+    allowed = frappe.cache.get_value(salary_key(), expires=True)
     if allowed is None:
         today = getdate(nowdate())
-        remember_salary_access(erp_data(get_first_day(today), get_last_day(today), []))
-        allowed = frappe.cache.get_value(salary_key())
+        return remember_salary_access(
+            erp_data(get_first_day(today), get_last_day(today), [])
+        )
     return bool(allowed)
 
 
@@ -760,8 +784,9 @@ def hhmm(value) -> str | None:
 
 def payroll(site: HrSite, today) -> dict:
     """The latest pay period's salary slips (this month's, else the last with any):
-    gross, deductions and net, by department, against the period before."""
-    since = get_first_day(add_days(get_first_day(today), -40))
+    gross, deductions and net, by department, against the period before; the net pay of
+    the last six periods, and this month's additional salary entries."""
+    since = get_first_day(add_months(today, -(PAY_PERIODS - 1)))
     slips = site.rows(
         "Salary Slip",
         [
@@ -794,8 +819,9 @@ def payroll(site: HrSite, today) -> dict:
         and str(s["start_date"]) >= str(since)
     ]
     periods = sorted({str(s["start_date"]) for s in slips}, reverse=True)
+    additional = additional_salary(site, today)
     if not periods:
-        return {"period": None, "currency": None}
+        return {"period": None, "currency": None, "additional": additional}
     current = [s for s in slips if str(s["start_date"]) == periods[0]]
     before = [
         s for s in slips if len(periods) > 1 and str(s["start_date"]) == periods[1]
@@ -821,6 +847,16 @@ def payroll(site: HrSite, today) -> dict:
         "previous": {"start": periods[1], "slips": len(before), **totals(before)}
         if before
         else None,
+        "history": [
+            {
+                "start": start,
+                "net": totals([s for s in slips if str(s["start_date"]) == start])[
+                    "net"
+                ],
+            }
+            for start in reversed(periods[:PAY_PERIODS])
+        ],
+        "additional": additional,
         "by_department": sorted(
             (
                 {
@@ -837,6 +873,26 @@ def payroll(site: HrSite, today) -> dict:
     }
 
 
+def additional_salary(site: HrSite, today) -> int | None:
+    """Additional Salary entries (bonuses, arrears) for this month's payroll, not
+    cancelled; None when the site has none of them."""
+    first, last = get_first_day(today), get_last_day(today)
+    rows = site.rows(
+        "Additional Salary",
+        ["name", "payroll_date", "docstatus"],
+        [["payroll_date", "between", [str(first), str(last)]], ["docstatus", "<", 2]],
+    )
+    if rows is None:
+        return None
+    return sum(
+        1
+        for r in rows
+        if cint(r["docstatus"]) < 2
+        and r["payroll_date"]
+        and first <= getdate(r["payroll_date"]) <= last
+    )
+
+
 def totals(slips: list[dict]) -> dict:
     return {
         "gross": round(sum(flt(s["gross_pay"]) for s in slips), 2),
@@ -847,7 +903,8 @@ def totals(slips: list[dict]) -> dict:
 
 def appraisals(site: HrSite, today) -> dict:
     """The appraisal cycle under way (else the latest): each appraisal's status and final
-    score, and the averages by department."""
+    score, and the averages by department; with the goals past their end date and the
+    performance feedback still in draft."""
     cycles = site.rows(
         "Appraisal Cycle",
         ["name", "cycle_name", "start_date", "end_date", "status"],
@@ -858,8 +915,9 @@ def appraisals(site: HrSite, today) -> dict:
                 "HRMS on the ERP site has no appraisal cycles (HRMS 15 or later)."
             )
         }
+    follow_up = goals_and_feedback(site, today)
     if not cycles:
-        return {"cycle": None}
+        return {"cycle": None, **follow_up}
     cycle = sorted(
         cycles,
         key=lambda c: (c["status"] == "In Progress", str(c["start_date"] or "")),
@@ -877,6 +935,7 @@ def appraisals(site: HrSite, today) -> dict:
                 "appraisal_cycle",
                 "status",
                 "final_score",
+                "self_score",
                 "docstatus",
             ],
             [["appraisal_cycle", "=", cycle["name"]]],
@@ -906,6 +965,11 @@ def appraisals(site: HrSite, today) -> dict:
             "status": cycle["status"],
         },
         "count": len(rows),
+        "in_progress": sum(1 for r in rows if cint(r["docstatus"]) == 0),
+        "self_due": sum(
+            1 for r in rows if cint(r["docstatus"]) == 0 and not flt(r["self_score"])
+        ),
+        **follow_up,
         "by_status": dict(by_status),
         "average": round(sum(scores) / len(scores), 2) if scores else None,
         "by_department": sorted(
@@ -932,6 +996,34 @@ def appraisals(site: HrSite, today) -> dict:
             ),
             key=lambda r: (-(flt(r["final_score"]) or 0), r["employee_name"] or ""),
         ),
+    }
+
+
+def goals_and_feedback(site: HrSite, today) -> dict:
+    """Goals still open past their end date, and performance feedback not submitted;
+    None for either when the site has no such doctype."""
+    goals = site.rows(
+        "Goal",
+        ["name", "status", "end_date", "is_group"],
+        [["status", "not in", list(OPEN_GOAL_DONE)], ["end_date", "<", str(today)]],
+    )
+    feedback = site.rows(
+        "Employee Performance Feedback", ["name", "docstatus"], [["docstatus", "=", 0]]
+    )
+    return {
+        "goals_off_track": None
+        if goals is None
+        else sum(
+            1
+            for g in goals
+            if not cint(g["is_group"])
+            and g["status"] not in OPEN_GOAL_DONE
+            and g["end_date"]
+            and getdate(g["end_date"]) < today
+        ),
+        "feedback_open": None
+        if feedback is None
+        else sum(1 for f in feedback if cint(f["docstatus"]) == 0),
     }
 
 
@@ -999,4 +1091,5 @@ READERS = {
     "payroll": payroll,
     "appraisals": appraisals,
     "leave_requests": leave_requests,
+    **hr_steps.READERS,
 }

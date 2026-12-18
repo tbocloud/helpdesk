@@ -2,6 +2,7 @@
 import type { Tone } from "@/components/tone";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
+import type { RouteLocationRaw } from "vue-router";
 
 export {
   LEVEL_LABELS,
@@ -131,6 +132,8 @@ export type Dashboard = {
   };
   currency: string | null;
   headcount: number;
+  /** hours the listed people logged from Monday to today */
+  week_hours: number;
   today_status: {
     on_leave: number;
     half_day: number;
@@ -173,6 +176,15 @@ export type Dashboard = {
     rows: Anniversary[];
   };
   hr_people: number;
+};
+
+/** A chip on the dashboard's hero: a count worth a look today, linking to its step. */
+export type HeroChip = {
+  count: number | string;
+  text: string;
+  to: RouteLocationRaw;
+  /** something waiting on HR: amber, with an icon */
+  attention?: boolean;
 };
 
 /** What every ERP part may answer instead of its data. */
@@ -244,6 +256,10 @@ export type Payroll = PartProblem & {
       })
     | null;
   previous: (PayTotals & { start: string; slips: number }) | null;
+  /** the net pay of the last six periods, oldest first */
+  history?: { start: string; net: number }[];
+  /** this month's Additional Salary entries; null without the doctype */
+  additional?: number | null;
   by_department: {
     department: string;
     people: number;
@@ -260,11 +276,16 @@ export type Appraisals = PartProblem & {
     end_date: string | null;
     status: string | null;
   } | null;
-  count: number;
-  by_status: Record<string, number>;
-  average: number | null;
-  by_department: { department: string; average: number; rated: number }[];
-  rows: {
+  count?: number;
+  in_progress?: number;
+  self_due?: number;
+  /** null when the site has no Goal / Employee Performance Feedback */
+  goals_off_track: number | null;
+  feedback_open: number | null;
+  by_status?: Record<string, number>;
+  average?: number | null;
+  by_department?: { department: string; average: number; rated: number }[];
+  rows?: {
     employee: string;
     employee_name: string | null;
     department: string | null;
@@ -287,6 +308,20 @@ export type LeaveRequests = PartProblem & {
     posting_date: string | null;
     waiting_days: number | null;
   }[];
+};
+
+/**
+ * An employee journey step read from HRMS (helpdesk.api.hr_steps): its card's counts
+ * (null when the ERP site has no such doctype), its chart and its page's rows.
+ */
+export type StepPart = PartProblem & {
+  counts: Record<string, number | null>;
+  chart?: { label?: string; month?: string; value: number }[];
+  rows: Record<string, Record<string, any>[]>;
+  anniversaries?: Dashboard["anniversaries"];
+  hr_people?: number;
+  /** the ERP site, to open a record there */
+  erp_url?: string;
 };
 
 /** One employee on HR → Employee leave (helpdesk.api.hr_leave). */

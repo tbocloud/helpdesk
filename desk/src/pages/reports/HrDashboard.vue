@@ -1,50 +1,6 @@
 <template>
   <div class="flex h-full flex-col">
-    <LayoutHeader
-      :title="__('HR dashboard')"
-      :subtitle="
-        __(
-          'Who is in today, leave, hiring, payroll, timesheets and reviews, in one place.'
-        )
-      "
-    >
-      <template #right-header>
-        <Button
-          size="md"
-          variant="ghost"
-          :label="__('Refresh')"
-          :tooltip="__('Read everything again, from the hub and the ERP site')"
-          :loading="refreshing"
-          @click="refreshAll"
-        >
-          <template #icon
-            ><LucideRefreshCw class="size-[18px]" aria-hidden="true"
-          /></template>
-        </Button>
-        <!-- on a phone the link is its icon, so the title keeps its room -->
-        <Button
-          v-if="isMobileView"
-          size="md"
-          :label="__('Monthly HR report')"
-          :tooltip="__('Monthly HR report')"
-          :route="{ name: 'HrReport' }"
-        >
-          <template #icon
-            ><LucideFileUser class="size-[18px]" aria-hidden="true"
-          /></template>
-        </Button>
-        <Button
-          v-else
-          size="md"
-          :label="__('Monthly HR report')"
-          :route="{ name: 'HrReport' }"
-        >
-          <template #prefix
-            ><LucideFileUser class="size-[18px]" aria-hidden="true"
-          /></template>
-        </Button>
-      </template>
-    </LayoutHeader>
+    <LayoutHeader :title="__('HR dashboard')" />
 
     <div class="relative min-h-0 flex-1 overflow-y-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
@@ -59,90 +15,69 @@
           <Button size="sm" :label="__('Retry')" @click="dashboard.reload()" />
         </div>
 
-        <template v-else-if="dashboard.loading && !data">
-          <div
-            class="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-4"
-            aria-busy="true"
-            :aria-label="__('Loading')"
-          >
-            <div
-              v-for="i in 6"
-              :key="i"
-              class="h-28 animate-pulse rounded-xl bg-surface-gray-3"
-            />
-          </div>
-          <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
-            <div class="h-96 animate-pulse rounded-xl bg-surface-gray-3" />
-            <div
-              class="h-96 animate-pulse rounded-xl bg-surface-gray-3 xl:col-span-2"
-            />
-          </div>
-        </template>
-
+        <HrHero
+          v-if="dash"
+          :date-line="dateLine"
+          :chips="chips"
+          :refreshing="refreshing"
+          @refresh="refresh"
+        />
         <div
-          v-else-if="data"
-          class="flex flex-col gap-4 transition-opacity"
-          :class="dashboard.loading ? 'opacity-60' : ''"
-          :aria-busy="dashboard.loading"
+          v-else-if="!dashboard.error"
+          class="h-56 animate-pulse rounded-xl bg-surface-gray-3"
+          aria-busy="true"
+          :aria-label="__('Loading')"
+        />
+
+        <p
+          v-if="dash && !dash.erp.available"
+          class="flex items-start gap-2 rounded-xl bg-info-soft px-4 py-3 text-p-sm text-info"
+          role="status"
         >
-          <p
-            v-if="!data.erp.available"
-            class="flex items-start gap-2 rounded-xl bg-info-soft px-4 py-3 text-p-sm text-info"
-            role="status"
-          >
-            <LucideInfo class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            {{
-              __(
-                "Leave, timesheets and scores are the hub's. Employees, departments, joining dates and leave balances come from the ERP site, which didn't answer: {0}",
-                data.erp.reason ?? ""
-              )
-            }}
-          </p>
+          <LucideInfo class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          {{
+            __(
+              "Leave, timesheets and scores are the hub's. Employees, departments, joining dates and leave balances come from the ERP site, which didn't answer: {0}",
+              dash.erp.reason ?? ""
+            )
+          }}
+        </p>
 
-          <div
-            class="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-4"
-          >
-            <StatTile v-for="tile in tiles" :key="tile.label" v-bind="tile" />
-          </div>
-
-          <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
-            <HrTodayCard
-              :status="data.today_status"
-              :today="data.today"
-              :working-day="data.working_day"
-            />
-            <HrLeaveCard
-              class="xl:col-span-2"
-              :leave="data.leave"
-              :requests="part(leaveRequests)"
-              @retry="leaveRequests.reload()"
-            />
-          </div>
-
-          <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
-            <HrRecruitmentCard
-              class="xl:col-span-2"
-              :part="part(recruitment)"
-              @retry="recruitment.reload()"
-            />
-            <HrAnniversariesCard
-              :anniversaries="data.anniversaries"
-              :hr-people="data.hr_people"
-            />
-          </div>
-
-          <HrDepartmentsCard :departments="data.departments" />
-
-          <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
-            <HrPerformanceCard
-              class="xl:col-span-2"
-              :performance="data.performance"
-              :appraisals="part(appraisals)"
-              @retry="appraisals.reload()"
-            />
-            <HrPayrollCard :part="part(payroll)" @retry="payroll.reload()" />
-          </div>
+        <div class="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-4">
+          <StatTile v-for="tile in tiles" :key="tile.label" v-bind="tile" />
         </div>
+
+        <HrJourney />
+
+        <section
+          v-for="phase in PHASES"
+          :key="phase.key"
+          class="flex flex-col gap-3"
+          :aria-labelledby="`hr-phase-${phase.key}`"
+        >
+          <div
+            class="mt-2 flex flex-wrap items-center gap-3"
+            :style="{ '--accent': `var(--cc-${phase.accent})` }"
+          >
+            <h2
+              :id="`hr-phase-${phase.key}`"
+              class="cc-fill rounded-full px-3 py-1 text-xs font-bold uppercase tracking-[0.08em] text-[color:var(--cc-card)]"
+            >
+              {{ phase.label }}
+            </h2>
+            <p class="text-sm text-ink-gray-6">{{ phase.description }}</p>
+          </div>
+          <div class="grid grid-cols-1 gap-4" :class="GRID[phase.key]">
+            <HrStepCard
+              v-for="step in STEPS.filter((s) => s.phase === phase.key)"
+              :key="step.key"
+              :step="step"
+              :ctx="ctx"
+              :wide="phase.key === 'hire'"
+              @retry="step.part && resources[step.part].reload()"
+            />
+          </div>
+        </section>
       </div>
     </div>
   </div>
@@ -151,116 +86,126 @@
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import StatTile from "@/components/StatTile.vue";
-import { useScreenSize } from "@/composables/screen";
+import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { Button, call, createResource } from "frappe-ui";
-import { computed, ref } from "vue";
+import { Button, dayjs } from "frappe-ui";
+import { computed } from "vue";
 import LucideBriefcaseBusiness from "~icons/lucide/briefcase-business";
-import LucideCake from "~icons/lucide/cake";
-import LucideCalendarClock from "~icons/lucide/calendar-clock";
-import LucideFileUser from "~icons/lucide/file-user";
+import LucideCalendarCheck from "~icons/lucide/calendar-check";
+import LucideCheck from "~icons/lucide/check";
+import LucideClock from "~icons/lucide/clock";
 import LucideInfo from "~icons/lucide/info";
 import LucidePlane from "~icons/lucide/plane";
-import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideUsers from "~icons/lucide/users";
-import LucideWallet from "~icons/lucide/wallet";
-import HrAnniversariesCard from "./hr-dashboard/HrAnniversariesCard.vue";
-import HrDepartmentsCard from "./hr-dashboard/HrDepartmentsCard.vue";
-import HrLeaveCard from "./hr-dashboard/HrLeaveCard.vue";
-import HrPayrollCard from "./hr-dashboard/HrPayrollCard.vue";
-import HrPerformanceCard from "./hr-dashboard/HrPerformanceCard.vue";
-import HrRecruitmentCard from "./hr-dashboard/HrRecruitmentCard.vue";
-import HrTodayCard from "./hr-dashboard/HrTodayCard.vue";
-import {
-  moneyText,
-  type Appraisals,
-  type Dashboard,
-  type LeaveRequests,
-  type Payroll,
-  type Recruitment,
+import HrHero from "./hr-dashboard/HrHero.vue";
+import HrJourney from "./hr-dashboard/HrJourney.vue";
+import HrStepCard from "./hr-dashboard/HrStepCard.vue";
+import type {
+  HeroChip,
+  LeaveRequests,
+  Recruitment,
 } from "./hr-dashboard/hrDashboard";
+import { hrStepRoute } from "./hr-dashboard/hrStepRoutes";
+import {
+  atWork,
+  PHASES,
+  STEP_PARTS,
+  STEPS,
+  type PhaseKey,
+  type StepContext,
+} from "./hr-dashboard/hrSteps";
+import { useHrData } from "./hr-dashboard/useHrData";
 
-const { isMobileView } = useScreenSize();
+// the phases' cards side by side, as many as fit
+const GRID: Record<PhaseKey, string> = {
+  hire: "lg:grid-cols-2",
+  work: "md:grid-cols-2 2xl:grid-cols-4",
+  grow: "md:grid-cols-2 xl:grid-cols-3",
+  exit: "md:grid-cols-2 xl:grid-cols-3",
+};
 
-const dashboard = createResource({
-  url: "helpdesk.api.hr_dashboard.get_dashboard",
-  auto: true,
-  onSuccess: () => {
-    // the dashboard call settles who may see salaries; payroll asks after it
-    if (!payroll.data && !payroll.loading) payroll.fetch();
-  },
-});
-const data = computed(() => dashboard.data as Dashboard | undefined);
+const auth = useAuthStore();
+const { dashboard, dash, resources, state, refresh, refreshing } =
+  useHrData(STEP_PARTS);
+const ctx = computed<StepContext>(() => ({
+  dash: dash.value,
+  parts: state.value,
+}));
 
-/** One ERP part, read on its own so a slow or refused one holds nothing else up. */
-function erpPart(name: string, auto = true) {
-  return createResource({
-    url: "helpdesk.api.hr_dashboard.get_part",
-    params: { part: name },
-    auto,
-  });
-}
-const recruitment = erpPart("recruitment");
-const leaveRequests = erpPart("leave_requests");
-const appraisals = erpPart("appraisals");
-const payroll = erpPart("payroll", false);
-
-// what a card needs of a part: plain values, so the card stays a dumb view
-function part<T>(r: ReturnType<typeof erpPart>) {
-  return {
-    loading: r.loading as boolean,
-    error: r.error as unknown,
-    data: (r.data ?? null) as T | null,
-  };
+/** A part's data once it answered (not an error, not missing). */
+function answered<T>(part: string) {
+  const d = state.value[part]?.data;
+  return d && !d.error && !d.missing ? (d as T) : null;
 }
 
-const recruitmentData = computed(() => {
-  const d = recruitment.data as Recruitment | undefined;
-  return d && !d.error && !d.missing ? d : null;
-});
-const payrollData = computed(() => {
-  const d = payroll.data as Payroll | undefined;
-  return d && !d.error && !d.missing && !d.restricted ? d : null;
+const dateLine = computed(() => {
+  const day = dayjs(dash.value?.today).format("dddd, D MMMM YYYY");
+  if (!auth.divisions.length) return day;
+  const division = auth.divisions.find((d) => d.name === auth.activeDivision);
+  return `${day} · ${division?.division_name ?? __("All divisions")}`;
 });
 
-const tiles = computed(() => {
-  const d = data.value;
+const waiting = computed(
+  () => answered<LeaveRequests>("leave_requests")?.rows.length ?? null
+);
+
+const chips = computed<HeroChip[]>(() => {
+  const d = dash.value;
   if (!d) return [];
   const t = d.today_status;
-  const r = recruitmentData.value?.totals;
-  const pay = payrollData.value;
-  const anniversaries = d.anniversaries.rows;
-  const todays = anniversaries.filter((a) => a.in_days === 0).length;
+  const anniversaries = d.anniversaries.rows.length;
+  const out: HeroChip[] = [
+    {
+      count: atWork(d) ?? 0,
+      text: __("people at work today"),
+      to: { name: hrStepRoute("attendance") },
+    },
+  ];
+  if (waiting.value)
+    out.push({
+      count: waiting.value,
+      text:
+        waiting.value === 1
+          ? __("leave request to approve")
+          : __("leave requests to approve"),
+      to: { name: hrStepRoute("leave") },
+      attention: true,
+    });
+  if (d.working_day && t.not_logged)
+    out.push({
+      count: t.not_logged,
+      text: __("timesheets not logged"),
+      to: { name: hrStepRoute("timesheets") },
+    });
+  if (anniversaries)
+    out.push({
+      count: anniversaries,
+      text:
+        anniversaries === 1
+          ? __("work anniversary coming up")
+          : __("work anniversaries coming up"),
+      to: { name: hrStepRoute("employees") },
+    });
+  return out;
+});
+
+const pct = (part: number, whole: number) =>
+  whole ? Math.round((part * 100) / whole) : 0;
+
+const tiles = computed(() => {
+  const d = dash.value;
+  const t = d?.today_status;
+  const listed = t ? t.logged + t.not_logged + t.half_day + t.on_leave : 0;
+  const present = atWork(d) ?? 0;
+  const sheets = t ? t.logged + t.not_logged : 0;
+  const r = answered<Recruitment>("recruitment")?.totals;
+  const loading = !d;
   return [
     {
-      label: __("Employees"),
-      value: d.headcount,
-      sub:
-        d.erp.employees_from === "erp"
-          ? __("Active, on the ERP site")
-          : __("Active agents"),
-      icon: LucideUsers,
-      hint: __(
-        "Active Employee records on the ERP site, else the hub's active agents."
-      ),
-    },
-    {
-      label: __("On leave today"),
-      value: t.on_leave + t.half_day,
-      sub: t.half_day
-        ? __("{0} on a half day", String(t.half_day))
-        : d.working_day
-        ? __("{0} at work", String(d.headcount - t.on_leave))
-        : __("A day off"),
-      icon: LucidePlane,
-      hint: __(
-        "Approved leave covering today (synced from the ERP site every hour)."
-      ),
-    },
-    {
       label: __("Open roles"),
-      value: r ? r.openings : recruitment.loading ? "…" : "—",
+      value: r ? r.openings : "—",
+      loading: !r && !!state.value.recruitment?.loading,
       sub: r
         ? __(
             "{0} vacancies, {1} applicants",
@@ -272,63 +217,76 @@ const tiles = computed(() => {
       hint: __(
         "Job Openings that are open on the ERP site, with their planned vacancies."
       ),
+      to: { name: hrStepRoute("recruitment") },
     },
     {
-      label: __("Interviews this week"),
-      value: r ? r.interviews_this_week : recruitment.loading ? "…" : "—",
-      sub: r
-        ? __("{0} scheduled in all", String(r.interviews_upcoming))
-        : __("From HRMS"),
-      icon: LucideCalendarClock,
+      label: __("Employees"),
+      value: d?.headcount ?? "—",
+      loading,
+      sub:
+        d?.erp.employees_from === "erp"
+          ? __("Active, on the ERP site")
+          : __("Active agents"),
+      icon: LucideUsers,
+      hint: __(
+        "Active Employee records on the ERP site, else the hub's active agents."
+      ),
+      to: { name: hrStepRoute("employees") },
+    },
+    {
+      label: __("Present today"),
+      value: `${present} / ${listed}`,
+      loading,
+      meter: pct(present, listed),
+      tone: "success" as const,
+      sub: d?.working_day
+        ? __("{0}% of headcount", String(pct(present, listed)))
+        : __("A day off"),
+      icon: LucideCheck,
+      iconTone: "success" as const,
+      hint: __("Everyone listed who isn't on leave all day today."),
+      to: { name: hrStepRoute("attendance") },
+    },
+    {
+      label: __("On leave today"),
+      value: t ? t.on_leave + t.half_day : "—",
+      loading,
+      sub: t?.half_day
+        ? __("{0} on a half day", String(t.half_day))
+        : t?.on_leave
+        ? __("Back on the next working day")
+        : __("Everyone is in today"),
+      icon: LucidePlane,
       iconTone: "info" as const,
       hint: __(
-        "Interviews from today to a week ahead that haven't happened yet."
+        "Approved leave covering today (synced from the ERP site every hour)."
       ),
+      to: { name: hrStepRoute("leave") },
     },
     {
-      label: __("Net pay"),
-      value: pay?.period
-        ? moneyText(pay.period.net, pay.currency)
-        : payroll.loading
-        ? "…"
-        : (payroll.data as Payroll | undefined)?.restricted
-        ? __("HR only")
-        : "—",
-      sub: pay?.period
-        ? __("{0} slips", String(pay.period.slips))
-        : __("Latest pay period"),
-      icon: LucideWallet,
-      iconTone: "success" as const,
-      hint: __(
-        "The net pay of the latest pay period's salary slips on the ERP site."
-      ),
+      label: __("Leave to approve"),
+      value: waiting.value ?? "—",
+      loading: waiting.value == null && !!state.value.leave_requests?.loading,
+      sub: __("Waiting for approval on the ERP site"),
+      icon: LucideClock,
+      iconTone: (waiting.value ? "warning" : "neutral") as
+        | "warning"
+        | "neutral",
+      hint: __("Leave Applications still open on the ERP site."),
+      to: { name: hrStepRoute("leave") },
     },
     {
-      label: __("Anniversaries"),
-      value: anniversaries.length,
-      sub: todays ? __("{0} today", String(todays)) : __("In the next 30 days"),
-      icon: LucideCake,
-      hint: __(
-        "Work anniversaries from today to 30 days ahead, from the joining dates."
-      ),
+      label: __("Timesheets logged"),
+      value: t ? `${t.logged} / ${sheets}` : "—",
+      loading,
+      meter: pct(t?.logged ?? 0, sheets),
+      tone: "info" as const,
+      sub: __("{0}% logged so far today", String(pct(t?.logged ?? 0, sheets))),
+      icon: LucideCalendarCheck,
+      iconTone: "info" as const,
+      hint: __("People at work today who have logged time today."),
+      to: { name: hrStepRoute("timesheets") },
     },
   ];
 });
-
-const refreshing = ref(false);
-async function refreshAll() {
-  refreshing.value = true;
-  try {
-    await call("helpdesk.api.hr_dashboard.refresh");
-    await Promise.allSettled([
-      dashboard.reload(),
-      recruitment.reload(),
-      leaveRequests.reload(),
-      appraisals.reload(),
-      payroll.reload(),
-    ]);
-  } finally {
-    refreshing.value = false;
-  }
-}
 </script>
