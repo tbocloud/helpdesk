@@ -84,11 +84,17 @@ class HDContentSettings(Document):
                     )
 
     def validate_alert_emails(self):
-        for email in self.get_alert_emails():
+        for email in self.get_alert_emails() + self.email_list(
+            self.all_approvals_emails
+        ):
             validate_email_address(email, throw=True)
 
     def get_alert_emails(self) -> list[str]:
-        raw = (self.alert_emails or "").replace(",", "\n")
+        return self.email_list(self.alert_emails)
+
+    @staticmethod
+    def email_list(raw: str | None) -> list[str]:
+        raw = (raw or "").replace(",", "\n")
         return [e.strip() for e in raw.splitlines() if e.strip()]
 
     def get_alert_recipients(self) -> set[str]:

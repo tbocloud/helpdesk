@@ -596,6 +596,8 @@ _("Content Calendar") }}{% endblock %} {% block style %}
       // sent back to the team: changes asked for, or the manager's outright rejection
       const SENT_BACK = ["Changes Requested", "Manager Rejected"];
       const accountLabel = (a) => (DATA.account_labels || {})[a] || a;
+      // whoever only sent a post for approval follows it; the managers decide on it
+      const decides = (p) => p.status === AWAITING && (!MANAGER || p.can_decide);
       const STATUS = {
         "Internal Review": { label: {{ _('Awaiting your approval')|tojson }}, tone: "warning", icon: "clock" },
         "Manager Approved": { label: {{ _('Approved')|tojson }}, tone: "info", icon: "check" },
@@ -641,9 +643,13 @@ _("Content Calendar") }}{% endblock %} {% block style %}
       const clientKey = (p) => p.branch || p.customer;
       const clients = MANAGER ? [...new Set(posts.map(clientKey).filter(Boolean))].sort() : [];
       let client = "all";
+      // and from several senders: who sent it for approval
+      const senders = MANAGER ? [...new Set(posts.map((p) => p.sent_by).filter(Boolean))].sort() : [];
+      let sender = "all";
+      const bySender = () => posts.filter((p) => sender === "all" || p.sent_by === sender);
 
       function inMonth() {
-        return posts.filter((p) =>
+        return bySender().filter((p) =>
           (month === "all" || monthKey(p) === month) && (client === "all" || clientKey(p) === client));
       }
 
@@ -652,8 +658,8 @@ _("Content Calendar") }}{% endblock %} {% block style %}
         // once the last post in a filter is decided, show them all instead of an empty list
         if (filter !== "all" && !scoped.some(FILTERS.find((f) => f.key === filter).match)) filter = "all";
         const visible = scoped.filter(FILTERS.find((f) => f.key === filter).match);
-        const awaitingAll = posts.filter((p) => p.status === AWAITING).length;
-        const awaitingVisible = visible.filter((p) => p.status === AWAITING);
+        const awaitingAll = posts.filter(decides).length;
+        const awaitingVisible = visible.filter(decides);
         for (const name of [...selected]) {
           if (!awaitingVisible.some((p) => p.name === name)) selected.delete(name);
         }
@@ -702,8 +708,14 @@ _("Content Calendar") }}{% endblock %} {% block style %}
               ${MANAGER ? `
                 <label class="sr-only" for="sel-client">{{ _("Customer") }}</label>
                 <select class="select" id="sel-client">
-                  <option value="all" ${client === "all" ? "selected" : ""}>{{ _("All customers") }} (${posts.length})</option>
-                  ${clients.map((c) => `<option value="${esc(c)}" ${c === client ? "selected" : ""}>${esc(c)} (${posts.filter((p) => clientKey(p) === c).length})</option>`).join("")}
+                  <option value="all" ${client === "all" ? "selected" : ""}>{{ _("All customers") }} (${bySender().length})</option>
+                  ${clients.map((c) => `<option value="${esc(c)}" ${c === client ? "selected" : ""}>${esc(c)} (${bySender().filter((p) => clientKey(p) === c).length})</option>`).join("")}
+                </select>` : ""}
+              ${senders.length > 1 ? `
+                <label class="sr-only" for="sel-sender">{{ _("Sent by") }}</label>
+                <select class="select" id="sel-sender">
+                  <option value="all" ${sender === "all" ? "selected" : ""}>{{ _("Sent by anyone") }} (${posts.length})</option>
+                  ${senders.map((n) => `<option value="${esc(n)}" ${n === sender ? "selected" : ""}>${esc(n)} (${posts.filter((p) => p.sent_by === n).length})</option>`).join("")}
                 </select>` : ""}
             </div>
             <div class="chips" role="group" aria-label={{ _('Filter posts')|tojson }}>
@@ -746,11 +758,13 @@ _("Content Calendar") }}{% endblock %} {% block style %}
         const rejected = MANAGER && p.manager_decision === "Rejected";
         const s = rejected
           ? { label: {{ _('Rejected')|tojson }}, tone: "danger", icon: "x" }
-          : STATUS[p.status] || { label: p.status, tone: "info", icon: "clock" };
+          : p.status === AWAITING && !decides(p)
+            ? { label: {{ _('Waiting for the manager')|tojson }}, tone: "warning", icon: "clock" }
+            : STATUS[p.status] || { label: p.status, tone: "info", icon: "clock" };
         const tint = APPROVED.includes(p.status) || p.status === "Published"
           ? "tone-success"
           : SENT_BACK.includes(p.status) ? "tone-danger" : "";
-        const awaiting = p.status === AWAITING;
+        const awaiting = decides(p);
         const images = (p.images || []).map((f, i) => `
           <div class="shot">
             <button type="button" class="shot-img" data-view="${esc(p.name)}" data-index="${i}" aria-label="{{ _('View full size') }}: ${esc(p.title)} ${i + 1}">
@@ -763,7 +777,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
             <div class="post-hd">
               <div class="grow">
                 <h3 class="post-title" id="t-${esc(p.name)}">${esc(p.title)}</h3>
-                <p class="meta">${MANAGER ? `${esc(p.branch || p.customer)} · ` : ""}${esc(p.platforms || p.channel)} · ${esc(p.format || "")}${p.publish_on ? ` · <span class="num">${esc(timeLabel(p.publish_on))}</span>` : ""}</p>
+                <p class="meta">${MANAGER ? `${esc(p.branch || p.customer)} · ` : ""}${MANAGER && p.sent_by ? `{{ _("Sent by") }} ${esc(p.sent_by)} · ` : ""}${esc(p.platforms || p.channel)} · ${esc(p.format || "")}${p.publish_on ? ` · <span class="num">${esc(timeLabel(p.publish_on))}</span>` : ""}</p>
               </div>
               <span class="pill ${s.tone}">${icon(s.icon)} ${esc(s.label)}</span>
             </div>
@@ -842,6 +856,7 @@ _("Content Calendar") }}{% endblock %} {% block style %}
         on("sel-customer", "change", (e) => { location.href = "?customer=" + encodeURIComponent(e.target.value); });
         on("sel-month", "change", (e) => { month = e.target.value; render(); });
         on("sel-client", "change", (e) => { client = e.target.value; render(); });
+        on("sel-sender", "change", (e) => { sender = e.target.value; render(); });
         on("b-prev", "click", () => { month = months[months.indexOf(month) - 1]; render(); });
         on("b-next", "click", () => { month = months[months.indexOf(month) + 1]; render(); });
         on("b-show-review", "click", () => { filter = "review"; month = "all"; render(); });
