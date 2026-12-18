@@ -324,8 +324,8 @@ def get_conversation(name: str) -> dict:
             for m in messages
         ],
         "can_move_to_support": bool(row.hd_ticket) and not row.spam,
-        # a chat without a ticket is closed, or given back to the AI, here (one with a ticket
-        # goes with its ticket)
+        # a chat without a ticket is closed here (one with a ticket goes with its ticket); a
+        # chat is given back to the AI here, with its ticket or without (_may_give_back)
         "can_close": not row.hd_ticket and row.status != "Resolved",
         "can_give_back": _may_give_back(chat),
         "spam": _spam_card(row),
@@ -1007,9 +1007,10 @@ def _take_over(chat):
         )
 
 
-# --- a chat without a ticket: closed, or given back to the AI, from Messages ------------------------
-# (a chat that came before its Channels row was ticked, or while not every conversation gets a
-# ticket; one with a ticket is closed on its ticket)
+# --- a chat closed, or given back to the AI, from Messages -------------------------------------------
+# (closed here: a chat without a ticket, one that came before its Channels row was ticked, or while
+# not every conversation gets a ticket; one with a ticket is closed on its ticket. Given back to
+# the AI: one without a ticket, or a Messages chat with its ticket, the owner, 18 Dec 2026)
 
 
 def _no_ticket(chat):
@@ -1018,25 +1019,47 @@ def _no_ticket(chat):
 
 
 def _may_give_back(chat) -> bool:
-    """A chat without a ticket that a person has, where the AI may answer: its inbox's AI
-    replies, the AI's first reply and the AI set up, as the bridge's first answer needs. A
-    Messages chat's only AI is the receptionist, which answers on the Messages ticket the next
-    message opens: purposes and the tickets on (the owner, 17 Dec 2026)."""
+    """A chat that a person has, where the AI may answer: its inbox's AI replies, the AI's first
+    reply and the AI set up, as the bridge's first answer needs. A Messages chat's only AI is the
+    receptionist: purposes and the tickets on (the owner, 17 Dec 2026). Without a ticket, it
+    answers on the Messages ticket the next message opens; with its ticket, on that ticket, while
+    its purpose lets it (_receptionist_answers)."""
     from helpdesk.chatwoot_bridge import is_ai_configured
 
     row, settings = chat.row, chat.settings
-    return (
-        not row.hd_ticket
-        and row.status == "Open"
+    if not (
+        row.status == "Open"
         and not chat_messages.is_spam(row)
         and bool(chat.sender.can_answer_as_ai)
         and chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
         and bool(cint(settings.get("ai_first_reply")))
         and is_ai_configured()
-        and (
-            not chat_messages.row_in_messages(settings, row)
-            or inbox_purposes.for_chats(settings)
-        )
+    ):
+        return False
+    in_messages = chat_messages.row_in_messages(settings, row)
+    if not row.hd_ticket:
+        return not in_messages or inbox_purposes.for_chats(settings)
+    return in_messages and _receptionist_answers(chat)
+
+
+def _receptionist_answers(chat) -> bool:
+    """Whether the AI receptionist answers this Messages chat's next message on its ticket once
+    the chat is the AI's (ai_receptionist.take_turn): purposes and the tickets on; not mail (the
+    AI only drafts there); not moved to Support; and its purpose (the fallback's while the AI is
+    unsure of it) one whose AI answers by itself. Off or Suggest would hand it straight back to
+    a person; spam is closed."""
+    if (
+        not inbox_purposes.for_chats(chat.settings)
+        or mail_channel.is_mail(chat.row)
+        or chat.in_support()
+        or ai_receptionist.stopped(chat)
+    ):
+        return False
+    purpose = ai_receptionist.purpose_of(chat)
+    return bool(
+        purpose
+        and purpose.ai_mode == inbox_purposes.AUTOMATIC
+        and purpose.routing != inbox_purposes.SPAM
     )
 
 
@@ -1062,19 +1085,19 @@ def close_chat(name: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 @agent_only
 def give_back_to_ai(name: str) -> dict:
-    """ "Back to the AI": a chat without a ticket that a person has goes back to the AI, which
-    answers the customer's next message."""
+    """ "Back to the AI": a chat that a person has goes back to the AI, which answers the next
+    message. A chat with its ticket keeps the ticket and its people: the AI answers on it, and
+    when it hands over, the ticket's people have the chat again."""
     _require_use()
     chat = _chat(name)
-    _no_ticket(chat)
     if chat.row.status != "Open":
         frappe.throw(_("Only a chat with a person goes back to the AI."))
     if not _may_give_back(chat):
         frappe.throw(
             _(
                 "The AI doesn't answer this chat: its inbox's AI replies are off, the AI's "
-                "first reply is off, the AI isn't set up, or Read each chat's purpose or A "
-                "ticket for every conversation is off."
+                "first reply is off, the AI isn't set up, Read each chat's purpose or A "
+                "ticket for every conversation is off, or its purpose's AI isn't Automatic."
             )
         )
     if (
@@ -1084,6 +1107,23 @@ def give_back_to_ai(name: str) -> dict:
         frappe.throw(_("TBO Chat didn't give the chat back. Try again in a moment."))
     # a fresh count: else an AI that handed over after its replies would hand over again at once
     chat.set_values({"status": "Pending", "ai_reply_count": 0})
+    if chat.row.hd_ticket:
+        # the ticket's people see why the AI talks on their ticket
+        frappe.get_doc(
+            {
+                "doctype": "HD Ticket Comment",
+                "reference_ticket": str(chat.row.hd_ticket),
+                "content": "<p>{}</p>".format(
+                    html.escape(
+                        _(
+                            "{0} gave the chat back to the AI. It answers the next message, "
+                            "and hands the chat back here when it can't help."
+                        ).format(get_fullname())
+                    )
+                ),
+                "commented_by": frappe.session.user,
+            }
+        ).insert(ignore_permissions=True)
     return {"state": STATES["Pending"]}
 
 
