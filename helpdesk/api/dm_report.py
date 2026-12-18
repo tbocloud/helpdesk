@@ -1050,9 +1050,7 @@ class Money:
             .left_join(Project)
             .on(Project.name == Lead.project)
             .select(Project.customer, Lead.name)
-            .where(
-                Lead.submitted_on[f"{self.first} 00:00:00" : f"{self.last} 23:59:59"]
-            )
+            .where(Lead.submitted_on[f"{self.first} 00:00:00":f"{self.last} 23:59:59"])
             .where(Lead.status != "Ignored")
             .run(as_dict=True)
         )
