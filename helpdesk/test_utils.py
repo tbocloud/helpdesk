@@ -1951,7 +1951,7 @@ def give_teams_chat(user: str, conversation_id: str | None = None) -> str:
 
 def bot_cards(test_case, conversation: str) -> list[dict]:
     """What the faked TBO Copilot bot (enable_teams_bot) posted in one conversation, a person's
-    chat or a channel: each message's first text and its links."""
+    chat or a channel: each message's text and its links."""
     cards = []
     for method, _url, path, body in test_case.bot_calls:
         if method != "POST" or path != f"/v3/conversations/{conversation}/activities":
@@ -1962,7 +1962,13 @@ def bot_cards(test_case, conversation: str) -> list[dict]:
         content = body["attachments"][0]["content"]
         cards.append(
             {
-                "text": content["body"][0]["text"],
+                # each paragraph and point is its own TextBlock (teams.text_blocks):
+                # read back as one text, a line each
+                "text": "\n".join(
+                    block["text"]
+                    for block in content["body"]
+                    if block.get("type") == "TextBlock"
+                ),
                 "links": [
                     a["url"]
                     for a in content.get("actions") or []
