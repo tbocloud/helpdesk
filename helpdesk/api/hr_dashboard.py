@@ -81,6 +81,7 @@ def get_dashboard() -> dict:
     rows = month.person_rows(staff, erp)
     on_leave = leave_today(staff, today, erp)
     logged = logged_today(today)
+    signed_in = signed_in_today(today)
     return {
         "today": str(today),
         "working_day": bool(max_hours(today)),
@@ -88,7 +89,7 @@ def get_dashboard() -> dict:
         "erp": {**erp_status(erp), "employees_from": employees_source(erp, records)},
         "currency": (erp or {}).get("currency"),
         "headcount": headcount(records, today) if records is not None else len(staff),
-        "today_status": today_status(staff, on_leave, logged, today),
+        "today_status": today_status(staff, on_leave, logged, signed_in, today),
         "week_hours": week_hours(staff, today),
         "leave": leave_overview(staff, month, erp, today),
         "departments": department_rows(rows, staff, on_leave, logged),
@@ -174,6 +175,18 @@ def logged_today(today) -> dict[str, float]:
     return {user: round(h, 1) for user, h in hours.items() if h}
 
 
+def signed_in_today(today) -> set[str]:
+    """Users seen on the hub today: Frappe sets User.last_active at sign-in and at least
+    every ten minutes while a session is in use, so someone who stayed signed in from an
+    earlier day counts too."""
+    rows = frappe.qb.get_query(
+        "User",
+        fields=["name"],
+        filters={"enabled": 1, "last_active": (">=", today)},
+    ).run(as_dict=True)
+    return {row.name for row in rows}
+
+
 def week_hours(staff: dict, today) -> float:
     """Hours the listed people logged from Monday to today (the Scoreboard's hours)."""
     monday = add_days(today, -today.weekday())
@@ -182,14 +195,18 @@ def week_hours(staff: dict, today) -> float:
     )
 
 
-def today_status(staff: dict, on_leave: list[dict], logged: dict, today) -> dict:
-    """Today's ring: on leave all day, on a half day, logged time, not logged yet."""
+def today_status(
+    staff: dict, on_leave: list[dict], logged: dict, signed_in: set[str], today
+) -> dict:
+    """Today's ring: on leave all day, on a half day, logged time, not logged yet; and who
+    is present: everyone listed who signed in to the hub today and isn't on leave all day."""
     away = {r["user"] for r in on_leave if not r["half_day"]}
     half = {r["user"] for r in on_leave if r["half_day"]}
     listed = set(staff)
     logged_in = {u for u in logged if u in listed and u not in away}
     others = listed - away - half - logged_in
     return {
+        "present": len((listed & signed_in) - away),
         "on_leave": len(away),
         "half_day": len(half),
         "logged": len(logged_in),

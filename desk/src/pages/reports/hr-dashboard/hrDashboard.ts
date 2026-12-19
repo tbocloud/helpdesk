@@ -135,6 +135,8 @@ export type Dashboard = {
   /** hours the listed people logged from Monday to today */
   week_hours: number;
   today_status: {
+    /** Listed people who signed in to the hub today and aren't on leave all day. */
+    present: number;
     on_leave: number;
     half_day: number;
     logged: number;
