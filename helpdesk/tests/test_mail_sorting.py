@@ -6,6 +6,7 @@ ticket: notices ignored, support in Support, the rest in Messages by its purpose
 
 Mail comes in as the mailbox hands it to Frappe (CustomInboundMail with a raw mail)."""
 
+import html
 from email.message import EmailMessage
 from unittest.mock import patch
 
@@ -269,7 +270,10 @@ class TestWhereAMailGoes(SortingCase):
                 communication, _ai = self.take(read, subject=f"Question {read}")
                 ticket = self.ticket_of(communication)
                 self.assertEqual(ticket.custom_section, "Support")
-                self.assertIn("couldn't read", get_ticket_comments(ticket.name)[0])
+                # the comment is saved as HTML: its apostrophe may come back as &apos;
+                self.assertIn(
+                    "couldn't read", html.unescape(get_ticket_comments(ticket.name)[0])
+                )
 
     def test_a_broken_ai_is_asked_once_per_fetch(self):
         self.take(Exception("the AI is down"), subject="One")
