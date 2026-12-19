@@ -199,14 +199,19 @@ def today_status(
     staff: dict, on_leave: list[dict], logged: dict, signed_in: set[str], today
 ) -> dict:
     """Today's ring: on leave all day, on a half day, logged time, not logged yet; and who
-    is present: everyone listed who signed in to the hub today and isn't on leave all day."""
+    is present: everyone listed who signed in to the hub today and isn't on leave all day.
+    Not present is everyone else who isn't on leave, an employee without a hub account
+    included (`has_account` false), since they can't sign in."""
     away = {r["user"] for r in on_leave if not r["half_day"]}
     half = {r["user"] for r in on_leave if r["half_day"]}
     listed = set(staff)
     logged_in = {u for u in logged if u in listed and u not in away}
     others = listed - away - half - logged_in
+    present = (listed & signed_in) - away
     return {
-        "present": len((listed & signed_in) - away),
+        "present": len(present),
+        "present_people": people_list(staff, present, half),
+        "not_present_people": people_list(staff, listed - present - away - half),
         "on_leave": len(away),
         "half_day": len(half),
         "logged": len(logged_in),
@@ -225,6 +230,26 @@ def today_status(
             key=lambda p: p["name"],
         ),
     }
+
+
+def people_list(
+    staff: dict, users: set[str], half: set[str] = frozenset()
+) -> list[dict]:
+    """`users` by name, each with their department, whether they are on a half day, and
+    whether they have a hub account (a staff key of `employee:<id>` has none)."""
+    return sorted(
+        (
+            {
+                "user": u,
+                "name": staff[u]["name"],
+                "department": staff[u]["department"] or staff[u]["team"],
+                "half_day": u in half,
+                "has_account": not u.startswith("employee:"),
+            }
+            for u in users
+        ),
+        key=lambda p: p["name"],
+    )
 
 
 def leave_overview(staff: dict, month: HrMonth, erp: dict | None, today) -> dict:
