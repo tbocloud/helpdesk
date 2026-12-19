@@ -2346,6 +2346,7 @@ def get_project_detail(project: str):
         "review_before_done": bool(doc.review_before_done),
         "project_type": doc.project_type,
         "department": doc.custom_department,
+        "amc_status": doc.amc_status,
         "file_count": file_counts([doc.name]).get(doc.name, 0),
         # the sales lead it was made from (an implementation plan's project)
         "crm_lead": doc.get("custom_crm_lead"),
@@ -2497,10 +2498,11 @@ def update_project(
     review_before_done: bool | None = None,
     project_type: str | None = None,
     department: str | None = None,
+    amc_status: str | None = None,
 ):
     """Edit a project's details, members and lead. Project owners only.
 
-    Leaving `department` out keeps the project's department; an empty one clears it.
+    Leaving `department` or `amc_status` out keeps it; an empty one clears it.
     """
     project = _resolve_project(str(project))
     if not is_project_owner(project):
@@ -2532,6 +2534,8 @@ def update_project(
         doc.project_type = project_type or None
     if department is not None:
         doc.custom_department = _pick_department(department)
+    if amc_status is not None:
+        doc.amc_status = amc_status or None
 
     if members is not None:
         members_list = json.loads(members) if isinstance(members, str) else members

@@ -4904,10 +4904,8 @@ def fake_pdf_renderer():
 
     stack = ExitStack()
     stack.enter_context(
-        patch(
-            "helpdesk.helpdesk.doctype.hd_project_signoff.hd_project_signoff.shutil.which",
-            return_value="/usr/bin/wkhtmltopdf",
-        )
+        # helpdesk.utils.document_file looks it up when it runs
+        patch("shutil.which", return_value="/usr/bin/wkhtmltopdf")
     )
     stack.enter_context(patch("frappe.utils.pdf.get_pdf", return_value=blank_pdf()))
     return stack

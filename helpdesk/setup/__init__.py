@@ -2,6 +2,7 @@
 
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
+from helpdesk.amc import ensure_amc_settings
 from helpdesk.api.copilot_worker import ensure_role as ensure_worker_role
 from helpdesk.api.hr_dashboard import ensure_roles as ensure_hr_roles
 from helpdesk.api.meetings import ensure_role as ensure_meetings_admin_role
@@ -23,5 +24,6 @@ def after_migrate():
     ensure_meetings_admin_role()
     ensure_teams_bot_user()
     ensure_monitor_user()
+    ensure_amc_settings()
     # phase 36.2: the numbers of direct chats and messages (helpdesk/channels)
     ensure_chat_numbers()

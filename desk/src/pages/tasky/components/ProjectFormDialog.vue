@@ -78,6 +78,17 @@
             :label="__('Priority')"
             :options="PRIORITIES"
           />
+          <FormControl
+            v-model="form.amc_status"
+            type="select"
+            :label="__('AMC status')"
+            :options="amcStatusOptions"
+            :description="
+              __(
+                'Under AMC lets you create its AMC contract on the project page. Its contracts keep this in step.'
+              )
+            "
+          />
         </template>
       </div>
 
@@ -184,6 +195,7 @@
 
 <script setup lang="ts">
 import { Link } from "@/components";
+import { AMC_STATUSES } from "@/composables/supportHours";
 import { __ } from "@/translation";
 import {
   Button,
@@ -214,6 +226,10 @@ const emit = defineEmits<{ saved: [name: string] }>();
 
 const STATUSES = ["Open", "On hold", "Completed", "Cancelled"];
 const PRIORITIES = ["Low", "Medium", "High"];
+const amcStatusOptions = [
+  { label: __("Not under AMC"), value: "" },
+  ...AMC_STATUSES.map((s) => ({ label: __(s), value: s })),
+];
 
 const isEdit = computed(() => !!props.projectId);
 const formId = `tasky-project-form-${Math.random().toString(36).slice(2, 8)}`;
@@ -227,6 +243,7 @@ const EMPTY = () => ({
   expected_end_date: "",
   status: "Open",
   priority: "Medium",
+  amc_status: "",
   project_lead: "",
   review_before_done: false,
   members: [] as { user: string; custom_role: string }[],
@@ -300,6 +317,7 @@ const detail = createResource({
       expected_end_date: data.expected_end_date || "",
       status: data.status || "Open",
       priority: data.priority || "Medium",
+      amc_status: data.amc_status || "",
       project_lead: data.project_lead || "",
       review_before_done: !!data.review_before_done,
       members: (data.users ?? []).map((u: any) => ({

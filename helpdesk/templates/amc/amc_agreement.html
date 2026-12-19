@@ -1,0 +1,356 @@
+{#- Print format "AMC Agreement" (docs/support-contracts.md, AMC agreement): an
+HD Support Contract as TBO's Annual Maintenance Contract. Copy the print format
+to change the wording, and pick the copy in Settings → Tasks → AMC. Opened from
+Frappe's print view it computes its own context. -#} {%- if not (ctx is defined
+and ctx) -%}{%- set ctx = doc.agreement_context() -%}{%- endif -%} {% extends
+"helpdesk/templates/signoff/letter_base.html" %} {% block doc_type %}{{
+_("Annual Maintenance Contract")|e }}<br />{{ (doc.name or "")|e }}<br />{{
+ctx.date|e }}{% endblock %} {% block body %}
+<h1>{{ _("Annual Maintenance Contract (AMC)") }}</h1>
+<p class="lede">
+  {{ _("Software Support and Maintenance Agreement") }} · {{ _("Effective
+  {0}").format(ctx.start_date)|e }}
+</p>
+
+<p>
+  {{ _('This Annual Maintenance Contract ("Agreement") is entered into between
+  the following parties.') }}
+</p>
+
+<h2>{{ _("1. Parties to the agreement") }}</h2>
+<table class="facts">
+  <tr>
+    <th>{{ _("Service Provider") }}</th>
+    <td>{{ ctx.company_name|e }}</td>
+  </tr>
+  <tr>
+    <th>{{ _("Client") }}</th>
+    <td>{{ ctx.customer_name|e }}</td>
+  </tr>
+  {% if ctx.project_name %}
+  <tr>
+    <th>{{ _("Project") }}</th>
+    <td>{{ ctx.project_name|e }}</td>
+  </tr>
+  {% endif %}
+</table>
+<p>
+  {{ _("Both parties agree to the following terms and conditions for the
+  maintenance and technical support of the software implemented for
+  {0}.").format(ctx.customer_name)|e }}
+</p>
+
+<h2>{{ _("2. Purpose of the agreement") }}</h2>
+<p>
+  {{ _("The purpose of this agreement is to provide technical support,
+  troubleshooting and issue resolution for the system implemented for the
+  Client, ensuring smooth, efficient and uninterrupted business operations.") }}
+</p>
+<p>
+  {{ _("Any additional customization or development beyond the agreed scope of
+  support will be evaluated and quoted separately, and will start only after the
+  Client approves the quotation.") }}
+</p>
+
+<h2>{{ _("3. AMC period") }}</h2>
+<table class="facts">
+  <tr>
+    <th>{{ _("AMC start date") }}</th>
+    <td>{{ ctx.start_date|e }}</td>
+  </tr>
+  <tr>
+    <th>{{ _("AMC end date") }}</th>
+    <td>{{ ctx.end_date|e }}</td>
+  </tr>
+  <tr>
+    <th>{{ _("Contract duration") }}</th>
+    <td>{{ _("{0} months").format(ctx.months)|e }}</td>
+  </tr>
+</table>
+<p>
+  {{ _("The agreement remains valid for this period unless terminated earlier
+  under its terms.") }}
+</p>
+
+<h2>{{ _("4. Scope of services") }}</h2>
+<p><strong>{{ _("4.1 Technical support") }}</strong></p>
+<ul>
+  <li>{{ _("Technical assistance with the existing implementation.") }}</li>
+  <li>{{ _("Support for system-related issues and errors.") }}</li>
+  <li>{{ _("Troubleshooting and resolving software-related problems.") }}</li>
+  <li>{{ _("Support for the existing modules and functionalities.") }}</li>
+</ul>
+<p><strong>{{ _("4.2 Bug fixing and error resolution") }}</strong></p>
+<ul>
+  <li>
+    {{ _("Identifying and correcting software bugs within the existing
+    implementation.") }}
+  </li>
+  <li>
+    {{ _("Resolving errors that affect existing system functionalities.") }}
+  </li>
+  <li>
+    {{ _("Correcting issues arising from the existing customizations covered by
+    this AMC.") }}
+  </li>
+</ul>
+<p><strong>{{ _("4.3 System maintenance") }}</strong></p>
+<ul>
+  <li>{{ _("Monitoring and maintenance assistance for the application.") }}</li>
+  <li>{{ _("Assistance with system configuration issues.") }}</li>
+  <li>{{ _("Guidance on standard functionality.") }}</li>
+  <li>{{ _("Assistance with routine maintenance activities.") }}</li>
+</ul>
+<p><strong>{{ _("4.4 User support") }}</strong></p>
+<ul>
+  <li>
+    {{ _("Assistance to authorized users with existing functionalities.") }}
+  </li>
+  <li>{{ _("Guidance on resolving common operational issues.") }}</li>
+  <li>
+    {{ _("Support for issues with existing workflows and configurations.") }}
+  </li>
+</ul>
+
+<h2>{{ _("5. Service level agreement (SLA)") }}</h2>
+<table class="list grid">
+  <thead>
+    <tr>
+      <th>{{ _("Priority") }}</th>
+      <th>{{ _("Description") }}</th>
+      <th>{{ _("Acknowledgement") }}</th>
+      <th>{{ _("Target resolution") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>{{ _("Critical") }}</td>
+      <td>{{ _("Complete system outage or major business disruption") }}</td>
+      <td>{{ _("Within 30 minutes") }}</td>
+      <td>{{ _("Within 1 working day") }}</td>
+    </tr>
+    <tr>
+      <td>{{ _("High") }}</td>
+      <td>{{ _("Major functionality not working") }}</td>
+      <td>{{ _("Within 30 minutes") }}</td>
+      <td>{{ _("Within 1 working day") }}</td>
+    </tr>
+    <tr>
+      <td>{{ _("Medium") }}</td>
+      <td>{{ _("Partial functionality issues") }}</td>
+      <td>{{ _("Within 4 working hours") }}</td>
+      <td>{{ _("Based on issue complexity") }}</td>
+    </tr>
+    <tr>
+      <td>{{ _("Low") }}</td>
+      <td>{{ _("General queries and minor issues") }}</td>
+      <td>{{ _("Within 1 working day") }}</td>
+      <td>{{ _("As per support schedule") }}</td>
+    </tr>
+  </tbody>
+</table>
+<p class="comment">
+  {{ _("Resolution times are targets and may vary with the complexity of the
+  issue, third-party dependencies and the availability of required
+  information.") }}
+</p>
+
+<h2>{{ _("6. Services not included in the AMC") }}</h2>
+<p>{{ _("The following are outside the AMC and charged separately:") }}</p>
+<ol>
+  <li>{{ _("Development of new modules or functionalities.") }}</li>
+  <li>{{ _("New customizations or changes to existing functionalities.") }}</li>
+  <li>{{ _("Major changes in business workflows or processes.") }}</li>
+  <li>
+    {{ _("Integration with new third-party applications or platforms.") }}
+  </li>
+  <li>
+    {{ _("Additional reports, print formats, dashboards or custom features.") }}
+  </li>
+  <li>{{ _("Bulk data correction and data entry.") }}</li>
+  <li>
+    {{ _("Server infrastructure upgrades and third-party licensing charges.") }}
+  </li>
+  <li>
+    {{ _("Onsite visits and travel expenses, unless separately agreed.") }}
+  </li>
+  <li>
+    {{ _("Issues caused by unauthorized changes or third-party applications.")
+    }}
+  </li>
+  <li>
+    {{ _("Support for additional branches, companies or systems not covered by
+    the original implementation.") }}
+  </li>
+</ol>
+
+<h2>{{ _("7. Commercial terms") }}</h2>
+{% if ctx.has_value %}
+<table class="facts">
+  <tr>
+    <th>{{ _("Annual AMC charges") }}</th>
+    <td>{{ ctx.value|e }}</td>
+  </tr>
+  <tr>
+    <th>{{ _("Tax ({0}%)").format(ctx.tax_rate)|e }}</th>
+    <td>{{ ctx.tax|e }}</td>
+  </tr>
+  <tr>
+    <th><strong>{{ _("Total annual AMC charges") }}</strong></th>
+    <td><strong>{{ ctx.total|e }}</strong></td>
+  </tr>
+</table>
+{% else %}
+<p>{{ _("As per the quotation agreed between the parties.") }}</p>
+{% endif %}
+<ul>
+  <li>
+    {{ _("The AMC charges are payable as per the mutually agreed payment
+    schedule.") }}
+  </li>
+  <li>{{ _("Tax is charged as applicable.") }}</li>
+  <li>
+    {{ _("Additional development or out-of-scope services are invoiced
+    separately.") }}
+  </li>
+  <li>
+    {{ _("Payment is made against the invoice issued by
+    {0}.").format(ctx.company_name)|e }}
+  </li>
+</ul>
+
+<h2>{{ _("8. Client responsibilities") }}</h2>
+<ol>
+  <li>
+    {{ _("Provide the access and information required for technical support.")
+    }}
+  </li>
+  <li>{{ _("Assign an authorized contact person for support.") }}</li>
+  <li>
+    {{ _("Report issues with sufficient details, screenshots and relevant
+    information.") }}
+  </li>
+  <li>{{ _("Ensure that users follow the agreed system procedures.") }}</li>
+  <li>
+    {{ _("Avoid unauthorized changes to the application and its configuration.")
+    }}
+  </li>
+  <li>{{ _("Make AMC payments within the agreed payment schedule.") }}</li>
+  <li>{{ _("Maintain appropriate backups and server access.") }}</li>
+</ol>
+
+<h2>{{ _("9. Third-party services") }}</h2>
+<p>
+  {{ _("Third-party services, hosting providers, payment gateways, external
+  applications and licences remain subject to their providers' terms. {0} is not
+  responsible for interruptions or failures caused by
+  them.").format(ctx.company_name)|e }}
+</p>
+
+<h2>{{ _("10. Termination") }}</h2>
+<p>
+  {{ _("Either party may terminate this agreement with 30 days' written notice.
+  In the event of a material breach, the affected party gives written notice and
+  a reasonable opportunity to rectify it. Outstanding payments for services
+  rendered remain payable on termination.") }}
+</p>
+
+<h2>{{ _("11. AMC renewal") }}</h2>
+<ul>
+  <li>{{ _("This agreement expires on {0}.").format(ctx.end_date)|e }}</li>
+  <li>
+    {{ _("Renewal is subject to mutual written agreement between both parties.")
+    }}
+  </li>
+  <li>
+    {{ _("Any revision in AMC charges or scope is communicated before renewal.")
+    }}
+  </li>
+  <li>
+    {{ _("Renewal is not automatic unless mutually agreed in writing.") }}
+  </li>
+</ul>
+
+<h2>{{ _("12. Confidentiality") }}</h2>
+<p>
+  {{ _("Both parties keep confidential the business, operational, financial and
+  technical information shared during the contract, and do not disclose it to
+  third parties without prior written consent, except where required by law.")
+  }}
+</p>
+
+<h2>{{ _("13. Force majeure") }}</h2>
+<p>
+  {{ _("Neither party is liable for delays or failures caused by circumstances
+  beyond reasonable control, including natural disasters, government
+  restrictions, internet outages, cyber incidents or other unforeseen events.")
+  }}
+</p>
+
+<h2>{{ _("14. Governing law and jurisdiction") }}</h2>
+<p>
+  {{ _("This agreement is governed by the laws of India. Disputes are first
+  addressed through mutual discussion; if unresolved, they are subject to the
+  jurisdiction of the competent courts in Kerala, India.") }}
+</p>
+
+<h2>{{ _("15. Acceptance and signatures") }}</h2>
+<p>
+  {{ _("Both parties acknowledge that they have read, understood and agreed to
+  the terms of this agreement.") }}
+</p>
+<table class="signatures">
+  <tr>
+    <td>
+      <div class="sig-head">{{ _("For {0}").format(ctx.company_name)|e }}</div>
+      <table class="facts">
+        <tr>
+          <th>{{ _("Name") }}</th>
+          <td>__________________________</td>
+        </tr>
+        <tr>
+          <th>{{ _("Designation") }}</th>
+          <td>__________________________</td>
+        </tr>
+        <tr>
+          <th>{{ _("Signature") }}</th>
+          <td>__________________________</td>
+        </tr>
+        <tr>
+          <th>{{ _("Date") }}</th>
+          <td>__________________________</td>
+        </tr>
+        <tr>
+          <th>{{ _("Company seal") }}</th>
+          <td></td>
+        </tr>
+      </table>
+    </td>
+    <td>
+      <div class="sig-head">{{ _("For {0}").format(ctx.customer_name)|e }}</div>
+      <table class="facts">
+        <tr>
+          <th>{{ _("Name") }}</th>
+          <td>__________________________</td>
+        </tr>
+        <tr>
+          <th>{{ _("Designation") }}</th>
+          <td>__________________________</td>
+        </tr>
+        <tr>
+          <th>{{ _("Signature") }}</th>
+          <td>__________________________</td>
+        </tr>
+        <tr>
+          <th>{{ _("Date") }}</th>
+          <td>__________________________</td>
+        </tr>
+        <tr>
+          <th>{{ _("Company seal") }}</th>
+          <td></td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+{% endblock %}

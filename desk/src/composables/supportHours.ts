@@ -16,6 +16,8 @@ export const BILLING_PERIODS = [
   "One-off block",
 ] as const;
 export const CONTRACT_STATUSES = ["Active", "Expired", "Cancelled"] as const;
+/** Project.amc_status; empty is "not under AMC" */
+export const AMC_STATUSES = ["Under AMC", "AMC Expired"] as const;
 
 /** One period of a contract, as helpdesk.support_contracts.period_usage sends it. */
 export interface UsagePeriod {
@@ -48,6 +50,9 @@ export interface SupportContract {
   rate_per_extra_hour: number | null;
   currency: string | null;
   notes: string | null;
+  project: string | null;
+  contract_value: number | null;
+  tax_rate: number | null;
 }
 
 export const STAGE_TONE: Record<UsageStage, Tone> = {

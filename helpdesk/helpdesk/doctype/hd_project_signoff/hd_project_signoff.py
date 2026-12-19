@@ -21,7 +21,6 @@ docs/project-signoff.md.
 import hashlib
 import re
 import secrets
-import shutil
 
 import frappe
 from frappe import _
@@ -52,7 +51,7 @@ from helpdesk.helpdesk.doctype.hd_signoff_template.hd_signoff_template import (
     STAGES,
     TRAINING_STAGE,
 )
-from helpdesk.utils import report_brand
+from helpdesk.utils import document_file, report_brand
 
 DRAFT = "Draft"
 SENT = "Sent"
@@ -1604,13 +1603,7 @@ class HDProjectSignoff(Document):
         self, context: dict, template: str | None = None
     ) -> tuple[str, bytes]:
         """(file name, content): a PDF, or a print-ready HTML page where wkhtmltopdf isn't installed."""
-        html = self.render_html(context, template)
-        safe_title = re.sub(r'[\\/:*?"<>|]+', "-", context["title"]).strip()
-        if shutil.which("wkhtmltopdf"):
-            from frappe.utils.pdf import get_pdf
-
-            return f"{safe_title}.pdf", get_pdf(html, {"page-size": "A4"})
-        return f"{safe_title}.html", html.encode()
+        return document_file(self.render_html(context, template), context["title"])
 
     def document_heading(self) -> str:
         """Titled after the template's stage, e.g. "UAT Sign-off Certificate"."""
