@@ -1,6 +1,6 @@
 <template>
-  <!-- the records behind a step: each opens on the ERP site, and a waiting one has the
-       table's actions (approve, reject, submit), done there as the signed-in person; a
+  <!-- the records behind a step: each opens on its own page here (and on the ERP site from
+       its icon), and a waiting one has the table's actions (approve, reject, submit), done there as the signed-in person; a
        submitted one what it offers after (`done_actions`: an onboarding's Create employee
        and Mark completed) -->
   <section
@@ -60,21 +60,30 @@
                 c === 0 ? 'font-medium text-ink-gray-9' : 'text-ink-gray-7',
               ]"
             >
-              <a
-                v-if="c === 0 && link(row)"
-                :href="link(row)!"
-                target="_blank"
-                rel="noopener"
-                class="inline-flex items-center gap-1 rounded hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-                :title="__('Open on the ERP site')"
+              <span
+                v-if="c === 0 && table.doctype && row[idKey]"
+                class="inline-flex items-center gap-1.5"
               >
-                {{ cell(row, column) }}
-                <LucideExternalLink
-                  class="size-3 shrink-0 text-ink-gray-5"
-                  aria-hidden="true"
-                />
-                <span class="sr-only">{{ __("(opens on the ERP site)") }}</span>
-              </a>
+                <RouterLink
+                  :to="recordRoute(table.doctype, row[idKey])"
+                  class="rounded hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                >
+                  {{ cell(row, column) }}
+                </RouterLink>
+                <a
+                  v-if="link(row)"
+                  :href="link(row)!"
+                  target="_blank"
+                  rel="noopener"
+                  class="rounded p-0.5 text-ink-gray-5 hover:text-brand-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                  :title="__('Open on the ERP site')"
+                >
+                  <LucideExternalLink class="size-3" aria-hidden="true" />
+                  <span class="sr-only">{{
+                    __("Open {0} on the ERP site", row[idKey])
+                  }}</span>
+                </a>
+              </span>
               <template v-else>{{ cell(row, column) }}</template>
             </td>
             <td v-if="hasActions && table.doctype" class="pr-4">
@@ -132,6 +141,7 @@ import { Button, dayjs } from "frappe-ui";
 import { computed, ref, useId } from "vue";
 import LucideExternalLink from "~icons/lucide/external-link";
 import HrRecordActions from "./HrRecordActions.vue";
+import { recordRoute } from "./hrRecord";
 import { moneyText } from "./hrDashboard";
 import type { Accent, Column, Table } from "./hrSteps";
 

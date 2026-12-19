@@ -215,26 +215,12 @@ to TBO Smart's `hub_hr` on the active division's ERP site (`leads.call`, the HR 
 `require_access` only), which acts as the person: their roles, the doctype's workflow and
 HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
 
-- **New** (the step page's header; a menu when the step has more than one stage,
-  `HR_STAGES` in `hrStepRoutes.ts`) opens `HrRecordDialog.vue`, a form built from the doctype's
-  own fields (`get_hr_form`: required ones first, then those HRMS lists, filters by or marks
-  bold, with a new record's defaults). Link fields search the ERP site as you type
-  (`HrLinkField.vue`, `search_hr_link`, 20 at a time, name and title), only among the records
-  that fit the form where the desk narrows them (`link_filters`: an onboarding's Job Offer is
-  one of the chosen applicant's submitted offers). A Link field to a small setup record has
-  **New <doctype>** under it (`can_create`: Interview Type, Designation, Employment Type, Leave
-  Type, Shift Type, Expense Claim Type), which opens the same form for it on top and picks the
-  new record; a doctype named by hand (Interview Type, Shift Type) asks its name first
-  (`__newname`). The owner asked on 2026-12-18, when an Interview had no Interview Type to
-  pick. A stage list that a filter or search leaves empty says no record matches, not that
-  the ERP site has none; a newer filter drops the answer still on its way. A record made of rows asks for them under its fields (`tables`: an Expense Claim's
-  expenses, each an expense type, date and amount, with **Add a row**, **Remove** and the
-  total), starting with one row; Save waits until every row is filled. Fields the ERP fills
-  itself stay off the form: an expense's Sanctioned Amount (its Amount, as the desk copies
-  it) and the claim's Exchange Rate (1 while multi-currency claims are off). The owner asked
-  on 2026-12-18, when the claim form asked for an Exchange Rate but no expenses.
-  **Save** creates it (`create_hr_record`); a submittable doctype also has **Save and submit**, and its Save
-  reads **Save as draft**. The ERP site's refusal shows in the form.
+- **New** (the step page's header, a menu when the step has more than one stage, `HR_STAGES`
+  in `hrStepRoutes.ts`; a stage list's **New <doctype>**; the Leave dashboard's New) opens the
+  doctype's own record page, new (`/hr/record/<doctype>/new`, see "A record's own page"
+  below): every field the person may fill, laid out as the desk's form. Since 2026-12-19 this
+  replaces the dialog that asked only the required and listed fields (`get_hr_form` and
+  `create_hr_record` are no longer called; TBO Smart keeps them for older hubs).
 
   | Step | Stages (what New creates) |
   | --- | --- |
@@ -256,14 +242,58 @@ HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
   Leave, claims and advances go through the TBO Smart mobile app's approval path, a Shift
   Request takes Approved or Rejected and is submitted, anything else follows its workflow.
 - **Onboarding as on the desk** (asked for on 2026-12-18). An Employee Onboarding created here
-  takes its template's activities (the desk's form copies them in as the template is picked;
-  TBO Smart's `create_hr_record` does it here), so submitting it makes the project and tasks.
-  A submitted onboarding's row in its list has **Create employee** while it has none: the
-  Employee form opens filled from the onboarding (`get_hr_form` with `from_doctype` and
-  `from_name`, HRMS's `make_employee`, refused until the tasks needed first are done) and the
-  new Employee is linked back by HRMS. **Mark completed** (`act_on_hr_record` action
+  takes its template's activities when it has none (the desk's form copies them in as the
+  template is picked; TBO Smart's `save_hr_doc` does it here), so submitting it makes the
+  project and tasks. A submitted onboarding's row in its list has **Create employee** while it
+  has none: a new Employee's record page opens filled from the onboarding
+  (`/hr/record/Employee/new?from_doctype=Employee Onboarding&from_name=…`; `get_hr_doc` with
+  `from_doctype` and `from_name`, HRMS's `make_employee`, refused until the tasks needed first
+  are done), saved the same way, and HRMS links the new Employee back. **Mark completed** (`act_on_hr_record` action
   `complete`, the desk's Mark as Completed) shows while it is Pending or In Process.
 - After a change the page reads the step again (Refresh).
+
+### A record's own page
+
+`/hr/record/<doctype>/<name>` (route `HrRecord`; `<name>` `new` for a record not saved yet;
+`HrRecord.vue` keys `hr-dashboard/HrRecordPage.vue` by doctype). The owner asked on 2026-12-19
+for every ERPNext HR operation to work in the hub with all its fields (phase 1 of 2: this
+page; phase 2 adds the HR doctypes the hub doesn't reach yet). Every stage list's and step
+table's record ID opens it (the small icon beside it still opens the record on the ERP site).
+
+- **The form** (`HrRecordForm.vue`, `HrRecordSection.vue`, `HrRecordField.vue`) is the desk's,
+  from TBO Smart's `get_hr_doc` (`hr_actions.get_hr_doc`): its tabs, its sections (a folding
+  one starts folded, as on the desk) and their columns side by side, and every field the
+  person may read on the ERP site (field permission levels apply; hidden fields and those that
+  need the desk's own scripts, such as buttons and HTML, are left out). The desk's conditions
+  (`depends_on`, `mandatory_depends_on`, `read_only_depends_on`, `eval:` expressions included)
+  show, require and lock fields as on the desk (`hrRecord.ts` `holds`; an expression that reads
+  what only the desk has, such as the person's ERP roles, shows its field). Every field type
+  has its input: text, numbers, dates and times, Select, Check, Link and Dynamic Link (searched
+  on the ERP site, `HrLinkField.vue`), Text Editor, Rating, Duration, and **Attach**
+  (`HrAttachField.vue`: a private file of at most 10 MB sent to the ERP site,
+  `attach_hr_file`, and opened through the hub, `hr_file`, so it opens without signing in
+  there). A field fetched from a link (`fetch_from`, an employee's name) fills as the link is
+  picked (`get_hr_link_values`) and empties with it. Tables (`HrRecordTable.vue`) show the
+  desk grid's columns; a row opens to all its fields; **Add a row** starts one with the desk's
+  defaults, and rows can be removed. A Link field to a small setup record keeps **New
+  <doctype>** (`HrRecordDialog.vue`, the same form in a dialog, then picked). A doctype named by
+  hand asks its name first.
+- **What can be done** follows `permissions` and `workflow` from the ERP site: **Save** a new
+  record or a changed draft, **Submit** a saved draft, **Update** a submitted record's fields
+  allowed on submit; under ⋯ **Cancel** (asks first), **Amend** a cancelled one (a new draft
+  amending it, saved as a new record), **Open on the ERP site** and **Delete** (asks first);
+  with a workflow its actions sit in **Actions** instead of Submit and Cancel. The state shows
+  beside them (Not saved, Draft, Submitted, Cancelled, or the workflow's state). Fields that
+  can't be changed show their values. Saving checks the required fields that show first and
+  names those still empty; the ERP site's refusal shows above the form; a record changed on
+  the ERP site since the page read it is refused there, so nothing is overwritten. Leaving
+  with unsaved changes asks first. After a new record is saved the address becomes its name.
+- **Private text**: a leave reason or grievance detail shows on the record's page to whoever
+  may read it on the ERP site, as on the desk (decided on 2026-12-19); lists and dashboards
+  still leave it out. Pay and bank details (CTC, salary mode, bank account, IBAN and the like)
+  show only to HR Manager and System Manager, and anyone else's save leaves them as they are.
+- States: a skeleton while it loads, an error with Retry, the ERP site's refusal, a table with
+  no rows yet.
 
 ### Stage lists
 
@@ -271,9 +301,10 @@ HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
 `HrStage.vue` keys `hr-dashboard/HrStagePage.vue` by step and stage), asked for by the owner on
 2026-12-18 so every step's stages sit under it in the sidebar. The page is one record type's
 own list from the ERP site (`hr_actions.get_hr_list`, TBO Smart's `get_hr_list`): its latest
-100 the person may read, newest first; the record's ID (opening it on the ERP site), then the
+100 the person may read, newest first; the record's ID (opening its record page, with an icon
+to open it on the ERP site), then the
 doctype's title, the fields HRMS lists and its status (at most six, never private text).
-**New <doctype>** when the person may create it there; a draft row has the doctype's
+**New <doctype>** (its record page, new) when the person may create it there; a draft row has the doctype's
 actions (Approve and Reject where it has an approval, else Submit where it is submittable),
 and a submitted row what it offers after (`done_actions`, see onboarding above).
 
@@ -377,7 +408,8 @@ people, the week-ahead notice once and only to HR Managers, both emailed with ch
 leave waiting without reasons, a site without HRMS or access, reads through TBO Smart as
 the person, an older TBO Smart, the cache and Refresh, the roles; HR's work through TBO
 Smart as the person, a decision forgetting the parts, a stage list with the ERP address,
-lists' filters and forms made from another record passed through, and HR's work only for HR;
+lists' filters and new records made from another passed through, a record page's workflow
+action, fetched values and files passed through, and HR's work only for HR;
 the Leave dashboard with and without allocations, and leave only for the employees the ERP
 lists; and each journey step: onboarding, employees without birth dates, attendance,
 engagement without birth years or grievance subjects, expenses,
