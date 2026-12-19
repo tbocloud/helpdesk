@@ -4,7 +4,7 @@
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
     <!-- won revenue against the month's target, as a half gauge -->
     <CcCard
-      class="lg:col-span-3"
+      :class="personal ? 'lg:col-span-4' : 'lg:col-span-3'"
       accent="pink"
       :icon="LucideTarget"
       :to="wonLink"
@@ -35,13 +35,27 @@
           <path
             d="M 14 92 A 76 76 0 0 1 166 92"
             fill="none"
-            stroke="currentColor"
-            class="text-surface-gray-3"
+            style="stroke: var(--surface-gray-3, #e2e8f0)"
             stroke-width="14"
             stroke-linecap="round"
           />
+          <!-- each salesperson's part of the won revenue, in their own colour -->
+          <template v-if="segments.length">
+            <path
+              v-for="seg in segments"
+              :key="seg.key"
+              d="M 14 92 A 76 76 0 0 1 166 92"
+              fill="none"
+              :stroke="seg.color"
+              class="cc-arc"
+              stroke-width="14"
+              pathLength="100"
+              :stroke-dasharray="`${seg.length} 100`"
+              :stroke-dashoffset="-seg.start"
+            />
+          </template>
           <path
-            v-if="gaugePercent"
+            v-else-if="fillPercent"
             d="M 14 92 A 76 76 0 0 1 166 92"
             fill="none"
             stroke="var(--accent)"
@@ -49,7 +63,7 @@
             stroke-width="14"
             stroke-linecap="round"
             pathLength="100"
-            :stroke-dasharray="`${gaugePercent} 100`"
+            :stroke-dasharray="`${fillPercent} 100`"
           />
         </svg>
         <div
@@ -66,6 +80,43 @@
           }}</span>
         </div>
       </div>
+      <!-- who the colours are: each salesperson's won revenue and share -->
+      <ul
+        v-if="segments.length"
+        class="flex flex-col gap-0.5"
+        :aria-label="__('Won revenue by salesperson')"
+      >
+        <li v-for="seg in segments" :key="seg.key">
+          <component
+            :is="seg.user ? 'button' : 'span'"
+            :type="seg.user ? 'button' : undefined"
+            class="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-xs"
+            :class="
+              seg.user
+                ? 'hover:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight'
+                : ''
+            "
+            @click="seg.user && emit('open', seg.user)"
+          >
+            <span
+              class="size-2.5 shrink-0 rounded-sm"
+              :style="{ background: seg.color }"
+              aria-hidden="true"
+            />
+            <span class="min-w-0 flex-1 truncate text-ink-gray-8">{{
+              seg.name
+            }}</span>
+            <span
+              class="font-mono font-semibold tabular-nums text-ink-gray-9"
+              :title="fullAmount(seg.value, currency)"
+              >{{ shortAmount(seg.value, currency) }}</span
+            >
+            <span class="w-8 text-right tabular-nums text-ink-gray-6"
+              >{{ seg.share }}%</span
+            >
+          </component>
+        </li>
+      </ul>
       <p
         v-if="unpriced"
         class="cc-pill flex items-start gap-1.5 rounded-md px-2 py-1 text-[11px]"
@@ -113,6 +164,7 @@
 
     <!-- the top three by won value: first in the middle, raised, with the crown -->
     <CcCard
+      v-if="!personal"
       class="lg:col-span-6"
       accent="amber"
       :icon="LucideTrophy"
@@ -216,7 +268,10 @@
     </CcCard>
 
     <!-- the period's money in four small cards -->
-    <div class="grid grid-cols-2 content-start gap-4 lg:col-span-3">
+    <div
+      class="grid grid-cols-2 content-start gap-4"
+      :class="personal ? 'lg:col-span-4' : 'lg:col-span-3'"
+    >
       <component
         :is="mini.to ? RouterLink : 'div'"
         v-for="mini in minis"
@@ -259,6 +314,10 @@
       <p v-if="moneyNote" class="col-span-2 text-xs text-ink-gray-6">
         {{ moneyNote }}
       </p>
+    </div>
+    <!-- a salesperson's own: the third card of the row, given by the page -->
+    <div v-if="personal && $slots.side" class="flex min-w-0 lg:col-span-4">
+      <slot name="side" />
     </div>
   </div>
 </template>
@@ -316,6 +375,8 @@ const props = defineProps<{
   wonLink: RouteLocationRaw;
   /** the payments behind collected and still to collect */
   moneyLink: RouteLocationRaw;
+  /** a salesperson's own dashboard: no podium, the gauge and the money cards share the row */
+  personal?: boolean;
 }>();
 const emit = defineEmits<{ open: [user: string] }>();
 
@@ -324,6 +385,59 @@ const targetPercent = computed(() =>
 );
 const gaugePercent = computed(() =>
   props.target ? Math.min(targetPercent.value, 100) : 0
+);
+
+// the gauge split by salesperson (the team's view): the top five in their own colours, the rest
+// together; against the target when there is one, else the whole arc is the period's revenue
+const PERSON_COLOURS = ["#2563eb", "#ea580c", "#7c3aed", "#0d9488", "#db2777"];
+const OTHERS_COLOUR = "#94a3b8";
+const segments = computed(() => {
+  const earners = props.showsPodium
+    ? props.podium.filter((p) => p.won_value > 0)
+    : [];
+  const total = earners.reduce((sum, p) => sum + p.won_value, 0);
+  if (!total) return [];
+  const top = earners.slice(0, PERSON_COLOURS.length);
+  const rest = earners.slice(PERSON_COLOURS.length);
+  const parts = top.map((p, i) => ({
+    key: p.user,
+    user: p.user as string | null,
+    name: p.full_name,
+    value: p.won_value,
+    color: PERSON_COLOURS[i],
+  }));
+  if (rest.length)
+    parts.push({
+      key: "others",
+      user: null,
+      name: __("Others ({0})", String(rest.length)),
+      value: rest.reduce((sum, p) => sum + p.won_value, 0),
+      color: OTHERS_COLOUR,
+    });
+  // how much of the arc the won revenue fills: its share of the target, else all of it
+  const filled = props.target ? Math.min(gaugePercent.value, 100) : 100;
+  let start = 0;
+  return parts.map((part) => {
+    const length = (part.value / total) * filled;
+    const seg = {
+      ...part,
+      share: Math.round((part.value / total) * 100),
+      start,
+      // a hair's gap between two people's parts
+      length: Math.max(length - 0.6, 0.4),
+    };
+    start += length;
+    return seg;
+  });
+});
+
+// one colour for the whole: the target's share, else (a salesperson's own) all of the arc
+const fillPercent = computed(() =>
+  props.target
+    ? gaugePercent.value
+    : props.personal && props.wonValue > 0
+    ? 100
+    : 0
 );
 
 const SPOTS: { place: number; order: number; accent: Accent }[] = [

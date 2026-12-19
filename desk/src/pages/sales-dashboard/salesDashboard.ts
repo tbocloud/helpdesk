@@ -76,10 +76,26 @@ export interface MyDashboard {
     rows: LeadRow[];
     total: number;
   } | null;
+  /** their own totals for the same days of the month before */
+  previous?: { totals: LeadTotals } | null;
+  /** what their won deals have paid and still owe; null when the ERP site didn't count it */
+  money?: {
+    currency?: string;
+    advances: number;
+    to_collect: number;
+  } | null;
   errors: Record<string, string>;
 }
 
-export type TeamPeriod = "today" | "week" | "month";
+export type TeamPeriod =
+  | "today"
+  | "week"
+  | "month"
+  | "last_week"
+  | "last_month"
+  | "quarter"
+  | "year"
+  | "custom";
 
 export interface TeamCalls {
   user: string;

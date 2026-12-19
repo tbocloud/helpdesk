@@ -12,6 +12,16 @@
             <LucideRefreshCw class="size-[18px]" aria-hidden="true" />
           </template>
         </Button>
+        <!-- each day's follow-ups and meetings -->
+        <Button
+          size="md"
+          :label="__('Calendar')"
+          :route="{ name: 'LeadsCalendar' }"
+        >
+          <template #prefix>
+            <LucideCalendarDays class="size-[18px]" aria-hidden="true" />
+          </template>
+        </Button>
         <Button
           v-if="options?.can_find_prospects && !isBd"
           size="md"
@@ -271,6 +281,25 @@
                 :aria-label="__('Created')"
                 :options="CREATED"
               />
+              <!-- a day on the calendar: the leads created that day -->
+              <label
+                class="relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded border border-outline-gray-2 bg-surface-white px-2.5 text-base text-ink-gray-8 focus-within:ring-2 focus-within:ring-outline-gray-4 hover:bg-surface-gray-2"
+                :title="__('Leads created on a day')"
+              >
+                <LucideCalendarDays
+                  class="size-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{{ createdDayLabel }}</span>
+                <input
+                  type="date"
+                  class="absolute inset-0 cursor-pointer opacity-0"
+                  :value="createdDay"
+                  :max="today"
+                  :aria-label="__('Leads created on')"
+                  @change="pickCreatedDay(($event.target as HTMLInputElement).value)"
+                />
+              </label>
               <LeadCategoryFilters
                 ref="productPanel"
                 v-model="categories"
@@ -1085,6 +1114,7 @@ import {
 } from "frappe-ui";
 import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import LucideCalendarDays from "~icons/lucide/calendar-days";
 import LucideCalendarRange from "~icons/lucide/calendar-range";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
 import LucideChevronRight from "~icons/lucide/chevron-right";
@@ -1633,6 +1663,25 @@ const created = computed({
     });
   },
 });
+// the calendar button: one day's created leads (the Created filter's custom period, from = to)
+const today = dayjs().format("YYYY-MM-DD");
+const createdDay = computed(() =>
+  created.value === "custom" && extra.from && extra.from === extra.to
+    ? extra.from
+    : ""
+);
+const createdDayLabel = computed(() =>
+  createdDay.value
+    ? dayjs(createdDay.value).format("D MMM YYYY")
+    : __("Pick a day")
+);
+function pickCreatedDay(day: string) {
+  if (!day) {
+    if (createdDay.value) created.value = "";
+    return;
+  }
+  Object.assign(extra, { metric: "new", period: "custom", from: day, to: day });
+}
 // a custom period waits for both dates before the list asks for it
 const waitingForDates = computed(
   () =>

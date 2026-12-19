@@ -321,6 +321,15 @@
         </div>
       </form>
     </Dialog>
+    <!-- a file for a document (a signed agreement, the client's copy): kept on the lead -->
+    <input
+      ref="attachInput"
+      type="file"
+      class="hidden"
+      :accept="LEAD_FILE_ACCEPT"
+      multiple
+      @change="attachPicked"
+    />
     <ProposalSentOutsideDialog
       v-model:open="sentOutsideOpen"
       :lead-id="leadId"
@@ -355,6 +364,7 @@ import { signoffStatusMeta } from "@/pages/tasky/signoffMeta";
 import { useDocumentVisibility, useIntervalFn } from "@vueuse/core";
 import {
   Button,
+  call,
   createResource,
   Dialog,
   Dropdown,
@@ -373,7 +383,8 @@ import LucideDownload from "~icons/lucide/download";
 import LucidePaperclip from "~icons/lucide/paperclip";
 import LucidePlus from "~icons/lucide/plus";
 import LucideSend from "~icons/lucide/send";
-import { leadFileUrl } from "./leadFiles";
+import { attachable, LEAD_FILE_ACCEPT, leadFileUrl } from "./leadFiles";
+import { readBase64 } from "./place";
 import ProposalAcceptedDialog from "./ProposalAcceptedDialog.vue";
 import ProposalSentOutsideDialog from "./ProposalSentOutsideDialog.vue";
 import {
@@ -395,6 +406,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** a step skipped or brought back: the lead's chain is read again */
   changed: [];
+  /** files attached to a document: the lead's Attachments are read again */
+  attached: [];
 }>();
 const router = useRouter();
 const authStore = useAuthStore();
@@ -650,6 +663,14 @@ function menuFor(step: DocumentStep) {
       icon: "send",
       onClick: () => (sentOutsideOpen.value = true),
     });
+  // a document's file (the signed proposal or agreement, the client's copy) goes to the
+  // lead's Attachments, named after the document
+  if (!NOT_DOCUMENTS.includes(step.document_type))
+    options.push({
+      label: __("Attach file…"),
+      icon: "paperclip",
+      onClick: () => pickAttachment(step),
+    });
   if (actions.includes("skip"))
     options.push({
       label: __("Skip…"),
@@ -667,6 +688,51 @@ function menuFor(step: DocumentStep) {
         }),
     });
   return options;
+}
+
+// the steps that are no document of their own: the project and its UAT sign-off
+const NOT_DOCUMENTS = ["Project", "UAT"];
+const attachInput = ref<HTMLInputElement | null>(null);
+const attachFor = ref<DocumentStep | null>(null);
+function pickAttachment(step: DocumentStep) {
+  attachFor.value = step;
+  attachInput.value?.click();
+}
+/** The picked files on the lead, each named "<document> - <file>", one after another. */
+async function attachPicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = "";
+  const step = attachFor.value;
+  if (!step || !files.length) return;
+  const refused = files.filter((f) => !attachable(f));
+  for (const file of refused)
+    toast.error(
+      __(
+        "{0} can't be attached: use a PDF, Office file, image or ZIP of at most 10 MB.",
+        file.name
+      )
+    );
+  let added = 0;
+  for (const file of files.filter(attachable)) {
+    try {
+      await call("helpdesk.api.leads.upload_lead_file", {
+        lead: props.leadId,
+        filename: `${step.label} - ${file.name}`.slice(0, 140),
+        content: await readBase64(file),
+      });
+      added++;
+    } catch (e) {
+      toast.error(errorText(e, __("Couldn't attach {0}.", file.name)));
+    }
+  }
+  if (!added) return;
+  toast.success(
+    added === 1
+      ? __("1 file attached to the lead ({0})", step.label)
+      : __("{0} files attached to the lead ({1})", String(added), step.label)
+  );
+  emit("attached");
 }
 
 /** The step that opens once these are skipped: the first after them still to do. */

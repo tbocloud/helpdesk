@@ -12,7 +12,20 @@ from helpdesk.api import call_batches, leads
 from helpdesk.content_team import manages_sales, only_sales_team
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, require_leads
 
-TEAM_PERIODS = ("today", "week", "month")
+TEAM_PERIODS = (
+    "today",
+    "week",
+    "month",
+    "last_week",
+    "last_month",
+    "quarter",
+    "year",
+    "custom",
+)
+# the periods the ERP site doesn't name: read as a custom range of their dates
+RANGE_PERIODS = ("last_week", "last_month", "quarter", "year", "custom")
+# the longest range picked by hand: a year
+MAX_RANGE_DAYS = 366
 # a day that has ended no longer changes, so its calls are kept for an hour
 CLOSED_DAY_TTL = 3600
 FOLLOW_UP_ROWS = 3
@@ -22,7 +35,9 @@ FOLLOW_UP_ROWS = 3
 def get_my_dashboard(fresh: int | str = 0, month: str | None = None) -> dict:
     """The signed-in person's own figures: `calls` (Today's calls, never cached), `month`
     (their own leads this month: totals, pipeline, the AI's plan), `week` (called and
-    contacted each day since Monday) and `follow_ups` (counts and the first few due). Each
+    contacted each day since Monday), `follow_ups` (counts and the first few due), `previous`
+    (their own totals for the same days of the month before) and `money` (what their won
+    deals have paid and what is still to collect). Each
     part is optional: one that fails is null with its message in `errors`. `month` ("YYYY-MM",
     a month before this one) reads `month` for that month instead; the rest stay today's."""
     require_leads()
@@ -35,7 +50,14 @@ def get_my_dashboard(fresh: int | str = 0, month: str | None = None) -> dict:
             frappe.PermissionError,
         )
     user = frappe.session.user
-    page = {"calls": None, "month": None, "week": None, "follow_ups": None}
+    page = {
+        "calls": None,
+        "month": None,
+        "week": None,
+        "follow_ups": None,
+        "previous": None,
+        "money": None,
+    }
     page["errors"] = read_parts(
         page,
         (
@@ -43,6 +65,8 @@ def get_my_dashboard(fresh: int | str = 0, month: str | None = None) -> dict:
             ("month", lambda: own_month(user, fresh, month)),
             ("week", lambda: week_calls(user, fresh, own=True)),
             ("follow_ups", lambda: own_follow_ups(user, fresh)),
+            ("previous", lambda: previous_totals("month", month, user, fresh)),
+            ("money", lambda: team_money(team_when("month", month), user, fresh)),
         ),
     )
     page["picked_month"] = month
@@ -57,8 +81,11 @@ def get_team_dashboard(
     department: str | None = None,
     source: str | None = None,
     month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
 ) -> dict:
-    """The team's figures for `period` (today, week or month; with `month`, "YYYY-MM", the
+    """The team's figures for `period` (today, week, month, last_week, last_month, quarter,
+    year, or custom from `from_date` to `to_date`; with month, `month`, "YYYY-MM", is the
     month picked: a past one whole), everyone's or one person's:
     `overview` (the Leads Overview's totals, pipeline, funnel, AI counts and each person's
     leads), `people` (each salesperson's calls in the period), `week` (each one's calls per
@@ -72,9 +99,10 @@ def get_team_dashboard(
     require_leads()
     leads.refuse_team()
     if period not in TEAM_PERIODS:
-        frappe.throw(_("Pick today, this week or a month."))
+        frappe.throw(_("Pick a period."))
     month = past_month(month) if period == "month" else None
-    when = team_when(period, month)
+    dates = (from_date, to_date) if period == "custom" else (None, None)
+    when = team_when(period, month, *dates)
     owner = owner or None
     narrow = {"department": department or None, "source": source or None}
     overview = team_overview(when, owner, fresh, **narrow)
@@ -93,7 +121,10 @@ def get_team_dashboard(
         ("people", lambda: team_calls(when, owner, fresh, **narrow)),
         ("week", lambda: week_calls(owner, fresh, **narrow)),
         ("handed_out", lambda: handed_out_today(narrow["department"])),
-        ("previous", lambda: previous_totals(period, month, owner, fresh, **narrow)),
+        (
+            "previous",
+            lambda: previous_totals(period, month, owner, fresh, *dates, **narrow),
+        ),
     ]
     if not owner:
         parts.append(
@@ -186,24 +217,78 @@ def past_month(month: str | None, day=None) -> str | None:
     return None if start == this_month else f"{start:%Y-%m}"
 
 
-def team_when(period: str, month: str | None = None) -> tuple:
-    """(period, from_date, to_date) as the Leads reads take it: a past month is a custom
-    range of its 1st to its last day (the ERP site's month is only the running one); the
-    rest go as they are."""
-    if not month:
-        return period, None, None
-    start = getdate(f"{month}-01")
-    return "custom", str(start), str(get_last_day(start))
+def team_when(
+    period: str,
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> tuple:
+    """(period, from_date, to_date) as the Leads reads take it: a past month, and the
+    periods the ERP site doesn't name (last week, last month, the quarter, the year, dates
+    picked), are a custom range of their days; the rest go as they are."""
+    if month:
+        start = getdate(f"{month}-01")
+        return "custom", str(start), str(get_last_day(start))
+    if period in RANGE_PERIODS:
+        start, end = period_range(period, from_date, to_date)
+        return "custom", str(start), str(end)
+    return period, None, None
 
 
-def previous_bounds(period: str, day=None, month: str | None = None) -> tuple:
+def period_range(period: str, from_date=None, to_date=None, day=None) -> tuple:
+    """The first and last day of a period the ERP site doesn't name: last week (Monday to
+    Sunday), last month (whole), this quarter and this year (to today), or the dates picked
+    (at most MAX_RANGE_DAYS)."""
+    day = getdate(day or today())
+    if period == "last_week":
+        start = add_days(day, -day.weekday() - 7)
+        return start, add_days(start, 6)
+    if period == "last_month":
+        start = add_months(day.replace(day=1), -1)
+        return start, getdate(get_last_day(start))
+    if period == "quarter":
+        return day.replace(month=(day.month - 1) // 3 * 3 + 1, day=1), day
+    if period == "year":
+        return day.replace(month=1, day=1), day
+    if not (from_date and to_date):
+        frappe.throw(_("Pick a from and a to date."))
+    start, end = getdate(from_date), getdate(to_date)
+    if end < start:
+        frappe.throw(_("The to date comes before the from date."))
+    if (end - start).days >= MAX_RANGE_DAYS:
+        frappe.throw(_("Pick at most a year."))
+    return start, end
+
+
+def previous_bounds(
+    period: str,
+    day=None,
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> tuple:
     """The same stretch of the period before, so a running period is compared like for
     like: yesterday for today, last week's Monday to the same weekday, last month's 1st to
     the same date (its last day when that month is shorter). A past month has ended, so it
-    is compared with the whole month before it."""
+    is compared with the whole month before it. Last week and last month are compared with
+    the week and month before them, the quarter and the year with the same days of the
+    quarter and year before, dates picked with as many days just before them."""
     if month:
         start = add_months(getdate(f"{month}-01"), -1)
         return start, getdate(get_last_day(start))
+    if period in RANGE_PERIODS:
+        start, end = period_range(period, from_date, to_date, day)
+        if period == "last_week":
+            return add_days(start, -7), add_days(end, -7)
+        if period == "last_month":
+            before = add_months(start, -1)
+            return before, getdate(get_last_day(before))
+        if period == "quarter":
+            return add_months(start, -3), add_months(end, -3)
+        if period == "year":
+            return add_months(start, -12), add_months(end, -12)
+        days = (end - start).days + 1
+        return add_days(start, -days), add_days(start, -1)
     day = getdate(day or today())
     if period == "today":
         start = add_days(day, -1)
@@ -220,11 +305,15 @@ def previous_totals(
     month: str | None,
     owner: str | None,
     fresh,
+    from_date: str | None = None,
+    to_date: str | None = None,
     department=None,
     source=None,
 ) -> dict:
     """The Overview's totals for the same days of the period before (`previous_bounds`)."""
-    start, end = previous_bounds(period, month=month)
+    start, end = previous_bounds(
+        period, month=month, from_date=from_date, to_date=to_date
+    )
     overview = leads.read_overview(
         "custom",
         str(start),

@@ -32,6 +32,7 @@ const LEADS_ROUTES = new Set([
   "AssignLeads",
   "MemberCalls",
   "LeadChecklists",
+  "LeadsCalendar",
 ]);
 
 // type the meta fields
@@ -186,6 +187,12 @@ const portalRoutes = [
     path: "/leads",
     name: "Leads",
     component: () => import("@/pages/leads/Leads.vue"),
+  },
+  // each day's follow-ups and meetings, a month at a time
+  {
+    path: "/leads/calendar",
+    name: "LeadsCalendar",
+    component: () => import("@/pages/leads/LeadsCalendar.vue"),
   },
   {
     path: "/leads/prospects",
