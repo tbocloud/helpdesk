@@ -254,11 +254,23 @@ def client_deck(report: dict, first, last) -> "slides.Deck":
     """The report as slides at presentation size (helpdesk/report_slides.py), every
     word written here. A client with no Meta connection gets the cover, the highlights
     and the content calendar."""
+    deck = slides.Deck(*client_heads(report, first, last), large=True)
+    client_slides(deck, report, first, last)
+    return deck
+
+
+def client_heads(report: dict, first, last) -> tuple[str, str]:
+    """The client's slides' running head and foot."""
+    customer = report["customer"]
+    period = _("{0} to {1}").format(formatdate(first), formatdate(last))
+    return f"{_('Client report')} · {customer}", f"{customer} · {period}"
+
+
+def client_slides(deck, report: dict, first, last):
+    """The Client report's slides, its cover first, added to `deck`: the Client
+    report's own PDF and the Digital Marketing report's for a picked client."""
     customer, social = report["customer"], report["social"]
     period = _("{0} to {1}").format(formatdate(first), formatdate(last))
-    deck = slides.Deck(
-        f"{_('Client report')} · {customer}", f"{customer} · {period}", large=True
-    )
     compared = compared_with(first, len(social["days"])) if social else ""
     cards = kpi_cards(social) if social else []
     summary = report["calendar"]["summary"]
@@ -299,7 +311,6 @@ def client_deck(report: dict, first, last) -> "slides.Deck":
     calendar_slide(deck, report["calendar"])
     if social:
         definitions_slide(deck, social)
-    return deck
 
 
 # the highlights' tones as the slides draw them
