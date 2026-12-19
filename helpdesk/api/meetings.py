@@ -51,6 +51,8 @@ MINUTES = "HD Meeting Minutes"
 # the meetings read for the client names added by hand (Other clients)
 OTHER_CLIENT_ROWS = 2000
 MANAGER_ROLES = {"Agent Manager", "System Manager"}
+# sees every meeting and its minutes, and does all the organizer does (docs/meetings.md)
+MEETINGS_ADMIN_ROLE = "Meetings Admin"
 # the Meetings page: its cards, and the list under them a page at a time
 BOARD_VIEWS = ("all", "today", "upcoming", "completed", "cancelled")
 BOARD_SORTS = ("date_asc", "date_desc", "client", "type")
@@ -422,6 +424,9 @@ def update_team_meeting(
     )
     for row in values["attendees"]:
         kept = before.get(row["email"])
+        # whoever stays keeps the minutes the organizer let them view
+        if kept:
+            row["can_view_minutes"] = kept.can_view_minutes
         # a requested person keeps their answer while they stay requested
         if kept and kept.role == row["role"]:
             row["response"] = kept.response
@@ -702,24 +707,51 @@ def _reference(doctype: str, name):
 
 
 def can_change_meeting(meeting) -> bool:
-    """The organizer, or a manager: who may cancel, start, stop and write the minutes."""
+    """The organizer, a manager or a Meetings Admin: who may cancel, start and stop it."""
     user = frappe.session.user
     return meeting.scheduled_by == user or bool(
-        MANAGER_ROLES & set(frappe.get_roles(user))
+        ({*MANAGER_ROLES, MEETINGS_ADMIN_ROLE}) & set(frappe.get_roles(user))
     )
 
 
-def can_see_minutes(meeting) -> bool:
-    """The minutes of meeting are the organizer's alone: only whoever scheduled the
-    meeting writes, views and downloads them (not the people in it, nor managers)."""
-    return bool(meeting.scheduled_by) and meeting.scheduled_by == frappe.session.user
+def is_meetings_admin(user: str | None = None) -> bool:
+    return MEETINGS_ADMIN_ROLE in frappe.get_roles(user or frappe.session.user)
 
 
-def _with_minutes_access(name: str):
+def can_write_minutes(meeting) -> bool:
+    """Whoever scheduled the meeting, and Meetings Admins: they write the minutes and
+    say who else may view them (not the people in it, nor managers)."""
+    user = frappe.session.user
+    return (
+        bool(meeting.scheduled_by) and meeting.scheduled_by == user
+    ) or is_meetings_admin(user)
+
+
+def can_see_minutes(meeting, people: list[dict] | None = None) -> bool:
+    """Those who write them, and the people in the meeting the organizer let view them
+    (`can_view_minutes`). `people`: the meeting's people as `_people_of` gives them,
+    for a board row, which has no attendees of its own."""
+    if can_write_minutes(meeting):
+        return True
+    me = _my_email()
+    rows = meeting.attendees if people is None else people
+    return bool(me) and any(
+        (row.get("email") == me and row.get("can_view_minutes")) for row in rows
+    )
+
+
+def _with_minutes_access(name: str, write: bool = False):
     doc = _viewable(name)
+    if write and not can_write_minutes(doc):
+        frappe.throw(
+            _(
+                "Only the person who scheduled this meeting or a Meetings Admin can write its minutes."
+            ),
+            frappe.PermissionError,
+        )
     if not can_see_minutes(doc):
         frappe.throw(
-            _("Only the person who scheduled this meeting can see its minutes."),
+            _("The person who scheduled this meeting hasn't let you view its minutes."),
             frappe.PermissionError,
         )
     return doc
@@ -876,14 +908,15 @@ def visible_meetings(Meeting, user: str):
 
 
 def _team_scope(team) -> bool:
-    """Everyone's meetings instead of my own: for project leads and managers."""
-    from helpdesk.api.work import can_see_overview
-
+    """Everyone's meetings instead of my own: for project leads, managers and Meetings
+    Admins."""
     if not cint(team):
         return False
-    if not can_see_overview():
+    if not sees_every_meeting(frappe.session.user):
         frappe.throw(
-            _("Only project leads and managers can see the team's meetings."),
+            _(
+                "Only project leads, managers and Meetings Admins can see the team's meetings."
+            ),
             frappe.PermissionError,
         )
     return True
@@ -907,8 +940,6 @@ def get_meeting_board(
     cancelled; all), filtered and in `sort` order. `type_counts`: the meetings of each
     type in `view` with the other filters, for the small type cards (every type in
     use, and a turned-off one that still has meetings)."""
-    from helpdesk.api.work import can_see_overview
-
     if view not in BOARD_VIEWS:
         frappe.throw(_("Unknown view: {0}").format(view))
     if sort not in BOARD_SORTS:
@@ -1013,7 +1044,7 @@ def get_meeting_board(
         .orderby(Meeting.client)
         .limit(MAX_CLIENTS)
         .run(pluck=True),
-        "can_see_team": can_see_overview(),
+        "can_see_team": sees_every_meeting(frappe.session.user),
     }
 
 
@@ -1041,7 +1072,8 @@ def _board_rows(rows: list[dict]) -> list[dict]:
                 "organizer_name": organizers.get(row.scheduled_by) or row.scheduled_by,
                 "attendees": attendees,
                 "has_minutes": row.name in with_minutes,
-                "can_see_minutes": can_see_minutes(row),
+                "can_see_minutes": can_see_minutes(row, attendees),
+                "can_write_minutes": can_write_minutes(row),
                 "my_role": mine and mine["role"],
                 "my_response": mine and mine["response"],
                 "can_manage": can_change_meeting(row),
@@ -1052,13 +1084,14 @@ def _board_rows(rows: list[dict]) -> list[dict]:
 
 
 def _people_of(meetings: list[str]) -> dict[str, list[dict]]:
-    """{meeting: [{email, full_name, role, response, image}]}, in the order invited."""
+    """{meeting: [{email, full_name, role, response, image, can_view_minutes}]}, in the
+    order invited."""
     if not meetings:
         return {}
     rows = frappe.get_all(
         "HD Meeting Attendee",
         filters={"parenttype": "HD Meeting", "parent": ("in", meetings)},
-        fields=["parent", "email", "full_name", "role", "response"],
+        fields=["parent", "email", "full_name", "role", "response", "can_view_minutes"],
         order_by="idx asc",
     )
     images = dict(
@@ -1078,6 +1111,7 @@ def _people_of(meetings: list[str]) -> dict[str, list[dict]]:
                 "role": row.role or ASSIGNED,
                 "response": row.response or None,
                 "image": images.get(row.email),
+                "can_view_minutes": bool(row.can_view_minutes),
             }
         )
     return people
@@ -1124,10 +1158,13 @@ def can_view_meeting(meeting, user: str | None = None) -> bool:
 
 
 def sees_every_meeting(user: str) -> bool:
-    """Managers, and project leads (who see the team's meetings)."""
+    """Managers, Meetings Admins, and project leads (who see the team's meetings)."""
     from helpdesk.api.work import can_see_overview
 
-    return bool(MANAGER_ROLES & set(frappe.get_roles(user))) or can_see_overview(user)
+    roles = set(frappe.get_roles(user))
+    return bool(({*MANAGER_ROLES, MEETINGS_ADMIN_ROLE}) & roles) or can_see_overview(
+        user
+    )
 
 
 def _viewable(name: str):
@@ -1209,6 +1246,7 @@ def _meeting_detail(doc) -> dict:
         "attendees": attendees,
         "has_minutes": bool(frappe.db.exists(MINUTES, doc.name)),
         "can_see_minutes": can_see_minutes(doc),
+        "can_write_minutes": can_write_minutes(doc),
         "my_role": mine and mine["role"],
         "my_response": mine and mine["response"],
         "can_manage": can_change_meeting(doc),
@@ -1267,10 +1305,11 @@ def respond_to_meeting(meeting: str, response: str) -> dict:
 @frappe.whitelist()
 @agent_only
 def get_minutes(meeting: str) -> dict:
-    """The meeting's minutes, for its organizer only; before they are written, a draft
-    from the meeting (its agenda and the people in it)."""
+    """The meeting's minutes, for whoever may see them (`can_see_minutes`); before they
+    are written, a draft from the meeting (its agenda and the people in it) for whoever
+    writes them."""
     doc = _with_minutes_access(meeting)
-    can_edit = doc.status in (IN_PROGRESS, COMPLETED)
+    can_edit = can_write_minutes(doc) and doc.status in (IN_PROGRESS, COMPLETED)
     if frappe.db.exists(MINUTES, doc.name):
         return {
             "exists": True,
@@ -1280,6 +1319,64 @@ def get_minutes(meeting: str) -> dict:
     if not can_edit:
         frappe.throw(_("This meeting has no minutes yet."))
     return {"exists": False, "can_edit": True, "minutes": _draft_minutes(doc)}
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def set_minutes_access(meeting: str, emails: str | list) -> dict:
+    """Whoever writes the minutes (`can_write_minutes`) says which of the meeting's
+    people may view them, before or after the meeting, and changes it at any time:
+    `emails` are the people who may, everyone else in it may not. Those newly let in
+    get a note. Written on the people's rows only: the meeting is not saved, so its
+    own checks and emails don't run."""
+    doc = _viewable(meeting)
+    if not can_write_minutes(doc):
+        frappe.throw(
+            _(
+                "Only the person who scheduled this meeting or a Meetings Admin can say who views its minutes."
+            ),
+            frappe.PermissionError,
+        )
+    chosen = {e.strip().lower() for e in _user_list(emails) if isinstance(e, str)}
+    unknown = chosen - {a.email for a in doc.attendees}
+    if unknown:
+        frappe.throw(
+            _("{0} is not in this meeting.").format(", ".join(sorted(unknown)))
+        )
+    added = []
+    for row in doc.attendees:
+        allowed = int(row.email in chosen)
+        if allowed != cint(row.can_view_minutes):
+            frappe.db.set_value(
+                row.doctype,
+                row.name,
+                "can_view_minutes",
+                allowed,
+                update_modified=False,
+            )
+            row.can_view_minutes = allowed
+            if allowed:
+                added.append(row.email)
+    if added:
+        _notify_emails(
+            doc,
+            added,
+            _("{0} let you view the minutes of the meeting on {1}: {2}").format(
+                frappe.utils.get_fullname(frappe.session.user),
+                doc.when_label(),
+                doc.subject,
+            ),
+        )
+    return _meeting_detail(doc)
+
+
+def ensure_role():
+    """Meetings Admin, created on migrate so it can be given from the user's Roles."""
+    if frappe.db.exists("Role", MEETINGS_ADMIN_ROLE):
+        return
+    frappe.get_doc(
+        {"doctype": "Role", "role_name": MEETINGS_ADMIN_ROLE, "desk_access": 1}
+    ).insert(ignore_permissions=True)
 
 
 def _minutes_dict(minutes) -> dict:
@@ -1359,11 +1456,12 @@ def _last_designations(names: list[str], organisation: str) -> dict[str, str]:
 @frappe.whitelist(methods=["POST"])
 @agent_only
 def save_minutes(meeting: str, minutes: str | dict) -> dict:
-    """The organizer writes (or corrects) the minutes of a meeting that has started.
-    Each action item naming TBO staff becomes a task for them (meeting_tasks)."""
+    """The organizer (or a Meetings Admin) writes or corrects the minutes of a meeting
+    that has started. Each action item naming TBO staff becomes a task for them
+    (meeting_tasks)."""
     from helpdesk import meeting_tasks
 
-    doc = _with_minutes_access(meeting)
+    doc = _with_minutes_access(meeting, write=True)
     data = minutes if isinstance(minutes, dict) else json.loads(minutes or "{}")
     if frappe.db.exists(MINUTES, doc.name):
         record = frappe.get_doc(MINUTES, doc.name)
@@ -1435,7 +1533,8 @@ def _rows(rows, fields: tuple[str, ...]) -> list[dict]:
 @frappe.whitelist()
 @agent_only
 def download_minutes(meeting: str, view: int | str = 0):
-    """The minutes as an A4 PDF on the organisation's letterhead, for its organizer."""
+    """The minutes as an A4 PDF on the organisation's letterhead, for whoever may see
+    them (`can_see_minutes`)."""
     doc = _with_minutes_access(meeting)
     if not frappe.db.exists(MINUTES, doc.name):
         frappe.throw(_("This meeting has no minutes yet."))
@@ -1567,10 +1666,8 @@ def get_parent_agenda(meeting: str) -> str:
 @frappe.whitelist()
 @agent_only
 def search_meetings(txt: str | None = None) -> list[dict]:
-    """Earlier meetings a new one can follow up: mine (everyone's for project leads and
-    managers), not cancelled, the latest first."""
-    from helpdesk.api.work import can_see_overview
-
+    """Earlier meetings a new one can follow up: mine (everyone's for project leads,
+    managers and Meetings Admins), not cancelled, the latest first."""
     Meeting = frappe.qb.DocType("HD Meeting")
     query = (
         frappe.qb.from_(Meeting)
@@ -1579,7 +1676,7 @@ def search_meetings(txt: str | None = None) -> list[dict]:
         .orderby(Meeting.starts_on, order=frappe.qb.desc)
         .limit(20)
     )
-    if not can_see_overview():
+    if not sees_every_meeting(frappe.session.user):
         query = query.where(visible_meetings(Meeting, frappe.session.user))
     term = (txt or "").strip()
     if term:

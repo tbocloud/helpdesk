@@ -371,7 +371,7 @@
                       />
                       <Button
                         v-else-if="
-                          m.status === 'In Progress' && m.can_see_minutes
+                          m.status === 'In Progress' && m.can_write_minutes
                         "
                         size="sm"
                         variant="solid"
