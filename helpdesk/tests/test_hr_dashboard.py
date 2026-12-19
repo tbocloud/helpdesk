@@ -49,7 +49,7 @@ class TestHrDashboard(FrappeTestCase):
         self.addCleanup(patcher.stop)
         for part in hr_dashboard.PARTS:
             frappe.cache.delete_value(hr_dashboard.cache_key(part, HR))
-        frappe.cache.delete_value(f"hr_dashboard:salaries:{HR}")
+        frappe.cache.delete_value(hr_dashboard.salary_key_of(HR))
         self.today = getdate(today())
 
     def dashboard(self):
@@ -432,7 +432,7 @@ class TestHrDashboard(FrappeTestCase):
         self.assertTrue(self.part("payroll")["restricted"])
         self.assertNotIn("Salary Slip", self.crm.hr_reads)
 
-        frappe.cache.delete_value(f"hr_dashboard:salaries:{HR}")
+        frappe.cache.delete_value(hr_dashboard.salary_key_of(HR))
         self.erp(salaries=True)
         data = self.part("payroll")
         period = data["period"]
@@ -453,6 +453,13 @@ class TestHrDashboard(FrappeTestCase):
         rows = self.part("leave_requests")["rows"]
         self.assertEqual([r["name"] for r in rows], ["LA-WAITING"])
         self.assertNotIn("description", rows[0])
+
+    def test_an_erp_that_failed_doesnt_hide_payroll(self):
+        # the dashboard loads while the ERP site can't answer: nothing is remembered
+        self.assertFalse(self.dashboard()["erp"]["available"])
+        self.crm.hr_rows = make_hrms_rows(self.today)
+        self.erp(salaries=True)
+        self.assertNotIn("restricted", self.part("payroll"))
 
     def test_a_site_without_hrms_or_access_says_why(self):
         self.assertIn("HRMS", self.part("recruitment")["missing"])

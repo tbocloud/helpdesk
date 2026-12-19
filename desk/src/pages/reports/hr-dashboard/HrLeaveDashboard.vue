@@ -180,6 +180,10 @@
             :hint="tile.hint"
             :loading="!data"
             :style="{ '--accent': `var(--cc-${tile.accent})` }"
+            :to="
+              data ? { query: { ...route.query, show: tile.show } } : undefined
+            "
+            @click="reveal(tile.show)"
           />
         </div>
 
@@ -199,6 +203,7 @@
             <HrMiniChart :chart="monthsChart" tall />
           </HrCard>
           <HrCard
+            id="leave-types"
             accent="violet"
             :icon="LucideChartPie"
             :title="__('Leave by type')"
@@ -248,7 +253,11 @@
         </div>
 
         <div v-if="data" class="grid grid-cols-1 gap-4 xl:grid-cols-3">
-          <HrLeaveCalendar :days="data.calendar" :today="data.today" />
+          <HrLeaveCalendar
+            id="leave-calendar"
+            :days="data.calendar"
+            :today="data.today"
+          />
 
           <HrCard
             id="leave-month"
@@ -588,6 +597,7 @@ const tiles = computed(() => {
     {
       label: __("On leave today"),
       accent: "amber",
+      show: "calendar",
       value: d?.headcount != null ? `${out} / ${d.headcount}` : String(out),
       sub: d?.headcount
         ? __("{0}% of headcount", String(percent(out, d.headcount)))
@@ -597,6 +607,7 @@ const tiles = computed(() => {
     {
       label: __("Taken this month"),
       accent: "blue",
+      show: "month",
       value: d ? daysText(d.month.days) : "—",
       sub: d
         ? last != null
@@ -612,6 +623,7 @@ const tiles = computed(() => {
     {
       label: __("Waiting approval"),
       accent: "red",
+      show: "requests",
       value: waiting.value ?? "—",
       sub:
         oldest > 0
@@ -624,6 +636,7 @@ const tiles = computed(() => {
     {
       label: __("Next 30 days"),
       accent: "violet",
+      show: "upcoming",
       value: d?.upcoming.length ?? "—",
       sub: d ? __("{0} approved ahead", daysText(ahead)) : undefined,
       hint: __("Approved leave starting in the next 30 days"),
@@ -631,6 +644,7 @@ const tiles = computed(() => {
     {
       label: __("Avg balance left"),
       accent: "green",
+      show: "balances",
       value: d?.balances.total != null ? daysText(d.balances.total) : "—",
       sub: __("Per employee, all types"),
       hint: __("Days left across every leave type, averaged per employee"),
@@ -640,6 +654,7 @@ const tiles = computed(() => {
           {
             label: __("Sick leave share"),
             accent: "cyan",
+            show: "types",
             value: `${percent(sick.days, yearDays.value)}%`,
             sub: __(
               "{0} of {1} this year",
@@ -685,7 +700,10 @@ watch(
   { immediate: true }
 );
 
-/** Scroll to and focus a section: month, balances, requests or upcoming. */
+/**
+ * Scroll to and focus a section: calendar, month, types, balances, requests or upcoming.
+ * A tile does it on click as well as through ?show=, which a second click wouldn't change.
+ */
 function reveal(section: string) {
   const el = document.getElementById(`leave-${section}`);
   if (!el) return;

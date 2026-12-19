@@ -233,8 +233,13 @@ const list = createResource({
   auto: true,
 }) as ReturnType<typeof createResource> & { data: ListAnswer | null };
 
-watch(asked, () => list.reload(), { deep: true });
-watchDebounced(search, () => list.reload(), { debounce: 300 });
+// a newer ask drops the one still on its way, so a slow answer can't land last
+function relist() {
+  if (list.loading) list.abort();
+  list.reload();
+}
+watch(asked, relist, { deep: true });
+watchDebounced(search, relist, { debounce: 300 });
 
 function clearFilters() {
   search.value = "";
@@ -288,7 +293,9 @@ const table = computed<Table | null>(() => {
   return {
     key: "records",
     title: props.doctype,
-    empty: __("No {0} on the ERP site yet.", props.doctype),
+    empty: filtered.value
+      ? __("No {0} matches these filters.", props.doctype)
+      : __("No {0} on the ERP site yet.", props.doctype),
     doctype: props.doctype,
     actions: data.actions,
     columns: [
