@@ -1088,3 +1088,189 @@ def division_dashboard(
         "lead_groups": {g: leads["kpis"][g.lower()] for g in LEAD_GROUPS},
         "statuses": leads["statuses"],
     }
+
+
+# ---------- sales by division (the Divisions page's Sales section) ----------
+
+ACTIVITY_METHOD = "tbo_smart.api.hub_leads.get_sales_activity"
+MONEY_METHOD = "tbo_smart.api.hub_leads.get_proposal_money"
+SALES_CACHE = f"{CACHE_PREFIX}:sales"
+TARGET = "HD Sales Target"
+TOP_PEOPLE = 10
+# summed from each salesperson's activity on the division's ERP site
+ACTIVITY_SUMS = (
+    "new",
+    "contacted",
+    "calls",
+    "talk_seconds",
+    "meetings_held",
+    "quotations_sent",
+    "won",
+    "won_value",
+    "follow_ups_overdue",
+)
+MONEY_SUMS = ("proposals_value", "won_value", "advances", "to_collect", "overdue")
+
+
+def division_sales(from_date: str | None, to_date: str | None, fresh=0) -> dict:
+    """Per division the person may see: the won revenue against its salespeople's won value
+    targets of the period's months, the money (advances in, still to collect, overdue) and
+    the team's activity (new leads, calls, contacted, follow-ups overdue), all read from the
+    division's ERP site as its whole site; and the best salespeople across the divisions.
+    Amounts are in each division's site currency, and `reporting_*` in the reporting
+    currency at the site's rate. A site that can't answer is named, never shown as zero.
+    """
+    start, end = period(from_date, to_date)
+    meta = divisions_meta(scope(None))
+    targets = won_targets([d.name for d in meta], start, end)
+    rows = [
+        division_sales_row(d, start, end, targets.get(d.name, 0.0), fresh) for d in meta
+    ]
+    people = []
+    for row in rows:
+        for person in row.pop("people"):
+            people.append(
+                {
+                    **person,
+                    "division": row["name"],
+                    "division_name": row["division_name"],
+                    "currency": row["currency"],
+                    "reporting_won_value": flt(person["won_value"]) * row["rate"],
+                }
+            )
+    read = [r for r in rows if not r["error"]]
+
+    def total(key: str):
+        return sum(cint(r[key]) for r in read) if read else None
+
+    def reporting(key: str, part: str | None = None):
+        rows_with = [r for r in read if not part or r[part] is not None]
+        if not rows_with:
+            return None
+        return flt(
+            sum(
+                flt(((r[part] or {}) if part else r).get(key)) * r["rate"]
+                for r in rows_with
+            ),
+            2,
+        )
+
+    return {
+        "from_date": start,
+        "to_date": end,
+        "months": months(start, end),
+        "currency": reporting_currency(),
+        "divisions": rows,
+        "totals": {
+            "won_value": reporting("won_value"),
+            "target": reporting("target"),
+            "won": total("won"),
+            "new": total("new"),
+            "calls": total("calls"),
+            "contacted": total("contacted"),
+            "follow_ups_overdue": total("follow_ups_overdue"),
+            "advances": reporting("advances", "money"),
+            "to_collect": reporting("to_collect", "money"),
+            "overdue": reporting("overdue", "money"),
+        },
+        "top_people": sorted(
+            (p for p in people if flt(p["won_value"]) or cint(p["won"])),
+            key=lambda p: (-p["reporting_won_value"], -cint(p["won"])),
+        )[:TOP_PEOPLE],
+    }
+
+
+def won_targets(divisions: list[str], start, end) -> dict[str, float]:
+    """{division: the won value targets of its members for the months from `start` to
+    `end`, summed}. A person in two divisions counts in both."""
+    from helpdesk.sales_targets import criteria_of
+
+    member = frappe.qb.DocType(MEMBER)
+    members = defaultdict(set)
+    for division, user in (
+        frappe.qb.from_(member)
+        .select(member.parent, member.user)
+        .where((member.parenttype == DIVISION) & member.parent.isin(divisions))
+        .run()
+    ):
+        members[user].add(division)
+    if not members:
+        return {}
+    firsts = [getdate(f"{month}-01") for month in months(start, end)]
+    out = defaultdict(float)
+    for name in frappe.get_all(
+        TARGET,
+        filters={"month": ("in", firsts), "employee": ("in", list(members))},
+        pluck="name",
+    ):
+        target = frappe.get_doc(TARGET, name)
+        won = sum(
+            flt(c.get("target"))
+            for c in criteria_of(target)
+            if c.get("measure") == "won_value"
+        )
+        for division in members[target.employee]:
+            out[division] += won
+    return dict(out)
+
+
+def division_sales_row(d: dict, start, end, target: float, fresh) -> dict:
+    row = {
+        "name": d.name,
+        "division_name": d.division_name,
+        "country": d.country,
+        "currency": d.currency,
+        # a site without its rate set is taken as in the reporting currency
+        "rate": flt(d.rate) or 1.0,
+        "target": flt(target, 2),
+        "money": None,
+        "people": [],
+        "error": None,
+        **dict.fromkeys(ACTIVITY_SUMS, 0),
+    }
+    if not d.crm_source:
+        return {**row, "error": _("No ERP site is linked to this division.")}
+    try:
+        figures = read_sales(d.crm_source, start, end, fresh)
+    except CRMError as e:
+        return {**row, "error": str(e)}
+    people = figures["activity"].get("people") or []
+    for key in ACTIVITY_SUMS:
+        row[key] = sum(cint(p.get(key)) for p in people)
+    row["won_value"] = flt(sum(flt(p.get("won_value")) for p in people), 2)
+    row["currency"] = figures["activity"].get("currency") or d.currency
+    row["people"] = [
+        {
+            "user": p.get("user"),
+            "full_name": p.get("full_name") or p.get("user"),
+            "won_value": flt(p.get("won_value"), 2),
+            **{key: cint(p.get(key)) for key in ("won", "new", "calls")},
+        }
+        for p in people
+    ]
+    money = figures["money"]
+    if money is not None:
+        totals = money.get("totals") or {}
+        row["money"] = {key: flt(totals.get(key), 2) for key in MONEY_SUMS}
+    return row
+
+
+def read_sales(source: str, start, end, fresh) -> dict:
+    """{activity, money} of the whole ERP site for the period, cached `ERP_TTL` seconds.
+    `money` is None while the site's TBO Smart can't read the whole site's money."""
+    key = f"{SALES_CACHE}:{source}:{start}:{end}"
+    if not cint(fresh):
+        cached = frappe.cache.get_value(key, expires=True)
+        if cached is not None:
+            return cached
+    client = frappe.get_doc("HD CRM Source", source).client()
+    dates = {"from_date": str(start), "to_date": str(end)}
+    activity = client.call(ACTIVITY_METHOD, **dates) or {}
+    try:
+        money = client.call(MONEY_METHOD, period="custom", **dates) or {}
+    except CRMError:
+        # an older TBO Smart asks for a person (acting_user): the money waits for its update
+        money = None
+    figures = {"activity": activity, "money": money}
+    frappe.cache.set_value(key, figures, expires_in_sec=ERP_TTL)
+    return figures

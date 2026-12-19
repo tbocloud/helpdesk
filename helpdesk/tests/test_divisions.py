@@ -11,7 +11,7 @@ from helpdesk.api import leads as leads_api
 from helpdesk.crm_dashboard import sync
 from helpdesk.helpdesk.doctype.hd_crm_source.hd_crm_source import HDCRMSource
 from helpdesk.integrations.crm import leads
-from helpdesk.integrations.crm.client import CRMClient
+from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.test_utils import (
     FakeCRM,
     FakeCRMSite,
@@ -438,6 +438,82 @@ class TestDivisionOverview(DivisionCase):
                 {"subject": ("like", "Exported Division-wise quotations%")},
             )
         )
+
+
+class TestDivisionSales(DivisionCase):
+    def setUp(self):
+        super().setUp()
+        self.make_india_and_ksa()
+        frappe.db.set_single_value("HD CRM Settings", "dashboard_currency", "INR")
+        india = make_crm_source("India ERP")
+        ksa = make_crm_source("KSA ERP")
+        self.india.db_set("crm_source", india.name)
+        self.ksa.db_set("crm_source", ksa.name)
+        frappe.db.set_value("HD CRM Source", india.name, "exchange_rate", 1)
+        self.answers = {
+            india.name: {
+                "activity": {
+                    "currency": "INR",
+                    "people": [
+                        {
+                            "user": ANN,
+                            "full_name": "Ann India",
+                            "won": 2,
+                            "won_value": 5000,
+                            "new": 10,
+                            "calls": 30,
+                            "contacted": 8,
+                            "follow_ups_overdue": 1,
+                        },
+                        {"user": CARA, "full_name": "Cara Admin", "new": 3},
+                    ],
+                },
+                "money": {
+                    "totals": {"advances": 1500, "to_collect": 3500, "overdue": 500}
+                },
+            },
+            ksa.name: CRMError("The KSA site didn't answer."),
+        }
+        read = patch.object(division_overview, "read_sales", self.read)
+        read.start()
+        self.addCleanup(read.stop)
+        targets = patch.object(
+            division_overview, "won_targets", lambda divisions, *a: {"IND": 10000}
+        )
+        targets.start()
+        self.addCleanup(targets.stop)
+
+    def read(self, source, start, end, fresh):
+        answer = self.answers[source]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def test_sales_money_and_activity_per_division(self):
+        frappe.set_user(DEV)
+        result = overview_api.get_division_sales()
+        rows = {r["name"]: r for r in result["divisions"]}
+        india = rows["IND"]
+        self.assertEqual((india["won_value"], india["target"]), (5000, 10000))
+        self.assertEqual((india["calls"], india["new"], india["won"]), (30, 13, 2))
+        self.assertEqual(india["money"]["to_collect"], 3500)
+        # a site that can't answer is named, not counted as zero
+        self.assertTrue(rows["KSA"]["error"])
+        self.assertEqual(result["totals"]["won_value"], 5000)
+        self.assertEqual(result["totals"]["advances"], 1500)
+        # only people who won something are ranked
+        self.assertEqual(
+            [(p["user"], p["division_name"]) for p in result["top_people"]],
+            [(ANN, "India")],
+        )
+
+    def test_a_division_admin_sees_their_division_only(self):
+        frappe.set_user(CARA)
+        result = overview_api.get_division_sales()
+        self.assertEqual([r["name"] for r in result["divisions"]], ["IND"])
+        frappe.set_user(ANN)
+        with self.assertRaises(frappe.PermissionError):
+            overview_api.get_division_sales()
 
 
 class TestDivisionDashboards(DivisionCase):

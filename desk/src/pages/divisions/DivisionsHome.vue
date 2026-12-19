@@ -11,7 +11,7 @@
           size="md"
           :aria-label="__('Refresh')"
           :loading="cards.loading"
-          @click="cards.reload()"
+          @click="refresh"
         >
           <template #icon>
             <LucideRefreshCw class="size-4" aria-hidden="true" />
@@ -32,7 +32,8 @@
       </template>
     </LayoutHeader>
 
-    <div class="min-h-0 flex-1 overflow-y-auto">
+    <!-- cc-page: the team dashboard's colours, for the sales cards -->
+    <div class="cc-page relative min-h-0 flex-1 overflow-y-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
         <!-- the period only: every division is on the page -->
         <DivisionFilters
@@ -41,6 +42,13 @@
           v-model:custom="custom"
           :options="[]"
           :loading="cards.loading"
+        />
+
+        <!-- sales vs target, money and team activity per division -->
+        <DivisionSales
+          v-if="range && !noAccess"
+          ref="salesPart"
+          :range="range"
         />
 
         <TaskyState
@@ -123,7 +131,7 @@ import TaskyState from "@/components/TaskyState.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, usePageMeta } from "frappe-ui";
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideCalendarRange from "~icons/lucide/calendar-range";
@@ -133,6 +141,7 @@ import LucideLock from "~icons/lucide/lock";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import DivisionCard from "./DivisionCard.vue";
 import DivisionFilters from "./DivisionFilters.vue";
+import DivisionSales from "./DivisionSales.vue";
 import { formatValue } from "./chartLook";
 import { OVERVIEW_API, type DivisionCard as Card } from "./divisions";
 import { useDivisionFilters } from "./useDivisionFilters";
@@ -156,6 +165,12 @@ watch(
 );
 
 const noAccess = computed(() => cards.error?.exc_type === "PermissionError");
+const salesPart = ref<InstanceType<typeof DivisionSales> | null>(null);
+// the cards, and the sales read again from every division's ERP site
+function refresh() {
+  cards.reload();
+  salesPart.value?.reload();
+}
 
 const summary = computed(() => {
   const list = cards.data?.cards || [];
