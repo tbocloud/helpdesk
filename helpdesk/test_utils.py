@@ -8498,6 +8498,127 @@ def make_hrms_journey_rows(today) -> dict[str, list[dict]]:
     }
 
 
+def make_hrms_recruitment_rows(
+    first, recruiter: str, other: str
+) -> dict[str, list[dict]]:
+    """HRMS recruitment on the ERP site for the month starting `first` and the one before,
+    for FakeCRM.hr_rows:
+    - Vacancies: Developer (2 posts, open since before last month), QA (1 post, posted
+      this month) and Support (closed last month).
+    - This month: Asha (Developer, a Referral, recorded by `recruiter`) interviewed and
+      cleared 10:00–10:30; Ben (QA, from the Website, recorded by `other`) with an
+      interview pending; Chen offered (accepted) and joined.
+    - Last month: Chen (Developer, recorded by `recruiter`) applied and cleared an
+      interview."""
+    from frappe.utils import add_days, getdate
+
+    first = getdate(first)
+    earlier = add_days(first, -5)
+
+    def applicant(name, who, opening, source, status, on, owner):
+        return {
+            "name": name,
+            "applicant_name": who,
+            "job_title": opening,
+            "designation": None,
+            "status": status,
+            "source": source,
+            "creation": f"{on} 11:00:00",
+            "owner": owner,
+        }
+
+    def interview(name, applicant, on, status, owner, times=(None, None)):
+        return {
+            "name": name,
+            "job_applicant": applicant,
+            "job_opening": None,
+            "interview_round": "Technical",
+            "scheduled_on": on,
+            "from_time": times[0],
+            "to_time": times[1],
+            "status": status,
+            "owner": owner,
+        }
+
+    return {
+        "Job Opening": [
+            {
+                "name": "REC-DEV",
+                "job_title": "Developer",
+                "department": "Delivery",
+                "status": "Open",
+                "planned_vacancies": 2,
+                "posted_on": add_days(first, -40),
+            },
+            {
+                "name": "REC-QA",
+                "job_title": "QA",
+                "department": "Delivery",
+                "status": "Open",
+                "planned_vacancies": 1,
+                "posted_on": first,
+            },
+            {
+                "name": "REC-SUP",
+                "job_title": "Support",
+                "department": "Support",
+                "status": "Closed",
+                "planned_vacancies": 1,
+                "posted_on": add_days(first, -60),
+                "closed_on": earlier,
+            },
+        ],
+        "Job Applicant": [
+            applicant(
+                "APP-ASHA", "Asha", "REC-DEV", "Referral", "Open", first, recruiter
+            ),
+            applicant("APP-BEN", "Ben", "REC-QA", "Website", "Open", first, other),
+            applicant(
+                "APP-CHEN",
+                "Chen",
+                "REC-DEV",
+                "Referral",
+                "Accepted",
+                earlier,
+                recruiter,
+            ),
+        ],
+        "Interview": [
+            interview(
+                "INT-ASHA",
+                "APP-ASHA",
+                first,
+                "Cleared",
+                recruiter,
+                ("10:00:00", "10:30:00"),
+            ),
+            interview("INT-BEN", "APP-BEN", first, "Pending", other),
+            interview("INT-CHEN", "APP-CHEN", earlier, "Cleared", recruiter),
+        ],
+        "Job Offer": [
+            {
+                "name": "OFF-CHEN",
+                "job_applicant": "APP-CHEN",
+                "applicant_name": "Chen",
+                "designation": "Developer",
+                "status": "Accepted",
+                "offer_date": first,
+                "owner": recruiter,
+            }
+        ],
+        "Employee": [
+            {
+                "name": "EMP-CHEN",
+                "employee_name": "Chen",
+                "designation": "Developer",
+                "department": "Delivery",
+                "date_of_joining": first,
+                "job_applicant": "APP-CHEN",
+            }
+        ],
+    }
+
+
 def make_project_finance(hub_project: str, amount: float, paid: float, due) -> dict:
     """What TBO Smart's hub_reports.get_project_finance answers: `hub_project` is a Fixed
     project worth `amount` with one invoice for all of it, `paid` of it received and the

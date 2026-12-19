@@ -10,7 +10,8 @@ per step in four phases) with every HR workflow read from the ERP site. It sits 
 The sidebar's **HR** area holds the dashboard, then the steps under their phases (**1 · Hire**:
 Recruitment, Onboarding; **2 · Work**: Employees, Attendance & shifts, Leave, Timesheets;
 **3 · Grow**: Performance, Engagement; **4 · Pay & exit**: Expenses & advances,
-Separation, Payroll), then the HR report. Each step folds open (its chevron) to its
+Separation, Payroll), then the HR report and the Recruitment report
+([hr-recruitment-report.md](hr-recruitment-report.md)). Each step folds open (its chevron) to its
 **stages**, the ERP record types HR works on in it, each with its own list (see
 [Stage lists](#stage-lists)); a step opens itself when you are on it or one of its stages, and
 otherwise stays folded until you open it (`NavItem.children`, `sidebarStore.isFoldOpen`). In the
