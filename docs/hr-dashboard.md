@@ -222,18 +222,26 @@ HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
   replaces the dialog that asked only the required and listed fields (`get_hr_form` and
   `create_hr_record` are no longer called; TBO Smart keeps them for older hubs).
 
-  | Step | Stages (what New creates) |
-  | --- | --- |
-  | Recruitment | Job Requisition, Job Opening, Job Applicant, Interview, Job Offer |
-  | Onboarding | Employee Onboarding, Employee |
-  | Employees | Employee |
-  | Attendance & shifts | Attendance, Attendance Request, Shift Request, Shift Assignment |
-  | Leave | Leave Application, Leave Allocation, Compensatory Leave Request, Leave Encashment (the Leave dashboard's New; Leave Policy and Holiday List are lists only) |
-  | Performance | Appraisal, Goal, Employee Performance Feedback |
-  | Engagement | Employee Grievance |
-  | Expenses & advances | Expense Claim, Employee Advance, Travel Request |
-  | Separation | Employee Separation, Full and Final Statement |
-  | Payroll | Additional Salary, Salary Structure Assignment (salary roles only, on the ERP site too) |
+  | Step | Stages (the sidebar; what New creates) | Setup (the step page's Setup card) |
+  | --- | --- | --- |
+  | Recruitment | Staffing Plan, Job Requisition, Job Opening, Job Applicant, Employee Referral, Interview, Interview Feedback, Job Offer, Appointment Letter | Interview Type, Interview Round, Job Applicant Source, Offer Term, Job Offer Term Template, Appointment Letter Template |
+  | Onboarding | Employee Onboarding, Employee | Employee Onboarding Template |
+  | Employees | Employee, Employee Promotion, Employee Transfer, Employee Skill Map | Department, Designation, Branch, Employee Grade, Employment Type, Employee Group, Skill, Identification Document Type, Employee Health Insurance |
+  | Attendance & shifts | Attendance, Employee Checkin, Attendance Request, Shift Request, Shift Assignment, Shift Schedule, Shift Schedule Assignment | Shift Type, Shift Location |
+  | Leave | Leave Application, Leave Allocation, Leave Policy Assignment, Compensatory Leave Request, Leave Encashment, Leave Policy, Holiday List | Leave Type, Leave Period, Leave Block List |
+  | Performance | Appraisal Cycle, Appraisal, Goal, Employee Performance Feedback | Appraisal Template, KRA, Employee Feedback Criteria |
+  | Engagement | Employee Grievance, Training Program, Training Event, Training Feedback, Training Result | Grievance Type |
+  | Expenses & advances | Expense Claim, Employee Advance, Travel Request, Vehicle Log | Expense Claim Type, Purpose of Travel, Vehicle Service Item |
+  | Separation | Employee Separation, Exit Interview, Full and Final Statement, Gratuity | Employee Separation Template, Gratuity Rule |
+  | Payroll | Payroll Entry, Salary Slip, Salary Structure, Salary Structure Assignment, Additional Salary, Employee Incentive, Retention Bonus, Employee Benefit Application, Employee Benefit Claim, Employee Tax Exemption Declaration, Employee Tax Exemption Proof Submission, Employee Other Income, Salary Withholding | Salary Component, Payroll Period, Income Tax Slab, Employee Tax Exemption Category, Employee Tax Exemption Sub Category |
+
+  Phase 2 (2026-12-19) brought in every HRMS v15 doctype but the system ones (Leave Ledger
+  Entry, PWA Notification, Daily Work Summary and its group, and Leave Control Panel and other
+  single doctypes). The payroll doctypes and Gratuity are for HR Manager and System Manager
+  only (TBO Smart's `PAY_DOCTYPES`): anyone else's list or record says so. A stage list and a
+  setup list are the same page (`HrStagePage.vue`, `hrListsOf` in `hrStepRoutes.ts`); setup
+  lists stay out of the sidebar, which keeps to the day-to-day work, and are reached from the
+  step page's **Setup** card.
 
 - **Approve / Reject / Submit** on each waiting record (`HrRecordActions.vue`,
   `act_on_hr_record`; `Table.actions`): leave waiting for approval (the Leave dashboard),
@@ -282,7 +290,12 @@ table's record ID opens it (the small icon beside it still opens the record on t
   record or a changed draft, **Submit** a saved draft, **Update** a submitted record's fields
   allowed on submit; under ⋯ **Cancel** (asks first), **Amend** a cancelled one (a new draft
   amending it, saved as a new record), **Open on the ERP site** and **Delete** (asks first);
-  with a workflow its actions sit in **Actions** instead of Submit and Cancel. The state shows
+  with a workflow its actions sit in **Actions** instead of Submit and Cancel. **Actions** also
+  holds the desk form's buttons a record needs (TBO Smart's `DOC_METHODS`,
+  `run_hr_doc_method`): a Payroll Entry's Get Employees (draft), Create Salary Slips and Submit
+  Salary Slips (submitted); an Appraisal Cycle's Get Employees, Create Appraisals and Complete
+  Cycle; a Shift Type's Mark Attendance. What HRMS says as one runs shows as the toast; they
+  show only with no unsaved change. The state shows
   beside them (Not saved, Draft, Submitted, Cancelled, or the workflow's state). Fields that
   can't be changed show their values. Saving checks the required fields that show first and
   names those still empty; the ERP site's refusal shows above the form; a record changed on
@@ -409,7 +422,7 @@ leave waiting without reasons, a site without HRMS or access, reads through TBO 
 the person, an older TBO Smart, the cache and Refresh, the roles; HR's work through TBO
 Smart as the person, a decision forgetting the parts, a stage list with the ERP address,
 lists' filters and new records made from another passed through, a record page's workflow
-action, fetched values and files passed through, and HR's work only for HR;
+action, desk buttons, fetched values and files passed through, and HR's work only for HR;
 the Leave dashboard with and without allocations, and leave only for the employees the ERP
 lists; and each journey step: onboarding, employees without birth dates, attendance,
 engagement without birth years or grievance subjects, expenses,

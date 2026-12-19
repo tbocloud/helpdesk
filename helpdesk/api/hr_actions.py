@@ -135,6 +135,22 @@ def act_on_hr_doc(
     return with_erp_url(answer)
 
 
+@frappe.whitelist(methods=["POST"])
+def run_hr_doc_method(doctype: str, name: str, doc_method: str) -> dict:
+    """Press one of the desk form's buttons the record offers (its `methods`: a payroll
+    entry's Get Employees, Create and Submit Salary Slips, and the like): get_hr_doc's
+    answer after, with `message` what HRMS said."""
+    answer = hr_call(
+        "run_hr_doc_method",
+        post=True,
+        doctype=doctype,
+        name=name,
+        doc_method=doc_method,
+    )
+    forget_parts()
+    return with_erp_url(answer)
+
+
 @frappe.whitelist()
 def get_hr_link_values(doctype: str, name: str, fields: list | str) -> dict:
     """{field: value} of a linked record, for the fields a record fetches from it."""

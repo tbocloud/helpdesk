@@ -64,6 +64,10 @@ export type RecordAnswer = {
     delete: boolean;
   };
   workflow: { state: string | null; actions: string[] } | null;
+  /** the desk form's buttons open now (a payroll entry's Get Employees) */
+  methods: { method: string; label: string }[];
+  /** what HRMS said as a button ran */
+  message?: string | null;
   erp_url: string;
   deleted?: boolean;
 };

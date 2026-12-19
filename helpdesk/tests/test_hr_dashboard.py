@@ -526,6 +526,17 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(
             (params["action"], params["workflow_action"]), ("workflow", "Approve")
         )
+        self.crm.lead_answers["run_hr_doc_method"] = {"doc": {}, "message": "Done"}
+        ran = run_as_user(
+            HR,
+            lambda: hr_actions.run_hr_doc_method(
+                "Payroll Entry", "PE-1", "fill_employee_details"
+            ),
+        )
+        name, post, params = self.crm.lead_calls[-1]
+        self.assertEqual((name, post), ("run_hr_doc_method", True))
+        self.assertEqual(params["doc_method"], "fill_employee_details")
+        self.assertEqual(ran["erp_url"], self.crm.base)
         self.crm.lead_answers["get_hr_link_values"] = {"employee_name": "Wafa"}
         values = run_as_user(
             HR,
