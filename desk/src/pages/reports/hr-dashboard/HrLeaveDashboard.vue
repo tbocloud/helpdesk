@@ -79,15 +79,19 @@
             </button>
           </template>
           <template #aside>
-            <!-- who is out today -->
-            <section
-              class="w-full shrink-0 rounded-xl border border-white/15 bg-white/5 p-4 lg:w-80"
-              :aria-label="__('Out today')"
+            <!-- who is out today: opens today on the Attendance step -->
+            <RouterLink
+              :to="{ name: hrStepRoute('attendance'), query: { show: 'card' } }"
+              class="group block w-full shrink-0 rounded-xl border border-white/15 bg-white/5 p-4 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight lg:w-80"
             >
               <h3
-                class="text-xs font-bold uppercase tracking-[0.08em] text-hero-muted"
+                class="flex items-center justify-between text-xs font-bold uppercase tracking-[0.08em] text-hero-muted"
               >
                 {{ __("Out today") }}
+                <LucideArrowRight
+                  class="size-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
+                  aria-hidden="true"
+                />
               </h3>
               <p class="mt-1 flex items-baseline gap-2">
                 <span class="text-3xl font-bold tabular-nums">{{
@@ -145,7 +149,7 @@
               <p v-else class="mt-2 text-sm text-hero-muted">
                 {{ __("Everyone is in today.") }}
               </p>
-            </section>
+            </RouterLink>
           </template>
         </HrHero>
         <div
@@ -448,6 +452,7 @@ import { errorText } from "@/utils";
 import { Button, createResource, dayjs, Dropdown } from "frappe-ui";
 import { computed, nextTick, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import LucideArrowRight from "~icons/lucide/arrow-right";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartColumn from "~icons/lucide/chart-column";
 import LucideChartPie from "~icons/lucide/chart-pie";
@@ -472,6 +477,7 @@ import {
   type LeaveDashboard,
   type LeaveRequests,
 } from "./hrDashboard";
+import { hrStepRoute } from "./hrStepRoutes";
 import { phaseOf, stepNumber, stepOf, type Chart } from "./hrSteps";
 import { useHrData } from "./useHrData";
 

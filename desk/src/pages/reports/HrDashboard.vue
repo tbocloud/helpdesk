@@ -244,7 +244,9 @@ const tiles = computed(() => {
         : __("A day off"),
       icon: LucideCheck,
       iconTone: "success" as const,
-      hint: __("Everyone listed who isn't on leave all day today."),
+      hint: __(
+        "Everyone listed who signed in to the hub today and isn't on leave all day."
+      ),
       to: { name: hrStepRoute("attendance") },
     },
     {

@@ -161,11 +161,9 @@ const monthItems = (chart: StepPart["chart"]): ChartItem[] =>
 const barItems = (chart: StepPart["chart"]): ChartItem[] =>
   (chart ?? []).map((r) => ({ label: r.label ?? "", value: r.value }));
 
-/** The people at work today: everyone listed but those on leave all day. */
+/** The people at work today: those listed who signed in to the hub today, not on leave all day. */
 export function atWork(dash: Dashboard | null) {
-  if (!dash) return null;
-  const t = dash.today_status;
-  return t.logged + t.not_logged + t.half_day;
+  return dash ? dash.today_status.present : null;
 }
 
 const employee: Column = { key: "employee_name", label: __("Employee") };
@@ -388,7 +386,7 @@ export const STEPS: Step[] = [
       const marked = counted(ctx, "attendance", "marked");
       return [
         {
-          // attendance marked on the ERP site, else the hub's: everyone not on leave
+          // attendance marked on the ERP site, else the hub's: who signed in today
           show: "card",
           label: __("Present today"),
           value: marked
@@ -396,9 +394,10 @@ export const STEPS: Step[] = [
             : atWork(ctx.dash),
         },
         {
-          show: "today",
+          // approved leave covering today, all day (half days count as present)
+          show: "card",
           label: __("Absent today"),
-          value: counted(ctx, "attendance", "absent"),
+          value: ctx.dash?.today_status.on_leave ?? null,
         },
         {
           show: "today",

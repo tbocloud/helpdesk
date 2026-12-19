@@ -122,8 +122,12 @@ passed on.
   30 days (with the HR people's count, for the anniversaries card on the page). Promotions and
   transfers were taken off on 2026-12-18 at the owner's request.
 - **attendance**: today's submitted Attendance (present = Present or Work From Home, absent,
-  late entries) and Shift Requests in draft. The step's "Present today" is the ERP's when
-  attendance was marked today, else the hub's: everyone not on leave all day.
+  late entries) and Shift Requests in draft. The step's "Absent today" is not the ERP's
+  Absent attendance but the people on approved leave all day today (`today_status.on_leave`,
+  from the Leave Applications the hub mirrors); half days count as present. The step's "Present today" is the ERP's when
+  attendance was marked today, else the hub's: everyone listed who signed in to the hub today
+  (`User.last_active` today, which Frappe sets at sign-in and while a session is in use) and
+  isn't on leave all day.
 - **engagement**: birthdays in the next 30 days (the day only); this month's holidays from the
   hub's calendar; Employee Grievances open (Open, Investigated) and resolved this month, by
   status.
@@ -152,8 +156,9 @@ the sidebar; `useHrData.ts` reads the dashboard call and the parts and runs Refr
   and a chip for each thing worth a look today, each a link to its step: people at work,
   leave requests to approve (amber, with an icon), timesheets not logged on a working day,
   work anniversaries coming up. A chip with nothing to count is left out.
-- **Tiles**: open roles (vacancies and applicants), employees, present today (out of everyone
-  listed, with a meter), on leave today, leave to approve, timesheets logged today (with a
+- **Tiles**: open roles (vacancies and applicants), employees, present today (those listed
+  who signed in to the hub today and aren't on leave all day, out of everyone listed, with a
+  meter; `today_status.present`), on leave today, leave to approve, timesheets logged today (with a
   meter). Each opens its step.
 - **Employee journey** (`HrJourney.vue`): the eleven steps in order, numbered in their phase's
   colour, each a link to its page; "—" means no records on the ERP site yet.
@@ -337,7 +342,8 @@ the ERP notice, each part's own states, empty tables.
 
 HR → Leave (`/hr/leave`, `hr-dashboard/HrLeaveDashboard.vue`; `hr_leave.get_leave_dashboard`),
 asked for on 2026-12-18 from the owner's mockup. Its hero says who is out today (of the
-headcount, with who is at work) with **Review N requests** (scrolls to the approvals) and
+headcount, with who is at work; the card opens the Attendance step's today card,
+`/hr/attendance?show=card`, asked for on 2026-12-19) with **Review N requests** (scrolls to the approvals) and
 Refresh; then six tiles: on leave today, taken this month (against last month), waiting
 approval (the oldest), the next 30 days, the average balance left and, where a leave type is
 named sick, its share of the year. Each tile links to `?show=<section>` and scrolls to the

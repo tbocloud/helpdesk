@@ -112,6 +112,21 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(upcoming[0]["starts_in"], 3)
         self.assertEqual(data["headcount"], 2)
 
+    def test_present_today_is_who_signed_in_to_the_hub(self):
+        self.erp()
+        make_hd_leave(WORKER, self.today, self.today)
+        signed_in = {WORKER: f"{self.today} 09:00:00", OTHER: f"{self.today} 09:30:00"}
+        for user, at in signed_in.items():
+            frappe.db.set_value("User", user, "last_active", at, update_modified=False)
+        # on leave all day, so not present even though signed in
+        self.assertEqual(self.dashboard()["today_status"]["present"], 1)
+
+        yesterday = f"{add_days(self.today, -1)} 18:00:00"
+        frappe.db.set_value(
+            "User", OTHER, "last_active", yesterday, update_modified=False
+        )
+        self.assertEqual(self.dashboard()["today_status"]["present"], 0)
+
     def test_balances_list_people_without_leave_this_month(self):
         data = self.erp()
         data["attendance"] = {}
