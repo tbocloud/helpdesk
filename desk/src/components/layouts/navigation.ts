@@ -62,6 +62,7 @@ import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartPie from "~icons/lucide/chart-pie";
 import LucideGlobe from "~icons/lucide/globe";
 import LucideUserMinus from "~icons/lucide/user-minus";
+import LucideUserCheck from "~icons/lucide/user-check";
 
 /** A page in the sidebar. The flags are the role rules; see `isNavItemVisible`. */
 export interface NavItem {
@@ -720,6 +721,13 @@ export const agentNavAreas: NavArea[] = [
             label: __("HR report"),
             icon: LucideFileUser,
             to: "HrReport",
+            hrReportOnly: true,
+          },
+          {
+            id: "hr-recruitment-report",
+            label: __("Recruitment report"),
+            icon: LucideUserCheck,
+            to: "HrRecruitmentReport",
             hrReportOnly: true,
           },
         ],
