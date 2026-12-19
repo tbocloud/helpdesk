@@ -209,6 +209,9 @@ def send_and_log(
 
 
 def log_on_timeline(lead: str, text: str, division: str | None, user: str) -> None:
+    """The email on the lead's timeline on the ERP site. A refusal doesn't stop the rest of
+    the send, but goes to the Error Log: the mail has gone and nobody is watching the job,
+    so a silent failure left the lead without the entry or its Email Sent stage, unseen."""
     try:
         call(
             "log_message_sent",
@@ -221,3 +224,7 @@ def log_on_timeline(lead: str, text: str, division: str | None, user: str) -> No
         )
     except LeadsError:
         frappe.clear_last_message()
+        frappe.log_error(
+            title=_("Lead email not recorded on the ERP site"),
+            message=f"{lead}\n\n{frappe.get_traceback()}",
+        )

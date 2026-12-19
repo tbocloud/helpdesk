@@ -1099,7 +1099,7 @@ mode opens the same dialog for two ticked leads. Hub tests: `helpdesk/tests/test
 ## Send mail to picked leads (2026-12-14)
 
 A manager or division admin emails many leads at once from the list, from one of the hub's
-own mail accounts. Nothing new is needed on the ERP site.
+own mail accounts. The Email Sent stage (step 5) needs the TBO Smart release that has it.
 
 ### How to use (managers)
 
@@ -1129,6 +1129,17 @@ own mail accounts. Nothing new is needed on the ERP site.
 4. **Send to N**. Each lead gets an email of their own, so no lead sees another's address.
    `{{ lead_name }}`, `{{ first_name }}` and `{{ company_name }}` (also written
    `{{ doc.lead_name }}`, as a desk template does) are filled in for each lead.
+5. A **New Lead** that is mailed moves to the **Email Sent** stage (2026-12-19), so **Any stage →
+   Email Sent** lists the leads mailed and not yet answered. A lead already further along
+   (Contacted, a meeting, Proposal Sent…) keeps its stage. The ERP site makes the move when the
+   email lands on the lead's timeline (`log_message_sent`, channel email; TBO Smart
+   `lead-pipeline.md` §2), so it needs that TBO Smart release; the stage filter and the pill
+   come from `get_options` and need nothing in the hub. A call afterwards moves an Email Sent lead
+   on like a New Lead (Contacted, Not Responding, Follow-up Required).
+   If the ERP site refuses to record an email (an older TBO Smart, a site not migrated, no
+   access), the rest of the send goes on and each refusal is written to the hub's **Error Log**
+   ("Lead email not recorded on the ERP site", with the lead); the lead then has neither the
+   timeline entry nor Email Sent.
 
 With no outgoing Email Account the dialog says to ask an admin for one, and Send is off.
 
