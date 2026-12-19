@@ -116,7 +116,7 @@
 		},
 		{
 			"depends_on": "eval:in_list(['WhatsApp', 'Messenger', 'Instagram'], doc.connection)",
-			"description": "WhatsApp: the system user's permanent token. Messenger and Instagram: the Page's token, made by a system user in Meta Business Settings so that it never expires.",
+			"description": "WhatsApp: the system user's permanent token. Messenger and Instagram: the Page's token. Until App Review approves the Meta app's messaging, use a Page token made by a person who is an admin of the Page: a system user's Page token can then reply only to people with a role on the app (Meta error 10). A person's Page token loses data access after about 90 days (Meta's Access Token Debugger shows the date): renew it before then. After App Review, a system user's Page token from Meta Business Settings never expires.",
 			"fieldname": "access_token",
 			"fieldtype": "Password",
 			"label": "Permanent Token",
@@ -229,7 +229,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-17 16:00:00.000000",
+	"modified": "2026-12-18 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Messaging Account",

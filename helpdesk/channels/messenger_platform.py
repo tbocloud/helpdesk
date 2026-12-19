@@ -110,19 +110,25 @@ def send_failed_title(connection: str) -> str:
     return _("{0} didn't take a message").format(channel_name(connection))
 
 
+# Meta's words when a token with Standard access messages someone without a role on the app
+# ("(#10) Cannot message users who are not admins, developers or testers of the app")
+ROLE_LIMIT = "not admins, developers or testers"
+
+
 def error_words(connection: str, error: MetaError) -> str:
     """Meta's refusal in words staff understand; what Meta said when it isn't one of these.
     Codes: Meta's "Messenger Platform error codes"."""
     code, subcode = cint(error.code), cint(error.subcode)
     name = channel_name(connection)
+    said = " ".join(str(error.user_message or "").split())[:300]
     if code == 10 and subcode in (2018278, 2534022):
         return _(
             "More than 24 hours have passed since the customer last wrote: {0} takes no more replies (a person may reply for 7 days only once Meta approves the Human Agent tag)."
         ).format(name)
-    if subcode == 2018028:
+    if subcode == 2018028 or (code == 10 and ROLE_LIMIT in said):
         return _(
-            "Meta lets the app message only the people with a role on it until the app is live and its messaging permission approved."
-        )
+            "Meta lets this token message only people with a role on the Meta app (error {0}): a system user's Page token reaches everyone only once App Review approves messaging. Until then, use a Page token made by a person who is an admin of the Page."
+        ).format(code or "-")
     if code == 551 or subcode in (1545041, 2018108):
         return _(
             "This person isn't receiving messages from us right now (they blocked us, or can't receive them)."
@@ -142,10 +148,15 @@ def error_words(connection: str, error: MetaError) -> str:
             "Meta refused the Page token (expired or removed): add a new one to the messaging account."
         )
     if code in (10, 200):
-        return _(
-            "The Page token may not do this: it needs pages_messaging (and Instagram messaging for Instagram)."
+        # Meta's own reason first: the permission is only a guess (an 18 Dec 2026 refusal was
+        # Standard access's limit to the app's people, shown as a missing permission)
+        return _("{0} (error {1}). The Page token may lack {2}.").format(
+            said or _("{0} refused it").format(name),
+            code,
+            "instagram_manage_messages"
+            if connection == channels.INSTAGRAM
+            else "pages_messaging",
         )
-    said = " ".join(str(error.user_message or "").split())[:300]
     return said or _("{0} refused it (error {1}).").format(name, code or "-")
 
 
