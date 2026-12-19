@@ -261,7 +261,10 @@ const shows = (key: Exclude<Section, "all">) =>
   section.value === "all" || section.value === key;
 
 function downloadPdf() {
-  const params = new URLSearchParams({ month: month.value });
+  const params = new URLSearchParams({
+    month: month.value,
+    ...(client.value ? { customer: client.value } : {}),
+  });
   window.open(
     `/api/method/helpdesk.api.dm_report.export_pdf?${params}`,
     "_blank"

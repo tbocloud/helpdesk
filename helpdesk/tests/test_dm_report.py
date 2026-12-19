@@ -260,3 +260,34 @@ class TestDmReport(FrappeTestCase):
         self.assertIn(CUSTOMER, html)
         designer = next(r for r in report["team"] if r["user"] == DESIGNER)
         self.assertIn(designer["name"], html)
+        self.assertNotIn(f"{CUSTOMER} · Daily reach", html)
+
+    def test_the_pdf_carries_the_picked_clients_meta_slides(self):
+        enable_meta()
+        enable_meta_insights()
+        make_insights_connection(self.project, customer=CUSTOMER)
+        make_daily_insight(self.project, "Facebook", self.day(1), reach=100)
+        other = "DM Report Other Client"
+        create_customer(other)
+        self.post("Picked client's post", True)
+        make_content_post(
+            "Other client's post",
+            other,
+            status="Drafting",
+            publish_on=f"{self.day(10)} 10:00:00",
+        )
+        report = dm_report.build(self.first)
+        self.assertIn(other, [c["customer"] for c in report["clients"]])
+
+        deck = run_as_user(HEAD, lambda: dm_report.dm_deck(report, CUSTOMER))
+        titles = [s["title"] for s in deck.slides]
+        self.assertIn(f"{CUSTOMER} · Daily reach", titles)
+        self.assertIn(f"{CUSTOMER} · Metric definitions and notes", titles)
+        clients = next(s for s in deck.slides if s["title"] == "Clients")
+        self.assertEqual([r["customer"] for r in clients["rows"]], [CUSTOMER])
+        render_deck(deck, "Digital Marketing")
+
+        quiet = run_as_user(HEAD, lambda: dm_report.dm_deck(report, other))
+        self.assertIn(
+            f"{other} · Instagram and Facebook", [s["title"] for s in quiet.slides]
+        )

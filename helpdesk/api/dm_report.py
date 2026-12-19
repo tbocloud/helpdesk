@@ -26,6 +26,7 @@ from frappe.utils import (
 )
 
 from helpdesk import report_slides as slides
+from helpdesk.api import client_report
 from helpdesk.api.content_performance import members, scored_posts, summarise
 from helpdesk.api.meta_insights import (
     build_report,
@@ -115,13 +116,18 @@ def get_report(month: str | None = None) -> dict:
 
 
 @frappe.whitelist()
-def export_pdf(month: str):
+def export_pdf(month: str, customer: str | None = None):
+    """The month as a slide deck; with `customer`, the page's picked client: the client
+    tables narrowed to it and its Instagram and Facebook slides added."""
     require_access()
     report = build(month_start(month))
+    filename = f"digital-marketing-report-{report['month']}"
+    if customer:
+        filename += f"-{frappe.scrub(customer)}"
     slides.send_deck(
-        dm_deck(report),
+        dm_deck(report, customer),
         _("Digital Marketing monthly report"),
-        f"digital-marketing-report-{report['month']}",
+        filename,
     )
 
 
@@ -161,8 +167,11 @@ def money_text(amounts: list[dict], precision: int | None = None) -> str:
     )
 
 
-def dm_deck(report: dict) -> "slides.Deck":
-    """The month as slides (helpdesk/report_slides.py), every word written here."""
+def dm_deck(report: dict, customer: str | None = None) -> "slides.Deck":
+    """The month as slides (helpdesk/report_slides.py), every word written here. With
+    `customer`, the clients and social media tables are that client's alone and its
+    Meta slides follow them, as section 2 of the page has it; the rest stays
+    department-wide."""
     d, t = report["department"], report["department"]["tasks"]
     before = d["previous"]
     month = month_label(report["first"])
@@ -363,6 +372,7 @@ def dm_deck(report: dict) -> "slides.Deck":
             ),
         },
     )
+    listed = [c for c in clients if c["customer"] == customer] if customer else clients
     deck.table(
         _("Clients"),
         _("Each client's posts, approvals, leads and spend this month."),
@@ -394,11 +404,11 @@ def dm_deck(report: dict) -> "slides.Deck":
                 "spend": money_text(c["ad_spend"], 0),
                 "score": "—" if c["score"] is None else c["score"],
             }
-            for c in clients
+            for c in listed
         ],
         _("No client had work, ads or leads this month."),
     )
-    social = [c for c in clients if c["social"]]
+    social = [c for c in listed if c["social"]]
     if social:
         deck.table(
             _("Social media"),
@@ -425,6 +435,10 @@ def dm_deck(report: dict) -> "slides.Deck":
                 for c in social
             ],
             "",
+        )
+    if customer:
+        client_meta_slides(
+            deck, customer, getdate(report["first"]), getdate(report["last"])
         )
     team = report["team"]
     rated = [r for r in team if r["performance"] is not None]
@@ -498,6 +512,41 @@ def dm_deck(report: dict) -> "slides.Deck":
         _("Nobody had tasks this month."),
     )
     return deck
+
+
+def client_meta_slides(deck: "slides.Deck", customer: str, first, last):
+    """The client's Instagram and Facebook numbers for the month, the Client report's
+    own slides (what the page's `get_client_meta` shows), each title naming the client
+    since the deck is about every client."""
+    meta = client_report.build(customer, first, last)
+    social = meta["social"]
+    start = len(deck.slides)
+    if social:
+        client_report.social_slides(
+            deck,
+            social,
+            meta["accounts"],
+            client_report.kpi_cards(social),
+            meta["calendar"]["summary"],
+        )
+        client_report.definitions_slide(deck, social)
+    else:
+        deck.notes(
+            _("Instagram and Facebook"),
+            None,
+            [
+                {
+                    "text": _(
+                        "No social media account is connected for this client. Connect "
+                        "Meta from the client's project, on its Meta tab."
+                    ),
+                    "tone": None,
+                }
+            ],
+            {None: _("Note")},
+        )
+    for slide in deck.slides[start:]:
+        slide["title"] = f"{customer} · {slide['title']}"
 
 
 def made_total(person: dict) -> int:

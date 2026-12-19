@@ -16,7 +16,7 @@ the hub has no source for shows **N/A** with the reason (`UNAVAILABLE`), never a
   `?month=2026-12&section=team&client=…`. The three monthly reports are separate sidebar
   items, with no switcher on the pages.
 - API: `helpdesk/api/dm_report.py`: `get_report(month)`, `get_client_meta(month, customer)`,
-  `export_pdf(month)`.
+  `export_pdf(month, customer)`.
 - Download: a slide deck (`dm_deck`), on the shared slide templates (`docs/sales-reports.md`).
 - Tests: `helpdesk/tests/test_dm_report.py` (factory `make_spent_boost` in `test_utils.py`).
 
@@ -69,8 +69,8 @@ the last sync), leads, revisions and who is on a task.
 
 **Client**: All clients, or one of the month's clients (`?client=`). It narrows section 2
 to that client; sections 1 and 3 stay department-wide (section 1 says so), because the
-department score and the team's ratings are about everyone's work. The PDF is always the
-whole department.
+department score and the team's ratings are about everyone's work. The PDF follows the
+picker the same way (see *The download*).
 
 ### Meta insights
 
@@ -86,7 +86,7 @@ the client's Meta connections the viewer may see (`visible_connections`), so a D
 department head reads them without being able to open the Client report. A client with no
 connection, or whose numbers are missing, gets the Client report's notices
 (`MetaAccountNotices`). **Open the Client report** opens it on the same client and month.
-The PDF doesn't carry these charts.
+The PDF carries them as slides when a client is picked (see *The download*).
 
 **Drill-downs**: a number card (StatTile `action`), a person's name, a client card's Posts
 / Tasks / Boosts buttons and a campaign's name open a side panel (`SlideOver`) listing what
@@ -196,6 +196,16 @@ table (published of planned in red under the monthly target); social media (foll
 the start to the end of the month, reach, engagement) when a client has Meta connected; the
 team (performance and content made, bars); the team table. Every sentence is worded in
 Python.
+
+With a client picked, the button sends it (`export_pdf(month, customer)`, file name ending
+in the client) and the deck follows the page: the clients and social media tables hold only
+that client, and after them come the client's Instagram and Facebook slides, the Client
+report's own (`client_report.social_slides` and `definitions_slide`, read with
+`client_report.build` for the month, from the connections the viewer may see), each title
+starting with the client's name: the numbers, daily reach, growth and formats, what people
+did, profile actions, best time to post, the audience, top posts and the metric
+definitions. A client with no Meta connection gets one slide saying so. The department and
+team slides stay department-wide, as on the page.
 
 ## Not done yet
 
