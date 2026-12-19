@@ -59,12 +59,14 @@ const search = createResource({
   }),
   auto: true,
 });
-watchDebounced(query, () => search.reload(), { debounce: 300 });
+// a newer search drops the one still on its way, so a slow answer can't land last
+function research() {
+  if (search.loading) search.abort();
+  search.reload();
+}
+watchDebounced(query, research, { debounce: 300 });
 // another field of the form changed what fits (a different applicant)
-watch(
-  () => JSON.stringify(props.filters ?? {}),
-  () => search.reload()
-);
+watch(() => JSON.stringify(props.filters ?? {}), research);
 /** after a new record is made here, it is among those found */
 defineExpose({ reload: () => search.reload() });
 

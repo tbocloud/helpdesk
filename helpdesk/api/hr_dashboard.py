@@ -107,7 +107,7 @@ def refresh():
 
 def forget_parts():
     """The signed-in person's ERP parts; others' are read again within CACHE_SECONDS."""
-    for part in PARTS:
+    for part in (*PARTS, "salaries"):
         frappe.cache.delete_value(cache_key(part))
 
 
@@ -612,14 +612,22 @@ def cache_key(part: str, user: str | None = None) -> str:
 
 def remember_salary_access(erp: dict | None) -> bool:
     """The ERP site's word on whether the person may see salaries, kept for the payroll
-    part (which reads as the API user) so it needn't ask again."""
-    allowed = bool((usable(erp).get("access") or {}).get("salaries"))
-    frappe.cache.set_value(salary_key(), allowed, expires_in_sec=CACHE_SECONDS * 2)
+    part (which reads as the API user) so it needn't ask again. Only an answer is kept: an
+    ERP site that failed or is too old to say would otherwise hide payroll until it expires."""
+    answer = usable(erp)
+    allowed = bool((answer.get("access") or {}).get("salaries"))
+    if answer:
+        frappe.cache.set_value(salary_key(), allowed, expires_in_sec=CACHE_SECONDS * 2)
     return allowed
 
 
 def salary_key() -> str:
-    return f"hr_dashboard:salaries:{frappe.session.user}"
+    """Per division, like the parts: a person may see salaries on one ERP site only."""
+    return salary_key_of(frappe.session.user)
+
+
+def salary_key_of(user: str) -> str:
+    return cache_key("salaries", user)
 
 
 def salary_access() -> bool:

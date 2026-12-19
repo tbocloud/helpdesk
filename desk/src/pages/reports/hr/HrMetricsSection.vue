@@ -6,30 +6,38 @@
 
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <StatTile
+        action
         :label="__('Utilization')"
         :value="pctText(s.utilization_pct)"
         :sub="__('of available hours, leave taken out')"
         :meter="s.utilization_pct"
         v-bind="change(s.utilization_pct, p.utilization_pct, true, '%')"
+        @click="emit('review', 'utilization')"
       />
       <StatTile
+        action
         :label="__('Timesheet compliance')"
         :value="pctText(s.compliance_pct)"
         :sub="__('of working days with a timesheet')"
         :meter="s.compliance_pct"
         v-bind="change(s.compliance_pct, p.compliance_pct, true, '%')"
+        @click="emit('review', 'compliance')"
       />
       <StatTile
+        action
         :label="__('Rework rate')"
         :value="pctText(s.rework_pct)"
         :sub="__('of completed tasks sent back or reopened')"
         v-bind="change(s.rework_pct, p.rework_pct, false, '%')"
+        @click="emit('review', 'rework')"
       />
       <StatTile
+        action
         :label="__('Overtime')"
         :value="numberText(s.overtime)"
         :sub="__('hours logged past the work day')"
         v-bind="change(s.overtime, p.overtime, false)"
+        @click="emit('review', 'overtime')"
       />
     </div>
 
@@ -191,11 +199,15 @@ import {
   pctText,
   WORKLOAD,
   type HrReport,
+  type ReviewDrill,
 } from "./hrReport";
 import LevelBadge from "./LevelBadge.vue";
 
 const props = defineProps<{ report: HrReport }>();
-const emit = defineEmits<{ drill: [user: string] }>();
+const emit = defineEmits<{
+  drill: [user: string];
+  review: [what: ReviewDrill];
+}>();
 const headingId = useId();
 const workloadId = useId();
 
