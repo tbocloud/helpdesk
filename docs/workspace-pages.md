@@ -1005,10 +1005,11 @@ dialog and the reports (`helpdesk/work_hours.py`):
   resume." A run missed at the close (the scheduler down overnight) still stops it at that close
   once it runs, even inside the next window, so a timer never carries on into the next days and
   they aren't counted as worked; a timer still in the window it started in keeps running.
-- **One timer per person:** the task records whose timer runs (`custom_timer_user`). Starting a
-  timer (Start, moving a task to In progress, resuming from hold) pauses the person's other
-  running timer first and saves its session. Start is refused outside a window; moving a task to
-  In progress then leaves its timer paused.
+- **Several timers per person:** the task records whose timer runs (`custom_timer_user`). Starting
+  a timer (Start, moving a task to In progress, resuming from hold) leaves the person's other
+  running timers alone, so several tasks can be in progress with their clocks running at once
+  (owner's request, 2026-12-19; it used to pause the other timer). Start is refused outside a
+  window; moving a task to In progress then leaves its timer paused.
 - **Daily cap:** per person per day, timesheet hours plus not-yet-logged sessions can't pass
   `max_hours(day)`. `complete_task` checks every day's hours against what is left (the task's own
   sessions are replaced by the dialog's rows, so they don't count against it). Typed-in hours
