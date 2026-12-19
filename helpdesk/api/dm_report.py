@@ -26,9 +26,9 @@ from frappe.utils import (
 )
 
 from helpdesk import report_slides as slides
+from helpdesk.api import client_report
 from helpdesk.api.content_performance import members, scored_posts, summarise
 from helpdesk.api.meta_insights import (
-    build_report,
     content_totals,
     engagement_rate,
     latest_followers,
@@ -115,32 +115,34 @@ def get_report(month: str | None = None) -> dict:
 
 
 @frappe.whitelist()
-def export_pdf(month: str):
+def export_pdf(month: str, customer: str | None = None):
+    """The month as a slide deck; with `customer`, the picked client's Client report
+    for the month follows it (docs/dm-monthly-report.md#the-download)."""
     require_access()
-    report = build(month_start(month))
-    slides.send_deck(
-        dm_deck(report),
-        _("Digital Marketing monthly report"),
-        f"digital-marketing-report-{report['month']}",
-    )
+    first = month_start(month)
+    report = build(first)
+    deck = dm_deck(report)
+    filename = f"digital-marketing-report-{report['month']}"
+    if customer:
+        last = get_last_day(first)
+        client = client_report.build(customer, first, last)
+        deck.section(*client_report.client_heads(client, first, last))
+        client_report.client_slides(deck, client, first, last)
+        filename += f"-{frappe.scrub(customer)}"
+    slides.send_deck(deck, _("Digital Marketing monthly report"), filename)
 
 
 @frappe.whitelist()
-def get_client_meta(month: str, customer: str) -> dict:
-    """One client's Instagram and Facebook numbers for the month, the same as the
-    Client report gives for that period (docs/dm-monthly-report.md#meta-insights).
-    Only the client's Meta accounts the viewer may see are read."""
+def get_client_report(month: str, customer: str) -> dict:
+    """One client's Client report for the month: its highlights, Instagram and
+    Facebook numbers and content calendar, as the Client report gives them for that
+    period (docs/dm-monthly-report.md#the-picked-client). Only the client's Meta
+    accounts the viewer may see are read."""
     require_access()
     first = month_start(month)
-    connections = [c for c in visible_connections() if c.customer == customer]
     return {
         "insights_enabled": connect.insights_enabled(),
-        "accounts": connections,
-        "social": (
-            build_report(connections, first, get_last_day(first))
-            if connections
-            else None
-        ),
+        "report": client_report.build(customer, first, get_last_day(first)),
     }
 
 

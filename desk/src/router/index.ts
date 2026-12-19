@@ -12,7 +12,7 @@ import {
   SALES_EMPLOYEE_ROUTES,
 } from "@/pages/content/contentTeam";
 import {
-  HR_STAGES,
+  hrListsOf,
   HR_STEP_KEYS,
   hrStageRoute,
   hrStepRoute,
@@ -627,9 +627,9 @@ const portalRoutes = [
     props: { step },
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   })),
-  // each step's stages, one list page per ERP record type
+  // each step's stages and setup, one list page per ERP record type
   ...HR_STEP_KEYS.flatMap((step) =>
-    HR_STAGES[step].map((doctype) => ({
+    hrListsOf(step).map((doctype) => ({
       path: `/hr/${step}/${stageSlug(doctype)}`,
       name: hrStageRoute(step, doctype),
       component: () => import("@/pages/reports/HrStage.vue"),
@@ -637,6 +637,19 @@ const portalRoutes = [
       beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
     }))
   ),
+  // any HR record's own page, laid out as its ERP desk form (docs/hr-dashboard.md)
+  {
+    path: "/hr/record/:doctype/:name",
+    name: "HrRecord",
+    component: () => import("@/pages/reports/HrRecord.vue"),
+    props: (route) => ({
+      doctype: route.params.doctype,
+      name: route.params.name,
+      fromDoctype: route.query.from_doctype || undefined,
+      fromName: route.query.from_name || undefined,
+    }),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   // every employee's leave balances and leave (docs/hr-dashboard.md)
   {
     path: "/reports/hr-leave",

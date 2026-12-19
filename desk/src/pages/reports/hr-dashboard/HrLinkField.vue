@@ -9,6 +9,7 @@
       :label="label"
       :required="required"
       :loading="search.loading"
+      :disabled="disabled"
       :placeholder="placeholder ?? __('Search {0}', doctype)"
       :empty-text="search.loading ? __('Searching…') : __('Nothing found')"
       open-on-focus
@@ -43,6 +44,7 @@ const props = defineProps<{
   /** {field: value} the records must have, e.g. the applicant a job offer is for */
   filters?: Record<string, unknown> | null;
   canCreate?: boolean;
+  disabled?: boolean;
 }>();
 const emit = defineEmits<{
   (e: "update:modelValue", value: string): void;
@@ -57,16 +59,19 @@ const search = createResource({
     txt: query.value,
     filters: JSON.stringify(props.filters ?? {}),
   }),
-  auto: true,
+  // a Dynamic Link has no doctype until its type field is picked
+  auto: !!props.doctype,
 });
 // a newer search drops the one still on its way, so a slow answer can't land last
 function research() {
+  if (!props.doctype) return;
   if (search.loading) search.abort();
   search.reload();
 }
 watchDebounced(query, research, { debounce: 300 });
 // another field of the form changed what fits (a different applicant)
 watch(() => JSON.stringify(props.filters ?? {}), research);
+watch(() => props.doctype, research);
 /** after a new record is made here, it is among those found */
 defineExpose({ reload: () => search.reload() });
 

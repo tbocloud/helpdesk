@@ -26,12 +26,6 @@
         </Dropdown>
       </template>
     </LayoutHeader>
-    <HrRecordDialog
-      v-if="creating"
-      v-model:open="dialogOpen"
-      :doctype="creating"
-      @created="refresh"
-    />
 
     <div class="min-h-0 flex-1 overflow-y-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
@@ -456,8 +450,8 @@ import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, dayjs, Dropdown } from "frappe-ui";
-import { computed, nextTick, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { computed, nextTick, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import LucideArrowRight from "~icons/lucide/arrow-right";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartColumn from "~icons/lucide/chart-column";
@@ -475,7 +469,7 @@ import HrLeaveApprovals from "./HrLeaveApprovals.vue";
 import HrLeaveCalendar from "./HrLeaveCalendar.vue";
 import HrLeaveTimeline from "./HrLeaveTimeline.vue";
 import HrMiniChart from "./HrMiniChart.vue";
-import HrRecordDialog from "./HrRecordDialog.vue";
+import { recordRoute } from "./hrRecord";
 import {
   barWidth,
   daysText,
@@ -681,16 +675,10 @@ const CREATES = [
   "Compensatory Leave Request",
   "Leave Encashment",
 ];
-const creating = ref<string | null>(null);
-const dialogOpen = computed({
-  get: () => !!creating.value,
-  set: (isOpen) => {
-    if (!isOpen) creating.value = null;
-  },
-});
+const router = useRouter();
 const newOptions = CREATES.map((doctype) => ({
   label: __(doctype),
-  onClick: () => (creating.value = doctype),
+  onClick: () => router.push(recordRoute(doctype, "new")),
 }));
 
 // a figure on the HR dashboard's Leave card opens here with ?show=<section>, once it is in
