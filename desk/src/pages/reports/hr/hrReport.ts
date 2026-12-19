@@ -197,6 +197,7 @@ export type ReviewDrill =
   | "tight"
   | "loss"
   | "utilization"
+  | "compliance"
   | "hours"
   | "overtime"
   | "heavy";

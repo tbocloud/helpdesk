@@ -2,7 +2,7 @@
   <section class="flex flex-col gap-3" :aria-labelledby="headingId">
     <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <h3 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ __("{0} on Instagram and Facebook", customer) }}
+        {{ __("Client report: {0}", customer) }}
       </h3>
       <router-link
         :to="clientReportLink"
@@ -13,16 +13,16 @@
     </div>
 
     <div
-      v-if="meta.error"
+      v-if="client.error"
       class="flex items-center justify-between gap-3 rounded-xl bg-danger-soft px-4 py-3.5 text-[13px] text-danger"
       role="alert"
     >
-      {{ errorText(meta.error, __("Couldn't load the Meta numbers.")) }}
-      <Button size="sm" :label="__('Retry')" @click="meta.reload()" />
+      {{ errorText(client.error, __("Couldn't load the client's report.")) }}
+      <Button size="sm" :label="__('Retry')" @click="client.reload()" />
     </div>
 
     <div
-      v-else-if="meta.loading && !data"
+      v-else-if="client.loading && !data"
       class="grid grid-cols-2 gap-3 lg:grid-cols-4"
       aria-busy="true"
     >
@@ -38,40 +38,25 @@
       />
     </div>
 
-    <div
+    <ClientReportBody
       v-else-if="data"
-      class="flex flex-col gap-4 transition-opacity"
-      :class="meta.loading ? 'opacity-60' : ''"
-      :aria-busy="meta.loading"
-    >
-      <MetaAccountNotices
-        :accounts="data.accounts"
-        :has-social="!!data.social"
-        :insights-enabled="data.insights_enabled"
-        :no-social-text="
-          __(
-            'No social media account is connected for this client. Connect Meta from the client\'s project, on its Meta tab.'
-          )
-        "
-      />
-      <template v-if="data.social">
-        <MetaInsights :social="data.social" :period-label="periodLabel" />
-        <MetaDefinitions />
-      </template>
-    </div>
+      :report="data.report"
+      :insights-enabled="data.insights_enabled"
+      :period-label="periodLabel"
+      :class="client.loading ? 'opacity-60' : ''"
+      :aria-busy="client.loading"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
-/** The picked client's Meta insights for the month, as the Client report shows them. */
-import { __ } from "@/translation";
+/** The picked client's Client report for the month: its highlights, Meta insights and
+ * content calendar, as the Client report page shows them. */
 import { errorText } from "@/utils";
 import { Button, createResource, dayjs } from "frappe-ui";
 import { computed, useId, watch } from "vue";
-import { type Account, type Social } from "../../socialReport";
-import MetaAccountNotices from "../MetaAccountNotices.vue";
-import MetaDefinitions from "../MetaDefinitions.vue";
-import MetaInsights from "../MetaInsights.vue";
+import { type ClientReportData } from "../../socialReport";
+import ClientReportBody from "../ClientReportBody.vue";
 
 const props = defineProps<{
   /** "2026-12" */
@@ -81,24 +66,20 @@ const props = defineProps<{
 
 const headingId = useId();
 
-const meta = createResource({
-  url: "helpdesk.api.dm_report.get_client_meta",
+const client = createResource({
+  url: "helpdesk.api.dm_report.get_client_report",
   makeParams: () => ({ month: props.month, customer: props.customer }),
   auto: true,
 });
 const data = computed(
   () =>
-    meta.data as
-      | {
-          insights_enabled: boolean;
-          accounts: Account[];
-          social: Social | null;
-        }
+    client.data as
+      | { insights_enabled: boolean; report: ClientReportData }
       | undefined
 );
 watch(
   () => [props.month, props.customer],
-  () => meta.reload()
+  () => client.reload()
 );
 
 const first = computed(() => dayjs(`${props.month}-01`));

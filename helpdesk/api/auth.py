@@ -1,6 +1,6 @@
 import frappe
 
-from helpdesk import chat_messages, chatwoot_sso, company_knowledge
+from helpdesk import chat_messages, company_knowledge
 from helpdesk.adoption import can_see_adoption
 from helpdesk.api import customer_chats
 from helpdesk.api.dm_report import can_see_report as can_see_dm_report
@@ -187,11 +187,6 @@ def get_user():
         "availability": availability.get("availability"),
         "availability_changed_on": availability.get("availability_changed_on"),
         "persona_captured": persona_captured,
-        # Open TBO Chat in the profile menu (helpdesk.api.chatwoot_sso.login)
-        "can_open_chat": bool(
-            frappe.db.get_single_value("HD Chatwoot Settings", "sso_enabled")
-        )
-        and chatwoot_sso.is_active_agent(current_user),
     }
 
 

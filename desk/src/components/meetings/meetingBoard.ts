@@ -17,6 +17,8 @@ export interface MeetingPerson {
   /** a requested person's answer: Accepted, Declined or No reply */
   response: string | null;
   image: string | null;
+  /** the organizer let them view the minutes */
+  can_view_minutes: boolean;
 }
 
 export interface MeetingRow {
@@ -34,8 +36,10 @@ export interface MeetingRow {
   join_url: string | null;
   attendees: MeetingPerson[];
   has_minutes: boolean;
-  /** only whoever scheduled it writes, views and downloads its minutes */
+  /** views and downloads its minutes: whoever writes them, and the people let in */
   can_see_minutes: boolean;
+  /** whoever scheduled it, and Meetings Admins: write the minutes, say who views them */
+  can_write_minutes: boolean;
   my_role: MeetingRole | null;
   my_response: string | null;
   can_manage: boolean;

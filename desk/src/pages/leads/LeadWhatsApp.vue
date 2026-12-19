@@ -14,7 +14,7 @@
         rel="noopener"
         class="inline-flex items-center gap-1 rounded text-p-sm text-ink-gray-8 underline decoration-outline-gray-3 underline-offset-2 hover:text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
       >
-        {{ __("Open in TBO Chat") }}
+        {{ __("Open in Messages") }}
         <LucideExternalLink class="size-3.5" aria-hidden="true" />
       </a>
     </div>
@@ -26,7 +26,7 @@
     <p v-else-if="!box.chat_ready" class="text-p-sm text-ink-gray-7">
       {{
         __(
-          "WhatsApp isn't connected to TBO Chat yet, so messages are sent from your own phone."
+          "WhatsApp isn't connected to TBO Support yet, so messages are sent from your own phone."
         )
       }}
     </p>

@@ -33,7 +33,7 @@
           size="md"
           variant="solid"
           :label="__('New {0}', doctype)"
-          @click="startCreating(doctype)"
+          :route="recordRoute(doctype, 'new')"
         >
           <template #prefix
             ><LucidePlus class="size-[18px]" aria-hidden="true"
@@ -41,14 +41,6 @@
         </Button>
       </template>
     </LayoutHeader>
-    <HrRecordDialog
-      v-if="creating"
-      v-model:open="dialogOpen"
-      :doctype="creating.doctype"
-      :from-doctype="creating.fromName ? doctype : undefined"
-      :from-name="creating.fromName"
-      @created="list.reload()"
-    />
 
     <div class="min-h-0 flex-1 overflow-y-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
@@ -140,12 +132,20 @@
           :accent="phase.accent"
           :erp-url="list.data.erp_url"
           @changed="list.reload()"
-          @create="(target, name) => startCreating(target, name)"
+          @create="
+            (target, name) =>
+              router.push(
+                recordRoute(target, 'new', {
+                  from_doctype: doctype,
+                  from_name: name,
+                })
+              )
+          "
         />
         <p class="text-xs leading-relaxed text-ink-gray-6">
           {{
             __(
-              "The latest 100 you may see on the ERP site that match the filters, newest first; each opens there. What you create, approve or submit here is done there as you."
+              "The latest 100 you may see on the ERP site that match the filters, newest first; each opens here with all its fields. What you create, change, approve or submit here is done there as you."
             )
           }}
         </p>
@@ -161,11 +161,12 @@ import { errorText } from "@/utils";
 import { watchDebounced } from "@vueuse/core";
 import { Button, createResource, FormControl } from "frappe-ui";
 import { computed, reactive, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import LucidePlus from "~icons/lucide/plus";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideSearch from "~icons/lucide/search";
 import HrLinkField from "./HrLinkField.vue";
-import HrRecordDialog from "./HrRecordDialog.vue";
+import { recordRoute } from "./hrRecord";
 import HrRecordsTable from "./HrRecordsTable.vue";
 import { hrStepRoute, type HrStepKey } from "./hrStepRoutes";
 import {
@@ -183,18 +184,9 @@ const stepDef = stepOf(props.step);
 const phase = phaseOf(stepDef.phase);
 const subtitle = `${stepNumber(stepDef)} · ${stepDef.label}`;
 
-// the form open: a new record of this list, or one made from a row (an Employee from its
-// onboarding)
-const creating = ref<{ doctype: string; fromName?: string } | null>(null);
-const dialogOpen = computed({
-  get: () => !!creating.value,
-  set: (isOpen) => {
-    if (!isOpen) creating.value = null;
-  },
-});
-function startCreating(doctype: string, fromName?: string) {
-  creating.value = { doctype, fromName };
-}
+// a new record opens on its own page: one of this list's, or one made from a row (an
+// Employee from its onboarding)
+const router = useRouter();
 
 type ListColumn = {
   fieldname: string;
@@ -233,8 +225,13 @@ const list = createResource({
   auto: true,
 }) as ReturnType<typeof createResource> & { data: ListAnswer | null };
 
-watch(asked, () => list.reload(), { deep: true });
-watchDebounced(search, () => list.reload(), { debounce: 300 });
+// a newer ask drops the one still on its way, so a slow answer can't land last
+function relist() {
+  if (list.loading) list.abort();
+  list.reload();
+}
+watch(asked, relist, { deep: true });
+watchDebounced(search, relist, { debounce: 300 });
 
 function clearFilters() {
   search.value = "";
@@ -288,7 +285,9 @@ const table = computed<Table | null>(() => {
   return {
     key: "records",
     title: props.doctype,
-    empty: __("No {0} on the ERP site yet.", props.doctype),
+    empty: filtered.value
+      ? __("No {0} matches these filters.", props.doctype)
+      : __("No {0} on the ERP site yet.", props.doctype),
     doctype: props.doctype,
     actions: data.actions,
     columns: [

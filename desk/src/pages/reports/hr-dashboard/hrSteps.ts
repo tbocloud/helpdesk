@@ -161,11 +161,9 @@ const monthItems = (chart: StepPart["chart"]): ChartItem[] =>
 const barItems = (chart: StepPart["chart"]): ChartItem[] =>
   (chart ?? []).map((r) => ({ label: r.label ?? "", value: r.value }));
 
-/** The people at work today: everyone listed but those on leave all day. */
+/** The people at work today: those listed who signed in to the hub today, not on leave all day. */
 export function atWork(dash: Dashboard | null) {
-  if (!dash) return null;
-  const t = dash.today_status;
-  return t.logged + t.not_logged + t.half_day;
+  return dash ? dash.today_status.present : null;
 }
 
 const employee: Column = { key: "employee_name", label: __("Employee") };
@@ -388,17 +386,19 @@ export const STEPS: Step[] = [
       const marked = counted(ctx, "attendance", "marked");
       return [
         {
-          // attendance marked on the ERP site, else the hub's: everyone not on leave
-          show: "card",
+          // attendance marked on the ERP site (its table lists who), else the hub's:
+          // who signed in today (the Today card lists who is and who isn't)
+          show: marked ? "today" : "card:presence",
           label: __("Present today"),
           value: marked
             ? counted(ctx, "attendance", "present")
             : atWork(ctx.dash),
         },
         {
-          show: "today",
+          // approved leave covering today, all day (half days count as present)
+          show: "card",
           label: __("Absent today"),
-          value: counted(ctx, "attendance", "absent"),
+          value: ctx.dash?.today_status.on_leave ?? null,
         },
         {
           show: "today",
@@ -422,16 +422,22 @@ export const STEPS: Step[] = [
         kind: "split",
         items: t
           ? [
+              // the Present today figure's rule: signed in to the hub today
               {
                 label: __("Present"),
-                value: t.logged + t.not_logged,
+                value: t.present_people.filter((p) => !p.half_day).length,
                 tone: "success",
+              },
+              {
+                label: __("Not present"),
+                value: t.not_present_people.length,
+                tone: "neutral",
               },
               { label: __("Half day"), value: t.half_day, tone: "warning" },
               { label: __("On leave"), value: t.on_leave, tone: "info" },
             ]
           : [],
-        empty: __("Fills in from today's leave and timesheets"),
+        empty: __("Fills in from today's sign-ins and leave"),
       };
     },
     tables: [

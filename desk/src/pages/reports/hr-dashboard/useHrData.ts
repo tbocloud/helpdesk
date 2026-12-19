@@ -3,7 +3,9 @@
  * ERP parts, each on its own so a slow or refused one holds nothing else up; and Refresh,
  * which drops the ERP parts the server keeps for a few minutes.
  */
-import { call, createResource } from "frappe-ui";
+import { call, createResource, toast } from "frappe-ui";
+import { __ } from "@/translation";
+import { errorText } from "@/utils";
 import { computed, ref } from "vue";
 import type { Dashboard } from "./hrDashboard";
 
@@ -54,13 +56,17 @@ export function useHrData(parts: string[], withDashboard = true) {
     refreshing.value = true;
     try {
       await call("helpdesk.api.hr_dashboard.refresh");
-      await Promise.allSettled([
-        ...(withDashboard ? [dashboard.reload()] : []),
-        ...parts.map((part) => resources[part].reload()),
-      ]);
-    } finally {
-      refreshing.value = false;
+    } catch (e) {
+      toast.error(
+        errorText(e, __("Couldn't read HR again from the ERP site."))
+      );
     }
+    // read again whatever Refresh got to: each answer, or its own error, shows on its card
+    await Promise.allSettled([
+      ...(withDashboard ? [dashboard.reload()] : []),
+      ...parts.map((part) => resources[part].reload()),
+    ]);
+    refreshing.value = false;
   }
 
   return { dashboard, dash, resources, state, refresh, refreshing };

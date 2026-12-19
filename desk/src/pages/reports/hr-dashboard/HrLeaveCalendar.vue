@@ -36,21 +36,21 @@
 
     <div
       class="grid grid-cols-7 gap-1.5 text-center"
-      role="grid"
+      role="list"
       :aria-label="dayjs(`${month}-01`).format('MMMM YYYY')"
     >
       <span
         v-for="name in WEEKDAYS"
         :key="name"
         class="pb-1 text-xs font-semibold text-ink-gray-6"
-        role="columnheader"
+        aria-hidden="true"
         >{{ name }}</span
       >
       <span v-for="n in lead" :key="`blank-${n}`" aria-hidden="true" />
       <span
         v-for="day in shown"
         :key="day.date"
-        role="gridcell"
+        role="listitem"
         class="flex aspect-square min-h-9 flex-col items-center justify-center rounded-lg text-sm tabular-nums"
         :class="[
           day.off === 'weekly'

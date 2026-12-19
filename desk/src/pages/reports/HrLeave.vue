@@ -9,6 +9,15 @@
       <template #right-header>
         <Button
           size="md"
+          :label="__('Monthly report')"
+          :route="{ name: 'HrLeaveReport' }"
+        >
+          <template #prefix
+            ><LucideFileText class="size-[18px]" aria-hidden="true"
+          /></template>
+        </Button>
+        <Button
+          size="md"
           variant="ghost"
           :label="__('Refresh')"
           :tooltip="__('Refresh')"
@@ -301,6 +310,7 @@ import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucideFileText from "~icons/lucide/file-text";
 import LucideInfo from "~icons/lucide/info";
 import LucidePlane from "~icons/lucide/plane";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";

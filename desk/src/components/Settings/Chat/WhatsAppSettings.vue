@@ -3,7 +3,7 @@
     :title="__('WhatsApp outreach')"
     :description="
       __(
-        'Send approved WhatsApp messages from TBO Chat, and see the replies on the lead. Leave the inbox blank to keep sending by hand with Open WhatsApp.'
+        'Send approved WhatsApp messages from the WhatsApp account TBO Support connects to, and see the replies on the lead. Leave the inbox blank to keep sending by hand with Open WhatsApp.'
       )
     "
   >
@@ -12,7 +12,7 @@
         v-slot="{ id }"
         :label="__('WhatsApp inbox ID')"
         :description="
-          __('The number in the inbox\'s address in TBO Chat: …/inbox/9.')
+          __('The Channels Row of the WhatsApp account (HD Messaging Account).')
         "
       >
         <FormControl
@@ -61,7 +61,7 @@
           </div>
           <div class="flex shrink-0 gap-2">
             <Button
-              :label="__('Read from TBO Chat')"
+              :label="__('Read from Meta')"
               :loading="sync.loading"
               :disabled="!connected"
               @click="sync.submit()"

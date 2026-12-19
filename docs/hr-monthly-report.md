@@ -106,7 +106,9 @@ available hours used, overtime and heavy loads per person. The card grid is
 department / role* card (item 2) has a department filter: on *All departments* each
 department is a row with its headcount and a bar (a click picks it); with one picked, its
 roles are the rows, and *All departments* goes back. The owner found the old run-on list of
-roles unreadable (2026-12-14). Tiles, names and projects open
+roles unreadable (2026-12-14). Every tile (the owner asked on 2026-12-18 that all number
+cards be clickable: Timeliness' *Completed* and the Metrics tiles, *Timesheet compliance*
+listing each person's share, lowest first, joined them), names and projects open
 `SlideOver` with `DrillList` rows: the tasks behind a count, a person's figures and tasks,
 a project's cost per person and its tasks. All states: loading, error with retry, the ERP
 notice, empty sections.

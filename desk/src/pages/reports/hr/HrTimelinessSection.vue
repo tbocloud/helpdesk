@@ -7,8 +7,10 @@
     <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <StatTile
         compact
+        action
         :label="__('Completed')"
         :value="numberText(summary.completed)"
+        @click="emit('review', 'completed')"
       />
       <StatTile
         compact
@@ -190,7 +192,10 @@ const props = defineProps<{
   summary: HrReport["summary"];
   timeliness: HrReport["timeliness"];
 }>();
-const emit = defineEmits<{ drill: [what: "on_time" | "late" | "overdue"] }>();
+const emit = defineEmits<{
+  drill: [what: "on_time" | "late" | "overdue"];
+  review: [what: "completed"];
+}>();
 const headingId = useId();
 
 const groups = computed(() => [

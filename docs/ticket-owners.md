@@ -140,7 +140,7 @@ does not open (`has_permission`), whatever the team settings. The escalation cha
   (`set_customer_from_domain`, see [ticket-intake.md](ticket-intake.md#customer-detection)).
   Owner assignment itself covers every channel, since every channel inserts an HD Ticket:
   email, the customer portal, the agent's New ticket, the API, the hub-client pull
-  from customer sites (`ticket_puller`) and the Chatwoot bridge (including its stand-in
+  from customer sites (`ticket_puller`) and the chat bridge (`chatwoot_bridge.py`, including its stand-in
   default customer, if that customer has an owner).
 - **Customer set later** (`on_update`, `assign_owner_of_customer_set_later`): a ticket that
   came in without a customer gets the owner once, when its customer is first set, and only if

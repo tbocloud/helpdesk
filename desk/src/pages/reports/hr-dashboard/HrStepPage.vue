@@ -45,7 +45,7 @@
           size="md"
           variant="solid"
           :label="__('New {0}', creates[0])"
-          @click="creating = creates[0]"
+          :route="recordRoute(creates[0], 'new')"
         >
           <template #prefix
             ><LucidePlus class="size-[18px]" aria-hidden="true"
@@ -53,13 +53,6 @@
         </Button>
       </template>
     </LayoutHeader>
-    <HrRecordDialog
-      v-if="creating"
-      v-model:open="dialogOpen"
-      :doctype="creating"
-      @created="refresh"
-    />
-
     <div class="relative min-h-0 flex-1 overflow-y-auto">
       <div
         class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8"
@@ -118,6 +111,7 @@
             :status="dash.today_status"
             :today="dash.today"
             :working-day="dash.working_day"
+            :open-presence="tab === 'presence'"
           />
         </template>
         <template v-else-if="step === 'timesheets' && dash">
@@ -158,6 +152,26 @@
           />
         </template>
 
+        <!-- the types, templates and rules this step's records rest on: each its own list -->
+        <HrCard
+          v-if="setup.length"
+          :accent="phase.accent"
+          :icon="LucideSettings2"
+          :title="__('Setup')"
+          :subtitle="__('The types, templates and rules these records use')"
+        >
+          <ul class="flex flex-wrap gap-2" role="list">
+            <li v-for="doctype in setup" :key="doctype">
+              <RouterLink
+                :to="{ name: hrStageRoute(step, doctype) }"
+                class="inline-flex h-8 items-center rounded-lg border border-outline-gray-2 px-3 text-sm text-ink-gray-8 transition-colors hover:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+              >
+                {{ __(doctype) }}
+              </RouterLink>
+            </li>
+          </ul>
+        </HrCard>
+
         <p class="text-xs leading-relaxed text-ink-gray-6">
           <span class="font-bold uppercase tracking-[0.08em] text-ink-gray-7">{{
             def.module
@@ -165,7 +179,7 @@
           · {{ def.doctypes.join(", ") }}.
           <template v-if="def.part">{{
             __(
-              "Records live on the ERP site, where each opens; what you create, approve or submit here is done there as you."
+              "Records live on the ERP site and open here with all their fields; what you create, change, approve or submit here is done there as you."
             )
           }}</template>
         </p>
@@ -181,7 +195,7 @@ import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, Dropdown } from "frappe-ui";
 import { computed, nextTick, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideLayoutDashboard from "~icons/lucide/layout-dashboard";
 import LucidePlus from "~icons/lucide/plus";
@@ -192,12 +206,20 @@ import HrMiniChart from "./HrMiniChart.vue";
 import HrPartState from "./HrPartState.vue";
 import HrPayrollCard from "./HrPayrollCard.vue";
 import HrPerformanceCard from "./HrPerformanceCard.vue";
-import HrRecordDialog from "./HrRecordDialog.vue";
 import HrRecordsTable from "./HrRecordsTable.vue";
 import HrRecruitmentCard from "./HrRecruitmentCard.vue";
 import HrTodayCard from "./HrTodayCard.vue";
 import type { StepPart } from "./hrDashboard";
-import { HR_STAGES, hrStepRoute, type HrStepKey } from "./hrStepRoutes";
+import { recordRoute } from "./hrRecord";
+import {
+  HR_SETUP,
+  HR_STAGES,
+  hrStageRoute,
+  hrStepRoute,
+  type HrStepKey,
+} from "./hrStepRoutes";
+import HrCard from "./HrCard.vue";
+import LucideSettings2 from "~icons/lucide/settings-2";
 import { phaseOf, stepNumber, stepOf, type StepContext } from "./hrSteps";
 import { useHrData } from "./useHrData";
 
@@ -272,18 +294,13 @@ async function reveal(show: string) {
   return true;
 }
 
-// the "New" menu: one form for every doctype, built from its fields on the ERP site
+// the "New" menu: each doctype's own record page, laid out as its form on the ERP site
+const router = useRouter();
 const creates = HR_STAGES[props.step];
-const creating = ref<string | null>(null);
-const dialogOpen = computed({
-  get: () => !!creating.value,
-  set: (open) => {
-    if (!open) creating.value = null;
-  },
-});
+const setup = HR_SETUP[props.step];
 const newOptions = creates.map((doctype) => ({
   label: doctype,
-  onClick: () => (creating.value = doctype),
+  onClick: () => router.push(recordRoute(doctype, "new")),
 }));
 
 function reloadPart() {

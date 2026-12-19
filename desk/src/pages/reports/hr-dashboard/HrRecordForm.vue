@@ -1,0 +1,171 @@
+<template>
+  <!-- an HR record laid out as the ERP desk's form: its tabs, sections and columns, with every
+       field the person may read, shown, required or locked by the desk's own conditions -->
+  <div class="flex flex-col gap-4">
+    <FormControl
+      v-if="answer.named_by_hand"
+      v-model="doc.__newname"
+      class="max-w-md"
+      type="text"
+      :label="__('{0} name', answer.doctype)"
+      required
+    />
+    <Tabs
+      v-if="tabs.length > 1"
+      v-model="tabIndex"
+      :tabs="tabs.map((t) => ({ label: t.label }))"
+      class="rounded-xl border border-outline-gray-2 bg-surface-base"
+    >
+      <!-- only the open tab's panel is drawn -->
+      <template #tab-panel>
+        <div class="flex flex-col divide-y divide-outline-gray-1">
+          <HrRecordSection
+            v-for="section in activeTab.sections"
+            :key="sectionKey(section)"
+            :section="section"
+            v-bind="sectionProps"
+            @set="set"
+            @create="(field, into) => (setup = { field, into })"
+          />
+        </div>
+      </template>
+    </Tabs>
+    <div
+      v-else-if="tabs.length"
+      class="flex flex-col divide-y divide-outline-gray-1 rounded-xl border border-outline-gray-2 bg-surface-base"
+    >
+      <HrRecordSection
+        v-for="section in tabs[0].sections"
+        :key="sectionKey(section)"
+        :section="section"
+        v-bind="sectionProps"
+        @set="set"
+        @create="(field, into) => (setup = { field, into })"
+      />
+    </div>
+
+    <!-- a setup record a Link field points at, made on the spot and then picked -->
+    <HrRecordDialog
+      v-if="setup"
+      v-model:open="setupOpen"
+      :doctype="setup.field.options!"
+      @created="picked"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { __ } from "@/translation";
+import { call, FormControl, Tabs } from "frappe-ui";
+import { computed, defineAsyncComponent, ref } from "vue";
+import HrRecordSection from "./HrRecordSection.vue";
+import {
+  holds,
+  isEmpty,
+  type Doc,
+  type RecordAnswer,
+  type RecordField,
+  type RecordSection,
+} from "./hrRecord";
+
+// the dialog holds a form in turn
+const HrRecordDialog = defineAsyncComponent(
+  () => import("./HrRecordDialog.vue")
+);
+
+const props = defineProps<{
+  answer: RecordAnswer;
+  /** the record's values, changed in place as the person types */
+  doc: Doc;
+  /** nothing can be changed (the person may not save it) */
+  locked?: boolean;
+}>();
+
+const tabIndex = ref(0);
+const tabs = computed(() =>
+  props.answer.tabs
+    .filter((t) => holds(t.depends_on, props.doc))
+    .map((t) => ({
+      ...t,
+      sections: t.sections.filter((s) => holds(s.depends_on, props.doc)),
+    }))
+    .filter((t) => t.sections.length)
+);
+
+const activeTab = computed(
+  () => tabs.value[Math.min(tabIndex.value, tabs.value.length - 1)]
+);
+
+const sectionProps = computed(() => ({
+  answer: props.answer,
+  doc: props.doc,
+  locked: props.locked,
+}));
+
+function sectionKey(section: RecordSection) {
+  return section.columns
+    .flat()
+    .map((f) => f.fieldname)
+    .join(",");
+}
+
+/**
+ * Set a field on the record or a row (`into`), then fill the fields fetched from it
+ * (fetch_from "employee.employee_name") as the desk's form does: from the linked record,
+ * emptied with it, and one fetched only if empty left alone once it has a value.
+ */
+async function set(into: Doc, field: RecordField, value: unknown) {
+  into[field.fieldname] = value;
+  if (field.fieldtype !== "Link" && field.fieldtype !== "Dynamic Link") return;
+  const fields =
+    into === props.doc
+      ? props.answer.tabs.flatMap((t) =>
+          t.sections.flatMap((s) => s.columns.flat())
+        )
+      : rowFieldsOf(into);
+  const fetched = fields.filter((f) =>
+    f.fetch_from?.startsWith(`${field.fieldname}.`)
+  );
+  if (!fetched.length) return;
+  const sources = fetched.map((f) => f.fetch_from!.split(".")[1]);
+  const doctype =
+    field.fieldtype === "Dynamic Link"
+      ? into[field.options ?? ""]
+      : field.options;
+  const values: Doc =
+    value && doctype
+      ? await call("helpdesk.api.hr_actions.get_hr_link_values", {
+          doctype,
+          name: value,
+          fields: JSON.stringify(sources),
+        }).catch(() => ({}))
+      : {};
+  // the person picked another while this was on its way
+  if (into[field.fieldname] !== value) return;
+  fetched.forEach((f, i) => {
+    if (f.fetch_if_empty && !isEmpty(into[f.fieldname]) && value) return;
+    into[f.fieldname] = values[sources[i]] ?? null;
+  });
+}
+
+/** The fields of the table a row is in. */
+function rowFieldsOf(row: Doc) {
+  for (const tab of props.answer.tabs)
+    for (const field of tab.sections.flatMap((s) => s.columns.flat()))
+      if ((props.doc[field.fieldname] ?? []).includes?.(row))
+        return props.answer.children[field.options ?? ""] ?? [];
+  return [];
+}
+
+/** the setup record being made on the spot: its field, and the record or row it goes in */
+const setup = ref<{ field: RecordField; into: Doc } | null>(null);
+const setupOpen = computed({
+  get: () => !!setup.value,
+  set: (isOpen) => {
+    if (!isOpen) setup.value = null;
+  },
+});
+function picked(name: string) {
+  if (setup.value) set(setup.value.into, setup.value.field, name);
+}
+</script>

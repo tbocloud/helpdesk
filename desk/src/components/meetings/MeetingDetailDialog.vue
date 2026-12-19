@@ -110,6 +110,10 @@
           <span>{{ __("People") }}</span>
           <span class="font-mono tabular-nums">{{ m.attendees.length }}</span>
         </h3>
+        <!-- whoever writes the minutes says who else may view them, before or after -->
+        <p v-if="m.can_write_minutes" class="mb-1.5 text-p-xs text-ink-gray-5">
+          {{ __("Tick who may view the minutes of meeting (MOM).") }}
+        </p>
         <ul
           role="list"
           class="divide-y divide-outline-gray-1 rounded-md border border-outline-gray-2"
@@ -120,14 +124,23 @@
             class="flex items-center gap-3 px-3 py-2"
           >
             <PersonAvatar :name="person.full_name" size="sm" />
-            <span class="flex min-w-0 flex-1 flex-col">
+            <div class="flex min-w-0 flex-1 flex-col">
               <span class="truncate text-sm text-ink-gray-8">
                 {{ person.full_name }}
               </span>
               <span class="truncate text-p-xs text-ink-gray-5">
                 {{ person.email }}
               </span>
-            </span>
+              <Checkbox
+                v-if="m.can_write_minutes"
+                class="mt-1"
+                size="sm"
+                :label="__('Can view MOM')"
+                :model-value="person.can_view_minutes"
+                :disabled="busy === 'access'"
+                @update:model-value="setMinutesAccess(person.email, !!$event)"
+              />
+            </div>
             <span
               v-if="responseLabel(person)"
               class="shrink-0 text-p-xs"
@@ -237,7 +250,7 @@
           </template>
           <Button
             v-if="
-              m.can_see_minutes &&
+              m.can_write_minutes &&
               ['In Progress', 'Completed'].includes(m.status)
             "
             :variant="m.status === 'In Progress' ? 'solid' : 'subtle'"
@@ -271,7 +284,14 @@ import PersonAvatar from "@/components/PersonAvatar.vue";
 import TaskyState from "@/components/TaskyState.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { Button, Dialog, createResource, dayjs, toast } from "frappe-ui";
+import {
+  Button,
+  Checkbox,
+  Dialog,
+  createResource,
+  dayjs,
+  toast,
+} from "frappe-ui";
 import { computed, ref, useId, watch } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
@@ -323,7 +343,7 @@ const auth = useAuthStore();
 
 /** The organizer of a meeting with a lead, who may open leads. */
 function canFillChecklist(meeting: MeetingDetail) {
-  return !!meeting.lead && meeting.can_see_minutes && auth.canUseLeads;
+  return !!meeting.lead && meeting.can_write_minutes && auth.canUseLeads;
 }
 
 const uid = useId();
@@ -374,6 +394,22 @@ function act(what: "start" | "stop") {
     what === "start"
       ? __("Meeting started. Write the minutes as you go.")
       : __("Meeting completed.")
+  );
+}
+
+/** Lets `email` view the minutes, or no longer; the others stay as they are. */
+function setMinutesAccess(email: string, allowed: boolean) {
+  if (!m.value) return;
+  const emails = m.value.attendees
+    .filter((p) => (p.email === email ? allowed : p.can_view_minutes))
+    .map((p) => p.email);
+  run(
+    "access",
+    "set_minutes_access",
+    { meeting: m.value.name, emails },
+    allowed
+      ? __("They can view the minutes now.")
+      : __("They can no longer view the minutes.")
   );
 }
 

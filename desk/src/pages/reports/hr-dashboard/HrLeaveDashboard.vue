@@ -26,12 +26,6 @@
         </Dropdown>
       </template>
     </LayoutHeader>
-    <HrRecordDialog
-      v-if="creating"
-      v-model:open="dialogOpen"
-      :doctype="creating"
-      @created="refresh"
-    />
 
     <div class="min-h-0 flex-1 overflow-y-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
@@ -85,15 +79,19 @@
             </button>
           </template>
           <template #aside>
-            <!-- who is out today -->
-            <section
-              class="w-full shrink-0 rounded-xl border border-white/15 bg-white/5 p-4 lg:w-80"
-              :aria-label="__('Out today')"
+            <!-- who is out today: opens today on the Attendance step -->
+            <RouterLink
+              :to="{ name: hrStepRoute('attendance'), query: { show: 'card' } }"
+              class="group block w-full shrink-0 rounded-xl border border-white/15 bg-white/5 p-4 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight lg:w-80"
             >
               <h3
-                class="text-xs font-bold uppercase tracking-[0.08em] text-hero-muted"
+                class="flex items-center justify-between text-xs font-bold uppercase tracking-[0.08em] text-hero-muted"
               >
                 {{ __("Out today") }}
+                <LucideArrowRight
+                  class="size-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
+                  aria-hidden="true"
+                />
               </h3>
               <p class="mt-1 flex items-baseline gap-2">
                 <span class="text-3xl font-bold tabular-nums">{{
@@ -151,7 +149,7 @@
               <p v-else class="mt-2 text-sm text-hero-muted">
                 {{ __("Everyone is in today.") }}
               </p>
-            </section>
+            </RouterLink>
           </template>
         </HrHero>
         <div
@@ -180,6 +178,10 @@
             :hint="tile.hint"
             :loading="!data"
             :style="{ '--accent': `var(--cc-${tile.accent})` }"
+            :to="
+              data ? { query: { ...route.query, show: tile.show } } : undefined
+            "
+            @click="reveal(tile.show)"
           />
         </div>
 
@@ -199,6 +201,7 @@
             <HrMiniChart :chart="monthsChart" tall />
           </HrCard>
           <HrCard
+            id="leave-types"
             accent="violet"
             :icon="LucideChartPie"
             :title="__('Leave by type')"
@@ -248,7 +251,11 @@
         </div>
 
         <div v-if="data" class="grid grid-cols-1 gap-4 xl:grid-cols-3">
-          <HrLeaveCalendar :days="data.calendar" :today="data.today" />
+          <HrLeaveCalendar
+            id="leave-calendar"
+            :days="data.calendar"
+            :today="data.today"
+          />
 
           <HrCard
             id="leave-month"
@@ -443,8 +450,9 @@ import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, dayjs, Dropdown } from "frappe-ui";
-import { computed, nextTick, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { computed, nextTick, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import LucideArrowRight from "~icons/lucide/arrow-right";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartColumn from "~icons/lucide/chart-column";
 import LucideChartPie from "~icons/lucide/chart-pie";
@@ -461,7 +469,7 @@ import HrLeaveApprovals from "./HrLeaveApprovals.vue";
 import HrLeaveCalendar from "./HrLeaveCalendar.vue";
 import HrLeaveTimeline from "./HrLeaveTimeline.vue";
 import HrMiniChart from "./HrMiniChart.vue";
-import HrRecordDialog from "./HrRecordDialog.vue";
+import { recordRoute } from "./hrRecord";
 import {
   barWidth,
   daysText,
@@ -469,6 +477,7 @@ import {
   type LeaveDashboard,
   type LeaveRequests,
 } from "./hrDashboard";
+import { hrStepRoute } from "./hrStepRoutes";
 import { phaseOf, stepNumber, stepOf, type Chart } from "./hrSteps";
 import { useHrData } from "./useHrData";
 
@@ -588,6 +597,7 @@ const tiles = computed(() => {
     {
       label: __("On leave today"),
       accent: "amber",
+      show: "calendar",
       value: d?.headcount != null ? `${out} / ${d.headcount}` : String(out),
       sub: d?.headcount
         ? __("{0}% of headcount", String(percent(out, d.headcount)))
@@ -597,6 +607,7 @@ const tiles = computed(() => {
     {
       label: __("Taken this month"),
       accent: "blue",
+      show: "month",
       value: d ? daysText(d.month.days) : "—",
       sub: d
         ? last != null
@@ -612,6 +623,7 @@ const tiles = computed(() => {
     {
       label: __("Waiting approval"),
       accent: "red",
+      show: "requests",
       value: waiting.value ?? "—",
       sub:
         oldest > 0
@@ -624,6 +636,7 @@ const tiles = computed(() => {
     {
       label: __("Next 30 days"),
       accent: "violet",
+      show: "upcoming",
       value: d?.upcoming.length ?? "—",
       sub: d ? __("{0} approved ahead", daysText(ahead)) : undefined,
       hint: __("Approved leave starting in the next 30 days"),
@@ -631,6 +644,7 @@ const tiles = computed(() => {
     {
       label: __("Avg balance left"),
       accent: "green",
+      show: "balances",
       value: d?.balances.total != null ? daysText(d.balances.total) : "—",
       sub: __("Per employee, all types"),
       hint: __("Days left across every leave type, averaged per employee"),
@@ -640,6 +654,7 @@ const tiles = computed(() => {
           {
             label: __("Sick leave share"),
             accent: "cyan",
+            show: "types",
             value: `${percent(sick.days, yearDays.value)}%`,
             sub: __(
               "{0} of {1} this year",
@@ -660,16 +675,10 @@ const CREATES = [
   "Compensatory Leave Request",
   "Leave Encashment",
 ];
-const creating = ref<string | null>(null);
-const dialogOpen = computed({
-  get: () => !!creating.value,
-  set: (isOpen) => {
-    if (!isOpen) creating.value = null;
-  },
-});
+const router = useRouter();
 const newOptions = CREATES.map((doctype) => ({
   label: __(doctype),
-  onClick: () => (creating.value = doctype),
+  onClick: () => router.push(recordRoute(doctype, "new")),
 }));
 
 // a figure on the HR dashboard's Leave card opens here with ?show=<section>, once it is in
@@ -685,7 +694,10 @@ watch(
   { immediate: true }
 );
 
-/** Scroll to and focus a section: month, balances, requests or upcoming. */
+/**
+ * Scroll to and focus a section: calendar, month, types, balances, requests or upcoming.
+ * A tile does it on click as well as through ?show=, which a second click wouldn't change.
+ */
 function reveal(section: string) {
   const el = document.getElementById(`leave-${section}`);
   if (!el) return;

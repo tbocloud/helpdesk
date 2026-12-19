@@ -81,6 +81,7 @@ def get_dashboard() -> dict:
     rows = month.person_rows(staff, erp)
     on_leave = leave_today(staff, today, erp)
     logged = logged_today(today)
+    signed_in = signed_in_today(today)
     return {
         "today": str(today),
         "working_day": bool(max_hours(today)),
@@ -88,7 +89,7 @@ def get_dashboard() -> dict:
         "erp": {**erp_status(erp), "employees_from": employees_source(erp, records)},
         "currency": (erp or {}).get("currency"),
         "headcount": headcount(records, today) if records is not None else len(staff),
-        "today_status": today_status(staff, on_leave, logged, today),
+        "today_status": today_status(staff, on_leave, logged, signed_in, today),
         "week_hours": week_hours(staff, today),
         "leave": leave_overview(staff, month, erp, today),
         "departments": department_rows(rows, staff, on_leave, logged),
@@ -107,7 +108,7 @@ def refresh():
 
 def forget_parts():
     """The signed-in person's ERP parts; others' are read again within CACHE_SECONDS."""
-    for part in PARTS:
+    for part in (*PARTS, "salaries"):
         frappe.cache.delete_value(cache_key(part))
 
 
@@ -174,6 +175,18 @@ def logged_today(today) -> dict[str, float]:
     return {user: round(h, 1) for user, h in hours.items() if h}
 
 
+def signed_in_today(today) -> set[str]:
+    """Users seen on the hub today: Frappe sets User.last_active at sign-in and at least
+    every ten minutes while a session is in use, so someone who stayed signed in from an
+    earlier day counts too."""
+    rows = frappe.qb.get_query(
+        "User",
+        fields=["name"],
+        filters={"enabled": 1, "last_active": (">=", today)},
+    ).run(as_dict=True)
+    return {row.name for row in rows}
+
+
 def week_hours(staff: dict, today) -> float:
     """Hours the listed people logged from Monday to today (the Scoreboard's hours)."""
     monday = add_days(today, -today.weekday())
@@ -182,14 +195,23 @@ def week_hours(staff: dict, today) -> float:
     )
 
 
-def today_status(staff: dict, on_leave: list[dict], logged: dict, today) -> dict:
-    """Today's ring: on leave all day, on a half day, logged time, not logged yet."""
+def today_status(
+    staff: dict, on_leave: list[dict], logged: dict, signed_in: set[str], today
+) -> dict:
+    """Today's ring: on leave all day, on a half day, logged time, not logged yet; and who
+    is present: everyone listed who signed in to the hub today and isn't on leave all day.
+    Not present is everyone else who isn't on leave, an employee without a hub account
+    included (`has_account` false), since they can't sign in."""
     away = {r["user"] for r in on_leave if not r["half_day"]}
     half = {r["user"] for r in on_leave if r["half_day"]}
     listed = set(staff)
     logged_in = {u for u in logged if u in listed and u not in away}
     others = listed - away - half - logged_in
+    present = (listed & signed_in) - away
     return {
+        "present": len(present),
+        "present_people": people_list(staff, present, half),
+        "not_present_people": people_list(staff, listed - present - away - half),
         "on_leave": len(away),
         "half_day": len(half),
         "logged": len(logged_in),
@@ -208,6 +230,26 @@ def today_status(staff: dict, on_leave: list[dict], logged: dict, today) -> dict
             key=lambda p: p["name"],
         ),
     }
+
+
+def people_list(
+    staff: dict, users: set[str], half: set[str] = frozenset()
+) -> list[dict]:
+    """`users` by name, each with their department, whether they are on a half day, and
+    whether they have a hub account (a staff key of `employee:<id>` has none)."""
+    return sorted(
+        (
+            {
+                "user": u,
+                "name": staff[u]["name"],
+                "department": staff[u]["department"] or staff[u]["team"],
+                "half_day": u in half,
+                "has_account": not u.startswith("employee:"),
+            }
+            for u in users
+        ),
+        key=lambda p: p["name"],
+    )
 
 
 def leave_overview(staff: dict, month: HrMonth, erp: dict | None, today) -> dict:
@@ -588,16 +630,24 @@ def get_part(part: str) -> dict:
         answer = READERS[part](HrSite(), getdate(nowdate()))
         # the step pages open each record on the ERP site
         answer["erp_url"] = crm_client().base
-    except LeadsNotDeployedError:
-        frappe.clear_last_message()
-        return {"error": not_deployed_message()}
-    except LeadsError as e:
-        frappe.clear_last_message()
-        return {"error": str(e)}
-    except (NoDivisionSiteError, CRMError) as e:
-        return {"error": str(e)}
+    except ERP_ERRORS as e:
+        return {"error": erp_error(e)}
     frappe.cache.set_value(key, answer, expires_in_sec=CACHE_SECONDS)
     return answer
+
+
+# what reading HRMS on the ERP site can raise when it can't be read
+ERP_ERRORS = (LeadsError, NoDivisionSiteError, CRMError)
+
+
+def erp_error(e: Exception) -> str:
+    """What an HR page says for one of ERP_ERRORS. `call` has already shown a Leads error
+    as a message, which the page's own wording replaces."""
+    if isinstance(e, LeadsError):
+        frappe.clear_last_message()
+    if isinstance(e, LeadsNotDeployedError):
+        return not_deployed_message()
+    return str(e)
 
 
 def cache_key(part: str, user: str | None = None) -> str:
@@ -612,14 +662,22 @@ def cache_key(part: str, user: str | None = None) -> str:
 
 def remember_salary_access(erp: dict | None) -> bool:
     """The ERP site's word on whether the person may see salaries, kept for the payroll
-    part (which reads as the API user) so it needn't ask again."""
-    allowed = bool((usable(erp).get("access") or {}).get("salaries"))
-    frappe.cache.set_value(salary_key(), allowed, expires_in_sec=CACHE_SECONDS * 2)
+    part (which reads as the API user) so it needn't ask again. Only an answer is kept: an
+    ERP site that failed or is too old to say would otherwise hide payroll until it expires."""
+    answer = usable(erp)
+    allowed = bool((answer.get("access") or {}).get("salaries"))
+    if answer:
+        frappe.cache.set_value(salary_key(), allowed, expires_in_sec=CACHE_SECONDS * 2)
     return allowed
 
 
 def salary_key() -> str:
-    return f"hr_dashboard:salaries:{frappe.session.user}"
+    """Per division, like the parts: a person may see salaries on one ERP site only."""
+    return salary_key_of(frappe.session.user)
+
+
+def salary_key_of(user: str) -> str:
+    return cache_key("salaries", user)
 
 
 def salary_access() -> bool:
