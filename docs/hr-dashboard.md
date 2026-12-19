@@ -387,6 +387,30 @@ not, for the same people as the dashboard.
   and days taken read "—", never 0 (the hub mirrors only the last 30 days of leave).
 - Read only here: leave is applied for on the Leave dashboard's **New** and approved in its
   Waiting for approval.
+- **Monthly report** in the header opens the monthly leave report.
+
+## Monthly leave report
+
+HR → Leave → Monthly leave report (`/reports/hr-leave-report`, route `HrLeaveReport`,
+`desk/src/pages/reports/HrLeaveReport.vue`; `helpdesk.api.hr_leave.get_leave_report`), asked for
+on 2026-12-19: one month's leave for every employee, in one table.
+
+- **Filters**: the month (the last 12, `?month=2026-12`) and one employee or all
+  (`?employee=`, the staff key; the page filters itself, so changing it doesn't ask the ERP
+  site again).
+- **Figures**: employees, how many took leave in the month, and the days taken.
+- **Columns**: the employee and department; the month's leave, a line each (dates · type ·
+  days, earliest first); the month's days; the days taken from 1 January to the month's end;
+  the days left of each leave type anyone has (— without an allocation); and the total left.
+- **Source**: `get_hr_data` asked twice, because it counts a leave's days inside the period it
+  is asked for (without holidays): for the month, which gives the month's days and the
+  balances on its last day, and from 1 January to the month's end for the year (one ask in
+  January). In the month under way the period ends today, so a balance is today's and never
+  includes leave not yet taken.
+- Without the ERP site a notice says so and the days and balances read "—", never 0.
+- **Download PDF** (`hr_leave.export_leave_report`, with `employee` when one is picked): the
+  reports' 16:9 slide deck (`helpdesk/report_slides.py`): a cover with the three figures, then
+  the table, eight employees a slide, each one's leave dates under their days.
 
 ## Work anniversary notices
 

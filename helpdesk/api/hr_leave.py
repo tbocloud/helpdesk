@@ -8,8 +8,19 @@ from datetime import date
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, getdate, nowdate
+from frappe.utils import (
+    add_days,
+    cint,
+    date_diff,
+    flt,
+    formatdate,
+    get_last_day,
+    getdate,
+    nowdate,
+)
 
+from helpdesk import report_slides as slides
+from helpdesk.api.dm_report import month_label, month_start, offered_months
 from helpdesk.api.hr_dashboard import (
     UPCOMING_DAYS,
     HrSite,
@@ -102,6 +113,169 @@ def leave_types(people: list[dict]) -> list[str]:
     """The leave types anyone has a balance of, the most common first."""
     counts = Counter(kind for p in people for kind in p["balance"])
     return sorted(counts, key=lambda kind: (-counts[kind], kind))
+
+
+# --- the monthly leave report (/reports/hr-leave-report) ------------------------------
+
+
+@frappe.whitelist()
+def get_leave_report(month: str | None = None) -> dict:
+    """One month's leave for every employee (docs/hr-dashboard.md, "Monthly leave report"):
+    the leave taken in the month, the year's so far, and each balance at the month's end.
+    The page picks one employee itself; the download takes `employee`."""
+    require_access()
+    return leave_report(month_start(month))
+
+
+@frappe.whitelist()
+def export_leave_report(month: str | None = None, employee: str | None = None):
+    require_access()
+    report = leave_report(month_start(month))
+    if employee:
+        report["people"] = [p for p in report["people"] if p["key"] == employee]
+    slides.send_deck(
+        leave_deck(report),
+        _("Monthly leave report"),
+        f"leave-report-{report['month']}"
+        + (
+            f"-{frappe.scrub(report['people'][0]['name'])}"
+            if employee and report["people"]
+            else ""
+        ),
+    )
+
+
+def leave_report(first) -> dict:
+    """The month up to its last day, or up to today in the month under way, so a balance
+    is never one of the future. Two asks of the ERP site, because it counts a leave's days
+    inside the period it is asked for (without holidays): the month's, and 1 January's to
+    the month's end for the year so far (the same in January)."""
+    today = getdate(nowdate())
+    last = min(get_last_day(first), today)
+    month_erp = erp_data(first, last, [])
+    year_erp = (
+        month_erp if first.month == 1 else erp_data(date(first.year, 1, 1), last, [])
+    )
+    staff = staff_rows(visible_employees(), employee_records(month_erp))
+    people = report_rows(staff, usable(month_erp), usable(year_erp))
+    return {
+        "month": str(first)[:7],
+        "months": offered_months(),
+        "as_of": str(last),
+        "erp": erp_status(month_erp),
+        "leave_types": leave_types(people),
+        "people": people,
+    }
+
+
+def report_rows(staff: dict, month: dict, year: dict) -> list[dict]:
+    """A row per employee, by name; taken and balances None (unknown, never 0) when the
+    ERP site didn't answer."""
+    known = "leaves" in month
+    in_month, in_year = taken_by_employee(month), taken_by_employee(year)
+    balances = month.get("leave_balances") or {}
+    rows = []
+    for key, person in staff.items():
+        leaves = in_month[person["employee"]]
+        balance = balances.get(person["employee"]) or {}
+        rows.append(
+            {
+                "key": key,
+                "name": person["name"],
+                "department": person["team"],
+                "leaves": sorted(leaves, key=lambda leave: leave["from_date"]),
+                "taken": tidy(sum(lv["days"] for lv in leaves)) if known else None,
+                "taken_year": tidy(
+                    sum(lv["days"] for lv in in_year[person["employee"]])
+                )
+                if "leaves" in year
+                else None,
+                "balance": balance,
+                "total_left": tidy(sum(flt(d) for d in balance.values()))
+                if balance
+                else None,
+            }
+        )
+    return sorted(rows, key=lambda r: r["name"].lower())
+
+
+def leave_deck(report: dict) -> "slides.Deck":
+    """The report as slides: the month's figures, then the employees' table."""
+    month = month_label(f"{report['month']}-01")
+    as_of = formatdate(report["as_of"], "d MMM yyyy")
+    people = report["people"]
+    known = report["erp"]["available"]
+    deck = slides.Deck(f"{_('Monthly leave report')} · {month}", month)
+    deck.cover(
+        _("Monthly leave report"),
+        month,
+        _("Leave taken in {0} and the balance left on {1}, for each employee.").format(
+            month, as_of
+        ),
+        [
+            (_("Employees"), len(people)),
+            (_("Took leave"), sum(1 for p in people if p["taken"]) if known else "—"),
+            (
+                _("Days taken"),
+                tidy(sum(p["taken"] or 0 for p in people)) if known else "—",
+            ),
+        ],
+    )
+    year = report["month"][:4]
+    deck.table(
+        _("Leave by employee"),
+        _("Days, as the ERP site counts them (without holidays). Left on {0}.").format(
+            as_of
+        )
+        if known
+        else report["erp"]["reason"],
+        [
+            {"key": "name", "label": _("Employee"), "width": "22%"},
+            {"key": "taken", "label": _("Taken in {0}").format(month), "width": "26%"},
+            {"key": "taken_year", "label": _("Taken in {0}").format(year), "num": True},
+            *(
+                {"key": f"left:{t}", "label": _("{0} left").format(t), "num": True}
+                for t in report["leave_types"]
+            ),
+            {"key": "total_left", "label": _("Total left"), "num": True},
+        ],
+        [deck_row(p) for p in people],
+        _("No employee to show."),
+        size=8,
+    )
+    return deck
+
+
+def deck_row(p: dict) -> dict:
+    """An employee's table row: the month's leave under its days, one leave a line."""
+    row = {
+        "name": p["name"],
+        "_sub_name": p["department"] or _("No department"),
+        "taken": days_text(p["taken"]),
+        "_sub_taken": "; ".join(
+            f"{leave_dates(lv)} · {lv['leave_type'] or _('Leave')} ({days_text(lv['days'])})"
+            for lv in p["leaves"]
+        ),
+        "taken_year": p["taken_year"],
+        "total_left": p["total_left"],
+    }
+    for leave_type, days in p["balance"].items():
+        row[f"left:{leave_type}"] = tidy(days)
+    return row
+
+
+def days_text(days) -> str | None:
+    if days is None:
+        return None
+    return _("1 day") if days == 1 else _("{0} days").format(days)
+
+
+def leave_dates(leave: dict) -> str:
+    """ "22 Dec" or "29 Dec – 1 Jan"."""
+    first, last = getdate(leave["from_date"]), getdate(leave["to_date"])
+    if first == last:
+        return formatdate(first, "d MMM")
+    return f"{formatdate(first, 'd MMM')} – {formatdate(last, 'd MMM')}"
 
 
 # --- the Leave dashboard (/hr/leave) -------------------------------------------------
