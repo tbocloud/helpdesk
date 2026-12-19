@@ -222,3 +222,47 @@ class TestHrReport(FrappeTestCase):
         for heading in ("At a glance", "Employee performance", "Monthly HR review"):
             self.assertIn(heading, html)
         self.assertIn("Wafa", html)
+
+    def filtered(self, **filters):
+        return run_as_user(HR, lambda: hr_report.get_report(self.month, **filters))
+
+    def test_filters_narrow_every_figure_to_the_people_picked(self):
+        self.work()
+        make_planned_task(self.project, "Someone else's", OUTSIDER, 3, self.days[2])
+        self.crm.lead_answers["get_hr_data"] = make_hr_data(
+            WORKER, self.project, salary=17600, amount=10000
+        )
+        everyone = self.filtered()
+        self.assertEqual(everyone["summary"]["assigned"], 4)
+        self.assertIn("Delivery", everyone["filters"]["departments"])
+        self.assertIn(WORKER, [e["value"] for e in everyone["filters"]["employees"]])
+
+        for picked in ({"department": "Delivery"}, {"employee": WORKER}):
+            report = self.filtered(**picked)
+            self.assertEqual([p["user"] for p in report["people"]], [WORKER])
+            # the outsider's task is left out of the team's figures
+            self.assertEqual(report["summary"]["assigned"], 3)
+            self.assertEqual(report["summary"]["employees"], 1)
+            self.assertEqual(len(report["timeliness"]["overdue"]), 1)
+
+        nobody = self.filtered(department="Nowhere")
+        self.assertEqual(nobody["people"], [])
+        self.assertEqual(nobody["leaves"], [])
+        self.assertEqual(
+            (nobody["summary"]["assigned"], nobody["summary"]["employees"]), (0, 0)
+        )
+
+    def test_the_pdf_follows_the_filters_and_has_no_projects_table(self):
+        self.work()
+        self.crm.lead_answers["get_hr_data"] = make_hr_data(
+            WORKER, self.project, salary=17600, amount=10000
+        )
+        with patch.object(hr_report.slides, "send_deck") as send:
+            run_as_user(
+                HR, lambda: hr_report.export_pdf(self.month, department="Delivery")
+            )
+        deck, title, filename = send.call_args.args
+        self.assertEqual(filename, f"hr-report-{self.month}-delivery")
+        html = render_deck(deck, title)
+        self.assertIn("Department: Delivery", html)
+        self.assertNotIn("Hours on each project this month", html)

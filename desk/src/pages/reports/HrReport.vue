@@ -12,7 +12,11 @@
         <Button
           size="md"
           :label="__('Download PDF')"
-          :tooltip="__('Download this month\'s report as a PDF')"
+          :tooltip="
+            filtered
+              ? __('Download the report as filtered here, as a PDF')
+              : __('Download this month\'s report as a PDF')
+          "
           :disabled="!data"
           @click="downloadPdf"
         >
@@ -35,6 +39,31 @@
               :options="monthOptions"
             />
           </div>
+          <div class="w-48">
+            <FormControl
+              v-model="department"
+              type="select"
+              size="md"
+              :aria-label="__('Department')"
+              :options="departmentOptions"
+            />
+          </div>
+          <div class="w-56">
+            <FormControl
+              v-model="employee"
+              type="select"
+              size="md"
+              :aria-label="__('Employee')"
+              :options="employeeOptions"
+            />
+          </div>
+          <Button
+            v-if="filtered"
+            size="md"
+            variant="ghost"
+            :label="__('Clear filters')"
+            @click="clearFilters"
+          />
           <div class="max-w-full overflow-x-auto">
             <ViewTabs
               v-model="section"
@@ -112,14 +141,6 @@
             @drill="openOverview"
             @review="openReview"
           />
-          <HrProjectsSection
-            v-if="shows('projects')"
-            :projects="data.projects"
-            :people="data.people"
-            :erp="data.erp"
-            :currency="data.currency"
-            @drill="openProject"
-          />
           <HrMetricsSection
             v-if="shows('metrics')"
             :report="data"
@@ -186,7 +207,6 @@ import HrOverviewSection, {
   type OverviewDrill,
 } from "./hr/HrOverviewSection.vue";
 import HrPeopleSection from "./hr/HrPeopleSection.vue";
-import HrProjectsSection from "./hr/HrProjectsSection.vue";
 import HrReviewSection from "./hr/HrReviewSection.vue";
 import HrTimelinessSection from "./hr/HrTimelinessSection.vue";
 import {
@@ -211,7 +231,6 @@ const SECTIONS = [
   "people",
   "leave",
   "timeliness",
-  "projects",
   "metrics",
   "review",
 ] as const;
@@ -231,17 +250,59 @@ const section = ref<Section>(
     : "all"
 );
 
+// "" is everyone: a select can't hold null
+const department = ref(String(route.query.department ?? ""));
+const employee = ref(String(route.query.employee ?? ""));
+const filtered = computed(() => Boolean(department.value || employee.value));
+
+/** The filters the page and the PDF share, so the download matches the screen. */
+function filterParams() {
+  return {
+    month: month.value,
+    ...(department.value ? { department: department.value } : {}),
+    ...(employee.value ? { employee: employee.value } : {}),
+  };
+}
+
 const report = createResource({
   url: "helpdesk.api.hr_report.get_report",
-  makeParams: () => ({ month: month.value }),
+  makeParams: filterParams,
   auto: true,
 });
 const data = computed(() => report.data as HrReport | undefined);
 
-watch([month, section], () => {
-  router.replace({ query: { month: month.value, section: section.value } });
+watch([month, section, department, employee], () => {
+  router.replace({ query: { ...filterParams(), section: section.value } });
 });
-watch(month, () => report.reload());
+watch([month, department, employee], () => report.reload());
+
+// a person outside the picked department would leave the report empty
+watch(department, (picked) => {
+  const person = data.value?.filters.employees.find(
+    (e) => e.value === employee.value
+  );
+  if (picked && person && person.department !== picked) employee.value = "";
+});
+
+function clearFilters() {
+  department.value = "";
+  employee.value = "";
+}
+
+const departmentOptions = computed(() => [
+  { label: __("All departments"), value: "" },
+  ...(data.value?.filters.departments ?? []).map((d) => ({
+    label: d,
+    value: d,
+  })),
+]);
+
+const employeeOptions = computed(() => [
+  { label: __("All employees"), value: "" },
+  ...(data.value?.filters.employees ?? [])
+    .filter((e) => !department.value || e.department === department.value)
+    .map(({ label, value }) => ({ label, value })),
+]);
 
 const monthOptions = computed(() =>
   (data.value?.months ?? [month.value]).map((m) => ({
@@ -264,11 +325,6 @@ const sectionOptions = computed(() => [
     count: data.value?.leaves.length ?? null,
   },
   { value: "timeliness", label: __("Timeliness") },
-  {
-    value: "projects",
-    label: __("Projects"),
-    count: data.value?.projects.length ?? null,
-  },
   { value: "metrics", label: __("Metrics") },
   { value: "review", label: __("Review") },
 ]);
@@ -788,63 +844,8 @@ function openPerson(user: string) {
   });
 }
 
-function openProject(name: string) {
-  const d = data.value;
-  const p = d?.projects.find((x) => x.project === name);
-  if (!d || !p) return;
-  const tasks = [
-    ...d.timeliness.overdue,
-    ...d.timeliness.late,
-    ...d.timeliness.on_time,
-  ].filter((t) => t.project === p.project_name);
-  const restricted = !d.erp.salaries;
-  const hidden = __("HR only");
-  show({
-    title: p.project_name,
-    subtitle: [p.customer, monthLabel(d.month)].filter(Boolean).join(" · "),
-    metric: {
-      value: restricted
-        ? numberText(p.month_hours)
-        : moneyText(p.cost, d.currency),
-      tag: restricted
-        ? __("hours this month")
-        : p.status_label
-        ? __("cost this month · {0}", AFFORDABILITY[p.status_label].label)
-        : __("cost this month"),
-      rule: restricted
-        ? __("Hours the team logged on this project this month.")
-        : __(
-            "What the team's time on this project cost this month, from their salaries."
-          ),
-      facts: [
-        [__("Project amount"), moneyText(p.amount, d.currency)],
-        [__("Billing"), p.billing_type || "—"],
-        [__("Hours planned"), numberText(p.estimated_hours)],
-        [__("Hours logged by the month's end"), numberText(p.actual_hours)],
-        [__("Earned this month"), moneyText(p.month_value, d.currency)],
-        [
-          __("Profit this month"),
-          restricted ? hidden : moneyText(p.margin, d.currency),
-        ],
-        [__("Team"), p.employees.join(", ") || "—"],
-      ].map(([label, value]) => ({ label, value })),
-    },
-    listTitle: p.costs?.length ? __("Cost per person and tasks") : __("Tasks"),
-    rows: [
-      ...(p.costs ?? []).map((c) => ({
-        key: `cost-${c.name}`,
-        title: c.name,
-        meta: __("{0} h this month", String(c.hours)),
-        value: moneyText(c.cost, d.currency),
-        tone: "neutral" as Tone,
-      })),
-      ...taskRows(tasks),
-    ],
-  });
-}
-
 function downloadPdf() {
-  const params = new URLSearchParams({ month: month.value });
+  const params = new URLSearchParams(filterParams());
   window.open(
     `/api/method/helpdesk.api.hr_report.export_pdf?${params}`,
     "_blank"

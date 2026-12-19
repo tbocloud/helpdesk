@@ -148,6 +148,15 @@ export interface HrReport {
   first: string;
   last: string;
   months: string[];
+  /** what the report is narrowed to, and what it can be narrowed to */
+  filters: {
+    department: string | null;
+    /** a staff key: the user, or "employee:<id>" without a hub account */
+    employee: string | null;
+    employee_name: string | null;
+    departments: string[];
+    employees: { value: string; label: string; department: string | null }[];
+  };
   currency: string | null;
   erp: {
     available: boolean;
