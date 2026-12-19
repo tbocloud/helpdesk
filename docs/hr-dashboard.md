@@ -134,9 +134,11 @@ passed on.
   Full and Final Statements not Paid; attrition: leavers of the last 12 months against the
   headcount averaged over its two ends; exits by month for 12 months.
 
-The salary access answer from the dashboard call is kept per person for 10 minutes
-(`hr_dashboard:salaries:<user>`), so the payroll part needn't ask the ERP again; without
-it, the part asks `get_hr_data` itself.
+The salary access answer from the dashboard call is kept per person and division for 10
+minutes (`cache_key("salaries")`, cleared by Refresh), so the payroll part needn't ask the
+ERP again; without it, the part asks `get_hr_data` itself. Only an answer is kept: an ERP
+site that failed or is too old to say is asked again, rather than hiding payroll for the
+10 minutes (found in the 2026-12-18 review).
 
 ## The page
 
@@ -224,8 +226,14 @@ HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
   Type, Shift Type, Expense Claim Type), which opens the same form for it on top and picks the
   new record; a doctype named by hand (Interview Type, Shift Type) asks its name first
   (`__newname`). The owner asked on 2026-12-18, when an Interview had no Interview Type to
-  pick. **Save** creates it
-  (`create_hr_record`); a submittable doctype also has **Save and submit**, and its Save
+  pick. A stage list that a filter or search leaves empty says no record matches, not that
+  the ERP site has none; a newer filter drops the answer still on its way. A record made of rows asks for them under its fields (`tables`: an Expense Claim's
+  expenses, each an expense type, date and amount, with **Add a row**, **Remove** and the
+  total), starting with one row; Save waits until every row is filled. Fields the ERP fills
+  itself stay off the form: an expense's Sanctioned Amount (its Amount, as the desk copies
+  it) and the claim's Exchange Rate (1 while multi-currency claims are off). The owner asked
+  on 2026-12-18, when the claim form asked for an Exchange Rate but no expenses.
+  **Save** creates it (`create_hr_record`); a submittable doctype also has **Save and submit**, and its Save
   reads **Save as draft**. The ERP site's refusal shows in the form.
 
   | Step | Stages (what New creates) |
@@ -288,7 +296,9 @@ asked for on 2026-12-18 from the owner's mockup. Its hero says who is out today 
 headcount, with who is at work) with **Review N requests** (scrolls to the approvals) and
 Refresh; then six tiles: on leave today, taken this month (against last month), waiting
 approval (the oldest), the next 30 days, the average balance left and, where a leave type is
-named sick, its share of the year. Then:
+named sick, its share of the year. Each tile links to `?show=<section>` and scrolls to the
+part that explains it (the calendar, Leave by department, the approvals, the next 30 days,
+Average balance left, Leave by type; asked for on 2026-12-18). Then:
 
 - **Leave taken by month**, January to this month (days of approved leave, a leave across
   months shared out by its calendar days) and **Leave by type** this year (a ring and its

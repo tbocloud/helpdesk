@@ -17,7 +17,7 @@ from frappe.utils import now_datetime, nowdate
 from helpdesk import inbox_purposes, messages_notices
 from helpdesk.api import messages as api
 from helpdesk.test_utils import (
-    CHATWOOT_TEST_URL,
+    WA_MEDIA_URL,
     bot_cards,
     enable_chat_notifications,
     enable_teams_bot,
@@ -314,7 +314,8 @@ class TestWroteAgain(NoticesCase):
         cv = {
             "id": 1,
             "file_type": "file",
-            "data_url": f"{CHATWOOT_TEST_URL}/rails/active_storage/blobs/redirect/x/cv.pdf",
+            # files come from Meta's media servers only (phase 36.6b)
+            "data_url": WA_MEDIA_URL,
         }
         with patch(DOWNLOAD, FakeDownload(b"%PDF-1.4 fake")):
             self.say(

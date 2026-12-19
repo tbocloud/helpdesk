@@ -57,7 +57,7 @@
 			"description": "The AI answers new chats in this inbox first (where TBO AI is its agent bot). Off: they go straight to a person."
 		},
 		{
-			"description": "A channel TBO Support connects to directly (phase 36). Empty: an inbox of TBO Chat, which Load inboxes keeps up to date.",
+			"description": "A channel TBO Support connects to directly (phase 36). Empty: an inbox of Chatwoot (until phase 36.6b), kept for its old chats.",
 			"fieldname": "messaging_account",
 			"fieldtype": "Link",
 			"label": "Messaging Account",
@@ -67,7 +67,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-03 12:00:00.000000",
+	"modified": "2026-12-05 14:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Inbox",

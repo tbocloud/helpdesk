@@ -110,6 +110,7 @@
             :summary="data.summary"
             :timeliness="data.timeliness"
             @drill="openOverview"
+            @review="openReview"
           />
           <HrProjectsSection
             v-if="shows('projects')"
@@ -123,6 +124,7 @@
             v-if="shows('metrics')"
             :report="data"
             @drill="openPerson"
+            @review="openReview"
           />
           <HrReviewSection
             v-if="shows('review')"
@@ -658,6 +660,23 @@ function openReview(what: ReviewDrill) {
             String(x.hours),
             String(x.available_hours)
           )
+      ),
+    }),
+    compliance: () => ({
+      title: __("Timesheet compliance"),
+      metric: metric(
+        s.compliance_pct,
+        p.compliance_pct,
+        __("Working days with a timesheet, out of each person's working days."),
+        { percent: true }
+      ),
+      listTitle: __("Per person"),
+      rows: personRows(
+        [...d.people]
+          .filter((x) => x.compliance_pct != null)
+          .sort((a, b) => (a.compliance_pct ?? 0) - (b.compliance_pct ?? 0)),
+        (x) => pctText(x.compliance_pct),
+        (x) => ((x.compliance_pct ?? 0) < 50 ? "warning" : "neutral")
       ),
     }),
     overtime: () => ({
