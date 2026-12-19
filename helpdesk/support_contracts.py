@@ -64,6 +64,9 @@ CONTRACT_FIELDS = [
     "rate_per_extra_hour",
     "currency",
     "notes",
+    "project",
+    "contract_value",
+    "tax_rate",
     "alerted_period_start",
     "alerted_stage",
 ]
@@ -378,14 +381,21 @@ def send_support_hours_alerts():
 
 
 def expire_ended_contracts(today):
+    from helpdesk.amc import refresh_project_amc_status
+
     Contract = frappe.qb.DocType("HD Support Contract")
-    (
-        frappe.qb.update(Contract)
-        .set(Contract.status, EXPIRED)
-        .where(Contract.status == ACTIVE)
-        .where(Contract.end_date < today)
-        .run()
+    ended = (Contract.status == ACTIVE) & (Contract.end_date < today)
+    projects = (
+        frappe.qb.from_(Contract)
+        .select(Contract.project)
+        .distinct()
+        .where(ended)
+        .where(Contract.project.isnotnull())
+        .run(pluck=True)
     )
+    frappe.qb.update(Contract).set(Contract.status, EXPIRED).where(ended).run()
+    # their projects read AMC Expired, unless a renewal is running
+    refresh_project_amc_status(projects)
 
 
 def alert_contract(contract, period: dict | None, email_customers: bool):

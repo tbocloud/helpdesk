@@ -3,7 +3,7 @@
     :title="__('Tasks')"
     :description="
       __(
-        'How the AI helps when tasks are created, support hours alerts and who gets the Friday project status report.'
+        'How the AI helps when tasks are created, support hours alerts, AMC reminders and agreements, and who gets the Friday project status report.'
       )
     "
     :dirty="isDirty"
@@ -82,6 +82,91 @@
           </SettingRow>
         </SettingsSection>
         <SettingsSection
+          :title="__('AMC')"
+          :description="
+            __(
+              'Before a project\'s AMC contract ends, its project head gets this email and a notification. The contract is made on the project page.'
+            )
+          "
+        >
+          <SettingRow
+            v-slot="{ id }"
+            :label="__('Remind before an AMC contract ends')"
+          >
+            <Switch :id="id" v-model="form.amc_expiry_reminders" />
+          </SettingRow>
+          <template v-if="form.amc_expiry_reminders">
+            <SettingRow
+              v-slot="{ id }"
+              :label="__('Days before the end date')"
+              :description="
+                __('Comma-separated: 7, 1 is a week before and a day before.')
+              "
+            >
+              <FormControl
+                :id="id"
+                v-model="form.amc_reminder_days"
+                class="w-32"
+                :placeholder="__('7, 1')"
+              />
+            </SettingRow>
+            <SettingRow
+              v-slot="{ id }"
+              :label="__('Also remind the account manager')"
+              :description="
+                __('The account manager set on the contract, if there is one.')
+              "
+            >
+              <Switch :id="id" v-model="form.amc_reminder_account_manager" />
+            </SettingRow>
+            <div class="flex flex-col gap-4">
+              <TextInput
+                v-model="form.amc_reminder_cc"
+                :label="__('Copy every reminder to')"
+                :placeholder="__('name@company.com, name2@company.com')"
+              />
+              <div class="flex flex-col gap-1.5">
+                <span class="text-xs text-ink-gray-5">{{
+                  __("These are filled in from the contract:")
+                }}</span>
+                <p class="font-mono text-p-xs text-ink-gray-6">
+                  {{ amcPlaceholderList }}
+                </p>
+              </div>
+              <TextInput
+                v-model="form.amc_reminder_subject"
+                :label="__('Subject')"
+                maxlength="140"
+              />
+              <div class="flex flex-col gap-1.5">
+                <span class="text-xs text-ink-gray-5">{{ __("Message") }}</span>
+                <CompactEditor
+                  v-model="form.amc_reminder_body"
+                  type="Email"
+                  min-height="min-h-[200px]"
+                />
+              </div>
+            </div>
+          </template>
+          <SettingRow
+            v-slot="{ id }"
+            :label="__('Agreement print format')"
+            :description="
+              __(
+                'Generate agreement on the project page uses it. To change the wording, copy AMC Agreement in Print Format and pick the copy here.'
+              )
+            "
+          >
+            <FormControl
+              :id="id"
+              v-model="form.amc_agreement_print_format"
+              type="select"
+              class="w-56"
+              :options="printFormatOptions"
+            />
+          </SettingRow>
+        </SettingsSection>
+        <SettingsSection
           :title="__('Project status report')"
           :description="
             __(
@@ -110,8 +195,16 @@
 <script setup lang="ts">
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
 import { __ } from "@/translation";
-import { createResource, FormControl, Switch, toast } from "frappe-ui";
+import {
+  createListResource,
+  createResource,
+  FormControl,
+  Switch,
+  TextInput,
+  toast,
+} from "frappe-ui";
 import { computed, ref } from "vue";
+import CompactEditor from "@/components/CompactEditor.vue";
 import ChipListInput from "../ChipListInput.vue";
 import SettingRow from "../SettingRow.vue";
 import SettingsSection from "../SettingsSection.vue";
@@ -121,8 +214,32 @@ interface TaskSettingsForm {
   ai_task_estimates: boolean;
   max_task_days: number;
   support_hours_email_customer: boolean;
+  amc_expiry_reminders: boolean;
+  amc_reminder_days: string;
+  amc_reminder_account_manager: boolean;
+  amc_reminder_cc: string;
+  amc_reminder_subject: string;
+  amc_reminder_body: string;
+  amc_agreement_print_format: string;
   status_report_recipients: string[];
 }
+
+// what helpdesk/amc.py fills in (reminder_values)
+const AMC_PLACEHOLDERS = [
+  "project_name",
+  "project_head_name",
+  "customer_name",
+  "contract_name",
+  "start_date",
+  "end_date",
+  "days_left",
+  "contract_link",
+  "company_name",
+];
+const amcPlaceholderList = AMC_PLACEHOLDERS.map((p) => "{{ " + p + " }}").join(
+  "  "
+);
+const STANDARD_PRINT_FORMAT = "AMC Agreement";
 
 const DOCTYPE = "HD Work Settings";
 const form = ref<TaskSettingsForm | null>(null);
@@ -138,6 +255,14 @@ const settings = createResource({
       ai_task_estimates: Boolean(doc.ai_task_estimates),
       max_task_days: doc.max_task_days || 15,
       support_hours_email_customer: Boolean(doc.support_hours_email_customer),
+      amc_expiry_reminders: Boolean(doc.amc_expiry_reminders),
+      amc_reminder_days: doc.amc_reminder_days || "",
+      amc_reminder_account_manager: Boolean(doc.amc_reminder_account_manager),
+      amc_reminder_cc: doc.amc_reminder_cc || "",
+      amc_reminder_subject: doc.amc_reminder_subject || "",
+      amc_reminder_body: doc.amc_reminder_body || "",
+      amc_agreement_print_format:
+        doc.amc_agreement_print_format || STANDARD_PRINT_FORMAT,
       status_report_recipients: (doc.status_report_recipients || []).map(
         (row: { user: string }) => row.user
       ),
@@ -151,6 +276,24 @@ const aiStatus = createResource({
   cache: "tasky-ai-description-status",
   auto: true,
 });
+
+const printFormats = createListResource({
+  doctype: "Print Format",
+  filters: { doc_type: "HD Support Contract", disabled: 0 },
+  fields: ["name"],
+  orderBy: "name asc",
+  auto: true,
+});
+// the saved one stays listed even when the list can't load
+const printFormatOptions = computed(() =>
+  [
+    ...new Set([
+      STANDARD_PRINT_FORMAT,
+      ...(printFormats.data ?? []).map((p: { name: string }) => p.name),
+      form.value?.amc_agreement_print_format || STANDARD_PRINT_FORMAT,
+    ]),
+  ].map((name) => ({ label: name, value: name }))
+);
 
 const isDirty = computed(
   () => !!form.value && JSON.stringify(form.value) !== initial.value
@@ -168,6 +311,13 @@ const save = createResource({
         ai_task_estimates: f.ai_task_estimates ? 1 : 0,
         max_task_days: Math.max(Number(f.max_task_days) || 15, 1),
         support_hours_email_customer: f.support_hours_email_customer ? 1 : 0,
+        amc_expiry_reminders: f.amc_expiry_reminders ? 1 : 0,
+        amc_reminder_days: f.amc_reminder_days.trim(),
+        amc_reminder_account_manager: f.amc_reminder_account_manager ? 1 : 0,
+        amc_reminder_cc: f.amc_reminder_cc.trim(),
+        amc_reminder_subject: f.amc_reminder_subject.trim(),
+        amc_reminder_body: f.amc_reminder_body,
+        amc_agreement_print_format: f.amc_agreement_print_format,
         status_report_recipients: f.status_report_recipients.map((user) => ({
           user,
         })),

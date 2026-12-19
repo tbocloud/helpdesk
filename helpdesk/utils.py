@@ -534,6 +534,19 @@ def report_brand() -> dict:
     }
 
 
+def document_file(html: str, title: str) -> tuple[str, bytes]:
+    """(file name, content) of a printed document: a PDF, or a print-ready HTML page where
+    wkhtmltopdf isn't installed."""
+    import shutil
+
+    safe_title = re.sub(r'[\\/:*?"<>|]+', "-", title).strip()
+    if shutil.which("wkhtmltopdf"):
+        from frappe.utils.pdf import get_pdf
+
+        return f"{safe_title}.pdf", get_pdf(html, {"page-size": "A4"})
+    return f"{safe_title}.html", html.encode()
+
+
 def inline_images(html: str | None) -> str | None:
     """`html` with its site images (/files/…) inline, so wkhtmltopdf draws them in the page
     and in the footer without fetching them over the network."""

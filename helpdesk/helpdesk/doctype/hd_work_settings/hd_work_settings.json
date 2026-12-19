@@ -17,6 +17,14 @@
 		"lunch_end",
 		"support_hours_section",
 		"support_hours_email_customer",
+		"amc_section",
+		"amc_expiry_reminders",
+		"amc_reminder_days",
+		"amc_reminder_account_manager",
+		"amc_reminder_cc",
+		"amc_reminder_subject",
+		"amc_reminder_body",
+		"amc_agreement_print_format",
 		"status_report_section",
 		"status_report_recipients"
 	],
@@ -109,6 +117,56 @@
 			"description": "The customer's contacts get the same alerts as the team: once when a period reaches the contract's alert level and once when its hours are used up."
 		},
 		{
+			"fieldname": "amc_section",
+			"fieldtype": "Section Break",
+			"label": "AMC"
+		},
+		{
+			"fieldname": "amc_expiry_reminders",
+			"fieldtype": "Check",
+			"label": "Remind before an AMC contract expires",
+			"default": "1",
+			"description": "The project head of an AMC contract's project gets an email (and a notification) the days set below before its end date."
+		},
+		{
+			"fieldname": "amc_reminder_days",
+			"fieldtype": "Data",
+			"label": "Days Before Expiry",
+			"default": "7, 1",
+			"description": "Comma-separated, e.g. 7, 1: a week before and a day before."
+		},
+		{
+			"fieldname": "amc_reminder_account_manager",
+			"fieldtype": "Check",
+			"label": "Also Remind the Account Manager",
+			"default": "1"
+		},
+		{
+			"fieldname": "amc_reminder_cc",
+			"fieldtype": "Small Text",
+			"label": "Copy Reminders To",
+			"description": "Email addresses, one per line or comma-separated."
+		},
+		{
+			"fieldname": "amc_reminder_subject",
+			"fieldtype": "Data",
+			"label": "Reminder Subject"
+		},
+		{
+			"fieldname": "amc_reminder_body",
+			"fieldtype": "Text Editor",
+			"label": "Reminder Message",
+			"description": "Placeholders such as {{ project_name }} and {{ end_date }} are filled in; nothing else is run."
+		},
+		{
+			"fieldname": "amc_agreement_print_format",
+			"fieldtype": "Link",
+			"label": "AMC Agreement Print Format",
+			"options": "Print Format",
+			"default": "AMC Agreement",
+			"description": "The print format Generate agreement uses. Copy AMC Agreement to change its wording."
+		},
+		{
 			"fieldname": "status_report_section",
 			"fieldtype": "Section Break",
 			"label": "Project Status Report"
@@ -124,7 +182,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-11-03 18:30:00.000000",
+	"modified": "2026-12-19 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Work Settings",
