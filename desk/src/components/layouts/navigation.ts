@@ -62,6 +62,7 @@ import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartPie from "~icons/lucide/chart-pie";
 import LucideGlobe from "~icons/lucide/globe";
 import LucideUserMinus from "~icons/lucide/user-minus";
+import LucideUserCheck from "~icons/lucide/user-check";
 
 /** A page in the sidebar. The flags are the role rules; see `isNavItemVisible`. */
 export interface NavItem {
@@ -178,16 +179,21 @@ function hrStep(step: HrStepKey, label: string, icon: Component): NavItem {
 }
 
 /** Leave: its dashboard, its record types' lists, and every employee's balances (HrLeave)
- * after the allocations. */
+ * and the monthly leave report (HrLeaveReport) after the allocations. */
 function leaveStep(): NavItem {
   const item = hrStep("leave", __("Leave"), LucidePlane);
   const children = [...(item.children ?? [])];
   const after = children.findIndex((c) => c.label === __("Leave Allocation"));
-  children.splice(after + 1, 0, {
-    id: "HrLeave",
-    label: __("Leave balances"),
-    to: { name: "HrLeave" },
-  });
+  children.splice(
+    after + 1,
+    0,
+    { id: "HrLeave", label: __("Leave balances"), to: { name: "HrLeave" } },
+    {
+      id: "HrLeaveReport",
+      label: __("Monthly leave report"),
+      to: { name: "HrLeaveReport" },
+    }
+  );
   return { ...item, children };
 }
 
@@ -715,6 +721,13 @@ export const agentNavAreas: NavArea[] = [
             label: __("HR report"),
             icon: LucideFileUser,
             to: "HrReport",
+            hrReportOnly: true,
+          },
+          {
+            id: "hr-recruitment-report",
+            label: __("Recruitment report"),
+            icon: LucideUserCheck,
+            to: "HrRecruitmentReport",
             hrReportOnly: true,
           },
         ],

@@ -630,16 +630,24 @@ def get_part(part: str) -> dict:
         answer = READERS[part](HrSite(), getdate(nowdate()))
         # the step pages open each record on the ERP site
         answer["erp_url"] = crm_client().base
-    except LeadsNotDeployedError:
-        frappe.clear_last_message()
-        return {"error": not_deployed_message()}
-    except LeadsError as e:
-        frappe.clear_last_message()
-        return {"error": str(e)}
-    except (NoDivisionSiteError, CRMError) as e:
-        return {"error": str(e)}
+    except ERP_ERRORS as e:
+        return {"error": erp_error(e)}
     frappe.cache.set_value(key, answer, expires_in_sec=CACHE_SECONDS)
     return answer
+
+
+# what reading HRMS on the ERP site can raise when it can't be read
+ERP_ERRORS = (LeadsError, NoDivisionSiteError, CRMError)
+
+
+def erp_error(e: Exception) -> str:
+    """What an HR page says for one of ERP_ERRORS. `call` has already shown a Leads error
+    as a message, which the page's own wording replaces."""
+    if isinstance(e, LeadsError):
+        frappe.clear_last_message()
+    if isinstance(e, LeadsNotDeployedError):
+        return not_deployed_message()
+    return str(e)
 
 
 def cache_key(part: str, user: str | None = None) -> str:

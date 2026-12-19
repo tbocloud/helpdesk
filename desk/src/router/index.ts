@@ -612,6 +612,13 @@ const portalRoutes = [
     component: () => import("@/pages/reports/HrReport.vue"),
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
+  // the month's recruitment (docs/hr-recruitment-report.md)
+  {
+    path: "/reports/hr-recruitment",
+    name: "HrRecruitmentReport",
+    component: () => import("@/pages/reports/HrRecruitmentReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   // today's HR at a glance (docs/hr-dashboard.md)
   {
     path: "/reports/hr-dashboard",
@@ -655,6 +662,13 @@ const portalRoutes = [
     path: "/reports/hr-leave",
     name: "HrLeave",
     component: () => import("@/pages/reports/HrLeave.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
+  // one month's leave and balances per employee, with a PDF (docs/hr-dashboard.md)
+  {
+    path: "/reports/hr-leave-report",
+    name: "HrLeaveReport",
+    component: () => import("@/pages/reports/HrLeaveReport.vue"),
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
   {

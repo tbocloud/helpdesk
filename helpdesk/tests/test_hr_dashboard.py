@@ -20,6 +20,7 @@ from helpdesk.test_utils import (
     make_hrms_rows,
     make_project,
     make_timesheet,
+    render_deck,
     run_as_user,
 )
 from helpdesk.work_hours import is_working_day, max_hours
@@ -84,6 +85,7 @@ class TestHrDashboard(FrappeTestCase):
             lambda: hr_dashboard.get_part("recruitment"),
             hr_dashboard.refresh,
             hr_leave.get_employee_leave,
+            hr_leave.get_leave_report,
         ):
             with self.assertRaises(frappe.PermissionError):
                 run_as_user(OUTSIDER, call)
@@ -223,6 +225,83 @@ class TestHrDashboard(FrappeTestCase):
         # unknown, never 0
         self.assertIsNone(worker["taken"])
         self.assertEqual(worker["balance"], {})
+
+    # --- the monthly leave report (helpdesk.api.hr_leave.get_leave_report) ----------
+
+    def leave_report_erp(self):
+        """June 2025's get_hr_data, and 1 January's to 30 June's with Wafa's leave in
+        March as well; each answer told apart by the period it is asked for."""
+        month = self.erp()
+        month["leaves"] = [
+            {
+                "employee": "HR-EMP-TEST",
+                "leave_type": "Casual Leave",
+                "from_date": "2025-06-30",
+                "to_date": "2025-07-01",
+                "days": 1,
+            }
+        ]
+        month["leave_balances"] = {
+            "HR-EMP-TEST": {"Casual Leave": 4, "Sick Leave": 1.5},
+            "HR-EMP-OTHER": {"Casual Leave": 6},
+        }
+        march = {
+            **month["leaves"][0],
+            "from_date": "2025-03-03",
+            "to_date": "2025-03-04",
+        }
+        year = {**month, "leaves": [march, {**month["leaves"][0]}]}
+        year["leaves"][0]["days"] = 2
+        asked = []
+
+        def answer(first, last, projects):
+            asked.append((str(first), str(last)))
+            return month if first.month == 6 else year
+
+        patcher = patch.object(hr_leave, "erp_data", side_effect=answer)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return asked
+
+    def test_the_monthly_leave_report(self):
+        asked = self.leave_report_erp()
+        report = run_as_user(HR, lambda: hr_leave.get_leave_report("2025-06"))
+        self.assertEqual(
+            asked, [("2025-06-01", "2025-06-30"), ("2025-01-01", "2025-06-30")]
+        )
+        self.assertEqual((report["month"], report["as_of"]), ("2025-06", "2025-06-30"))
+        self.assertEqual(report["leave_types"], ["Casual Leave", "Sick Leave"])
+        people = {p["key"]: p for p in report["people"]}
+        wafa, omid = people[WORKER], people[OTHER]
+        self.assertEqual((wafa["taken"], wafa["taken_year"]), (1, 3))
+        self.assertEqual(wafa["leaves"][0]["from_date"], "2025-06-30")
+        self.assertEqual(wafa["total_left"], 5.5)
+        # no leave is 0, and every employee is listed
+        self.assertEqual(
+            (omid["taken"], omid["taken_year"], omid["leaves"]), (0, 0, [])
+        )
+        self.assertEqual(omid["total_left"], 6)
+
+    def test_the_monthly_leave_report_pdf_for_one_employee(self):
+        self.leave_report_erp()
+        with patch.object(hr_leave.slides, "send_deck") as send:
+            run_as_user(
+                HR, lambda: hr_leave.export_leave_report("2025-06", employee=WORKER)
+            )
+        deck, title, filename = send.call_args.args
+        self.assertEqual(filename, f"leave-report-2025-06-{frappe.scrub(WORKER)}")
+        html = render_deck(deck, title)
+        self.assertIn(WORKER, html)
+        self.assertNotIn("Omid Other", html)
+        self.assertIn("30 Jun – 1 Jul · Casual Leave (1 day)", html)
+
+    def test_the_monthly_leave_report_without_the_erp(self):
+        self.crm.lead_answers["get_hr_data"] = CRMPermissionError("refused", 403)
+        report = run_as_user(HR, lambda: hr_leave.get_leave_report("2025-06"))
+        self.assertFalse(report["erp"]["available"])
+        worker = next(p for p in report["people"] if p["key"] == WORKER)
+        # unknown, never 0
+        self.assertEqual((worker["taken"], worker["total_left"]), (None, None))
 
     # --- the Leave dashboard (helpdesk.api.hr_leave.get_leave_dashboard) -------------
 
