@@ -121,13 +121,20 @@ class TestHrDashboard(FrappeTestCase):
         for user, at in signed_in.items():
             frappe.db.set_value("User", user, "last_active", at, update_modified=False)
         # on leave all day, so not present even though signed in
-        self.assertEqual(self.dashboard()["today_status"]["present"], 1)
+        status = self.dashboard()["today_status"]
+        self.assertEqual(status["present"], 1)
+        # who is present and who isn't, by name; the one on leave is in neither
+        self.assertEqual([p["user"] for p in status["present_people"]], [OTHER])
+        self.assertNotIn(WORKER, [p["user"] for p in status["not_present_people"]])
 
         yesterday = f"{add_days(self.today, -1)} 18:00:00"
         frappe.db.set_value(
             "User", OTHER, "last_active", yesterday, update_modified=False
         )
-        self.assertEqual(self.dashboard()["today_status"]["present"], 0)
+        status = self.dashboard()["today_status"]
+        self.assertEqual(status["present"], 0)
+        self.assertEqual(status["present_people"], [])
+        self.assertIn(OTHER, [p["user"] for p in status["not_present_people"]])
 
     def test_balances_list_people_without_leave_this_month(self):
         data = self.erp()
@@ -137,6 +144,18 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(people[WORKER]["balance"], {"Casual Leave": 7})
         self.assertEqual(people[OTHER]["balance"], {"Sick Leave": 4})
         self.assertEqual(people[OTHER]["days"], 0)
+
+    def test_an_employee_without_a_hub_account_is_not_present(self):
+        data = self.erp_with_no_account()
+        data["leaves"] = []
+        status = self.dashboard()["today_status"]
+        nora = next(
+            p for p in status["not_present_people"] if p["name"] == "Nora Noaccount"
+        )
+        self.assertFalse(nora["has_account"])
+        self.assertNotIn(
+            "Nora Noaccount", [p["name"] for p in status["present_people"]]
+        )
 
     def test_an_employee_without_a_hub_account_is_on_leave_too(self):
         self.erp_with_no_account()

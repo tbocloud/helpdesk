@@ -137,6 +137,10 @@ export type Dashboard = {
   today_status: {
     /** Listed people who signed in to the hub today and aren't on leave all day. */
     present: number;
+    /** by name; a half day who signed in is present */
+    present_people: TodayPerson[];
+    /** everyone else not on leave, an employee without a hub account included */
+    not_present_people: TodayPerson[];
     on_leave: number;
     half_day: number;
     logged: number;
@@ -353,6 +357,15 @@ export type EmployeeLeaveList = {
   erp: { available: boolean; reason: string | null };
   leave_types: string[];
   people: EmployeeLeave[];
+};
+
+export type TodayPerson = {
+  user: string;
+  name: string;
+  department: string | null;
+  half_day: boolean;
+  /** false for an employee the hub only knows from the ERP site */
+  has_account: boolean;
 };
 
 /** helpdesk.api.hr_leave.get_leave_report: one month's leave for each employee. */

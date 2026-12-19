@@ -111,6 +111,7 @@
             :status="dash.today_status"
             :today="dash.today"
             :working-day="dash.working_day"
+            :open-presence="tab === 'presence'"
           />
         </template>
         <template v-else-if="step === 'timesheets' && dash">

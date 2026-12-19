@@ -386,8 +386,9 @@ export const STEPS: Step[] = [
       const marked = counted(ctx, "attendance", "marked");
       return [
         {
-          // attendance marked on the ERP site, else the hub's: who signed in today
-          show: "card",
+          // attendance marked on the ERP site (its table lists who), else the hub's:
+          // who signed in today (the Today card lists who is and who isn't)
+          show: marked ? "today" : "card:presence",
           label: __("Present today"),
           value: marked
             ? counted(ctx, "attendance", "present")
@@ -421,16 +422,22 @@ export const STEPS: Step[] = [
         kind: "split",
         items: t
           ? [
+              // the Present today figure's rule: signed in to the hub today
               {
                 label: __("Present"),
-                value: t.logged + t.not_logged,
+                value: t.present_people.filter((p) => !p.half_day).length,
                 tone: "success",
+              },
+              {
+                label: __("Not present"),
+                value: t.not_present_people.length,
+                tone: "neutral",
               },
               { label: __("Half day"), value: t.half_day, tone: "warning" },
               { label: __("On leave"), value: t.on_leave, tone: "info" },
             ]
           : [],
-        empty: __("Fills in from today's leave and timesheets"),
+        empty: __("Fills in from today's sign-ins and leave"),
       };
     },
     tables: [

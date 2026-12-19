@@ -128,7 +128,19 @@ passed on.
   from the Leave Applications the hub mirrors); half days count as present. The step's "Present today" is the ERP's when
   attendance was marked today, else the hub's: everyone listed who signed in to the hub today
   (`User.last_active` today, which Frappe sets at sign-in and while a session is in use) and
-  isn't on leave all day.
+  isn't on leave all day. Clicking it opens the ERP's "Attendance marked today" table when
+  attendance was marked, else the Today card (`?show=card:presence`) with its **Present today**
+  and **Not present today** lists open (asked for on 2026-12-19).
+- **Today card** (`HrTodayCard.vue`, on a working day): the ring of logged time, not logged
+  yet, half day and on leave, with who is present at its centre ("N present of M", the same
+  rule as the figure). Under who is on leave, three lists of names, each folded:
+  `today_status.present_people` (a half day who signed in is marked so),
+  `today_status.not_present_people` (everyone else not on leave; an employee the hub only
+  knows from the ERP site is marked "no hub account", since they can't sign in), and no time
+  logged yet, whose count matches the ring and says how many employees without a hub account
+  it holds but can't name. The step's "Today's attendance" bar splits everyone by the same
+  rule: present, not present, half day, on leave. Until 2026-12-19 the centre and the bar
+  counted everyone not on leave as present, so they disagreed with the figure.
 - **engagement**: birthdays in the next 30 days (the day only); this month's holidays from the
   hub's calendar; Employee Grievances open (Open, Investigated) and resolved this month, by
   status.
@@ -159,7 +171,8 @@ the sidebar; `useHrData.ts` reads the dashboard call and the parts and runs Refr
   work anniversaries coming up. A chip with nothing to count is left out.
 - **Tiles**: open roles (vacancies and applicants), employees, present today (those listed
   who signed in to the hub today and aren't on leave all day, out of everyone listed, with a
-  meter; `today_status.present`), on leave today, leave to approve, timesheets logged today (with a
+  meter; `today_status.present`; it opens the Attendance step's Today card with who is present
+  and who isn't), on leave today, leave to approve, timesheets logged today (with a
   meter). Each opens its step.
 - **Employee journey** (`HrJourney.vue`): the eleven steps in order, numbered in their phase's
   colour, each a link to its page; "—" means no records on the ERP site yet.
