@@ -426,6 +426,38 @@ def get_follow_up_counts(owner: str | None = None, fresh: int | str = 0) -> dict
     return {**result, "available": True} if result is not None else {"available": False}
 
 
+@frappe.whitelist()
+def get_lead_calendar(
+    from_date: str,
+    to_date: str,
+    mine: int | str = 0,
+    owner: str | None = None,
+    fresh: int | str = 0,
+) -> dict:
+    """The lead calendar: the follow-ups (each lead's earliest open follow-up day) and the
+    meetings from `from_date` to `to_date` (at most 62 days), of the leads the person may
+    see; a BD sees their own, others theirs with `mine`, or `owner`'s. {available,
+    follow_ups, meetings}, `available` false while the ERP site's TBO Smart is older."""
+    require_leads()
+    params = {
+        "from_date": from_date,
+        "to_date": to_date,
+        "mine": 1 if is_bd() or cint(mine) else 0,
+        "owner": None if is_bd() else (owner or None),
+    }
+    result = cached_read(
+        "lead_calendar",
+        params,
+        READ_TTL,
+        fresh,
+        lambda: call_if_deployed("get_lead_calendar", **params),
+        keep=lambda answer: answer is not None,
+    )
+    if result is None:
+        return {"available": False, "follow_ups": [], "meetings": []}
+    return {**result, "available": True}
+
+
 def check_call_results(value) -> list[str]:
     results = as_list(value)
     if bad := [result for result in results if result not in CALL_RESULTS]:

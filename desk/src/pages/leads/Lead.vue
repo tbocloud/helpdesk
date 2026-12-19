@@ -40,6 +40,12 @@
                 <template v-if="lead.source">
                   · {{ __("Source: {0}", lead.source) }}
                 </template>
+                <template v-if="createdOn">
+                  ·
+                  <time :datetime="createdOn.iso" :title="createdOn.full">{{
+                    __("Created {0}", createdOn.day)
+                  }}</time>
+                </template>
               </p>
               <h1
                 class="mt-1 truncate text-[24px] font-bold leading-tight tracking-[-0.01em] text-ink-gray-9"
@@ -252,6 +258,7 @@
             :chain="data.documents"
             :can-write="!!lead?.can_write"
             @changed="detail.reload()"
+            @attached="filesVersion++"
           />
 
           <!-- the card column comes first on a phone: the numbers are what a call needs -->
@@ -377,6 +384,7 @@
             </template>
             <LeadAttachments
               v-if="lead"
+              :key="filesVersion"
               :lead-id="leadId"
               :can-write="!!lead.can_write"
             />
@@ -883,6 +891,19 @@ const stageFormId = `lead-stage-${useId()}`;
 loadLeadOptions();
 const options = computed(() => leadOptions.data as LeadOptions | undefined);
 
+// when the lead was entered: the ERP site's creation time, shown in the header and Details
+const createdOn = computed(() => {
+  const at = (lead.value as { creation?: string } | undefined)?.creation;
+  if (!at) return null;
+  const when = dayjs(at);
+  return {
+    iso: when.toISOString(),
+    day: when.format("D MMM YYYY"),
+    full: when.format("D MMM YYYY, h:mm a"),
+  };
+});
+// bumped when a document's file is attached: the Attachments card reads the files again
+const filesVersion = ref(0);
 const detail = createResource({
   url: "helpdesk.api.leads.get_lead",
   makeParams: () => ({ name: props.leadId }),
@@ -998,6 +1019,8 @@ const detailFields = computed(() => {
       label: __("Owner"),
       value: l.owner_name || ownerName(options.value, l.lead_owner),
     },
+    // when the lead was entered (the ERP site's creation time; it can't be changed)
+    { label: __("Created on"), value: createdOn.value?.full || "" },
     {
       label: __("Won amount"),
       value: l.won_amount ? Number(l.won_amount).toLocaleString() : "",
