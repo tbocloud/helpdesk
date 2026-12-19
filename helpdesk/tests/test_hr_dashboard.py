@@ -493,22 +493,71 @@ class TestHrDashboard(FrappeTestCase):
     # --- doing HR's work from the hub (helpdesk.api.hr_actions) ----------------------
 
     def test_hr_work_goes_to_tbo_smart_as_the_person(self):
-        self.crm.lead_answers["get_hr_form"] = {"doctype": "Goal", "fields": []}
-        self.crm.lead_answers["create_hr_record"] = {"name": "GOAL-1", "docstatus": 0}
-        run_as_user(HR, lambda: hr_actions.get_hr_form("Goal"))
-        run_as_user(
+        self.crm.lead_answers["get_hr_doc"] = {"doctype": "Goal", "doc": {}}
+        self.crm.lead_answers["save_hr_doc"] = {"doctype": "Goal", "doc": {}}
+        page = run_as_user(HR, lambda: hr_actions.get_hr_doc("Goal"))
+        self.assertEqual(page["erp_url"], self.crm.base)
+        self.assertEqual(self.crm.lead_calls[-1][2]["name"], "")
+        saved = run_as_user(
             HR,
-            lambda: hr_actions.create_hr_record(
-                "Goal", '{"goal_name": "Ship"}', submit=1
+            lambda: hr_actions.save_hr_doc(
+                '{"doctype": "Goal", "goal_name": "Ship"}', action="Submit"
             ),
         )
         name, post, params = self.crm.lead_calls[-1]
-        self.assertEqual(name, "create_hr_record")
+        self.assertEqual(name, "save_hr_doc")
         self.assertTrue(post)
-        self.assertEqual(params["values"], {"goal_name": "Ship"})
-        self.assertEqual(params["submit"], 1)
+        self.assertEqual(params["doc"], {"doctype": "Goal", "goal_name": "Ship"})
+        self.assertEqual(params["action"], "Submit")
         self.assertEqual(params["acting_user"], HR)
-        self.assertIn("tbo_smart.api.hub_hr.get_hr_form", self.crm.lead_paths)
+        self.assertEqual(saved["erp_url"], self.crm.base)
+        self.assertIn("tbo_smart.api.hub_hr.get_hr_doc", self.crm.lead_paths)
+
+    def test_a_record_page_acts_fetches_and_attaches_through_tbo_smart(self):
+        self.crm.lead_answers["act_on_hr_doc"] = {"doctype": "Attendance", "doc": {}}
+        run_as_user(
+            HR,
+            lambda: hr_actions.act_on_hr_doc(
+                "Attendance", "ATT-1", "workflow", workflow_action="Approve"
+            ),
+        )
+        name, post, params = self.crm.lead_calls[-1]
+        self.assertEqual((name, post), ("act_on_hr_doc", True))
+        self.assertEqual(
+            (params["action"], params["workflow_action"]), ("workflow", "Approve")
+        )
+        self.crm.lead_answers["run_hr_doc_method"] = {"doc": {}, "message": "Done"}
+        ran = run_as_user(
+            HR,
+            lambda: hr_actions.run_hr_doc_method(
+                "Payroll Entry", "PE-1", "fill_employee_details"
+            ),
+        )
+        name, post, params = self.crm.lead_calls[-1]
+        self.assertEqual((name, post), ("run_hr_doc_method", True))
+        self.assertEqual(params["doc_method"], "fill_employee_details")
+        self.assertEqual(ran["erp_url"], self.crm.base)
+        self.crm.lead_answers["get_hr_link_values"] = {"employee_name": "Wafa"}
+        values = run_as_user(
+            HR,
+            lambda: hr_actions.get_hr_link_values(
+                "Employee", "HR-EMP-1", ["employee_name"]
+            ),
+        )
+        self.assertEqual(values, {"employee_name": "Wafa"})
+        self.assertEqual(
+            frappe.parse_json(self.crm.lead_calls[-1][2]["fields"]), ["employee_name"]
+        )
+        self.crm.lead_answers["attach_hr_file"] = {"file_url": "/private/files/cv.pdf"}
+        run_as_user(
+            HR,
+            lambda: hr_actions.attach_hr_file(
+                "Employee", "cv.pdf", "JVBERg==", "HR-EMP-1"
+            ),
+        )
+        name, post, params = self.crm.lead_calls[-1]
+        self.assertEqual((name, post), ("attach_hr_file", True))
+        self.assertEqual((params["name"], params["filename"]), ("HR-EMP-1", "cv.pdf"))
 
     def test_a_decision_forgets_the_parts_read(self):
         self.crm.hr_rows = make_hrms_rows(self.today)
@@ -563,12 +612,11 @@ class TestHrDashboard(FrappeTestCase):
             frappe.parse_json(self.crm.lead_calls[-1][2]["filters"]),
             {"job_applicant": "APP-1", "docstatus": 1},
         )
-        self.crm.lead_answers["create_hr_record"] = {"name": "EMP-9", "docstatus": 0}
+        self.crm.lead_answers["get_hr_doc"] = {"doctype": "Employee", "doc": {}}
         run_as_user(
             HR,
-            lambda: hr_actions.create_hr_record(
+            lambda: hr_actions.get_hr_doc(
                 "Employee",
-                '{"gender": "Female"}',
                 from_doctype="Employee Onboarding",
                 from_name="HR-EMP-ONB-1",
             ),
@@ -581,7 +629,7 @@ class TestHrDashboard(FrappeTestCase):
 
     def test_hr_work_is_only_for_hr(self):
         with self.assertRaises(frappe.PermissionError):
-            run_as_user(OUTSIDER, lambda: hr_actions.get_hr_form("Goal"))
+            run_as_user(OUTSIDER, lambda: hr_actions.get_hr_doc("Goal"))
         self.assertFalse(self.crm.lead_calls)
 
     # --- the employee journey's steps (helpdesk.api.hr_steps) ------------------------
