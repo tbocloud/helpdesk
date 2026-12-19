@@ -151,6 +151,26 @@
           />
         </template>
 
+        <!-- the types, templates and rules this step's records rest on: each its own list -->
+        <HrCard
+          v-if="setup.length"
+          :accent="phase.accent"
+          :icon="LucideSettings2"
+          :title="__('Setup')"
+          :subtitle="__('The types, templates and rules these records use')"
+        >
+          <ul class="flex flex-wrap gap-2" role="list">
+            <li v-for="doctype in setup" :key="doctype">
+              <RouterLink
+                :to="{ name: hrStageRoute(step, doctype) }"
+                class="inline-flex h-8 items-center rounded-lg border border-outline-gray-2 px-3 text-sm text-ink-gray-8 transition-colors hover:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+              >
+                {{ __(doctype) }}
+              </RouterLink>
+            </li>
+          </ul>
+        </HrCard>
+
         <p class="text-xs leading-relaxed text-ink-gray-6">
           <span class="font-bold uppercase tracking-[0.08em] text-ink-gray-7">{{
             def.module
@@ -158,7 +178,7 @@
           · {{ def.doctypes.join(", ") }}.
           <template v-if="def.part">{{
             __(
-              "Records live on the ERP site, where each opens; what you create, approve or submit here is done there as you."
+              "Records live on the ERP site and open here with all their fields; what you create, change, approve or submit here is done there as you."
             )
           }}</template>
         </p>
@@ -190,7 +210,15 @@ import HrRecruitmentCard from "./HrRecruitmentCard.vue";
 import HrTodayCard from "./HrTodayCard.vue";
 import type { StepPart } from "./hrDashboard";
 import { recordRoute } from "./hrRecord";
-import { HR_STAGES, hrStepRoute, type HrStepKey } from "./hrStepRoutes";
+import {
+  HR_SETUP,
+  HR_STAGES,
+  hrStageRoute,
+  hrStepRoute,
+  type HrStepKey,
+} from "./hrStepRoutes";
+import HrCard from "./HrCard.vue";
+import LucideSettings2 from "~icons/lucide/settings-2";
 import { phaseOf, stepNumber, stepOf, type StepContext } from "./hrSteps";
 import { useHrData } from "./useHrData";
 
@@ -268,6 +296,7 @@ async function reveal(show: string) {
 // the "New" menu: each doctype's own record page, laid out as its form on the ERP site
 const router = useRouter();
 const creates = HR_STAGES[props.step];
+const setup = HR_SETUP[props.step];
 const newOptions = creates.map((doctype) => ({
   label: doctype,
   onClick: () => router.push(recordRoute(doctype, "new")),

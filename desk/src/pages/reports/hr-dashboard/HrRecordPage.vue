@@ -19,7 +19,11 @@
           </Button>
         </Dropdown>
         <Dropdown v-if="flowActions.length && !changed" :options="flowActions">
-          <Button size="md" :label="__('Actions')" :loading="acting.loading">
+          <Button
+            size="md"
+            :label="__('Actions')"
+            :loading="acting.loading || running.loading"
+          >
             <template #suffix>
               <LucideChevronDown class="size-4" aria-hidden="true" />
             </template>
@@ -127,7 +131,7 @@ import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideEllipsis from "~icons/lucide/ellipsis";
 import HrRecordForm from "./HrRecordForm.vue";
 import { recordRoute, stateOf } from "./hrRecord";
-import { HR_STAGES, HR_STEP_KEYS, hrStageRoute } from "./hrStepRoutes";
+import { HR_STEP_KEYS, hrListsOf, hrStageRoute } from "./hrStepRoutes";
 import { useHrRecord } from "./useHrRecord";
 
 const props = defineProps<{
@@ -139,13 +143,25 @@ const props = defineProps<{
 }>();
 
 const router = useRouter();
-const { answer, doc, error, load, saving, acting, isNew, changed, save, act } =
-  useHrRecord(() => ({
-    doctype: props.doctype,
-    name: props.name === "new" ? null : props.name,
-    fromDoctype: props.fromDoctype,
-    fromName: props.fromName,
-  }));
+const {
+  answer,
+  doc,
+  error,
+  load,
+  saving,
+  acting,
+  running,
+  run,
+  isNew,
+  changed,
+  save,
+  act,
+} = useHrRecord(() => ({
+  doctype: props.doctype,
+  name: props.name === "new" ? null : props.name,
+  fromDoctype: props.fromDoctype,
+  fromName: props.fromName,
+}));
 
 // the route names the record shown: read it when it names another (a save or an amendment
 // sets the route to the record already in hand, which needs no reading)
@@ -184,7 +200,7 @@ const state = computed(() =>
 
 // the list this record type has under a step, to go back to; else the browser's last page
 const stage = computed(() => {
-  const step = HR_STEP_KEYS.find((s) => HR_STAGES[s].includes(props.doctype));
+  const step = HR_STEP_KEYS.find((s) => hrListsOf(s).includes(props.doctype));
   return step ? { name: hrStageRoute(step, props.doctype) } : null;
 });
 const listLabel = computed(() => (stage.value ? props.doctype : __("HR")));
@@ -219,14 +235,22 @@ async function saveAs(action: "Save" | "Submit" | "Update") {
   if (wasNew) router.replace(recordRoute(props.doctype, saved.doc.name));
 }
 
-const flowActions = computed(() =>
-  (answer.value?.workflow?.actions ?? []).map((action) => ({
+// the workflow's actions, and the desk form's buttons (a payroll entry's Get Employees)
+const flowActions = computed(() => [
+  ...(answer.value?.workflow?.actions ?? []).map((action) => ({
     label: action,
     onClick: async () => {
       if (await act("workflow", action)) toast.success(__("{0}: done", action));
     },
-  }))
-);
+  })),
+  ...(answer.value?.methods ?? []).map(({ method, label }) => ({
+    label,
+    onClick: async () => {
+      const done = await run(method);
+      if (done) toast.success(done.message || __("{0}: done", label));
+    },
+  })),
+]);
 
 const confirming = ref<"cancel" | "delete" | null>(null);
 const confirmText = computed(() =>

@@ -112,6 +112,28 @@ export function useHrRecord(opened: () => Opened) {
     }
   }
 
+  const running = createResource({
+    url: "helpdesk.api.hr_actions.run_hr_doc_method",
+    onSuccess: take,
+    onError(e: unknown) {
+      error.value = errorText(e, __("The ERP site didn't take that."));
+    },
+  });
+
+  /** press one of the desk form's buttons; resolves to the answer, or null when refused */
+  async function run(method: string) {
+    error.value = "";
+    try {
+      return (await running.submit({
+        doctype: answer.value!.doctype,
+        name: doc.value.name,
+        doc_method: method,
+      })) as RecordAnswer;
+    } catch {
+      return null;
+    }
+  }
+
   return {
     answer,
     doc,
@@ -119,6 +141,8 @@ export function useHrRecord(opened: () => Opened) {
     load,
     saving,
     acting,
+    running,
+    run,
     isNew,
     changed,
     missing,
