@@ -101,34 +101,62 @@ available hours used, overtime and heavy loads per person. The card grid is
 ## The page
 
 `desk/src/pages/reports/HrReport.vue`, sections in `desk/src/pages/reports/hr/`
-(Overview, People, Leave, Timeliness, Projects, Metrics, Review), types and formatting in
-`hr/hrReport.ts`. Query: `?month=YYYY-MM&section=`. The Overview's *Employees by
+(Overview, People, Leave, Timeliness, Metrics, Review), types and formatting in
+`hr/hrReport.ts`. Query: `?month=YYYY-MM&department=&employee=&section=`. The Projects
+section was removed on request (2026-12-19); the project-wise numbers are the Project
+report's. The review keeps its *Project cost efficiency* card.
+
+### Filters (2026-12-19)
+
+Beside the month: **Department** and **Employee** selects, and *Clear filters* while one is
+set. Both go to the server (`get_report(month, department, employee)`), and *Download PDF*
+sends the same values to `export_pdf`, so the PDF is exactly what the page shows.
+`hr_report.build` narrows the report to the people picked (`pick_staff`):
+
+- the people, leave, highlights and headcount are only theirs (the Employee records are
+  narrowed too, so *Total employees* counts the picked people that had joined);
+- the tasks are those with at least one picked person among their assignees
+  (`HrMonth.narrow`), this month and last; a task shared with someone outside still counts,
+  and team-wise timeliness groups it only under the picked people's teams;
+- project rows count only the picked people's hours and cost, set against their share of
+  the project's value for the month (their hours ÷ everyone's hours on it), so the cost
+  ratio stays fair; *value of work* still shares a project's value over everyone's hours.
+
+The options come back in `filters` (`departments`, `employees` with each one's department),
+built from everyone, not the filtered set. Picking a department narrows the employee list,
+and clears a picked employee from another department. People without a department are
+reached through the employee filter. An employee value is the staff key: the user, or
+`employee:<id>` for an Employee without a hub account. Departments come from the ERP's
+Employee records, so without them the department list is empty. The Overview's *Employees by
 department / role* card (item 2) has a department filter: on *All departments* each
 department is a row with its headcount and a bar (a click picks it); with one picked, its
 roles are the rows, and *All departments* goes back. The owner found the old run-on list of
 roles unreadable (2026-12-14). Every tile (the owner asked on 2026-12-18 that all number
 cards be clickable: Timeliness' *Completed* and the Metrics tiles, *Timesheet compliance*
-listing each person's share, lowest first, joined them), names and projects open
-`SlideOver` with `DrillList` rows: the tasks behind a count, a person's figures and tasks,
-a project's cost per person and its tasks. All states: loading, error with retry, the ERP
+listing each person's share, lowest first, joined them) and names open
+`SlideOver` with `DrillList` rows: the tasks behind a count, a person's figures and tasks. All states: loading, error with retry, the ERP
 notice, empty sections.
 
 ## PDF
 
-`export_pdf(month)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `hr_deck` in
+`export_pdf(month, department, employee)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `hr_deck` in
 `helpdesk/api/hr_report.py` builds it with `report_slides.Deck`. Slides: the cover; At a
 glance (eight number cards with last month under each); how the month's tasks ended (a ring:
 on time, late, done without a due date, overdue, still open) beside the team's rates against
 last month; people (score and hours bars); the employee table; timeliness by project and
-leave (bars); the projects table; highlights (top performers and who needs support, with
-why); the review cards. Every sentence is worded in Python.
+leave (bars); highlights (top performers and who needs support, with
+why); the review cards. Every sentence is worded in Python. When filtered, the cover says
+so ("Department: X · Employee: Y.") and the file name carries it
+(`hr-report-2026-12-delivery-archana.pdf`). The projects table was dropped with the
+Projects section (2026-12-19).
 
 ## Tests
 
 `helpdesk/tests/test_hr_report.py` (FakeCRM for the ERP; `make_hr_data` in
 `helpdesk/test_utils.py`): access, a person's tasks/time/leave, unrated idle people, an
 older ERP, salary-priced project cost and value of work, restricted salaries, the review,
-the slide deck (`render_deck` in `helpdesk/test_utils.py` renders one).
+the filters (department, employee, a department with nobody) and the filtered PDF, the
+slide deck (`render_deck` in `helpdesk/test_utils.py` renders one).
 
 
 ## The drill-down panel
