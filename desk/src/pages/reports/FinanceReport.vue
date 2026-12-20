@@ -4,7 +4,7 @@
       :title="__('Finance monthly report')"
       :subtitle="
         __(
-          'Quotations, invoices, collections, payroll, expenses, payables and cash for one month, from the ERP site.'
+          'Quotations, invoices, collections, payroll, expenses, payables and cash for a month or a date range, from the ERP site.'
         )
       "
     >
@@ -12,7 +12,7 @@
         <Button
           size="md"
           :label="__('Download PDF')"
-          :tooltip="__('Download this month\'s report as a PDF')"
+          :tooltip="__('Download this report as a PDF')"
           :disabled="!data?.available"
           @click="downloadPdf"
         >
@@ -31,10 +31,31 @@
               v-model="month"
               type="select"
               size="md"
-              :aria-label="__('Reporting month')"
+              :aria-label="__('Reporting period')"
               :options="monthOptions"
             />
           </div>
+          <template v-if="month === CUSTOM">
+            <div class="w-40">
+              <FormControl
+                v-model="customFrom"
+                type="date"
+                size="md"
+                :aria-label="__('From')"
+              />
+            </div>
+            <div class="w-40">
+              <FormControl
+                v-model="customTo"
+                type="date"
+                size="md"
+                :aria-label="__('To')"
+              />
+            </div>
+            <p v-if="!rangeReady" class="text-sm text-danger" role="alert">
+              {{ __("Pick a start date and an end date on or after it.") }}
+            </p>
+          </template>
           <div class="max-w-full overflow-x-auto">
             <ViewTabs
               v-model="section"
@@ -47,7 +68,11 @@
               >{{ __("{0} division", data.division) }} ·
             </template>
             <template v-if="data.company">{{ data.company }} · </template>
-            {{ __("Compared with {0}", monthLabel(data.previous_month)) }}
+            {{
+              data.custom
+                ? __("{0}, compared with {1}", data.label, data.previous_label)
+                : __("Compared with {0}", data.previous_label)
+            }}
           </p>
         </div>
 
@@ -219,11 +244,30 @@ const SECTIONS: Section[] = [
 const route = useRoute();
 const router = useRouter();
 
-const thisMonth = dayjs().format("YYYY-MM");
+// the month picker's value for a custom date range
+const CUSTOM = "custom";
+const isDate = (value: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(value));
+
 const month = ref(
-  /^\d{4}-\d{2}$/.test(String(route.query.month))
+  /^\d{4}-\d{2}$/.test(String(route.query.month)) ||
+    route.query.month === CUSTOM
     ? String(route.query.month)
-    : thisMonth
+    : dayjs().format("YYYY-MM")
+);
+const customFrom = ref(
+  isDate(route.query.from)
+    ? String(route.query.from)
+    : dayjs().startOf("month").format("YYYY-MM-DD")
+);
+const customTo = ref(
+  isDate(route.query.to) ? String(route.query.to) : dayjs().format("YYYY-MM-DD")
+);
+/** Both ends of a custom range are dates, the end not before the start. */
+const rangeReady = computed(
+  () =>
+    isDate(customFrom.value) &&
+    isDate(customTo.value) &&
+    customFrom.value <= customTo.value
 );
 const section = ref<Section>(
   SECTIONS.includes(route.query.section as Section)
@@ -231,24 +275,41 @@ const section = ref<Section>(
     : "all"
 );
 
+/** The period the page and the PDF share, so the download matches the screen. */
+function periodParams(): Record<string, string> {
+  return month.value === CUSTOM
+    ? { from_date: customFrom.value, to_date: customTo.value }
+    : { month: month.value };
+}
+
 const report = createResource({
   url: "helpdesk.api.finance_report.get_report",
-  makeParams: () => ({ month: month.value }),
+  makeParams: periodParams,
   auto: true,
 });
 const data = computed(() => report.data as FinanceReport | undefined);
 
-watch([month, section], () => {
-  router.replace({ query: { month: month.value, section: section.value } });
+watch([month, customFrom, customTo, section], () => {
+  router.replace({
+    query: {
+      month: month.value,
+      ...(month.value === CUSTOM
+        ? { from: customFrom.value, to: customTo.value }
+        : {}),
+      section: section.value,
+    },
+  });
 });
-watch(month, () => report.reload());
+watch([month, customFrom, customTo], () => {
+  if (month.value !== CUSTOM || rangeReady.value) report.reload();
+});
 
-const monthOptions = computed(() =>
-  (data.value?.months ?? [month.value]).map((m) => ({
-    label: monthLabel(m),
-    value: m,
-  }))
-);
+const monthOptions = computed(() => [
+  ...(data.value?.months ?? (month.value === CUSTOM ? [] : [month.value])).map(
+    (m) => ({ label: monthLabel(m), value: m })
+  ),
+  { label: __("Custom dates"), value: CUSTOM },
+]);
 
 const sectionOptions = computed(() => [
   { value: "all", label: __("All sections") },
@@ -282,7 +343,7 @@ const drillMetric = computed<Metric | null>(() => {
         tag: d.facts[0].label,
         facts: d.facts.slice(1),
       }
-    : { value: String(d.rows.length), tag: __("this month") };
+    : { value: String(d.rows.length), tag: __("in this period") };
 });
 function openDrill(next: Drill) {
   drill.value = next;
@@ -309,19 +370,19 @@ function openReview(row: ReviewRow<ReviewDrill>) {
   > = {
     invoices: {
       rule: __(
-        "Sales invoices raised this month, with what is still owed on each."
+        "Sales invoices raised in this period, with what is still owed on each."
       ),
       columns: COLUMNS.invoices,
       rows: d.invoices,
-      empty: __("No invoice was raised this month."),
+      empty: __("No invoice was raised in this period."),
     },
     collected: {
       rule: __(
-        "What clients paid this month, set against what they were invoiced. Biggest payers first."
+        "What clients paid in this period, set against what they were invoiced. Biggest payers first."
       ),
       columns: COLUMNS.receivables,
       rows: clients(() => true, "collected"),
-      empty: __("No client paid anything this month."),
+      empty: __("No client paid anything in this period."),
     },
     outstanding: {
       rule: __("What each client still owes on open invoices. Largest first."),
@@ -349,33 +410,35 @@ function openReview(row: ReviewRow<ReviewDrill>) {
       empty: __("Nothing is more than 90 days overdue."),
     },
     expected: {
-      rule: __("Client invoices falling due this month that are not paid yet."),
+      rule: __(
+        "Client invoices falling due in this period that are not paid yet."
+      ),
       columns: COLUMNS.forecast,
       rows: d.forecast,
-      empty: __("No invoice falls due this month."),
+      empty: __("No invoice falls due in this period."),
     },
     payroll: d.payroll.rows
       ? {
-          rule: __("This month's salary slips, per person."),
+          rule: __("The period's salary slips, per person."),
           columns: COLUMNS.salaries,
           rows: d.payroll.rows,
-          empty: __("No salary slip this month."),
+          empty: __("No salary slip in this period."),
         }
       : {
           rule: __(
-            "This month's salary slips by department. Salaries by person are restricted to HR Managers and System Managers on the ERP site."
+            "The period's salary slips by department. Salaries by person are restricted to HR Managers and System Managers on the ERP site."
           ),
           columns: COLUMNS.payroll,
           rows: d.payroll.by_department,
-          empty: __("No payroll this month."),
+          empty: __("No payroll in this period."),
         },
     expenses: {
       rule: __(
-        "Expense claims and purchase bills this month by category, against the budget where one is set."
+        "Expense claims and purchase bills in this period by category, against the budget where one is set."
       ),
       columns: COLUMNS.expenses,
       rows: d.expenses.by_category,
-      empty: __("No expense this month."),
+      empty: __("No expense in this period."),
     },
     payables: {
       rule: __("Supplier bills still waiting to be paid."),
@@ -385,7 +448,7 @@ function openReview(row: ReviewRow<ReviewDrill>) {
     },
     accounts: {
       rule: __(
-        "The cash and bank accounts the balance is made of, at the start and end of the month."
+        "The cash and bank accounts the balance is made of, at the start and end of the period."
       ),
       columns: COLUMNS.accounts,
       rows: d.cash_flow.by_account,
@@ -395,18 +458,22 @@ function openReview(row: ReviewRow<ReviewDrill>) {
   const { rule, ...view } = views[row.drill];
   openDrill({
     title: row.label,
-    subtitle: monthLabel(d.month),
+    subtitle: d.label,
     metric: {
       value: row.value,
       rule,
-      previous: row.previous ? __("Last month: {0}", row.previous) : undefined,
+      previous: row.previous
+        ? d.custom
+          ? __("{0}: {1}", d.previous_label, row.previous)
+          : __("Last month: {0}", row.previous)
+        : undefined,
     },
     ...view,
   });
 }
 
 function downloadPdf() {
-  const params = new URLSearchParams({ month: month.value });
+  const params = new URLSearchParams(periodParams());
   window.open(
     `/api/method/helpdesk.api.finance_report.export_pdf?${params}`,
     "_blank"

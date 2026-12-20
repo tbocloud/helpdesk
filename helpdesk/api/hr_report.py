@@ -16,7 +16,6 @@ from frappe import _
 from frappe.query_builder.functions import Date, Sum
 from frappe.utils import (
     add_days,
-    add_months,
     cint,
     date_diff,
     flt,
@@ -29,12 +28,14 @@ from frappe.utils import (
 
 from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import (
+    DAYS_IN_A_MONTH,
     average,
-    month_label,
-    month_start,
     offered_months,
     pct,
+    period_label,
+    previous_period,
     rating,
+    report_period,
 )
 from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
@@ -51,10 +52,6 @@ HEALTHY_COST_RATIO = 70
 SUPPORT_SCORE, SUPPORT_OVERDUE = 60, 3
 TOP_PERFORMERS = 3
 MONTHLY = "Monthly"
-# the longest custom range the report takes
-MAX_RANGE_DAYS = 366
-# a custom range's project value: a month's value times its days over this
-DAYS_IN_A_MONTH = 365.25 / 12
 
 
 def can_see_report(user: str | None = None) -> bool:
@@ -98,46 +95,6 @@ def export_pdf(
     require_access()
     report = build(report_period(month, from_date, to_date), department, employee)
     slides.send_deck(hr_deck(report), _("HR monthly report"), pdf_filename(report))
-
-
-def report_period(month, from_date, to_date) -> tuple:
-    """(first day, last day, custom): the date range when both ends are given, else the
-    month."""
-    if not (from_date or to_date):
-        first = getdate(month_start(month))
-        return first, getdate(get_last_day(first)), False
-    if not (from_date and to_date):
-        frappe.throw(_("Pick both a start and an end date."))
-    first, last = getdate(from_date), getdate(to_date)
-    if last < first:
-        frappe.throw(_("The end date is before the start date."))
-    if first > getdate(nowdate()):
-        frappe.throw(_("The range hasn't started yet."))
-    if date_diff(last, first) + 1 > MAX_RANGE_DAYS:
-        frappe.throw(_("Pick a range of a year or less."))
-    return first, last, True
-
-
-def previous_period(first, last, custom: bool) -> tuple:
-    """The month before, or as many days just before a custom range."""
-    if not custom:
-        before = getdate(get_first_day(add_months(first, -1)))
-        return before, getdate(get_last_day(before))
-    days = date_diff(last, first) + 1
-    return getdate(add_days(first, -days)), getdate(add_days(first, -1))
-
-
-def period_label(first, last, custom: bool) -> str:
-    """ "December 2026", or "1 Dec – 15 Dec 2026" for a range."""
-    if not custom:
-        return month_label(first)
-
-    def day(d, with_year):
-        return f"{d.day} {d.strftime('%b')}" + (f" {d.year}" if with_year else "")
-
-    if first == last:
-        return day(first, True)
-    return f"{day(first, first.year != last.year)} – {day(last, True)}"
 
 
 def pdf_filename(report: dict) -> str:

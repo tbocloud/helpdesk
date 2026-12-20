@@ -111,7 +111,8 @@ report's. The review keeps its *Project cost efficiency* card.
 
 The month picker ends with **Custom dates**, which shows *From* and *To* date fields (the
 Project report's pattern). `get_report` / `export_pdf` take `from_date` and `to_date` in
-place of `month`; `report_period` checks them (both given, the end not before the start, a
+place of `month`; `report_period` (shared with the Finance report, with `previous_period`
+and `period_label`, in `helpdesk/api/dm_report.py`) checks them (both given, the end not before the start, a
 start that isn't in the future, at most `MAX_RANGE_DAYS` = 366 days) and the page doesn't ask
 while the range is incomplete or reversed, saying so beside the fields instead.
 
