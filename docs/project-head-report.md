@@ -83,6 +83,11 @@ hours of their tasks due in the range against the hours they ever logged on thos
 (`ProjectPeriod.add_estimates`). Every task figure opens those tasks; a name opens the
 person, with **Download their performance report**.
 
+The team is listed **department by department** (`department_order`: the Employee's
+department, A to Z, those without one last, then by name), in the page's table under a
+row per department, and in the Excel Team sheet and the PDF's team table with a Department
+column (2026-12-20).
+
 When the report is narrowed (any filter, or a Project Manager's own projects), the team's
 tasks and hours are those on the kept projects, and only people with work on them are
 listed; a person's overtime stays theirs (it belongs to their day, not a project).
@@ -118,11 +123,15 @@ so the page's wording follows them.
 
 - Period: today, this week (Monday to Sunday), this month (default), custom dates (at most
   a year). Filters: project status (the report statuses above), project, client, team
-  member, project manager; the options are the projects the person may see. All of them
-  are in the address, so a view can be shared.
+  member, project manager, **department**; the options are the projects the person may
+  see. All of them are in the address, so a view can be shared.
+- **Department** (2026-12-20) keeps the team to the people of that department (their
+  Employee's department) and the projects to those with one of them on the team (a member
+  or assigned a task); like any filter, the team's tasks and hours are then those on the
+  kept projects. It is offered only when someone on the visible projects has a department.
 - **Download PDF** and **Excel** download the report as shown. Excel has a sheet per
-  section (Summary, Projects, Time per person, Payments, Team, Workload, Insights, Tasks in
-  range), money as numbers; it is written with openpyxl because Frappe's `make_xlsx` saves
+  section (Summary, Projects, Time per person, Payments, Team, Daily hours, Workload,
+  Insights, Tasks in range), money as numbers; it is written with openpyxl because Frappe's `make_xlsx` saves
   a write-only workbook after its first sheet.
 - The PDF is a 16:9 slide deck on the company letterhead (`project_deck`). Slides: the cover
   with the filters; the summary cards (a status at 0 stays grey); projects by status (a
@@ -131,7 +140,14 @@ so the page's wording follows them.
   project (bars); with the ERP site's answer, invoiced money (received, due, overdue) and
   what each project still owes, then payments by project, otherwise a slide saying why
   payments are missing; the team (tasks done and hours, bars) and its table; the workload
-  findings; the management insight cards.
+  findings; the management insight cards. The team slides are followed by the daily
+  hours, a week (Monday to Sunday, within the range) to a table, with only those who
+  logged time that week.
+- **Daily logged hours** (2026-12-20, downloads only: `build(daily=True)`, `daily_hours`):
+  each team member's hours on each day of the range, as entered in the time logs (draft
+  and submitted), not capped at the work day as the Team figures are (there the rest is
+  overtime). Once the report is narrowed they are only the hours on its projects. Excel's
+  Daily hours sheet has a column per day, each person's total and each day's total.
 - An individual **project report** is the PDF narrowed to that project (title "Project
   report: …"), an **employee performance report** the PDF narrowed to that team member
   (title "Employee performance: …"); both are offered in the details panel.

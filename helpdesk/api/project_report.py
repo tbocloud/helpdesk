@@ -12,8 +12,9 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import Date, Sum
 from frappe.utils import (
+    add_days,
     date_diff,
     flt,
     fmt_money,
@@ -100,10 +101,13 @@ def get_report(
     customer: str | None = None,
     member: str | None = None,
     manager: str | None = None,
+    department: str | None = None,
 ) -> dict:
     require_access()
     return build(
-        read_filters(from_date, to_date, status, project, customer, member, manager)
+        read_filters(
+            from_date, to_date, status, project, customer, member, manager, department
+        )
     )
 
 
@@ -116,12 +120,16 @@ def export_pdf(
     customer: str | None = None,
     member: str | None = None,
     manager: str | None = None,
+    department: str | None = None,
 ):
     """The report as a PDF. With `project` it is that project's report, with `member`
     that person's performance report."""
     require_access()
     report = build(
-        read_filters(from_date, to_date, status, project, customer, member, manager)
+        read_filters(
+            from_date, to_date, status, project, customer, member, manager, department
+        ),
+        daily=True,
     )
     slides.send_deck(project_deck(report), report_title(report), file_name(report))
 
@@ -135,11 +143,15 @@ def export_excel(
     customer: str | None = None,
     member: str | None = None,
     manager: str | None = None,
+    department: str | None = None,
 ):
     """The report as an Excel workbook: a sheet per section."""
     require_access()
     report = build(
-        read_filters(from_date, to_date, status, project, customer, member, manager)
+        read_filters(
+            from_date, to_date, status, project, customer, member, manager, department
+        ),
+        daily=True,
     )
     frappe.response.filename = f"{file_name(report)}.xlsx"
     frappe.response.filecontent = workbook(excel_sheets(report))
@@ -171,7 +183,7 @@ def workbook(sheets: list[tuple[str, list[list]]]) -> bytes:
 
 
 def read_filters(
-    from_date, to_date, status, project, customer, member, manager
+    from_date, to_date, status, project, customer, member, manager, department=None
 ) -> dict:
     """The range (this month by default) and the narrowing filters, checked."""
     today = getdate(nowdate())
@@ -191,19 +203,23 @@ def read_filters(
         "customer": customer or None,
         "member": member or None,
         "manager": manager or None,
+        "department": department or None,
     }
 
 
 def narrowed(filters: dict) -> bool:
     return any(
-        filters[key] for key in ("status", "project", "customer", "member", "manager")
+        filters[key]
+        for key in ("status", "project", "customer", "member", "manager", "department")
     )
 
 
 # ----------------------------------------------------------------------- build --
 
 
-def build(filters: dict) -> dict:
+def build(filters: dict, daily: bool = False) -> dict:
+    """The report. `daily` adds each person's hours logged on each day of the range,
+    which only the downloads carry."""
     user = frappe.session.user
     scope = own_projects(user)
     today = getdate(nowdate())
@@ -216,16 +232,25 @@ def build(filters: dict) -> dict:
     for p in everything:
         p.stats = task_stats(tasks.get(p.name, []))
         p.state = state_of(p, logged.get(p.name, 0), today)
-    projects = [p for p in everything if keeps(p, filters)]
+    all_staff = staff_rows(visible_employees(), None)
+    in_department = (
+        {u for u, r in all_staff.items() if r["department"] == filters["department"]}
+        if filters["department"]
+        else None
+    )
+    projects = [p for p in everything if keeps(p, filters, in_department)]
     names = [p.name for p in projects]
 
     # the team's work in the range, on the kept projects only once narrowed
     only = set(names) if narrowed(filters) or scope is not None else None
     period = ProjectPeriod(filters["first"], filters["last"], only)
-    staff = staff_rows(visible_employees(), None)
-    if filters["member"]:
-        staff = {k: v for k, v in staff.items() if k == filters["member"]}
-    people = period.person_rows(staff, None)
+    staff = {
+        k: v
+        for k, v in all_staff.items()
+        if (not filters["member"] or k == filters["member"])
+        and (in_department is None or k in in_department)
+    }
+    people = sorted(period.person_rows(staff, None), key=department_order)
     if only is not None and not filters["member"]:
         people = [r for r in people if r["assigned"] or r["hours"]]
     period.add_estimates(people)
@@ -236,11 +261,11 @@ def build(filters: dict) -> dict:
     rows = project_rows(projects, logged, period, erp, today)
     summary = project_summary(rows)
     workload = workload_analysis(people)
-    return {
+    report = {
         "from_date": str(filters["first"]),
         "to_date": str(filters["last"]),
         "filters": {k: v for k, v in filters.items() if k not in ("first", "last")},
-        "options": filter_options(everything, scope),
+        "options": filter_options(everything, all_staff),
         "currency": (erp or {}).get("currency"),
         "erp": {**erp_status(erp), "expenses": _(EXPENSES_UNAVAILABLE)},
         "summary": summary,
@@ -255,6 +280,46 @@ def build(filters: dict) -> dict:
             "frequent_overdue": FREQUENT_OVERDUE,
         },
     }
+    if daily:
+        report["daily_hours"] = daily_hours(
+            filters["first"], filters["last"], [p["user"] for p in people], only
+        )
+    return report
+
+
+def department_order(person: dict) -> tuple:
+    """Team members department by department (those without one last), then by name."""
+    department = person["department"] or ""
+    return (not department, department.casefold(), person["name"].casefold())
+
+
+def daily_hours(first, last, users: list[str], only: set[str] | None) -> dict:
+    """{user: {day: hours}}: the hours each person logged on each day of the range, as
+    entered in their time logs (not capped at the work day), on `only` those projects
+    when the report is narrowed."""
+    if not users or only == set():
+        return {}
+    Log = frappe.qb.DocType("Timesheet Detail")
+    Sheet = frappe.qb.DocType("Timesheet")
+    query = (
+        frappe.qb.from_(Log)
+        .join(Sheet)
+        .on(Sheet.name == Log.parent)
+        .select(Sheet.owner, Date(Log.from_time), Sum(Log.hours))
+        .where(
+            (Log.parenttype == "Timesheet")
+            & (Sheet.docstatus < 2)
+            & Sheet.owner.isin(users)
+            & Log.from_time.between(f"{first} 00:00:00", f"{last} 23:59:59")
+        )
+        .groupby(Sheet.owner, Date(Log.from_time))
+    )
+    if only is not None:
+        query = query.where(Log.project.isin(list(only)))
+    out = defaultdict(dict)
+    for user, day, hours in query.run():
+        out[user][str(day)] = flt(hours, 2)
+    return dict(out)
 
 
 def load_projects(scope: set[str] | None) -> list:
@@ -373,7 +438,9 @@ def state_of(p, hours_logged: float, today) -> str:
     return "active"
 
 
-def keeps(p, filters: dict) -> bool:
+def keeps(p, filters: dict, in_department: set[str] | None = None) -> bool:
+    """Whether the project passes the filters; with a department, someone of it
+    (`in_department`) is on the project's team."""
     if filters["project"] and p.name != filters["project"]:
         return False
     if filters["customer"] and p.customer != filters["customer"]:
@@ -384,6 +451,10 @@ def keeps(p, filters: dict) -> bool:
         return False
     member = filters["member"]
     if member and member not in p.members and member not in p.stats["assignees"]:
+        return False
+    if in_department is not None and not in_department & (
+        set(p.members) | p.stats["assignees"]
+    ):
         return False
     return True
 
@@ -409,9 +480,9 @@ def ran_in(p, filters: dict, period, today) -> bool:
     return any(h["by_project"].get(p.name) for h in period.hours.values())
 
 
-def filter_options(projects: list, scope) -> dict:
+def filter_options(projects: list, staff: dict) -> dict:
     """What the page's filters offer: the projects the person may see, their clients,
-    managers and members."""
+    managers and members, and the departments of the people on them."""
     users = {p.project_lead for p in projects if p.project_lead}
     users |= {u for p in projects for u in p.members}
     users |= {u for p in projects for u in p.stats["assignees"]}
@@ -426,6 +497,10 @@ def filter_options(projects: list, scope) -> dict:
         "members": sorted(
             ({"value": u, "label": names.get(u, u)} for u in users),
             key=lambda o: o["label"].casefold(),
+        ),
+        "departments": sorted(
+            {staff[u]["department"] for u in users if u in staff} - {None, ""},
+            key=str.casefold,
         ),
     }
 
@@ -953,7 +1028,9 @@ def report_title(report: dict) -> str:
 
 def file_name(report: dict) -> str:
     f = report["filters"]
-    scope = f["project"] or (f["member"] or "").split("@")[0] or "all"
+    scope = (
+        f["project"] or (f["member"] or "").split("@")[0] or f["department"] or "all"
+    )
     return frappe.scrub(
         f"project-report-{scope}-{report['from_date']}-{report['to_date']}"
     )
@@ -975,6 +1052,8 @@ def filter_line(report: dict) -> str:
         parts.append(_("managed by {0}").format(label(o["managers"], f["manager"])))
     if f["member"]:
         parts.append(_("team member {0}").format(label(o["members"], f["member"])))
+    if f["department"]:
+        parts.append(_("department {0}").format(f["department"]))
     return " · ".join(parts)
 
 
@@ -1399,7 +1478,8 @@ def project_deck(report: dict) -> "slides.Deck":
         _("Individual team performance"),
         _("Each person's projects, tasks and hours in the range."),
         [
-            {"key": "name", "label": _("Team member"), "width": "20%"},
+            {"key": "name", "label": _("Team member"), "width": "18%"},
+            {"key": "department", "label": _("Department")},
             {"key": "projects", "label": _("Projects"), "num": True},
             {"key": "assigned", "label": _("Tasks"), "num": True},
             {"key": "completed", "label": _("Done"), "num": True},
@@ -1413,6 +1493,7 @@ def project_deck(report: dict) -> "slides.Deck":
         [
             {
                 "name": p["name"],
+                "department": p["department"] or "—",
                 "projects": p["projects"],
                 "assigned": p["assigned"],
                 "completed": p["completed"],
@@ -1430,6 +1511,7 @@ def project_deck(report: dict) -> "slides.Deck":
         ],
         _("Nobody had work in the range."),
     )
+    daily_slides(deck, report)
     deck.notes(
         _("Team workload and contribution"),
         _("Who logs the most, who has room, and who keeps running late."),
@@ -1540,6 +1622,7 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
     team = [
         [
             _("Team member"),
+            _("Department"),
             _("Projects"),
             _("Tasks"),
             _("Completed"),
@@ -1558,6 +1641,7 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
     ] + [
         [
             p["name"],
+            p["department"] or "",
             p["projects"],
             p["assigned"],
             p["completed"],
@@ -1601,7 +1685,97 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
         (_("Time per person"), contributions_sheet),
         (_("Payments"), finance),
         (_("Team"), team),
+        (_("Daily hours"), daily_sheet(report)),
         (_("Workload"), workload),
         (_("Insights"), insight_rows),
         (_("Tasks in range"), tasks),
     ]
+
+
+def range_days(report: dict) -> list:
+    first, last = getdate(report["from_date"]), getdate(report["to_date"])
+    return [add_days(first, i) for i in range(date_diff(last, first) + 1)]
+
+
+def daily_sheet(report: dict) -> list[list]:
+    """Each team member's hours logged on each day of the range, department by
+    department, with each one's total and each day's."""
+    days = range_days(report)
+    logged = report.get("daily_hours", {})
+    rows = [
+        [_("Team member"), _("Department")]
+        + [formatdate(d, "EEE dd MMM") for d in days]
+        + [_("Total")]
+    ]
+    for p in report["people"]:
+        mine = logged.get(p["user"], {})
+        hours = [mine.get(str(d)) for d in days]
+        rows.append(
+            [p["name"], p["department"] or ""]
+            + hours
+            + [flt(sum(h or 0 for h in hours), 2)]
+        )
+    totals = [
+        flt(sum(logged.get(p["user"], {}).get(str(d), 0) for p in report["people"]), 2)
+        for d in days
+    ]
+    rows.append([_("Total"), ""] + [t or None for t in totals] + [flt(sum(totals), 2)])
+    rows += [
+        [],
+        [
+            _(
+                "Hours as entered in the time logs (once the report is narrowed, only "
+                "those on its projects). The Team sheet's hours count a day for no "
+                "more than the work day; the rest is its overtime."
+            )
+        ],
+    ]
+    return rows
+
+
+def daily_slides(deck: "slides.Deck", report: dict):
+    """The daily hours, a week (Monday to Sunday, within the range) to a table, listing
+    those who logged time that week."""
+    logged = report.get("daily_hours", {})
+    days = range_days(report)
+    weeks = [days[:1]]
+    for d in days[1:]:
+        if d.weekday() == 0:
+            weeks.append([])
+        weeks[-1].append(d)
+    note = _("Hours as entered in the time logs, day by day.")
+    if not any(logged.values()):
+        deck.table(
+            _("Daily logged hours"),
+            note,
+            [{"key": "name", "label": _("Team member")}],
+            [],
+            _("No hours logged in the range."),
+        )
+        return
+    for week in weeks:
+        rows = []
+        for p in report["people"]:
+            mine = logged.get(p["user"], {})
+            hours = [mine.get(str(d)) for d in week]
+            if not any(hours):
+                continue
+            row = {"name": p["name"], "total": tidy(flt(sum(h or 0 for h in hours), 2))}
+            row.update({str(d): tidy(h) if h else "—" for d, h in zip(week, hours)})
+            rows.append(row)
+        if not rows:
+            continue
+        deck.table(
+            _("Daily logged hours"),
+            _("{0} to {1}. {2}").format(
+                formatdate(week[0]), formatdate(week[-1]), note
+            ),
+            [{"key": "name", "label": _("Team member"), "width": "22%"}]
+            + [
+                {"key": str(d), "label": formatdate(d, "EEE d"), "num": True}
+                for d in week
+            ]
+            + [{"key": "total", "label": _("Total"), "num": True}],
+            rows,
+            _("No hours logged this week."),
+        )

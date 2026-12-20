@@ -131,6 +131,7 @@ export interface Filters {
   customer: string | null;
   member: string | null;
   manager: string | null;
+  department: string | null;
 }
 
 export interface ProjectReport {
@@ -142,6 +143,7 @@ export interface ProjectReport {
     customers: string[];
     managers: Option[];
     members: Option[];
+    departments: string[];
   };
   currency: string | null;
   erp: { available: boolean; reason: string | null; expenses: string };

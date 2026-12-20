@@ -26,16 +26,25 @@ export interface Metric {
   facts?: { label: string; value: string }[];
 }
 
-/** "Last month: 31 (up 4)", "Last month: 31 (no change)", or nothing to say. */
+/** "Last month: 31 (up 4)", "Last month: 31 (no change)", or nothing to say.
+ * `label` names a compared period other than last month ("15 Nov – 30 Nov 2026"). */
 export function previousLine(
   now: number | null | undefined,
   before: number | null | undefined,
-  text: (value: number) => string = (v) => v.toLocaleString()
+  text: (value: number) => string = (v) => v.toLocaleString(),
+  label?: string
 ): string | undefined {
   if (before == null) return undefined;
+  if (label && (now == null || now === before))
+    return __("{0}: {1} (no change)", label, text(before));
   if (now == null || now === before)
     return __("Last month: {0} (no change)", text(before));
   const diff = Math.round(Math.abs(now - before) * 10) / 10;
+  if (label) {
+    return now > before
+      ? __("{0}: {1} (up {2})", label, text(before), text(diff))
+      : __("{0}: {1} (down {2})", label, text(before), text(diff));
+  }
   return now > before
     ? __("Last month: {0} (up {1})", text(before), text(diff))
     : __("Last month: {0} (down {1})", text(before), text(diff));
