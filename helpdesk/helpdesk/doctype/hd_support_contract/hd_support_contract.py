@@ -11,9 +11,10 @@ agreement in helpdesk/amc.py. See docs/support-contracts.md.
 """
 
 import frappe
+from dateutil.relativedelta import relativedelta
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, fmt_money, formatdate, getdate, month_diff, nowdate
+from frappe.utils import add_days, flt, fmt_money, formatdate, getdate, nowdate
 
 from helpdesk.amc import (
     AGREEMENT_PRINT_FORMAT,
@@ -167,6 +168,13 @@ class HDSupportContract(Document):
                 return html
         return '{% include "' + AGREEMENT_TEMPLATE + '" %}'
 
+    @staticmethod
+    def contract_months(start, end) -> int:
+        """Whole months the contract runs, its end day included: 28 Dec to 27 Dec is 12,
+        not the 13 calendar months it touches. A part month of 15 days or more counts."""
+        span = relativedelta(add_days(getdate(end), 1), getdate(start))
+        return span.years * 12 + span.months + (1 if span.days >= 15 else 0)
+
     def agreement_context(self) -> dict:
         """What the agreement shows; a print format opened from Frappe's print view
         computes it itself."""
@@ -185,7 +193,7 @@ class HDSupportContract(Document):
             if self.project
             else ""
         )
-        months = month_diff(self.end_date, self.start_date)
+        months = self.contract_months(self.start_date, self.end_date)
         return {
             "brand": report_brand(),
             "title": _("AMC Agreement - {0}").format(self.contract_name or self.name),

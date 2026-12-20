@@ -250,6 +250,18 @@ class TestAmcAgreement(AmcTestCase):
         self.assertIn(CUSTOMER, html)
         self.assertIn("19,470", html)
 
+    def test_contract_months(self):
+        from helpdesk.helpdesk.doctype.hd_support_contract.hd_support_contract import (
+            HDSupportContract,
+        )
+
+        months = HDSupportContract.contract_months
+        self.assertEqual(months("2026-11-01", "2027-10-31"), 12)
+        # a year that doesn't start on the 1st is still 12 months
+        self.assertEqual(months("2025-12-28", "2026-12-27"), 12)
+        self.assertEqual(months("2026-01-15", "2026-07-14"), 6)
+        self.assertEqual(months("2026-01-01", "2026-01-20"), 1)
+
     def test_generated_agreement_is_on_the_project(self):
         contract = self.amc("2026-11-01", "2027-10-31")
         with patch("shutil.which", return_value=None):
