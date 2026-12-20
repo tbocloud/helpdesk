@@ -18,6 +18,21 @@ export const BILLING_PERIODS = [
 export const CONTRACT_STATUSES = ["Active", "Expired", "Cancelled"] as const;
 /** Project.amc_status; empty is "not under AMC" */
 export const AMC_STATUSES = ["Under AMC", "AMC Expired"] as const;
+/** What an AMC agreement text may say; the server fills and checks them (amc.AGREEMENT_PLACEHOLDERS). */
+export const AMC_AGREEMENT_PLACEHOLDERS = [
+  "company_name",
+  "customer_name",
+  "project_name",
+  "contract_name",
+  "start_date",
+  "end_date",
+  "months",
+  "contract_value",
+  "tax_rate",
+  "tax",
+  "total",
+  "date",
+] as const;
 
 /** One period of a contract, as helpdesk.support_contracts.period_usage sends it. */
 export interface UsagePeriod {
@@ -53,6 +68,7 @@ export interface SupportContract {
   project: string | null;
   contract_value: number | null;
   tax_rate: number | null;
+  agreement_template: string | null;
 }
 
 export const STAGE_TONE: Record<UsageStage, Tone> = {

@@ -148,23 +148,6 @@
               </div>
             </div>
           </template>
-          <SettingRow
-            v-slot="{ id }"
-            :label="__('Agreement print format')"
-            :description="
-              __(
-                'Generate agreement on the project page uses it. To change the wording, copy AMC Agreement in Print Format and pick the copy here.'
-              )
-            "
-          >
-            <FormControl
-              :id="id"
-              v-model="form.amc_agreement_print_format"
-              type="select"
-              class="w-56"
-              :options="printFormatOptions"
-            />
-          </SettingRow>
         </SettingsSection>
         <SettingsSection
           :title="__('Project status report')"
@@ -196,7 +179,6 @@
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
 import { __ } from "@/translation";
 import {
-  createListResource,
   createResource,
   FormControl,
   Switch,
@@ -220,7 +202,6 @@ interface TaskSettingsForm {
   amc_reminder_cc: string;
   amc_reminder_subject: string;
   amc_reminder_body: string;
-  amc_agreement_print_format: string;
   status_report_recipients: string[];
 }
 
@@ -239,7 +220,6 @@ const AMC_PLACEHOLDERS = [
 const amcPlaceholderList = AMC_PLACEHOLDERS.map((p) => "{{ " + p + " }}").join(
   "  "
 );
-const STANDARD_PRINT_FORMAT = "AMC Agreement";
 
 const DOCTYPE = "HD Work Settings";
 const form = ref<TaskSettingsForm | null>(null);
@@ -261,8 +241,6 @@ const settings = createResource({
       amc_reminder_cc: doc.amc_reminder_cc || "",
       amc_reminder_subject: doc.amc_reminder_subject || "",
       amc_reminder_body: doc.amc_reminder_body || "",
-      amc_agreement_print_format:
-        doc.amc_agreement_print_format || STANDARD_PRINT_FORMAT,
       status_report_recipients: (doc.status_report_recipients || []).map(
         (row: { user: string }) => row.user
       ),
@@ -276,24 +254,6 @@ const aiStatus = createResource({
   cache: "tasky-ai-description-status",
   auto: true,
 });
-
-const printFormats = createListResource({
-  doctype: "Print Format",
-  filters: { doc_type: "HD Support Contract", disabled: 0 },
-  fields: ["name"],
-  orderBy: "name asc",
-  auto: true,
-});
-// the saved one stays listed even when the list can't load
-const printFormatOptions = computed(() =>
-  [
-    ...new Set([
-      STANDARD_PRINT_FORMAT,
-      ...(printFormats.data ?? []).map((p: { name: string }) => p.name),
-      form.value?.amc_agreement_print_format || STANDARD_PRINT_FORMAT,
-    ]),
-  ].map((name) => ({ label: name, value: name }))
-);
 
 const isDirty = computed(
   () => !!form.value && JSON.stringify(form.value) !== initial.value
@@ -317,7 +277,6 @@ const save = createResource({
         amc_reminder_cc: f.amc_reminder_cc.trim(),
         amc_reminder_subject: f.amc_reminder_subject.trim(),
         amc_reminder_body: f.amc_reminder_body,
-        amc_agreement_print_format: f.amc_agreement_print_format,
         status_report_recipients: f.status_report_recipients.map((user) => ({
           user,
         })),

@@ -67,6 +67,7 @@ CONTRACT_FIELDS = [
     "project",
     "contract_value",
     "tax_rate",
+    "agreement_template",
     "alerted_period_start",
     "alerted_stage",
 ]

@@ -137,6 +137,17 @@
           step="0.01"
           :label="__('Tax (%)')"
         />
+        <FormControl
+          v-if="form.contract_type === 'AMC'"
+          v-model="form.agreement_template"
+          type="select"
+          class="sm:col-span-2"
+          :label="__('Agreement text')"
+          :options="agreementOptions"
+          :description="
+            __('The wording of its AMC agreement (Settings → AMC agreements).')
+          "
+        />
       </div>
 
       <FormControl
@@ -232,6 +243,7 @@ function blankForm() {
     currency: null as string | null,
     contract_value: "" as number | "",
     tax_rate: 18 as number | "",
+    agreement_template: "",
     notes: "",
   };
 }
@@ -265,11 +277,13 @@ watch(
             currency: c.currency,
             contract_value: c.contract_value ?? "",
             tax_rate: c.tax_rate ?? 0,
+            agreement_template: c.agreement_template ?? "",
             notes: c.notes ?? "",
           }
         : {}
     );
     if (!currencies.data && !currencies.loading) currencies.reload();
+    if (!agreements.data && !agreements.loading) agreements.reload();
   },
   { immediate: true }
 );
@@ -292,6 +306,21 @@ const currencies = createListResource({
   orderBy: "name asc",
   pageLength: 500,
 });
+const agreements = createListResource({
+  doctype: "HD AMC Agreement Template",
+  fields: ["name", "is_default"],
+  orderBy: "is_default desc, template_name asc",
+  pageLength: 100,
+});
+// empty follows the default, so a later change of default reaches this contract
+const agreementOptions = computed(() => [
+  { label: __("The default text"), value: "" },
+  ...(agreements.data ?? []).map((t: { name: string; is_default: 0 | 1 }) => ({
+    label: t.is_default ? __("{0} (default)", t.name) : t.name,
+    value: t.name,
+  })),
+]);
+
 const currencyOptions = computed(() =>
   (currencies.data ?? []).map((c: { name: string }) => ({
     label: c.name,
@@ -319,6 +348,8 @@ function values() {
     contract_value:
       form.contract_value === "" ? null : Number(form.contract_value),
     tax_rate: Number(form.tax_rate) || 0,
+    agreement_template:
+      form.contract_type === "AMC" ? form.agreement_template || null : null,
     notes: form.notes,
   };
 }

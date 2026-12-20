@@ -5,9 +5,13 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, getdate, nowdate
 
 from helpdesk.amc import (
+    AGREEMENT_TEMPLATE,
     AMC_EXPIRED,
     DEFAULT_SUBJECT,
+    STANDARD_AGREEMENT,
     UNDER_AMC,
+    agreement_text,
+    ensure_amc_defaults,
     fill_placeholders,
     reminder_days,
     send_amc_expiry_reminders,
@@ -18,6 +22,7 @@ from helpdesk.test_utils import (
     create_customer,
     get_reminder_messages,
     hold_commits,
+    make_amc_agreement_template,
     make_customer_project,
     make_support_contract,
     make_tasky_user,
@@ -48,6 +53,8 @@ class AmcTestCase(FrappeTestCase):
             CUSTOMER, f"{CUSTOMER} ERPNext", members=[(HEAD[0], "Developer")]
         )
         frappe.db.set_value("Project", self.project, "project_lead", HEAD[0])
+        # the standard text, as after a migrate
+        ensure_amc_defaults()
         for field, value in {
             "amc_expiry_reminders": 1,
             "amc_reminder_days": "7, 1",
@@ -55,7 +62,6 @@ class AmcTestCase(FrappeTestCase):
             "amc_reminder_cc": "",
             "amc_reminder_subject": DEFAULT_SUBJECT,
             "amc_reminder_body": "<p>{{ contract_name }} ends {{ end_date }}.</p>",
-            "amc_agreement_print_format": "AMC Agreement",
         }.items():
             frappe.db.set_single_value(SETTINGS, field, value)
 
@@ -238,17 +244,26 @@ class TestAmcAgreement(AmcTestCase):
             tax_rate=18,
             currency="INR",
         )
-        ctx = contract.agreement_context()
-        self.assertEqual(ctx["months"], 12)
-        self.assertEqual(ctx["customer_name"], CUSTOMER)
-        self.assertEqual(ctx["project_name"], f"{CUSTOMER} ERPNext")
-        self.assertIn("2,970", ctx["tax"])
-        self.assertIn("19,470", ctx["total"])
+        values = contract.agreement_values()
+        self.assertEqual(values["months"], 12)
+        self.assertEqual(values["customer_name"], CUSTOMER)
+        self.assertEqual(values["project_name"], f"{CUSTOMER} ERPNext")
+        self.assertEqual(values["tax_rate"], "18")
+        self.assertIn("2,970", values["tax"])
+        self.assertIn("19,470", values["total"])
 
-        html = contract.render_agreement(ctx)
+        # the standard text, every placeholder filled
+        html = contract.render_agreement(contract.agreement_context())
         self.assertIn("Annual Maintenance Contract", html)
         self.assertIn(CUSTOMER, html)
         self.assertIn("19,470", html)
+        self.assertIn("12 months", html)
+        self.assertNotIn("{{", html)
+
+    def test_without_a_value_the_charges_are_the_quotations(self):
+        values = self.amc("2026-11-01", "2027-10-31").agreement_values()
+        self.assertEqual(values["contract_value"], "As per the agreed quotation")
+        self.assertEqual(values["total"], "-")
 
     def test_contract_months(self):
         from helpdesk.helpdesk.doctype.hd_support_contract.hd_support_contract import (
@@ -288,4 +303,62 @@ class TestAmcAgreement(AmcTestCase):
         self.assertEqual(
             [(c["name"], c["days_left"]) for c in result["contracts"]],
             [(contract.name, 10)],
+        )
+
+
+class TestAmcAgreementTexts(AmcTestCase):
+    def test_the_standard_text_is_the_first_default(self):
+        self.assertTrue(
+            frappe.db.get_value(AGREEMENT_TEMPLATE, STANDARD_AGREEMENT, "is_default")
+        )
+        self.assertIn("Annual Maintenance Contract", agreement_text(None))
+
+    def test_a_contract_uses_the_text_it_names(self):
+        make_amc_agreement_template(
+            "Website AMC",
+            "<p>Website care for {{ customer_name }}: {{ contract_name }}</p>",
+        )
+        contract = self.amc(
+            "2026-11-01",
+            "2027-10-31",
+            contract_name="Care <b>plan</b>",
+            agreement_template="Website AMC",
+        )
+        html = contract.render_agreement(contract.agreement_context())
+        self.assertIn(f"Website care for {CUSTOMER}", html)
+        # a value never becomes markup
+        self.assertIn("Care &lt;b&gt;plan&lt;/b&gt;", html)
+        self.assertNotIn("Scope of services", html)
+
+    def test_unknown_placeholders_are_refused(self):
+        with self.assertRaises(frappe.ValidationError):
+            make_amc_agreement_template("Typo AMC", "<p>Dear {{ custmer_name }}</p>")
+
+    def test_scripts_are_removed_from_the_text(self):
+        template = make_amc_agreement_template(
+            "Scripted AMC", "<p>Terms</p><script>alert(1)</script>"
+        )
+        self.assertNotIn("<script", template.body)
+
+    def test_one_default_at_a_time(self):
+        make_amc_agreement_template("New default AMC", "<p>Terms</p>", is_default=1)
+        self.assertEqual(
+            frappe.get_all(AGREEMENT_TEMPLATE, {"is_default": 1}, pluck="name"),
+            ["New default AMC"],
+        )
+        self.assertIn("<p>Terms</p>", agreement_text(None))
+
+    def test_the_default_text_is_not_deleted(self):
+        with self.assertRaises(frappe.ValidationError):
+            frappe.delete_doc(AGREEMENT_TEMPLATE, STANDARD_AGREEMENT)
+
+    def test_deleting_a_text_moves_its_contracts_to_the_default(self):
+        make_amc_agreement_template("Old AMC", "<p>Old terms</p>")
+        contract = self.amc("2026-11-01", "2027-10-31", agreement_template="Old AMC")
+        frappe.delete_doc(AGREEMENT_TEMPLATE, "Old AMC")
+        contract.reload()
+        self.assertFalse(contract.agreement_template)
+        self.assertIn(
+            "Annual Maintenance Contract",
+            contract.render_agreement(contract.agreement_context()),
         )

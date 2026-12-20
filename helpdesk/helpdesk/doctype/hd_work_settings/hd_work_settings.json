@@ -24,7 +24,6 @@
 		"amc_reminder_cc",
 		"amc_reminder_subject",
 		"amc_reminder_body",
-		"amc_agreement_print_format",
 		"status_report_section",
 		"status_report_recipients"
 	],
@@ -159,14 +158,6 @@
 			"description": "Placeholders such as {{ project_name }} and {{ end_date }} are filled in; nothing else is run."
 		},
 		{
-			"fieldname": "amc_agreement_print_format",
-			"fieldtype": "Link",
-			"label": "AMC Agreement Print Format",
-			"options": "Print Format",
-			"default": "AMC Agreement",
-			"description": "The print format Generate agreement uses. Copy AMC Agreement to change its wording."
-		},
-		{
 			"fieldname": "status_report_section",
 			"fieldtype": "Section Break",
 			"label": "Project Status Report"
@@ -182,7 +173,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-19 12:00:00.000000",
+	"modified": "2026-12-20 10:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Work Settings",

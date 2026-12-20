@@ -25,6 +25,7 @@
 		"rate_per_extra_hour",
 		"contract_value",
 		"tax_rate",
+		"agreement_template",
 		"column_break_3",
 		"currency",
 		"notes_section",
@@ -175,6 +176,14 @@
 			"description": "Added to the contract value in the AMC agreement, e.g. GST."
 		},
 		{
+			"fieldname": "agreement_template",
+			"fieldtype": "Link",
+			"label": "Agreement Text",
+			"options": "HD AMC Agreement Template",
+			"depends_on": "eval:doc.contract_type=='AMC'",
+			"description": "The wording of its AMC agreement. Empty: the default text (Settings → AMC agreements)."
+		},
+		{
 			"fieldname": "column_break_3",
 			"fieldtype": "Column Break"
 		},
@@ -223,7 +232,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-19 12:00:00.000000",
+	"modified": "2026-12-20 10:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Support Contract",

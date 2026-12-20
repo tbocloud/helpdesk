@@ -1,6 +1,7 @@
 """AMC on projects: a project's AMC status, the reminders before its AMC contract expires,
-and the settings both use. The contract itself is an HD Support Contract of type AMC with
-the project set; its agreement is made by the contract (HDSupportContract.make_agreement).
+the agreement texts and the settings they use. The contract itself is an HD Support
+Contract of type AMC with the project set; its agreement is made by the contract
+(HDSupportContract.make_agreement) from an HD AMC Agreement Template.
 See docs/support-contracts.md (AMC on projects).
 """
 
@@ -33,11 +34,29 @@ AMC_STATUSES = (UNDER_AMC, AMC_EXPIRED)
 CANCELLED = "Cancelled"
 
 SETTINGS = "HD Work Settings"
-AGREEMENT_PRINT_FORMAT = "AMC Agreement"
+AGREEMENT_TEMPLATE = "HD AMC Agreement Template"
+STANDARD_AGREEMENT = "Standard AMC"
+# the standard wording (TBO's AMC document), the default template's first text
+STANDARD_AGREEMENT_TEXT = "templates/amc/default_agreement_text.html"
 
 # filled from the contract with a regular expression, never run as Jinja: the text is
 # written in Settings, like the sign-off mails (docs/project-signoff.md, Decisions)
 PLACEHOLDER = re.compile(r"{{\s*([a-zA-Z_]+)\s*}}")
+# what an agreement text may say; HDSupportContract.agreement_context fills them
+AGREEMENT_PLACEHOLDERS = (
+    "company_name",
+    "customer_name",
+    "project_name",
+    "contract_name",
+    "start_date",
+    "end_date",
+    "months",
+    "contract_value",
+    "tax_rate",
+    "tax",
+    "total",
+    "date",
+)
 DEFAULT_SUBJECT = "AMC for {{ project_name }} ends {{ days_left }}"
 DEFAULT_BODY = (
     "<p>Hello {{ project_head_name }},</p>"
@@ -56,7 +75,6 @@ DEFAULTS = {
     "amc_reminder_cc": "",
     "amc_reminder_subject": DEFAULT_SUBJECT,
     "amc_reminder_body": DEFAULT_BODY,
-    "amc_agreement_print_format": AGREEMENT_PRINT_FORMAT,
 }
 
 
@@ -74,13 +92,47 @@ def amc_settings() -> frappe._dict:
     )
 
 
-def ensure_amc_settings():
+def ensure_amc_defaults():
     """after_install and after_migrate: store the standard settings once, so Settings shows
-    the reminder's words to edit. A setting someone already saved is left alone."""
+    the reminder's words to edit, and the standard agreement text when there is no
+    agreement template. What someone already saved is left alone."""
     stored = frappe.db.get_singles_dict(SETTINGS)
     for field, default in DEFAULTS.items():
         if field not in stored:
             frappe.db.set_single_value(SETTINGS, field, default)
+    if not frappe.db.count(AGREEMENT_TEMPLATE):
+        frappe.get_doc(
+            {
+                "doctype": AGREEMENT_TEMPLATE,
+                "template_name": STANDARD_AGREEMENT,
+                "is_default": 1,
+                "body": standard_agreement_text(),
+            }
+        ).insert(ignore_permissions=True)
+
+
+# --- agreement texts ---
+
+
+def standard_agreement_text() -> str:
+    with open(frappe.get_app_path("helpdesk", STANDARD_AGREEMENT_TEXT)) as f:
+        return f.read()
+
+
+def agreement_text(template: str | None) -> str:
+    """The text of `template`, else of the default template, else the standard text."""
+    body = (
+        frappe.db.get_value(AGREEMENT_TEMPLATE, template, "body") if template else None
+    )
+    if not body:
+        body = frappe.db.get_value(AGREEMENT_TEMPLATE, {"is_default": 1}, "body")
+    return body or standard_agreement_text()
+
+
+def unknown_placeholders(text: str | None) -> list[str]:
+    return sorted(
+        {n for n in PLACEHOLDER.findall(text or "") if n not in AGREEMENT_PLACEHOLDERS}
+    )
 
 
 def reminder_days(text: str | None) -> list[int]:

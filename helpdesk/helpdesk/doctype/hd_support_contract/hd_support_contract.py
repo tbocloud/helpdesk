@@ -16,11 +16,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, flt, fmt_money, formatdate, getdate, nowdate
 
-from helpdesk.amc import (
-    AGREEMENT_PRINT_FORMAT,
-    amc_settings,
-    refresh_project_amc_status,
-)
+from helpdesk.amc import agreement_text, fill_placeholders, refresh_project_amc_status
 from helpdesk.support_contracts import ACTIVE, ONE_OFF_BLOCK
 from helpdesk.utils import document_file, report_brand
 
@@ -34,8 +30,8 @@ ALERT_FIELDS = (
     "rollover_unused",
     "alert_threshold",
 )
-# the app's layout, which the standard print format includes
-AGREEMENT_TEMPLATE = "helpdesk/templates/amc/amc_agreement.html"
+# the letterhead around the agreement text; the AMC Agreement print format includes it
+AGREEMENT_LAYOUT = "helpdesk/templates/amc/amc_agreement.html"
 
 
 class HDSupportContract(Document):
@@ -148,25 +144,10 @@ class HDSupportContract(Document):
         ).insert(ignore_permissions=True)
 
     def render_agreement(self, context: dict) -> str:
-        # a print format is a System Manager's, as anywhere in Frappe
+        # the app's own layout; the text in it was filled, not run (agreement_context)
         return frappe.render_template(  # nosemgrep
-            self.agreement_source(), {"doc": self, "ctx": context}
+            '{% include "' + AGREEMENT_LAYOUT + '" %}', {"doc": self, "ctx": context}
         )
-
-    def agreement_source(self) -> str:
-        """The print format chosen in Settings, else the standard one, else the app's
-        layout it includes."""
-        for name in dict.fromkeys(
-            [amc_settings().amc_agreement_print_format, AGREEMENT_PRINT_FORMAT]
-        ):
-            html = frappe.db.get_value(
-                "Print Format",
-                {"name": name, "doc_type": self.doctype, "disabled": 0},
-                "html",
-            )
-            if html:
-                return html
-        return '{% include "' + AGREEMENT_TEMPLATE + '" %}'
 
     @staticmethod
     def contract_months(start, end) -> int:
@@ -176,15 +157,28 @@ class HDSupportContract(Document):
         return span.years * 12 + span.months + (1 if span.days >= 15 else 0)
 
     def agreement_context(self) -> dict:
-        """What the agreement shows; a print format opened from Frappe's print view
-        computes it itself."""
+        """The letterhead's details and the agreement text (the contract's template, else
+        the default) with its placeholders filled and escaped. A print format opened from
+        Frappe's print view computes it itself."""
+        values = self.agreement_values()
+        return {
+            "brand": report_brand(),
+            "title": _("AMC Agreement - {0}").format(self.contract_name or self.name),
+            "date": values["date"],
+            "body": fill_placeholders(
+                agreement_text(self.agreement_template), values, html=True
+            ),
+        }
+
+    def agreement_values(self) -> dict:
+        """What an agreement text's placeholders say (amc.AGREEMENT_PLACEHOLDERS)."""
         from helpdesk.api.config import get_config
 
         def day(value):
             return formatdate(value, "dd MMMM yyyy") if value else ""
 
         def money(value):
-            return fmt_money(value, currency=self.currency) if value else ""
+            return fmt_money(value, currency=self.currency)
 
         value = flt(self.contract_value)
         tax = flt(value * flt(self.tax_rate) / 100, 2)
@@ -193,20 +187,20 @@ class HDSupportContract(Document):
             if self.project
             else ""
         )
-        months = self.contract_months(self.start_date, self.end_date)
         return {
-            "brand": report_brand(),
-            "title": _("AMC Agreement - {0}").format(self.contract_name or self.name),
             "company_name": get_config().brand_name or "TBO",
             "customer_name": self.customer,
             "project_name": project_name or "",
-            "date": day(nowdate()),
+            "contract_name": self.contract_name or "",
             "start_date": day(self.start_date),
             "end_date": day(self.end_date),
-            "months": months,
-            "has_value": bool(value),
-            "value": money(value),
-            "tax_rate": flt(self.tax_rate),
-            "tax": money(tax),
-            "total": money(value + tax),
+            "months": self.contract_months(self.start_date, self.end_date),
+            # without a value the charges are the quotation's
+            "contract_value": money(value)
+            if value
+            else _("As per the agreed quotation"),
+            "tax_rate": f"{flt(self.tax_rate):g}",
+            "tax": money(tax) if value else "-",
+            "total": money(value + tax) if value else "-",
+            "date": day(nowdate()),
         }

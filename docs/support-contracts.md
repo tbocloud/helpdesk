@@ -233,21 +233,41 @@ Managers (Agent Managers, System Managers, project managers, `can_manage_contrac
 
 ### AMC agreement
 
-`HDSupportContract.make_agreement()`: the print format chosen in Settings (default **AMC
-Agreement**, a standard print format on HD Support Contract), through
-`helpdesk/templates/amc/amc_agreement.html` (on the sign-off's `letter_base.html`: the site's
-default Letter Head, else the brand logo or name). As a PDF, or a print-ready HTML page where
-wkhtmltopdf isn't installed (`helpdesk.utils.document_file`, shared with the sign-off).
+`HDSupportContract.make_agreement()`: the contract's **agreement text** with its placeholders
+filled, inside `helpdesk/templates/amc/amc_agreement.html` (on the sign-off's
+`letter_base.html`: the site's default Letter Head, else the brand logo or name). As a PDF, or a
+print-ready HTML page where wkhtmltopdf isn't installed (`helpdesk.utils.document_file`, shared
+with the sign-off). The standard *AMC Agreement* print format includes the same layout, so
+Frappe's print view shows the same agreement.
 
-It has the attached agreement's 15 sections: parties (the brand name and the customer), purpose,
-period (start, end, months), scope, the SLA table, exclusions, commercial terms (contract value,
-tax and total), client responsibilities, third parties, termination, renewal, confidentiality,
-force majeure, law, and both signature blocks. `agreement_context()` gives the values; the print
-view computes it itself.
+**Agreement texts (`HD AMC Agreement Template`)**, edited in the hub in **Settings → AMC
+agreements** (requirement 2026-12-20: "an editor for the agreement text in the hub"):
 
-**Configurable:** copy *AMC Agreement* in Print Format, put your wording in (start from the app
-template), and pick the copy in Settings → Tasks → AMC. A print format is a System Manager's, as
-anywhere in Frappe.
+| Field | Notes |
+| --- | --- |
+| `template_name` | The name, e.g. "Standard AMC" or "Website AMC". |
+| `is_default` | The text of contracts that name none. Exactly one: the first text becomes the default, making another the default clears the rest, and the default can't be deleted. |
+| `body` | The whole agreement (Text Editor: headings, lists and tables, such as the SLA and the signature blocks). Frappe sanitizes it on save, so a script never reaches the PDF. |
+
+- **Placeholders** (`amc.AGREEMENT_PLACEHOLDERS`): `company_name`, `customer_name`,
+  `project_name`, `contract_name`, `start_date`, `end_date`, `months`, `contract_value`,
+  `tax_rate`, `tax`, `total`, `date`. They are filled with a regular expression and escaped,
+  never run as Jinja (`agreement_values()`, `amc.fill_placeholders`). A text with any other
+  placeholder is refused on save, so a typo can't reach a customer. Without a contract value,
+  `contract_value` reads "As per the agreed quotation" and `tax` and `total` "-".
+- **The standard text** (`helpdesk/templates/amc/default_agreement_text.html`): TBO's AMC
+  document, 15 sections (parties, purpose, period, scope, SLA, exclusions, commercial terms,
+  client responsibilities, third parties, termination, renewal, confidentiality, force majeure,
+  law, signatures). `ensure_amc_defaults()` adds it as **Standard AMC**, the default, when a site
+  has no agreement text; a new text in Settings starts from the default's words.
+- **Per contract:** `HD Support Contract.agreement_template` (*Agreement text* in the contract
+  dialog, AMC contracts only). Empty follows the default, so changing the default reaches every
+  contract that didn't pick one. Deleting a text moves its contracts back to the default
+  (`release_contracts`, before Frappe's linked-document check).
+- **Who:** System Managers and Agent Managers edit the texts; project managers read them (to
+  pick one for a contract).
+- A changed text is used the next time an agreement is generated; a PDF already made doesn't
+  change.
 
 ### Expiry reminders (daily job)
 
@@ -279,10 +299,10 @@ One contract failing is logged and doesn't stop the others.
 | `amc_reminder_account_manager` | on | Also to the contract's account manager. |
 | `amc_reminder_cc` | empty | Addresses copied on every reminder; checked on save. |
 | `amc_reminder_subject`, `amc_reminder_body` | the standard words (`amc.DEFAULT_SUBJECT`, `DEFAULT_BODY`) | Empty uses the standard words. |
-| `amc_agreement_print_format` | AMC Agreement | The print format of Generate agreement. |
 
-`ensure_amc_settings()` (after install and after every migrate) stores the defaults once, so the
-settings page shows the words to edit; a value someone saved is never overwritten.
+`ensure_amc_defaults()` (after install and after every migrate) stores the defaults once, so the
+settings page shows the words to edit, and adds the standard agreement text when there is none; a
+value someone saved is never overwritten.
 `amc_settings()` reads them with the defaults where empty.
 
 ## Tests
@@ -297,5 +317,8 @@ overlapping contracts; agent and manager access; the managers' list order and st
 the daily job, a renewal running, cancelled ones ignored, a contract moved between projects);
 a contract's project must be the customer's; the reminder days parsing; the 7-day and 1-day
 reminders to the project head, once each, one mail when both are due, again after the end date
-moves, nothing when switched off; placeholders filled and escaped; the agreement's values and
-its file on the project; who may generate it.
+moves, nothing when switched off; placeholders filled and escaped; the agreement's values (with and without a contract value), its
+months and its file on the project; who may generate it. Agreement texts: the standard text is the
+first default, a contract uses the text it names with its values escaped, unknown placeholders
+and scripts are refused, one default at a time, the default isn't deleted, and deleting a text
+moves its contracts to the default (`make_amc_agreement_template` in `helpdesk/test_utils.py`).
