@@ -238,7 +238,8 @@ filled, inside `helpdesk/templates/amc/amc_agreement.html` (on the sign-off's
 `letter_base.html`: the site's default Letter Head, else the brand logo or name). The Letter
 Head's **footer** (address, phone, web, email) is printed at the bottom of **every page**: the
 layout puts it in `#footer-html`, which Frappe's `get_pdf` hands to wkhtmltopdf as the page
-footer, with a 42mm bottom margin to fit it; headings never end a page apart from their text.
+footer, with a 42mm bottom margin to fit it; headings never end a page apart from their text,
+and a table (the SLA, the charges, the signatures) is never split across pages.
 Without a footer on the Letter Head there is none. As a PDF, or a
 print-ready HTML page where wkhtmltopdf isn't installed (`helpdesk.utils.document_file`, shared
 with the sign-off). The standard *AMC Agreement* print format includes the same layout, so

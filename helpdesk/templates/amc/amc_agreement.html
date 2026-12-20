@@ -24,6 +24,8 @@ ctx.date|e }}{% endblock %} {% block body %}
     background: #f2f4f7;
     font-weight: 600;
   }
+  /* a table (the SLA, the charges, the signatures) is never split across pages */
+  .agreement table,
   .agreement tr {
     page-break-inside: avoid;
   }
