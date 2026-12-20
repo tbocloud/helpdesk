@@ -1,7 +1,7 @@
 # Recruitment report
 
 HR → Recruitment report (`/reports/hr-recruitment`, route `HrRecruitmentReport`): what HR did
-in recruitment in one month, against the month before: vacancies open, applicants received,
+in recruitment in one month (or a custom date range), against the period before: vacancies open, applicants received,
 interviews scheduled and their results, offers made and accepted, and the people who joined.
 It's broken down by vacancy, by the HR person who recorded each record and by applicant
 source, with every record listed. It downloads as a PDF and an Excel workbook. Asked for on
@@ -20,7 +20,7 @@ which records they may read, because every row is read as the signed-in person.
 All of it comes from HRMS on the active division's ERP site, through TBO Smart's
 `hub_hr.get_hr_rows` (`hr_dashboard.HrSite`). No TBO Smart change was needed: `get_hr_rows`
 already lists these doctypes, takes date filters and answers `owner` (a standard field).
-`hr_recruitment.read_rows` reads the month and the month before in one call per doctype:
+`hr_recruitment.read_rows` reads the period and the period before in one call per doctype:
 
 | What | Doctype | Dated by |
 | --- | --- | --- |
@@ -61,23 +61,41 @@ percentage, or none without offers); joined.
 
 ## The page
 
-A month picker (the last 12 months, kept in `?month=`), then eight tiles with last month
-under each. Only offer acceptance is coloured better or worse, because more recruitment
+A period picker (the last 12 months and **Custom dates**, kept in `?month=`), then eight
+tiles with the previous period under each. Only offer acceptance is coloured better or worse, because more recruitment
 isn't good or bad in itself. Then a stage bar list (applicants → interviewed → offered →
 accepted → joined) beside applicants by source, the By vacancy and By recruiter tables, and
-**This month's records** with tabs (Applicants, Interviews, Offers, Joined; kept in
+**This period's records** with tabs (Applicants, Interviews, Offers, Joined; kept in
 `?records=`). A record's name opens it on its HR record page (`HrRecord`). States:
 loading skeleton, ERP error with Retry, "HRMS isn't installed", and an empty message for each
 table. Files: `HrRecruitmentReport.vue` and `hr/RecruitmentTable.vue`.
+
+## Custom date range (2026-12-20)
+
+The period picker ends with **Custom dates**, which shows *From* and *To* date fields, as on
+the HR, Finance and Digital Marketing reports (query `?month=custom&from=YYYY-MM-DD&to=YYYY-MM-DD`).
+`get_report`, `export_pdf` and `export_excel` take `from_date` and `to_date` in place of
+`month`, through the shared helpers in `helpdesk/api/dm_report.py`:
+
+- `report_period` refuses a half range, a reversed one, one that hasn't started yet, or one
+  over 366 days. The page doesn't ask while the range is incomplete or reversed, and says so
+  beside the fields.
+- The range is set against the **same number of days just before** it (`previous_period`):
+  1–15 Dec against 16–30 Nov. A month is still set against the month before.
+- Every record is read by its own date, so nothing is scaled. The labels come from
+  `period_label` ("December 2026" or "1 Dec – 15 Dec 2026"), and the wording says "in this
+  period" and "the previous period" in place of "this month" and "last month".
+- The downloads take the same period as the page, so they match the screen.
 
 ## Downloads
 
 - **PDF** (`export_pdf`): the slide deck (`report_slides`): cover, At a glance, the stages
   and sources charts, then a table each for By vacancy, By recruiter, Applicants, Interviews,
-  Offers and Joined. File `recruitment-report-YYYY-MM.pdf`.
-- **Excel** (`export_excel`): sheets Summary (each figure, this month and last), By vacancy,
+  Offers and Joined. File `recruitment-report-YYYY-MM.pdf`, or
+  `recruitment-report-<from>-to-<to>.pdf` for a range.
+- **Excel** (`export_excel`): sheets Summary (each figure, this period and the one before), By vacancy,
   By recruiter, By source, Applicants, Interviews, Offers and Joined, built with
-  `project_report.workbook`. File `recruitment-report-YYYY-MM.xlsx`.
+  `project_report.workbook`. File `recruitment-report-YYYY-MM.xlsx` (or the range's name).
 
 A download that can't read the ERP site, or a site without HRMS, fails with the reason.
 
@@ -92,5 +110,6 @@ permission, or the connection error.
 `helpdesk/tests/test_hr_recruitment.py`, with `make_hrms_recruitment_rows` in
 `test_utils.py` read through `FakeCRM.hr_rows`. The tests cover access, the month against
 the month before (including a vacancy closed last month), by vacancy/recruiter/source, the
-record lists, another month, missing HRMS and an ERP error, the workbook's sheets and the PDF
-deck.
+record lists, another month, a custom range (its own days against the days just before, an
+incomplete or reversed range refused, and the downloads' names and labels), missing HRMS and
+an ERP error, the workbook's sheets and the PDF deck.
