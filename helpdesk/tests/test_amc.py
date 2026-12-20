@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 import frappe
+from bs4 import BeautifulSoup
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, getdate, nowdate
 
@@ -259,6 +260,27 @@ class TestAmcAgreement(AmcTestCase):
         self.assertIn("19,470", html)
         self.assertIn("12 months", html)
         self.assertNotIn("{{", html)
+
+    def test_the_letter_heads_footer_is_on_every_page(self):
+        contract = self.amc("2026-11-01", "2027-10-31")
+        brand = {
+            "name": "TBO",
+            "logo": None,
+            "letter_head": "<img src='head.png'>",
+            "letter_head_footer": "<p>Calicut, Kerala</p>",
+        }
+        module = "helpdesk.helpdesk.doctype.hd_support_contract.hd_support_contract"
+        with patch(f"{module}.report_brand", return_value=brand):
+            html = contract.render_agreement(contract.agreement_context())
+        # Frappe's get_pdf repeats #footer-html on every page
+        footer = BeautifulSoup(html, "html.parser").find(id="footer-html")
+        self.assertEqual(footer.get_text(strip=True), "Calicut, Kerala")
+
+        with patch(
+            f"{module}.report_brand", return_value={**brand, "letter_head_footer": None}
+        ):
+            html = contract.render_agreement(contract.agreement_context())
+        self.assertNotIn("footer-html", html)
 
     def test_without_a_value_the_charges_are_the_quotations(self):
         values = self.amc("2026-11-01", "2027-10-31").agreement_values()

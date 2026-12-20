@@ -235,7 +235,11 @@ Managers (Agent Managers, System Managers, project managers, `can_manage_contrac
 
 `HDSupportContract.make_agreement()`: the contract's **agreement text** with its placeholders
 filled, inside `helpdesk/templates/amc/amc_agreement.html` (on the sign-off's
-`letter_base.html`: the site's default Letter Head, else the brand logo or name). As a PDF, or a
+`letter_base.html`: the site's default Letter Head, else the brand logo or name). The Letter
+Head's **footer** (address, phone, web, email) is printed at the bottom of **every page**: the
+layout puts it in `#footer-html`, which Frappe's `get_pdf` hands to wkhtmltopdf as the page
+footer, with a 42mm bottom margin to fit it; headings never end a page apart from their text.
+Without a footer on the Letter Head there is none. As a PDF, or a
 print-ready HTML page where wkhtmltopdf isn't installed (`helpdesk.utils.document_file`, shared
 with the sign-off). The standard *AMC Agreement* print format includes the same layout, so
 Frappe's print view shows the same agreement.
@@ -318,7 +322,7 @@ the daily job, a renewal running, cancelled ones ignored, a contract moved betwe
 a contract's project must be the customer's; the reminder days parsing; the 7-day and 1-day
 reminders to the project head, once each, one mail when both are due, again after the end date
 moves, nothing when switched off; placeholders filled and escaped; the agreement's values (with and without a contract value), its
-months and its file on the project; who may generate it. Agreement texts: the standard text is the
+months, the Letter Head footer on every page and its file on the project; who may generate it. Agreement texts: the standard text is the
 first default, a contract uses the text it names with its values escaped, unknown placeholders
 and scripts are refused, one default at a time, the default isn't deleted, and deleting a text
 moves its contracts to the default (`make_amc_agreement_template` in `helpdesk/test_utils.py`).
