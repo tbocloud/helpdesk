@@ -1,7 +1,8 @@
 # Digital Marketing monthly report
 
 The Digital Marketing Head's monthly report: the Digital department as a whole, each client
-and each person on the team, for one month against the month before, with a PDF. Requirement:
+and each person on the team, for one month (or a custom date range) against the period
+before, with a PDF. Requirement:
 "Digital Marketing Head Monthly Performance Report" (owner, 2026-12-14), a 60-item template
 in three sections (department, client-wise, team), with a mockup of the page.
 
@@ -15,8 +16,9 @@ the hub has no source for shows **N/A** with the reason (`UNAVAILABLE`), never a
   `desk/src/pages/content/dmReport.ts`. The link keeps
   `?month=2026-12&section=team&client=…`. The three monthly reports are separate sidebar
   items, with no switcher on the pages.
-- API: `helpdesk/api/dm_report.py`: `get_report(month)`, `get_client_report(month, customer)`,
-  `export_pdf(month, customer=None)`.
+- API: `helpdesk/api/dm_report.py`: `get_report(month, from_date, to_date)`,
+  `get_client_report(customer, month, from_date, to_date)`,
+  `export_pdf(month, customer=None, from_date, to_date)`.
 - Download: a slide deck (`dm_deck`), on the shared slide templates (`docs/sales-reports.md`).
 - Tests: `helpdesk/tests/test_dm_report.py` (factory `make_spent_boost` in `test_utils.py`).
 
@@ -35,6 +37,27 @@ Any month of the last 12 (`months`), this month by default; a month that hasn't 
 refused. Everything is compared with the month before (`department.previous`,
 `team[].previous_performance`). This month's report counts what is due in the whole month,
 so its pending numbers include work that isn't late yet.
+
+### Custom date range (2026-12-20)
+
+The month picker ends with **Custom dates**, which shows *From* and *To* fields, as on the
+HR, Finance and Project reports (query `?month=custom&from=YYYY-MM-DD&to=YYYY-MM-DD`). The
+period helpers are shared with those reports (`report_period`, `previous_period`,
+`period_label`, here in `dm_report.py`): a half, reversed, not-yet-started or over-a-year
+range is refused, and the page says so beside the fields rather than asking.
+
+- Posts, tasks, boosts, leads and Meta insights are counted over the range's own days (they
+  were already read by date; a boost's spend is still shared by the days it ran inside the
+  range). The comparison is the **same number of days just before**.
+- A client's target is posts a month from its packages: for a range it is scaled by days
+  (`scale_targets`, at least 1), and the column reads *Target* instead of *Monthly target*.
+- The picked client's Client report follows the range (`get_client_report` takes the dates;
+  the component gets the report's `first` and `last`).
+- `label` / `previous_label` name the periods. In a range the cards say "… in the previous
+  period", the score line "Up 4 on the previous period (70)", and the panels name the
+  earlier dates (`tileMetric` gains `previousLine`'s `label`; Finance's card panels use it
+  too). Fixed wording says "in this period". The PDF is named
+  `digital-marketing-report-<from>-to-<to>[-client].pdf`.
 
 ## What counts
 
@@ -84,7 +107,7 @@ profile actions, best time to post, the Instagram audience and the top posts), t
 calendar (posts due, published, on time, missed, still to come, open and overdue tasks, and
 where the posts are in approval) and the definitions. Owner's ask, 2026-12-18: "need full
 details in the same like client report based on the selected client", on the page and in
-the PDF. `get_client_report(month, customer)` builds it with `client_report.build`, after
+the PDF. `get_client_report(customer, month | from_date, to_date)` builds it with `client_report.build`, after
 the report's own check (`require_access`); only the client's Meta connections the viewer
 may see are read (`visible_connections`), so a Digital department head sees it without
 being able to open the Client report. **Open the Client report** opens it on the same
@@ -188,7 +211,7 @@ phones.
 
 ## The download
 
-**Download PDF** (`export_pdf(month, customer)`, the same check as the page) sends a 16:9 slide deck
+**Download PDF** (`export_pdf(month | from_date, to_date, customer)`, the same check as the page) sends a 16:9 slide deck
 (`dm_deck`, on the shared slide templates; see *The download* in `docs/sales-reports.md`).
 Slides: the cover; the department's work (clients, campaigns, tasks, productivity, with
 last month); content, ads and leads (posters, reels and videos delivered of planned, leads,

@@ -72,7 +72,12 @@ export function metricSummary(
  * The number from a StatTile's own props (value, sub, delta): for the reports whose tiles
  * already carry this month and the change.
  */
-export function tileMetric(tile: Record<string, unknown>): Metric {
+/** A StatTile's figure for the panel. `label` names a compared period other than last
+ * month, as for `previousLine`. */
+export function tileMetric(
+  tile: Record<string, unknown>,
+  label?: string
+): Metric {
   const value = String(tile.value ?? "—");
   const percent = value.trim().endsWith("%");
   const now = Number(value.replace(/[^\d.-]/g, ""));
@@ -83,8 +88,11 @@ export function tileMetric(tile: Record<string, unknown>): Metric {
     rule: tile.sub ? String(tile.sub) : undefined,
     previous:
       numeric && delta != null
-        ? previousLine(now, now - delta, (v) =>
-            percent ? `${v}%` : v.toLocaleString()
+        ? previousLine(
+            now,
+            now - delta,
+            (v) => (percent ? `${v}%` : v.toLocaleString()),
+            label
           )
         : tile.deltaText
         ? String(tile.deltaText)

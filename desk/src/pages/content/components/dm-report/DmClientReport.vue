@@ -50,7 +50,7 @@
 </template>
 
 <script setup lang="ts">
-/** The picked client's Client report for the month: its highlights, Meta insights and
+/** The picked client's Client report for the period: its highlights, Meta insights and
  * content calendar, as the Client report page shows them. */
 import { errorText } from "@/utils";
 import { Button, createResource, dayjs } from "frappe-ui";
@@ -59,8 +59,9 @@ import { type ClientReportData } from "../../socialReport";
 import ClientReportBody from "../ClientReportBody.vue";
 
 const props = defineProps<{
-  /** "2026-12" */
-  month: string;
+  /** the report's period, "YYYY-MM-DD" */
+  from: string;
+  to: string;
   customer: string;
 }>();
 
@@ -68,7 +69,11 @@ const headingId = useId();
 
 const client = createResource({
   url: "helpdesk.api.dm_report.get_client_report",
-  makeParams: () => ({ month: props.month, customer: props.customer }),
+  makeParams: () => ({
+    from_date: props.from,
+    to_date: props.to,
+    customer: props.customer,
+  }),
   auto: true,
 });
 const data = computed(
@@ -78,12 +83,12 @@ const data = computed(
       | undefined
 );
 watch(
-  () => [props.month, props.customer],
+  () => [props.from, props.to, props.customer],
   () => client.reload()
 );
 
-const first = computed(() => dayjs(`${props.month}-01`));
-const last = computed(() => first.value.endOf("month"));
+const first = computed(() => dayjs(props.from));
+const last = computed(() => dayjs(props.to));
 const periodLabel = computed(
   () => `${first.value.format("D MMM")} – ${last.value.format("D MMM YYYY")}`
 );

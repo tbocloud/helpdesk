@@ -336,7 +336,14 @@ const drillMetric = computed<Metric | null>(() => {
   // a review row and a tile bring their figure and last month's; a client or a list,
   // its own figures
   if (d.metric) return d.metric;
-  if (d.tile) return { ...tileMetric(d.tile), facts: d.facts };
+  if (d.tile)
+    return {
+      ...tileMetric(
+        d.tile,
+        data.value?.custom ? data.value.previous_label : undefined
+      ),
+      facts: d.facts,
+    };
   return d.facts?.length
     ? {
         value: d.facts[0].value,

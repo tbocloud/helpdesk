@@ -10,9 +10,12 @@
     >
       {{
         customer
-          ? __("{0} had no posts, tasks, boosts or leads this month.", customer)
+          ? __(
+              "{0} had no posts, tasks, boosts or leads in this period.",
+              customer
+            )
           : __(
-              "No client had posts, tasks, boosts or leads this month. Pick another month above."
+              "No client had posts, tasks, boosts or leads in this period. Pick another period above."
             )
       }}
     </p>
@@ -160,7 +163,11 @@
                     ? __('of {0} target', String(client.target))
                     : __('no target set')
                 "
-                :label="__('Monthly target against published')"
+                :label="
+                  customPeriod
+                    ? __('Target against published')
+                    : __('Monthly target against published')
+                "
                 small
               />
               <ul class="flex w-full flex-1 flex-col gap-3">
@@ -337,7 +344,9 @@
               v-if="!client.campaigns.length"
               class="text-p-sm text-ink-gray-6"
             >
-              {{ __("No campaign named on this client's posts this month.") }}
+              {{
+                __("No campaign named on this client's posts in this period.")
+              }}
             </p>
             <div v-else class="overflow-x-auto">
               <table class="w-full min-w-[520px] text-sm">
@@ -421,7 +430,7 @@ import DonutChart, {
 } from "@/pages/sales-dashboard/DonutChart.vue";
 import { __ } from "@/translation";
 import { Button } from "frappe-ui";
-import { nextTick, reactive, useId } from "vue";
+import { computed, nextTick, reactive, useId } from "vue";
 import LucideCalendarClock from "~icons/lucide/calendar-clock";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideClapperboard from "~icons/lucide/clapperboard";
@@ -441,6 +450,7 @@ import {
 } from "../../../performance/performanceMeta";
 import {
   countText,
+  customPeriod,
   growthText,
   KIND_LABELS,
   KINDS,
@@ -493,9 +503,9 @@ function drillLinks(client: ClientRow) {
 
 const headingId = useId();
 
-const SUMMARY_COLUMNS = [
+const SUMMARY_COLUMNS = computed(() => [
   __("Published / planned"),
-  __("Monthly target"),
+  customPeriod.value ? __("Target") : __("Monthly target"),
   __("On time"),
   __("Approval rate"),
   __("Reach"),
@@ -503,7 +513,7 @@ const SUMMARY_COLUMNS = [
   __("Ad spend"),
   __("Pending"),
   __("Score"),
-];
+]);
 
 const PLATFORMS = [
   { key: "Instagram", label: __("Instagram"), unit: __("followers") },
@@ -600,7 +610,9 @@ function headlineTiles(client: ClientRow) {
       label: __("Published"),
       value: `${client.published} / ${of || "—"}`,
       sub: client.target
-        ? __("against the monthly target")
+        ? customPeriod.value
+          ? __("against the target for the period")
+          : __("against the monthly target")
         : __("of the posts planned"),
       icon: LucideSend,
       meter: of ? Math.min((client.published * 100) / of, 100) : null,
@@ -656,7 +668,7 @@ function accountFigures(
             String(client.approval.first_time),
             String(client.approval.decided)
           )
-        : __("No client decision this month"),
+        : __("No client decision in this period"),
     },
     {
       label: __("Google Business Profile"),
