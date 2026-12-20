@@ -235,6 +235,52 @@ class TestProjectReport(FrappeTestCase):
         self.assertEqual([p["user"] for p in mine["people"]], [WORKER])
         self.assertIn(project, [r["project"] for r in mine["projects"]])
 
+    def test_the_team_department_by_department(self):
+        project = self.project("PR Department", end=add_days(today(), 30))
+        self.work(project)
+        self.project("PR No Department", end=add_days(today(), 30))
+        visible = project_report.visible_employees
+
+        def with_departments():
+            people = visible()
+            for p in people:
+                p.department = {WORKER: "Delivery", IDLE: "Admin"}.get(p.user_id)
+            return people
+
+        with patch.object(project_report, "visible_employees", with_departments):
+            everyone = self.report()
+            delivery = self.report(department="Delivery")
+            nobody = self.report(department="Nowhere")
+        self.assertIn("Delivery", everyone["options"]["departments"])
+        departments = [p["department"] for p in everyone["people"]]
+        self.assertEqual(departments[:2], ["Admin", "Delivery"])
+        self.assertTrue(all(d is None for d in departments[2:]))
+        self.assertEqual([p["user"] for p in delivery["people"]], [WORKER])
+        self.assertIn(project, [r["project"] for r in delivery["projects"]])
+        self.assertEqual((nobody["people"], nobody["projects"]), ([], []))
+
+    def test_the_downloads_carry_the_daily_hours(self):
+        project = self.project("PR Daily", end=add_days(today(), 30))
+        self.work(project)
+        report = run_as_user(
+            HEAD,
+            lambda: project_report.build(
+                project_report.read_filters(
+                    str(self.first), str(self.last), None, None, None, None, None
+                ),
+                daily=True,
+            ),
+        )
+        self.assertEqual(report["daily_hours"][WORKER], {str(self.days[0]): 6})
+        sheet = dict(project_report.excel_sheets(report))["Daily hours"]
+        days = (self.last - self.first).days + 1
+        self.assertEqual(len(sheet[0]), days + 3)
+        wafa = next(r for r in sheet if r[0] == "Wafa Worker")
+        self.assertEqual(wafa[-1], 6)
+        self.assertEqual(wafa[2 + (self.days[0] - self.first).days], 6)
+        html = render_deck(project_report.project_deck(report), "Project Head report")
+        self.assertIn("Daily logged hours", html)
+
     def test_a_backwards_or_too_long_range_is_refused(self):
         with self.assertRaises(frappe.ValidationError):
             run_as_user(
@@ -275,6 +321,7 @@ class TestProjectReport(FrappeTestCase):
                 "Time per person",
                 "Payments",
                 "Team",
+                "Daily hours",
                 "Workload",
                 "Insights",
                 "Tasks in range",
