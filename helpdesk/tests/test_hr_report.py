@@ -266,3 +266,47 @@ class TestHrReport(FrappeTestCase):
         html = render_deck(deck, title)
         self.assertIn("Department: Delivery", html)
         self.assertNotIn("Hours on each project this month", html)
+
+    def test_a_custom_range_covers_its_days_against_as_many_days_before(self):
+        self.work()
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+        d1, d2 = self.days[:2]
+        report = run_as_user(
+            HR, lambda: hr_report.get_report(from_date=str(d1), to_date=str(d2))
+        )
+        self.assertTrue(report["custom"])
+        self.assertEqual((report["first"], report["last"]), (str(d1), str(d2)))
+        # the open task is due after the range ends; the late one was finished after
+        # it, so as the range ended it was still open and overdue
+        p = self.person(report)
+        self.assertEqual(
+            (p["assigned"], p["completed"], p["overdue"], p["hours"]), (2, 1, 1, 4)
+        )
+        days = (d2 - d1).days + 1
+        first, last, _custom = hr_report.report_period(None, str(d1), str(d2))
+        self.assertEqual(
+            hr_report.previous_period(first, last, True),
+            (add_days(d1, -days), add_days(d1, -1)),
+        )
+        self.assertIn(str(d2.year), report["label"])
+
+    def test_a_custom_range_must_be_whole_and_in_order(self):
+        d1, d2 = self.days[:2]
+        for dates in (
+            {"from_date": str(d1)},
+            {"from_date": str(d2), "to_date": str(d1)},
+        ):
+            with self.assertRaises(frappe.ValidationError):
+                run_as_user(HR, lambda dates=dates: hr_report.get_report(**dates))
+
+    def test_the_pdf_follows_a_custom_range(self):
+        self.work()
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+        d1, d2 = self.days[:2]
+        with patch.object(hr_report.slides, "send_deck") as send:
+            run_as_user(
+                HR, lambda: hr_report.export_pdf(from_date=str(d1), to_date=str(d2))
+            )
+        deck, title, filename = send.call_args.args
+        self.assertEqual(filename, f"hr-report-{d1}-to-{d2}")
+        self.assertIn("in the previous period", render_deck(deck, title))

@@ -7,6 +7,10 @@ import type { Tone } from "@/components/tone";
 import type { ReviewCard } from "../ReviewCards.vue";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
+import { ref } from "vue";
+
+/** Whether the report on screen covers a custom range, for how a change is worded. */
+export const customPeriod = ref(false);
 
 export interface Summary {
   /** active Employee records; null when neither the ERP site nor the hub has any */
@@ -143,10 +147,16 @@ export interface Brief {
 }
 
 export interface HrReport {
+  /** the first day's month, for the month picker */
   month: string;
-  previous_month: string;
+  /** a custom date range rather than a calendar month */
+  custom: boolean;
   first: string;
   last: string;
+  /** "December 2026", or "1 Dec – 15 Dec 2026" for a range */
+  label: string;
+  /** the period compared with: the month before, or as many days just before */
+  previous_label: string;
   months: string[];
   /** what the report is narrowed to, and what it can be narrowed to */
   filters: {
@@ -265,7 +275,8 @@ export const AFFORDABILITY: Record<
   loss: { label: __("Loss"), tone: "danger" },
 };
 
-/** A change against last month, for a StatTile: `higherIsBetter` colours it. */
+/** A change against last month (or the period before a custom range), for a
+ * StatTile: `higherIsBetter` colours it. */
 export function change(
   now: number | null,
   before: number | null,
@@ -273,16 +284,20 @@ export function change(
   unit = ""
 ) {
   if (now == null || before == null || now === before) {
-    return before == null
-      ? {}
-      : { deltaText: __("{0}{1} last month", String(before), unit) };
+    return before == null ? {} : { deltaText: beforeText(before, unit) };
   }
   const better = now > before === higherIsBetter;
   return {
     delta: now - before,
-    deltaText: __("{0}{1} last month", String(before), unit),
+    deltaText: beforeText(before, unit),
     deltaTone: (better ? "success" : "danger") as Tone,
   };
+}
+
+function beforeText(before: number, unit: string) {
+  return customPeriod.value
+    ? __("{0}{1} in the previous period", String(before), unit)
+    : __("{0}{1} last month", String(before), unit);
 }
 
 export function taskRows(tasks: TaskItem[]): DrillRow[] {
