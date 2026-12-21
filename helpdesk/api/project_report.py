@@ -27,7 +27,6 @@ from frappe.utils import (
 
 from helpdesk import report_slides as slides
 from helpdesk.amc import AMC, AMC_EXPIRED, CANCELLED, UNDER_AMC
-from helpdesk.support_contracts import ACTIVE
 from helpdesk.api.dm_report import average, pct
 from helpdesk.api.hr_report import (
     ERP_API,
@@ -42,6 +41,7 @@ from helpdesk.api.hr_report import (
 )
 from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
+from helpdesk.support_contracts import ACTIVE
 from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE
 from helpdesk.team_dashboard import assignees
 from helpdesk.work_calendar import counted_to, done_by, period_cutoff
