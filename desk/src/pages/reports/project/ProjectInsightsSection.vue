@@ -2,7 +2,7 @@
   <section class="flex flex-col gap-3" :aria-labelledby="headingId">
     <div class="flex flex-col gap-1">
       <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ __("6. Management insights") }}
+        {{ __("7. Management insights") }}
       </h2>
       <p class="text-p-sm text-ink-gray-6">
         {{

@@ -206,8 +206,13 @@ class TestProjectReport(FrappeTestCase):
             (row["amount"], row["received"], row["outstanding"], row["overdue_amount"]),
             (10000, 4000, 6000, 6000),
         )
-        self.assertEqual(row["payment_status"], "overdue")
-        self.assertEqual(row["to_invoice"], 0)
+        # 4,000 of 10,000 received, the rest invoiced and overdue
+        self.assertEqual(row["payment_status"], "partly_paid")
+        self.assertEqual((row["to_invoice"], row["pending_amount"]), (0, 6000))
+        self.assertEqual(
+            (report["summary"]["fully_paid"], report["summary"]["pending_payments"]),
+            (0, 1),
+        )
         self.assertTrue(any("overdue" in reason for reason in row["attention"]))
         self.assertEqual(report["summary"]["overdue_payments"], 1)
         self.assertEqual(report["currency"], "INR")
@@ -311,17 +316,28 @@ class TestProjectReport(FrappeTestCase):
         self.assertEqual(attention["tone"], "danger")
         self.assertTrue(all(r["drill"] for c in report["insights"] for r in c["rows"]))
 
-    def test_projects_under_amc_and_with_their_amc_expired(self):
+    def test_the_amc_overview(self):
         customer = "PR AMC Client"
         create_customer(customer)
         running = make_customer_project(customer, "PR AMC running")
         ended = make_customer_project(customer, "PR AMC ended")
+        by_hand = make_customer_project(customer, "PR AMC by hand")
         make_support_contract(
             customer,
             add_days(today(), -30),
             add_days(today(), 300),
             project=running,
             contract_name="Running AMC",
+            contract_value=80000,
+        )
+        # the ended project's AMC was renewed once, then not again
+        make_support_contract(
+            customer,
+            add_days(today(), -800),
+            add_days(today(), -401),
+            project=ended,
+            contract_name="First AMC",
+            contract_value=50000,
         )
         make_support_contract(
             customer,
@@ -329,28 +345,38 @@ class TestProjectReport(FrappeTestCase):
             add_days(today(), -35),
             project=ended,
             contract_name="Ended AMC",
+            contract_value=60000,
         )
+        # under AMC by hand, with no contract: counted, but not as active
+        frappe.db.set_value("Project", by_hand, "amc_status", "Under AMC")
         # a completed project still needs attention once its AMC has expired
         frappe.db.set_value("Project", ended, "status", "Completed")
         report = self.report(customer=customer)
-        self.assertEqual(
-            (report["summary"]["under_amc"], report["summary"]["amc_expired"]), (1, 1)
-        )
-        self.assertEqual(report["summary"]["attention"], 1)
+        s = report["summary"]
+        self.assertEqual((s["under_amc"], s["active_amc"], s["amc_expired"]), (2, 1, 1))
+        currency = frappe.db.get_default("currency")
+        self.assertEqual(s["amc_revenue"], [{"currency": currency, "amount": 190000}])
+        self.assertEqual(s["attention"], 1)
         self.assertTrue(
             self.row(report, ended)["attention"][0].startswith("AMC expired")
         )
         self.assertEqual(self.row(report, running)["attention"], [])
         row = self.row(report, ended)
         self.assertEqual(row["amc_status"], "AMC Expired")
-        self.assertEqual(row["amc"]["contract_name"], "Ended AMC")
-        self.assertEqual(row["amc"]["days_left"], -35)
-        self.assertEqual(self.row(report, running)["amc"]["days_left"], 300)
-        # the PDF names the expired one, with its last contract
+        self.assertEqual(
+            (row["amc"]["contract_name"], row["amc"]["days_left"]), ("Ended AMC", -35)
+        )
+        self.assertEqual((row["amc"]["value"], row["amc"]["revenue"]), (60000, 110000))
+        self.assertFalse(row["amc"]["running"])
+        self.assertTrue(self.row(report, running)["amc"]["running"])
+        self.assertIsNone(self.row(report, by_hand)["amc"])
+        # the PDF's AMC slides: each project's latest contract
         html = render_deck(project_report.project_deck(report), "Project Head report")
-        self.assertIn("AMC expired", html)
-        self.assertIn("Ended AMC", html)
-        self.assertNotIn("Running AMC", html)
+        for text in ("AMC overview", "AMC-wise details", "Ended AMC", "Running AMC"):
+            self.assertIn(text, html)
+        self.assertNotIn("First AMC", html)
+        amc_sheet = dict(project_report.excel_sheets(report))["AMC"]
+        self.assertEqual(len(amc_sheet), 4)
 
     def test_the_downloads(self):
         project = self.project("PR Download", end=add_days(today(), 30))
@@ -364,6 +390,7 @@ class TestProjectReport(FrappeTestCase):
                 "Projects",
                 "Time per person",
                 "Payments",
+                "AMC",
                 "Team",
                 "Daily hours",
                 "Workload",

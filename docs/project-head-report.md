@@ -54,16 +54,8 @@ Each project gets one report status (`state_of`), so the counts add up to the to
 | Active | any other open project |
 
 Tiles: total, each status, **need attention**, **over estimate** (more hours logged than
-its tasks' estimates), **overdue payments**, **under AMC** and **AMC expired**. Each tile
-opens the projects behind it.
-
-**AMC** (2026-12-21): the two AMC tiles count the projects by their AMC status
-(`Project.amc_status`, kept in step with their AMC contracts: docs/support-contracts.md, *AMC
-on projects*). Each project row carries `amc_status` and `amc`, its AMC contract that ends
-last, cancelled ones left out (`amc_contracts`): contract, start, end and `days_left` (below 0
-once ended); `amc` is null for a status set by hand with no contract. The tiles' panels list
-the projects with the client, contract and manager, and when the AMC ends or ended (an AMC
-ending within 7 days in the warning colour); a project's panel has an AMC line.
+its tasks' estimates) and **overdue payments**. Each tile opens the projects behind it.
+The AMC counts have their own section (*4. AMC overview*).
 
 ## 2. Project-wise performance
 
@@ -73,18 +65,54 @@ pending / overdue, completion % (done ÷ tasks), estimated vs actual hours (red 
 hours in the range. A project opens its facts, the time each person ever gave it (and in
 the range), its overdue tasks and its invoices, with **Download this project's report**.
 
-## 3. Project financial overview
+## 3. Payment & collection overview
 
-From the ERP site: project amount (the quotation), received, outstanding, still to invoice
-(a fixed price less what is invoiced; monthly projects are invoiced month by month), the
-payment status and the next due date. A project with no invoice yet has no invoiced,
+Requirement (2026-12-21): fully paid and pending payment projects, the total received and
+pending, and per project the quotation, received, pending and a status of Fully paid /
+Partially paid / Pending.
+
+From the ERP site: project amount (the quotation), invoiced, received, outstanding (invoiced
+and unpaid), overdue, still to invoice (a fixed price less what is invoiced; monthly projects
+are invoiced month by month) and the next due date. **Pending** (`pending_amount`) is what is
+still to collect against the quotation: outstanding plus still to invoice; it is unknown ("—")
+for a monthly project not invoiced yet. A project with no invoice yet has no invoiced,
 received, outstanding or overdue figure: they read "—", not ₹0.00, and so does a total tile
-when no project has the figure (2026-12-15). Payment status (`payment_figures`): **Overdue** (an
-invoice owed past its due date), **Paid**, **Partly paid**, **Unpaid**, **Not invoiced
-yet** (a quotation, no invoice). On an older ERP site or a refusal every figure is N/A
-with the reason, never 0.
+when no project has the figure (2026-12-15).
 
-## 4. Individual team performance
+Payment status (`payment_figures`), against the quotation: **Fully paid** (nothing pending),
+**Partially paid** (something received, something pending), **Pending** (nothing received
+yet); none without a quotation or an invoice. Overdue money isn't a status: the pending
+figure says "₹… overdue" under it, in red, and it counts in *Overdue payments*.
+
+Tiles: **fully paid projects**, **pending payment projects** (`pending_payments`: something
+pending), quotation total, **total amount received**, **total pending amount**, overdue. The
+table: quotation, received, pending, payment status, next due. On an older ERP site or a
+refusal every figure is N/A with the reason, never 0.
+
+## 4. AMC overview
+
+Requirement (2026-12-21): total, active and expired AMC projects, AMC revenue, and per
+project its AMC start, expiry and amount. As of today, whatever the range.
+
+- From the project's AMC status (`Project.amc_status`, kept in step with its AMC contracts:
+  docs/support-contracts.md, *AMC on projects*) and its AMC contracts, cancelled ones left out
+  (`amc_contracts`). Each project row carries `amc_status` and `amc` (`amc_figures`), from its
+  contract that ends last: contract, start, end, `days_left` (below 0 once ended), `running`
+  (Active and today in its dates), `value` (its contract value), `revenue` (the value of all
+  its AMC contracts, renewals included) and `currency` (the contract's, else the site's
+  default). `amc` is null for a status set by hand with no contract.
+- Tiles: **total AMC projects** (under AMC), **active AMC projects** (under AMC with a contract
+  running today; a status set by hand, or a contract still to start, isn't active),
+  **expired AMC projects**, **AMC revenue** (`amc_revenue`: the contracts' value, a total per
+  currency, joined with "+" when there are several). Each opens its projects; revenue lists
+  them by value.
+- **AMC-wise details**: each project with an AMC status, expired first, then by expiry:
+  client, latest contract, start, expiry, amount and status (Expired, N days ago; Active, ends
+  in N days, in the warning colour within 7 days; Under AMC with no contract running).
+- An expired AMC makes a project need attention (*7. Management insights*). A project's
+  panel has an AMC line.
+
+## 5. Individual team performance
 
 The HR report's person row for the range (projects, tasks, done, pending, overdue, on time,
 late, completion %, hours, overtime, workload) plus **estimated vs actual**: the estimated
@@ -101,7 +129,7 @@ When the report is narrowed (any filter, or a Project Manager's own projects), t
 tasks and hours are those on the kept projects, and only people with work on them are
 listed; a person's overtime stays theirs (it belongs to their day, not a project).
 
-## 5. Team workload & contribution
+## 6. Team workload & contribution
 
 `workload_analysis`: most and fewest hours (top 3, fewest only with more than 3 people),
 most projects, **excessive workload** (the HR report's "high": 1.5× the team's average
@@ -110,7 +138,7 @@ or less, or hours logged with no task due; someone with neither isn't on project
 isn't offered), **frequent overdue** (3+ overdue tasks). The distribution shows each
 person's tasks and hours side by side.
 
-## 6. Management insights
+## 7. Management insights
 
 Three cards of figures (`insights`, shown with the shared `ReviewCards`), each row opening
 the projects, people or tasks behind it:
@@ -130,7 +158,7 @@ expired on …", 2026-12-21): its AMC mostly runs after the project is completed
 reason doesn't wait for the project to be open. The reasons are listed under the cards. The numbers come from the backend (`thresholds`),
 so the page's wording follows them.
 
-## 7. Filters and downloads
+## 8. Filters and downloads
 
 - Period: today, this week (Monday to Sunday), this month (default), custom dates (at most
   a year). Filters: project status (the report statuses above), project, client, team
@@ -141,19 +169,20 @@ so the page's wording follows them.
   or assigned a task); like any filter, the team's tasks and hours are then those on the
   kept projects. It is offered only when someone on the visible projects has a department.
 - **Download PDF** and **Excel** download the report as shown. Excel has a sheet per
-  section (Summary, Projects, Time per person, Payments, Team, Daily hours, Workload,
-  Insights, Tasks in range), money as numbers; the Projects sheet has each project's AMC
-  status, AMC contract and its end date; it is written with openpyxl because Frappe's `make_xlsx` saves
+  section (Summary, Projects, Time per person, Payments, AMC, Team, Daily hours, Workload,
+  Insights, Tasks in range), money as numbers; Payments has each project's pending amount,
+  AMC each AMC project's status, latest contract, dates, days left, amount and all its AMC
+  contracts' value; it is written with openpyxl because Frappe's `make_xlsx` saves
   a write-only workbook after its first sheet.
 - The PDF is a 16:9 slide deck on the company letterhead (`project_deck`). Slides: the cover
-  with the filters; the summary cards, five to a row, under AMC and AMC expired among them
-  (a status at 0 stays grey); projects by status (a ring) beside the open projects least
-  done first; the projects that need attention, with why; **AMC expired** (only when a
-  project's AMC has expired: each with its client, manager, last AMC contract, its start
-  and end, and the days since it ended; `amc_expired_slide`); project-wise performance; actual against estimated hours and the range's hours by
-  project (bars); with the ERP site's answer, invoiced money (received, due, overdue) and
-  what each project still owes, then payments by project, otherwise a slide saying why
-  payments are missing; the team (tasks done and hours, bars) and its table; the workload
+  with the filters; the summary cards (a status at 0 stays grey); projects by status (a
+  ring) beside the open projects least done first; the projects that need attention, with
+  why; project-wise performance; actual against estimated hours and the range's hours by
+  project (bars); with the ERP site's answer, the payment & collection cards (fully paid and
+  pending payment projects, total received and pending), invoiced money (received, due,
+  overdue) and what each project still owes, then payments by project (quotation, invoiced,
+  received, pending, overdue, status, next due), otherwise a slide saying why payments are
+  missing; the AMC overview cards and the AMC-wise details (`amc_slides`); the team (tasks done and hours, bars) and its table; the workload
   findings; the management insight cards. The team slides are followed by the daily
   hours, a week (Monday to Sunday, within the range) to a table, with only those who
   logged time that week.

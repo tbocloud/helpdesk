@@ -108,16 +108,16 @@
 
         <div
           v-else-if="report.loading && !data"
-          class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6"
+          class="grid grid-cols-2 gap-3 lg:grid-cols-5"
           aria-busy="true"
         >
           <div
-            v-for="i in 12"
+            v-for="i in 10"
             :key="i"
             class="h-28 animate-pulse rounded-xl bg-surface-gray-3"
           />
           <div
-            class="col-span-full h-72 animate-pulse rounded-xl bg-surface-gray-3"
+            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3 lg:col-span-5"
           />
         </div>
 
@@ -142,6 +142,12 @@
             :report="data"
             :projects="data.projects"
             @drill="openProject"
+          />
+          <ProjectAmcSection
+            v-if="shows('amc')"
+            :report="data"
+            @drill="openAmc"
+            @project="openProject"
           />
           <ProjectTeamSection
             v-if="shows('team')"
@@ -212,6 +218,7 @@ import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideSheet from "~icons/lucide/sheet";
 import { taskRows, type TaskItem } from "./hr/hrReport";
+import ProjectAmcSection from "./project/ProjectAmcSection.vue";
 import ProjectFinanceSection from "./project/ProjectFinanceSection.vue";
 import ProjectInsightsSection from "./project/ProjectInsightsSection.vue";
 import ProjectListSection from "./project/ProjectListSection.vue";
@@ -224,7 +231,8 @@ import ProjectTeamSection, {
 } from "./project/ProjectTeamSection.vue";
 import ProjectWorkloadSection from "./project/ProjectWorkloadSection.vue";
 import {
-  AMC,
+  amcRevenueText,
+  amcState,
   dateText,
   moneyText,
   PAYMENT,
@@ -232,6 +240,7 @@ import {
   rangeText,
   STATE,
   STATES,
+  type AmcDrill,
   type Filters,
   type InsightDrill,
   type ProjectReport,
@@ -244,6 +253,7 @@ const SECTIONS = [
   "summary",
   "projects",
   "finance",
+  "amc",
   "team",
   "workload",
   "insights",
@@ -416,6 +426,13 @@ const sectionOptions = computed(() => [
   },
   { value: "finance", label: __("Payments") },
   {
+    value: "amc",
+    label: __("AMC"),
+    count: data.value
+      ? data.value.summary.under_amc + data.value.summary.amc_expired
+      : null,
+  },
+  {
     value: "team",
     label: __("Team"),
     count: data.value?.people.length ?? null,
@@ -517,7 +534,6 @@ function openSummary(what: SummaryDrill) {
   if (what === "attention") return openInsight("attention");
   if (what === "over_estimate") return openInsight("over_estimate");
   if (what === "overdue_payments") return openInsight("overdue_payments");
-  if (what === "under_amc" || what === "amc_expired") return openAmc(what);
   const rules: Record<string, string> = {
     total: __("Every project you can see that matches the filters."),
     active: __("Open, within its dates, and work has started."),
@@ -544,52 +560,91 @@ function openSummary(what: SummaryDrill) {
   );
 }
 
-/** When a project's AMC contract ends or ended; "—" without one. */
-function amcEndText(p: ProjectRow) {
-  const days = p.amc?.days_left;
-  if (!p.amc?.end || days == null) return "—";
-  if (days < 0)
-    return __("ended {0}, {1} days ago", dateText(p.amc.end), String(-days));
-  if (days === 0) return __("ends today, {0}", dateText(p.amc.end));
-  return __("ends {0}, in {1} days", dateText(p.amc.end), String(days));
-}
-
-function openAmc(what: "under_amc" | "amc_expired") {
+function openAmc(what: AmcDrill) {
   const d = data.value!;
-  const expired = what === "amc_expired";
+  const s = d.summary;
+  const views: Record<
+    AmcDrill,
+    {
+      title: string;
+      value: string;
+      tag: string;
+      rule: string;
+      pick: (p: ProjectRow) => boolean;
+    }
+  > = {
+    under_amc: {
+      title: __("Total AMC projects"),
+      value: String(s.under_amc),
+      tag: __("projects"),
+      rule: __("Projects under AMC now, with a contract running or not."),
+      pick: (p) => p.amc_status === "Under AMC",
+    },
+    active_amc: {
+      title: __("Active AMC projects"),
+      value: String(s.active_amc),
+      tag: __("projects"),
+      rule: __(
+        "Under AMC, with an Active AMC contract whose dates include today."
+      ),
+      pick: (p) => p.amc_status === "Under AMC" && !!p.amc?.running,
+    },
+    amc_expired: {
+      title: __("Expired AMC projects"),
+      value: String(s.amc_expired),
+      tag: __("projects"),
+      rule: __(
+        "Projects whose AMC contracts have all ended: talk to the client about renewing."
+      ),
+      pick: (p) => p.amc_status === "AMC Expired",
+    },
+    amc_revenue: {
+      title: __("AMC revenue"),
+      value: amcRevenueText(s.amc_revenue),
+      tag: __("AMC contracts"),
+      rule: __(
+        "The value of the projects' AMC contracts, renewals included; cancelled ones left out."
+      ),
+      pick: (p) => !!p.amc?.revenue,
+    },
+  };
+  const view = views[what];
+  const revenue = what === "amc_revenue";
   const list = d.projects
-    .filter((p) => p.amc_status === (expired ? "AMC Expired" : "Under AMC"))
-    .sort((a, b) => (a.amc?.end ?? "").localeCompare(b.amc?.end ?? ""));
-  openList(
-    expired ? __("AMC expired") : __("Under AMC"),
-    count(
-      list.length,
-      __("projects"),
-      expired
-        ? __(
-            "Projects whose AMC contracts have all ended: talk to the client about renewing."
-          )
-        : __("Projects with an AMC contract running now.")
-    ),
-    __("The projects"),
-    list.map((p) => ({
-      key: p.project,
-      title: p.project_name,
-      meta: [
-        p.customer,
-        p.amc?.contract_name ?? __("No AMC contract"),
-        p.manager_name,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      value: amcEndText(p),
-      tone: (expired
-        ? "danger"
-        : (p.amc?.days_left ?? Infinity) <= 7
-        ? "warning"
-        : "neutral") as Tone,
-    }))
-  );
+    .filter(view.pick)
+    .sort((a, b) =>
+      revenue
+        ? (b.amc?.revenue ?? 0) - (a.amc?.revenue ?? 0)
+        : (a.amc?.end ?? "").localeCompare(b.amc?.end ?? "")
+    );
+  show({
+    title: view.title,
+    subtitle: __("As of today"),
+    metric: { value: view.value, tag: view.tag, rule: view.rule },
+    lists: [
+      {
+        title: __("The projects"),
+        rows: list.map((p) => {
+          const state = amcState(p);
+          return {
+            key: p.project,
+            title: p.project_name,
+            meta: [
+              p.customer,
+              p.amc?.contract_name ?? __("No AMC contract"),
+              revenue ? "" : state.note,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            value: revenue
+              ? moneyText(p.amc?.revenue, p.amc?.currency ?? null)
+              : state.label,
+            tone: revenue ? ("neutral" as Tone) : state.tone,
+          };
+        }),
+      },
+    ],
+  });
 }
 
 function openProject(name: string) {
@@ -629,17 +684,18 @@ function openProject(name: string) {
       ? [
           [
             __("AMC"),
-            [AMC[p.amc_status].label, p.amc?.contract_name, amcEndText(p)]
-              .filter((x) => x && x !== "—")
+            [amcState(p).label, p.amc?.contract_name, amcState(p).note]
+              .filter(Boolean)
               .join(" · "),
           ],
         ]
       : []),
     ...(d.erp.available
       ? [
-          [__("Project amount"), money(p.amount)],
+          [__("Quotation amount"), money(p.amount)],
           [__("Received"), money(p.received)],
-          [__("Outstanding"), money(p.outstanding)],
+          [__("Pending"), money(p.pending_amount)],
+          [__("Overdue"), money(p.overdue_amount)],
           [
             __("Payment status"),
             p.payment_status ? PAYMENT[p.payment_status].label : "—",
@@ -861,21 +917,23 @@ function openInsight(what: InsightDrill) {
       );
     },
     pending_payments: () => {
-      const list = d.projects.filter((p) => p.outstanding);
+      const list = d.projects.filter((p) => p.pending_amount);
       openList(
         __("Projects with payments pending"),
         count(
           list.length,
           __("projects"),
           d.erp.available
-            ? __("Projects with an invoice not fully paid yet.")
+            ? __(
+                "Projects with money still to collect against their quotation: invoiced and unpaid, or not invoiced yet."
+              )
             : __(
                 "Payments come from the ERP site, which didn't answer: {0}",
                 d.erp.reason ?? ""
               )
         ),
         __("The projects"),
-        projectRows(list, (p) => money(p.outstanding))
+        projectRows(list, (p) => money(p.pending_amount))
       );
     },
     frequent_overdue: () =>

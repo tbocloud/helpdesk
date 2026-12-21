@@ -12,9 +12,7 @@
         }}
       </p>
     </div>
-    <div
-      class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6"
-    >
+    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
       <StatTile
         v-for="tile in tiles"
         :key="tile.key"
@@ -39,8 +37,6 @@ import LucideFolderKanban from "~icons/lucide/folder-kanban";
 import LucideHourglass from "~icons/lucide/hourglass";
 import LucidePlay from "~icons/lucide/play";
 import LucideReceipt from "~icons/lucide/receipt";
-import LucideShieldCheck from "~icons/lucide/shield-check";
-import LucideShieldX from "~icons/lucide/shield-x";
 import LucideTimer from "~icons/lucide/timer";
 import { STATE, type ProjectReport, type State } from "./projectReport";
 
@@ -49,9 +45,7 @@ export type SummaryDrill =
   | "total"
   | "attention"
   | "over_estimate"
-  | "overdue_payments"
-  | "under_amc"
-  | "amc_expired";
+  | "overdue_payments";
 
 const props = defineProps<{ report: ProjectReport }>();
 const emit = defineEmits<{ drill: [what: SummaryDrill] }>();
@@ -100,14 +94,6 @@ const tiles = computed(() => {
           : __("needs the ERP site"),
       }
     ),
-    tile("under_amc", __("Under AMC"), s.under_amc, LucideShieldCheck, {
-      sub: __("with an AMC running"),
-    }),
-    tile("amc_expired", __("AMC expired"), s.amc_expired, LucideShieldX, {
-      iconTone: s.amc_expired ? "danger" : "neutral",
-      valueTone: s.amc_expired ? "danger" : "neutral",
-      sub: __("to renew with the client"),
-    }),
   ];
 });
 </script>
