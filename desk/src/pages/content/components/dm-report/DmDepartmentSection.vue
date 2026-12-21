@@ -76,7 +76,7 @@
         <p class="mt-auto text-xs text-ink-gray-5">
           {{
             __(
-              "The average of the parts that have numbers this month. The delivery score counts a post on time as 100, late as 60, missed as 0, less 10 for each change the client asked for."
+              "The average of the parts that have numbers in this period. The delivery score counts a post on time as 100, late as 60, missed as 0, less 10 for each change the client asked for."
             )
           }}
         </p>
@@ -106,7 +106,9 @@ import LucideVideo from "~icons/lucide/video";
 import LucideWallet from "~icons/lucide/wallet";
 import { pctText, scoreTone } from "../../../performance/performanceMeta";
 import {
+  beforeText,
   countText,
+  customPeriod,
   moneyText,
   type DepartmentNumbers,
   type DmReport,
@@ -128,7 +130,8 @@ const scoreId = useId();
 const pct = (part: number, whole: number) =>
   whole ? Math.round((part * 100) / whole) : null;
 
-/** "12 last month", with the arrow StatTile draws from the sign. */
+/** "12 last month" (or "in the previous period"), with the arrow StatTile draws from
+ * the sign. */
 function change(
   key: keyof DepartmentNumbers | ((d: DepartmentNumbers) => number)
 ) {
@@ -137,7 +140,7 @@ function change(
   const before = read(props.department.previous);
   return {
     delta: read(props.department) - before,
-    deltaText: __("{0} last month", countText(before)),
+    deltaText: beforeText(countText(before)),
   };
 }
 
@@ -187,7 +190,7 @@ const tiles = computed(() => {
       label: __("Tasks assigned"),
       drill: { what: "tasks", title: __("Tasks assigned") } as DrillSpec,
       value: countText(t.assigned),
-      sub: __("due this month"),
+      sub: __("due in this period"),
       icon: LucideClipboardList,
       ...change((x) => x.tasks.assigned),
     },
@@ -227,7 +230,7 @@ const tiles = computed(() => {
         title: __("Pending tasks"),
       } as DrillSpec,
       value: countText(t.pending),
-      sub: __("not completed as the month ended"),
+      sub: __("not completed as the period ended"),
       icon: LucideHourglass,
       iconTone: "info",
       ...change((x) => x.tasks.pending),
@@ -250,7 +253,7 @@ const tiles = computed(() => {
       label: __("Team productivity"),
       drill: { what: "tasks", title: __("Tasks assigned") } as DrillSpec,
       value: pctText(d.productivity_pct),
-      sub: __("of the month's tasks completed"),
+      sub: __("of the period's tasks completed"),
       icon: LucideGauge,
       meter: d.productivity_pct,
       tone:
@@ -259,18 +262,21 @@ const tiles = computed(() => {
         d.productivity_pct != null && d.previous.productivity_pct != null
           ? d.productivity_pct - d.previous.productivity_pct
           : null,
-      deltaText: __("{0} last month", pctText(d.previous.productivity_pct)),
+      deltaText: beforeText(pctText(d.previous.productivity_pct)),
     },
     kindTile("poster", __("Posters delivered"), LucideImage),
     kindTile("reel", __("Reels delivered"), LucideClapperboard),
     kindTile("video", __("Videos delivered"), LucideVideo),
     {
       label: __("Monthly ad spend"),
-      drill: { what: "boosts", title: __("Boosts this month") } as DrillSpec,
+      drill: {
+        what: "boosts",
+        title: __("Boosts in this period"),
+      } as DrillSpec,
       value: moneyText(d.ad_spend),
       sub: __("Meta boosts"),
       icon: LucideWallet,
-      deltaText: __("{0} last month", moneyText(d.previous.ad_spend)),
+      deltaText: beforeText(moneyText(d.previous.ad_spend)),
     },
     {
       label: __("Department expenses"),
@@ -300,10 +306,25 @@ const tiles = computed(() => {
 const scoreChange = computed(() => {
   const now = props.department.score;
   const before = props.department.previous.score;
-  if (before == null) return __("No score last month");
-  if (now == null) return __("{0} last month", String(before));
+  const custom = customPeriod.value;
+  if (before == null)
+    return custom
+      ? __("No score for the previous period")
+      : __("No score last month");
+  if (now == null) return beforeText(String(before));
   const diff = now - before;
-  if (!diff) return __("Same as last month ({0})", String(before));
+  if (!diff)
+    return custom
+      ? __("Same as the previous period ({0})", String(before))
+      : __("Same as last month ({0})", String(before));
+  if (custom)
+    return diff > 0
+      ? __("Up {0} on the previous period ({1})", String(diff), String(before))
+      : __(
+          "Down {0} on the previous period ({1})",
+          String(-diff),
+          String(before)
+        );
   return diff > 0
     ? __("Up {0} on last month ({1})", String(diff), String(before))
     : __("Down {0} on last month ({1})", String(-diff), String(before));

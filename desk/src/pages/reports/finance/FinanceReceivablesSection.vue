@@ -19,7 +19,7 @@
     </div>
 
     <h2 :id="forecastId" class="text-lg font-semibold text-ink-gray-9">
-      {{ __("3. Expected collections this month") }}
+      {{ __("3. Expected collections in this period") }}
     </h2>
     <div
       class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
@@ -35,7 +35,7 @@
         :rows="report.forecast"
         :currency="report.currency"
         :caption="__('Expected collections')"
-        :empty="__('No collections are expected this month.')"
+        :empty="__('No collections are expected in this period.')"
       />
     </div>
   </section>
@@ -49,7 +49,6 @@ import {
   BUCKET_LABELS,
   BUCKETS,
   COLUMNS,
-  monthLabel,
   moneyText,
   receivableRows,
   type Column,
@@ -94,7 +93,7 @@ function openClient(row: Row) {
     title: r.customer_name || r.customer,
     subtitle: [
       r.customer_name && r.customer_name !== r.customer ? r.customer : null,
-      __("Statement for {0}", monthLabel(props.report.month)),
+      __("Statement for {0}", props.report.label),
     ]
       .filter(Boolean)
       .join(" · "),
@@ -109,7 +108,7 @@ function openClient(row: Row) {
     ],
     columns: COLUMNS.invoices,
     rows: props.report.invoices.filter((i) => i.customer === r.customer),
-    empty: __("No invoice to this client this month."),
+    empty: __("No invoice to this client in this period."),
   });
 }
 </script>

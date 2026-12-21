@@ -1,6 +1,7 @@
 # Finance monthly report
 
-The Finance department's report for one month, against the month before, with a PDF.
+The Finance department's report for one month (or a custom date range), against the
+period before, with a PDF.
 Page: **Reports → Finance report** (`/reports/finance`, route `FinanceReport`), next to the
 Digital Marketing and HR reports in the sidebar.
 
@@ -17,9 +18,9 @@ Digital Marketing and HR reports in the sidebar.
 
 ## Where the numbers come from
 
-`helpdesk.api.finance_report.get_report(month)` calls TBO Smart's
+`helpdesk.api.finance_report.get_report(month, from_date, to_date)` calls TBO Smart's
 `tbo_smart.api.hub_reports.get_finance_report(from_date, to_date, acting_user)` (TBO Smart
-`docs/hub-leads-api.md`) twice: for the month and for the month before. Through
+`docs/hub-leads-api.md`) twice: for the period and for the period before. Through
 `call_if_deployed`: an ERP site whose TBO Smart is older answers
 `{available: false, message}` quietly (no toast), and the page says the ERP site needs the
 latest TBO Smart.
@@ -68,9 +69,30 @@ on the quotation), with the lead ID under it.
 Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_90`,
 `90_plus`, from `tbo_smart.api.finance.receivables.BUCKETS`).
 
+## Custom date range (2026-12-20)
+
+The month picker ends with **Custom dates**, which shows *From* and *To* date fields, as on
+the HR and Project reports (query `?month=custom&from=YYYY-MM-DD&to=YYYY-MM-DD`).
+`get_report` / `export_pdf` take `from_date` and `to_date` in place of `month`. The period
+helpers are shared with the HR report in `helpdesk/api/dm_report.py`:
+
+- `report_period` refuses a half range, a reversed one, one that hasn't started yet, or one
+  over 366 days (the ERP site takes at most a year too). The page doesn't ask while the
+  range is incomplete or reversed, and says so beside the fields.
+- The ERP site is asked for the range and for the **same number of days just before**
+  (`previous_period`): 1–15 Nov against 17–31 Oct. A month is still set against the month
+  before. The ERP side needs no change: it already counts any `from_date`–`to_date`.
+- Budgets: the ERP site sends each category's budget as a twelfth of the year's. For a
+  range the hub scales it to the range's days (`scale_budgets`, days ÷ 30.44), so *Against
+  budget* compares like with like.
+- `label` / `previous_label` name the periods ("November 2026", "1 Nov – 15 Nov 2026") on the
+  page, panels, review and PDF. In a range the cards say "… in the previous period" and the
+  panels name the earlier dates. Fixed wording says "in this period" for both.
+- The PDF is named `finance-report-<from>-to-<to>.pdf`.
+
 ## Sections
 
-1. **Monthly financial summary**: quotation value, invoices raised, amount invoiced,
+1. **Financial summary**: quotation value, invoices raised, amount invoiced,
    advances, amount collected (with its share of the month's invoicing), outstanding,
    expected collections, expenses, payroll, payables, net cash flow, cash and bank
    (closing, with opening). Every card has an ⓘ hint (`StatTile`'s `hint`) saying where
@@ -80,7 +102,8 @@ Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_9
 2. **Receivables and collections by client**: invoiced, collected, outstanding, overdue,
    each ageing bucket and the oldest due date; a client opens its statement (its figures
    and the month's invoices to it). Follow-up dates and remarks: not available.
-3. **Expected collections this month**: the invoices due this month and their amounts.
+3. **Expected collections in this period**: the invoices due in the period and their
+   amounts.
 4. **Quotations and invoices**: the counts and values by status group; each opens its
    rows. Proforma / advance invoices: not available.
 5. **Payroll**: by department (employees, gross, net); by person only with the ERP site's
@@ -92,8 +115,8 @@ Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_9
 7. **Payables and upcoming payments**: unpaid supplier bills.
 8. **Cash flow and financial position**: opening, in, out, net, closing, by cash/bank
    account. What each payment was for and other income: not available.
-9. **Monthly finance review**: a report, not prose — four cards, each a table of this
-   month against last month (`finance_report.review()`):
+9. **Finance review**: a report, not prose — four cards, each a table of this period
+   against the one before (`finance_report.review()`):
    - *Revenue and collections*: invoiced, invoices raised, collected, the collection rate,
      advances.
    - *Receivables*: owed by clients, clients owing, clients more than 60 days overdue, the
@@ -117,7 +140,7 @@ Receivable ageing uses the ERP site's buckets (`not_due`, `0_30`, `31_60`, `61_9
 
 ## PDF
 
-`export_pdf(month)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `finance_deck` in
+`export_pdf(month, from_date, to_date)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `finance_deck` in
 `helpdesk/api/finance_report.py`. Slides: the cover; the twelve summary cards; receivables
 (a ring of what is owed by age, money-worded, beside the largest balances); receivables by
 client; expected collections; quotations and invoices (a ring each, by status); the month's
@@ -130,7 +153,9 @@ account); the review cards. Amounts on cards and bars are in whole units.
 
 - `helpdesk/api/finance_report.py`: access, the ERP call, status groups, the review, the deck.
 - `helpdesk/tests/test_finance_report.py` (FakeCRM); `make_finance_report` in
-  `helpdesk/test_utils.py` is one month's ERP answer.
+  `helpdesk/test_utils.py` is one month's ERP answer. Tests cover a custom range (the
+  dates asked, the period before, scaled budgets, refusing a half, reversed or over-long
+  range, its PDF).
 - `desk/src/pages/reports/FinanceReport.vue`; `desk/src/pages/reports/finance/`:
   `financeReport.ts` (types, columns, formatting), `FinanceTable.vue` (rows as a table, or
   cards on phones), `FinanceTile.vue` (a `StatTile` that opens its rows), one component per

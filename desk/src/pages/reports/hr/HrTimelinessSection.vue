@@ -73,7 +73,7 @@
           <tbody>
             <tr v-if="!group.rows.length">
               <td colspan="5" class="px-4 py-8 text-center text-ink-gray-6">
-                {{ __("No tasks this month.") }}
+                {{ __("No tasks in this period.") }}
               </td>
             </tr>
             <tr
@@ -224,7 +224,7 @@ const lists = computed(() => [
     key: "on_time" as const,
     title: __("Completed on time"),
     tasks: props.timeliness.on_time,
-    empty: __("No task was completed on time this month."),
+    empty: __("No task was completed on time in this period."),
   },
 ]);
 </script>

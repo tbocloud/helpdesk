@@ -57,7 +57,7 @@
           v-if="!busy.length"
           class="py-6 text-center text-p-sm text-ink-gray-6"
         >
-          {{ __("No tasks this month.") }}
+          {{ __("No tasks in this period.") }}
         </p>
         <ul v-else class="flex flex-col gap-2">
           <li
@@ -147,7 +147,7 @@
           class="px-4 pb-2 pt-3 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-ink-gray-7"
         >
           {{
-            __("Previous month vs this month")
+            __("{0} vs {1}", report.previous_label, report.label)
           }}
         </caption>
         <thead class="border-y border-outline-gray-2 bg-surface-gray-1">
@@ -156,10 +156,10 @@
               {{ __("Measure") }}
             </th>
             <th scope="col" class="px-3 text-right font-medium">
-              {{ monthLabel(previousMonth) }}
+              {{ report.previous_label }}
             </th>
             <th scope="col" class="px-3 pr-4 text-right font-medium">
-              {{ monthLabel(month) }}
+              {{ report.label }}
             </th>
           </tr>
         </thead>
@@ -194,7 +194,6 @@ import { __ } from "@/translation";
 import { computed, useId } from "vue";
 import {
   change,
-  monthLabel,
   numberText,
   pctText,
   WORKLOAD,
@@ -213,8 +212,6 @@ const workloadId = useId();
 
 const s = computed(() => props.report.summary);
 const p = computed(() => props.report.previous);
-const month = computed(() => props.report.month);
-const previousMonth = computed(() => props.report.previous_month);
 
 const busy = computed(() =>
   props.report.people
@@ -234,7 +231,7 @@ const lists = computed(() => [
     key: "support",
     title: __("Employees requiring support"),
     people: props.report.highlights.support,
-    empty: __("No one is behind this month."),
+    empty: __("No one is behind in this period."),
   },
 ]);
 

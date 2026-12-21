@@ -1,7 +1,7 @@
 <template>
   <section class="flex flex-col gap-3" :aria-labelledby="headingId">
     <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-      {{ __("1. Monthly financial summary") }}
+      {{ __("1. Financial summary") }}
     </h2>
     <div
       class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
@@ -36,7 +36,6 @@ import LucideWallet from "~icons/lucide/wallet";
 import FinanceTile from "./FinanceTile.vue";
 import {
   COLUMNS,
-  monthLabel,
   moneyText,
   pct,
   receivableRows,
@@ -52,13 +51,23 @@ const headingId = useId();
 const money = (amount: number | null | undefined) =>
   moneyText(amount, props.report.currency);
 
-/** "₹1,000 last month", with the arrow StatTile draws from the sign. */
+/** "₹1,000 last month" (or "in the previous period" for a custom range), with the
+ * arrow StatTile draws from the sign. */
 function change(key: keyof Summary, asMoney = true) {
   const before = props.report.previous[key];
-  if (before == null) return { deltaText: __("No figures last month") };
+  const custom = props.report.custom;
+  if (before == null)
+    return {
+      deltaText: custom
+        ? __("No figures for the previous period")
+        : __("No figures last month"),
+    };
+  const value = asMoney ? money(before) : String(before);
   return {
     delta: props.report.summary[key] - before,
-    deltaText: __("{0} last month", asMoney ? money(before) : String(before)),
+    deltaText: custom
+      ? __("{0} in the previous period", value)
+      : __("{0} last month", value),
   };
 }
 
@@ -72,14 +81,15 @@ function opens(
 ): Drill {
   return {
     ...drill,
-    subtitle: monthLabel(props.report.month),
+    subtitle: props.report.label,
     metric: {
       value: tile.value,
       rule: tile.hint,
       previous: previousLine(
         props.report.summary[key],
         props.report.previous[key],
-        asMoney ? money : String
+        asMoney ? money : String,
+        props.report.custom ? props.report.previous_label : undefined
       ),
     },
   };
@@ -104,7 +114,7 @@ const tiles = computed(() => {
         ? __("1 quotation")
         : __("{0} quotations", String(s.quotations)),
     hint: __(
-      "The total of the quotations submitted on the ERP site with a date in this month, to clients and to leads, whatever has happened to them since."
+      "The total of the quotations submitted on the ERP site with a date in this period, to clients and to leads, whatever has happened to them since."
     ),
     icon: LucideFileText,
     ...change("quotation_value"),
@@ -112,9 +122,9 @@ const tiles = computed(() => {
   const invoicesRaised = {
     label: __("Invoices raised"),
     value: String(s.invoices),
-    sub: __("this month"),
+    sub: __("in this period"),
     hint: __(
-      "How many sales invoices were submitted on the ERP site with a posting date in this month. Credit notes aren't counted."
+      "How many sales invoices were submitted on the ERP site with a posting date in this period. Credit notes aren't counted."
     ),
     icon: LucideReceiptText,
     ...change("invoices", false),
@@ -122,9 +132,9 @@ const tiles = computed(() => {
   const invoiced = {
     label: __("Amount invoiced"),
     value: money(s.invoiced),
-    sub: __("billed this month"),
+    sub: __("billed in this period"),
     hint: __(
-      "The total of this month's sales invoices, tax included, in the company's currency. Credit notes aren't taken off."
+      "The total of the period's sales invoices, tax included, in the company's currency. Credit notes aren't taken off."
     ),
     icon: LucideReceipt,
     ...change("invoiced"),
@@ -134,7 +144,7 @@ const tiles = computed(() => {
     value: money(s.advances),
     sub: __("paid before an invoice"),
     hint: __(
-      "The part of this month's client payments that isn't set against any invoice yet."
+      "The part of the period's client payments that isn't set against any invoice yet."
     ),
     icon: LucideHandCoins,
     ...change("advances"),
@@ -144,10 +154,10 @@ const tiles = computed(() => {
     value: money(s.collected),
     sub:
       collectedPct == null
-        ? __("no invoices this month to compare with")
-        : __("{0}% of the month's invoicing", String(collectedPct)),
+        ? __("no invoices in this period to compare with")
+        : __("{0}% of the period's invoicing", String(collectedPct)),
     hint: __(
-      "Client payments received this month (payment entries dated in the month), whichever invoice they pay. The bar compares them with this month's invoicing."
+      "Client payments received in this period (payment entries dated in the period), whichever invoice they pay. The bar compares them with the period's invoicing."
     ),
     icon: LucideCircleCheck,
     iconTone: "success",
@@ -163,7 +173,7 @@ const tiles = computed(() => {
         ? __("1 client owes")
         : __("{0} clients owe", String(owing.length)),
     hint: __(
-      "What clients still owed at the end of the month on invoices raised by then, whatever month they were raised in. Payments made after the month don't change it."
+      "What clients still owed at the end of the period on invoices raised by then, whatever month they were raised in. Payments made after the month don't change it."
     ),
     icon: LucideHourglass,
     iconTone: "info",
@@ -172,9 +182,9 @@ const tiles = computed(() => {
   const expected = {
     label: __("Expected collections"),
     value: money(s.expected_collections),
-    sub: __("due this month"),
+    sub: __("due in this period"),
     hint: __(
-      "Invoices falling due this month that were still unpaid at its end. Invoices overdue from earlier months are under Outstanding."
+      "Invoices falling due in this period that were still unpaid at its end. Invoices overdue from earlier months are under Outstanding."
     ),
     icon: LucideCalendarClock,
     iconTone: "info",
@@ -185,7 +195,7 @@ const tiles = computed(() => {
     value: money(s.expenses),
     sub: __("claims and purchase bills"),
     hint: __(
-      "Approved expense claims plus purchase bills for services and other non-stock items, dated in this month, by category."
+      "Approved expense claims plus purchase bills for services and other non-stock items, dated in this period, by category."
     ),
     icon: LucideWallet,
     ...change("expenses"),
@@ -197,7 +207,7 @@ const tiles = computed(() => {
       ? __("by department and person")
       : __("by department; salaries are restricted"),
     hint: __(
-      "Gross pay on the submitted salary slips whose pay period ends in this month. It stays 0 until this month's slips are made."
+      "Gross pay on the submitted salary slips whose pay period ends in this period. It stays 0 until the period's slips are made."
     ),
     icon: LucideUsers,
     ...change("payroll"),
@@ -207,7 +217,7 @@ const tiles = computed(() => {
     value: money(s.payables),
     sub: __("unpaid supplier bills"),
     hint: __(
-      "What was still owed to suppliers at the end of the month on purchase bills entered by then."
+      "What was still owed to suppliers at the end of the period on purchase bills entered by then."
     ),
     icon: LucideBanknote,
     ...change("payables"),
@@ -221,7 +231,7 @@ const tiles = computed(() => {
       money(r.cash_flow.outflow)
     ),
     hint: __(
-      "Money paid into the cash and bank accounts this month less money paid out of them, from the ledger."
+      "Money paid into the cash and bank accounts in this period less money paid out of them, from the ledger."
     ),
     icon: LucideTrendingUp,
     valueTone: s.net_cash_flow < 0 ? "danger" : "neutral",
@@ -230,9 +240,9 @@ const tiles = computed(() => {
   const cashAndBank = {
     label: __("Cash and bank"),
     value: money(s.closing_balance),
-    sub: __("{0} at the start of the month", money(s.opening_balance)),
+    sub: __("{0} at the start of the period", money(s.opening_balance)),
     hint: __(
-      "The balance of all cash and bank accounts at the end of the month, from the ledger."
+      "The balance of all cash and bank accounts at the end of the period, from the ledger."
     ),
     icon: LucideLandmark,
     ...change("closing_balance"),
@@ -245,7 +255,7 @@ const tiles = computed(() => {
         title: __("Quotations"),
         columns: COLUMNS.quotations,
         rows: r.quotations,
-        empty: __("No quotation this month."),
+        empty: __("No quotation in this period."),
       }),
     },
     {
@@ -257,7 +267,7 @@ const tiles = computed(() => {
           title: __("Invoices raised"),
           columns: COLUMNS.invoices,
           rows: r.invoices,
-          empty: __("No invoice this month."),
+          empty: __("No invoice in this period."),
         },
         false
       ),
@@ -268,7 +278,7 @@ const tiles = computed(() => {
         title: __("Amount invoiced"),
         columns: COLUMNS.invoices,
         rows: r.invoices,
-        empty: __("No invoice this month."),
+        empty: __("No invoice in this period."),
       }),
     },
     { tile: advances },
@@ -278,7 +288,7 @@ const tiles = computed(() => {
         title: __("Collected by client"),
         columns: COLUMNS.receivables,
         rows: receivableRows(r),
-        empty: __("No client paid this month."),
+        empty: __("No client paid in this period."),
       }),
     },
     {
@@ -296,7 +306,7 @@ const tiles = computed(() => {
         title: __("Expected collections"),
         columns: COLUMNS.forecast,
         rows: r.forecast,
-        empty: __("No collections are expected this month."),
+        empty: __("No collections are expected in this period."),
       }),
     },
     {
@@ -305,7 +315,7 @@ const tiles = computed(() => {
         title: __("Expenses by category"),
         columns: COLUMNS.expenses,
         rows: r.expenses.by_category,
-        empty: __("No expense this month."),
+        empty: __("No expense in this period."),
       }),
     },
     {
@@ -314,7 +324,7 @@ const tiles = computed(() => {
         title: __("Payroll by department"),
         columns: COLUMNS.payroll,
         rows: r.payroll.by_department,
-        empty: __("No payroll this month."),
+        empty: __("No payroll in this period."),
       }),
     },
     {

@@ -7,7 +7,7 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Tasks due this month, in every department. The performance score is the average of the completion rate, the on-time rate and how many working days have a timesheet."
+            "Tasks due in this period, in every department. The performance score is the average of the completion rate, the on-time rate and how many working days have a timesheet."
           )
         }}
       </p>
