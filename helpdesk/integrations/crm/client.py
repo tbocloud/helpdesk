@@ -2,6 +2,7 @@
 
 import json
 import re
+from http.cookiejar import DefaultCookiePolicy
 from urllib.parse import quote, urlparse
 
 import frappe
@@ -9,6 +10,12 @@ import requests
 from frappe import _
 
 TIMEOUT = 20
+
+# one connection pool for the worker: each call reuses the ERP site's open connection
+# instead of a new TLS handshake (about 0.3 s a call). It keeps no cookies, so nothing
+# one person's call gets back is sent with another's; the key goes with each request.
+POOL = requests.Session()
+POOL.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
 
 
 # an ERP site on this machine (the local fake ERP) may answer over plain http
@@ -82,13 +89,10 @@ SALES_ROLES = ("Sales User", "Sales Manager")
 class CRMClient:
     def __init__(self, site_url: str, api_key: str, api_secret: str):
         self.base = site_url.rstrip("/")
-        self.session = requests.Session()
-        self.session.headers.update(
-            {
-                "Authorization": f"token {api_key}:{api_secret}",
-                "Accept": "application/json",
-            }
-        )
+        self.headers = {
+            "Authorization": f"token {api_key}:{api_secret}",
+            "Accept": "application/json",
+        }
 
     @classmethod
     def from_settings(cls, settings=None) -> "CRMClient":
@@ -102,8 +106,12 @@ class CRMClient:
 
     def send(self, method: str, path: str, **kwargs):
         try:
-            return self.session.request(
-                method, f"{self.base}{path}", timeout=TIMEOUT, **kwargs
+            return POOL.request(
+                method,
+                f"{self.base}{path}",
+                headers=self.headers,
+                timeout=TIMEOUT,
+                **kwargs,
             )
         except requests.RequestException as e:
             raise CRMError(_("Couldn't reach the CRM site: {0}").format(str(e))) from e

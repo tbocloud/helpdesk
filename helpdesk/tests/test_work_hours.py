@@ -112,7 +112,8 @@ class TestWorkWindows(WorkHoursCase):
 
     def test_a_holiday_holds_no_hours(self):
         with patch(
-            "helpdesk.work_calendar.company_holidays", return_value={self.today}
+            "helpdesk.work_calendar.holidays_of_year",
+            return_value={self.today: "Holiday"},
         ):
             self.assertEqual(work_windows(self.today), [])
             self.assertEqual(max_hours(self.today), 0)
@@ -152,7 +153,8 @@ class TestClipping(WorkHoursCase):
 
     def test_nothing_is_kept_on_a_day_off(self):
         with patch(
-            "helpdesk.work_calendar.company_holidays", return_value={self.yesterday}
+            "helpdesk.work_calendar.holidays_of_year",
+            return_value={self.yesterday: "Holiday"},
         ):
             kept = record_session(
                 self.task, at(self.yesterday, 10), at(self.yesterday, 17), DEV[0]
