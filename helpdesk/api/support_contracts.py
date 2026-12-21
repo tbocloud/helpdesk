@@ -12,7 +12,7 @@ import io
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, nowdate
+from frappe.utils import date_diff, getdate, nowdate
 
 from helpdesk.support_contracts import (
     ACTIVE,
@@ -116,6 +116,42 @@ def contract_summary(contract) -> dict:
             "end_date",
         )
     }
+
+
+@frappe.whitelist()
+@agent_only
+def get_project_amc(project: str) -> dict:
+    """A project's AMC status and its contracts (newest first, with the days left), for
+    the project page's AMC card."""
+    project = str(project)
+    if not frappe.has_permission("Project", "read", project):
+        frappe.throw(_("You can't see this project."), frappe.PermissionError)
+    info = frappe.db.get_value(
+        "Project", project, ["amc_status", "customer"], as_dict=True
+    )
+    today = getdate(nowdate())
+    return {
+        "amc_status": info.amc_status or None,
+        "customer": info.customer,
+        "can_manage": can_manage_contracts(),
+        "contracts": [
+            {**c, "days_left": date_diff(c.end_date, today)}
+            for c in get_contracts(project=project)
+        ],
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def generate_amc_agreement(contract: str) -> dict:
+    """The contract's AMC agreement, made now and saved on its project: {file_url, file_name}."""
+    if not can_manage_contracts():
+        frappe.throw(
+            _("Only Agent Managers and project managers can generate agreements."),
+            frappe.PermissionError,
+        )
+    file = frappe.get_doc("HD Support Contract", str(contract)).make_agreement()
+    return {"file_url": file.file_url, "file_name": file.file_name}
 
 
 @frappe.whitelist()

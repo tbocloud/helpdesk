@@ -150,7 +150,7 @@
     v-if="detail.data?.can_change_lead"
     v-model:open="showEdit"
     :project-id="projectId"
-    @saved="detail.reload()"
+    @saved="onProjectSaved"
   />
 
   <NewTaskDialog
@@ -206,7 +206,12 @@ const props = defineProps<{
   phases?: string[];
 }>();
 
-const emit = defineEmits<{ taskCreated: [] }>();
+const emit = defineEmits<{ taskCreated: []; projectSaved: [] }>();
+
+function onProjectSaved() {
+  detail.reload();
+  emit("projectSaved");
+}
 
 const route = useRoute();
 
