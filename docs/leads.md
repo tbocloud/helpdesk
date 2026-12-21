@@ -1563,7 +1563,7 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   where an empty one reads *Not set* so it can be filled in with Edit.
 - **Billing** on the lead page (`LeadBilling.vue`, full width under Documents, 2026-12-21):
   the lead's money, all time, read with the lead (`billing`, TBO Smart `hub-leads-api.md`
-  §2.8.1); hidden while the lead has neither a quotation nor a Sales Order, on an older TBO
+  §2.8.1); hidden while the lead has no quotation, Sales Order or invoice, on an older TBO
   Smart, and on the hub's saved copy. Four figures: **Quoted** (its latest quotations' total;
   under it the order's value, or *No order yet*), **Invoiced** (with how many invoices),
   **Received** (advances and invoice payments) and **Outstanding** (owed on the invoices; the
@@ -1577,8 +1577,11 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   total; an invoice that also bills other orders says how much of it is the lead's) and the
   payments received (date, mode, Payment Entry, reference, and whether it was an advance set
   against the invoice), with **Open on the ERP site** for the desk form. Invoices belong to the lead through its Sales
-  Orders: ERPNext keeps no link from an invoice to a quotation, so an invoice not made from the
-  lead's order doesn't show. The month's invoiced total also counts towards an *Invoiced value*
+  Orders, and an invoice made by hand (no Sales Order) when it is to the lead's deal or to the
+  customer made from the lead (*From Lead* on the ERP's customer; TBO Smart v1.46, 2026-12-21,
+  after Roxy Zaks' invoice was typed in straight to a customer and showed nowhere). ERPNext
+  keeps no link from an invoice to a quotation, so an invoice found none of these ways doesn't
+  show: link its customer to the lead. The month's invoiced total also counts towards an *Invoiced value*
   sales target (docs/sales-targets.md).
 - **AI suggests** on the lead page (`LeadAISuggests.vue`, its own component under Details):
   - the AI's summary, sentiment and intent (badges with icons; an unhappy customer amber),
