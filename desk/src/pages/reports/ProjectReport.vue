@@ -255,6 +255,7 @@ const FILTER_KEYS = [
   "customer",
   "member",
   "manager",
+  "department",
 ] as const;
 
 const route = useRoute();
@@ -384,6 +385,19 @@ const filterControls = computed(() => {
       label: __("Project manager"),
       options: [all(__("All managers")), ...(o?.managers ?? [])],
     },
+    // only where people have a department, or one is picked
+    ...(o?.departments.length || filters.department
+      ? [
+          {
+            key: "department" as const,
+            label: __("Department"),
+            options: [
+              all(__("All departments")),
+              ...(o?.departments ?? []).map((d) => ({ label: d, value: d })),
+            ],
+          },
+        ]
+      : []),
   ];
 });
 const narrowedBy = computed(() => FILTER_KEYS.some((k) => filters[k]));
