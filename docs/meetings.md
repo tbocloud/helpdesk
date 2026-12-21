@@ -34,8 +34,9 @@ page shows those too.
   client, organizer, the meeting it follows and its follow-ups (each opens), the agenda, and the
   people with **Assigned** / **Requested** and a requested person's reply (and, for whoever
   writes the minutes, a **Can view MOM** box under each person, below). Its actions follow its
-  status: Start, Create / Edit MOM, Stop, View MOM, Download, Accept / Decline, Cancel meeting
-  (only before it starts), **Schedule follow-up**. `?meeting=<name>` opens it, so a reminder or
+  status: Start, Create / Edit MOM, Stop, View MOM, Download, Accept / Decline, Delete (only
+  before it starts), Cancel meeting (until it is completed; "Deleting or cancelling a meeting"
+  below), **Schedule follow-up**. `?meeting=<name>` opens it, so a reminder or
   a shared link lands on the meeting (`work_reminders.helpdesk_path`).
 
 ## Meeting types (`pages/meetings/MeetingTypes.vue`)
@@ -107,21 +108,48 @@ at once. Accepting a request that now clashes is refused.
 
 ## Who may do what
 
-| Who | Sees the meeting | Edits, cancels, starts, stops | Writes the MOM, says who views it | Views and downloads the MOM |
-| --- | --- | --- | --- | --- |
-| Whoever scheduled it (`scheduled_by`) | yes | yes | yes | yes |
-| **Meetings Admin** (role) | every meeting | every meeting | every meeting | every meeting |
-| Agent Manager / System Manager | every meeting | every meeting | no | no |
-| Project lead (`can_see_overview`) | every meeting | no | no | no |
-| A person in it (assigned or requested) | yes | no | no | when let in (**Can view MOM**) |
+| Who | Sees the meeting | Edits, cancels, starts, stops | Deletes (before it starts) | Writes the MOM, says who views it | Views and downloads the MOM |
+| --- | --- | --- | --- | --- | --- |
+| Whoever scheduled it (`scheduled_by`) | yes | yes | yes | yes | yes |
+| **Meetings Admin** (role) | every meeting | every meeting | every meeting | every meeting | every meeting |
+| Agent Manager / System Manager | every meeting | every meeting | no | no | no |
+| Project lead (`can_see_overview`) | every meeting | no | no | no | no |
+| A person in it (assigned or requested) | yes | no | no | no | when let in (**Can view MOM**) |
 
 - **Meetings Admin** (`MEETINGS_ADMIN_ROLE`, `is_meetings_admin`) is created on migrate
   (`meetings.ensure_role`, from `setup.after_migrate`) and given from the user's Roles; the
   person must be an agent, as for all of Meetings. They see every meeting (`sees_every_meeting`:
   the board's Team switch, HD Meeting's permission hooks) and do all the organizer does
-  (`can_change_meeting`, `can_write_minutes`). Meeting types stay with Agent Managers and
-  System Managers.
+  (`can_change_meeting`, `can_write_minutes`, `can_delete_meeting`). The Meetings page opens
+  on **Team** for them (`is_meetings_admin` in `auth.get_user`, the store's
+  `isMeetingsAdmin`), and the Calendar's Team view shows them every meeting, with their own
+  tasks and leave (everyone's stay for project leads and managers). Meeting types stay with
+  Agent Managers and System Managers.
 - Managers still don't see the minutes: those are given by the role or by the organizer.
+
+## Deleting or cancelling a meeting
+
+What its details offer follows its status (`can_delete` and `can_cancel` on each row and in
+`get_meeting`):
+
+| Status | Delete | Cancel meeting |
+| --- | --- | --- |
+| Scheduled (not started) | whoever scheduled it, a Meetings Admin | whoever may change it |
+| In Progress | no | whoever may change it |
+| Completed or Cancelled | no | no |
+
+- **Delete** (`delete_meeting`, `components/meetings/DeleteMeetingDialog.vue`, after a
+  confirm): the meeting is removed for good. A Teams meeting is cancelled in Outlook first
+  (Outlook tells its people); the others are emailed "Meeting deleted". A meeting about a
+  ticket or task gets a note there, and its staff a note opening the ticket or task. The notes
+  about the meeting itself (invitations, reminders) are removed, as they would open nothing,
+  and a follow-up of it keeps its agenda but no longer follows it. Agent Managers cancel but
+  don't delete. Deleting is refused once the meeting has started.
+- **Cancel meeting** (`cancel_meeting`, `CancelMeetingDialog.vue`, a reason required): before
+  it starts or while it runs (a meeting broken off part way); it stays, Cancelled, and its
+  people are free again. A completed meeting is neither cancelled nor deleted. The ticket or
+  task panel (`MeetingsCard.vue`) and the Calendar offer Cancel by the same rule
+  (`can_cancel_meeting`); Delete is on the Meetings page.
 
 ## Running a meeting (organizer only)
 

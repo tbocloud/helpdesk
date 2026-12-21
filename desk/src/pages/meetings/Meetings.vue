@@ -439,6 +439,7 @@
       @changed="reload"
       @minutes="writeMinutes"
       @cancel="(m) => (cancelling = m)"
+      @delete="(m) => (deleting = m)"
       @edit="openEdit"
       @follow-up="scheduleNew"
       @checklist="(m) => (checklistFor = m)"
@@ -470,6 +471,7 @@
       v-model:meeting="cancelling"
       @cancelled="onCancelled"
     />
+    <DeleteMeetingDialog v-model:meeting="deleting" @deleted="onDeleted" />
   </div>
 </template>
 
@@ -480,6 +482,8 @@ import StatTile from "@/components/StatTile.vue";
 import TaskyState from "@/components/TaskyState.vue";
 import { useScreenSize } from "@/composables/screen";
 import CancelMeetingDialog from "@/components/meetings/CancelMeetingDialog.vue";
+import DeleteMeetingDialog from "@/components/meetings/DeleteMeetingDialog.vue";
+import { useAuthStore } from "@/stores/auth";
 import MeetingDetailDialog from "@/components/meetings/MeetingDetailDialog.vue";
 import MinutesDialog from "@/components/meetings/MinutesDialog.vue";
 import LeadChecklistDialog from "@/pages/leads/LeadChecklistDialog.vue";
@@ -571,7 +575,9 @@ const cards = [
 ];
 
 const view = ref<View>("today");
-const scope = ref<"mine" | "team">("mine");
+const auth = useAuthStore();
+// a Meetings Admin sees every meeting: the page opens on the team's
+const scope = ref<"mine" | "team">(auth.isMeetingsAdmin ? "team" : "mine");
 const filters = reactive({
   search: "",
   client: "",
@@ -828,6 +834,13 @@ const checklistFor = ref<MeetingDetail | null>(null);
 function onCancelled() {
   reload();
   detailDialog.value?.reload();
+}
+
+const deleting = ref<MeetingRow | null>(null);
+
+function onDeleted() {
+  openName.value = null;
+  reload();
 }
 
 // --- scheduling, and following up a meeting ---

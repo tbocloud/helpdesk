@@ -6,6 +6,7 @@ from helpdesk.api import customer_chats
 from helpdesk.api.dm_report import can_see_report as can_see_dm_report
 from helpdesk.api.finance_report import can_see_report as can_see_finance_report
 from helpdesk.api.hr_report import can_see_report as can_see_hr_report
+from helpdesk.api.meetings import is_meetings_admin
 from helpdesk.api.project_report import can_see_report as can_see_project_report
 from helpdesk.api.sales_report import can_see_head_report as can_see_sales_head_report
 from helpdesk.api.work import can_see_overview, can_see_team
@@ -112,6 +113,8 @@ def get_user():
         "can_see_team": can_see_team(current_user)
         and not is_content_only(current_user),
         "can_see_adoption": can_see_adoption(current_user),
+        # the Meetings page opens on every meeting for them (docs/meetings.md)
+        "is_meetings_admin": is_meetings_admin(current_user),
         # the Handover page (helpdesk.api.employee_handover)
         "can_hand_over": can_hand_over(current_user),
         # Settings → Agents and Invite employees, for HR (docs/employee-onboarding.md)
