@@ -28,7 +28,7 @@ from frappe.utils import (
 from helpdesk import report_slides as slides
 from helpdesk.api import leads
 from helpdesk.api.dm_report import month_label, month_start, offered_months
-from helpdesk.api.sales_dashboard import read_parts, won_by_person
+from helpdesk.api.sales_dashboard import invoiced_by_person, read_parts
 from helpdesk.api.sales_targets import progress_for, targets_for
 from helpdesk.content_team import manages_sales, only_sales_team
 from helpdesk.integrations.crm.leads import (
@@ -257,7 +257,9 @@ def build_head(first, fresh) -> dict:
             ("money", lambda: sales_money(when, fresh)),
             (
                 "revenue",
-                lambda: won_by_person(when, {"by_owner": by_owner}, fresh),
+                lambda: invoiced_by_person(
+                    when, {"people": by_owner, "by_owner": by_owner}, fresh
+                ),
             ),
             ("targets", lambda: team_targets(first, fresh)),
             ("tracker", lambda: tracker(bounds, None)),
@@ -413,8 +415,9 @@ def latest_remark(lead: str) -> str | None:
 
 
 def sales_money(when: tuple, fresh) -> dict | None:
-    """The month's proposals and won deals in money, and what is still to collect. None
-    while the ERP site is older than this."""
+    """The month's proposals and won deals in money, what was invoiced (the revenue: None
+    from a TBO Smart older than that figure) and what is still to collect. None while the
+    ERP site is older than all of this."""
     money = leads.read_proposal_money(*when, None, fresh)
     if not money.get("available"):
         return None
@@ -430,6 +433,10 @@ def sales_money(when: tuple, fresh) -> dict | None:
             "to_collect",
             "overdue",
         )
+    } | {
+        "invoiced": None
+        if totals.get("invoiced") is None
+        else flt(totals.get("invoiced"))
     }
 
 
@@ -498,9 +505,11 @@ def month_elapsed(first) -> int:
 def team_rows(
     by_owner: list[dict], revenue: list[dict] | None, targets: list[dict] | None
 ) -> list[dict]:
-    """Each salesperson's month in one row, most won first: their leads, meetings,
-    proposals and wins, and how many of their counted targets they have reached."""
-    won_value = {r["user"]: r["won_value"] for r in revenue or []}
+    """Each salesperson's month in one row, most invoiced first: their leads, meetings,
+    proposals, wins and what was invoiced on their leads (the revenue, never the won
+    value typed at Closed - Won; None when it wasn't counted), and how many of their
+    counted targets they have reached."""
+    invoiced = {r["user"]: r["invoiced"] for r in revenue or []}
     reached = {}
     for person in targets or []:
         counted = [c for c in person["criteria"] if c["percent"] is not None]
@@ -519,13 +528,19 @@ def team_rows(
             "meetings": cint(row.get("meetings_held")),
             "proposals": cint(row.get("quotations_sent")),
             "won": cint(row.get("won")),
-            "won_value": won_value.get(row["user"], 0.0),
+            "invoiced": None if revenue is None else invoiced.get(row["user"], 0.0),
             "targets": reached.get(row["user"]),
         }
         for row in by_owner
     ]
     return sorted(
-        rows, key=lambda r: (-r["won_value"], -r["won"], -r["meetings"], r["full_name"])
+        rows,
+        key=lambda r: (
+            -(r["invoiced"] or 0),
+            -r["won"],
+            -r["meetings"],
+            r["full_name"],
+        ),
     )
 
 
@@ -653,13 +668,13 @@ def employee_observations(report: dict, overview: dict) -> list[dict]:
 def head_observations(report: dict, overview: dict) -> list[dict]:
     notes = [won_observation(report)]
     team = report["team"]
-    sellers = [row for row in team if row["won_value"]]
+    sellers = [row for row in team if row["invoiced"]]
     if sellers:
         notes.append(
             note(
-                _("Top seller: {0}, {1} from {2} won.").format(
+                _("Top seller: {0}, {1} invoiced, {2} won.").format(
                     sellers[0]["full_name"],
-                    money(sellers[0]["won_value"], report["currency"]),
+                    money(sellers[0]["invoiced"], report["currency"]),
                     sellers[0]["won"],
                 )
             )
@@ -838,12 +853,16 @@ def deck(report: dict, title: str) -> dict:
 def head_deck(report: dict) -> dict:
     currency = report["currency"]
     cash = report["money"]
-    revenue = [r for r in report["revenue"] or [] if r["won_value"]]
+    revenue = [r for r in report["revenue"] or [] if r["invoiced"]]
     return {
         "money_tiles": [
-            {"label": label, "value": slides.whole(value, currency), "accent": accent}
+            {
+                "label": label,
+                "value": "—" if value is None else slides.whole(value, currency),
+                "accent": accent,
+            }
             for label, value, accent in (
-                (_("Won value"), report["summary"]["won_value"], GOOD),
+                (_("Invoiced"), (cash or {}).get("invoiced"), GOOD),
                 (_("Proposals value"), (cash or {}).get("proposals_value"), PLAIN),
                 (_("Collected"), (cash or {}).get("advances"), GOOD),
                 (_("Still to collect"), (cash or {}).get("to_collect"), PLAIN),
@@ -860,8 +879,8 @@ def head_deck(report: dict) -> dict:
             [
                 {
                     "label": r["full_name"],
-                    "value": r["won_value"],
-                    "text": slides.whole(r["won_value"], currency),
+                    "value": r["invoiced"],
+                    "text": slides.whole(r["invoiced"], currency),
                     "color": GOOD,
                 }
                 for r in revenue
@@ -885,7 +904,12 @@ def head_deck(report: dict) -> dict:
         ),
         "team_pages": slides.pages(
             [
-                {**r, "won_value_text": slides.whole(r["won_value"], currency)}
+                {
+                    **r,
+                    "invoiced_text": "—"
+                    if r["invoiced"] is None
+                    else slides.whole(r["invoiced"], currency),
+                }
                 for r in report["team"]
             ],
             TEAM_ROWS,

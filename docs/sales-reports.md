@@ -71,7 +71,7 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   `head_observations`): what was won, meetings against proposals naming up to five clients met
   with no proposal yet, the largest stage, not responding at 20% or more of the leads, follow-ups
   needed and overdue, lost at 30% or more with the month's commonest lost reason, stale leads, and
-  last month. The Sales Head report adds the top seller, who held no meeting, who is behind the
+  last month. The Sales Head report adds the top seller (most invoiced), who held no meeting, who is behind the
   month's pace on a target and what is overdue from won deals. A tone (good, watch, act now) only
   where it says how it went.
 
@@ -81,12 +81,16 @@ out with its message in `errors`, shown in its section; the rest still shows
 
 ## Sales Head report: the rest
 
-- **Sales**: the month's won value, proposals value (`get_proposal_money`), collected
-  (`advances`), still to collect and overdue (now), and each salesperson's won value
-  (`sales_dashboard.won_by_person`).
+- **Sales**: what was **invoiced** in the month (Sales Invoices posted on the leads, TBO
+  Smart's `invoiced`; "—" from an older TBO Smart), proposals value (`get_proposal_money`),
+  collected (`advances`), still to collect and overdue (now), and each salesperson's invoiced
+  value (`sales_dashboard.invoiced_by_person`). Revenue is what was invoiced, never the won
+  value typed at Closed – Won (2026-12-21, as on the Sales dashboards,
+  [sales-dashboard.md](sales-dashboard.md)); the Won tile and the "Won this month" note still
+  give the won deals' worth, as a deal figure.
 - **Team performance**: the overview's `by_owner` cut to the sales team (`only_sales_team`,
-  the Sales Employee role), with their won value and how many of their counted targets they
-  reached; most won first. A name opens that person's Sales report.
+  the Sales Employee role), with what was invoiced on their leads and how many of their
+  counted targets they reached; most invoiced first, then most won. A name opens that person's Sales report.
 - **Sales targets**: each person with targets this month (`target_people`, `targets_for`, through
   `people_targets`, which also names who set them), every
   target that counts something against what they reached (`sales_targets.progress_for`, the

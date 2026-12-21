@@ -284,30 +284,59 @@ class TestSalesDashboard(FrappeTestCase):
         self.assertEqual(page["previous"]["from_date"], str(before))
         self.assertEqual(page["previous"]["to_date"], str(get_last_day(before)))
 
-    def test_won_value_is_read_only_for_people_who_won(self):
+    def test_revenue_is_what_was_invoiced_not_the_won_value(self):
         self.crm.lead_answers["get_overview"] = {
             **OVERVIEW,
-            "totals": {**OVERVIEW["totals"], "won_value": 90000},
+            "totals": {**OVERVIEW["totals"], "won_value": 650000},
+            "people": [
+                {"user": SALES, "full_name": "Sia Sales"},
+                {"user": MANAGER, "full_name": "Mira"},
+            ],
             "by_owner": [
                 {"user": SALES, "full_name": "Sia Sales", "won": 2},
                 {"user": MANAGER, "full_name": "Mira", "won": 4},
             ],
         }
+        invoiced = {SALES: 147000, None: 147000}
+        self.crm.lead_answers["get_proposal_money"] = lambda **p: {
+            "currency": "INR",
+            "totals": {
+                "advances": 0,
+                "to_collect": 0,
+                "invoiced": invoiced.get(p.get("owner"), 0),
+            },
+        }
         frappe.set_user(MANAGER)
         page = api.get_team_dashboard(period="month", fresh=1)
-        # only the sales team, and only those with a won lead are asked
+        # the won value typed at Closed - Won isn't revenue: only the invoices are, per
+        # person of the sales team with something invoiced
         self.assertEqual(
             page["revenue"],
-            [{"user": SALES, "full_name": "Sia Sales", "won": 2, "won_value": 90000}],
+            [{"user": SALES, "full_name": "Sia Sales", "won": 2, "invoiced": 147000}],
         )
+        self.assertEqual(page["money"]["invoiced"], 147000)
         owners = [
-            p["owner"] for m, _post, p in self.crm.lead_calls if m == "get_overview"
+            p.get("owner")
+            for m, _post, p in self.crm.lead_calls
+            if m == "get_proposal_money"
         ]
         self.assertIn(SALES, owners)
         self.assertNotIn(MANAGER, owners)
-        # the same days of last month, for the comparison
+        # the same days of last month, with what was invoiced in them
         previous = page["previous"]
         self.assertEqual(previous["from_date"], str(api.previous_bounds("month")[0]))
+        self.assertEqual(previous["invoiced"], 147000)
+
+    def test_an_older_erp_site_leaves_revenue_uncounted(self):
+        self.crm.lead_answers["get_proposal_money"] = {
+            "currency": "INR",
+            "totals": {"advances": 5000, "to_collect": 12000},
+        }
+        frappe.set_user(MANAGER)
+        page = api.get_team_dashboard(period="month", fresh=1)
+        # never 0: the page shows it isn't counted
+        self.assertIsNone(page["money"]["invoiced"])
+        self.assertIsNone(page["previous"]["invoiced"])
 
     def test_one_persons_view_has_no_podium(self):
         frappe.set_user(MANAGER)

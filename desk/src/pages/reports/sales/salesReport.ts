@@ -131,7 +131,8 @@ export interface TeamRow {
   meetings: number;
   proposals: number;
   won: number;
-  won_value: number;
+  /** what was invoiced on their leads this month (the revenue); null when not counted */
+  invoiced: number | null;
   targets: { reached: number; counted: number } | null;
 }
 
@@ -142,12 +143,15 @@ export interface HeadReport extends Report {
     proposals_value: number;
     won: number;
     won_value: number;
+    /** Sales Invoices posted this month: the revenue; null from an older TBO Smart */
+    invoiced: number | null;
     advances: number;
     to_collect: number;
     overdue: number;
   } | null;
+  /** each salesperson with something invoiced this month, most first */
   revenue:
-    | { user: string; full_name: string; won: number; won_value: number }[]
+    | { user: string; full_name: string; won: number; invoiced: number }[]
     | null;
   targets: PersonTargets[] | null;
   team: TeamRow[];

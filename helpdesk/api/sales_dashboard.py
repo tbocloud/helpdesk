@@ -65,7 +65,10 @@ def get_my_dashboard(fresh: int | str = 0, month: str | None = None) -> dict:
             ("month", lambda: own_month(user, fresh, month)),
             ("week", lambda: week_calls(user, fresh, own=True)),
             ("follow_ups", lambda: own_follow_ups(user, fresh)),
-            ("previous", lambda: previous_totals("month", month, user, fresh)),
+            (
+                "previous",
+                lambda: previous_totals("month", month, user, fresh, with_money=True),
+            ),
             ("money", lambda: team_money(team_when("month", month), user, fresh)),
         ),
     )
@@ -90,11 +93,13 @@ def get_team_dashboard(
     `overview` (the Leads Overview's totals, pipeline, funnel, AI counts and each person's
     leads), `people` (each salesperson's calls in the period), `week` (each one's calls per
     day since Monday), `handed_out` (today's call batches by slot), `previous` (the same
-    days of the period before), `revenue` (each salesperson's won value, everyone's view
-    only) and `money` (collected and still to collect). `department` and `source` keep
-    every figure to the leads of that lead department and lead source; the batches handed
-    out follow the department only (they aren't counted per lead), and the money isn't read
-    at all (the ERP site doesn't count it per department or source). The overview is
+    days of the period before, with what was invoiced in them), `revenue` (each
+    salesperson's invoiced value, everyone's view only) and `money` (invoiced, collected
+    and still to collect). Revenue is what was invoiced, never the won value (the owner,
+    2026-12-21). `department` and `source` keep every figure to the leads of that lead
+    department and lead source; the batches handed out follow the department only (they
+    aren't counted per lead), and the money and revenue aren't read at all (the ERP site
+    doesn't count money per department or source). The overview is
     required; the rest are optional, with their messages in `errors`. Not for BDs."""
     require_leads()
     leads.refuse_team()
@@ -123,15 +128,15 @@ def get_team_dashboard(
         ("handed_out", lambda: handed_out_today(narrow["department"])),
         (
             "previous",
-            lambda: previous_totals(period, month, owner, fresh, *dates, **narrow),
+            lambda: previous_totals(
+                period, month, owner, fresh, *dates, **narrow, with_money=True
+            ),
         ),
     ]
-    if not owner:
-        parts.append(
-            ("revenue", lambda: won_by_person(when, overview, fresh, **narrow))
-        )
     if not any(narrow.values()):
         parts.append(("money", lambda: team_money(when, owner, fresh)))
+        if not owner:
+            parts.append(("revenue", lambda: invoiced_by_person(when, overview, fresh)))
     page["errors"] = read_parts(page, parts)
     return page
 
@@ -309,8 +314,12 @@ def previous_totals(
     to_date: str | None = None,
     department=None,
     source=None,
+    with_money: bool = False,
 ) -> dict:
-    """The Overview's totals for the same days of the period before (`previous_bounds`)."""
+    """The Overview's totals for the same days of the period before (`previous_bounds`),
+    and with `with_money` (never while a department or source narrows the page: money
+    isn't counted that way) what was invoiced in them; `invoiced` is None otherwise, or
+    while the ERP site is older than the figure."""
     start, end = previous_bounds(
         period, month=month, from_date=from_date, to_date=to_date
     )
@@ -323,44 +332,46 @@ def previous_totals(
         source=source,
         department=department,
     )
+    invoiced = None
+    if with_money and not (department or source):
+        money = leads.read_proposal_money("custom", str(start), str(end), owner, fresh)
+        figure = (money.get("totals") or {}).get("invoiced")
+        invoiced = None if figure is None else flt(figure)
     return {
         "from_date": str(start),
         "to_date": str(end),
         "totals": overview.get("totals") or {},
+        "invoiced": invoiced,
     }
 
 
-def won_by_person(
-    when: tuple, overview: dict, fresh, department=None, source=None
-) -> list[dict]:
-    """Each salesperson's won value in the period, most first. The Overview counts won
-    leads per person but their value only for everyone together, so each person who won
-    something is read on their own; nobody else is asked."""
+def invoiced_by_person(when: tuple, overview: dict, fresh) -> list[dict]:
+    """Each salesperson's invoiced value in the period (their leads' invoices, TBO Smart
+    `hub-leads-api.md` §2.8.1), most first, with the deals they won; only people with
+    something invoiced. The money is counted per lead owner, so each person of the sales
+    team is read on their own (cached a minute)."""
+    won = {row["user"]: cint(row.get("won")) for row in overview["by_owner"]}
     rows = []
-    for person in overview["by_owner"]:
-        if not cint(person.get("won")):
+    for person in overview["people"]:
+        money = leads.read_proposal_money(*when, person["user"], fresh)
+        invoiced = flt((money.get("totals") or {}).get("invoiced"))
+        if invoiced <= 0:
             continue
-        own = leads.read_overview(
-            *when,
-            person["user"],
-            fresh,
-            source=source,
-            department=department,
-        )
         rows.append(
             {
                 "user": person["user"],
                 "full_name": person.get("full_name") or person["user"],
-                "won": cint(person.get("won")),
-                "won_value": flt((own.get("totals") or {}).get("won_value")),
+                "won": won.get(person["user"], 0),
+                "invoiced": invoiced,
             }
         )
-    return sorted(rows, key=lambda r: (-r["won_value"], -r["won"]))
+    return sorted(rows, key=lambda r: (-r["invoiced"], -r["won"]))
 
 
 def team_money(when: tuple, owner: str | None, fresh) -> dict | None:
-    """What the period's won deals have paid and what is still to collect, as the Overview's
-    "Proposals & money" counts it. None while the ERP site is older than this."""
+    """What was invoiced in the period, what the won deals have paid and what is still to
+    collect, as the Overview's "Proposals & money" counts it. None while the ERP site is
+    older than this; `invoiced` None while it is older than that figure."""
     money = leads.read_proposal_money(*when, owner, fresh)
     if not money.get("available"):
         return None
@@ -371,6 +382,9 @@ def team_money(when: tuple, owner: str | None, fresh) -> dict | None:
             key: flt(totals.get(key))
             for key in ("proposals_value", "advances", "to_collect", "overdue")
         },
+        "invoiced": None
+        if totals.get("invoiced") is None
+        else flt(totals.get("invoiced")),
     }
 
 

@@ -7,7 +7,7 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Each salesperson's month, most won first. Click a name for their own report."
+            "Each salesperson's month, most invoiced first. Click a name for their own report."
           )
         }}
       </p>
@@ -66,8 +66,10 @@
               class="px-3 text-right font-mono tabular-nums text-ink-gray-9"
             >
               {{
-                col.key === "won_value"
-                  ? moneyText(row.won_value, currency)
+                col.key === "invoiced"
+                  ? row.invoiced == null
+                    ? "—"
+                    : moneyText(row.invoiced, currency)
                   : row[col.key].toLocaleString()
               }}
             </td>
@@ -119,7 +121,7 @@ const COLUMNS: {
     | "meetings"
     | "proposals"
     | "won"
-    | "won_value";
+    | "invoiced";
   label: string;
 }[] = [
   { key: "new", label: __("New") },
@@ -128,6 +130,6 @@ const COLUMNS: {
   { key: "meetings", label: __("Meetings") },
   { key: "proposals", label: __("Proposals") },
   { key: "won", label: __("Won") },
-  { key: "won_value", label: __("Won value") },
+  { key: "invoiced", label: __("Invoiced") },
 ];
 </script>

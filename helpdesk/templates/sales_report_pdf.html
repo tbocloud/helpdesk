@@ -66,7 +66,7 @@
 
 {% if head %}
 <!-- the team's sales -->
-{% call s.slide(d.eyebrow, _("Sales"), _("The month's won deals and proposals in money, and what is still to collect."), d.foot) %}
+{% call s.slide(d.eyebrow, _("Sales"), _("What was invoiced this month, the proposals in money, and what is still to collect."), d.foot) %}
 {% if d.money_tiles %}
 <table class="cols">
   <tr>
@@ -82,9 +82,9 @@
   <tr>
     <td>
       <div class="card" style="border-top-color: {{ d.good }}">
-        <h3>{{ _("Won value by salesperson")|e }}</h3>
+        <h3>{{ _("Invoiced by salesperson")|e }}</h3>
         {% if d.revenue_bars %}{{ s.hbars(d.revenue_bars) }}{% else %}
-        <div class="empty">{{ _("Nothing was won this month.")|e }}</div>{% endif %}
+        <div class="empty">{{ _("Nothing was invoiced this month.")|e }}</div>{% endif %}
       </div>
     </td>
     <td>
@@ -100,7 +100,7 @@
 
 <!-- each salesperson's month -->
 {% for page in d.team_pages %}
-{% call s.slide(d.eyebrow, _("Team performance"), _("Each salesperson's month, most won first."), d.foot) %}
+{% call s.slide(d.eyebrow, _("Team performance"), _("Each salesperson's month, most invoiced first."), d.foot) %}
 {% if page %}
 <table class="data">
   <tr>
@@ -111,7 +111,7 @@
     <th class="num">{{ _("Meetings")|e }}</th>
     <th class="num">{{ _("Proposals")|e }}</th>
     <th class="num">{{ _("Won")|e }}</th>
-    <th class="num">{{ _("Won value")|e }}</th>
+    <th class="num">{{ _("Invoiced")|e }}</th>
     <th class="num">{{ _("Targets reached")|e }}</th>
   </tr>
   {% for r in page %}
@@ -123,7 +123,7 @@
     <td class="num">{{ r.meetings }}</td>
     <td class="num">{{ r.proposals }}</td>
     <td class="num">{{ r.won }}</td>
-    <td class="num">{{ r.won_value_text|e }}</td>
+    <td class="num">{{ r.invoiced_text|e }}</td>
     <td class="num">{% if r.targets %}{{ r.targets.reached }} / {{ r.targets.counted }}{% else %}—{% endif %}</td>
   </tr>
   {% endfor %}

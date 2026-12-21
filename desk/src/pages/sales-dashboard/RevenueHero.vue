@@ -1,14 +1,16 @@
 <template>
-  <!-- the top row: won revenue against the target, the top three by won value, and the
-       period's money in four small cards -->
+  <!-- the top row: the revenue (what was invoiced, never the won value) against the target,
+       the top three by invoiced value, and the period's money in four small cards -->
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-    <!-- won revenue against the month's target, as a half gauge -->
+    <!-- invoiced revenue against the month's target, as a half gauge -->
     <CcCard
       :class="personal ? 'lg:col-span-4' : 'lg:col-span-3'"
       accent="pink"
       :icon="LucideTarget"
-      :to="wonLink"
-      :title="target ? __('Won revenue vs target') : __('Won revenue')"
+      :to="moneyLink"
+      :title="
+        target ? __('Invoiced revenue vs target') : __('Invoiced revenue')
+      "
     >
       <template v-if="target" #actions>
         <span
@@ -24,12 +26,12 @@
           :aria-label="
             target
               ? __(
-                  '{0} won, {1}% of the {2} target',
-                  fullAmount(wonValue, currency),
+                  '{0} invoiced, {1}% of the {2} target',
+                  fullAmount(amount, currency),
                   String(targetPercent),
                   fullAmount(target, currency)
                 )
-              : __('{0} won', fullAmount(wonValue, currency))
+              : __('{0} invoiced', fullAmount(amount, currency))
           "
         >
           <path
@@ -39,7 +41,7 @@
             stroke-width="14"
             stroke-linecap="round"
           />
-          <!-- each salesperson's part of the won revenue, in their own colour -->
+          <!-- each salesperson's part of the invoiced revenue, in their own colour -->
           <template v-if="segments.length">
             <path
               v-for="seg in segments"
@@ -72,19 +74,19 @@
         >
           <span
             class="cc-ink cc-glow font-mono text-[22px] font-bold leading-none tabular-nums"
-            :title="fullAmount(wonValue, currency)"
-            >{{ shortAmount(wonValue, currency) }}</span
+            :title="revenue == null ? undefined : fullAmount(revenue, currency)"
+            >{{ revenue == null ? "—" : shortAmount(revenue, currency) }}</span
           >
           <span class="mt-1 text-[11px] text-ink-gray-6">{{
             target ? __("{0}% of target", String(targetPercent)) : periodWord
           }}</span>
         </div>
       </div>
-      <!-- who the colours are: each salesperson's won revenue and share -->
+      <!-- who the colours are: each salesperson's invoiced revenue and share -->
       <ul
         v-if="segments.length"
         class="flex flex-col gap-0.5"
-        :aria-label="__('Won revenue by salesperson')"
+        :aria-label="__('Invoiced revenue by salesperson')"
       >
         <li v-for="seg in segments" :key="seg.key">
           <component
@@ -118,18 +120,14 @@
         </li>
       </ul>
       <p
-        v-if="unpriced"
+        v-if="revenue == null"
         class="cc-pill flex items-start gap-1.5 rounded-md px-2 py-1 text-[11px]"
         :style="accentStyle('amber')"
       >
         <LucideTriangleAlert class="mt-px size-3 shrink-0" aria-hidden="true" />
         {{
-          unpriced === 1
-            ? __("1 won lead has no amount, so it isn't counted here.")
-            : __(
-                "{0} won leads have no amount, so they aren't counted here.",
-                String(unpriced)
-              )
+          moneyNote ||
+          __("The ERP site doesn't count invoiced money yet, so it can't show.")
         }}
       </p>
       <dl class="flex justify-between gap-3 text-xs">
@@ -140,7 +138,7 @@
           <dd class="font-mono font-semibold tabular-nums text-ink-gray-9">
             {{
               target
-                ? shortAmount(Math.max(target - wonValue, 0), currency)
+                ? shortAmount(Math.max(target - amount, 0), currency)
                 : wonCount
             }}
           </dd>
@@ -153,7 +151,7 @@
             {{
               target
                 ? shortAmount(target, currency)
-                : previous
+                : previous?.value != null
                 ? shortAmount(previous.value, currency)
                 : "—"
             }}
@@ -162,14 +160,14 @@
       </dl>
     </CcCard>
 
-    <!-- the top three by won value: first in the middle, raised, with the crown -->
+    <!-- the top three by invoiced value: first in the middle, raised, with the crown -->
     <CcCard
       v-if="!personal"
       class="lg:col-span-6"
       accent="amber"
       :icon="LucideTrophy"
       :title="__('Top revenue by salesperson')"
-      :to="wonLink"
+      :to="moneyLink"
     >
       <template #actions>
         <span class="cc-pill rounded-md px-2 py-0.5 text-xs font-semibold">{{
@@ -181,9 +179,11 @@
         class="flex flex-1 items-center justify-center py-8 text-sm text-ink-gray-6"
       >
         {{
-          showsPodium
-            ? __("No deals won yet in this period.")
-            : __("Pick everyone to see the podium.")
+          !showsPodium
+            ? __("Pick everyone to see the podium.")
+            : revenue == null
+            ? moneyNote || __("The ERP site doesn't count invoiced money yet.")
+            : __("Nothing invoiced yet in this period.")
         }}
       </p>
       <ol
@@ -204,10 +204,10 @@
             :class="spot.place === 1 ? '' : 'mt-6'"
             :aria-label="
               __(
-                'Place {0}: {1}, {2} won from {3} deals',
+                'Place {0}: {1}, {2} invoiced, {3} deals won',
                 String(spot.entry.rank),
                 spot.entry.full_name,
-                fullAmount(spot.entry.won_value, currency),
+                fullAmount(spot.entry.invoiced, currency),
                 String(spot.entry.won)
               )
             "
@@ -250,7 +250,7 @@
               class="cc-ink font-mono text-base font-bold tabular-nums"
               :style="accentStyle('green')"
               aria-hidden="true"
-              >{{ shortAmount(spot.entry.won_value, currency) }}</span
+              >{{ shortAmount(spot.entry.invoiced, currency) }}</span
             >
             <span class="text-[11px] text-ink-gray-6" aria-hidden="true">{{
               spot.entry.won === 1
@@ -344,7 +344,8 @@ export interface PodiumPerson {
   user: string;
   full_name: string;
   won: number;
-  won_value: number;
+  /** Sales Invoices posted in the period on their leads */
+  invoiced: number;
   /** 1, 2, 2, 4: people level share a place */
   rank: number;
 }
@@ -355,13 +356,12 @@ const props = defineProps<{
   periodLabel: string;
   /** the period in a sentence: "this month", "in October 2026" */
   periodWord: string;
-  wonValue: number;
+  /** what was invoiced in the period; null when it isn't counted (`moneyNote` says why) */
+  revenue: number | null;
   wonCount: number;
-  /** won leads with no amount: counted in `wonCount`, not in `wonValue` */
-  unpriced: number;
-  /** the same days of the period before: won value and deals */
-  previous: { value: number; won: number } | null;
-  /** the month's won value target; null outside the month view or without targets */
+  /** the same days of the period before: invoiced (null: not counted) and deals won */
+  previous: { value: number | null; won: number } | null;
+  /** the month's invoiced value target; null outside the month view or without targets */
   target: number | null;
   /** collected and still to collect; null when the ERP site didn't count it */
   money: { advances: number; to_collect: number } | null;
@@ -371,7 +371,7 @@ const props = defineProps<{
   podium: PodiumPerson[];
   /** false with one person picked: there is no podium to show */
   showsPodium: boolean;
-  /** the won leads behind the revenue */
+  /** the won leads behind the deals won */
   wonLink: RouteLocationRaw;
   /** the payments behind collected and still to collect */
   moneyLink: RouteLocationRaw;
@@ -380,8 +380,9 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ open: [user: string] }>();
 
+const amount = computed(() => props.revenue ?? 0);
 const targetPercent = computed(() =>
-  props.target ? percent(props.wonValue, props.target) : 0
+  props.target ? percent(amount.value, props.target) : 0
 );
 const gaugePercent = computed(() =>
   props.target ? Math.min(targetPercent.value, 100) : 0
@@ -393,9 +394,9 @@ const PERSON_COLOURS = ["#2563eb", "#ea580c", "#7c3aed", "#0d9488", "#db2777"];
 const OTHERS_COLOUR = "#94a3b8";
 const segments = computed(() => {
   const earners = props.showsPodium
-    ? props.podium.filter((p) => p.won_value > 0)
+    ? props.podium.filter((p) => p.invoiced > 0)
     : [];
-  const total = earners.reduce((sum, p) => sum + p.won_value, 0);
+  const total = earners.reduce((sum, p) => sum + p.invoiced, 0);
   if (!total) return [];
   const top = earners.slice(0, PERSON_COLOURS.length);
   const rest = earners.slice(PERSON_COLOURS.length);
@@ -403,7 +404,7 @@ const segments = computed(() => {
     key: p.user,
     user: p.user as string | null,
     name: p.full_name,
-    value: p.won_value,
+    value: p.invoiced,
     color: PERSON_COLOURS[i],
   }));
   if (rest.length)
@@ -411,10 +412,10 @@ const segments = computed(() => {
       key: "others",
       user: null,
       name: __("Others ({0})", String(rest.length)),
-      value: rest.reduce((sum, p) => sum + p.won_value, 0),
+      value: rest.reduce((sum, p) => sum + p.invoiced, 0),
       color: OTHERS_COLOUR,
     });
-  // how much of the arc the won revenue fills: its share of the target, else all of it
+  // how much of the arc the invoiced revenue fills: its share of the target, else all of it
   const filled = props.target ? Math.min(gaugePercent.value, 100) : 100;
   let start = 0;
   return parts.map((part) => {
@@ -435,7 +436,7 @@ const segments = computed(() => {
 const fillPercent = computed(() =>
   props.target
     ? gaugePercent.value
-    : props.personal && props.wonValue > 0
+    : props.personal && amount.value > 0
     ? 100
     : 0
 );
@@ -485,13 +486,16 @@ const minis = computed(() => {
   }[] = [
     {
       label: props.periodLabel,
-      value: shortAmount(props.wonValue, c),
-      title: fullAmount(props.wonValue, c),
+      value: props.revenue == null ? "—" : shortAmount(props.revenue, c),
+      title: props.revenue == null ? undefined : fullAmount(props.revenue, c),
       accent: "blue",
       icon: LucideCalendar,
-      change: changeOf(props.wonValue, before?.value, true),
-      sub: before ? __("same as before") : __("won"),
-      to: props.wonLink,
+      change:
+        props.revenue == null
+          ? null
+          : changeOf(props.revenue, before?.value ?? undefined, true),
+      sub: __("invoiced"),
+      to: props.moneyLink,
     },
     {
       label: __("Total won"),

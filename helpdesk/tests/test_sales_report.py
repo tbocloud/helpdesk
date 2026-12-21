@@ -199,6 +199,16 @@ class TestSalesReport(FrappeTestCase):
         self.assertEqual(report["summary"]["total"], 73)
 
     def test_the_head_report_ranks_the_team_with_targets_and_sales(self):
+        # the revenue is what was invoiced on each person's leads, not the won value
+        invoiced = {SALES: 147000, None: 147000}
+        self.crm.lead_answers["get_proposal_money"] = lambda **p: {
+            "currency": "INR",
+            "totals": {
+                "proposals_value": 640000,
+                "advances": 150000,
+                "invoiced": invoiced.get(p.get("owner"), 0),
+            },
+        }
         frappe.set_user(HEAD)
         criteria = [
             {
@@ -230,9 +240,14 @@ class TestSalesReport(FrappeTestCase):
         ):
             report = api.get_head_report(fresh=1)
         self.assertEqual(report["errors"], {})
-        # only the sales team, most won first
+        # only the sales team, most invoiced first
         self.assertEqual([r["user"] for r in report["team"]], [SALES, OTHER])
-        self.assertEqual(report["team"][0]["won_value"], 185000)
+        self.assertEqual([r["invoiced"] for r in report["team"]], [147000, 0.0])
+        self.assertEqual(report["money"]["invoiced"], 147000)
+        self.assertEqual(
+            report["revenue"],
+            [{"user": SALES, "full_name": "Sia Sales", "won": 1, "invoiced": 147000}],
+        )
         self.assertEqual(report["team"][0]["targets"], {"reached": 0, "counted": 1})
         (person,) = report["targets"]
         # information-only targets are left out; 30% at half the month is behind
