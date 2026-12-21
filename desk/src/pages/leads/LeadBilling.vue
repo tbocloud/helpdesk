@@ -91,60 +91,64 @@
       <ul
         v-else
         role="list"
-        class="divide-y divide-outline-gray-2 rounded-lg border border-outline-gray-2"
+        class="divide-y divide-outline-gray-2 overflow-hidden rounded-lg border border-outline-gray-2"
         :aria-label="__('Invoices')"
       >
-        <li
-          v-for="invoice in billing.invoices"
-          :key="invoice.name"
-          class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5"
-        >
-          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-            <!-- staff only: the ERPNext Sales Invoice, opened on the ERP site's desk -->
-            <a
-              :href="invoice.url"
-              target="_blank"
-              rel="noopener"
-              class="inline-flex min-w-0 items-center gap-1 self-start rounded font-mono text-sm text-ink-gray-8 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-              :aria-label="__('Open invoice {0} on the ERP site', invoice.name)"
-            >
-              <span class="truncate">{{ invoice.name }}</span>
-              <LucideExternalLink
-                class="size-3 shrink-0 text-ink-gray-5"
-                aria-hidden="true"
-              />
-            </a>
-            <span class="text-xs tabular-nums text-ink-gray-6">
-              {{ dayjs(invoice.posting_date).format("D MMM YYYY") }}
-              <template v-if="invoice.due_date">
-                ·
-                <span :class="invoice.overdue ? 'text-danger' : ''">{{
-                  __("due {0}", dayjs(invoice.due_date).format("D MMM YYYY"))
-                }}</span>
-              </template>
-            </span>
-          </div>
-          <TaskyBadge
-            :label="statusLook(invoice.status).label"
-            :tone="statusLook(invoice.status).tone"
-            :icon="statusLook(invoice.status).icon"
-          />
-          <div class="flex w-32 flex-col items-end gap-0.5 text-right">
-            <span class="font-mono text-sm tabular-nums text-ink-gray-9">{{
-              money(invoice.amount, billing.currency)
-            }}</span>
-            <span
-              v-if="invoice.outstanding > 0"
-              class="font-mono text-xs tabular-nums"
-              :class="invoice.overdue ? 'text-danger' : 'text-ink-gray-6'"
-              >{{
-                __("{0} owed", money(invoice.outstanding, billing.currency))
-              }}</span
-            >
-          </div>
+        <li v-for="invoice in billing.invoices" :key="invoice.name">
+          <!-- the whole row opens the invoice's details; the ERP desk link is in there -->
+          <button
+            type="button"
+            class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-left transition-colors hover:bg-surface-gray-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-highlight"
+            aria-haspopup="dialog"
+            :aria-label="__('See invoice {0}', invoice.name)"
+            @click="shown = invoice"
+          >
+            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class="truncate font-mono text-sm text-ink-gray-8">{{
+                invoice.name
+              }}</span>
+              <span class="text-xs tabular-nums text-ink-gray-6">
+                {{ dayjs(invoice.posting_date).format("D MMM YYYY") }}
+                <template v-if="invoice.due_date">
+                  ·
+                  <span :class="invoice.overdue ? 'text-danger' : ''">{{
+                    __("due {0}", dayjs(invoice.due_date).format("D MMM YYYY"))
+                  }}</span>
+                </template>
+              </span>
+            </div>
+            <TaskyBadge
+              :label="statusLook(invoice.status).label"
+              :tone="statusLook(invoice.status).tone"
+              :icon="statusLook(invoice.status).icon"
+            />
+            <div class="flex w-32 flex-col items-end gap-0.5 text-right">
+              <span class="font-mono text-sm tabular-nums text-ink-gray-9">{{
+                money(invoice.amount, billing.currency)
+              }}</span>
+              <span
+                v-if="invoice.outstanding > 0"
+                class="font-mono text-xs tabular-nums"
+                :class="invoice.overdue ? 'text-danger' : 'text-ink-gray-6'"
+                >{{
+                  __("{0} owed", money(invoice.outstanding, billing.currency))
+                }}</span
+              >
+            </div>
+            <LucideChevronRight
+              class="size-4 shrink-0 text-ink-gray-4"
+              aria-hidden="true"
+            />
+          </button>
         </li>
       </ul>
     </div>
+    <LeadInvoiceDialog
+      :open="!!shown"
+      :invoice="shown"
+      :currency="billing.currency"
+      @update:open="(value) => !value && (shown = null)"
+    />
   </section>
 </template>
 
@@ -153,14 +157,17 @@ import { money, statusLook } from "@/components/invoicing/invoices";
 import TaskyBadge from "@/components/TaskyBadge.vue";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
-import { computed, useId } from "vue";
+import { computed, ref, useId } from "vue";
+import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
-import LucideExternalLink from "~icons/lucide/external-link";
-import type { LeadBilling } from "./leads";
+import LeadInvoiceDialog from "./LeadInvoiceDialog.vue";
+import type { LeadBilling, LeadInvoice } from "./leads";
 
 const props = defineProps<{ billing: LeadBilling }>();
 
 const titleId = useId();
+/** the invoice whose details are open */
+const shown = ref<LeadInvoice | null>(null);
 
 const figures = computed(() => {
   const b = props.billing;

@@ -1570,8 +1570,13 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   overdue part in red with an icon, else *Nothing overdue*). A bar against the order's value
   (else the quotation's) splits it into received (success), invoiced and not paid (info),
   overdue (danger) and still to invoice (gray), each named with its amount in the key. Then
-  each invoice: its number (opening the ERP desk form), posting and due date, ERPNext's status
-  (`statusLook`), amount and what is still owed. Invoices belong to the lead through its Sales
+  each invoice: its number, posting and due date, ERPNext's status (`statusLook`), amount and
+  what is still owed. A click on an invoice opens its details (`LeadInvoiceDialog.vue`, read
+  with the lead, no extra request): the customer, the amount, received and outstanding (or
+  overdue), what was billed (its lines on the lead's orders, net, then taxes and the invoice
+  total; an invoice that also bills other orders says how much of it is the lead's) and the
+  payments received (date, mode, Payment Entry, reference, and whether it was an advance set
+  against the invoice), with **Open on the ERP site** for the desk form. Invoices belong to the lead through its Sales
   Orders: ERPNext keeps no link from an invoice to a quotation, so an invoice not made from the
   lead's order doesn't show. The month's invoiced total also counts towards an *Invoiced value*
   sales target (docs/sales-targets.md).
