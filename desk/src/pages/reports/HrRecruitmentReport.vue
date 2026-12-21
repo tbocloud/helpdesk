@@ -4,7 +4,7 @@
       :title="__('Recruitment report')"
       :subtitle="
         __(
-          'What HR did in recruitment in one month: vacancies, applicants, interviews, offers and joiners, against the month before.'
+          'What HR did in recruitment in a month or a date range: vacancies, applicants, interviews, offers and joiners, against the period before.'
         )
       "
     >
@@ -13,7 +13,7 @@
           <Button
             size="md"
             :label="__('Excel')"
-            :tooltip="__('Download this month\'s report as an Excel workbook')"
+            :tooltip="__('Download this report as an Excel workbook')"
             :disabled="!data"
             @click="download('export_excel')"
           >
@@ -24,7 +24,7 @@
           <Button
             size="md"
             :label="__('Download PDF')"
-            :tooltip="__('Download this month\'s report as a PDF')"
+            :tooltip="__('Download this report as a PDF')"
             :disabled="!data"
             @click="download('export_pdf')"
           >
@@ -44,12 +44,37 @@
               v-model="month"
               type="select"
               size="md"
-              :aria-label="__('Reporting month')"
+              :aria-label="__('Reporting period')"
               :options="monthOptions"
             />
           </div>
+          <template v-if="month === CUSTOM">
+            <div class="w-40">
+              <FormControl
+                v-model="customFrom"
+                type="date"
+                size="md"
+                :aria-label="__('From')"
+              />
+            </div>
+            <div class="w-40">
+              <FormControl
+                v-model="customTo"
+                type="date"
+                size="md"
+                :aria-label="__('To')"
+              />
+            </div>
+            <p v-if="!rangeReady" class="text-sm text-danger" role="alert">
+              {{ __("Pick a start date and an end date on or after it.") }}
+            </p>
+          </template>
           <p v-if="data" class="text-sm text-ink-gray-6">
-            {{ __("Compared with {0}", monthLabel(data.previous_month)) }}
+            {{
+              data.custom
+                ? __("{0}, compared with {1}", data.label, data.previous_label)
+                : __("Compared with {0}", data.previous_label)
+            }}
           </p>
         </div>
 
@@ -109,7 +134,9 @@
                   {{ __("From applicant to joiner") }}
                 </h2>
                 <p class="text-p-sm text-ink-gray-6">
-                  {{ __("How far the month's recruitment got at each stage.") }}
+                  {{
+                    __("How far the period's recruitment got at each stage.")
+                  }}
                 </p>
               </div>
               <ul class="flex flex-col gap-3" role="list">
@@ -148,14 +175,14 @@
                   {{ __("Applicants by source") }}
                 </h2>
                 <p class="text-p-sm text-ink-gray-6">
-                  {{ __("Where this month's applicants came from.") }}
+                  {{ __("Where this period's applicants came from.") }}
                 </p>
               </div>
               <p
                 v-if="!data.by_source.length"
                 class="py-6 text-center text-p-sm text-ink-gray-6"
               >
-                {{ __("No applicants this month.") }}
+                {{ __("No applicants in this period.") }}
               </p>
               <ul v-else class="flex flex-col gap-3" role="list">
                 <li
@@ -222,12 +249,12 @@
                   id="rec-records"
                   class="text-base font-semibold text-ink-gray-9"
                 >
-                  {{ __("This month's records") }}
+                  {{ __("This period's records") }}
                 </h2>
                 <p class="text-p-sm text-ink-gray-6">
                   {{
                     __(
-                      "Every applicant, interview, offer and joiner of the month. Open one to see it in full."
+                      "Every applicant, interview, offer and joiner of the period. Open one to see it in full."
                     )
                   }}
                 </p>
@@ -273,7 +300,13 @@ import LucideSheet from "~icons/lucide/sheet";
 import LucideUserPlus from "~icons/lucide/user-plus";
 import LucideUsers from "~icons/lucide/users";
 import { recordRoute } from "./hr-dashboard/hrRecord";
-import { change, monthLabel, numberText, pctText } from "./hr/hrReport";
+import {
+  change,
+  customPeriod,
+  monthLabel,
+  numberText,
+  pctText,
+} from "./hr/hrReport";
 import RecruitmentTable, {
   type RecruitmentColumn,
 } from "./hr/RecruitmentTable.vue";
@@ -299,7 +332,9 @@ type Figure =
 
 interface RecruitmentReport {
   month: string;
-  previous_month: string;
+  custom: boolean;
+  label: string;
+  previous_label: string;
   months: string[];
   summary: Record<Figure, number | null>;
   previous: Record<Figure, number | null>;
@@ -318,10 +353,30 @@ type Records = typeof RECORDS[number];
 const route = useRoute();
 const router = useRouter();
 
+// the month picker's value for a custom date range
+const CUSTOM = "custom";
+const isDate = (value: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(value));
+
 const month = ref(
-  /^\d{4}-\d{2}$/.test(String(route.query.month))
+  /^\d{4}-\d{2}$/.test(String(route.query.month)) ||
+    route.query.month === CUSTOM
     ? String(route.query.month)
     : dayjs().format("YYYY-MM")
+);
+const customFrom = ref(
+  isDate(route.query.from)
+    ? String(route.query.from)
+    : dayjs().startOf("month").format("YYYY-MM-DD")
+);
+const customTo = ref(
+  isDate(route.query.to) ? String(route.query.to) : dayjs().format("YYYY-MM-DD")
+);
+/** Both ends of a custom range are dates, the end not before the start. */
+const rangeReady = computed(
+  () =>
+    isDate(customFrom.value) &&
+    isDate(customTo.value) &&
+    customFrom.value <= customTo.value
 );
 const records = ref<Records>(
   RECORDS.includes(route.query.records as Records)
@@ -329,9 +384,16 @@ const records = ref<Records>(
     : "applicants"
 );
 
+/** The period the page and the downloads share, so they match the screen. */
+function periodParams(): Record<string, string> {
+  return month.value === CUSTOM
+    ? { from_date: customFrom.value, to_date: customTo.value }
+    : { month: month.value };
+}
+
 const report = createResource({
   url: "helpdesk.api.hr_recruitment.get_report",
-  makeParams: () => ({ month: month.value }),
+  makeParams: periodParams,
   auto: true,
 });
 const data = computed(() => {
@@ -344,17 +406,31 @@ const failure = computed(() =>
     : report.data?.error ?? null
 );
 
-watch([month, records], () => {
-  router.replace({ query: { month: month.value, records: records.value } });
+watch([month, customFrom, customTo, records], () => {
+  router.replace({
+    query: {
+      month: month.value,
+      ...(month.value === CUSTOM
+        ? { from: customFrom.value, to: customTo.value }
+        : {}),
+      records: records.value,
+    },
+  });
 });
-watch(month, () => report.reload());
+watch([month, customFrom, customTo], () => {
+  if (month.value !== CUSTOM || rangeReady.value) report.reload();
+});
+// change() words its comparison for a month or a range
+watch(data, (d) => (customPeriod.value = Boolean(d?.custom)), {
+  immediate: true,
+});
 
-const monthOptions = computed(() =>
-  (data.value?.months ?? [month.value]).map((m) => ({
-    label: monthLabel(m),
-    value: m,
-  }))
-);
+const monthOptions = computed(() => [
+  ...(data.value?.months ?? (month.value === CUSTOM ? [] : [month.value])).map(
+    (m) => ({ label: monthLabel(m), value: m })
+  ),
+  { label: __("Custom dates"), value: CUSTOM },
+]);
 
 const count = (key: Figure) => data.value?.summary[key] ?? 0;
 
@@ -389,7 +465,7 @@ const tiles = computed(() => {
     {
       label: __("Applicants"),
       value: numberText(s.applicants),
-      sub: __("received this month"),
+      sub: __("received in this period"),
       icon: LucideUserPlus,
       ...neutral("applicants"),
     },
@@ -427,14 +503,14 @@ const tiles = computed(() => {
     {
       label: __("Offer acceptance"),
       value: pctText(s.acceptance_pct),
-      sub: __("of the month's offers"),
+      sub: __("of the period's offers"),
       icon: LucidePercent,
       ...change(s.acceptance_pct, p.acceptance_pct, true, "%"),
     },
     {
       label: __("Joined"),
       value: numberText(s.joined),
-      sub: __("new employees this month"),
+      sub: __("new employees in this period"),
       icon: LucideUserPlus,
       iconTone: "success" as const,
       ...neutral("joined"),
@@ -466,8 +542,8 @@ const summaryTables = computed(() => {
     {
       id: "rec-by-vacancy",
       title: __("By vacancy"),
-      note: __("Each vacancy open this month and what came of it."),
-      empty: __("No vacancy was open this month."),
+      note: __("Each vacancy open in this period and what came of it."),
+      empty: __("No vacancy was open in this period."),
       rows: d.by_opening.map((r) => ({
         ...r,
         title: r.title ?? __("No vacancy"),
@@ -494,9 +570,9 @@ const summaryTables = computed(() => {
       id: "rec-by-recruiter",
       title: __("By recruiter"),
       note: __(
-        "Who in HR recorded the month's applicants, interviews and offers on the ERP site."
+        "Who in HR recorded the period's applicants, interviews and offers on the ERP site."
       ),
-      empty: __("Nothing was recorded this month."),
+      empty: __("Nothing was recorded in this period."),
       rows: d.by_recruiter.map((r) => ({
         ...r,
         name: r.name ?? __("Unknown"),
@@ -538,7 +614,7 @@ const recordTable = computed(() => {
   > = {
     applicants: {
       title: __("Applicants"),
-      empty: __("No applicants this month."),
+      empty: __("No applicants in this period."),
       columns: [
         {
           key: "applicant_name",
@@ -554,7 +630,7 @@ const recordTable = computed(() => {
     },
     interviews: {
       title: __("Interviews"),
-      empty: __("No interviews this month."),
+      empty: __("No interviews in this period."),
       columns: [
         {
           key: "applicant_name",
@@ -571,7 +647,7 @@ const recordTable = computed(() => {
     },
     offers: {
       title: __("Offers"),
-      empty: __("No offers this month."),
+      empty: __("No offers in this period."),
       columns: [
         {
           key: "applicant_name",
@@ -587,7 +663,7 @@ const recordTable = computed(() => {
     },
     joined: {
       title: __("Joined"),
-      empty: __("Nobody joined this month."),
+      empty: __("Nobody joined in this period."),
       columns: [
         {
           key: "employee_name",
@@ -605,7 +681,7 @@ const recordTable = computed(() => {
 });
 
 function download(method: "export_pdf" | "export_excel") {
-  const params = new URLSearchParams({ month: month.value });
+  const params = new URLSearchParams(periodParams());
   window.open(
     `/api/method/helpdesk.api.hr_recruitment.${method}?${params}`,
     "_blank"

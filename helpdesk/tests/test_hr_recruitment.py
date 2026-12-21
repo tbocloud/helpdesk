@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_months, get_first_day, getdate, today
+from frappe.utils import add_days, add_months, get_first_day, getdate, today
 from openpyxl import load_workbook
 
 from helpdesk.api import hr_recruitment
@@ -153,3 +153,47 @@ class TestHrRecruitment(FrappeTestCase):
         html = render_deck(deck, title)
         for text in ("At a glance", "By vacancy", "By recruiter", "Asha", "Chen"):
             self.assertIn(text, html)
+
+    def range_report(self, start, end):
+        return run_as_user(
+            HR,
+            lambda: hr_recruitment.get_report(from_date=str(start), to_date=str(end)),
+        )
+
+    def test_a_custom_range_counts_its_own_days(self):
+        # the month's records are dated on its first day, last month's 5 days before
+        day = self.range_report(self.first, self.first)
+        self.assertTrue(day["custom"])
+        self.assertEqual(day["summary"]["applicants"], 2)
+        # compared with the one day before, which has nothing
+        self.assertEqual(day["previous"]["applicants"], 0)
+
+        wider = self.range_report(add_days(self.first, -5), self.first)
+        self.assertEqual(wider["summary"]["applicants"], 3)
+        self.assertEqual(
+            wider["label"].split(" – ")[1], day["label"]
+        )  # "26 Nov – 1 Dec 2026" ends on the single day's label
+
+    def test_a_custom_range_must_be_whole_and_in_order(self):
+        for dates in (
+            {"from_date": str(self.first)},
+            {"from_date": str(self.first), "to_date": str(add_days(self.first, -1))},
+        ):
+            with self.assertRaises(frappe.ValidationError):
+                run_as_user(HR, lambda dates=dates: hr_recruitment.get_report(**dates))
+
+    def test_the_downloads_follow_a_custom_range(self):
+        start, end = str(add_days(self.first, -5)), str(self.first)
+        run_as_user(
+            HR, lambda: hr_recruitment.export_excel(from_date=start, to_date=end)
+        )
+        self.assertEqual(
+            frappe.response.filename, f"recruitment-report-{start}-to-{end}.xlsx"
+        )
+        with patch.object(hr_recruitment.slides, "send_deck") as send:
+            run_as_user(
+                HR, lambda: hr_recruitment.export_pdf(from_date=start, to_date=end)
+            )
+        deck, title, filename = send.call_args.args
+        self.assertEqual(filename, f"recruitment-report-{start}-to-{end}")
+        self.assertIn("in the previous period", render_deck(deck, title))

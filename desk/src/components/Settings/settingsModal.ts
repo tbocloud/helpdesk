@@ -36,6 +36,7 @@ import ProfilePage from "./Profile/ProfilePage.vue";
 import Preferences from "./Preferences/Preferences.vue";
 import ContentSettings from "./Content/ContentSettings.vue";
 import TaskSettings from "./Tasks/TaskSettings.vue";
+import LucideFileSignature from "~icons/lucide/file-signature";
 import LucideListChecks from "~icons/lucide/list-checks";
 import FollowUpSettings from "./FollowUps/FollowUpSettings.vue";
 import StandupSettings from "./Standup/StandupSettings.vue";
@@ -50,6 +51,7 @@ import LucideCalendarDays from "~icons/lucide/calendar-days";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import Departments from "./Departments/Departments.vue";
 import SignoffTemplates from "./Signoff/SignoffTemplates.vue";
+import AmcAgreementTemplates from "./Amc/AmcAgreementTemplates.vue";
 import LucideClipboardCheck from "~icons/lucide/clipboard-check";
 import ChatSettings from "./Chat/ChatSettings.vue";
 import TboChatSettings from "./Chat/TboChatSettings.vue";
@@ -257,6 +259,13 @@ export const tabs = computed(() => {
           component: markRaw(SignoffTemplates),
           // System Managers only (TBO's Sign-off requirements, Roles)
           condition: () => auth.isAdmin,
+        },
+        {
+          label: __("AMC agreements"),
+          icon: markRaw(LucideFileSignature),
+          component: markRaw(AmcAgreementTemplates),
+          // the doctype is writable by System Managers and Agent Managers
+          condition: () => auth.isAdmin || auth.isManager,
         },
         {
           label: __("Tasks"),

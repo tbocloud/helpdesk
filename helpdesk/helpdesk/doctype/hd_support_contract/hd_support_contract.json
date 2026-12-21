@@ -8,6 +8,7 @@
 	"field_order": [
 		"contract_name",
 		"customer",
+		"project",
 		"contract_type",
 		"column_break_1",
 		"status",
@@ -22,12 +23,16 @@
 		"alert_threshold",
 		"billing_section",
 		"rate_per_extra_hour",
+		"contract_value",
+		"tax_rate",
+		"agreement_template",
 		"column_break_3",
 		"currency",
 		"notes_section",
 		"notes",
 		"alerted_period_start",
-		"alerted_stage"
+		"alerted_stage",
+		"expiry_reminders_sent"
 	],
 	"fields": [
 		{
@@ -47,6 +52,15 @@
 			"in_list_view": 1,
 			"in_standard_filter": 1,
 			"search_index": 1
+		},
+		{
+			"fieldname": "project",
+			"fieldtype": "Link",
+			"label": "Project",
+			"options": "Project",
+			"search_index": 1,
+			"in_standard_filter": 1,
+			"description": "An AMC contract for a project sets its AMC status, and its project head gets the expiry reminders."
 		},
 		{
 			"fieldname": "contract_type",
@@ -146,6 +160,30 @@
 			"non_negative": 1
 		},
 		{
+			"fieldname": "contract_value",
+			"fieldtype": "Currency",
+			"label": "Contract Value",
+			"options": "currency",
+			"non_negative": 1,
+			"description": "The charges for the contract before tax, shown in the AMC agreement."
+		},
+		{
+			"fieldname": "tax_rate",
+			"fieldtype": "Percent",
+			"label": "Tax (%)",
+			"default": "18",
+			"non_negative": 1,
+			"description": "Added to the contract value in the AMC agreement, e.g. GST."
+		},
+		{
+			"fieldname": "agreement_template",
+			"fieldtype": "Link",
+			"label": "Agreement Text",
+			"options": "HD AMC Agreement Template",
+			"depends_on": "eval:doc.contract_type=='AMC'",
+			"description": "The wording of its AMC agreement. Empty: the default text (Settings → AMC agreements)."
+		},
+		{
 			"fieldname": "column_break_3",
 			"fieldtype": "Column Break"
 		},
@@ -181,11 +219,20 @@
 			"read_only": 1,
 			"hidden": 1,
 			"no_copy": 1
+		},
+		{
+			"fieldname": "expiry_reminders_sent",
+			"fieldtype": "Data",
+			"label": "Expiry Reminders Sent",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"description": "The days before the end date whose reminder went out, e.g. 7,1. Cleared when the end date changes."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-10-08 12:00:00.000000",
+	"modified": "2026-12-20 10:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Support Contract",

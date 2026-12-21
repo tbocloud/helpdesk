@@ -5,6 +5,7 @@
         :project-id="projectId"
         :phases="phases.map((p) => p.phase_name)"
         @task-created="dashboard.reload()"
+        @project-saved="reload"
       >
         <template #actions>
           <Button
@@ -129,6 +130,13 @@
               />
             </div>
           </div>
+
+          <ProjectAmcCard
+            ref="amcCard"
+            :project-id="projectId"
+            :project-label="projectDetail.data?.project_name || projectId"
+            @changed="projectDetail.reload()"
+          />
 
           <div
             v-if="projectDetail.data?.can_coordinate && undatedCount"
@@ -472,6 +480,7 @@ import LucidePause from "~icons/lucide/pause";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideSparkles from "~icons/lucide/sparkles";
 import LeadDocuments from "@/pages/leads/LeadDocuments.vue";
+import ProjectAmcCard from "./components/ProjectAmcCard.vue";
 import ProjectNav from "./components/ProjectNav.vue";
 import SlipBadge from "./components/SlipBadge.vue";
 import TaskStatusBadge from "./components/TaskStatusBadge.vue";
@@ -516,9 +525,12 @@ const progressLabel = computed(() => {
   return seesAllTasks.value ? __("Overall progress") : __("Your progress");
 });
 
+const amcCard = ref<InstanceType<typeof ProjectAmcCard> | null>(null);
+
 function reload() {
   dashboard.reload();
   projectDetail.reload();
+  amcCard.value?.reload();
 }
 
 watch(

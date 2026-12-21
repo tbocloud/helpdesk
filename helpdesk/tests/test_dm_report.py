@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_months, get_first_day, get_last_day, today
@@ -125,7 +127,7 @@ class TestDmReport(FrappeTestCase):
             self.project, poster.name, self.day(1), self.day(10), 1000, currency="INR"
         )
 
-        report = dm_report.build(self.first)
+        report = dm_report.build((self.first, self.last, False))
         row = next(c for c in report["clients"] if c["customer"] == CUSTOMER)
         self.assertEqual(row["target"], 4)
         self.assertEqual(row["published"], 1)
@@ -160,7 +162,7 @@ class TestDmReport(FrappeTestCase):
 
         month = str(self.first)[:7]
         client = run_as_user(
-            HEAD, lambda: dm_report.get_client_report(month, CUSTOMER)
+            HEAD, lambda: dm_report.get_client_report(CUSTOMER, month)
         )["report"]
         self.assertEqual([a["project"] for a in client["accounts"]], [self.project])
         facebook = next(
@@ -176,14 +178,14 @@ class TestDmReport(FrappeTestCase):
 
         create_customer("DM Report No Meta")
         quiet = run_as_user(
-            HEAD, lambda: dm_report.get_client_report(month, "DM Report No Meta")
+            HEAD, lambda: dm_report.get_client_report("DM Report No Meta", month)
         )["report"]
         self.assertEqual(quiet["accounts"], [])
         self.assertIsNone(quiet["social"])
         self.assertEqual(quiet["calendar"]["summary"]["posts"], 0)
 
         with self.assertRaises(frappe.PermissionError):
-            run_as_user(EMPLOYEE, lambda: dm_report.get_client_report(month, CUSTOMER))
+            run_as_user(EMPLOYEE, lambda: dm_report.get_client_report(CUSTOMER, month))
 
     def test_boost_spend_is_shared_by_the_days_in_each_month(self):
         post = self.post("Boosted", True)
@@ -210,7 +212,7 @@ class TestDmReport(FrappeTestCase):
             content_role="Designer",
         )
 
-        report = dm_report.build(self.first)
+        report = dm_report.build((self.first, self.last, False))
         row = next(r for r in report["team"] if r["user"] == DESIGNER)
         self.assertEqual(row["posters"], 1)
         self.assertEqual(row["tasks"]["completed"], 1)
@@ -240,7 +242,7 @@ class TestDmReport(FrappeTestCase):
             self.project, post.name, self.day(1), self.day(10), 400, currency="INR"
         )
 
-        details = dm_report.build(self.first)["details"]
+        details = dm_report.build((self.first, self.last, False))["details"]
         task = next(t for t in details["tasks"] if t["subject"] == "Detail task")
         self.assertEqual(task["users"], [DESIGNER])
         self.assertEqual(task["customer"], CUSTOMER)
@@ -262,7 +264,7 @@ class TestDmReport(FrappeTestCase):
             content_post=poster.name,
             content_role="Designer",
         )
-        report = dm_report.build(self.first)
+        report = dm_report.build((self.first, self.last, False))
         html = render_deck(dm_report.dm_deck(report), "Digital Marketing")
         for heading in ("Content and leads", "Clients", "Team performance"):
             self.assertIn(heading, html)
@@ -272,7 +274,7 @@ class TestDmReport(FrappeTestCase):
 
     def test_the_pdf_carries_the_picked_clients_report(self):
         self.post("Client deck post", True)
-        report = dm_report.build(self.first)
+        report = dm_report.build((self.first, self.last, False))
         deck = dm_report.dm_deck(report)
         own = len(deck.slides)
         client = client_report.build(CUSTOMER, self.first, self.last)
@@ -289,3 +291,69 @@ class TestDmReport(FrappeTestCase):
         html = render_deck(deck, "Digital Marketing")
         for heading in ("Team performance", "Highlights", "Content calendar"):
             self.assertIn(heading, html)
+
+    def range_report(self, start: int, end: int) -> dict:
+        """The report for days `start` to `end` of last month, as the head sees it."""
+        return run_as_user(
+            HEAD,
+            lambda: dm_report.get_report(
+                from_date=str(self.day(start)), to_date=str(self.day(end))
+            ),
+        )
+
+    def test_a_custom_range_counts_its_own_days(self):
+        make_content_package(CUSTOMER, [("Instagram", "Post", 4)], enabled=1)
+        poster = self.post("Range poster", True, format="Post")
+        make_spent_boost(
+            self.project, poster.name, self.day(1), self.day(10), 1000, currency="INR"
+        )
+        report = self.range_report(1, 15)
+        self.assertTrue(report["custom"])
+        self.assertEqual(
+            (report["first"], report["last"]), (str(self.day(1)), str(self.day(15)))
+        )
+        row = next(c for c in report["clients"] if c["customer"] == CUSTOMER)
+        # 4 posts a month: a 15-day range's share is 2
+        self.assertEqual((row["target"], row["published"]), (2, 1))
+        self.assertEqual(row["ad_spend"], [{"currency": "INR", "amount": 1000}])
+
+        # days 1-5: the post is on day 10, and half the boost's run
+        early = self.range_report(1, 5)
+        row = next(c for c in early["clients"] if c["customer"] == CUSTOMER)
+        self.assertEqual(row["published"], 0)
+        self.assertEqual(row["ad_spend"], [{"currency": "INR", "amount": 500}])
+
+    def test_a_custom_range_is_set_against_as_many_days_before(self):
+        first, last, custom = dm_report.report_period(
+            None, str(self.day(1)), str(self.day(15))
+        )
+        self.assertTrue(custom)
+        self.assertEqual(
+            dm_report.previous_period(first, last, custom),
+            (add_days(self.day(1), -15), add_days(self.day(1), -1)),
+        )
+
+    def test_a_custom_range_must_be_whole_and_in_order(self):
+        for dates in (
+            {"from_date": str(self.day(1))},
+            {"from_date": str(self.day(5)), "to_date": str(self.day(1))},
+        ):
+            with self.assertRaises(frappe.ValidationError):
+                run_as_user(HEAD, lambda dates=dates: dm_report.get_report(**dates))
+
+    def test_the_pdf_follows_a_custom_range(self):
+        self.post("Range deck post", True)
+        start, end = str(self.day(1)), str(self.day(15))
+        with patch.object(dm_report.slides, "send_deck") as send:
+            run_as_user(
+                HEAD,
+                lambda: dm_report.export_pdf(
+                    customer=CUSTOMER, from_date=start, to_date=end
+                ),
+            )
+        deck, title, filename = send.call_args.args
+        self.assertEqual(
+            filename,
+            f"digital-marketing-report-{start}-to-{end}-{frappe.scrub(CUSTOMER)}",
+        )
+        self.assertIn("in the previous period", render_deck(deck, title))

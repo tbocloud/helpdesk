@@ -12,7 +12,7 @@
           :rows="report.payroll.by_department"
           :currency="report.currency"
           :caption="__('Payroll by department')"
-          :empty="__('No payroll this month.')"
+          :empty="__('No payroll in this period.')"
         />
         <FinanceTable
           v-if="report.payroll.rows"
@@ -20,7 +20,7 @@
           :rows="report.payroll.rows"
           :currency="report.currency"
           :caption="__('Salaries')"
-          :empty="__('No salary slip this month.')"
+          :empty="__('No salary slip in this period.')"
         />
         <p v-else class="flex items-center gap-1.5 text-sm text-ink-gray-6">
           <LucideLock class="size-4 shrink-0" aria-hidden="true" />
@@ -57,7 +57,7 @@
           :rows="report.expenses.by_category"
           :currency="report.currency"
           :caption="__('Expenses by category')"
-          :empty="__('No expense this month.')"
+          :empty="__('No expense in this period.')"
         />
         <p class="text-xs text-ink-gray-6">
           {{ __("Not available") }}: {{ report.unavailable.expense_rows }}

@@ -13,6 +13,7 @@
 		"project_lead",
 		"review_before_done",
 		"status",
+		"amc_status",
 		"priority",
 		"column_break_1",
 		"expected_start_date",
@@ -68,6 +69,14 @@
 			"default": "Open",
 			"in_list_view": 1,
 			"in_standard_filter": 1
+		},
+		{
+			"fieldname": "amc_status",
+			"fieldtype": "Select",
+			"label": "AMC Status",
+			"options": "\nUnder AMC\nAMC Expired",
+			"in_standard_filter": 1,
+			"description": "Under AMC: the project can get an AMC contract, and its project head is reminded before it expires. Kept in step with the project's AMC contracts."
 		},
 		{
 			"fieldname": "priority",
@@ -131,7 +140,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-16 12:00:00.000000",
+	"modified": "2026-12-19 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "Project",

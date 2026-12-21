@@ -7,7 +7,7 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Tasks due this month in the Digital department and on the content calendar. Performance is the average of the completion and on-time rates; the productivity score is the person's Scoreboard score for the month."
+            "Tasks due in this period in the Digital department and on the content calendar. Performance is the average of the completion and on-time rates; the productivity score is the person's Scoreboard score for the period."
           )
         }}
       </p>
@@ -17,7 +17,7 @@
       v-if="!team.length"
       class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-14 text-center text-p-sm text-ink-gray-6"
     >
-      {{ __("Nobody had Digital tasks or content posts this month.") }}
+      {{ __("Nobody had Digital tasks or content posts in this period.") }}
     </p>
 
     <template v-else>
@@ -222,21 +222,23 @@ const COLUMNS: Column[] = [
   {
     key: "clients",
     tasks: {},
-    rule: __("The clients of the tasks they had due this month. Their tasks:"),
+    rule: __(
+      "The clients of the tasks they had due in this period. Their tasks:"
+    ),
     label: __("Clients"),
     value: (p) => countText(p.clients),
   },
   {
     key: "assigned",
     tasks: {},
-    rule: __("Tasks due this month that they were given."),
+    rule: __("Tasks due in this period that they were given."),
     label: __("Assigned"),
     value: (p) => countText(p.tasks.assigned),
   },
   {
     key: "completed",
     tasks: { state: "completed" },
-    rule: __("Their tasks due this month that are marked done."),
+    rule: __("Their tasks due in this period that are marked done."),
     label: __("Completed"),
     value: (p) => countText(p.tasks.completed),
   },
@@ -258,7 +260,7 @@ const COLUMNS: Column[] = [
   {
     key: "pending",
     tasks: { state: "pending" },
-    rule: __("Their tasks not done as the month ended (today while it runs)."),
+    rule: __("Their tasks not done as the period ended (today while it runs)."),
     label: __("Pending"),
     value: (p) => countText(p.tasks.pending),
   },
@@ -274,7 +276,7 @@ const COLUMNS: Column[] = [
     key: "completion",
     tasks: { state: "completed" },
     rule: __(
-      "Of their tasks due this month, how many are done. The done ones:"
+      "Of their tasks due in this period, how many are done. The done ones:"
     ),
     label: __("Completion"),
     value: (p) => pctText(p.tasks.completion_pct),
@@ -354,9 +356,9 @@ const COLUMNS: Column[] = [
   {
     key: "score",
     tasks: {},
-    rule: __("Their Scoreboard score for the month. Their tasks:"),
+    rule: __("Their Scoreboard score for the period. Their tasks:"),
     label: __("Productivity"),
-    hint: __("The person's Scoreboard score for the month"),
+    hint: __("The person's Scoreboard score for the period"),
     value: (p) =>
       p.productivity_score == null ? "—" : String(p.productivity_score),
   },
@@ -380,8 +382,10 @@ const COLUMNS: Column[] = [
   {
     key: "change",
     tasks: {},
-    rule: __("Their performance last month and this month. Their tasks:"),
-    label: __("Last month → this month"),
+    rule: __(
+      "Their performance in the period before and in this one. Their tasks:"
+    ),
+    label: __("Previous → this period"),
     value: changeText,
   },
 ];

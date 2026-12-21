@@ -4072,6 +4072,19 @@ def make_timesheet(
     ).insert(ignore_permissions=True)
 
 
+def make_amc_agreement_template(name: str, body: str, is_default: int = 0):
+    """Creates an HD AMC Agreement Template: an AMC agreement's wording, with
+    placeholders such as {{ customer_name }}."""
+    return frappe.get_doc(
+        {
+            "doctype": "HD AMC Agreement Template",
+            "template_name": name,
+            "body": body,
+            "is_default": is_default,
+        }
+    ).insert(ignore_permissions=True)
+
+
 def make_support_contract(customer: str, start_date, end_date, **kwargs):
     """Creates an Active HD Support Contract for `customer`: 10 hours a month,
     alert at 80%, no roll-over, unless overridden."""
@@ -4904,10 +4917,8 @@ def fake_pdf_renderer():
 
     stack = ExitStack()
     stack.enter_context(
-        patch(
-            "helpdesk.helpdesk.doctype.hd_project_signoff.hd_project_signoff.shutil.which",
-            return_value="/usr/bin/wkhtmltopdf",
-        )
+        # helpdesk.utils.document_file looks it up when it runs
+        patch("shutil.which", return_value="/usr/bin/wkhtmltopdf")
     )
     stack.enter_context(patch("frappe.utils.pdf.get_pdf", return_value=blank_pdf()))
     return stack

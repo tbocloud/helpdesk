@@ -6,6 +6,7 @@ import type { DrillRow, Metric } from "@/components/drill";
 import type { Tone } from "@/components/tone";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
+import { ref } from "vue";
 import { formatCount, formatMoney } from "./boost";
 
 export type Kind = "poster" | "reel" | "video";
@@ -114,10 +115,16 @@ export interface TeamRow {
 }
 
 export interface DmReport {
+  /** the first day's month, for the month picker */
   month: string;
+  /** a custom date range rather than a calendar month */
+  custom: boolean;
   first: string;
   last: string;
-  previous_month: string;
+  /** "December 2026", or "1 Dec – 15 Dec 2026" for a range */
+  label: string;
+  /** the period compared with: the month before, or as many days just before */
+  previous_label: string;
   months: string[];
   insights_enabled: boolean;
   unavailable: Record<
@@ -359,12 +366,22 @@ export function buildDrill(spec: DrillSpec, report: DmReport): Drill {
     title: spec.title,
     subtitle: joined(
       spec.customer,
-      monthLabel(report.month),
+      report.label,
       __("{0} items", countText(rows.length))
     ),
     rows,
     partial,
   };
+}
+
+/** Whether the report on screen covers a custom range, for how a change is worded. */
+export const customPeriod = ref(false);
+
+/** "12 last month", or "12 in the previous period" for a custom range. */
+export function beforeText(value: string) {
+  return customPeriod.value
+    ? __("{0} in the previous period", value)
+    : __("{0} last month", value);
 }
 
 export const monthLabel = (month: string) =>

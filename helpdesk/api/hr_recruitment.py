@@ -1,5 +1,5 @@
 """The recruitment report (docs/hr-recruitment-report.md): what HR did in recruitment in one
-month against the month before (vacancies open, applicants received, interviews scheduled,
+month (or a custom date range) against the period before (vacancies open, applicants received, interviews scheduled,
 offers made, people who joined), by vacancy, by the HR person who recorded it and by source,
 with every record listed, as a PDF and an Excel workbook.
 
@@ -11,17 +11,16 @@ from collections import Counter, defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import (
-    add_days,
-    add_months,
-    cint,
-    get_first_day,
-    get_last_day,
-    getdate,
-)
+from frappe.utils import add_days, cint
 
 from helpdesk import report_slides as slides
-from helpdesk.api.dm_report import month_label, month_start, offered_months, pct
+from helpdesk.api.dm_report import (
+    offered_months,
+    pct,
+    period_label,
+    previous_period,
+    report_period,
+)
 from helpdesk.api.hr_dashboard import ERP_ERRORS, HrSite, erp_error, hhmm
 from helpdesk.api.hr_report import pct_text, people_names, require_access
 from helpdesk.api.project_report import workbook
@@ -102,42 +101,66 @@ FIGURES = (
 
 
 @frappe.whitelist()
-def get_report(month: str | None = None) -> dict:
-    """The month's report (`month` is "2026-12"; this month when not given); {"error": why}
-    when the ERP site can't be read, {"missing": why} without HRMS."""
+def get_report(
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> dict:
+    """The month's report (`month` is "2026-12"; this month when not given), or the
+    days from `from_date` to `to_date` when both are given; {"error": why} when the ERP
+    site can't be read, {"missing": why} without HRMS."""
     require_access()
-    first = month_start(month)
+    period = report_period(month, from_date, to_date)
     try:
-        return build(first)
+        return build(period)
     except ERP_ERRORS as e:
         return {"error": erp_error(e)}
 
 
 @frappe.whitelist()
-def export_pdf(month: str):
+def export_pdf(
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+):
+    """The same report as a PDF, for the same period, so it matches the page."""
     require_access()
-    report = readable(month)
+    report = readable(month, from_date, to_date)
     slides.send_deck(
         recruitment_deck(report),
         _("Recruitment report"),
-        f"recruitment-report-{report['month']}",
+        download_name(report),
     )
 
 
 @frappe.whitelist()
-def export_excel(month: str):
+def export_excel(
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+):
     """The report as an Excel workbook: a sheet per section."""
     require_access()
-    report = readable(month)
-    frappe.response.filename = f"recruitment-report-{report['month']}.xlsx"
+    report = readable(month, from_date, to_date)
+    frappe.response.filename = f"{download_name(report)}.xlsx"
     frappe.response.filecontent = workbook(excel_sheets(report))
     frappe.response.type = "binary"
 
 
-def readable(month: str) -> dict:
-    """The month's report for a download, which can only say why it failed."""
+def download_name(report: dict) -> str:
+    period = (
+        f"{report['first']}-to-{report['last']}"
+        if report["custom"]
+        else report["month"]
+    )
+    return f"recruitment-report-{period}"
+
+
+def readable(month, from_date, to_date) -> dict:
+    """The period's report for a download, which can only say why it failed."""
+    period = report_period(month, from_date, to_date)
     try:
-        report = build(month_start(month))
+        report = build(period)
     except ERP_ERRORS as e:
         frappe.throw(erp_error(e))
     if report.get("missing"):
@@ -145,10 +168,10 @@ def readable(month: str) -> dict:
     return report
 
 
-def build(first) -> dict:
-    first = getdate(first)
-    last = get_last_day(first)
-    previous_first = get_first_day(add_months(first, -1))
+def build(period: tuple) -> dict:
+    """The report for `period` (report_period's first day, last day and custom)."""
+    first, last, custom = period
+    previous_first, previous_last = previous_period(first, last, custom)
     rows = read_rows(HrSite(), previous_first, last)
     if rows is None:
         return {
@@ -157,13 +180,15 @@ def build(first) -> dict:
             )
         }
     current = RecruitmentMonth(rows, first, last)
-    previous = RecruitmentMonth(rows, previous_first, get_last_day(previous_first))
+    previous = RecruitmentMonth(rows, previous_first, previous_last)
     names = people_names(current.recorders())
     return {
         "month": first.strftime("%Y-%m"),
-        "previous_month": previous_first.strftime("%Y-%m"),
+        "custom": custom,
         "first": str(first),
         "last": str(last),
+        "label": period_label(first, last, custom),
+        "previous_label": period_label(previous_first, previous_last, custom),
         "months": offered_months(),
         "erp_url": crm_client().base,
         "summary": current.summary(),
@@ -566,8 +591,7 @@ def blank_named(rows: list[dict], key: str, word: str) -> list[dict]:
 
 def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
     labels = figure_labels()
-    month = month_label(report["first"])
-    last = month_label(f"{report['previous_month']}-01")
+    month, last = report["label"], report["previous_label"]
     sheets = [
         (
             _("Summary"),
@@ -636,8 +660,7 @@ def recruitment_deck(report: dict) -> "slides.Deck":
     """The month as slides (helpdesk/report_slides.py), every word written here."""
     s, before = report["summary"], report["previous"]
     labels = figure_labels()
-    month = month_label(report["first"])
-    last = month_label(f"{report['previous_month']}-01")
+    month, last = report["label"], report["previous_label"]
     deck = slides.Deck(f"{_('Recruitment report')} · {month}", month)
     deck.cover(
         _("Recruitment report"),
@@ -652,14 +675,18 @@ def recruitment_deck(report: dict) -> "slides.Deck":
         return {
             "label": labels[key],
             "value": figure_text(key, s[key]),
-            "sub": _("{0} last month").format(figure_text(key, before[key]))
+            "sub": (
+                _("{0} in the previous period")
+                if report["custom"]
+                else _("{0} last month")
+            ).format(figure_text(key, before[key]))
             if before[key] is not None
             else "",
         }
 
     deck.tiles(
         _("At a glance"),
-        _("This month, with last month under each figure."),
+        _("{0}, with {1} under each figure.").format(month, last),
         [
             tile(k)
             for k in (
@@ -676,11 +703,11 @@ def recruitment_deck(report: dict) -> "slides.Deck":
     )
     deck.charts(
         _("From applicant to joiner"),
-        _("The month's recruitment at each stage, and where applicants came from."),
+        _("The recruitment at each stage, and where applicants came from."),
         {
             "title": _("Stages"),
             "kind": "bars",
-            "empty": _("No recruitment this month."),
+            "empty": _("No recruitment in this period."),
             "data": slides.bar_chart(
                 [
                     (labels[k], s[k], str(s[k]))
@@ -700,7 +727,7 @@ def recruitment_deck(report: dict) -> "slides.Deck":
             "title": _("Applicants by source"),
             "kind": "donut",
             "center": _("applicants"),
-            "empty": _("No applicants this month."),
+            "empty": _("No applicants in this period."),
             "data": slides.ring(
                 [
                     (r["source"] or _("Not given"), r["applicants"], slides.color(i))
@@ -730,17 +757,17 @@ def recruitment_deck(report: dict) -> "slides.Deck":
     table(
         "by_opening",
         _("By vacancy"),
-        _("Each vacancy open this month and what came of it."),
+        _("Each vacancy open in this period and what came of it."),
         blank_named(report["by_opening"], "title", _("No vacancy")),
-        _("No vacancy was open this month."),
+        _("No vacancy was open in this period."),
         counts,
     )
     table(
         "by_recruiter",
         _("By recruiter"),
-        _("Who in HR recorded the month's applicants, interviews and offers."),
+        _("Who in HR recorded the period's applicants, interviews and offers."),
         blank_named(report["by_recruiter"], "name", _("Unknown")),
-        _("Nothing was recorded this month."),
+        _("Nothing was recorded in this period."),
         counts,
     )
     table(
@@ -748,15 +775,21 @@ def recruitment_deck(report: dict) -> "slides.Deck":
         _("Applicants"),
         None,
         report["applicants"],
-        _("No applicants this month."),
+        _("No applicants in this period."),
     )
     table(
         "interviews",
         _("Interviews"),
         None,
         report["interviews"],
-        _("No interviews this month."),
+        _("No interviews in this period."),
     )
-    table("offers", _("Offers"), None, report["offers"], _("No offers this month."))
-    table("joined", _("Joined"), None, report["joined"], _("Nobody joined this month."))
+    table("offers", _("Offers"), None, report["offers"], _("No offers in this period."))
+    table(
+        "joined",
+        _("Joined"),
+        None,
+        report["joined"],
+        _("Nobody joined in this period."),
+    )
     return deck

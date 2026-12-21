@@ -108,23 +108,34 @@ def require_access():
 
 
 @frappe.whitelist()
-def get_report(month: str | None = None) -> dict:
-    """The month's report (`month` is "2026-12"; this month when not given)."""
+def get_report(
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> dict:
+    """The month's report (`month` is "2026-12"; this month when not given), or the
+    days from `from_date` to `to_date` when both are given."""
     require_access()
-    return build(month_start(month))
+    return build(report_period(month, from_date, to_date))
 
 
 @frappe.whitelist()
-def export_pdf(month: str, customer: str | None = None):
-    """The month as a slide deck; with `customer`, the picked client's Client report
-    for the month follows it (docs/dm-monthly-report.md#the-download)."""
+def export_pdf(
+    month: str | None = None,
+    customer: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+):
+    """The period as a slide deck; with `customer`, the picked client's Client report
+    for the period follows it (docs/dm-monthly-report.md#the-download)."""
     require_access()
-    first = month_start(month)
-    report = build(first)
+    first, last, custom = period = report_period(month, from_date, to_date)
+    report = build(period)
     deck = dm_deck(report)
-    filename = f"digital-marketing-report-{report['month']}"
+    filename = "digital-marketing-report-" + (
+        f"{first}-to-{last}" if custom else report["month"]
+    )
     if customer:
-        last = get_last_day(first)
         client = client_report.build(customer, first, last)
         deck.section(*client_report.client_heads(client, first, last))
         client_report.client_slides(deck, client, first, last)
@@ -133,16 +144,21 @@ def export_pdf(month: str, customer: str | None = None):
 
 
 @frappe.whitelist()
-def get_client_report(month: str, customer: str) -> dict:
-    """One client's Client report for the month: its highlights, Instagram and
-    Facebook numbers and content calendar, as the Client report gives them for that
-    period (docs/dm-monthly-report.md#the-picked-client). Only the client's Meta
-    accounts the viewer may see are read."""
+def get_client_report(
+    customer: str,
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> dict:
+    """One client's Client report for the month (or the custom range): its highlights,
+    Instagram and Facebook numbers and content calendar, as the Client report gives them
+    for that period (docs/dm-monthly-report.md#the-picked-client). Only the client's
+    Meta accounts the viewer may see are read."""
     require_access()
-    first = month_start(month)
+    first, last, _custom = report_period(month, from_date, to_date)
     return {
         "insights_enabled": connect.insights_enabled(),
-        "report": client_report.build(customer, first, get_last_day(first)),
+        "report": client_report.build(customer, first, last),
     }
 
 
@@ -167,8 +183,8 @@ def dm_deck(report: dict) -> "slides.Deck":
     """The month as slides (helpdesk/report_slides.py), every word written here."""
     d, t = report["department"], report["department"]["tasks"]
     before = d["previous"]
-    month = month_label(report["first"])
-    last = month_label(f"{report['previous_month']}-01")
+    month, last = report["label"], report["previous_label"]
+    earlier = _("in the previous period") if report["custom"] else _("last month")
     deck = slides.Deck(
         f"{_('Digital Marketing monthly report')} · {month}",
         _("Confidential: internal management report") + " · " + month,
@@ -182,7 +198,7 @@ def dm_deck(report: dict) -> "slides.Deck":
         return "—" if value is None else f"{value}%"
 
     def was(then):
-        return _("{0} last month").format("—" if then is None else then)
+        return "{0} {1}".format("—" if then is None else then, earlier)
 
     deck.cover(
         _("Digital Marketing monthly report"),
@@ -199,8 +215,8 @@ def dm_deck(report: dict) -> "slides.Deck":
     )
     deck.tiles(
         _("The department's work"),
-        _(
-            "Clients, campaigns and tasks this month, with last month under each figure."
+        _("Clients, campaigns and tasks in {0}, with {1} under each figure.").format(
+            month, last
         ),
         [
             {
@@ -231,7 +247,7 @@ def dm_deck(report: dict) -> "slides.Deck":
             {
                 "label": _("Pending tasks"),
                 "value": t["pending"],
-                "sub": _("not completed as the month ended"),
+                "sub": _("not completed as the period ended"),
             },
             {
                 "label": _("Overdue tasks"),
@@ -263,10 +279,12 @@ def dm_deck(report: dict) -> "slides.Deck":
             {
                 "label": _("Leads generated"),
                 "value": d["leads"],
-                "sub": _("from Meta lead ads · {0} last month").format(before["leads"]),
+                "sub": _("from Meta lead ads · {0} {1}").format(
+                    before["leads"], earlier
+                ),
             },
             {
-                "label": _("Monthly ad spend"),
+                "label": _("Ad spend"),
                 "value": money_text(d["ad_spend"], 0),
                 "sub": _("Meta boosts"),
             },
@@ -286,13 +304,13 @@ def dm_deck(report: dict) -> "slides.Deck":
     on_time_open = max(t["pending"] - t["overdue"], 0)
     undated = max(t["completed"] - t["on_time"] - t["delayed"], 0)
     deck.charts(
-        _("How the month's tasks ended"),
-        _("The month's tasks, and the four parts of the department score."),
+        _("How the tasks ended"),
+        _("The tasks due, and the four parts of the department score."),
         {
-            "title": _("This month's tasks"),
+            "title": _("The tasks due"),
             "kind": "donut",
             "center": _("tasks"),
-            "empty": _("No task this month."),
+            "empty": _("No task in this period."),
             "data": slides.ring(
                 [
                     (_("Done on time"), t["on_time"], tone["success"]),
@@ -332,7 +350,7 @@ def dm_deck(report: dict) -> "slides.Deck":
         {
             "title": _("Delivered of planned"),
             "kind": "bars",
-            "empty": _("No post was planned this month."),
+            "empty": _("No post was planned in this period."),
             "data": (
                 slides.bar_chart(
                     [
@@ -355,7 +373,7 @@ def dm_deck(report: dict) -> "slides.Deck":
         {
             "title": _("Leads by client"),
             "kind": "bars",
-            "empty": _("No lead from Meta lead ads this month."),
+            "empty": _("No lead from Meta lead ads in this period."),
             "data": slides.bar_chart(
                 [
                     (c["customer"], c["leads"], str(c["leads"]))
@@ -367,11 +385,15 @@ def dm_deck(report: dict) -> "slides.Deck":
     )
     deck.table(
         _("Clients"),
-        _("Each client's posts, approvals, leads and spend this month."),
+        _("Each client's posts, approvals, leads and spend in this period."),
         [
             {"key": "customer", "label": _("Client"), "width": "22%"},
             {"key": "published", "label": _("Published"), "num": True},
-            {"key": "target", "label": _("Monthly target"), "num": True},
+            {
+                "key": "target",
+                "label": _("Target") if report["custom"] else _("Monthly target"),
+                "num": True,
+            },
             {"key": "on_time", "label": _("On time"), "num": True},
             {"key": "approval", "label": _("Approved first time"), "num": True},
             {"key": "pending", "label": _("Pending"), "num": True},
@@ -398,14 +420,14 @@ def dm_deck(report: dict) -> "slides.Deck":
             }
             for c in clients
         ],
-        _("No client had work, ads or leads this month."),
+        _("No client had work, ads or leads in this period."),
     )
     social = [c for c in clients if c["social"]]
     if social:
         deck.table(
             _("Social media"),
             _(
-                "Followers at the start and end of the month, and what the posts reached."
+                "Followers at the start and end of the period, and what the posts reached."
             ),
             [
                 {"key": "customer", "label": _("Client"), "width": "22%"},
@@ -438,7 +460,7 @@ def dm_deck(report: dict) -> "slides.Deck":
         {
             "title": _("Performance"),
             "kind": "bars",
-            "empty": _("Nobody had tasks this month."),
+            "empty": _("Nobody had tasks in this period."),
             "data": slides.bar_chart(
                 [
                     (
@@ -455,7 +477,7 @@ def dm_deck(report: dict) -> "slides.Deck":
         {
             "title": _("Content made"),
             "kind": "bars",
-            "empty": _("No content task was completed this month."),
+            "empty": _("No content task was completed in this period."),
             "data": slides.bar_chart(
                 [
                     (r["name"], made, made_text(r))
@@ -497,7 +519,7 @@ def dm_deck(report: dict) -> "slides.Deck":
             }
             for r in team
         ],
-        _("Nobody had tasks this month."),
+        _("Nobody had tasks in this period."),
     )
     return deck
 
@@ -540,14 +562,62 @@ def month_start(month: str | None):
     return first
 
 
+# A report's period: a calendar month, or a custom date range (the HR and Finance
+# reports). The longest range taken, and a month's average length for scaling a monthly
+# figure (a budget, a project's value) to a range.
+MAX_RANGE_DAYS = 366
+DAYS_IN_A_MONTH = 365.25 / 12
+
+
+def report_period(month, from_date, to_date) -> tuple:
+    """(first day, last day, custom): the date range when both ends are given, else the
+    month."""
+    if not (from_date or to_date):
+        first = getdate(month_start(month))
+        return first, getdate(get_last_day(first)), False
+    if not (from_date and to_date):
+        frappe.throw(_("Pick both a start and an end date."))
+    first, last = getdate(from_date), getdate(to_date)
+    if last < first:
+        frappe.throw(_("The end date is before the start date."))
+    if first > getdate(nowdate()):
+        frappe.throw(_("The range hasn't started yet."))
+    if date_diff(last, first) + 1 > MAX_RANGE_DAYS:
+        frappe.throw(_("Pick a range of a year or less."))
+    return first, last, True
+
+
+def previous_period(first, last, custom: bool) -> tuple:
+    """The month before, or as many days just before a custom range."""
+    if not custom:
+        before = getdate(get_first_day(add_months(first, -1)))
+        return before, getdate(get_last_day(before))
+    days = date_diff(last, first) + 1
+    return getdate(add_days(first, -days)), getdate(add_days(first, -1))
+
+
+def period_label(first, last, custom: bool) -> str:
+    """ "December 2026", or "1 Dec – 15 Dec 2026" for a range."""
+    if not custom:
+        return month_label(first)
+
+    def day(d, with_year):
+        return f"{d.day} {d.strftime('%b')}" + (f" {d.year}" if with_year else "")
+
+    if first == last:
+        return day(first, True)
+    return f"{day(first, first.year != last.year)} – {day(last, True)}"
+
+
 # ---------------------------------------------------------------------- the report --
 
 
-def build(first) -> dict:
-    last = get_last_day(first)
-    previous_first = get_first_day(add_months(first, -1))
+def build(period: tuple) -> dict:
+    """The report for `period` (report_period's first day, last day and custom)."""
+    first, last, custom = period
+    previous_first, previous_last = previous_period(first, last, custom)
     current = MonthData(first, last)
-    previous = MonthData(previous_first, get_last_day(previous_first))
+    previous = MonthData(previous_first, previous_last)
     money = Money(first, last)
     previous_money = Money(previous.first, previous.last)
     social = Social(first, last)
@@ -557,11 +627,16 @@ def build(first) -> dict:
     previous_clients = (
         previous.clients() | previous_money.customers() | social.customers()
     )
+    rows = [client_row(c, current, money, social) for c in clients]
+    if custom:
+        scale_targets(rows, first, last)
     return {
         "month": str(first)[:7],
+        "custom": custom,
         "first": str(first),
         "last": str(last),
-        "previous_month": str(previous_first)[:7],
+        "label": period_label(first, last, custom),
+        "previous_label": period_label(previous_first, previous_last, custom),
         "months": offered_months(),
         "insights_enabled": connect.insights_enabled(),
         "unavailable": UNAVAILABLE,
@@ -570,8 +645,7 @@ def build(first) -> dict:
             "previous": previous.department(len(previous_clients), previous_money),
         },
         "clients": sorted(
-            (client_row(c, current, money, social) for c in clients),
-            key=lambda r: (-r["planned_total"], r["customer"].casefold()),
+            rows, key=lambda r: (-r["planned_total"], r["customer"].casefold())
         ),
         "team": current.team(previous),
         "details": details(current, money),
@@ -1238,6 +1312,14 @@ def client_row(customer: str, month: MonthData, money: Money, social: Social) ->
         "score": delivery["avg_score"],
         "on_time_pct": delivery["on_time_pct"],
     }
+
+
+def scale_targets(rows: list[dict], first, last):
+    """A client's target is posts a month: a custom range gets its share, by days."""
+    share = (date_diff(last, first) + 1) / DAYS_IN_A_MONTH
+    for row in rows:
+        if row["target"]:
+            row["target"] = max(1, round(row["target"] * share))
 
 
 def monthly_target(customer: str) -> int | None:

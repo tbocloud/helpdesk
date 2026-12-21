@@ -72,7 +72,7 @@ function quotations(title: string, group?: Quotation["group"]): Drill {
     title,
     columns: COLUMNS.quotations,
     rows: props.report.quotations.filter((q) => !group || q.group === group),
-    empty: __("No quotation here this month."),
+    empty: __("No quotation here in this period."),
   };
 }
 
@@ -81,7 +81,7 @@ function invoices(title: string, group?: Invoice["group"]): Drill {
     title,
     columns: COLUMNS.invoices,
     rows: props.report.invoices.filter((i) => !group || i.group === group),
-    empty: __("No invoice here this month."),
+    empty: __("No invoice here in this period."),
   };
 }
 
