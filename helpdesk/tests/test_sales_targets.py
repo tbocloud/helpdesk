@@ -86,6 +86,12 @@ class TestSalesTargetProgress(FrappeTestCase):
         money = {"advances": 50000}
         self.assertEqual(measured("won_value", TOTALS, money)["achieved"], 120000)
         self.assertEqual(measured("collected", TOTALS, money)["achieved"], 50000)
+        self.assertEqual(
+            measured("invoiced", TOTALS, {**money, "invoiced": 80000})["achieved"],
+            80000,
+        )
+        # an ERP site older than the figure: nothing counted, not 0
+        self.assertIsNone(measured("invoiced", TOTALS, money)["achieved"])
         self.assertEqual(measured("proposals", TOTALS, money)["achieved"], 3)
         self.assertEqual(measured("new_leads", TOTALS, money)["achieved"], 15)
         self.assertEqual(measured("positive", TOTALS, money)["achieved"], 4)
@@ -121,6 +127,16 @@ class TestSalesTargetProgress(FrappeTestCase):
         make_sales_target(PERSON, THIS_MONTH, criteria)
         progress = api.get_progress(THIS_MONTH, employee=PERSON, fresh=1)
         self.assertEqual(progress["criteria"]["Target Amount"]["achieved"], 50000)
+        self.assertIn("get_proposal_money", [m for m, _p, _a in self.crm.lead_calls])
+
+    def test_invoiced_value_is_read_from_the_proposal_money(self):
+        self.crm.lead_answers["get_proposal_money"] = {
+            "totals": {"advances": 50000, "invoiced": 90000}
+        }
+        criteria = [{**CRITERIA[0], "measure": "invoiced"}]
+        make_sales_target(PERSON, THIS_MONTH, criteria)
+        progress = api.get_progress(THIS_MONTH, employee=PERSON, fresh=1)
+        self.assertEqual(progress["criteria"]["Target Amount"]["achieved"], 90000)
         self.assertIn("get_proposal_money", [m for m, _p, _a in self.crm.lead_calls])
 
     def test_a_month_not_begun_counts_nothing(self):

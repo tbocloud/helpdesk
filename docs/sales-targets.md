@@ -277,6 +277,7 @@ decrypt), so the reason shows once, on the card, and not as toasts too.
 | --- | --- | --- |
 | `won_value` Won value | `totals.won_value`: leads that reached Closed – Won, each at the **won amount** entered when it moved there (required since 2026-11-23, [leads.md](leads.md) *Won amount*), else (leads won before) its latest quotation total, else the deal's amount, else its Sales Orders' total | — |
 | `collected` Money collected | `get_proposal_money` `totals.advances`: payments received against the leads' Sales Orders, by posting date | — |
+| `invoiced` Invoiced value (2026-12-21) | `get_proposal_money` `totals.invoiced`: Sales Invoices (submitted, returns left out) made from the leads' Sales Orders, by posting date, each at its total in the company currency; the lead page's Billing card shows the same invoices per lead ([leads.md](leads.md) *Billing*). An older TBO Smart doesn't send it: nothing to count yet | — |
 | `meetings` Meetings held | `totals.meetings`: a MOM submitted, or a lead reaching First / Second / Third Meeting Completed | — |
 | `proposals` Proposals sent | `totals.quotations_sent`: leads a proposal went to, each once | — |
 | `won` Leads won | `totals.won` | — |
@@ -304,7 +305,7 @@ counted** on the card:
   reached, capped at 100%, and each KPI (confirmed 100%, else 0), averaged; plus how many are
   behind.
 - **See these leads** opens the Leads list behind the figure (`metric`, the dates and the
-  owner), for people who can open Leads. Money collected and the rates list no single metric
+  owner), for people who can open Leads. Money collected, invoiced value and the rates list no single metric
   (the rates open their numerator's leads).
 
 ### Sales KPI: ticked off and confirmed

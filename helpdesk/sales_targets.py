@@ -36,6 +36,7 @@ VALUE_TYPES = ("Amount", "Number", "Percent", "Text")
 MEASURES = {
     "won_value": "Amount",
     "collected": "Amount",
+    "invoiced": "Amount",
     "meetings": "Number",
     "proposals": "Number",
     "won": "Number",
@@ -57,6 +58,8 @@ OVERVIEW_FIGURES = {
     "positive": "positive",
     "follow_up_required": "follow_up_required",
 }
+# the measures read off the proposal money's totals (TBO Smart hub-leads-api.md §2.8)
+MONEY_MEASURES = {"collected", "invoiced"}
 # a Text target (a KPI) is ticked off by the person and confirmed by a Sales Head, unless it is
 # information only (where to focus: an industry, a place), which nobody ticks off or counts
 KPI_DONE = "Done"
@@ -333,14 +336,19 @@ def criteria_of(target) -> list[dict]:
 
 def measured(measure: str, totals: dict, money: dict) -> dict:
     """What a person achieved on one measure, from the ERP site's overview totals (and its
-    proposal money for `collected`). A rate carries the two figures it divides, so the page
-    can show the sum; its `achieved` is None while there is nothing to divide by."""
+    proposal money for `collected` and `invoiced`). A rate carries the two figures it
+    divides, so the page can show the sum; its `achieved` is None while there is nothing to
+    divide by."""
     if measure in OVERVIEW_FIGURES:
         # an ERP site older than the figure doesn't send it: nothing counted, not 0
         figure = totals.get(OVERVIEW_FIGURES[measure])
         return {"achieved": None if figure is None else flt(figure)}
     if measure == "collected":
         return {"achieved": flt(money.get("advances"))}
+    if measure == "invoiced":
+        # an ERP site older than the figure doesn't send it: nothing counted, not 0
+        invoiced = money.get("invoiced")
+        return {"achieved": None if invoiced is None else flt(invoiced)}
     if measure == "meeting_rate":
         meetings, contacted = (
             cint(totals.get("meetings")),
