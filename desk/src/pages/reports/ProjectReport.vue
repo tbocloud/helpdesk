@@ -781,7 +781,7 @@ function openInsight(what: InsightDrill) {
           list.length,
           __("projects"),
           __(
-            "Open projects past their end date, with an overdue payment, several overdue tasks, or well over their estimated hours."
+            "Open projects past their end date, with an overdue payment, several overdue tasks, or well over their estimated hours, and projects whose AMC has expired."
           )
         ),
         __("The projects and why"),

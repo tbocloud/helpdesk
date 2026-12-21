@@ -82,7 +82,7 @@ const tiles = computed(() => {
     tile("attention", __("Need attention"), s.attention, LucideCircleAlert, {
       iconTone: s.attention ? "danger" : "neutral",
       valueTone: s.attention ? "danger" : "neutral",
-      sub: __("open projects with a risk"),
+      sub: __("projects with a risk"),
     }),
     tile("over_estimate", __("Over estimate"), s.over_estimate, LucideTimer, {
       iconTone: "info",

@@ -124,8 +124,10 @@ the projects, people or tasks behind it:
   done on time, hours logged.
 
 An open project **needs attention** (`attention_reasons`) when it is past its end date, has
-an overdue payment, has 3+ overdue tasks, or is more than 20% over its estimated hours;
-the reasons are listed under the cards. The numbers come from the backend (`thresholds`),
+an overdue payment, has 3+ overdue tasks, or is more than 20% over its estimated hours.
+Any project but a cancelled one also needs attention when its **AMC has expired** ("AMC
+expired on …", 2026-12-21): its AMC mostly runs after the project is completed, so this
+reason doesn't wait for the project to be open. The reasons are listed under the cards. The numbers come from the backend (`thresholds`),
 so the page's wording follows them.
 
 ## 7. Filters and downloads

@@ -7,7 +7,7 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "An open project needs attention when it is past its end date, has an overdue payment, {0} or more overdue tasks, or more than {1}% over its estimated hours. Click a row for the projects or people behind it.",
+            "An open project needs attention when it is past its end date, has an overdue payment, {0} or more overdue tasks, or more than {1}% over its estimated hours; any project but a cancelled one when its AMC has expired. Click a row for the projects or people behind it.",
             String(report.thresholds.attention_overdue_tasks),
             String(report.thresholds.attention_over_estimate_pct)
           )

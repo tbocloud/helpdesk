@@ -832,9 +832,22 @@ def payment_figures(money: dict | None, erp) -> dict:
 
 
 def attention_reasons(row: dict, erp) -> list[str]:
-    """Why an open project needs attention now; empty when it doesn't."""
-    if row["state"] not in OPEN_STATES:
-        return []
+    """Why a project needs attention now; empty when it doesn't. The work and money
+    only count while it is open; an expired AMC on any project but a cancelled one,
+    since a project's AMC mostly runs after it is completed."""
+    reasons = []
+    if row["state"] in OPEN_STATES:
+        reasons += open_project_risks(row, erp)
+    if row["amc_status"] == AMC_EXPIRED and row["state"] != "cancelled":
+        reasons.append(
+            _("AMC expired on {0}").format(formatdate(row["amc"]["end"]))
+            if row["amc"] and row["amc"]["end"]
+            else _("AMC expired")
+        )
+    return reasons
+
+
+def open_project_risks(row: dict, erp) -> list[str]:
     currency = (erp or {}).get("currency")
     reasons = []
     if row["days_late"]:
@@ -1222,7 +1235,7 @@ def project_deck(report: dict) -> "slides.Deck":
             {
                 "label": _("Need attention"),
                 "value": s["attention"],
-                "sub": _("late, overdue, or over their hours"),
+                "sub": _("late, overdue, over their hours, or AMC expired"),
                 "tone": "danger" if s["attention"] else None,
             },
             {
@@ -1304,7 +1317,7 @@ def project_deck(report: dict) -> "slides.Deck":
         deck.table(
             _("Projects that need attention"),
             _(
-                "Open projects that are late, have overdue money or tasks, or ran over their hours."
+                "Open projects that are late, have overdue money or tasks, or ran over their hours, and projects whose AMC has expired."
             ),
             [
                 {"key": "name", "label": _("Project"), "width": "26%"},

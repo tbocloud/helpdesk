@@ -330,10 +330,17 @@ class TestProjectReport(FrappeTestCase):
             project=ended,
             contract_name="Ended AMC",
         )
+        # a completed project still needs attention once its AMC has expired
+        frappe.db.set_value("Project", ended, "status", "Completed")
         report = self.report(customer=customer)
         self.assertEqual(
             (report["summary"]["under_amc"], report["summary"]["amc_expired"]), (1, 1)
         )
+        self.assertEqual(report["summary"]["attention"], 1)
+        self.assertTrue(
+            self.row(report, ended)["attention"][0].startswith("AMC expired")
+        )
+        self.assertEqual(self.row(report, running)["attention"], [])
         row = self.row(report, ended)
         self.assertEqual(row["amc_status"], "AMC Expired")
         self.assertEqual(row["amc"]["contract_name"], "Ended AMC")
