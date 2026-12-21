@@ -100,7 +100,11 @@ class TestSalesReport(FrappeTestCase):
                 },
                 "get_proposal_money": {
                     "currency": "INR",
-                    "totals": {"proposals_value": 640000, "advances": 150000},
+                    "totals": {
+                        "proposals_value": 640000,
+                        "advances": 150000,
+                        "invoiced": 147000,
+                    },
                 },
             }
         )
@@ -130,8 +134,16 @@ class TestSalesReport(FrappeTestCase):
         for name, _post, params in self.crm.lead_calls:
             if name == "get_overview":
                 self.assertEqual(params.get("owner"), SALES)
-            if name == "list_leads":
+            if name in ("list_leads", "get_proposal_money"):
                 self.assertTrue(params.get("owner") == SALES or params.get("mine"))
+        # a won deal is worth what was invoiced (147000) and paid (150000), never the won
+        # value typed (185000)
+        self.assertEqual(report["money"]["advances"], 150000)
+        won = report["observations"][0]["text"]
+        self.assertIn("147,000", won)
+        self.assertIn("paid", won)
+        self.assertIn("150,000", won)
+        self.assertNotIn("185,000", won)
         # a salesperson gets no people to pick from
         self.assertEqual(report["people"], [])
 

@@ -206,6 +206,7 @@ def build_employee(first, employee: str, fresh) -> dict:
         "summary": summary(overview),
         "pipeline": stage_rows(overview.get("pipeline") or []),
         "previous": None,
+        "money": None,
         "targets": None,
         "tracker": None,
     }
@@ -216,6 +217,12 @@ def build_employee(first, employee: str, fresh) -> dict:
         report,
         [
             ("previous", lambda: previous_totals(bounds, employee, fresh)),
+            (
+                "money",
+                lambda: sales_money(
+                    ("custom", bounds["first"], bounds["to_date"]), fresh, employee
+                ),
+            ),
             (
                 "targets",
                 lambda: people_targets(
@@ -292,7 +299,6 @@ def summary(overview: dict) -> dict:
         "meetings": cint(totals.get("meetings")),
         "proposals": cint(totals.get("quotations_sent")),
         "won": cint(totals.get("won")),
-        "won_value": flt(totals.get("won_value")),
         # lost in the month: what the Closed / lost card's link lists
         "lost_month": cint(totals.get("lost")),
         "overdue": cint(totals.get("overdue")),
@@ -309,7 +315,6 @@ def previous_totals(bounds: dict, owner: str | None, fresh) -> dict:
         "meetings": cint(totals.get("meetings")),
         "proposals": cint(totals.get("quotations_sent")),
         "won": cint(totals.get("won")),
-        "won_value": flt(totals.get("won_value")),
         "lost_month": cint(totals.get("lost")),
     }
 
@@ -414,11 +419,12 @@ def latest_remark(lead: str) -> str | None:
     return None
 
 
-def sales_money(when: tuple, fresh) -> dict | None:
-    """The month's proposals and won deals in money, what was invoiced (the revenue: None
-    from a TBO Smart older than that figure) and what is still to collect. None while the
-    ERP site is older than all of this."""
-    money = leads.read_proposal_money(*when, None, fresh)
+def sales_money(when: tuple, fresh, owner: str | None = None) -> dict | None:
+    """The month's proposals in money, what was invoiced (the revenue: None from a TBO
+    Smart older than that figure), what was paid (`advances`: what a won deal is worth
+    here, never the won value typed at Closed - Won) and what is still to collect, for
+    everyone or for `owner`'s leads. None while the ERP site is older than all of this."""
+    money = leads.read_proposal_money(*when, owner, fresh)
     if not money.get("available"):
         return None
     totals = money.get("totals") or {}
@@ -428,7 +434,6 @@ def sales_money(when: tuple, fresh) -> dict | None:
             "proposals_sent",
             "proposals_value",
             "won",
-            "won_value",
             "advances",
             "to_collect",
             "overdue",
@@ -639,12 +644,25 @@ def won_observation(report: dict) -> dict:
     s = report["summary"]
     if not s["won"]:
         return note(_("Nothing was won this month."))
+    # a won deal is worth what was invoiced and paid, never the won value typed at
+    # Closed - Won
+    cash = report.get("money")
+    if not cash:
+        return note(_("Won this month: {0}.").format(s["won"]), "success")
     return note(
-        _("Won this month: {0}, worth {1}.").format(
-            s["won"], money(s["won_value"], report["currency"])
-        ),
+        _("Won this month: {0}; {1}.").format(s["won"], invoiced_and_paid(report)),
         "success",
     )
+
+
+def invoiced_and_paid(report: dict) -> str:
+    """The month's money in words: what was invoiced (left out by an ERP site too old to
+    count it) and what was paid."""
+    cash, currency = report["money"], report["currency"]
+    paid = _("{0} paid").format(money(cash["advances"], currency))
+    if cash.get("invoiced") is None:
+        return paid
+    return _("{0} invoiced, {1}").format(money(cash["invoiced"], currency), paid)
 
 
 def employee_observations(report: dict, overview: dict) -> list[dict]:
@@ -1027,7 +1045,11 @@ def pdf_tiles(report: dict) -> list[dict]:
             s["proposals"],
             _("of {0} meetings").format(s["meetings"]),
         ),
-        (_("Won"), s["won"], slides.whole(s["won_value"], report["currency"])),
+        (
+            _("Won"),
+            s["won"],
+            invoiced_and_paid(report) if report.get("money") else "",
+        ),
         (
             _("Closed / lost"),
             s["lost_month"],

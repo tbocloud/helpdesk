@@ -144,8 +144,21 @@
           </dd>
         </div>
         <div class="flex flex-col items-end">
-          <dt class="text-ink-gray-6">
-            {{ target ? __("Target") : __("Before") }}
+          <!-- without a target: what was invoiced on the same days just before, said
+               with its dates so the figure needs no guessing -->
+          <dt
+            class="text-right text-ink-gray-6"
+            :title="
+              target ? undefined : __('Invoiced on the same days just before')
+            "
+          >
+            {{
+              target
+                ? __("Target")
+                : previous?.range
+                ? __("Invoiced {0}", previous.range)
+                : __("Invoiced the period before")
+            }}
           </dt>
           <dd class="font-mono font-semibold tabular-nums text-ink-gray-9">
             {{
@@ -360,7 +373,7 @@ const props = defineProps<{
   revenue: number | null;
   wonCount: number;
   /** the same days of the period before: invoiced (null: not counted) and deals won */
-  previous: { value: number | null; won: number } | null;
+  previous: { value: number | null; won: number; range?: string } | null;
   /** the month's invoiced value target; null outside the month view or without targets */
   target: number | null;
   /** collected and still to collect; null when the ERP site didn't count it */

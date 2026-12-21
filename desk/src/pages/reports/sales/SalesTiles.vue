@@ -55,6 +55,7 @@ import {
   stageLink,
   stagesWhen,
   type Previous,
+  type SalesMoney,
   type SalesReport,
 } from "./salesReport";
 
@@ -71,6 +72,14 @@ const ofAll = (count: number) => {
     ? __("{0}% of all leads", String(Math.round((count * 100) / total)))
     : __("no leads yet");
 };
+
+/** "₹1,47,000 invoiced · ₹50,000 paid"; an older ERP site sends no invoiced figure. */
+function wonMoney(money: SalesMoney, currency: string) {
+  const paid = __("{0} paid", moneyText(money.advances, currency));
+  return money.invoiced == null
+    ? paid
+    : `${__("{0} invoiced", moneyText(money.invoiced, currency))} · ${paid}`;
+}
 
 /** "5 last month", with the arrow StatTile draws from the sign. */
 function change(key: keyof Previous) {
@@ -146,9 +155,9 @@ const tiles = computed(() => {
     {
       label: __("Won"),
       value: s.won.toLocaleString(),
-      sub: moneyText(s.won_value, r.currency),
+      sub: r.money ? wonMoney(r.money, r.currency) : undefined,
       hint: __(
-        "Leads that reached Closed – Won in the month, with their won amount."
+        "Leads that reached Closed – Won in the month. Below: what was invoiced and what was paid this month, never the won value typed at Closed – Won."
       ),
       icon: LucideTrophy,
       iconTone: "success" as const,

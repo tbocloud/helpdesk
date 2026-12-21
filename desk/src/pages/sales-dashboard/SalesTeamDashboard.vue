@@ -1179,7 +1179,11 @@ const invoiced = computed(() => data.value?.money?.invoiced ?? null);
 const previousWon = computed(() => {
   const before = data.value?.previous;
   return before
-    ? { value: before.invoiced ?? null, won: before.totals.won ?? 0 }
+    ? {
+        value: before.invoiced ?? null,
+        won: before.totals.won ?? 0,
+        range: rangeText(before),
+      }
     : null;
 });
 const moneyNote = computed(() => {
@@ -1304,9 +1308,10 @@ const stats = computed(() => {
       value: t.won,
       icon: LucideTrophy,
       accent: "green",
-      sub: t.won_unpriced
-        ? __("{0} of them without an amount", String(t.won_unpriced))
-        : __("worth {0}", shortAmount(t.won_value ?? 0, c)),
+      // a won deal is worth what was paid, never the won value typed at Closed - Won
+      sub: money
+        ? __("{0} paid", shortAmount(money.advances, c))
+        : periodWord.value.word,
       to: metricLink("won", periodQuery.value),
     },
     {

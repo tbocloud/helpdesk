@@ -86,8 +86,10 @@ out with its message in `errors`, shown in its section; the rest still shows
   collected (`advances`), still to collect and overdue (now), and each salesperson's invoiced
   value (`sales_dashboard.invoiced_by_person`). Revenue is what was invoiced, never the won
   value typed at Closed – Won (2026-12-21, as on the Sales dashboards,
-  [sales-dashboard.md](sales-dashboard.md)); the Won tile and the "Won this month" note still
-  give the won deals' worth, as a deal figure.
+  [sales-dashboard.md](sales-dashboard.md)). A won deal is worth **what was invoiced and
+  paid**: the Won tile and the "Won this month" note, in both reports and their PDFs, give
+  the month's `invoiced` (left out by an older TBO Smart) and `advances` (for the Sales Employee report, that person's leads: `sales_money(owner=…)`),
+  never the won value (2026-12-21).
 - **Team performance**: the overview's `by_owner` cut to the sales team (`only_sales_team`,
   the Sales Employee role), with what was invoiced on their leads and how many of their
   counted targets they reached; most invoiced first, then most won. A name opens that person's Sales report.

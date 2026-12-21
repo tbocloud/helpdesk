@@ -22,7 +22,6 @@ export interface Summary {
   meetings: number;
   proposals: number;
   won: number;
-  won_value: number;
   /** lost in the month; `lost` is the leads in a lost stage now */
   lost_month: number;
   overdue: number;
@@ -32,7 +31,7 @@ export interface Summary {
 
 export type Previous = Pick<
   Summary,
-  "new" | "meetings" | "proposals" | "won" | "won_value" | "lost_month"
+  "new" | "meetings" | "proposals" | "won" | "lost_month"
 >;
 
 export interface StageRow {
@@ -86,6 +85,9 @@ interface Report {
   currency: string;
   summary: Summary;
   previous: Previous | null;
+  /** the month's money for everyone (head) or this person (employee); null when the ERP
+   * site didn't count it */
+  money: SalesMoney | null;
   pipeline: StageRow[];
   tracker: Tracker | null;
   observations: Observation[];
@@ -136,19 +138,20 @@ export interface TeamRow {
   targets: { reached: number; counted: number } | null;
 }
 
+export interface SalesMoney {
+  proposals_sent: number;
+  proposals_value: number;
+  won: number;
+  /** Sales Invoices posted this month: the revenue; null from an older TBO Smart */
+  invoiced: number | null;
+  /** paid this month: what a won deal is worth, never the won value typed at Closed - Won */
+  advances: number;
+  to_collect: number;
+  overdue: number;
+}
+
 export interface HeadReport extends Report {
   kind: "head";
-  money: {
-    proposals_sent: number;
-    proposals_value: number;
-    won: number;
-    won_value: number;
-    /** Sales Invoices posted this month: the revenue; null from an older TBO Smart */
-    invoiced: number | null;
-    advances: number;
-    to_collect: number;
-    overdue: number;
-  } | null;
   /** each salesperson with something invoiced this month, most first */
   revenue:
     | { user: string; full_name: string; won: number; invoiced: number }[]
