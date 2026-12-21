@@ -213,6 +213,10 @@ It is brought in step when a contract is saved or deleted (both projects when a 
 from one to another) and when the daily job expires contracts (`expire_ended_contracts`), so a
 project reads AMC Expired the day after its contract ends, unless a renewal is running.
 
+The Project Head report has an AMC overview: the projects under AMC, with a contract running
+and expired, the AMC contracts' value and each project's latest contract, on the page, in the
+PDF and in Excel (docs/project-head-report.md, *4. AMC overview*).
+
 ### Project page: AMC card
 
 `desk/src/pages/tasky/components/ProjectAmcCard.vue` on the project dashboard, from

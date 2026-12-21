@@ -26,6 +26,7 @@ from frappe.utils import (
 )
 
 from helpdesk import report_slides as slides
+from helpdesk.amc import AMC, AMC_EXPIRED, CANCELLED, UNDER_AMC
 from helpdesk.api.dm_report import average, pct
 from helpdesk.api.hr_report import (
     ERP_API,
@@ -40,6 +41,7 @@ from helpdesk.api.hr_report import (
 )
 from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
+from helpdesk.support_contracts import ACTIVE
 from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE
 from helpdesk.team_dashboard import assignees
 from helpdesk.work_calendar import counted_to, done_by, period_cutoff
@@ -335,6 +337,7 @@ def load_projects(scope: set[str] | None) -> list:
         Project.project_type,
         Project.expected_start_date,
         Project.expected_end_date,
+        Project.amc_status,
     )
     if scope is not None:
         if not scope:
@@ -668,6 +671,8 @@ def project_rows(projects: list, logged: dict, period, erp, today) -> list[dict]
     for p in projects:
         users |= set(p.members) | p.stats["assignees"] | set(given.get(p.name, {}))
     names_of = people_names(users)
+    amc = amc_contracts(names)
+    amc_currency = frappe.db.get_default("currency")
     payments = (
         ((erp or {}).get("projects") or {}) if not (erp or {}).get("error") else {}
     )
@@ -726,10 +731,69 @@ def project_rows(projects: list, logged: dict, period, erp, today) -> list[dict]
                 for t in stats["overdue_tasks"][:TASK_LIST_LIMIT]
             ],
             **payment_figures(money, erp),
+            "amc_status": p.amc_status or None,
+            "amc": amc_figures(amc.get(p.name), today, amc_currency),
         }
         row["attention"] = attention_reasons(row, erp)
         rows.append(row)
     return rows
+
+
+def amc_contracts(names: list[str]) -> dict[str, list]:
+    """{project: its AMC contracts, cancelled ones left out, the one that ends last at the
+    end}: the contracts its AMC status (helpdesk/amc.py) stands on."""
+    if not names:
+        return {}
+    Contract = frappe.qb.DocType("HD Support Contract")
+    contracts = (
+        frappe.qb.from_(Contract)
+        .select(
+            Contract.name,
+            Contract.project,
+            Contract.contract_name,
+            Contract.status,
+            Contract.start_date,
+            Contract.end_date,
+            Contract.contract_value,
+            Contract.currency,
+        )
+        .where(
+            Contract.project.isin(names)
+            & (Contract.contract_type == AMC)
+            & (Contract.status != CANCELLED)
+        )
+        .orderby(Contract.end_date)
+        .run(as_dict=True)
+    )
+    by_project = defaultdict(list)
+    for contract in contracts:
+        by_project[contract.project].append(contract)
+    return by_project
+
+
+def amc_figures(contracts: list | None, today, currency: str | None) -> dict | None:
+    """A project's AMC in brief, from its contract that ends last: days_left is below 0
+    once it has ended, `running` while it is Active and today is in its dates. `revenue`
+    is the value of all its AMC contracts, renewals included."""
+    if not contracts:
+        return None
+    last = contracts[-1]
+    start = getdate(last.start_date) if last.start_date else None
+    end = getdate(last.end_date) if last.end_date else None
+    return {
+        "contract": last.name,
+        "contract_name": last.contract_name or last.name,
+        "start": str(start) if start else None,
+        "end": str(end) if end else None,
+        "days_left": date_diff(end, today) if end else None,
+        "running": last.status == ACTIVE
+        and (not start or start <= today)
+        and (not end or end >= today),
+        "value": flt(last.contract_value) or None,
+        "revenue": round(sum(flt(c.contract_value) for c in contracts), 2),
+        "currency": last.currency or currency,
+        "contracts": len(contracts),
+    }
 
 
 def payment_figures(money: dict | None, erp) -> dict:
@@ -744,6 +808,7 @@ def payment_figures(money: dict | None, erp) -> dict:
             "outstanding": None,
             "overdue_amount": None,
             "to_invoice": None,
+            "pending_amount": None,
             "next_due": None,
             "payment_status": None,
             "invoices": [],
@@ -755,16 +820,27 @@ def payment_figures(money: dict | None, erp) -> dict:
     outstanding = flt(money.get("outstanding"))
     overdue = flt(money.get("overdue"))
     invoices = money.get("invoices") or []
-    if not invoices:
-        status = "not_invoiced" if amount else None
-    elif overdue > 0:
-        status = "overdue"
-    elif outstanding <= 0:
+    # a fixed price still to invoice; a monthly one is invoiced month by month
+    to_invoice = (
+        round(max(flt(amount) - invoiced, 0), 2)
+        if amount and money.get("billing_type") != "Monthly"
+        else None
+    )
+    # still to collect against the quotation: invoiced and unpaid, and not invoiced yet;
+    # unknown for a monthly project not invoiced yet
+    pending = (
+        round(outstanding + (to_invoice or 0), 2)
+        if invoices or to_invoice is not None
+        else None
+    )
+    if not amount and not invoices:
+        status = None
+    elif pending is not None and pending <= 0:
         status = "paid"
     elif received > 0:
         status = "partly_paid"
     else:
-        status = "unpaid"
+        status = "pending"
     # nothing invoiced yet: the money read "—", not 0, so it isn't taken for a figure
     def billed(value):
         return round(value, 2) if invoices else None
@@ -776,10 +852,8 @@ def payment_figures(money: dict | None, erp) -> dict:
         "received": billed(received),
         "outstanding": billed(outstanding),
         "overdue_amount": billed(overdue),
-        # a fixed price still to invoice; a monthly one is invoiced month by month
-        "to_invoice": round(max(flt(amount) - invoiced, 0), 2)
-        if amount and money.get("billing_type") != "Monthly"
-        else None,
+        "to_invoice": to_invoice,
+        "pending_amount": pending,
         "next_due": money.get("next_due"),
         "payment_status": status,
         "invoices": invoices,
@@ -787,9 +861,22 @@ def payment_figures(money: dict | None, erp) -> dict:
 
 
 def attention_reasons(row: dict, erp) -> list[str]:
-    """Why an open project needs attention now; empty when it doesn't."""
-    if row["state"] not in OPEN_STATES:
-        return []
+    """Why a project needs attention now; empty when it doesn't. The work and money
+    only count while it is open; an expired AMC on any project but a cancelled one,
+    since a project's AMC mostly runs after it is completed."""
+    reasons = []
+    if row["state"] in OPEN_STATES:
+        reasons += open_project_risks(row, erp)
+    if row["amc_status"] == AMC_EXPIRED and row["state"] != "cancelled":
+        reasons.append(
+            _("AMC expired on {0}").format(formatdate(row["amc"]["end"]))
+            if row["amc"] and row["amc"]["end"]
+            else _("AMC expired")
+        )
+    return reasons
+
+
+def open_project_risks(row: dict, erp) -> list[str]:
     currency = (erp or {}).get("currency")
     reasons = []
     if row["days_late"]:
@@ -815,12 +902,32 @@ def project_summary(rows: list[dict]) -> dict:
         "over_estimate": sum(bool(r["over_estimate_pct"]) for r in rows),
         "overdue_tasks": sum(bool(r["tasks"]["overdue"]) for r in open_rows),
         "overdue_payments": sum(bool(r["overdue_amount"]) for r in rows),
-        "pending_payments": sum(bool(r["outstanding"]) for r in rows),
+        "fully_paid": sum(r["payment_status"] == "paid" for r in rows),
+        "pending_payments": sum(bool(r["pending_amount"]) for r in rows),
         "attention": sum(bool(r["attention"]) for r in rows),
+        "under_amc": sum(r["amc_status"] == UNDER_AMC for r in rows),
+        "active_amc": sum(
+            r["amc_status"] == UNDER_AMC and bool(r["amc"]) and r["amc"]["running"]
+            for r in rows
+        ),
+        "amc_expired": sum(r["amc_status"] == AMC_EXPIRED for r in rows),
+        "amc_revenue": amc_revenue(rows),
         "open_completion_pct": average(
             [r["completion_pct"] for r in open_rows if r["completion_pct"] is not None]
         ),
     }
+
+
+def amc_revenue(rows: list[dict]) -> list[dict]:
+    """The value of the projects' AMC contracts, a total per currency, the largest first."""
+    totals = defaultdict(float)
+    for r in rows:
+        if r["amc"] and r["amc"]["revenue"]:
+            totals[r["amc"]["currency"]] += r["amc"]["revenue"]
+    return [
+        {"currency": currency, "amount": round(amount, 2)}
+        for currency, amount in sorted(totals.items(), key=lambda t: -t[1])
+    ]
 
 
 def erp_payments(names: list[str]) -> dict | None:
@@ -1008,11 +1115,9 @@ def state_labels() -> dict:
 
 def payment_labels() -> dict:
     return {
-        "paid": _("Paid"),
-        "partly_paid": _("Partly paid"),
-        "unpaid": _("Unpaid"),
-        "overdue": _("Overdue"),
-        "not_invoiced": _("Not invoiced yet"),
+        "paid": _("Fully paid"),
+        "partly_paid": _("Partially paid"),
+        "pending": _("Pending"),
     }
 
 
@@ -1064,12 +1169,34 @@ def summary_cards(report: dict) -> list[dict]:
     cards += [
         (_("Over estimated hours"), s["over_estimate"]),
         (_("Overdue payments"), s["overdue_payments"]),
+        (_("Fully paid projects"), s["fully_paid"]),
+        (_("Pending payment projects"), s["pending_payments"]),
+        (_("Total AMC projects"), s["under_amc"]),
+        (_("Active AMC projects"), s["active_amc"]),
+        (_("Expired AMC projects"), s["amc_expired"]),
+        (_("AMC revenue"), amc_revenue_text(s["amc_revenue"])),
     ]
     return [{"label": label, "value": value} for label, value in cards]
 
 
+def amc_revenue_text(revenue: list[dict]) -> str:
+    return " + ".join(money(r["amount"], r["currency"]) for r in revenue) or "—"
+
+
+def amc_state_text(row: dict) -> str:
+    """Where a project's AMC stands, in words, for the PDF and Excel."""
+    amc = row["amc"]
+    if row["amc_status"] == AMC_EXPIRED:
+        if amc and amc["days_left"] is not None:
+            return _("Expired {0} days ago").format(max(-amc["days_left"], 0))
+        return _("Expired")
+    if amc and amc["running"]:
+        return _("Active, {0} days left").format(amc["days_left"])
+    return _("Under AMC, no contract running")
+
+
 def workload_lines(report: dict) -> list[dict]:
-    """Section 5 for the PDF and Excel: each finding with the people it names."""
+    """Section 6 for the PDF and Excel: each finding with the people it names."""
     w = report["workload"]
     people = {p["user"]: p for p in report["people"]}
 
@@ -1118,8 +1245,7 @@ STATE_TONES = {
 PAYMENT_TONES = {
     "paid": "success",
     "partly_paid": "warning",
-    "unpaid": "warning",
-    "overdue": "danger",
+    "pending": "warning",
 }
 
 
@@ -1169,7 +1295,7 @@ def project_deck(report: dict) -> "slides.Deck":
             {
                 "label": _("Need attention"),
                 "value": s["attention"],
-                "sub": _("late, overdue, or over their hours"),
+                "sub": _("late, overdue, over their hours, or AMC expired"),
                 "tone": "danger" if s["attention"] else None,
             },
             {
@@ -1239,7 +1365,7 @@ def project_deck(report: dict) -> "slides.Deck":
         deck.table(
             _("Projects that need attention"),
             _(
-                "Open projects that are late, have overdue money or tasks, or ran over their hours."
+                "Open projects that are late, have overdue money or tasks, or ran over their hours, and projects whose AMC has expired."
             ),
             [
                 {"key": "name", "label": _("Project"), "width": "26%"},
@@ -1346,8 +1472,46 @@ def project_deck(report: dict) -> "slides.Deck":
         billed = [r for r in rows if r["amount"] or r["invoiced"]]
         totals = {
             key: sum(flt(r[key]) for r in rows)
-            for key in ("received", "outstanding", "overdue_amount")
+            for key in (
+                "amount",
+                "received",
+                "outstanding",
+                "overdue_amount",
+                "pending_amount",
+            )
         }
+        deck.tiles(
+            _("Payment & collection overview"),
+            _("What the clients have paid, and what is still to collect."),
+            [
+                {
+                    "label": _("Fully paid projects"),
+                    "value": s["fully_paid"],
+                    "sub": _("everything quoted is received"),
+                    "tone": "success" if s["fully_paid"] else None,
+                },
+                {
+                    "label": _("Pending payment projects"),
+                    "value": s["pending_payments"],
+                    "sub": _("{0} with an overdue invoice").format(
+                        s["overdue_payments"]
+                    ),
+                    "tone": "warning" if s["pending_payments"] else None,
+                },
+                {
+                    "label": _("Total amount received"),
+                    "value": w(totals["received"]),
+                    "sub": _("of {0} quoted").format(w(totals["amount"])),
+                    "tone": "success",
+                },
+                {
+                    "label": _("Total pending amount"),
+                    "value": w(totals["pending_amount"]),
+                    "sub": _("{0} of it overdue").format(w(totals["overdue_amount"])),
+                    "tone": "danger" if totals["overdue_amount"] else "warning",
+                },
+            ],
+        )
         deck.charts(
             _("Project financial overview"),
             report["erp"]["expenses"],
@@ -1389,13 +1553,13 @@ def project_deck(report: dict) -> "slides.Deck":
         )
         deck.table(
             _("Payments by project"),
-            _("Amount, invoiced, received and still owed on each project."),
+            _("Quotation, received and still to collect on each project."),
             [
                 {"key": "name", "label": _("Project"), "width": "24%"},
-                {"key": "amount", "label": _("Amount"), "num": True},
+                {"key": "amount", "label": _("Quotation"), "num": True},
                 {"key": "invoiced", "label": _("Invoiced"), "num": True},
                 {"key": "received", "label": _("Received"), "num": True},
-                {"key": "outstanding", "label": _("Outstanding"), "num": True},
+                {"key": "pending", "label": _("Pending"), "num": True},
                 {"key": "overdue", "label": _("Overdue"), "num": True},
                 {"key": "status", "label": _("Payment status")},
                 {"key": "next", "label": _("Next due"), "num": True},
@@ -1406,7 +1570,7 @@ def project_deck(report: dict) -> "slides.Deck":
                     "amount": m(r["amount"]),
                     "invoiced": m(r["invoiced"]),
                     "received": m(r["received"]),
-                    "outstanding": m(r["outstanding"]),
+                    "pending": m(r["pending_amount"]),
                     "overdue": m(r["overdue_amount"]),
                     "_tone_overdue": tone["danger"] if r["overdue_amount"] else None,
                     "status": payments.get(r["payment_status"], "—"),
@@ -1432,6 +1596,7 @@ def project_deck(report: dict) -> "slides.Deck":
             ],
             {"warning": _("Not available"), None: _("Note")},
         )
+    amc_slides(deck, report)
     deck.charts(
         _("The team"),
         _(
@@ -1530,6 +1695,86 @@ def project_deck(report: dict) -> "slides.Deck":
     return deck
 
 
+def amc_slides(deck: "slides.Deck", report: dict):
+    """The AMC overview: the projects under AMC, running and expired, the contracts'
+    value, and each project's AMC."""
+    s = report["summary"]
+    tone = slides.TONE_COLORS
+    deck.tiles(
+        _("AMC overview"),
+        _("Projects under an annual maintenance contract, and the contracts' value."),
+        [
+            {
+                "label": _("Total AMC projects"),
+                "value": s["under_amc"],
+                "sub": _("under AMC now"),
+            },
+            {
+                "label": _("Active AMC projects"),
+                "value": s["active_amc"],
+                "sub": _("with an AMC contract running today"),
+                "tone": "success" if s["active_amc"] else None,
+            },
+            {
+                "label": _("Expired AMC projects"),
+                "value": s["amc_expired"],
+                "sub": _("to renew with the client"),
+                "tone": "danger" if s["amc_expired"] else None,
+            },
+            {
+                "label": _("AMC revenue"),
+                "value": amc_revenue_text(s["amc_revenue"]),
+                "sub": _("their AMC contracts, renewals included"),
+            },
+        ],
+    )
+    # expired first, the longest ago at the top; then by when the AMC ends
+    amc_rows = sorted(
+        (r for r in report["projects"] if r["amc_status"]),
+        key=lambda r: (
+            r["amc_status"] != AMC_EXPIRED,
+            (r["amc"] or {}).get("end") or "",
+        ),
+    )
+    deck.table(
+        _("AMC-wise details"),
+        _("Each project's latest AMC contract."),
+        [
+            {"key": "name", "label": _("Project"), "width": "22%"},
+            {"key": "client", "label": _("Client")},
+            {"key": "contract", "label": _("AMC contract")},
+            {"key": "start", "label": _("Start"), "num": True},
+            {"key": "end", "label": _("Expiry"), "num": True},
+            {"key": "value", "label": _("AMC amount"), "num": True},
+            {"key": "status", "label": _("Status")},
+        ],
+        [
+            {
+                "name": r["project_name"],
+                "client": r["customer"] or "—",
+                "contract": r["amc"]["contract_name"] if r["amc"] else _("None"),
+                "start": formatdate(r["amc"]["start"])
+                if r["amc"] and r["amc"]["start"]
+                else "—",
+                "end": formatdate(r["amc"]["end"])
+                if r["amc"] and r["amc"]["end"]
+                else "—",
+                "value": money(r["amc"]["value"], r["amc"]["currency"])
+                if r["amc"]
+                else "—",
+                "status": amc_state_text(r),
+                "_tone_status": tone["danger"]
+                if r["amc_status"] == AMC_EXPIRED
+                else tone["success"]
+                if r["amc"] and r["amc"]["running"]
+                else None,
+            }
+            for r in amc_rows
+        ],
+        _("No project is under AMC."),
+    )
+
+
 # the tone of each workload_lines finding, in its order
 WORKLOAD_TONES = (None, None, None, "danger", "success", "warning")
 
@@ -1593,9 +1838,10 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
         [
             _("Project"),
             _("Client"),
-            _("Project amount"),
+            _("Quotation amount"),
             _("Invoiced"),
             _("Received"),
+            _("Pending"),
             _("Outstanding"),
             _("Overdue"),
             _("Still to invoice"),
@@ -1609,6 +1855,7 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
             r["amount"],
             r["invoiced"],
             r["received"],
+            r["pending_amount"],
             r["outstanding"],
             r["overdue_amount"],
             r["to_invoice"],
@@ -1659,6 +1906,37 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
         ]
         for p in report["people"]
     ]
+    amc = [
+        [
+            _("Project"),
+            _("Client"),
+            _("Manager"),
+            _("AMC status"),
+            _("AMC contract"),
+            _("Start"),
+            _("Expiry"),
+            _("Days left"),
+            _("AMC amount"),
+            _("All its AMC contracts"),
+            _("Currency"),
+        ]
+    ] + [
+        [
+            r["project_name"],
+            r["customer"] or "",
+            r["manager_name"] or "",
+            amc_state_text(r),
+            r["amc"]["contract_name"] if r["amc"] else "",
+            (r["amc"] or {}).get("start") or "",
+            (r["amc"] or {}).get("end") or "",
+            (r["amc"] or {}).get("days_left"),
+            (r["amc"] or {}).get("value"),
+            (r["amc"] or {}).get("revenue"),
+            (r["amc"] or {}).get("currency") or "",
+        ]
+        for r in report["projects"]
+        if r["amc_status"]
+    ]
     workload = [[line["label"], line["text"]] for line in workload_lines(report)]
     insight_rows = [[_("Summary"), _("Measure"), _("Value")]]
     for card in report["insights"]:
@@ -1684,6 +1962,7 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
         (_("Projects"), projects),
         (_("Time per person"), contributions_sheet),
         (_("Payments"), finance),
+        (_("AMC"), amc),
         (_("Team"), team),
         (_("Daily hours"), daily_sheet(report)),
         (_("Workload"), workload),
