@@ -130,6 +130,9 @@ def create_document(
 
 STEP_STATUSES = ("Skipped", "Not used")
 MAX_SKIP_REASON = 500
+# marked sent outside the system with their file: the proposal, and the quotation a
+# department shows as its proposal
+SENT_OUTSIDE_TYPES = ("Proposal", "Quotation")
 
 
 @frappe.whitelist(methods=["POST"])
@@ -170,13 +173,20 @@ def skip_steps(
 
 @frappe.whitelist(methods=["POST"])
 def mark_sent_outside(
-    lead: str, filename: str, content: str, note: str | None = None
+    lead: str,
+    filename: str,
+    content: str,
+    note: str | None = None,
+    document_type: str = "Proposal",
 ) -> dict:
     """The proposal went to the client outside the system (made in Word, sent by email):
     the file that went (`content` base64) is required. The ERP site attaches it to the
     lead, shows the Proposal step Sent outside, moves the lead to Proposal Sent and decides
-    who may (as for a skip). Returns the chain."""
+    who may (as for a skip). `document_type` "Quotation": a department's proposal that is
+    a quotation (TBO Smart client-documents v1.10). Returns the chain."""
     require_leads()
+    if document_type not in SENT_OUTSIDE_TYPES:
+        frappe.throw(_("Only a proposal or a quotation can be marked as sent outside."))
     note = cstr(note).strip()
     if not content:
         frappe.throw(_("Attach the proposal that was sent."))
@@ -192,6 +202,8 @@ def mark_sent_outside(
         filename=cstr(filename).strip()[:140],
         content=content,
         note=note or None,
+        # only when not the proposal: an older TBO Smart knows no document_type
+        **({} if document_type == "Proposal" else {"document_type": document_type}),
     )
     clear_cached_reads()
     return chain
@@ -592,7 +604,8 @@ def extract_requirements(lead: str, text: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def read_chat_answer(lead: str, question: str, text: str) -> dict:
     """A start-chat answer that doesn't fit its question (an intent, Malayalam or mixed) read
-    on the ERP site by one small AI call into English and the fields it gives; nothing saved."""
+    on the ERP site by one small AI call into English and the fields it gives; nothing saved.
+    """
     require_leads()
     text = (text or "").strip()
     if not text:
