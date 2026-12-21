@@ -58,17 +58,15 @@ def owner_row(user, name, meetings, proposals, won):
     }
 
 
-def leads_by(stage=None, metric=None, **params):
-    """The ERP site's lists: an active stage's clients, or the leads behind a metric."""
+def leads_by(metric=None, **params):
+    """The ERP site's lists: the leads behind a metric."""
     if metric == "meetings":
         rows = [
             make_lead_row("LD-1", "Kesera Interiors", "Proposal Sent"),
             make_lead_row("LD-2", "Unicorn Coach Works", "First Meeting Completed"),
         ]
-    elif metric == "quotations":
-        rows = [make_lead_row("LD-1", "Kesera Interiors", "Proposal Sent")]
     else:
-        rows = [make_lead_row(f"LD-{stage}", f"{stage} client", stage, contact="Asha")]
+        rows = [make_lead_row("LD-1", "Kesera Interiors", "Proposal Sent")]
     return {"rows": rows, "total": len(rows)}
 
 
@@ -157,28 +155,8 @@ class TestSalesReport(FrappeTestCase):
         }
         report = api.get_employee_report(month=month, fresh=1)
         self.assertEqual(report["stages_on"], last)
-        # the active clients are today's lists, counted from them
-        self.assertTrue(all(g["count"] == len(g["rows"]) for g in report["clients"]))
         # this month's stages are today's: nothing to ask
         self.assertIsNone(api.get_employee_report(fresh=1)["stages_asked"])
-
-    def test_active_clients_come_by_stage_furthest_on_first(self):
-        frappe.set_user(SALES)
-        report = api.get_employee_report(fresh=1)
-        self.assertEqual(
-            [(g["stage"], g["count"]) for g in report["clients"]],
-            [
-                ("Proposal Sent", 1),
-                ("First Meeting Completed", 2),
-                ("Positive / Interested", 4),
-                ("Follow-up Required", 12),
-            ],
-        )
-        first = report["clients"][0]["rows"][0]
-        self.assertEqual(
-            (first["organization"], first["contact"]),
-            ("Proposal Sent client", "Asha"),
-        )
 
     def test_the_tracker_marks_meetings_proposals_and_remarks(self):
         frappe.set_user(SALES)
@@ -216,8 +194,8 @@ class TestSalesReport(FrappeTestCase):
         )
         frappe.set_user(SALES)
         report = api.get_employee_report(fresh=1)
-        self.assertIsNone(report["clients"])
-        self.assertIn("clients", report["errors"])
+        self.assertIsNone(report["tracker"])
+        self.assertIn("tracker", report["errors"])
         self.assertEqual(report["summary"]["total"], 73)
 
     def test_the_head_report_ranks_the_team_with_targets_and_sales(self):
@@ -321,9 +299,11 @@ class TestSalesReport(FrappeTestCase):
                 api.build_head(first, 1),
             ):
                 deck = api.deck(report, "Sales report")
-                ring = deck["stage_donut"]
-                self.assertEqual(ring["total"], 73)
-                self.assertTrue(all(s["path"] for s in ring["segments"]))
+                # a stage's bar is coloured by what it means, not by the ERP site
+                colors = {b["label"]: b["color"] for b in deck["stage_bars"]}
+                self.assertEqual(colors["Not Responding"], api.PLAIN)
+                self.assertEqual(colors["Closed – Won"], api.GOOD)
+                self.assertEqual(colors["Wrong Number"], api.BAD)
                 self.assertEqual(deck["tiles"][0]["value"], 73)
                 html = frappe.render_template(
                     "helpdesk/templates/sales_report_pdf.html",

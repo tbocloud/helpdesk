@@ -7,7 +7,8 @@
 {% set head = report.kind == "head" %}
 
 <!-- the cover -->
-{{ s.cover(d.kicker, d.who, d.month ~ " · " ~ d.lede, d.hero) }}
+{# the cover holds the title alone: the numbers open the next slide, At a glance #}
+{{ s.cover(d.kicker, d.who, d.month ~ " · " ~ d.lede) }}
 
 <!-- the number cards -->
 {% call s.slide(d.eyebrow, _("At a glance"), _("Stages {0}; meetings, proposals, wins and losses in the month.").format(d.stages_when), d.foot) %}
@@ -22,7 +23,7 @@
     <td>{{ s.tile(t.label, t.value, t.sub, t.accent) }}</td>
     {% endfor %}
     <td>
-      <div class="card" style="border-top-color: #0f766e; padding: 12px 18px">
+      <div class="card" style="border-top-color: {{ d.plain }}; padding: 12px 18px">
         <h3>{{ _("Where the leads stand")|e }}</h3>
         {% set chart = d.standing_donut %}
         <table class="legend">
@@ -38,7 +39,7 @@
     </td>
   </tr>
 </table>
-<div class="card" style="margin-top: 16px; border-top-color: #6d28d9">
+<div class="card" style="margin-top: 16px; border-top-color: {{ d.plain }}">
   <h3>{{ _("This month's work: from new lead to won")|e }}</h3>
   {{ s.hbars(d.work_bars) }}
 </div>
@@ -47,22 +48,17 @@
 <!-- leads by stage -->
 {% call s.slide(d.eyebrow, _("Leads by stage"), _("Every lead, by its stage {0}.").format(d.stages_when), d.foot) %}
 {% if d.stage_bars %}
-<table class="cols">
-  <tr>
-    <td style="width: 44%">
-      <div class="card" style="height: 520px; border-top-color: #0e7490">
-        <h3>{{ _("Share of leads")|e }}</h3>
-        {{ s.donut(d.stage_donut, _("leads")) }}
-      </div>
-    </td>
-    <td>
-      <div class="card" style="height: 520px; border-top-color: #1d4ed8">
-        <h3>{{ _("Leads per stage")|e }}</h3>
-        {{ s.hbars(d.stage_bars) }}
-      </div>
-    </td>
-  </tr>
-</table>
+<div class="card" style="border-top-color: {{ d.plain }}">
+  <table>
+    <tr>
+      <td><h3 style="margin: 0">{{ _("Leads per stage")|e }}</h3></td>
+      <td class="num">
+        {% for k in d.stage_key %}<span class="key"><span class="swatch" style="background: {{ k.color }}"></span>{{ k.label|e }}</span>{% endfor %}
+      </td>
+    </tr>
+  </table>
+  <div style="margin-top: 14px">{{ s.hbars(d.stage_bars) }}</div>
+</div>
 {% else %}
 <div class="card empty">{{ _("No leads yet.")|e }}</div>
 {% endif %}
@@ -85,14 +81,14 @@
 <table class="cols" style="margin-top: 18px">
   <tr>
     <td>
-      <div class="card" style="height: 360px; border-top-color: #047857">
+      <div class="card" style="border-top-color: {{ d.good }}">
         <h3>{{ _("Won value by salesperson")|e }}</h3>
         {% if d.revenue_bars %}{{ s.hbars(d.revenue_bars) }}{% else %}
         <div class="empty">{{ _("Nothing was won this month.")|e }}</div>{% endif %}
       </div>
     </td>
     <td>
-      <div class="card" style="height: 360px; border-top-color: #6d28d9">
+      <div class="card" style="border-top-color: {{ d.plain }}">
         <h3>{{ _("Meetings and proposals by salesperson")|e }}</h3>
         {% if d.activity_bars %}{{ s.hbars(d.activity_bars) }}{% else %}
         <div class="empty">{{ _("No meeting or proposal this month.")|e }}</div>{% endif %}
@@ -144,11 +140,13 @@
 {% for page in d.target_pages %}
 {% call s.slide(d.eyebrow, _("Sales targets"), d.targets_note, d.foot) %}
 {% if page %}
+{# both cards as tall as the one with more targets, so they stay level #}
+{% set most = page|map(attribute="rows")|map("length")|max %}
 <table class="cols">
   <tr>
     {% for p in page %}
     <td style="width: 50%">
-      <div class="card" style="height: 536px; border-top-color: {{ p.accent }}">
+      <div class="card" style="height: {{ 96 + most * 44 }}px; border-top-color: {{ d.plain }}">
         <table>
           <tr style="height: 28px">
             <td><h3 style="margin: 0">{{ p.full_name|e }}</h3></td>
@@ -176,38 +174,6 @@
 <div class="warn-box">{{ d.errors.targets|e }}</div>
 {% else %}
 <div class="card empty">{{ d.targets_empty|e }}</div>
-{% endif %}
-{% endcall %}
-{% endfor %}
-
-<!-- the clients still being won -->
-{% for page in d.client_pages %}
-{% call s.slide(d.eyebrow, _("Active clients by stage"), _("The leads still being won today, not at the month's end, furthest on first.") if d.stages_past else _("The leads still being won, furthest on first."), d.foot) %}
-{% if page %}
-<table class="data">
-  <tr>
-    <th style="width: 36%">{{ _("Client / organisation")|e }}</th>
-    <th>{{ _("Contact person")|e }}</th>
-    <th>{{ _("Mobile")|e }}</th>
-    {% if head %}<th>{{ _("Salesperson")|e }}</th>{% endif %}
-  </tr>
-  {% for r in page %}
-  {% if r.group %}
-  <tr class="group"><td colspan="{{ 4 if head else 3 }}">{{ r.group|e }}</td></tr>
-  {% else %}
-  <tr>
-    <td><b>{{ r.organization|e }}</b></td>
-    <td>{{ r.contact|e }}</td>
-    <td class="mono">{{ r.mobile|e }}</td>
-    {% if head %}<td>{{ r.owner_name|e }}</td>{% endif %}
-  </tr>
-  {% endif %}
-  {% endfor %}
-</table>
-{% elif d.errors.clients %}
-<div class="warn-box">{{ d.errors.clients|e }}</div>
-{% else %}
-<div class="card empty">{{ _("No lead is in an active stage.")|e }}</div>
 {% endif %}
 {% endcall %}
 {% endfor %}

@@ -92,14 +92,6 @@
             :month="data.month"
           />
           <SalesStagesSection v-if="shows('pipeline')" :report="data" />
-          <SalesClientsSection
-            v-if="shows('pipeline')"
-            :groups="data.clients ?? []"
-            :pipeline="data.pipeline"
-            :error="data.errors.clients"
-            :today="!!data.stages_on"
-            show-owner
-          />
           <SalesTrackerSection
             v-if="shows('pipeline')"
             :tracker="data.tracker"
@@ -125,7 +117,6 @@ import { Button, createResource, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
-import SalesClientsSection from "./sales/SalesClientsSection.vue";
 import SalesMoneySection from "./sales/SalesMoneySection.vue";
 import SalesObservations from "./sales/SalesObservations.vue";
 import SalesStagesSection from "./sales/SalesStagesSection.vue";

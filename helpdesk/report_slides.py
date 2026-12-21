@@ -52,10 +52,6 @@ def color(index: int) -> str:
     return PALETTE[index % len(PALETTE)]
 
 
-def stage_color(name: str | None, index: int) -> str:
-    return STAGE_COLORS.get(name or "", color(index))
-
-
 def donut(parts: list[dict]) -> dict:
     """A ring of `parts` ({label, value, color}): each part's slice as an SVG path
     (`path`) and its share, starting at the top and going clockwise. Parts of 0 get no
