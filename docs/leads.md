@@ -60,6 +60,7 @@ user exists there with a sales role, applies what they may see, and records writ
 | `get_category_counts` | GET | | `{industry, state, district, org_size, product}`, each `{value: leads}` (TBO Smart v1.14, `hub-leads-api.md` §2.14) |
 | `add_industry` | POST | `name` | `{name, created}`; managers only |
 | `bulk_set_lead_category` | POST | `leads, values` | `{updated, skipped}`; managers only (a department head may set `product`) |
+| `bulk_update_leads` | POST | `leads, values` | `{updated, skipped}`; Bulk edit: owner, stage, source, segment, city, next follow-up and categories, sent to the ERP site 500 leads at a time (see [Bulk edit](#bulk-edit-2026-12-21)) |
 | `get_overview` | GET | `period, from_date, to_date, owner` | the Overview's figures (TBO Smart's `hub-leads-api.md` §2.4) |
 | `get_lead_intake` | GET | `from_date, to_date` (the hub sends yesterday and today) | new leads taken each day by owner, imports left out, and the scope's salespeople (§2.4.1) |
 | `get_overview_page` | GET | `period, from_date, to_date, owner` | the Overview, its money, the intake and the analysis in one request (see *How the Overview loads*) |
@@ -174,7 +175,7 @@ exactly as before. TBO Smart holds and enforces everything
   to managers and the department's head (`canSetProduct`; the ERP site refuses anyone else). The
   owner sees the product in Details. Changing the department clears a product it doesn't have.
 - **Leads list:** a *Product* filter with counts (`?product=PhoebiX` in the URL, repeatable) and a
-  small neutral chip with the product name on each row. Managers' *Set category* has a *Product*
+  small neutral chip with the product name on each row. Managers' *Bulk edit* has a *Product*
   choice (a lead only takes a product of its own department; the others are listed as left out).
 - **Today's calls:** every call shows **Calling for: PhoebiX** with the intro line underneath
   (a lead with no product shows its department's name). The batch header shows *Calls for:
@@ -194,7 +195,7 @@ exactly as before. TBO Smart holds and enforces everything
    Foamia, Avera and Solar the same way. Press **Save changes**.
 3. To call for one product tomorrow, open the department again and set **Calls for product** to
    PhoebiX, then save. The next batches give each caller only PhoebiX leads.
-4. To tag leads: on **Leads**, press **Select**, tick the leads, press **Set category**, choose
+4. To tag leads: on **Leads**, press **Select**, tick the leads, press **Bulk edit**, choose
    the **Product** and apply. Or open a lead, press Edit and pick the **Product**.
 5. To stop using a name, switch it **off**. Its leads keep it; nobody can pick it any more.
 
@@ -1154,7 +1155,7 @@ Select all is `helpdesk.api.leads.pick_all_leads`, which takes the list's own fi
 (`EXPORT_PARAMS`) and reads every page through `list_leads` with `lead_export.collect`, as
 Export does, so it holds exactly the list's leads and is refused above `MAX_ROWS` (5,000). It
 answers only `name`, `lead_name`, `company_name` and `email_id` per lead. The picked leads also
-reach Merge and Set category as before.
+reach Merge and Bulk edit as before.
 
 The hub's `helpdesk/api/lead_email.py`:
 
@@ -1667,15 +1668,38 @@ is TBO Smart's `hub-leads-api.md` §2.14.
   person's leads have it (`get_category_counts`, cached a minute; no counts on an older ERP
   site). District lists only the districts in use.
 - **Rows** show "Industry · District" (the state when there is no district) after the segment.
-- **Bulk set** (managers): "Select leads" turns on checkboxes (this page, or one by one across
-  pages), and "Set category" opens a form for the four values. A field left as it is changes
-  nothing; "Clear" empties it on every selected lead. Up to 500 leads per call; leads the
-  person may not write come back as `skipped` and are listed.
+- **Bulk set** (managers): the categories are part of [Bulk edit](#bulk-edit-2026-12-21).
 - **Overview and dashboards are not filtered by category**: the ERP site builds their figures
   per owner and period (`hub-leads-api.md` §2.14). Opening a number's list and then filtering it
   by category works.
 - Needs TBO Smart v1.14 on the ERP site; before that the pickers show empty lists and the
   filters send nothing it understands.
+
+## Bulk edit (2026-12-21)
+
+Managers (and a Division Admin, a Sales Manager on their division's ERP site) tick leads on the
+list, or Select all of a list of up to 5,000, and press **Bulk edit** in the selection bar
+(`LeadBulkEditDialog.vue`, in place of the earlier *Set category*). One form changes, on every
+picked lead:
+
+- **Lead:** Owner, Stage, Source, Segment, City, Next follow-up.
+- **Category:** Industry, State, District, Organisation size, Product (as before).
+
+A field left as it is changes nothing; *Clear* empties Source, Segment or a category. The owner
+and the stage are never emptied, and the City box left empty is left as it is. Closed – Lost asks
+*Why they were lost* (the ERP site's lost reason, required). Closed – Won and Proposal Sent are not
+offered: each needs its own won amount or the proposal that went, so they are set from the lead.
+A new next follow-up closes each lead's other open follow-ups and adds one for its owner on that
+day.
+
+`helpdesk.api.leads.bulk_update_leads` sends the leads to TBO Smart's `bulk_update_leads`
+(`hub-leads-api.md` §2.14) at most 500 at a time, the most it writes in one call, and adds the
+results up; before, Set category on more than 500 picked leads was refused. Categories alone go as
+`bulk_set_lead_category`, so they work on an ERP site without Bulk edit yet; anything else there
+says the ERP site needs the latest TBO Smart. The ERP site checks the values once (the owner as
+Assign to allows, a known stage, source and segment) and then saves each lead on its own: one it
+may not write, or whose own rules refuse the change, is rolled back and listed as left out with
+the reason, and the rest still change. If a later batch fails, the earlier batches stay saved.
 
 ## Daily report
 
@@ -1883,7 +1907,10 @@ The one-request Overview page (all parts, money or intake failing alone, cache h
 per-person cache, a write clearing it) is tested there too.
 `helpdesk/tests/test_lead_categories.py`: the filters (and the last call result, checked) sent as JSON lists (none when empty), a lead
 saved with its categories, the counts (empty on an older ERP site), `add_industry` and
-`bulk_set_lead_category` proxied as the person, a refusal naming who may, empty picks refused.
+`bulk_set_lead_category` proxied as the person, a refusal naming who may, empty picks refused;
+Bulk edit (`bulk_update_leads`): the fields sent as given and duplicates dropped, categories alone
+sent as `bulk_set_lead_category`, more than 500 leads sent in batches with the results added up,
+empty picks refused.
 Products: `test_lead_categories.py` (the product filter sent as a JSON list, a lead saved with its
 product, the options' products, bulk set with a product and its refusal naming the head),
 `test_leads.py` (products and the campaign product saved as given, `previous_name` for a

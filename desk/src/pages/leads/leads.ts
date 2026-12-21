@@ -756,6 +756,8 @@ export function stageIcon(stage?: string): Component | undefined {
 export const CLOSED_WON = "Closed – Won";
 /** Moving here needs the proposal that went, until one has reached the client. */
 export const PROPOSAL_SENT = "Proposal Sent";
+/** Moving here asks why the lead was lost (the ERP site's lost reason). */
+export const CLOSED_LOST = "Closed – Lost";
 
 export const STAGE_PATH: { stage: string; label?: string; pill: string }[] = [
   { stage: "New Lead", pill: "new" },
