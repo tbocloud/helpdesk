@@ -33,8 +33,7 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   argument and counts them now: the page says so ("The ERP site can't count a past month's
   stages yet"). On a past month the stage cards and rows link nowhere, because the Leads list
   is today's; the texts and the slides say "on 30 Apr 2026" or "today" (`stagesWhen`,
-  `stages_when`). Active clients by stage are always today's lists: on a past month every
-  active stage is read and counted from its list, and the section says they are today's.
+  `stages_when`).
 - **Activity is the month's**: meetings, proposals sent, won, lost and new leads are the overview's
   `totals` for the month (the 1st to today while it runs; the whole month once over), and last
   month's whole month beside them.
@@ -51,12 +50,9 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   the stage today, so it can differ from a target's interested count, which is the month's; On
   Hold and leads won before this month are counted only in Total leads. The slides' cards use
   the same wording.
-- **Active clients by stage** lists the leads in the stages still being won, furthest on first:
-  Negotiation, Proposal Sent, Third / Second / First Meeting Completed, Meeting Scheduled,
-  Positive / Interested, Follow-up Required (`ACTIVE_STAGES`). One `list_leads` per stage that
-  holds any (the site's stage filter takes one stage), up to a page (100) each, with the
-  stage's real count; the client is the organisation (or the person without one), the contact
-  is the lead's name.
+- **No "Active clients by stage" section** (removed 2026-12-21 at the owner's request): neither
+  report, in the hub or the slides, lists the leads in each active stage. Leads by stage
+  already counts them, and its rows open the Leads list for a stage.
 - **Meeting & proposal tracker**: the leads behind the month's `meetings` and `quotations`
   metrics, each once. *1st meeting* is yes when it was met this month or stands at First
   Meeting Completed or later; *Proposal sent* when it was sent one this month, stands at
@@ -122,8 +118,9 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   from there and otherwise adds 15 mm above and below, which pushed each slide's footer onto a
   page of its own.
 - **The company letterhead** (the site's default Letter Head, `report_brand`): its header and
-  footer across the cover, and the header small in the top-right corner of every other
-  slide (the owner asked for it on every report, 2026-12-14). Without a Letter Head the cover
+  footer across the cover, and on no other slide, in every report's deck (the owner asked,
+  2026-12-21; until then the header sat small in every slide's top-right corner, asked for
+  2026-12-14), so each slide has its whole width. Without a Letter Head the cover
   is plain teal. `send_report_pdf` puts `brand` in every report's context, so the A4
   division overview prints it too, through `helpdesk/templates/report_letterhead.html`.
 - **Any report's deck**: `report_slides.Deck` collects slides (`cover`, `tiles` (number
@@ -138,14 +135,23 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   for the slides added after it (each slide keeps its own), so the Digital Marketing deck
   can carry a client's Client report slides under that report's head. The HR, Finance,
   Digital Marketing, Project Head and Client report downloads use the deck.
-- **Slides**: a cover with the four headline numbers; At a glance (the seven number cards,
-  where the leads stand, the month's work from new lead to won); Leads by stage (a ring and
-  bars, in the ERP site's stage colours); for the Sales Head report Sales (money cards, won
+- **Slides**: a cover page with the title alone (the report, who it is for, the month; the
+  owner asked for a real cover, 2026-12-21: its four headline numbers were also At a glance's
+  first cards); At a glance (the seven number cards,
+  where the leads stand, the month's work from new lead to won); Leads by stage (one card of
+  bars, each coloured by its stage's type, with a key); for the Sales Head report Sales (money cards, won
   value and activity by salesperson) and Team performance; Sales targets in both reports (two
   people to a slide, the Sales report's one person; a card each with who set the targets,
   how many they reached and a meter for every target: green reached, red behind the pace;
-  more than 10 targets go on in a second card); Active clients by stage; the
-  tracker (Yes / No pills); Key observations. Tables are split across slides (`pages`) so none
+  more than 10 targets go on in a second card); the
+  tracker (Yes / No pills); Key observations. Cards are as tall as what they hold (two
+  target cards side by side as tall as the longer), so no slide has an empty box.
+- **Colours carry meaning only** (the owner asked, 2026-12-21; `PLAIN`, `GOOD`, `BAD`, `MUTED`
+  in `sales_report.py`): every plain figure, bar and card edge is the brand teal; green is
+  won, collected or a target reached; red is lost, overdue (only when anything is) or behind
+  the pace; gray is a stage on hold or a target not done. A stage's bar takes its stage's
+  type (Open / Ongoing teal, Won green, Lost red, anything else gray), not the ERP site's
+  colour for it, which was decorative. Tables are split across slides (`pages`) so none
   runs off its page.
 - **Charts are inline SVG worked out in Python**: wkhtmltopdf's WebKit has no flexbox, grid or
   canvas, and it drops a dashed circle's dashes after the first, so ring slices are SVG paths
@@ -161,7 +167,7 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - `helpdesk/templates/sales_report_pdf.html`: the sales decks.
 - `desk/src/pages/reports/SalesEmployeeReport.vue`, `SalesHeadReport.vue`, and
   `desk/src/pages/reports/sales/`: the pages and their sections (`SalesTiles`,
-  `SalesStagesSection`, `SalesClientsSection`, `SalesTrackerSection`, `SalesObservations`,
+  `SalesStagesSection`, `SalesTrackerSection`, `SalesObservations`,
   `SalesMoneySection`, `SalesTeamSection`, `SalesTargetsSection`, `salesReport.ts`).
 - `helpdesk/tests/test_sales_report.py`; fixtures `make_sales_overview` and `make_lead_row` in
   `helpdesk/test_utils.py`. FakeCRM's `lead_answers` may hold a function of the call's

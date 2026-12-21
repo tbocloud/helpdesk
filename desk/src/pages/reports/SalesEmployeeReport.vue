@@ -4,7 +4,7 @@
       :title="__('Sales Employee report')"
       :subtitle="
         __(
-          'One salesperson\'s month: leads by stage, active clients, meetings and proposals, from the ERP site.'
+          'One salesperson\'s month: leads by stage, meetings and proposals, from the ERP site.'
         )
       "
     >
@@ -94,13 +94,6 @@
             "
           />
           <SalesStagesSection :report="data" :owner="data.employee" />
-          <SalesClientsSection
-            :groups="data.clients ?? []"
-            :pipeline="data.pipeline"
-            :error="data.errors.clients"
-            :today="!!data.stages_on"
-            :owner="data.employee"
-          />
           <SalesTrackerSection
             :tracker="data.tracker"
             :error="data.errors.tracker"
@@ -120,7 +113,6 @@ import { Button, createResource, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
-import SalesClientsSection from "./sales/SalesClientsSection.vue";
 import SalesObservations from "./sales/SalesObservations.vue";
 import SalesStagesSection from "./sales/SalesStagesSection.vue";
 import SalesTargetsSection from "./sales/SalesTargetsSection.vue";

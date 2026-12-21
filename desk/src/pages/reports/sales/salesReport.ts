@@ -54,12 +54,6 @@ export interface LeadRow {
   next_follow_up: string | null;
 }
 
-export interface ClientGroup {
-  stage: string;
-  count: number;
-  rows: LeadRow[];
-}
-
 export interface TrackerRow extends LeadRow {
   first_meeting: boolean;
   proposal_sent: boolean;
@@ -93,7 +87,6 @@ interface Report {
   summary: Summary;
   previous: Previous | null;
   pipeline: StageRow[];
-  clients: ClientGroup[] | null;
   tracker: Tracker | null;
   observations: Observation[];
   /** a part the ERP site refused, by part, with its message */

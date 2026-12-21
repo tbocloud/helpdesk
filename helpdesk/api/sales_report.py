@@ -43,18 +43,6 @@ from helpdesk.utils import send_report_pdf
 POSITIVE = "Positive / Interested"
 FOLLOW_UP = "Follow-up Required"
 NOT_RESPONDING = "Not Responding"
-# the stages a salesperson is still winning the client in, furthest on first: "Active
-# clients by stage" lists them by name and number
-ACTIVE_STAGES = (
-    "Negotiation",
-    "Proposal Sent",
-    "Third Meeting Completed",
-    "Second Meeting Completed",
-    "First Meeting Completed",
-    "Meeting Scheduled",
-    POSITIVE,
-    FOLLOW_UP,
-)
 # a lead in one of these has had its first meeting, or been sent a proposal
 MET_STAGES = (
     "First Meeting Completed",
@@ -69,7 +57,7 @@ PROPOSED_STAGES = ("Proposal Sent", "Negotiation", "Closed – Won")
 WORKING_TYPES = ("Open", "Ongoing")
 LOST_TYPE = "Lost"
 WON_TYPE = "Won"
-# leads per active stage and per tracker list: one page of the ERP site's list
+# leads per tracker list: one page of the ERP site's list
 PAGE = leads.MAX_PAGE
 # each remark is one more read of a lead on the ERP site
 REMARKS = 15
@@ -219,7 +207,6 @@ def build_employee(first, employee: str, fresh) -> dict:
         "pipeline": stage_rows(overview.get("pipeline") or []),
         "previous": None,
         "targets": None,
-        "clients": None,
         "tracker": None,
     }
     if can_see_head_report():
@@ -237,7 +224,6 @@ def build_employee(first, employee: str, fresh) -> dict:
                     fresh,
                 ),
             ),
-            ("clients", lambda: active_clients(report, employee)),
             ("tracker", lambda: tracker(bounds, employee)),
         ],
     )
@@ -261,7 +247,6 @@ def build_head(first, fresh) -> dict:
         "money": None,
         "revenue": None,
         "targets": None,
-        "clients": None,
         "tracker": None,
     }
     when = ("custom", bounds["first"], bounds["to_date"])
@@ -275,7 +260,6 @@ def build_head(first, fresh) -> dict:
                 lambda: won_by_person(when, {"by_owner": by_owner}, fresh),
             ),
             ("targets", lambda: team_targets(first, fresh)),
-            ("clients", lambda: active_clients(report, None)),
             ("tracker", lambda: tracker(bounds, None)),
         ],
     )
@@ -363,32 +347,6 @@ def lead_row(row: dict) -> dict:
         "stage": row.get("tbo_stage"),
         "next_follow_up": row.get("next_follow_up"),
     }
-
-
-def active_clients(report: dict, owner: str | None) -> list[dict]:
-    """The leads in each active stage that holds any now, furthest on first: up to a page of
-    each, with the stage's real count. The lists are today's; a past month's stage figures
-    are not, so then every active stage is read and counted from its list."""
-    counts = (
-        None
-        if report["stages_on"]
-        else {row["stage"]: row["count"] for row in report["pipeline"]}
-    )
-    groups = []
-    for stage in ACTIVE_STAGES:
-        if counts is not None and not counts.get(stage):
-            continue
-        rows = leads.list_leads(stage=stage, owner=owner, page_length=PAGE)
-        count = counts[stage] if counts is not None else cint(rows.get("total"))
-        if count:
-            groups.append(
-                {
-                    "stage": stage,
-                    "count": count,
-                    "rows": [lead_row(row) for row in rows.get("rows") or []],
-                }
-            )
-    return groups
 
 
 def tracker(bounds: dict, owner: str | None) -> dict:
@@ -745,7 +703,6 @@ def head_observations(report: dict, overview: dict) -> list[dict]:
 # ---------------------------------------------------------------------- the PDF --
 
 # rows per slide, so a table never runs off its page
-CLIENT_ROWS = 12
 TRACKER_ROWS = 9
 TEAM_ROWS = 10
 # target cards side by side on a slide, and the targets in one card (a person with more
@@ -753,15 +710,17 @@ TEAM_ROWS = 10
 TARGET_PEOPLE = 2
 TARGET_ROWS = 10
 NOTES_PER_SLIDE = 6
-TILE_ACCENTS = (
-    slides.PALETTE[0],
-    slides.PALETTE[2],
-    slides.PALETTE[3],
-    slides.PALETTE[4],
-    slides.PALETTE[1],
-    slides.PALETTE[3],
-    slides.PALETTE[7],
-)
+# the slides' colours carry meaning only (the owner asked, 2026-12-21): the brand teal for
+# a plain figure, green for won, reached or collected, red for lost, overdue or behind, and
+# gray for leads on hold or a target not done
+PLAIN = "#17657f"
+GOOD = slides.TONE_COLORS["success"]
+BAD = slides.TONE_COLORS["danger"]
+MUTED = "#94a3b8"
+# a stage's bar by what the stage means, not the ERP site's colour for it
+TYPE_COLORS = {"Open": PLAIN, "Ongoing": PLAIN, WON_TYPE: GOOD, LOST_TYPE: BAD}
+# the At a glance cards, in pdf_tiles' order: only Won and Closed / lost mean something
+TILE_ACCENTS = (PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, GOOD, BAD)
 
 
 def send_pdf(report: dict, title: str, filename: str):
@@ -787,49 +746,32 @@ def deck(report: dict, title: str) -> dict:
     month = month_label(report["first"])
     head = report["kind"] == "head"
     who = _("Sales team") if head else report["employee_name"]
-    stages = [
-        {
-            "label": row["stage"],
-            "value": row["count"],
-            "color": slides.stage_color(row["color"], i),
-        }
-        for i, row in enumerate(report["pipeline"])
-    ]
     stage_bars = slides.bars(
         [
             {
-                **row,
-                "text": _("{0} · {1}%").format(
-                    row["value"], round(report["pipeline"][i]["share"] or 0)
-                ),
+                "label": row["stage"],
+                "value": row["count"],
+                "text": _("{0} · {1}%").format(row["count"], round(row["share"] or 0)),
+                "color": TYPE_COLORS.get(row["type"], MUTED),
             }
-            for i, row in enumerate(stages)
+            for row in report["pipeline"]
         ]
     )
     standing = [
-        {"label": _("Active"), "value": s["active"], "color": slides.PALETTE[0]},
-        {"label": _("Won"), "value": s["won_now"], "color": slides.PALETTE[3]},
-        {"label": _("Lost"), "value": s["lost"], "color": slides.PALETTE[7]},
+        {"label": _("Active"), "value": s["active"], "color": PLAIN},
+        {"label": _("Won"), "value": s["won_now"], "color": GOOD},
+        {"label": _("Lost"), "value": s["lost"], "color": BAD},
     ]
     work = slides.bars(
         [
-            {"label": _("New leads"), "value": s["new"], "color": slides.PALETTE[0]},
-            {
-                "label": _("Meetings"),
-                "value": s["meetings"],
-                "color": slides.PALETTE[2],
-            },
-            {
-                "label": _("Proposals"),
-                "value": s["proposals"],
-                "color": slides.PALETTE[1],
-            },
-            {"label": _("Won"), "value": s["won"], "color": slides.PALETTE[3]},
+            {"label": _("New leads"), "value": s["new"], "color": PLAIN},
+            {"label": _("Meetings"), "value": s["meetings"], "color": PLAIN},
+            {"label": _("Proposals"), "value": s["proposals"], "color": PLAIN},
+            {"label": _("Won"), "value": s["won"], "color": GOOD},
         ]
     )
     result = {
         "stages_when": stages_when(report),
-        "stages_past": bool(report.get("stages_on")),
         "eyebrow": f"{title} · {month}",
         "foot": f"{who} · {month}",
         "kicker": _("Sales Head report") if head else _("Sales Employee report"),
@@ -838,23 +780,21 @@ def deck(report: dict, title: str) -> dict:
         "lede": _(
             "Leads as they stand today; meetings, proposals and wins in {0}."
         ).format(month),
-        "hero": [
-            (_("Leads"), s["total"]),
-            (_("Meetings"), s["meetings"]),
-            (_("Proposals"), s["proposals"]),
-            (_("Won"), slides.whole(s["won_value"], currency)),
-        ],
         "tiles": [
             {**tile, "accent": TILE_ACCENTS[i]}
             for i, tile in enumerate(pdf_tiles(report))
         ],
-        "stage_donut": slides.donut(stages),
+        "plain": PLAIN,
+        "good": GOOD,
         "stage_bars": stage_bars,
+        "stage_key": [
+            {"label": _("In progress"), "color": PLAIN},
+            {"label": _("Won"), "color": GOOD},
+            {"label": _("Lost"), "color": BAD},
+            {"label": _("On hold"), "color": MUTED},
+        ],
         "standing_donut": slides.donut(standing),
         "work_bars": work,
-        "client_pages": slides.pages(
-            client_lines(report["clients"] or []), CLIENT_ROWS
-        ),
         "tracker": report["tracker"] or {"rows": [], "remarks_for": 0},
         "tracker_pages": slides.pages(
             (report["tracker"] or {}).get("rows") or [], TRACKER_ROWS
@@ -869,8 +809,8 @@ def deck(report: dict, title: str) -> dict:
         "errors": report["errors"],
         "target_pages": slides.pages(
             [
-                {**card, "accent": slides.color(i)}
-                for i, p in enumerate(report["targets"] or [])
+                card
+                for p in report["targets"] or []
                 for card in target_cards(target_card(p, currency))
             ],
             TARGET_PEOPLE,
@@ -903,19 +843,15 @@ def head_deck(report: dict) -> dict:
         "money_tiles": [
             {"label": label, "value": slides.whole(value, currency), "accent": accent}
             for label, value, accent in (
-                (_("Won value"), report["summary"]["won_value"], slides.PALETTE[3]),
+                (_("Won value"), report["summary"]["won_value"], GOOD),
+                (_("Proposals value"), (cash or {}).get("proposals_value"), PLAIN),
+                (_("Collected"), (cash or {}).get("advances"), GOOD),
+                (_("Still to collect"), (cash or {}).get("to_collect"), PLAIN),
                 (
-                    _("Proposals value"),
-                    (cash or {}).get("proposals_value"),
-                    slides.PALETTE[1],
+                    _("Overdue"),
+                    (cash or {}).get("overdue"),
+                    BAD if flt((cash or {}).get("overdue")) else PLAIN,
                 ),
-                (_("Collected"), (cash or {}).get("advances"), slides.PALETTE[2]),
-                (
-                    _("Still to collect"),
-                    (cash or {}).get("to_collect"),
-                    slides.PALETTE[4],
-                ),
-                (_("Overdue"), (cash or {}).get("overdue"), slides.PALETTE[7]),
             )
         ]
         if cash
@@ -926,9 +862,9 @@ def head_deck(report: dict) -> dict:
                     "label": r["full_name"],
                     "value": r["won_value"],
                     "text": slides.whole(r["won_value"], currency),
-                    "color": slides.color(i),
+                    "color": GOOD,
                 }
-                for i, r in enumerate(revenue)
+                for r in revenue
             ]
         ),
         "activity_bars": slides.bars(
@@ -939,7 +875,7 @@ def head_deck(report: dict) -> dict:
                     "text": _("{0} meetings · {1} proposals").format(
                         r["meetings"], r["proposals"]
                     ),
-                    "color": slides.PALETTE[2],
+                    "color": PLAIN,
                 }
                 for r in sorted(
                     report["team"], key=lambda r: -(r["meetings"] + r["proposals"])
@@ -978,9 +914,7 @@ def target_card(person: dict, currency: str) -> dict:
                     "label": c["criterion"],
                     "text": c["kpi_status"] or _("Not done yet"),
                     "percent": 100 if c["kpi_status"] else 0,
-                    "color": slides.PALETTE[3]
-                    if c["kpi_status"]
-                    else slides.STAGE_COLORS["gray"],
+                    "color": GOOD if c["kpi_status"] else MUTED,
                 }
             )
             continue
@@ -993,9 +927,7 @@ def target_card(person: dict, currency: str) -> dict:
                     text(c["target"], c["value_type"]),
                 ),
                 "percent": c["percent"],
-                "color": slides.PALETTE[3]
-                if reached
-                else (slides.PALETTE[7] if c["behind"] else slides.PALETTE[0]),
+                "color": GOOD if reached else (BAD if c["behind"] else PLAIN),
             }
         )
     reached = sum(
@@ -1030,23 +962,6 @@ def target_cards(card: dict) -> list[dict]:
         }
         for i, rows in enumerate(chunks)
     ]
-
-
-def client_lines(groups: list[dict]) -> list[dict]:
-    """The active clients as table lines: a heading line per stage, then its clients."""
-    lines = []
-    for group in groups:
-        lines.append(
-            {
-                "group": (
-                    _("{0} · 1 client").format(group["stage"])
-                    if group["count"] == 1
-                    else _("{0} · {1} clients").format(group["stage"], group["count"])
-                ),
-            }
-        )
-        lines += [{"group": None, **row} for row in group["rows"]]
-    return lines
 
 
 def stages_when(report: dict) -> str:

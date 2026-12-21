@@ -1,8 +1,8 @@
 {# the slide decks' pieces (helpdesk/report_slides.py works out the charts' geometry) #}
 
+{# the company letterhead is the cover's alone: a slide has the whole width for its content #}
 {% macro slide(eyebrow, title, note=None, foot="") -%}
 <div class="slide">
-  {% if brand and brand.letter_head %}<div class="lh-corner">{{ brand.letter_head }}</div>{% endif %}
   <div class="head">
     <div class="eyebrow">{{ eyebrow|e }}</div>
     <h2>{{ title|e }}</h2>
@@ -22,15 +22,16 @@
 
 {# the first slide: the company letterhead's header and footer around the headline numbers
    (the site's default Letter Head), the teal cover when the site has none #}
-{% macro cover(kicker, title, lede, hero) -%}
+{% macro cover(kicker, title, lede, hero=None) -%}
 {% set lettered = brand and brand.letter_head %}
-<div class="slide cover{{ ' lettered' if lettered else '' }}">
+<div class="slide cover{{ ' lettered' if lettered else '' }}{{ '' if hero else ' title-only' }}">
   {% if lettered %}<div class="lh-top">{{ brand.letter_head }}</div>{% endif %}
   <div class="cover-body">
     <div class="mark"></div>
     <div class="kicker">{{ kicker|e }}</div>
     <h1>{{ title|e }}</h1>
     <p class="lede">{{ lede|e }}</p>
+    {% if hero %}
     <table class="cols">
       <tr>
         {% for label, value in hero %}
@@ -43,6 +44,7 @@
         {% endfor %}
       </tr>
     </table>
+    {% endif %}
   </div>
   <div class="side">
     <table>
