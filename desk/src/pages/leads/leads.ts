@@ -528,11 +528,71 @@ export interface LeadDetail {
   proposals?: ProposalRow[];
   /** the chain of client documents and the next action (null while proposals are off) */
   documents?: DocumentChain | null;
+  /** what was quoted, invoiced and received (null: no quotation or order; absent from an older TBO Smart) */
+  billing?: LeadBilling | null;
   /** stage names, or stages, this lead may move to */
   allowed_stages: (string | LeadStage)[];
   /** the ERP site is away: the hub's saved copy, read only, as of `copied_at` */
   from_copy?: boolean;
   copied_at?: string;
+}
+
+/** One of the lead's invoices, at its part on the lead's orders (TBO Smart hub-leads-api.md §2.8.1). */
+export interface LeadInvoice {
+  name: string;
+  posting_date: string;
+  due_date: string | null;
+  /** ERPNext's: Paid, Unpaid, Partly Paid, Overdue… */
+  status: string;
+  amount: number;
+  outstanding: number;
+  overdue: boolean;
+  /** its desk form on the ERP site */
+  url: string;
+  /** the whole invoice, absent from an older TBO Smart */
+  customer?: string | null;
+  net_total?: number;
+  taxes?: number;
+  grand_total?: number;
+  /** its lines on the lead's orders, net */
+  items?: LeadInvoiceItem[];
+  /** receipts against it, oldest first */
+  payments?: LeadInvoicePayment[];
+}
+
+export interface LeadInvoiceItem {
+  item_code: string;
+  item_name: string | null;
+  qty: number;
+  uom: string | null;
+  rate: number;
+  amount: number;
+}
+
+export interface LeadInvoicePayment {
+  /** the Payment Entry */
+  entry: string;
+  posting_date: string;
+  mode: string | null;
+  reference_no: string | null;
+  amount: number;
+  /** received ahead, on the order, and pulled into the invoice */
+  advance: boolean;
+}
+
+/** The lead's money, all time, in the company currency (TBO Smart hub-leads-api.md §2.8.1). */
+export interface LeadBilling {
+  currency: string;
+  quoted: number;
+  ordered: number;
+  invoiced: number;
+  received: number;
+  outstanding: number;
+  overdue: number;
+  /** ordered (else quoted) less invoiced */
+  to_invoice: number;
+  orders: string[];
+  invoices: LeadInvoice[];
 }
 
 /** Fetched once per session and shared by the list, the dialog and the lead. */

@@ -1561,6 +1561,25 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   Staff referral, Prospecting – <provider>, Meta Lead Ads, or the one picked on the form)
   shows in the header line after the ID, department and product, and always in Details,
   where an empty one reads *Not set* so it can be filled in with Edit.
+- **Billing** on the lead page (`LeadBilling.vue`, full width under Documents, 2026-12-21):
+  the lead's money, all time, read with the lead (`billing`, TBO Smart `hub-leads-api.md`
+  §2.8.1); hidden while the lead has neither a quotation nor a Sales Order, on an older TBO
+  Smart, and on the hub's saved copy. Four figures: **Quoted** (its latest quotations' total;
+  under it the order's value, or *No order yet*), **Invoiced** (with how many invoices),
+  **Received** (advances and invoice payments) and **Outstanding** (owed on the invoices; the
+  overdue part in red with an icon, else *Nothing overdue*). A bar against the order's value
+  (else the quotation's) splits it into received (success), invoiced and not paid (info),
+  overdue (danger) and still to invoice (gray), each named with its amount in the key. Then
+  each invoice: its number, posting and due date, ERPNext's status (`statusLook`), amount and
+  what is still owed. A click on an invoice opens its details (`LeadInvoiceDialog.vue`, read
+  with the lead, no extra request): the customer, the amount, received and outstanding (or
+  overdue), what was billed (its lines on the lead's orders, net, then taxes and the invoice
+  total; an invoice that also bills other orders says how much of it is the lead's) and the
+  payments received (date, mode, Payment Entry, reference, and whether it was an advance set
+  against the invoice), with **Open on the ERP site** for the desk form. Invoices belong to the lead through its Sales
+  Orders: ERPNext keeps no link from an invoice to a quotation, so an invoice not made from the
+  lead's order doesn't show. The month's invoiced total also counts towards an *Invoiced value*
+  sales target (docs/sales-targets.md).
 - **AI suggests** on the lead page (`LeadAISuggests.vue`, its own component under Details):
   - the AI's summary, sentiment and intent (badges with icons; an unhappy customer amber),
     the phrases that show it, and the **next step** with its channel and day (already the

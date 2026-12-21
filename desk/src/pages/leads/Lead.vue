@@ -260,6 +260,11 @@
             @changed="detail.reload()"
             @attached="filesVersion++"
           />
+          <LeadBilling
+            v-if="data.billing"
+            class="lg:col-span-2"
+            :billing="data.billing"
+          />
 
           <!-- the card column comes first on a phone: the numbers are what a call needs -->
           <aside
@@ -742,6 +747,7 @@ import LucideArrowRightLeft from "~icons/lucide/arrow-right-left";
 import HandoverDialog from "./HandoverDialog.vue";
 import LeadAttachments from "./LeadAttachments.vue";
 import LeadAISuggests from "./LeadAISuggests.vue";
+import LeadBilling from "./LeadBilling.vue";
 import LeadNumbers from "./LeadNumbers.vue";
 import LeadContacts from "./LeadContacts.vue";
 import LeadCallEntry from "./LeadCallEntry.vue";

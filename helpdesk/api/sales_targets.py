@@ -10,6 +10,7 @@ from helpdesk.divisions import DIVISION, active_division, is_division_sales_user
 from helpdesk.integrations.crm.leads import LeadsError, call, leads_on
 from helpdesk.sales_targets import (
     MEASURES,
+    MONEY_MEASURES,
     VALUE_TYPES,
     SalesTargetsForbiddenError,
     asked_heads,
@@ -252,7 +253,7 @@ def progress_for(employee: str, start, criteria: list[dict], fresh=0) -> dict:
         money = (
             read_figures("get_proposal_money", employee, when, fresh).get("totals")
             or {}
-            if "collected" in measures
+            if measures & MONEY_MEASURES
             else {}
         )
     except LeadsError as e:
