@@ -366,6 +366,7 @@ import { useScreenSize } from "@/composables/screen";
 import { overdueCutoff } from "@/composables/workDays";
 import TaskyState from "@/components/TaskyState.vue";
 import CancelMeetingDialog from "@/components/meetings/CancelMeetingDialog.vue";
+import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import {
   Button,
@@ -533,7 +534,11 @@ const calendarConfig = computed(() => ({
 
 const router = useRouter();
 const { isMobileView } = useScreenSize();
-const scope = ref<"mine" | "team">("mine");
+// a Meetings Admin sees every meeting: the calendar opens on the team's, as the
+// Meetings page does
+const scope = ref<"mine" | "team">(
+  useAuthStore().isMeetingsAdmin ? "team" : "mine"
+);
 // the week the calendar opens on, until it reports its own range
 const range = ref(weekRange(dayjs()));
 
@@ -658,7 +663,7 @@ const agenda = computed(() => {
     }));
 });
 
-function timeLabel(event: typeof events.value[number]) {
+function timeLabel(event: (typeof events.value)[number]) {
   if (event.fromTime) return `${event.fromTime}–${event.toTime}`;
   return (
     {

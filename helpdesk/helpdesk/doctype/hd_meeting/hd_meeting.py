@@ -145,6 +145,13 @@ class HDMeeting(Document):
         """The organizer starts the meeting; the caller saves."""
         if self.status != SCHEDULED:
             frappe.throw(_("Only a scheduled meeting can be started."))
+        waiting = self.unanswered_requests()
+        if waiting:
+            frappe.throw(
+                _(
+                    "Waiting for {0} to approve or reject the meeting. A Meetings Admin can answer for them."
+                ).format(", ".join(a.full_name or a.email for a in waiting))
+            )
         now = now_datetime()
         if now < add_to_date(get_datetime(self.starts_on), minutes=-START_EARLY):
             frappe.throw(
@@ -163,36 +170,51 @@ class HDMeeting(Document):
         self.status = COMPLETED
         self.completed_at = now_datetime()
 
-    def respond(self, email: str, response: str):
-        """A requested person accepts or declines; the caller saves. Accepting makes
-        them busy then, so they must still be free."""
+    def respond(self, email: str, response: str, by_admin: bool = False):
+        """A requested person approves (Accepted) or rejects (Declined) the meeting, or
+        a Meetings Admin does it for them (`by_admin`); the caller saves. Approving
+        makes them busy then, so they must still be free."""
         if self.status != SCHEDULED:
             frappe.throw(_("This meeting is no longer waiting for replies."))
         if response not in (ACCEPTED, DECLINED):
-            frappe.throw(_("Accept or decline the meeting."))
+            frappe.throw(_("Approve or reject the meeting."))
         row = next(
             (a for a in self.attendees if a.email == email and a.role == REQUESTED),
             None,
         )
         if not row:
-            frappe.throw(_("You were not requested to attend this meeting."))
+            frappe.throw(
+                _("{0} was not requested to attend this meeting.").format(email)
+                if by_admin
+                else _("You were not requested to attend this meeting.")
+            )
         if response == ACCEPTED:
             other = people_in_meetings(self.starts_on, self.ends_on, self.name).get(
                 email
             )
             if other:
                 frappe.throw(
-                    _(
+                    (
+                        _(
+                            "{0} is in another meeting then, or within {1} minutes of it: {2}"
+                        ).format(row.full_name or email, MEETING_GAP, other.subject)
+                    )
+                    if by_admin
+                    else _(
                         "You are in another meeting then, or within {0} minutes of it: {1}"
                     ).format(MEETING_GAP, other.subject)
                 )
         row.response = response
+        row.answered_by_admin = int(by_admin)
+
+    def unanswered_requests(self) -> list:
+        """The requested people who have neither approved nor rejected yet: the meeting
+        can't start until they do, or a Meetings Admin does for them."""
+        return [a for a in self.attendees if is_unanswered(a)]
 
     def attending(self) -> list:
         """The people in the meeting: everyone assigned, and the requested who accepted."""
-        return [
-            a for a in self.attendees if a.role != REQUESTED or a.response == ACCEPTED
-        ]
+        return [a for a in self.attendees if is_attending(a)]
 
     # --- Teams ---
 
@@ -278,6 +300,8 @@ class HDMeeting(Document):
             # requested person accepting there) is not sent to Outlook
             if reply and reply != NO_REPLY and reply != row.response:
                 row.response = reply
+                # their own answer, given in Outlook
+                row.answered_by_admin = 0
                 changed = True
             kept.append(row)
         self.attendees = kept
@@ -561,6 +585,20 @@ class HDMeeting(Document):
         return bool(
             user and frappe.db.exists("HD Agent", {"user": user, "is_active": 1})
         )
+
+
+def is_unanswered(row) -> bool:
+    """A requested person who has neither approved (Accepted) nor rejected (Declined)
+    yet; `row` is an attendee row or a dict of one."""
+    return row.get("role") == REQUESTED and row.get("response") not in (
+        ACCEPTED,
+        DECLINED,
+    )
+
+
+def is_attending(row) -> bool:
+    """In the meeting: assigned to it, or requested and approved."""
+    return (row.get("role") or ASSIGNED) != REQUESTED or row.get("response") == ACCEPTED
 
 
 def people_in_meetings(starts_on, ends_on, exclude: str | None = None) -> dict:

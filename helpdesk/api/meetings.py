@@ -36,6 +36,8 @@ from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import (
     REQUESTED,
     SCHEDULED,
     START_EARLY,
+    is_attending,
+    is_unanswered,
     people_in_meetings,
 )
 from helpdesk.utils import (
@@ -55,7 +57,16 @@ MANAGER_ROLES = {"Agent Manager", "System Manager"}
 # sees every meeting and its minutes, and does all the organizer does (docs/meetings.md)
 MEETINGS_ADMIN_ROLE = "Meetings Admin"
 # the Meetings page: its cards, and the list under them a page at a time
-BOARD_VIEWS = ("all", "today", "upcoming", "completed", "cancelled")
+# previous: before today; no_mom: held (or due to be) with no minutes written yet
+BOARD_VIEWS = (
+    "all",
+    "today",
+    "upcoming",
+    "previous",
+    "completed",
+    "no_mom",
+    "cancelled",
+)
 BOARD_SORTS = ("date_asc", "date_desc", "client", "type")
 BOARD_PAGE = 50
 MAX_CLIENTS = 200
@@ -622,7 +633,7 @@ def _tell_invited(meeting, people: list[dict], asked: list[str]):
             REQUESTED,
             [p.user for p in people if p.user in asked],
             _(
-                "{0} requested you to attend a meeting on {1}: {2}. Accept or decline it in TBO Support."
+                "{0} requested you to attend a meeting on {1}: {2}. Approve or reject it in TBO Support."
             ).format(who, when, meeting.subject),
             _("Meeting request: {0} on {1}").format(meeting.subject, when),
         ),
@@ -801,7 +812,8 @@ def can_write_minutes(meeting) -> bool:
 
 
 def can_see_minutes(meeting, people: list[dict] | None = None) -> bool:
-    """Those who write them, and the people in the meeting the organizer let view them
+    """Those who write them, everyone in the meeting (assigned, or requested and
+    approved), and anyone else invited the organizer let view them
     (`can_view_minutes`). `people`: the meeting's people as `_people_of` gives them,
     for a board row, which has no attendees of its own."""
     if can_write_minutes(meeting):
@@ -809,7 +821,8 @@ def can_see_minutes(meeting, people: list[dict] | None = None) -> bool:
     me = _my_email()
     rows = meeting.attendees if people is None else people
     return bool(me) and any(
-        (row.get("email") == me and row.get("can_view_minutes")) for row in rows
+        row.get("email") == me and (is_attending(row) or row.get("can_view_minutes"))
+        for row in rows
     )
 
 
@@ -1040,7 +1053,9 @@ def get_meeting_board(
         & (Meeting.starts_on >= today)
         & (Meeting.starts_on < tomorrow),
         "upcoming": (Meeting.status == SCHEDULED) & (Meeting.starts_on >= tomorrow),
+        "previous": (Meeting.status != CANCELLED) & (Meeting.starts_on < today),
         "completed": Meeting.status == COMPLETED,
+        "no_mom": _without_minutes(Meeting),
         "cancelled": Meeting.status == CANCELLED,
     }
 
@@ -1121,6 +1136,38 @@ def get_meeting_board(
     }
 
 
+def _without_minutes(Meeting):
+    """Meetings held, running, or past their start, that have no minutes yet."""
+    Minutes = frappe.qb.DocType(MINUTES)
+    return (
+        (Meeting.status != CANCELLED)
+        & (
+            Meeting.status.isin([IN_PROGRESS, COMPLETED])
+            | (Meeting.starts_on <= now_datetime())
+        )
+        & Meeting.name.notin(frappe.qb.from_(Minutes).select(Minutes.meeting))
+    )
+
+
+def needs_minutes(meeting, has_minutes: bool) -> bool:
+    """The same as `_without_minutes`, for one meeting: shown in red until written."""
+    return (
+        not has_minutes
+        and meeting.status != CANCELLED
+        and (
+            meeting.status in (IN_PROGRESS, COMPLETED)
+            or get_datetime(meeting.starts_on) <= now_datetime()
+        )
+    )
+
+
+def _waiting_for(meeting, people: list[dict]) -> list[str]:
+    """The requested people a scheduled meeting still waits on, by name."""
+    if meeting.status != SCHEDULED:
+        return []
+    return [p["full_name"] or p["email"] for p in people if is_unanswered(p)]
+
+
 def _board_rows(rows: list[dict]) -> list[dict]:
     names = [row.name for row in rows]
     people = _people_of(names)
@@ -1137,6 +1184,7 @@ def _board_rows(rows: list[dict]) -> list[dict]:
     for row in rows:
         attendees = people.get(row.name, [])
         mine = next((a for a in attendees if a["email"] == me), None)
+        has_minutes = row.name in with_minutes
         out.append(
             {
                 **row,
@@ -1144,7 +1192,9 @@ def _board_rows(rows: list[dict]) -> list[dict]:
                 "ends_on": str(get_datetime(row.ends_on)),
                 "organizer_name": organizers.get(row.scheduled_by) or row.scheduled_by,
                 "attendees": attendees,
-                "has_minutes": row.name in with_minutes,
+                "has_minutes": has_minutes,
+                "needs_minutes": needs_minutes(row, has_minutes),
+                "waiting_for": _waiting_for(row, attendees),
                 "can_see_minutes": can_see_minutes(row, attendees),
                 "can_write_minutes": can_write_minutes(row),
                 "my_role": mine and mine["role"],
@@ -1152,21 +1202,29 @@ def _board_rows(rows: list[dict]) -> list[dict]:
                 "can_manage": can_change_meeting(row),
                 "can_cancel": can_cancel_meeting(row),
                 "can_delete": can_delete_meeting(row),
-                "can_start": _can_start(row),
+                "can_start": _can_start(row, attendees),
             }
         )
     return out
 
 
 def _people_of(meetings: list[str]) -> dict[str, list[dict]]:
-    """{meeting: [{email, full_name, role, response, image, can_view_minutes}]}, in the
-    order invited."""
+    """{meeting: [{email, full_name, role, response, answered_by_admin, image,
+    can_view_minutes}]}, in the order invited."""
     if not meetings:
         return {}
     rows = frappe.get_all(
         "HD Meeting Attendee",
         filters={"parenttype": "HD Meeting", "parent": ("in", meetings)},
-        fields=["parent", "email", "full_name", "role", "response", "can_view_minutes"],
+        fields=[
+            "parent",
+            "email",
+            "full_name",
+            "role",
+            "response",
+            "answered_by_admin",
+            "can_view_minutes",
+        ],
         order_by="idx asc",
     )
     images = dict(
@@ -1185,6 +1243,7 @@ def _people_of(meetings: list[str]) -> dict[str, list[dict]]:
                 "full_name": row.full_name or row.email,
                 "role": row.role or ASSIGNED,
                 "response": row.response or None,
+                "answered_by_admin": bool(row.answered_by_admin),
                 "image": images.get(row.email),
                 "can_view_minutes": bool(row.can_view_minutes),
             }
@@ -1205,10 +1264,13 @@ def _full_names(users: set[str]) -> dict[str, str]:
     )
 
 
-def _can_start(meeting) -> bool:
+def _can_start(meeting, people: list[dict]) -> bool:
+    """Whoever may change it, from a little before its time, once every request is
+    approved or rejected (by the person, or a Meetings Admin for them)."""
     return (
         meeting.status == SCHEDULED
         and can_change_meeting(meeting)
+        and not any(is_unanswered(p) for p in people)
         and now_datetime()
         >= add_to_date(get_datetime(meeting.starts_on), minutes=-START_EARLY)
     )
@@ -1288,6 +1350,7 @@ def _meeting_detail(doc) -> dict:
     attendees = _people_of([doc.name]).get(doc.name, [])
     me = _my_email()
     mine = next((a for a in attendees if a["email"] == me), None)
+    has_minutes = bool(frappe.db.exists(MINUTES, doc.name))
     return {
         "name": doc.name,
         "subject": doc.subject,
@@ -1319,7 +1382,11 @@ def _meeting_detail(doc) -> dict:
             {**row, "starts_on": str(get_datetime(row.starts_on))} for row in follow_ups
         ],
         "attendees": attendees,
-        "has_minutes": bool(frappe.db.exists(MINUTES, doc.name)),
+        "has_minutes": has_minutes,
+        "needs_minutes": needs_minutes(doc, has_minutes),
+        "waiting_for": _waiting_for(doc, attendees),
+        # a Meetings Admin approves or rejects for whoever hasn't answered
+        "can_answer_for_others": doc.status == SCHEDULED and is_meetings_admin(),
         "can_see_minutes": can_see_minutes(doc),
         "can_write_minutes": can_write_minutes(doc),
         "my_role": mine and mine["role"],
@@ -1327,7 +1394,7 @@ def _meeting_detail(doc) -> dict:
         "can_manage": can_change_meeting(doc),
         "can_cancel": can_cancel_meeting(doc),
         "can_delete": can_delete_meeting(doc),
-        "can_start": _can_start(doc),
+        "can_start": _can_start(doc, attendees),
     }
 
 
@@ -1354,22 +1421,72 @@ def stop_meeting(meeting: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 @agent_only
 def respond_to_meeting(meeting: str, response: str) -> dict:
-    """A requested person accepts or declines; the organizer is told."""
+    """A requested person approves (Accepted) or rejects (Declined); the organizer is
+    told."""
     doc = _viewable(meeting)
     doc.respond(_my_email(), response)
     doc.save(ignore_permissions=True)
     if doc.scheduled_by:
         who = frappe.utils.get_fullname(frappe.session.user)
         text = (
-            _("{0} accepted your meeting on {1}: {2}")
+            _("{0} approved your meeting on {1}: {2}")
             if response == ACCEPTED
-            else _("{0} declined your meeting on {1}: {2}")
+            else _("{0} rejected your meeting on {1}: {2}")
         )
         notify_users(
             [doc.scheduled_by],
             doc.doctype,
             doc.name,
             text.format(who, doc.when_label(), doc.subject),
+            chat_or_email=False,
+            once=False,
+        )
+    return _meeting_detail(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def respond_as_admin(meeting: str, email: str, response: str) -> dict:
+    """A Meetings Admin approves or rejects for a requested person who hasn't answered,
+    so the meeting can start; the person and the organizer are told, and the person's
+    answer reads "as admin"."""
+    if not is_meetings_admin():
+        frappe.throw(
+            _("Only a Meetings Admin can answer for someone else."),
+            frappe.PermissionError,
+        )
+    doc = _viewable(meeting)
+    email = (email or "").strip().lower()
+    row = next((a for a in doc.attendees if a.email == email), None)
+    if row and row.role == REQUESTED and not is_unanswered(row):
+        frappe.throw(_("{0} has already answered.").format(row.full_name or email))
+    doc.respond(email, response, by_admin=True)
+    doc.save(ignore_permissions=True)
+    who = frappe.utils.get_fullname(frappe.session.user)
+    name = row.full_name or email
+    when = doc.when_label()
+    approved = response == ACCEPTED
+    _notify_emails(
+        doc,
+        [email],
+        (
+            _("{0} approved the meeting on {1} for you as Meetings Admin: {2}")
+            if approved
+            else _("{0} rejected the meeting on {1} for you as Meetings Admin: {2}")
+        ).format(who, when, doc.subject),
+    )
+    if doc.scheduled_by and doc.scheduled_by != frappe.session.user:
+        notify_users(
+            [doc.scheduled_by],
+            doc.doctype,
+            doc.name,
+            (
+                _("{0} approved your meeting on {1} for {2} as Meetings Admin: {3}")
+                if approved
+                else _(
+                    "{0} rejected your meeting on {1} for {2} as Meetings Admin: {3}"
+                )
+            ).format(who, when, name, doc.subject),
             chat_or_email=False,
             once=False,
         )

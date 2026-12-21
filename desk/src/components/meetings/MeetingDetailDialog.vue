@@ -39,9 +39,41 @@
           class="rounded px-1.5 py-0.5 text-xs font-medium"
           :class="BADGE_CLASSES.warning"
         >
-          {{ __("Waiting for your reply") }}
+          {{ __("Waiting for your approval") }}
+        </span>
+        <span
+          v-if="m.needs_minutes"
+          class="rounded px-1.5 py-0.5 text-xs font-medium"
+          :class="BADGE_CLASSES.danger"
+        >
+          {{ __("No MOM yet") }}
         </span>
       </div>
+
+      <!-- a request not yet answered holds the start back (docs/meetings.md) -->
+      <p
+        v-if="m.waiting_for.length"
+        role="status"
+        class="flex items-start gap-2 rounded-md bg-warning-soft px-3 py-2 text-p-sm text-ink-gray-8"
+      >
+        <LucideHourglass
+          class="mt-0.5 size-4 shrink-0 text-warning"
+          aria-hidden="true"
+        />
+        <span>
+          {{
+            m.can_answer_for_others
+              ? __(
+                  "Waiting for {0} to approve or reject. You can answer for them as admin; the meeting can start once everyone has answered.",
+                  m.waiting_for.join(", ")
+                )
+              : __(
+                  "Waiting for {0} to approve or reject. The meeting can start once everyone has answered.",
+                  m.waiting_for.join(", ")
+                )
+          }}
+        </span>
+      </p>
 
       <dl class="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
         <div>
@@ -110,9 +142,14 @@
           <span>{{ __("People") }}</span>
           <span class="font-mono tabular-nums">{{ m.attendees.length }}</span>
         </h3>
-        <!-- whoever writes the minutes says who else may view them, before or after -->
+        <!-- the people in the meeting see the minutes; whoever writes them says who
+             else may, before or after -->
         <p v-if="m.can_write_minutes" class="mb-1.5 text-p-xs text-ink-gray-5">
-          {{ __("Tick who may view the minutes of meeting (MOM).") }}
+          {{
+            __(
+              "Everyone in the meeting sees the minutes of meeting (MOM). Tick who else may view them."
+            )
+          }}
         </p>
         <ul
           role="list"
@@ -131,15 +168,45 @@
               <span class="truncate text-p-xs text-ink-gray-5">
                 {{ person.email }}
               </span>
-              <Checkbox
-                v-if="m.can_write_minutes"
-                class="mt-1"
-                size="sm"
-                :label="__('Can view MOM')"
-                :model-value="person.can_view_minutes"
-                :disabled="busy === 'access'"
-                @update:model-value="setMinutesAccess(person.email, !!$event)"
-              />
+              <template v-if="m.can_write_minutes">
+                <span
+                  v-if="isAttending(person)"
+                  class="mt-1 text-p-xs text-ink-gray-5"
+                >
+                  {{ __("Sees the MOM") }}
+                </span>
+                <Checkbox
+                  v-else
+                  class="mt-1"
+                  size="sm"
+                  :label="__('Can view MOM')"
+                  :model-value="person.can_view_minutes"
+                  :disabled="busy === 'access'"
+                  @update:model-value="setMinutesAccess(person.email, !!$event)"
+                />
+              </template>
+              <!-- a Meetings Admin answers for someone who hasn't -->
+              <div
+                v-if="m.can_answer_for_others && isUnanswered(person)"
+                class="mt-1.5 flex flex-wrap gap-2"
+              >
+                <Button
+                  size="sm"
+                  theme="red"
+                  :label="__('Reject as admin')"
+                  :loading="busy === `admin:Declined:${person.email}`"
+                  :disabled="!!busy"
+                  @click="answerFor(person, 'Declined')"
+                />
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  :label="__('Approve as admin')"
+                  :loading="busy === `admin:Accepted:${person.email}`"
+                  :disabled="!!busy"
+                  @click="answerFor(person, 'Accepted')"
+                />
+              </div>
             </div>
             <span
               v-if="responseLabel(person)"
@@ -148,7 +215,7 @@
             >
               {{ responseLabel(person) }}
             </span>
-            <!-- green: coming (assigned, or a request accepted); yellow: waiting; red: declined -->
+            <!-- green: coming (assigned, or a request approved); yellow: waiting; red: rejected -->
             <span
               class="shrink-0 rounded px-1.5 text-2xs font-medium"
               :class="BADGE_CLASSES[personTone(person)]"
@@ -221,13 +288,13 @@
         <div class="flex flex-wrap justify-end gap-2">
           <template v-if="needsMyReply(m)">
             <Button
-              :label="__('Decline')"
+              :label="__('Reject')"
               :loading="busy === 'Declined'"
               @click="respond('Declined')"
             />
             <Button
               variant="solid"
-              :label="__('Accept')"
+              :label="__('Approve')"
               :loading="busy === 'Accepted'"
               @click="respond('Accepted')"
             />
@@ -308,6 +375,7 @@ import LucideClipboardList from "~icons/lucide/clipboard-list";
 import LucideCornerDownRight from "~icons/lucide/corner-down-right";
 import LucideDownload from "~icons/lucide/download";
 import LucideFileText from "~icons/lucide/file-text";
+import LucideHourglass from "~icons/lucide/hourglass";
 import LucideNotebookPen from "~icons/lucide/notebook-pen";
 import LucidePencil from "~icons/lucide/pencil";
 import LucidePlay from "~icons/lucide/play";
@@ -319,6 +387,8 @@ import {
   canEdit,
   dayLabel,
   download,
+  isAttending,
+  isUnanswered,
   meetingAction,
   minutesUrl,
   needsMyReply,
@@ -327,6 +397,7 @@ import {
   statusBadge,
   timeRange,
   type MeetingDetail,
+  type MeetingPerson,
 } from "./meetingBoard";
 
 // a reply's words in the colour of the person's badge
@@ -430,7 +501,20 @@ function respond(response: "Accepted" | "Declined") {
     response,
     "respond_to_meeting",
     { meeting: m.value.name, response },
-    response === "Accepted" ? __("You've accepted.") : __("You've declined.")
+    response === "Accepted" ? __("You've approved.") : __("You've rejected.")
+  );
+}
+
+/** A Meetings Admin approves or rejects for a requested person who hasn't answered. */
+function answerFor(person: MeetingPerson, response: "Accepted" | "Declined") {
+  if (!m.value) return;
+  run(
+    `admin:${response}:${person.email}`,
+    "respond_as_admin",
+    { meeting: m.value.name, email: person.email, response },
+    response === "Accepted"
+      ? __("Approved for {0} as admin.", person.full_name)
+      : __("Rejected for {0} as admin.", person.full_name)
   );
 }
 </script>
