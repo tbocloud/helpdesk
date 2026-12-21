@@ -141,23 +141,30 @@
         <datalist :id="`${formId}-people`">
           <option v-for="who in responsibleOptions" :key="who" :value="who" />
         </datalist>
+        <p
+          v-if="projects.error && !projects.data"
+          role="alert"
+          class="flex items-center gap-2 text-p-sm text-danger"
+        >
+          <span class="flex-1">{{ __("Couldn't load the projects.") }}</span>
+          <Button size="sm" :label="__('Retry')" @click="projects.reload()" />
+        </p>
+        <!-- each item is a task in its project (meeting_tasks) -->
         <div
           v-for="(item, i) in form.action_items"
           :key="item.key"
-          class="grid grid-cols-1 items-start gap-2 sm:grid-cols-[3fr_2fr_10rem_auto]"
+          class="grid grid-cols-1 items-start gap-2 rounded-lg border border-outline-gray-2 p-3 sm:grid-cols-[3fr_2fr_10rem_auto]"
         >
           <Textarea
             v-model="item.action"
-            :label="i === 0 ? __('Action') : undefined"
-            :aria-label="__('Action')"
+            :label="__('Action')"
             :placeholder="__('What needs doing')"
             :rows="2"
           />
           <div class="flex flex-col gap-1">
             <TextInput
               v-model="item.responsible"
-              :label="i === 0 ? __('Responsible') : undefined"
-              :aria-label="__('Responsible')"
+              :label="__('Responsible')"
               :placeholder="__('Who does it')"
               :list="`${formId}-people`"
             />
@@ -169,12 +176,11 @@
           <TextInput
             v-model="item.deadline"
             type="date"
-            :label="i === 0 ? __('Deadline') : undefined"
-            :aria-label="__('Deadline')"
+            :label="__('Deadline')"
           />
           <Button
             variant="ghost"
-            :class="i === 0 ? 'sm:mt-5' : ''"
+            class="sm:mt-5"
             :aria-label="__('Remove action item {0}', String(i + 1))"
             @click="form.action_items.splice(i, 1)"
           >
@@ -182,6 +188,19 @@
               <LucideX class="size-4" aria-hidden="true" />
             </template>
           </Button>
+          <Combobox
+            v-model="item.project"
+            :label="__('Project')"
+            :options="projectOptions(item)"
+            :placeholder="__('Pick a project')"
+            :loading="projects.loading"
+            :empty-text="__('No matching project')"
+            required
+          />
+          <EstimateInput
+            v-model="item.estimated_hours"
+            :label="__('Estimate (optional)')"
+          />
         </div>
         <div>
           <Button
@@ -259,8 +278,10 @@
 import TaskyState from "@/components/TaskyState.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
+import EstimateInput from "@/pages/tasky/components/EstimateInput.vue";
 import {
   Button,
+  Combobox,
   Dialog,
   TextInput,
   Textarea,
@@ -303,8 +324,21 @@ interface Action {
   action: string;
   responsible: string;
   deadline: string;
+  /** required: the action item's task goes in this project */
+  project: string | null;
+  /** the project's own name, for one the list no longer offers (closed since) */
+  project_name?: string | null;
+  /** optional, in hours: the task's estimate */
+  estimated_hours: number;
   /** the task in TBO Support this action item became (meeting_tasks) */
   task?: string | null;
+}
+
+interface ProjectRow {
+  name: string;
+  project_name?: string;
+  customer?: string;
+  status?: string;
 }
 
 const form = reactive({
@@ -316,13 +350,16 @@ const form = reactive({
 });
 const ready = ref(false);
 const formError = ref("");
+/** the project of the task the meeting is about: where new action items start */
+const defaultProject = ref<string | null>(null);
 const askComplete = ref(false);
 
 const load = createResource({
   url: "helpdesk.api.meetings.get_minutes",
   makeParams: () => ({ meeting: props.meeting }),
-  onSuccess(data: { minutes: any }) {
+  onSuccess(data: { minutes: any; default_project?: string | null }) {
     const m = data.minutes;
+    defaultProject.value = data.default_project || null;
     form.agenda = m.agenda || "";
     form.next_meeting = m.next_meeting || "";
     form.attendees = (m.attendees || []).map((a: any) => ({
@@ -341,6 +378,10 @@ const load = createResource({
       action: a.action || "",
       responsible: a.responsible || "",
       deadline: a.deadline || "",
+      // minutes written before projects were asked for get the meeting's own
+      project: a.project || defaultProject.value,
+      project_name: a.project_name || null,
+      estimated_hours: Number(a.estimated_hours) || 0,
       task: a.task || null,
     }));
     if (!form.discussion_points.length) addPoint();
@@ -367,7 +408,35 @@ function addAction() {
     action: "",
     responsible: "",
     deadline: "",
+    project: defaultProject.value,
+    estimated_hours: 0,
   });
+}
+
+// the projects the writer can see; the server checks each picked one again
+const projects = createResource({
+  url: "helpdesk.tasky.api.get_projects",
+  // shown inline in the form
+  onError() {},
+});
+
+/** Open projects, and the item's own even when it has closed since. */
+function projectOptions(item: Action) {
+  const rows = (projects.data ?? []) as ProjectRow[];
+  const options = rows
+    .filter((p) => (p.status || "Open") === "Open" || p.name === item.project)
+    .map((p) => ({
+      label: p.project_name || p.name,
+      value: p.name,
+      description: p.customer || p.name,
+    }));
+  if (item.project && !options.some((o) => o.value === item.project))
+    options.unshift({
+      label: item.project_name || item.project,
+      value: item.project,
+      description: item.project,
+    });
+  return options;
 }
 
 /** "Name, Designation" for each attendee, as the minutes print who is responsible */
@@ -388,6 +457,8 @@ function problem(): string {
   );
   if (unfinished)
     return __("Each action item needs who is responsible and a deadline.");
+  if (form.action_items.some((a) => a.action.trim() && !a.project))
+    return __("Pick the project of each action item.");
   return "";
 }
 
@@ -442,6 +513,7 @@ watch(
     formError.value = "";
     save.reset();
     load.fetch();
+    if (!projects.data) projects.fetch();
   },
   { immediate: true }
 );
@@ -464,7 +536,9 @@ function submit() {
       next_meeting: form.next_meeting,
       attendees: strip(form.attendees),
       discussion_points: strip(form.discussion_points),
-      action_items: strip(form.action_items),
+      action_items: strip(form.action_items).map(
+        ({ project_name: _name, ...row }) => row
+      ),
     }),
   });
 }
