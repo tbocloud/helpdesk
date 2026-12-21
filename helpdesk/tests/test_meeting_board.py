@@ -142,7 +142,7 @@ class TestAssignOrRequest(BoardCase):
         self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Accepted")
         self.assertTrue(self.people()[OTHER[0]]["busy"])
         self.assertTrue(
-            any("accepted" in m for m in get_reminder_messages(ORGANISER[0], name))
+            any("approved" in m for m in get_reminder_messages(ORGANISER[0], name))
         )
 
         self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Declined")
@@ -160,6 +160,93 @@ class TestAssignOrRequest(BoardCase):
 
         with self.assertRaises(frappe.ValidationError):
             self.as_user(COLLEAGUE[0], meetings.respond_to_meeting, name, "Declined")
+
+
+class TestRequests(BoardCase):
+    def now_with_request(self) -> str:
+        """A meeting under way now's time, with OTHER requested and not answering."""
+        name = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+        return name
+
+    def person(self, detail: dict, email: str) -> tuple:
+        row = next(p for p in detail["attendees"] if p["email"] == email)
+        return row["response"], row["answered_by_admin"]
+
+    def test_a_meeting_waits_for_every_request_before_it_starts(self):
+        name = self.now_with_request()
+
+        detail = self.as_user(ORGANISER[0], meetings.get_meeting, name)
+        self.assertFalse(detail["can_start"])
+        self.assertEqual(detail["waiting_for"], [OTHER[1]])
+        self.assertFalse(detail["can_answer_for_others"])
+        [row] = self.board(view="all")["meetings"]
+        self.assertFalse(row["can_start"])
+        self.assertEqual(row["waiting_for"], [OTHER[1]])
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(ORGANISER[0], meetings.start_meeting, name)
+
+        # rejecting is an answer too
+        detail = self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Declined")
+        self.assertEqual(self.person(detail, OTHER[0]), ("Declined", False))
+        self.assertTrue(
+            any("rejected" in m for m in get_reminder_messages(ORGANISER[0], name))
+        )
+        detail = self.as_user(ORGANISER[0], meetings.get_meeting, name)
+        self.assertTrue(detail["can_start"])
+        self.assertEqual(detail["waiting_for"], [])
+        self.as_user(ORGANISER[0], meetings.start_meeting, name)
+
+    def test_a_meetings_admin_answers_for_someone_who_hasnt(self):
+        meetings.ensure_role()
+        name = self.now_with_request()
+        frappe.get_doc("User", COLLEAGUE[0]).add_roles(meetings.MEETINGS_ADMIN_ROLE)
+
+        # only a Meetings Admin
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(
+                ORGANISER[0], meetings.respond_as_admin, name, OTHER[0], "Accepted"
+            )
+        self.assertTrue(
+            self.as_user(COLLEAGUE[0], meetings.get_meeting, name)[
+                "can_answer_for_others"
+            ]
+        )
+        detail = self.as_user(
+            COLLEAGUE[0], meetings.respond_as_admin, name, OTHER[0], "Accepted"
+        )
+        self.assertEqual(self.person(detail, OTHER[0]), ("Accepted", True))
+        self.assertEqual(detail["waiting_for"], [])
+        self.assertTrue(
+            any(
+                "for you as Meetings Admin" in m
+                for m in get_reminder_messages(OTHER[0], name)
+            )
+        )
+        self.assertTrue(
+            any(
+                "as Meetings Admin" in m
+                for m in get_reminder_messages(ORGANISER[0], name)
+            )
+        )
+        # approved by the admin, they are in it: busy then
+        self.assertTrue(self.busy_now(OTHER[0]))
+        # once answered, not again; and only for someone requested
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(
+                COLLEAGUE[0], meetings.respond_as_admin, name, OTHER[0], "Declined"
+            )
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(
+                COLLEAGUE[0], meetings.respond_as_admin, name, COLLEAGUE[0], "Accepted"
+            )
+        # their own answer replaces it, and is no longer the admin's
+        detail = self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Declined")
+        self.assertEqual(self.person(detail, OTHER[0]), ("Declined", False))
+        self.assertTrue(
+            self.as_user(ORGANISER[0], meetings.start_meeting, name)["started_at"]
+        )
 
 
 class TestClientAndAgenda(BoardCase):
@@ -285,8 +372,13 @@ class TestClientAndAgenda(BoardCase):
         with self.assertRaises(frappe.ValidationError):
             self.schedule(start="15:00", end="15:30", agenda="", parent_meeting=first)
 
-    def test_only_the_organiser_gets_the_earlier_action_items(self):
-        first = self.started()
+    def test_only_those_who_see_the_minutes_get_the_earlier_action_items(self):
+        # OTHER was asked and rejected: invited, but not in the meeting
+        first = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+        self.as_user(OTHER[0], meetings.respond_to_meeting, first, "Declined")
+        now = now_datetime()
+        self.move(first, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+        self.as_user(ORGANISER[0], meetings.start_meeting, first)
         self.as_user(
             ORGANISER[0],
             meetings.save_minutes,
@@ -301,18 +393,18 @@ class TestClientAndAgenda(BoardCase):
         )
 
         self.assertTrue(self.as_user(ORGANISER[0], meetings.get_parent_agenda, first))
-        # the colleague in the meeting may open it, but its minutes aren't theirs
-        self.assertEqual(
-            self.as_user(COLLEAGUE[0], meetings.get_parent_agenda, first), ""
-        )
+        # the colleague in the meeting sees its minutes, so its action items too
+        self.assertTrue(self.as_user(COLLEAGUE[0], meetings.get_parent_agenda, first))
+        # someone who may open it but not its minutes doesn't
+        self.assertEqual(self.as_user(OTHER[0], meetings.get_parent_agenda, first), "")
         with self.assertRaises(frappe.ValidationError):
             self.as_user(
-                COLLEAGUE[0],
+                OTHER[0],
                 meetings.schedule_team_meeting,
                 subject="Follow-up",
                 starts_on=self.at("15:00"),
                 ends_on=self.at("15:30"),
-                attendees=json.dumps([OTHER[0]]),
+                attendees=json.dumps([COLLEAGUE[0]]),
                 meeting_type=MEETING_TYPE,
                 agenda="",
                 parent_meeting=first,
@@ -460,13 +552,17 @@ class TestMinutes(BoardCase):
         }
 
     def test_the_draft_lists_the_organiser_and_the_people_in_the_meeting(self):
-        name = self.started(requested=json.dumps([OTHER[0]]))
+        name = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+        self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Declined")
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+        self.as_user(ORGANISER[0], meetings.start_meeting, name)
 
         draft = self.as_user(ORGANISER[0], meetings.get_minutes, name)
 
         self.assertFalse(draft["exists"])
         self.assertEqual(draft["minutes"]["agenda"], "Go through the numbers")
-        # the requested person who never accepted is not listed
+        # the requested person who rejected it is not listed
         self.assertEqual(
             [a["full_name"] for a in draft["minutes"]["attendees"]],
             [ORGANISER[1], COLLEAGUE[1]],
@@ -480,7 +576,7 @@ class TestMinutes(BoardCase):
                 ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
             )
 
-    def test_only_the_organiser_writes_and_reads_them(self):
+    def test_only_the_organiser_writes_them_and_the_people_in_it_read_them(self):
         name = self.started()
 
         with self.assertRaises(frappe.PermissionError):
@@ -497,10 +593,16 @@ class TestMinutes(BoardCase):
         self.assertEqual(len(read["minutes"]["attendees"]), 2)
         self.assertEqual(len(read["minutes"]["discussion_points"]), 1)
         self.assertEqual(read["minutes"]["action_items"][2]["deadline"], "2026-12-04")
-        # nor the people in it, nor anyone else
-        for user in (COLLEAGUE[0], OTHER[0]):
-            with self.assertRaises(frappe.PermissionError):
-                self.as_user(user, meetings.get_minutes, name)
+        # everyone assigned to it reads them, without being let in, and doesn't edit
+        read = self.as_user(COLLEAGUE[0], meetings.get_minutes, name)
+        self.assertTrue(read["exists"])
+        self.assertFalse(read["can_edit"])
+        self.assertTrue(
+            self.as_user(COLLEAGUE[0], meetings.get_meeting, name)["can_see_minutes"]
+        )
+        # anyone else doesn't
+        with self.assertRaises(frappe.PermissionError):
+            self.as_user(OTHER[0], meetings.get_minutes, name)
 
     def test_a_manager_cannot_read_or_download_them_either(self):
         name = self.started()
@@ -524,20 +626,34 @@ class TestMinutes(BoardCase):
                 OTHER[0], meetings.save_minutes, name, json.dumps(self.minutes())
             )
 
-    def test_the_organiser_lets_people_in_it_view_them_before_and_after(self):
+    def test_a_requested_person_who_approves_reads_them(self):
         name = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+        self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Accepted")
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+        self.as_user(ORGANISER[0], meetings.start_meeting, name)
+        self.as_user(
+            ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
+        )
+
+        self.assertTrue(self.as_user(OTHER[0], meetings.get_minutes, name)["exists"])
+
+    def test_the_organiser_lets_someone_not_in_it_view_them_before_and_after(self):
+        # requested, and rejected: invited, but not in the meeting
+        name = self.schedule(requested=json.dumps([OTHER[0]]))["name"]
+        self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Declined")
         # before the meeting
         detail = self.as_user(
-            ORGANISER[0], meetings.set_minutes_access, name, json.dumps([COLLEAGUE[0]])
+            ORGANISER[0], meetings.set_minutes_access, name, json.dumps([OTHER[0]])
         )
         self.assertEqual(
             {p["email"]: p["can_view_minutes"] for p in detail["attendees"]},
-            {COLLEAGUE[0]: True, OTHER[0]: False},
+            {COLLEAGUE[0]: False, OTHER[0]: True},
         )
         self.assertTrue(
             any(
                 "let you view the minutes" in m
-                for m in get_reminder_messages(COLLEAGUE[0], name)
+                for m in get_reminder_messages(OTHER[0], name)
             )
         )
         now = now_datetime()
@@ -548,33 +664,30 @@ class TestMinutes(BoardCase):
         )
 
         # they view and download them, and don't write them
-        read = self.as_user(COLLEAGUE[0], meetings.get_minutes, name)
+        read = self.as_user(OTHER[0], meetings.get_minutes, name)
         self.assertTrue(read["exists"])
         self.assertFalse(read["can_edit"])
         with patch("shutil.which", return_value=None):
-            self.as_user(COLLEAGUE[0], meetings.download_minutes, name)
+            self.as_user(OTHER[0], meetings.download_minutes, name)
         with self.assertRaises(frappe.PermissionError):
             self.as_user(
-                COLLEAGUE[0], meetings.save_minutes, name, json.dumps(self.minutes())
+                OTHER[0], meetings.save_minutes, name, json.dumps(self.minutes())
             )
-        detail = self.as_user(COLLEAGUE[0], meetings.get_meeting, name)
+        detail = self.as_user(OTHER[0], meetings.get_meeting, name)
         self.assertTrue(detail["can_see_minutes"])
         self.assertFalse(detail["can_write_minutes"])
-        [row] = self.board(COLLEAGUE[0], view="all")["meetings"]
+        [row] = self.board(OTHER[0], view="all")["meetings"]
         self.assertTrue(row["can_see_minutes"])
         self.assertFalse(row["can_write_minutes"])
-        # someone in it who wasn't let in doesn't
+
+        # after the meeting: out again; the people in it still read them
+        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        self.as_user(ORGANISER[0], meetings.set_minutes_access, name, json.dumps([]))
         with self.assertRaises(frappe.PermissionError):
             self.as_user(OTHER[0], meetings.get_minutes, name)
-
-        # after the meeting: one more in, and one out again
-        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
-        self.as_user(
-            ORGANISER[0], meetings.set_minutes_access, name, json.dumps([OTHER[0]])
+        self.assertTrue(
+            self.as_user(COLLEAGUE[0], meetings.get_minutes, name)["exists"]
         )
-        self.assertTrue(self.as_user(OTHER[0], meetings.get_minutes, name)["exists"])
-        with self.assertRaises(frappe.PermissionError):
-            self.as_user(COLLEAGUE[0], meetings.get_minutes, name)
 
     def test_only_whoever_writes_them_says_who_views_them(self):
         name = self.schedule()["name"]
@@ -676,8 +789,9 @@ class TestMinutes(BoardCase):
             ORGANISER[0], meetings.save_minutes, name, json.dumps(self.minutes())
         )
 
+        # not in the meeting: no minutes
         with self.assertRaises(frappe.PermissionError):
-            self.as_user(COLLEAGUE[0], meetings.download_minutes, name)
+            self.as_user(OTHER[0], meetings.download_minutes, name)
         with patch("shutil.which", return_value=None):
             self.as_user(ORGANISER[0], meetings.download_minutes, name)
 
@@ -739,6 +853,8 @@ class TestOrganiserReminders(BoardCase):
         send_reminders()
         self.assertTrue(self.mails_to(ORGANISER[0])[-1].startswith("Starting now:"))
 
+        # it starts once the request is answered
+        self.as_user(OTHER[0], meetings.respond_to_meeting, name, "Declined")
         self.as_user(ORGANISER[0], meetings.start_meeting, name)
         self.move(name, add_to_date(now, minutes=-40), add_to_date(now, minutes=-2))
         send_reminders()
@@ -979,6 +1095,45 @@ class TestBoard(BoardCase):
         [row] = board["meetings"]
         self.assertTrue(row["can_start"])
         self.assertEqual(row["attendees"][0]["role"], "Assigned")
+
+    def test_previous_meetings_and_those_without_minutes(self):
+        # one from yesterday, never started
+        missed = self.schedule(start="17:00", end="17:30", subject="Missed")["name"]
+        self.move(
+            missed,
+            frappe.utils.add_days(f"{nowdate()} 10:00:00", -1),
+            frappe.utils.add_days(f"{nowdate()} 10:30:00", -1),
+        )
+        board = self.board(view="no_mom", sort="date_desc")
+
+        # before today: yesterday's, not today's
+        self.assertEqual(board["counts"]["previous"], 1)
+        self.assertEqual(self.names(view="previous"), [missed])
+        # no minutes: every meeting whose time has come, started or not
+        self.assertEqual(board["counts"]["no_mom"], 2)
+        self.assertEqual([m["name"] for m in board["meetings"]], [self.today, missed])
+        self.assertTrue(all(m["needs_minutes"] for m in board["meetings"]))
+        later = next(
+            m for m in self.board(view="all")["meetings"] if m["name"] == self.later
+        )
+        self.assertFalse(later["needs_minutes"])
+
+        # written: it leaves the card
+        self.as_user(ORGANISER[0], meetings.start_meeting, self.today)
+        self.as_user(
+            ORGANISER[0],
+            meetings.save_minutes,
+            self.today,
+            json.dumps({"agenda": "x", "attendees": [{"full_name": ORGANISER[1]}]}),
+        )
+        board = self.board(view="no_mom")
+        self.assertEqual(board["counts"]["no_mom"], 1)
+        self.assertEqual([m["name"] for m in board["meetings"]], [missed])
+        self.assertFalse(
+            self.as_user(ORGANISER[0], meetings.get_meeting, self.today)[
+                "needs_minutes"
+            ]
+        )
 
     def test_filters_and_orders(self):
         self.assertEqual(self.names(view="all", client="Zeta Foods"), [self.today])

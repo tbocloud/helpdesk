@@ -10,31 +10,40 @@ page shows those too.
 `desk/src/pages/meetings/Meetings.vue`, API `helpdesk.api.meetings.get_meeting_board`.
 
 - **Cards** (`StatTile`, pressed narrows the list; pressing it again shows all):
+  - **No MOM**: meetings held, running, or past their start time, not cancelled, that have
+    no minutes yet (`no_mom`, `_without_minutes`). The card turns red while there are any,
+    and each such meeting carries a red **No MOM** badge in the list and in its details
+    (`needs_minutes`).
   - **Today**: today's meetings, whatever their status but cancelled.
   - **Upcoming**: scheduled from tomorrow.
+  - **Previous**: every meeting before today but the cancelled, started or not
+    (`previous`), so past meetings no one started are not lost between the cards.
   - **Completed**: started and stopped.
-  Each counts with the filters below applied. On a phone they sit in one row, compact.
+  Each counts with the filters below applied. On a phone they sit three a row, compact.
 - **By type**: a small card for each meeting type (every type in use, and a turned-off one
   that still has meetings), counting its meetings in the card that is on (Today, Upcoming,
   Completed, or all) with the other filters (`type_counts`). Pressing one sets the Type
   filter; pressing it again clears it. Picking a type doesn't change the other type cards.
 - **Filters**: search (subject or client), client (the clients of my meetings), type, from / to
   date, and the order: date soonest or latest first, client, or type (meetings without one go
-  last). Completed and All read latest first; Today and Upcoming soonest first. Project
+  last). Previous, Completed, No MOM and All read latest first; Today and Upcoming soonest first. Project
   leads, managers and Meetings Admins (`sees_every_meeting`) switch Mine / Team. On a phone the filters fold
   behind **Filters (n)**.
 - **The list**, 50 at a time (**Show more**): grouped by day (today marked), or by client or
   type when sorted that way. Each meeting is a card of its own, with a stripe on its left in
   its status's colour (brand scheduled, info in progress, success completed, gray cancelled),
   always beside the status in words. It shows the time, the meeting's name, type, client, organizer,
-  the people, the status (or **Reply needed** for a request I haven't answered) and its one next
-  step: **Start**, **Create / Edit MOM**, **View MOM** and download, **Reply** or **Join**. The
+  the people, **No MOM** in red when its minutes are missing, **Awaiting approval (n)** while
+  requests are unanswered, the status (or **Approval needed** for a request I haven't
+  answered) and its one next step: **Start**, **Create / Edit MOM**, **View MOM** and
+  download, **Approve or reject** or **Join**. The
   row opens the meeting.
 - **A meeting** (`components/meetings/MeetingDetailDialog.vue`, `get_meeting`): when, type,
   client, organizer, the meeting it follows and its follow-ups (each opens), the agenda, and the
-  people with **Assigned** / **Requested** and a requested person's reply (and, for whoever
-  writes the minutes, a **Can view MOM** box under each person, below). Its actions follow its
-  status: Start, Create / Edit MOM, Stop, View MOM, Download, Accept / Decline, Delete (only
+  people with **Assigned** / **Requested** and a requested person's answer (and, for whoever
+  writes the minutes, a **Can view MOM** box under each person not in the meeting, below). Its
+  actions follow its status: Start, Create / Edit MOM, Stop, View MOM, Download, Approve /
+  Reject, Approve / Reject as admin ("Meeting requests" below), Delete (only
   before it starts), Cancel meeting (until it is completed; "Deleting or cancelling a meeting"
   below), **Schedule follow-up**. `?meeting=<name>` opens it, so a reminder or
   a shared link lands on the meeting (`work_reminders.helpdesk_path`).
@@ -49,7 +58,9 @@ can't be picked for new meetings. Agents only read them.
 ## Scheduling (`schedule_team_meeting`)
 
 `components/meetings/TeamMeetingDialog.vue`. Purpose, meeting type (one in use), date, start
-and end, all required. **Any time** is allowed, a past one too (a meeting already held,
+and end, all required. A new meeting opens on today with its start **and** end at the time
+it is opened, for the organizer to set by hand (moving the start or picking a type then
+moves the end along, as before); Schedule waits until the end is after the start. **Any time** is allowed, a past one too (a meeting already held,
 recorded so its minutes can be written); the end must only come after the start, and the
 length be a real meeting's. A past meeting gets no "starts soon" reminder. Then:
 
@@ -70,7 +81,7 @@ length be a real meeting's. A past meeting gets no "starts soon" reminder. Then:
   follow-up, or when the earlier meeting has no action items, the agenda must be written. The
   server fills it the same way when left empty.
 - **People**: active employees free then, as before; each picked person is **Assign** (in the
-  meeting) or **Request** (asked: they accept or decline). Assigned people get "… assigned you
+  meeting) or **Request** (asked: they approve or reject; "Meeting requests" below). Assigned people get "… assigned you
   to a meeting" and requested people "… requested you to attend a meeting"; each an email
   (`email_attendees(role=…)`) and a note in the panel. Someone both assigned and requested is
   assigned.
@@ -114,7 +125,8 @@ at once. Accepting a request that now clashes is refused.
 | **Meetings Admin** (role) | every meeting | every meeting | every meeting | every meeting | every meeting |
 | Agent Manager / System Manager | every meeting | every meeting | no | no | no |
 | Project lead (`can_see_overview`) | every meeting | no | no | no | no |
-| A person in it (assigned or requested) | yes | no | no | no | when let in (**Can view MOM**) |
+| A person in it (assigned, or requested and approved) | yes | no | no | no | yes |
+| A requested person not (yet) in it | yes | no | no | no | when let in (**Can view MOM**) |
 
 - **Meetings Admin** (`MEETINGS_ADMIN_ROLE`, `is_meetings_admin`) is created on migrate
   (`meetings.ensure_role`, from `setup.after_migrate`) and given from the user's Roles; the
@@ -123,7 +135,9 @@ at once. Accepting a request that now clashes is refused.
   (`can_change_meeting`, `can_write_minutes`, `can_delete_meeting`). The Meetings page opens
   on **Team** for them (`is_meetings_admin` in `auth.get_user`, the store's
   `isMeetingsAdmin`), and the Calendar's Team view shows them every meeting, with their own
-  tasks and leave (everyone's stay for project leads and managers). Meeting types stay with
+  tasks and leave (everyone's stay for project leads and managers); the Calendar opens on Team
+  for them too. They also approve or reject for a requested person who hasn't answered
+  ("Meeting requests" below). Meeting types stay with
   Agent Managers and System Managers.
 - Managers still don't see the minutes: those are given by the role or by the organizer.
 
@@ -151,13 +165,33 @@ What its details offer follows its status (`can_delete` and `can_cancel` on each
   task panel (`MeetingsCard.vue`) and the Calendar offer Cancel by the same rule
   (`can_cancel_meeting`); Delete is on the Meetings page.
 
+## Meeting requests (approve or reject)
+
+A **requested** person is asked, not assigned: they **Approve** or **Reject** in the
+meeting's details (`respond_to_meeting`; stored as Accepted / Declined on
+`HD Meeting Attendee.response`, the words Outlook uses). The organizer gets a note.
+
+- **Start waits for every answer.** While any requested person has neither approved nor
+  rejected (`is_unanswered`, Tentative from Outlook included), the meeting can't start: Start
+  is hidden (`_can_start`), `HD Meeting.start` refuses ("Waiting for … to approve or reject
+  the meeting"), the details say who it waits for (`waiting_for`) and the board row shows
+  **Awaiting approval (n)**.
+- **A Meetings Admin can answer for them** (`respond_as_admin(meeting, email, response)`):
+  in the details, each requested person still waiting has **Approve as admin** and **Reject
+  as admin** (`can_answer_for_others`, while it is scheduled). Only for someone who hasn't
+  answered; approving still needs them free then. The person and the organizer get a note.
+  It is kept on the row (`HD Meeting Attendee.answered_by_admin`), and the person's status
+  reads **Approved as admin** / **Rejected as admin**; their own answer reads **Approved** /
+  **Rejected** (and clears the flag, from TBO Support or Outlook).
+- Once everyone has answered, Start shows as before.
+
 ## Running a meeting (organizer only)
 
 Only whoever scheduled it, an Agent Manager / System Manager or a Meetings Admin
 (`can_change_meeting`; the minutes are below):
 
-- **Start** (`start_meeting`): from 15 minutes before its time; Scheduled → In Progress,
-  `started_at`. It can still be started after its end (someone forgot).
+- **Start** (`start_meeting`): from 15 minutes before its time, once every request is
+  answered (above); Scheduled → In Progress, `started_at`. It can still be started after its end (someone forgot).
 - **Create MOM** while it runs, or after (`components/meetings/MinutesDialog.vue`). Saving asks
   **Is the meeting completed?**: yes stops it.
 - **Stop** (`stop_meeting`): In Progress → Completed, `completed_at`.
@@ -179,12 +213,13 @@ responsible, deadline), next meeting.
   Admins; not the people in it and not managers. They write them once the meeting has started
   (`save_minutes`); anyone else gets "Only the person who scheduled this meeting or a Meetings
   Admin can write its minutes."
-- **Who views them** (`can_see_minutes`): those who write them, and the people in the meeting
-  they let in. They view them (`get_minutes`, read-only for the let-in: `can_edit` false) and
+- **Who views them** (`can_see_minutes`): those who write them, everyone in the meeting
+  (assigned, or requested and approved: `is_attending`), and anyone else invited they let in. They view them (`get_minutes`, read-only for the let-in: `can_edit` false) and
   download them (`download_minutes`); anyone else gets "The person who scheduled this meeting
   hasn't let you view its minutes."
 - **Letting people in** (`set_minutes_access(meeting, emails)`): in a meeting's details, whoever
-  writes the minutes ticks **Can view MOM** under each person (assigned or requested), at any
+  writes the minutes ticks **Can view MOM** under each person not in the meeting (a request
+  waiting or rejected; the people in it show **Sees the MOM**), at any
   time: before the meeting, while it runs, after it, even before the minutes exist; unticking
   takes it back. Each tick saves at once. `emails` is the full list let in; anyone not in the
   meeting is refused. It is kept on the person's row (`HD Meeting Attendee.can_view_minutes`),

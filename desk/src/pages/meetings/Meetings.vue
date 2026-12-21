@@ -37,7 +37,7 @@
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
         <!-- the cards: a count each, and pressing one narrows the list to it -->
         <div
-          class="grid grid-cols-3 gap-2 sm:gap-4"
+          class="grid grid-cols-3 gap-2 sm:gap-4 lg:grid-cols-5"
           role="group"
           :aria-label="__('Meeting summary')"
         >
@@ -51,6 +51,12 @@
             :compact="isMobileView"
             :icon="card.icon"
             :icon-tone="card.tone"
+            :tint="
+              card.view === 'no_mom' && counts.no_mom ? 'danger' : undefined
+            "
+            :value-tone="
+              card.view === 'no_mom' && counts.no_mom ? 'danger' : 'neutral'
+            "
             :loading="!board.data"
             :pressed="view === card.view"
             :aria-controls="listId"
@@ -334,6 +340,26 @@
                         </span>
                       </span>
                       <span
+                        v-if="m.needs_minutes"
+                        class="rounded px-1.5 py-0.5 text-2xs font-medium"
+                        :class="BADGE_CLASSES.danger"
+                      >
+                        {{ __("No MOM") }}
+                      </span>
+                      <span
+                        v-else-if="m.waiting_for.length && !needsMyReply(m)"
+                        class="rounded px-1.5 py-0.5 text-2xs font-medium"
+                        :class="BADGE_CLASSES.warning"
+                        :title="__('Waiting for {0}', m.waiting_for.join(', '))"
+                      >
+                        {{
+                          __(
+                            "Awaiting approval ({0})",
+                            String(m.waiting_for.length)
+                          )
+                        }}
+                      </span>
+                      <span
                         class="rounded px-1.5 py-0.5 text-2xs font-medium"
                         :class="
                           needsMyReply(m)
@@ -343,7 +369,7 @@
                       >
                         {{
                           needsMyReply(m)
-                            ? __("Reply needed")
+                            ? __("Approval needed")
                             : statusBadge(m.status).label
                         }}
                       </span>
@@ -403,7 +429,7 @@
                       <Button
                         v-else-if="needsMyReply(m)"
                         size="sm"
-                        :label="__('Reply')"
+                        :label="__('Approve or reject')"
                         @click="openMeeting(m.name)"
                       />
                       <Button
@@ -525,6 +551,8 @@ import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideDownload from "~icons/lucide/download";
 import LucideFileText from "~icons/lucide/file-text";
+import LucideFileWarning from "~icons/lucide/file-warning";
+import LucideHistory from "~icons/lucide/history";
 import LucideNotebookPen from "~icons/lucide/notebook-pen";
 import LucideShapes from "~icons/lucide/shapes";
 import LucidePencil from "~icons/lucide/pencil";
@@ -535,7 +563,7 @@ import LucideSearch from "~icons/lucide/search";
 import LucideSlidersHorizontal from "~icons/lucide/sliders-horizontal";
 import LucideVideo from "~icons/lucide/video";
 
-type View = "all" | "today" | "upcoming" | "completed";
+type View = "all" | "today" | "upcoming" | "previous" | "completed" | "no_mom";
 type Sort = "date_asc" | "date_desc" | "client" | "type";
 
 const MAX_FACES = 4;
@@ -551,6 +579,14 @@ const route = useRoute();
 const router = useRouter();
 
 const cards = [
+  // held, or past their start, with no minutes yet: red while there are any
+  {
+    view: "no_mom" as View,
+    label: __("No MOM"),
+    sub: __("Minutes not written yet"),
+    icon: LucideFileWarning,
+    tone: "danger" as const,
+  },
   {
     view: "today" as View,
     label: __("Today"),
@@ -564,6 +600,13 @@ const cards = [
     sub: __("From tomorrow"),
     icon: LucideCalendarRange,
     tone: "brand" as const,
+  },
+  {
+    view: "previous" as View,
+    label: __("Previous"),
+    sub: __("Before today"),
+    icon: LucideHistory,
+    tone: "neutral" as const,
   },
   {
     view: "completed" as View,
@@ -592,7 +635,9 @@ function toggleView(next: View) {
   view.value = view.value === next ? "all" : next;
   // what was held reads latest first; what is coming, soonest first
   if (filters.sort.startsWith("date"))
-    filters.sort = ["completed", "all"].includes(view.value)
+    filters.sort = ["completed", "previous", "no_mom", "all"].includes(
+      view.value
+    )
       ? "date_desc"
       : "date_asc";
 }
@@ -762,7 +807,9 @@ const listLabel = computed(
       all: __("All meetings"),
       today: __("Today's meetings"),
       upcoming: __("Upcoming meetings"),
+      previous: __("Previous meetings"),
       completed: __("Completed meetings"),
+      no_mom: __("Meetings without minutes"),
     }[view.value])
 );
 const emptyTitle = computed(
@@ -771,12 +818,18 @@ const emptyTitle = computed(
       all: __("No meetings yet"),
       today: __("No meetings today"),
       upcoming: __("No upcoming meetings"),
+      previous: __("No previous meetings"),
       completed: __("No completed meetings yet"),
+      no_mom: __("Every meeting held has its minutes"),
     }[view.value])
 );
 const emptyMessage = computed(() =>
   view.value === "completed"
     ? __("A meeting shows here once it is started and stopped.")
+    : view.value === "no_mom"
+    ? __(
+        "A meeting shows here, in red, from its start until its minutes are written."
+      )
     : __("Schedule one, and the people in it are told straight away.")
 );
 

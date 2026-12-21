@@ -67,6 +67,12 @@
       <p v-if="timeError" role="alert" class="-mt-2 text-xs text-danger">
         {{ timeError }}
       </p>
+      <p
+        v-else-if="form.start && form.end === form.start"
+        class="-mt-2 text-xs text-ink-gray-5"
+      >
+        {{ __("Set the start and end times: both start at now.") }}
+      </p>
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div class="flex flex-col gap-1.5">
@@ -382,6 +388,8 @@ const editing = computed(() => !!props.meeting);
 // true while the form is filled from a meeting, so the watchers that fill in the
 // end time or the agenda leave what the meeting has alone
 let filling = false;
+// true while a new meeting's times are set to now, so the end stays at the start
+let endAtStart = false;
 // the meeting's people, by email, until the list of employees arrives
 let pendingPeople: { email: string; role: string }[] = [];
 
@@ -594,7 +602,8 @@ watch(
 watch(
   () => form.start,
   (start) => {
-    if (start && !filling) form.end = addMinutes(start, length.value);
+    if (start && !filling && !endAtStart)
+      form.end = addMinutes(start, length.value);
   }
 );
 watch(
@@ -611,14 +620,14 @@ watch(
 const startsOn = computed(() => `${form.date} ${form.start}:00`);
 const endsOn = computed(() => `${form.date} ${form.end}:00`);
 
+// the end starts at the start's time (both now): no error until it is moved before it
 const timeError = computed(() => {
   if (!form.date || !form.start || !form.end) return "";
-  if (form.end <= form.start)
-    return __("The meeting must end after it starts.");
+  if (form.end < form.start) return __("The meeting must end after it starts.");
   return "";
 });
 const timeIsValid = computed(
-  () => !!form.date && !!form.start && !!form.end && !timeError.value
+  () => !!form.date && !!form.start && !!form.end && form.end > form.start
 );
 
 const people = createResource({
@@ -748,19 +757,15 @@ const canSubmit = computed(
     !saving.value
 );
 
-function firstSlot() {
-  // the next full hour, else 10:00 when that is outside 8:00–19:00
-  const next = dayjs().add(1, "hour").startOf("hour");
-  return next.hour() >= 8 && next.hour() < 19 ? next.format("HH:mm") : "10:00";
-}
-
 function reset() {
   form.subject = "";
   form.meetingType = "";
-  form.date = today;
+  // a new meeting starts and ends now: the organizer sets the times by hand
+  const now = dayjs();
+  endAtStart = true;
+  form.date = now.format("YYYY-MM-DD");
   length.value = DEFAULT_MINUTES;
-  form.start = firstSlot();
-  form.end = addMinutes(form.start, DEFAULT_MINUTES);
+  form.start = form.end = now.format("HH:mm");
   form.agenda = filledAgenda.value = agendaNote.value = "";
   form.teamsLink = false;
   form.meetingLink = "";
@@ -777,6 +782,7 @@ function reset() {
   pendingPeople = [];
   schedule.reset();
   update.reset();
+  nextTick(() => (endAtStart = false));
   if (props.meeting) fillFrom(props.meeting);
   clients.fetch();
   parents.fetch();

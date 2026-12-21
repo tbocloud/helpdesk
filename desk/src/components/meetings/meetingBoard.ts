@@ -14,10 +14,12 @@ export interface MeetingPerson {
   email: string;
   full_name: string;
   role: MeetingRole;
-  /** a requested person's answer: Accepted, Declined or No reply */
+  /** a requested person's answer: Accepted (approved), Declined (rejected) or No reply */
   response: string | null;
+  /** a Meetings Admin approved or rejected for them */
+  answered_by_admin: boolean;
   image: string | null;
-  /** the organizer let them view the minutes */
+  /** the organizer let them view the minutes (the people in the meeting see them anyway) */
   can_view_minutes: boolean;
 }
 
@@ -36,7 +38,11 @@ export interface MeetingRow {
   join_url: string | null;
   attendees: MeetingPerson[];
   has_minutes: boolean;
-  /** views and downloads its minutes: whoever writes them, and the people let in */
+  /** held, running or past its start, and no minutes yet: shown in red */
+  needs_minutes: boolean;
+  /** the requested people who haven't approved or rejected: it can't start till they do */
+  waiting_for: string[];
+  /** views and downloads its minutes: whoever writes them, the people in it, and the people let in */
   can_see_minutes: boolean;
   /** whoever scheduled it, and Meetings Admins: write the minutes, say who views them */
   can_write_minutes: boolean;
@@ -74,6 +80,8 @@ export interface MeetingDetail extends MeetingRow {
   follow_ups: MeetingLink[];
   /** the link is Teams' (Outlook keeps it); otherwise it is the one typed in */
   is_teams: boolean;
+  /** a Meetings Admin, while it is scheduled: approves or rejects for whoever hasn't */
+  can_answer_for_others: boolean;
 }
 
 /** the status as a label and its tone; colour only beside the words */
@@ -114,12 +122,28 @@ export function dayLabel(date: string) {
   return dayjs(date).format("ddd D MMM YYYY");
 }
 
-/** a requested person's answer, in words */
+/** a requested person's answer, in words; "as admin" when a Meetings Admin gave it */
 export function responseLabel(person: MeetingPerson) {
   if (person.role !== "Requested") return "";
-  if (person.response === "Accepted") return __("Accepted");
-  if (person.response === "Declined") return __("Declined");
-  return __("Waiting for a reply");
+  if (person.response === "Accepted")
+    return person.answered_by_admin ? __("Approved as admin") : __("Approved");
+  if (person.response === "Declined")
+    return person.answered_by_admin ? __("Rejected as admin") : __("Rejected");
+  return __("Waiting for approval");
+}
+
+/** a requested person who has neither approved nor rejected */
+export function isUnanswered(person: MeetingPerson) {
+  return (
+    person.role === "Requested" &&
+    person.response !== "Accepted" &&
+    person.response !== "Declined"
+  );
+}
+
+/** in the meeting, so they see its minutes: assigned, or requested and approved */
+export function isAttending(person: MeetingPerson) {
+  return person.role !== "Requested" || person.response === "Accepted";
 }
 
 /** the organizer changes a team meeting (not one about a ticket or task) until it starts */
@@ -135,7 +159,8 @@ export function needsMyReply(m: MeetingRow) {
   return (
     m.status === "Scheduled" &&
     m.my_role === "Requested" &&
-    (!m.my_response || m.my_response === "No reply")
+    m.my_response !== "Accepted" &&
+    m.my_response !== "Declined"
   );
 }
 
@@ -149,7 +174,7 @@ export function download(meeting: string) {
   window.location.href = minutesUrl(meeting, false);
 }
 
-/** start_meeting, stop_meeting or respond_to_meeting: answers with the meeting's details */
+/** start_meeting, stop_meeting, respond_to_meeting or respond_as_admin: answers with the meeting's details */
 export function meetingAction(method: string, params: object) {
   return call(
     `helpdesk.api.meetings.${method}`,
