@@ -9,7 +9,12 @@ from frappe.utils import add_to_date, now_datetime, nowdate
 
 from helpdesk.api import meetings
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import send_reminders
-from helpdesk.test_utils import create_customer, get_reminder_messages, make_lead_copy
+from helpdesk.test_utils import (
+    create_customer,
+    get_reminder_messages,
+    make_lead_copy,
+    make_project,
+)
 from helpdesk.tests.test_team_meetings import (
     COLLEAGUE,
     MEETING_TYPE,
@@ -38,6 +43,18 @@ ACTIONS = [
 
 
 class BoardCase(TeamMeetingCase):
+    def setUp(self):
+        super().setUp()
+        # every action item is in a project (meeting_tasks)
+        self.project = make_project(
+            "Meeting actions",
+            members=[(p[0], "Developer") for p in (ORGANISER, COLLEAGUE, OTHER)],
+        ).name
+
+    def actions(self, rows=ACTIONS) -> list[dict]:
+        """`rows` as the minutes form sends them, each in the test project."""
+        return [{**row, "project": self.project} for row in rows]
+
     def as_user(self, user: str, fn, *args, **kwargs):
         frappe.set_user(user)
         try:
@@ -235,7 +252,7 @@ class TestClientAndAgenda(BoardCase):
                 {
                     "agenda": "Proposal",
                     "attendees": [{"full_name": "Anu Joseph"}],
-                    "action_items": ACTIONS,
+                    "action_items": self.actions(),
                 }
             ),
         )
@@ -278,7 +295,7 @@ class TestClientAndAgenda(BoardCase):
                 {
                     "agenda": "Proposal",
                     "attendees": [{"full_name": "Anu Joseph"}],
-                    "action_items": ACTIONS,
+                    "action_items": self.actions(),
                 }
             ),
         )
@@ -370,7 +387,7 @@ class TestMinutes(BoardCase):
                 {"discussion": "The proposed ERP", "outcome": "Client to review"},
                 {"discussion": ""},
             ],
-            "action_items": ACTIONS,
+            "action_items": self.actions(),
             **values,
         }
 
@@ -1047,10 +1064,12 @@ class TestActionItemTasks(BoardCase):
             name,
             json.dumps(
                 self.minutes(
-                    action_items=[
-                        {"action": a, "responsible": r, "deadline": d}
-                        for a, r, d in actions
-                    ]
+                    action_items=self.actions(
+                        [
+                            {"action": a, "responsible": r, "deadline": d}
+                            for a, r, d in actions
+                        ]
+                    )
                 )
             ),
         )
@@ -1087,7 +1106,7 @@ class TestActionItemTasks(BoardCase):
         task = frappe.get_doc("Task", saved["tasks"][0]["task"])
         self.assertEqual(task.subject, "Send the price list")
         self.assertEqual(str(task.exp_end_date), "2026-12-10")
-        self.assertFalse(task.project)
+        self.assertEqual(task.project, self.project)
         self.assertIn("Sales review", task.description)
         self.assertEqual(self.assignees(task.name), [COLLEAGUE[0]])
         # the item remembers who it named and the task it became
@@ -1128,6 +1147,83 @@ class TestActionItemTasks(BoardCase):
         )
         self.assertEqual(self.assignees(task), [COLLEAGUE[0]])
         self.assertEqual(self.mails_to(COLLEAGUE[0]), [])
+
+    def test_each_action_item_needs_a_project(self):
+        name = self.started()
+        row = {
+            "action": "Send the price list",
+            "responsible": COLLEAGUE[1],
+            "deadline": "2026-12-10",
+        }
+
+        for project in (None, "No such project"):
+            with self.assertRaises(frappe.ValidationError):
+                self.as_user(
+                    ORGANISER[0],
+                    meetings.save_minutes,
+                    name,
+                    json.dumps(
+                        self.minutes(action_items=[{**row, "project": project}])
+                    ),
+                )
+        self.assertFalse(frappe.db.exists("HD Meeting Minutes", name))
+
+    def test_the_task_takes_the_items_project_and_estimate(self):
+        name = self.started()
+        other = make_project(
+            "Meeting actions, phase 2", members=[(ORGANISER[0], "Developer")]
+        ).name
+        row = {
+            "action": "Send the price list",
+            "responsible": COLLEAGUE[1],
+            "deadline": "2026-12-10",
+        }
+
+        def save(project, hours):
+            return self.as_user(
+                ORGANISER[0],
+                meetings.save_minutes,
+                name,
+                json.dumps(
+                    self.minutes(
+                        action_items=[
+                            {**row, "project": project, "estimated_hours": hours}
+                        ]
+                    )
+                ),
+            )
+
+        self.sendmail.reset_mock()
+        task = save(self.project, 1.5)["tasks"][0]["task"]
+
+        self.assertEqual(
+            frappe.db.get_value(
+                "Task", task, ["project", "custom_estimated_hours"], as_dict=True
+            ),
+            {"project": self.project, "custom_estimated_hours": 1.5},
+        )
+        [mail] = self.mails_to(COLLEAGUE[0])
+        self.assertIn("Meeting actions", mail["message"])
+        self.assertIn("about 1.5 h", mail["message"])
+        [item] = self.as_user(ORGANISER[0], meetings.get_minutes, name)["minutes"][
+            "action_items"
+        ]
+        self.assertEqual(
+            (item["project"], item["project_name"], item["estimated_hours"]),
+            (self.project, "Meeting actions", 1.5),
+        )
+
+        # saved again in another project with a new estimate: the same task moves
+        self.assertEqual(save(other, 3)["tasks"], [])
+        self.assertEqual(
+            frappe.db.get_value(
+                "Task", task, ["project", "custom_estimated_hours"], as_dict=True
+            ),
+            {"project": other, "custom_estimated_hours": 3},
+        )
+        # the estimate is optional
+        self.assertEqual(save(other, None)["tasks"], [])
+        self.assertEqual(frappe.db.get_value("Task", task, "custom_estimated_hours"), 0)
 
     def test_a_blank_row_keeps_each_deadline_on_its_action(self):
         name = self.started()

@@ -3,11 +3,11 @@ become tasks").
 
 When the organizer saves the minutes, each action item whose Responsible names TBO
 staff ("Name, Designation", as the minutes print it) is given to that person as a task
-in TBO Support, due on the action's deadline. They are told at once: an email with
-their actions from the meeting, and a note in TBO Support and on their phones. Saving
-the minutes again keeps each item's task; a changed deadline moves the task's due
-date. Client-side people, and names that match nobody (or more than one person), get
-no task.
+in TBO Support, in the item's project, due on the action's deadline and with its
+estimate. They are told at once: an email with their actions from the meeting, and a
+note in TBO Support and on their phones. Saving the minutes again keeps each item's
+task; a changed deadline, project or estimate changes the task. Client-side people,
+and names that match nobody (or more than one person), get no task.
 """
 
 import contextlib
@@ -16,6 +16,7 @@ import frappe
 from frappe import _
 from frappe.utils import (
     escape_html,
+    flt,
     format_date,
     get_fullname,
     getdate,
@@ -102,7 +103,7 @@ def link_tasks(meeting, minutes, earlier: list[dict]):
 
 def give_tasks(meeting, minutes) -> tuple[dict[str, list], list[dict]]:
     """After the minutes are saved: a task for each action item that names someone and
-    has none yet, and a moved deadline for those that do. The people given new tasks
+    has none yet, and a changed deadline, project or estimate for those that do. The people given new tasks
     are told (an email at once, a note in TBO Support and on their phones).
 
     A task ERPNext refuses (a deadline after its project's end, say) is left out: the
@@ -114,9 +115,9 @@ def give_tasks(meeting, minutes) -> tuple[dict[str, list], list[dict]]:
         if not item.responsible_user:
             continue
         if item.task:
-            _move_deadline(item)
+            _update_task(item)
             continue
-        if not can_take_task(meeting, item.responsible_user):
+        if not can_take_task(item, item.responsible_user):
             # no task (a Sales Employee takes none), but they still hear about it
             given.setdefault(item.responsible_user, []).append(item)
             continue
@@ -152,19 +153,17 @@ def _refusal(error: Exception) -> str:
 
 
 def task_project(meeting) -> str | None:
-    """A meeting about a task puts its action items in that task's project; any other
-    meeting's are tasks of their own, in no project."""
+    """The project the minutes' action items start in (each picks its own): that of the
+    task a meeting is about; none for any other meeting."""
     if meeting.reference_doctype == "Task" and meeting.reference_name:
         return frappe.db.get_value("Task", meeting.reference_name, "project")
     return None
 
 
-def can_take_task(meeting, user: str) -> bool:
+def can_take_task(item, user: str) -> bool:
     """Nobody gives a Sales Employee a task, nor a task in a department their team
     keeps out of (the same rules as assigning one by hand)."""
-    return not is_sales_employee(user) and not is_hidden_project(
-        task_project(meeting), user
-    )
+    return not is_sales_employee(user) and not is_hidden_project(item.project, user)
 
 
 def _new_task(meeting, item) -> str:
@@ -177,13 +176,14 @@ def _new_task(meeting, item) -> str:
             "doctype": "Task",
             "subject": subject,
             "description": _description(meeting, item),
-            "project": task_project(meeting),
+            "project": item.project,
             "status": "Open",
             "priority": "Medium",
             "exp_end_date": item.deadline,
+            "custom_estimated_hours": flt(item.estimated_hours),
         }
     )
-    # the organizer may not add tasks to a project, or to none; the minutes allow it
+    # the organizer may not add tasks to the project; the minutes allow it
     task.insert(ignore_permissions=True)
     _assign(task.name, item.responsible_user, organizer, subject)
     return task.name
@@ -228,16 +228,27 @@ def _description(meeting, item) -> str:
     )
 
 
-def _move_deadline(item):
-    """A changed deadline moves the task's due date, while the task is still open."""
+def _update_task(item):
+    """A changed deadline, project or estimate changes the task, while it is still open."""
     task = frappe.db.get_value(
-        "Task", item.task, ["exp_end_date", "status"], as_dict=True
+        "Task",
+        item.task,
+        ["exp_end_date", "status", "project", "custom_estimated_hours"],
+        as_dict=True,
     )
-    if not task or task.status in DONE or not item.deadline:
+    if not task or task.status in DONE:
         return
-    if task.exp_end_date and getdate(task.exp_end_date) == getdate(item.deadline):
-        return
-    frappe.db.set_value("Task", item.task, "exp_end_date", item.deadline)
+    changes = {}
+    if item.deadline and (
+        not task.exp_end_date or getdate(task.exp_end_date) != getdate(item.deadline)
+    ):
+        changes["exp_end_date"] = item.deadline
+    if item.project and item.project != task.project:
+        changes["project"] = item.project
+    if flt(item.estimated_hours) != flt(task.custom_estimated_hours):
+        changes["custom_estimated_hours"] = flt(item.estimated_hours)
+    if changes:
+        frappe.db.set_value("Task", item.task, changes)
 
 
 def _tell(meeting, user: str, items: list):
@@ -288,12 +299,18 @@ def _actions_html(items: list) -> str:
             if item.task
             else ""
         )
+        details = [_("by {0}").format(format_date(item.deadline, "d MMM yyyy"))]
+        if item.project:
+            details.append(
+                frappe.db.get_value("Project", item.project, "project_name")
+                or item.project
+            )
+        if flt(item.estimated_hours):
+            details.append(_("about {0} h").format(f"{flt(item.estimated_hours):g}"))
         rows.append(
             "<li><b>{0}</b> · {1}{2}</li>".format(
                 escape_html(item.action or ""),
-                escape_html(
-                    _("by {0}").format(format_date(item.deadline, "d MMM yyyy"))
-                ),
+                escape_html(" · ".join(details)),
                 task,
             )
         )

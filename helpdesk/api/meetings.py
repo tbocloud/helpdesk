@@ -13,6 +13,7 @@ from frappe.utils import (
     add_days,
     add_to_date,
     cint,
+    flt,
     format_date,
     format_datetime,
     get_datetime,
@@ -1308,17 +1309,27 @@ def get_minutes(meeting: str) -> dict:
     """The meeting's minutes, for whoever may see them (`can_see_minutes`); before they
     are written, a draft from the meeting (its agenda and the people in it) for whoever
     writes them."""
+    from helpdesk.meeting_tasks import task_project
+
     doc = _with_minutes_access(meeting)
     can_edit = can_write_minutes(doc) and doc.status in (IN_PROGRESS, COMPLETED)
+    # a new action item starts in the project of the task the meeting is about
+    default_project = task_project(doc)
     if frappe.db.exists(MINUTES, doc.name):
         return {
             "exists": True,
             "can_edit": can_edit,
+            "default_project": default_project,
             "minutes": _minutes_dict(frappe.get_doc(MINUTES, doc.name)),
         }
     if not can_edit:
         frappe.throw(_("This meeting has no minutes yet."))
-    return {"exists": False, "can_edit": True, "minutes": _draft_minutes(doc)}
+    return {
+        "exists": False,
+        "can_edit": True,
+        "default_project": default_project,
+        "minutes": _draft_minutes(doc),
+    }
 
 
 @frappe.whitelist(methods=["POST"])
@@ -1380,6 +1391,7 @@ def ensure_role():
 
 
 def _minutes_dict(minutes) -> dict:
+    project_names = _project_names([r.project for r in minutes.action_items])
     return {
         "agenda": minutes.agenda,
         "next_meeting": minutes.next_meeting,
@@ -1400,6 +1412,9 @@ def _minutes_dict(minutes) -> dict:
                 "action": r.action,
                 "responsible": r.responsible,
                 "deadline": str(r.deadline) if r.deadline else None,
+                "project": r.project,
+                "project_name": project_names.get(r.project),
+                "estimated_hours": flt(r.estimated_hours),
                 "task": r.task,
             }
             for r in minutes.action_items
@@ -1496,10 +1511,17 @@ def save_minutes(meeting: str, minutes: str | dict) -> dict:
     record.set(
         "action_items",
         [
-            {**row, "deadline": getdate(r["deadline"]) if r.get("deadline") else None}
-            for row, r in zip(_rows(actions, ("action", "responsible")), actions)
+            {
+                **row,
+                "deadline": getdate(r["deadline"]) if r.get("deadline") else None,
+                "estimated_hours": flt(r.get("estimated_hours")),
+            }
+            for row, r in zip(
+                _rows(actions, ("action", "responsible", "project")), actions
+            )
         ],
     )
+    _check_action_projects(record.action_items)
     meeting_tasks.link_tasks(doc, record, earlier)
     record.save(ignore_permissions=True)
     given, refused = meeting_tasks.give_tasks(doc, record)
@@ -1514,6 +1536,38 @@ def save_minutes(meeting: str, minutes: str | dict) -> dict:
         # saved in the minutes, but no task: ERPNext refused it (see give_tasks)
         "not_given": refused,
     }
+
+
+def _check_action_projects(items):
+    """Each action item is in a project (its task goes there) the writer can see; its
+    estimate, when given, is hours, not less than none."""
+    for i, item in enumerate(items, start=1):
+        if not item.project:
+            frappe.throw(_("Pick the project of action item {0}.").format(i))
+        if not frappe.db.exists("Project", item.project) or not frappe.has_permission(
+            "Project", "read", doc=item.project
+        ):
+            frappe.throw(
+                _("Action item {0}: project {1} was not found.").format(i, item.project)
+            )
+        if flt(item.estimated_hours) < 0:
+            frappe.throw(
+                _("Action item {0}: the estimate can't be less than 0.").format(i)
+            )
+
+
+def _project_names(projects: list[str | None]) -> dict[str, str]:
+    names = [p for p in projects if p]
+    if not names:
+        return {}
+    return dict(
+        frappe.get_all(
+            "Project",
+            filters={"name": ("in", names)},
+            fields=["name", "project_name"],
+            as_list=True,
+        )
+    )
 
 
 def _text(value) -> str:

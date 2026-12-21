@@ -9,6 +9,8 @@
 		"action",
 		"responsible",
 		"deadline",
+		"project",
+		"estimated_hours",
 		"responsible_user",
 		"task"
 	],
@@ -36,6 +38,22 @@
 			"in_list_view": 1
 		},
 		{
+			"fieldname": "project",
+			"fieldtype": "Link",
+			"options": "Project",
+			"label": "Project",
+			"reqd": 1,
+			"in_list_view": 1,
+			"description": "The project the action item's task is in."
+		},
+		{
+			"fieldname": "estimated_hours",
+			"fieldtype": "Float",
+			"label": "Estimate (hours)",
+			"non_negative": 1,
+			"description": "How long it should take, optional; the task's estimate."
+		},
+		{
 			"fieldname": "responsible_user",
 			"fieldtype": "Link",
 			"options": "User",
@@ -54,7 +72,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-03 16:00:00.000000",
+	"modified": "2026-12-21 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meeting Action Item",

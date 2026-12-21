@@ -173,6 +173,14 @@ responsible, deadline), next meeting.
   assigned and the accepted), our organisation (the brand name), and each person's designation
   from the last minutes that listed them. Client-side people are added by hand.
 - **Responsible** suggests the attendees as "Name, Designation", as printed.
+- **Each action item** is a card: Action, Responsible, Deadline, then **Project** (required)
+  and **Estimate** (optional, hours and minutes, kept in hours: `EstimateInput`). The project
+  list is the writer's open projects (`tasky.api.get_projects`), plus an item's own project if
+  it has closed since; a new item starts in the project of the task the meeting is about
+  (`default_project` from `get_minutes`, `meeting_tasks.task_project`). Saving refuses an item
+  with no project, or one the writer can't see (`_check_action_projects`), and a negative
+  estimate. Minutes written before this have no project on their items: saving them again
+  asks for one (the meeting's task's project is filled in where there is one).
 - **The PDF** (`download_minutes`, `templates/meeting_minutes_pdf.html`, through
   `utils.send_report_pdf`): A4 on the site's default Letter Head, or the brand logo and name on
   a teal band; title, the meeting's name, client / meeting / type / organised by / date / time,
@@ -207,19 +215,21 @@ names TBO staff becomes a **task in TBO Support** for that person:
   active employee (HD Agent with an enabled account). A name two people share, a client-side
   person ("Client") or a name that matches nobody gets no task.
 - **The task**: the action as its subject (140 characters at most), due on the action's
-  deadline, its description saying which meeting it came from with a link; in the project of
-  the task the meeting is about, else in no project. Assigned to the person (a ToDo, so it is
+  deadline, its description saying which meeting it came from with a link; in the item's
+  **project**, with the item's **estimate** (`Task.custom_estimated_hours`, 0 when none). Assigned to the person (a ToDo, so it is
   in their My Work and board); the organizer owns it and sees it too.
-- **They are told at once**: one email (`now`) listing their actions from the meeting with a
-  link to each task, and a note per task in TBO Support and on their phones (Assignment, no
+- **They are told at once**: one email (`now`) listing their actions from the meeting (each
+  with its deadline, project and estimate) with a link to each task, and a note per task in TBO Support and on their phones (Assignment, no
   chat). Frappe's own "assigned a new task" email is not sent (the ToDo is inserted directly),
   so it is one email, not two. The organizer naming themself gets the task, no email.
 - **Saving again** keeps each item's task (same action, same person): no second task or
-  email; a changed deadline moves the task's due date while it is open. An item whose person
+  email; a changed deadline, project or estimate changes the task while it is open
+  (`_update_task`). An item whose person
   changes gets a new task for the new person; the old task stays with whoever had it.
 - **Not given a task**: a Sales Employee (nobody gives them tasks) and a task in a department
-  their team keeps out of; they are still emailed their actions.
-- Each action item keeps `responsible_user` and `task` (HD Meeting Action Item); the minutes
+  their team keeps out of (the item's project's); they are still emailed their actions.
+- Each action item keeps `project`, `estimated_hours`, `responsible_user` and `task` (HD
+  Meeting Action Item); the minutes
   form shows "Task TASK-…" under an item that has one, and saving says how many were given.
 
 ## Needs your attention (`helpdesk/meeting_attention.py`)
@@ -276,5 +286,5 @@ whose earlier meeting was cancelled afterwards can still be started, stopped, mo
 
 `helpdesk/tests/test_meeting_board.py` (assign or request, client, follow-ups, start and stop,
 busy and free, minutes and the PDF, who views the minutes and the Meetings Admin, the
-organizer's reminders, the board);
+organizer's reminders, the board, action items as tasks in their project);
 `test_team_meetings.py` and `test_teams_meetings.py` for scheduling and Teams.
