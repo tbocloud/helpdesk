@@ -7,7 +7,7 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "The month's won deals and proposals in money, and what is still to collect."
+            "What was invoiced this month, the proposals in money, and what is still to collect."
           )
         }}
       </p>
@@ -29,13 +29,13 @@
       style="--accent: var(--cc-green)"
     >
       <h3 class="text-xs font-bold uppercase tracking-[0.06em] text-ink-gray-7">
-        {{ __("Won value by salesperson") }}
+        {{ __("Invoiced by salesperson") }}
       </h3>
       <p
         v-if="!sellers.length"
         class="py-6 text-center text-sm text-ink-gray-6"
       >
-        {{ __("Nothing was won this month.") }}
+        {{ __("Nothing was invoiced this month.") }}
       </p>
       <ul v-else class="flex flex-col gap-2.5">
         <li
@@ -51,13 +51,13 @@
             <span
               class="block h-full rounded-full"
               :style="{
-                width: `${Math.max((row.won_value * 100) / top, 2)}%`,
+                width: `${Math.max((row.invoiced * 100) / top, 2)}%`,
                 background: `var(--cc-${ACCENTS[index % ACCENTS.length]})`,
               }"
             />
           </span>
           <span class="font-mono font-semibold tabular-nums text-ink-gray-9">
-            {{ moneyText(row.won_value, report.currency) }}
+            {{ moneyText(row.invoiced, report.currency) }}
             <span class="font-normal text-ink-gray-5"> · {{ row.won }} </span>
           </span>
         </li>
@@ -82,10 +82,10 @@ const props = defineProps<{ report: HeadReport; error?: string }>();
 const headingId = useId();
 
 const sellers = computed(() =>
-  (props.report.revenue ?? []).filter((r) => r.won_value > 0)
+  (props.report.revenue ?? []).filter((r) => r.invoiced > 0)
 );
 const top = computed(() =>
-  Math.max(1, ...sellers.value.map((r) => r.won_value))
+  Math.max(1, ...sellers.value.map((r) => r.invoiced))
 );
 
 const tiles = computed(() => {
@@ -95,12 +95,16 @@ const tiles = computed(() => {
   const money = (n: number) => moneyText(n, r.currency);
   return [
     {
-      label: __("Won value"),
-      value: money(r.summary.won_value),
-      sub: __("{0} won", String(r.summary.won)),
+      // the revenue: Sales Invoices posted this month, never the won value typed at
+      // Closed - Won
+      label: __("Invoiced"),
+      value: cash.invoiced == null ? "—" : money(cash.invoiced),
+      sub:
+        cash.invoiced == null
+          ? __("not counted by this ERP site")
+          : __("{0} deals won", String(r.summary.won)),
       icon: LucideTrophy,
       iconTone: "success" as const,
-      to: metricLink(r, "won"),
     },
     {
       label: __("Proposals value"),

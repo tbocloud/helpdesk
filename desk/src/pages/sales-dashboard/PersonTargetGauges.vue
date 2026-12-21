@@ -1,5 +1,5 @@
 <template>
-  <!-- each salesperson's won revenue against their month's target, as a small half gauge:
+  <!-- each salesperson's invoiced revenue against their month's target, as a small half gauge:
        green once reached, blue on pace for the month, amber behind it -->
   <CcCard
     accent="pink"
@@ -21,9 +21,9 @@
           class="flex w-full min-w-0 flex-col items-center gap-1 rounded-xl border border-outline-gray-1 p-3 hover:bg-surface-gray-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
           :aria-label="
             __(
-              '{0}: {1} won of {2}, {3}%',
+              '{0}: {1} invoiced of {2}, {3}%',
               row.full_name,
-              fullAmount(row.won, currency),
+              fullAmount(row.invoiced, currency),
               fullAmount(row.target, currency),
               String(row.percent)
             )
@@ -64,7 +64,7 @@
           <span
             class="font-mono text-xs tabular-nums text-ink-gray-7"
             aria-hidden="true"
-            >{{ shortAmount(row.won, currency) }} /
+            >{{ shortAmount(row.invoiced, currency) }} /
             {{ shortAmount(row.target, currency) }}</span
           >
           <span
@@ -90,9 +90,9 @@ import CcCard from "./CcCard.vue";
 export interface PersonTarget {
   user: string;
   full_name: string;
-  /** won value this month */
-  won: number;
-  /** the month's won value target */
+  /** Sales Invoices posted this month on their leads */
+  invoiced: number;
+  /** the month's invoiced value target */
   target: number;
 }
 
@@ -122,7 +122,7 @@ const sub = computed(() =>
 const rows = computed(() =>
   [...props.people]
     .map((p) => {
-      const percent = p.target ? Math.round((p.won / p.target) * 100) : 0;
+      const percent = p.target ? Math.round((p.invoiced / p.target) * 100) : 0;
       const look =
         percent >= 100
           ? { colour: "#15803d", soft: "#dcfce7", status: __("Reached") }

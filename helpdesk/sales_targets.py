@@ -65,9 +65,10 @@ MONEY_MEASURES = {"collected", "invoiced"}
 KPI_DONE = "Done"
 KPI_CONFIRMED = "Confirmed"
 # what a new set of targets starts with: (name, value type, measure, information only); the
-# head can drop any and add their own
+# head can drop any and add their own. The amount counts what was invoiced, not the won value
+# typed at Closed - Won: revenue on the dashboards is invoiced (sales-dashboard.md)
 DEFAULT_CRITERIA = (
-    ("Target Amount", "Amount", "won_value", False),
+    ("Target Amount", "Amount", "invoiced", False),
     ("Quality Target", "Percent", "meeting_rate", False),
     ("Client Meeting", "Number", "meetings", False),
     ("Sales KPI", "Text", "", False),

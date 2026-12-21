@@ -129,7 +129,7 @@
             </div>
           </section>
 
-          <!-- won revenue against their own target, and the month's money, as on the Team
+          <!-- invoiced revenue against their own target, and the month's money, as on the Team
                dashboard; every card opens the leads behind it -->
           <RevenueHero
             v-if="month"
@@ -143,9 +143,8 @@
                 ? __('in {0}', monthTitle(pickedMonth))
                 : __('this month')
             "
-            :won-value="month.totals.won_value ?? 0"
+            :revenue="data.money?.invoiced ?? null"
             :won-count="month.totals.won ?? 0"
-            :unpriced="month.totals.won_unpriced ?? 0"
             :previous="previousWon"
             :target="wonTarget"
             :money="data.money ?? null"
@@ -961,7 +960,7 @@ const wonLeadsLink = computed(() => ({
       }
     : { view: "mine", metric: "won", period: "month" },
 }));
-// their own won value target for the month, when a Sales Head set one
+// their own invoiced value target for the month, when a Sales Head set one
 const myTargets = createResource<{
   currency?: string;
   target?: {
@@ -976,7 +975,7 @@ const myTargets = createResource<{
 watch(pickedMonth, () => auth.hasSalesTargets && myTargets.reload());
 const wonTarget = computed(() => {
   const found = (myTargets.data?.target?.criteria ?? []).find(
-    (c) => c.measure === "won_value" && Number(c.target) > 0
+    (c) => c.measure === "invoiced" && Number(c.target) > 0
   );
   return found ? Number(found.target) : null;
 });
@@ -984,8 +983,10 @@ const currency = computed(
   () => data.value?.money?.currency || myTargets.data?.currency || ""
 );
 const previousWon = computed(() => {
-  const before = data.value?.previous?.totals;
-  return before ? { value: before.won_value ?? 0, won: before.won ?? 0 } : null;
+  const before = data.value?.previous;
+  return before
+    ? { value: before.invoiced ?? null, won: before.totals.won ?? 0 }
+    : null;
 });
 const pipelineTotal = computed(() =>
   total(pipeline.value.map((row) => row.count))

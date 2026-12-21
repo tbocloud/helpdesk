@@ -51,7 +51,8 @@ Division Admin membership.
 | `HD Sales Target Criterion` | Child: criterion name, value type (Amount, Number, Percent or Text), the target (`target_value` for numbers, `target_text` for text), what it counts from (`measure`, numbers only; blank: not counted) , for a Text target, whether it is information only (`info_only`) and, when it isn't, the KPI's state (`kpi_status` blank / Done / Confirmed, `kpi_note`, `kpi_done_on`, `kpi_confirmed_by`). |
 
 New targets start with seven criteria (`DEFAULT_CRITERIA` in `helpdesk/sales_targets.py`):
-Target Amount (Amount, counts won value), Quality Target (Percent, counts the meeting rate),
+Target Amount (Amount, counts what was invoiced; won value until 2026-12-21, so the
+Sales dashboards' revenue and the target measure the same thing), Quality Target (Percent, counts the meeting rate),
 Client Meeting (Number, counts meetings held), Sales KPI (Text, ticked off), Proposal Count
 (Number, counts proposals sent), and Industry and Location (Text, information only; added
 2026-11-19). The head can remove any of them, add their own (up to 30) and change what each

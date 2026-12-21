@@ -1,5 +1,5 @@
 <template>
-  <!-- the team ranked by what they won, with the work behind it, person by person -->
+  <!-- the team ranked by what was invoiced on their leads, with the work behind it -->
   <section
     class="cc-card min-w-0 overflow-hidden"
     :style="accentStyle('amber')"
@@ -20,10 +20,12 @@
           {{
             monthName
               ? __(
-                  "Ranked by won value, with calls, meetings and {0} target progress",
+                  "Ranked by invoiced value, with calls, meetings and {0} target progress",
                   monthName
                 )
-              : __("Ranked by won value, with the calls and meetings behind it")
+              : __(
+                  "Ranked by invoiced value, with the calls and meetings behind it"
+                )
           }}
         </p>
       </div>
@@ -83,7 +85,7 @@
             <th scope="col" class="px-3 text-right">{{ __("Meetings") }}</th>
             <th scope="col" class="px-3 text-right">{{ __("Proposals") }}</th>
             <th scope="col" class="px-3 text-right">{{ __("Won") }}</th>
-            <th scope="col" class="px-3 text-right">{{ __("Won value") }}</th>
+            <th scope="col" class="px-3 text-right">{{ __("Invoiced") }}</th>
             <th v-if="monthName" scope="col" class="px-3">
               {{ __("Target progress") }}
             </th>
@@ -180,13 +182,13 @@
               class="cc-ink px-3 text-right font-mono font-bold tabular-nums"
               :style="accentStyle('green')"
               :title="
-                row.wonValue == null
+                row.invoiced == null
                   ? undefined
-                  : fullAmount(row.wonValue, currency)
+                  : fullAmount(row.invoiced, currency)
               "
             >
               {{
-                row.wonValue == null ? "—" : shortAmount(row.wonValue, currency)
+                row.invoiced == null ? "—" : shortAmount(row.invoiced, currency)
               }}
             </td>
             <td v-if="monthName" class="px-3">
@@ -260,7 +262,8 @@ export interface LeaderRow {
   meetings: number | null;
   proposals: number | null;
   won: number | null;
-  wonValue: number | null;
+  /** Sales Invoices posted in the period on their leads; null when not counted */
+  invoiced: number | null;
   /** the month's targets, as the Sales targets page counts them */
   target?: { percent: number | null; behind: number };
 }
