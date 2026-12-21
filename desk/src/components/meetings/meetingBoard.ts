@@ -43,6 +43,10 @@ export interface MeetingRow {
   my_role: MeetingRole | null;
   my_response: string | null;
   can_manage: boolean;
+  /** before it starts or while it runs; never once completed */
+  can_cancel: boolean;
+  /** before it starts, for whoever scheduled it and Meetings Admins */
+  can_delete: boolean;
   can_start: boolean;
 }
 

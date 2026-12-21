@@ -358,11 +358,79 @@ class TestStartAndStop(BoardCase):
         self.as_user(ORGANISER[0], meetings.stop_meeting, name)
         self.assertFalse(self.busy_now(COLLEAGUE[0]))
 
-    def test_a_started_meeting_cannot_be_cancelled(self):
+    def test_a_started_meeting_is_cancelled_not_deleted(self):
         name = self.started()
+        detail = self.as_user(ORGANISER[0], meetings.get_meeting, name)
+        self.assertEqual((detail["can_cancel"], detail["can_delete"]), (True, False))
+
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(ORGANISER[0], meetings.delete_meeting, name)
+        self.as_user(ORGANISER[0], meetings.cancel_meeting, name, "Client left early")
+
+        self.assertEqual(frappe.db.get_value("HD Meeting", name, "status"), "Cancelled")
+        # everyone in it is free again
+        self.assertFalse(self.busy_now(COLLEAGUE[0]))
+
+    def test_a_completed_meeting_is_neither_cancelled_nor_deleted(self):
+        name = self.started()
+        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        detail = self.as_user(ORGANISER[0], meetings.get_meeting, name)
+        self.assertEqual((detail["can_cancel"], detail["can_delete"]), (False, False))
 
         with self.assertRaises(frappe.ValidationError):
             self.as_user(ORGANISER[0], meetings.cancel_meeting, name, "Too late")
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(ORGANISER[0], meetings.delete_meeting, name)
+        self.assertEqual(frappe.db.get_value("HD Meeting", name, "status"), "Completed")
+
+
+class TestDeleteMeeting(BoardCase):
+    def test_the_organiser_deletes_a_meeting_not_yet_started(self):
+        name = self.schedule()["name"]
+        follow_up = self.schedule(
+            start="15:00", end="15:30", parent_meeting=name, agenda="More"
+        )["name"]
+        self.assertTrue(get_reminder_messages(COLLEAGUE[0], name))
+        detail = self.as_user(ORGANISER[0], meetings.get_meeting, name)
+        self.assertEqual((detail["can_cancel"], detail["can_delete"]), (True, True))
+        self.sendmail.reset_mock()
+
+        self.as_user(ORGANISER[0], meetings.delete_meeting, name)
+
+        self.assertFalse(frappe.db.exists("HD Meeting", name))
+        # the follow-up stays, following nothing; no note opens the deleted meeting
+        self.assertIsNone(
+            frappe.db.get_value("HD Meeting", follow_up, "parent_meeting")
+        )
+        self.assertEqual(get_reminder_messages(COLLEAGUE[0], name), [])
+        # the people in it are emailed
+        mail = self.sendmail.call_args.kwargs
+        self.assertIn("Meeting deleted", mail["subject"])
+        self.assertIn(COLLEAGUE[0], mail["recipients"])
+        # and are free then again
+        self.assertNotIn(
+            COLLEAGUE[0], [u for u, p in self.people().items() if p["busy"]]
+        )
+
+    def test_only_the_organiser_or_a_meetings_admin_deletes(self):
+        name = self.schedule()["name"]
+        frappe.get_doc("User", OTHER[0]).add_roles("Agent Manager")
+
+        # the people in it, and managers, may not
+        for user in (COLLEAGUE[0], OTHER[0]):
+            with self.assertRaises(frappe.PermissionError):
+                self.as_user(user, meetings.delete_meeting, name)
+        self.assertFalse(
+            self.as_user(OTHER[0], meetings.get_meeting, name)["can_delete"]
+        )
+
+        meetings.ensure_role()
+        frappe.get_doc("User", OTHER[0]).add_roles(meetings.MEETINGS_ADMIN_ROLE)
+        self.assertTrue(
+            self.as_user(OTHER[0], meetings.get_meeting, name)["can_delete"]
+        )
+        self.as_user(OTHER[0], meetings.delete_meeting, name)
+        self.assertFalse(frappe.db.exists("HD Meeting", name))
 
 
 class TestMinutes(BoardCase):
@@ -552,6 +620,22 @@ class TestMinutes(BoardCase):
             {r.email: r.can_view_minutes for r in rows},
             {COLLEAGUE[0]: 1, OTHER[0]: 0},
         )
+
+    def test_a_meetings_admin_sees_every_meeting_on_the_calendar(self):
+        from helpdesk.api import auth, calendar
+
+        meetings.ensure_role()
+        name = self.schedule()["name"]
+        frappe.get_doc("User", OTHER[0]).add_roles(meetings.MEETINGS_ADMIN_ROLE)
+
+        self.assertTrue(self.as_user(OTHER[0], auth.get_user)["is_meetings_admin"])
+        self.assertFalse(self.as_user(COLLEAGUE[0], auth.get_user)["is_meetings_admin"])
+        cal = self.as_user(OTHER[0], calendar.get_calendar, self.day, self.day, team=1)
+        self.assertTrue(cal["can_see_team"])
+        self.assertIn(name, [m["name"] for m in cal["meetings"]])
+        # not someone else's in their own view
+        own = self.as_user(OTHER[0], calendar.get_calendar, self.day, self.day)
+        self.assertNotIn(name, [m["name"] for m in own["meetings"]])
 
     def test_a_meetings_admin_does_all_the_organiser_does(self):
         meetings.ensure_role()

@@ -187,8 +187,17 @@
         class="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"
       >
         <div class="flex flex-wrap gap-2">
+          <!-- before it starts: delete or cancel; while it runs: cancel; completed: neither -->
           <Button
-            v-if="m.status === 'Scheduled' && m.can_manage"
+            v-if="m.can_delete"
+            variant="ghost"
+            theme="red"
+            :label="__('Delete')"
+            :icon-left="LucideTrash2"
+            @click="emit('delete', m)"
+          />
+          <Button
+            v-if="m.can_cancel"
             variant="ghost"
             theme="red"
             :label="__('Cancel meeting')"
@@ -303,6 +312,7 @@ import LucideNotebookPen from "~icons/lucide/notebook-pen";
 import LucidePencil from "~icons/lucide/pencil";
 import LucidePlay from "~icons/lucide/play";
 import LucideSquare from "~icons/lucide/square";
+import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideVideo from "~icons/lucide/video";
 import {
   BADGE_CLASSES,
@@ -334,6 +344,7 @@ const emit = defineEmits<{
   changed: [];
   minutes: [meeting: MeetingDetail];
   cancel: [meeting: MeetingDetail];
+  delete: [meeting: MeetingDetail];
   edit: [meeting: MeetingDetail];
   "follow-up": [meeting: MeetingDetail];
   checklist: [meeting: MeetingDetail];
