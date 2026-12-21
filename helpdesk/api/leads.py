@@ -70,6 +70,10 @@ MESSAGE_CHANNELS = ("whatsapp", "email")
 # moving here needs what the lead was won for: its won value on Sales targets
 CLOSED_WON = "Closed – Won"
 PROPOSAL_SENT = "Proposal Sent"
+# the lead categories a bulk edit may set; with nothing else it is bulk_set_lead_category
+CATEGORY_KEYS = ("industry", "state", "district", "org_size", "product")
+# the most leads the ERP site writes in one bulk call
+ERP_BULK_MAX = 500
 # the call batch outcomes; an ERP site before them also takes the first two below, which
 # TBO Smart still reads as Not answered
 CALL_OUTCOMES = (
@@ -1490,6 +1494,34 @@ def bulk_set_lead_category(leads: list | str, values: dict | str) -> dict:
         leads=names,
         values=parse_data(values),
     )
+
+
+@frappe.whitelist(methods=["POST"])
+def bulk_update_leads(leads: list | str, values: dict | str) -> dict:
+    """Bulk edit: sets the owner, stage, source, segment, city, next follow-up and/or the
+    categories in `values` on the picked leads ("" clears one): {updated, skipped}. The ERP
+    site takes at most ERP_BULK_MAX leads a call, so more go in batches; categories alone go
+    as `bulk_set_lead_category`, which an older TBO Smart has too."""
+    require_leads()
+    names = list(dict.fromkeys(as_list(leads)))
+    if not names:
+        frappe.throw(_("Pick the leads first."))
+    values = parse_data(values)
+    only_categories = set(values) <= set(CATEGORY_KEYS)
+    method = "bulk_set_lead_category" if only_categories else "bulk_update_leads"
+    updated, skipped = 0, []
+    for start in range(0, len(names), ERP_BULK_MAX):
+        result = category_write(
+            method,
+            _(
+                "Only a System Manager or Sales Manager on the ERP site can edit leads in bulk. A department head may set the product."
+            ),
+            leads=names[start : start + ERP_BULK_MAX],
+            values=values,
+        )
+        updated += cint(result.get("updated"))
+        skipped += result.get("skipped") or []
+    return {"updated": updated, "skipped": skipped}
 
 
 def category_write(method: str, permission_message: str, **params) -> dict:

@@ -190,6 +190,44 @@ class TestLeadCategories(FrappeTestCase):
             [c for c in self.crm.lead_calls if c[0] == "bulk_set_lead_category"], []
         )
 
+    def test_bulk_edit_sends_the_fields_to_bulk_update_leads(self):
+        self.crm.lead_answers["bulk_update_leads"] = {"updated": 2, "skipped": []}
+        values = {"lead_owner": BDE, "stage": "Contacted", "industry": "Resorts"}
+        result = leads_api.bulk_update_leads(["L-1", "L-2", "L-1"], json.dumps(values))
+        self.assertEqual(result, {"updated": 2, "skipped": []})
+        params = self.last_params("bulk_update_leads")
+        self.assertEqual(params["leads"], ["L-1", "L-2"])
+        self.assertEqual(params["values"], values)
+
+    def test_bulk_edit_of_categories_alone_works_on_an_older_erp_site(self):
+        self.crm.lead_answers["bulk_set_lead_category"] = {"updated": 1, "skipped": []}
+        leads_api.bulk_update_leads(["L-1"], {"state": "Kerala"})
+        self.assertEqual(
+            self.last_params("bulk_set_lead_category")["values"], {"state": "Kerala"}
+        )
+        self.assertNotIn("bulk_update_leads", [c[0] for c in self.crm.lead_calls])
+
+    def test_bulk_edit_sends_more_than_the_erp_takes_in_batches(self):
+        self.crm.lead_answers["bulk_update_leads"] = {
+            "updated": 1,
+            "skipped": [{"name": "L-x", "reason": "missing"}],
+        }
+        names = [f"L-{i}" for i in range(leads_api.ERP_BULK_MAX + 3)]
+        result = leads_api.bulk_update_leads(names, {"segment": "Large"})
+        batches = [
+            params["leads"]
+            for name, _post, params in self.crm.lead_calls
+            if name == "bulk_update_leads"
+        ]
+        self.assertEqual([len(b) for b in batches], [leads_api.ERP_BULK_MAX, 3])
+        self.assertEqual(result["updated"], 2)
+        self.assertEqual(len(result["skipped"]), 2)
+
+    def test_bulk_edit_needs_leads(self):
+        with self.assertRaises(frappe.ValidationError):
+            leads_api.bulk_update_leads([], {"segment": "Large"})
+        self.assertEqual(self.crm.lead_calls, [])
+
     def test_bulk_set_on_an_older_erp_site_says_so(self):
         self.crm.lead_answers["bulk_set_lead_category"] = CRMError(
             "no", 404, "AttributeError: module has no attribute bulk_set_lead_category"

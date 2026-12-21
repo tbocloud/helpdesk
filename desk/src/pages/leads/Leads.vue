@@ -503,9 +503,10 @@
               <button
                 type="button"
                 :class="BULK_BUTTON"
-                @click="showSet = true"
+                @click="showBulkEdit = true"
               >
-                {{ __("Set category") }}
+                <LucidePencil class="size-4" aria-hidden="true" />
+                {{ __("Bulk edit") }}
               </button>
               <button
                 type="button"
@@ -1079,10 +1080,10 @@
       @sent="clearSelection"
       @email-added="emailAdded"
     />
-    <LeadSetCategoryDialog
-      v-model:open="showSet"
+    <LeadBulkEditDialog
+      v-model:open="showBulkEdit"
       :leads="[...selected]"
-      @saved="categorised"
+      @saved="bulkEdited"
     />
   </div>
 </template>
@@ -1131,6 +1132,7 @@ import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideListChecks from "~icons/lucide/list-checks";
 import LucideMail from "~icons/lucide/mail";
 import LucideMerge from "~icons/lucide/merge";
+import LucidePencil from "~icons/lucide/pencil";
 import LucideSearch from "~icons/lucide/search";
 import LucideSlidersHorizontal from "~icons/lucide/sliders-horizontal";
 import LucideSearchX from "~icons/lucide/search-x";
@@ -1139,7 +1141,7 @@ import LucideX from "~icons/lucide/x";
 import LeadCategoryFilters from "./LeadCategoryFilters.vue";
 import LeadEmailDialog from "./LeadEmailDialog.vue";
 import LeadFormDialog from "./LeadFormDialog.vue";
-import LeadSetCategoryDialog from "./LeadSetCategoryDialog.vue";
+import LeadBulkEditDialog from "./LeadBulkEditDialog.vue";
 import MergeLeadsDialog from "./MergeLeadsDialog.vue";
 import FollowUpCards from "./FollowUpCards.vue";
 import LeadIntakeStrip from "./LeadIntakeStrip.vue";
@@ -1432,7 +1434,7 @@ const emptyCategories = (): LeadCategories => ({
   last_reply_class: [],
 });
 
-// managers pick many leads and set their category at once; a Division Admin is a Sales
+// managers pick many leads and edit them at once; a Division Admin is a Sales
 // Manager on their division's ERP site, which checks it again
 const canCategorise = computed(
   () =>
@@ -1443,7 +1445,7 @@ const canCategorise = computed(
 // and a lead picked on another page isn't in `data` any more
 const pickedRows = ref(new Map<string, LeadRow>());
 const selected = computed(() => new Set(pickedRows.value.keys()));
-const showSet = ref(false);
+const showBulkEdit = ref(false);
 const showMerge = ref(false);
 const showMail = ref(false);
 function clearSelection() {
@@ -1515,7 +1517,7 @@ function emailAdded(name: string, email: string) {
   }
   leads.reload();
 }
-function categorised() {
+function bulkEdited() {
   leads.reload();
   reloadCategories();
   leadOptions.reload();
