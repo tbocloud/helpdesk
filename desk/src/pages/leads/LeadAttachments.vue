@@ -154,6 +154,14 @@
                 >
               </p>
             </div>
+            <Button
+              variant="ghost"
+              :aria-label="__('View {0}', file.file_name)"
+              :title="__('View')"
+              @click="view(file)"
+            >
+              <LucideEye class="size-4" aria-hidden="true" />
+            </Button>
             <template v-if="file.can_delete">
               <div
                 v-if="confirming === file.name"
@@ -200,6 +208,14 @@
         </p>
       </template>
     </div>
+    <LeadFilesDialog
+      v-model:open="viewing"
+      :lead-id="leadId"
+      :title="__('Lead files')"
+      :files="files"
+      :start="viewingFile"
+      @removed="list.reload()"
+    />
   </section>
 </template>
 
@@ -209,6 +225,7 @@ import { errorText } from "@/utils";
 import { Button, call, createResource, dayjs, toast } from "frappe-ui";
 import { computed, ref, useId, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
+import LucideEye from "~icons/lucide/eye";
 import LucideLoaderCircle from "~icons/lucide/loader-circle";
 import LucidePaperclip from "~icons/lucide/paperclip";
 import LucideTrash2 from "~icons/lucide/trash-2";
@@ -220,6 +237,7 @@ import {
   LEAD_FILE_LIMIT,
   leadFileUrl,
 } from "./leadFiles";
+import LeadFilesDialog from "./LeadFilesDialog.vue";
 import { readBase64 } from "./place";
 
 /** One file of a lead as get_lead_files lists it. */
@@ -273,6 +291,14 @@ watch(
   },
   { immediate: true }
 );
+
+// a file looked at on the page (PDF, picture, text); the others offer Download there
+const viewing = ref(false);
+const viewingFile = ref<string | null>(null);
+function view(file: LeadFile) {
+  viewingFile.value = file.name;
+  viewing.value = true;
+}
 
 function fileUrl(lead: string, file: LeadFile) {
   return leadFileUrl(lead, file.name, file.file_name);
