@@ -54,7 +54,16 @@ Each project gets one report status (`state_of`), so the counts add up to the to
 | Active | any other open project |
 
 Tiles: total, each status, **need attention**, **over estimate** (more hours logged than
-its tasks' estimates) and **overdue payments**. Each tile opens the projects behind it.
+its tasks' estimates), **overdue payments**, **under AMC** and **AMC expired**. Each tile
+opens the projects behind it.
+
+**AMC** (2026-12-21): the two AMC tiles count the projects by their AMC status
+(`Project.amc_status`, kept in step with their AMC contracts: docs/support-contracts.md, *AMC
+on projects*). Each project row carries `amc_status` and `amc`, its AMC contract that ends
+last, cancelled ones left out (`amc_contracts`): contract, start, end and `days_left` (below 0
+once ended); `amc` is null for a status set by hand with no contract. The tiles' panels list
+the projects with the client, contract and manager, and when the AMC ends or ended (an AMC
+ending within 7 days in the warning colour); a project's panel has an AMC line.
 
 ## 2. Project-wise performance
 
@@ -131,12 +140,15 @@ so the page's wording follows them.
   kept projects. It is offered only when someone on the visible projects has a department.
 - **Download PDF** and **Excel** download the report as shown. Excel has a sheet per
   section (Summary, Projects, Time per person, Payments, Team, Daily hours, Workload,
-  Insights, Tasks in range), money as numbers; it is written with openpyxl because Frappe's `make_xlsx` saves
+  Insights, Tasks in range), money as numbers; the Projects sheet has each project's AMC
+  status, AMC contract and its end date; it is written with openpyxl because Frappe's `make_xlsx` saves
   a write-only workbook after its first sheet.
 - The PDF is a 16:9 slide deck on the company letterhead (`project_deck`). Slides: the cover
-  with the filters; the summary cards (a status at 0 stays grey); projects by status (a
-  ring) beside the open projects least done first; the projects that need attention, with
-  why; project-wise performance; actual against estimated hours and the range's hours by
+  with the filters; the summary cards, five to a row, under AMC and AMC expired among them
+  (a status at 0 stays grey); projects by status (a ring) beside the open projects least
+  done first; the projects that need attention, with why; **AMC expired** (only when a
+  project's AMC has expired: each with its client, manager, last AMC contract, its start
+  and end, and the days since it ended; `amc_expired_slide`); project-wise performance; actual against estimated hours and the range's hours by
   project (bars); with the ERP site's answer, invoiced money (received, due, overdue) and
   what each project still owes, then payments by project, otherwise a slide saying why
   payments are missing; the team (tasks done and hours, bars) and its table; the workload

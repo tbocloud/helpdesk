@@ -108,16 +108,16 @@
 
         <div
           v-else-if="report.loading && !data"
-          class="grid grid-cols-2 gap-3 lg:grid-cols-5"
+          class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6"
           aria-busy="true"
         >
           <div
-            v-for="i in 10"
+            v-for="i in 12"
             :key="i"
             class="h-28 animate-pulse rounded-xl bg-surface-gray-3"
           />
           <div
-            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3 lg:col-span-5"
+            class="col-span-full h-72 animate-pulse rounded-xl bg-surface-gray-3"
           />
         </div>
 
@@ -224,6 +224,7 @@ import ProjectTeamSection, {
 } from "./project/ProjectTeamSection.vue";
 import ProjectWorkloadSection from "./project/ProjectWorkloadSection.vue";
 import {
+  AMC,
   dateText,
   moneyText,
   PAYMENT,
@@ -516,6 +517,7 @@ function openSummary(what: SummaryDrill) {
   if (what === "attention") return openInsight("attention");
   if (what === "over_estimate") return openInsight("over_estimate");
   if (what === "overdue_payments") return openInsight("overdue_payments");
+  if (what === "under_amc" || what === "amc_expired") return openAmc(what);
   const rules: Record<string, string> = {
     total: __("Every project you can see that matches the filters."),
     active: __("Open, within its dates, and work has started."),
@@ -539,6 +541,54 @@ function openSummary(what: SummaryDrill) {
           : pctText(p.completion_pct),
       (p) => (p.days_late ? "danger" : "neutral")
     )
+  );
+}
+
+/** When a project's AMC contract ends or ended; "—" without one. */
+function amcEndText(p: ProjectRow) {
+  const days = p.amc?.days_left;
+  if (!p.amc?.end || days == null) return "—";
+  if (days < 0)
+    return __("ended {0}, {1} days ago", dateText(p.amc.end), String(-days));
+  if (days === 0) return __("ends today, {0}", dateText(p.amc.end));
+  return __("ends {0}, in {1} days", dateText(p.amc.end), String(days));
+}
+
+function openAmc(what: "under_amc" | "amc_expired") {
+  const d = data.value!;
+  const expired = what === "amc_expired";
+  const list = d.projects
+    .filter((p) => p.amc_status === (expired ? "AMC Expired" : "Under AMC"))
+    .sort((a, b) => (a.amc?.end ?? "").localeCompare(b.amc?.end ?? ""));
+  openList(
+    expired ? __("AMC expired") : __("Under AMC"),
+    count(
+      list.length,
+      __("projects"),
+      expired
+        ? __(
+            "Projects whose AMC contracts have all ended: talk to the client about renewing."
+          )
+        : __("Projects with an AMC contract running now.")
+    ),
+    __("The projects"),
+    list.map((p) => ({
+      key: p.project,
+      title: p.project_name,
+      meta: [
+        p.customer,
+        p.amc?.contract_name ?? __("No AMC contract"),
+        p.manager_name,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      value: amcEndText(p),
+      tone: (expired
+        ? "danger"
+        : (p.amc?.days_left ?? Infinity) <= 7
+        ? "warning"
+        : "neutral") as Tone,
+    }))
   );
 }
 
@@ -575,6 +625,16 @@ function openProject(name: string) {
       ),
     ],
     [__("Hours in range"), String(p.range_hours)],
+    ...(p.amc_status
+      ? [
+          [
+            __("AMC"),
+            [AMC[p.amc_status].label, p.amc?.contract_name, amcEndText(p)]
+              .filter((x) => x && x !== "—")
+              .join(" · "),
+          ],
+        ]
+      : []),
     ...(d.erp.available
       ? [
           [__("Project amount"), money(p.amount)],

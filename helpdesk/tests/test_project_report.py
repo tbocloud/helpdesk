@@ -10,12 +10,15 @@ from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     FakeCRM,
     create_agent,
+    create_customer,
     enable_leads,
     hold_commits,
     make_done_task,
     make_planned_task,
+    make_customer_project,
     make_project,
     make_project_finance,
+    make_support_contract,
     make_timesheet,
     render_deck,
     run_as_user,
@@ -307,6 +310,40 @@ class TestProjectReport(FrappeTestCase):
         self.assertEqual(attention["drill"], "attention")
         self.assertEqual(attention["tone"], "danger")
         self.assertTrue(all(r["drill"] for c in report["insights"] for r in c["rows"]))
+
+    def test_projects_under_amc_and_with_their_amc_expired(self):
+        customer = "PR AMC Client"
+        create_customer(customer)
+        running = make_customer_project(customer, "PR AMC running")
+        ended = make_customer_project(customer, "PR AMC ended")
+        make_support_contract(
+            customer,
+            add_days(today(), -30),
+            add_days(today(), 300),
+            project=running,
+            contract_name="Running AMC",
+        )
+        make_support_contract(
+            customer,
+            add_days(today(), -400),
+            add_days(today(), -35),
+            project=ended,
+            contract_name="Ended AMC",
+        )
+        report = self.report(customer=customer)
+        self.assertEqual(
+            (report["summary"]["under_amc"], report["summary"]["amc_expired"]), (1, 1)
+        )
+        row = self.row(report, ended)
+        self.assertEqual(row["amc_status"], "AMC Expired")
+        self.assertEqual(row["amc"]["contract_name"], "Ended AMC")
+        self.assertEqual(row["amc"]["days_left"], -35)
+        self.assertEqual(self.row(report, running)["amc"]["days_left"], 300)
+        # the PDF names the expired one, with its last contract
+        html = render_deck(project_report.project_deck(report), "Project Head report")
+        self.assertIn("AMC expired", html)
+        self.assertIn("Ended AMC", html)
+        self.assertNotIn("Running AMC", html)
 
     def test_the_downloads(self):
         project = self.project("PR Download", end=add_days(today(), 30))

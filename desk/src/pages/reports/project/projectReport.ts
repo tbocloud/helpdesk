@@ -111,7 +111,23 @@ export interface ProjectRow {
     status: string;
   }[];
   attention: string[];
+  amc_status: AmcStatus | null;
+  /** its AMC contract that ends last, cancelled ones left out */
+  amc: {
+    contract: string;
+    contract_name: string;
+    start: string | null;
+    end: string | null;
+    /** below 0 once it has ended */
+    days_left: number | null;
+  } | null;
 }
+
+export type AmcStatus = "Under AMC" | "AMC Expired";
+export const AMC: Record<AmcStatus, { label: string; tone: Tone }> = {
+  "Under AMC": { label: __("Under AMC"), tone: "neutral" },
+  "AMC Expired": { label: __("AMC expired"), tone: "danger" },
+};
 
 /** The HR report's person row, with the estimates this report adds. */
 export interface TeamRow extends Person {
@@ -154,6 +170,8 @@ export interface ProjectReport {
     overdue_payments: number;
     pending_payments: number;
     attention: number;
+    under_amc: number;
+    amc_expired: number;
     open_completion_pct: number | null;
   };
   projects: ProjectRow[];

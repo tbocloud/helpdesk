@@ -26,6 +26,7 @@ from frappe.utils import (
 )
 
 from helpdesk import report_slides as slides
+from helpdesk.amc import AMC, AMC_EXPIRED, CANCELLED, UNDER_AMC
 from helpdesk.api.dm_report import average, pct
 from helpdesk.api.hr_report import (
     ERP_API,
@@ -335,6 +336,7 @@ def load_projects(scope: set[str] | None) -> list:
         Project.project_type,
         Project.expected_start_date,
         Project.expected_end_date,
+        Project.amc_status,
     )
     if scope is not None:
         if not scope:
@@ -668,6 +670,7 @@ def project_rows(projects: list, logged: dict, period, erp, today) -> list[dict]
     for p in projects:
         users |= set(p.members) | p.stats["assignees"] | set(given.get(p.name, {}))
     names_of = people_names(users)
+    amc = amc_contracts(names)
     payments = (
         ((erp or {}).get("projects") or {}) if not (erp or {}).get("error") else {}
     )
@@ -726,10 +729,52 @@ def project_rows(projects: list, logged: dict, period, erp, today) -> list[dict]
                 for t in stats["overdue_tasks"][:TASK_LIST_LIMIT]
             ],
             **payment_figures(money, erp),
+            "amc_status": p.amc_status or None,
+            "amc": amc_figures(amc.get(p.name), today),
         }
         row["attention"] = attention_reasons(row, erp)
         rows.append(row)
     return rows
+
+
+def amc_contracts(names: list[str]) -> dict:
+    """{project: its AMC contract that ends last}, cancelled ones left out: the contract
+    its AMC status (helpdesk/amc.py) stands on."""
+    if not names:
+        return {}
+    Contract = frappe.qb.DocType("HD Support Contract")
+    contracts = (
+        frappe.qb.from_(Contract)
+        .select(
+            Contract.name,
+            Contract.project,
+            Contract.contract_name,
+            Contract.start_date,
+            Contract.end_date,
+        )
+        .where(
+            Contract.project.isin(names)
+            & (Contract.contract_type == AMC)
+            & (Contract.status != CANCELLED)
+        )
+        .orderby(Contract.end_date)
+        .run(as_dict=True)
+    )
+    # ordered by end date, so the one that ends last is kept
+    return {c.project: c for c in contracts}
+
+
+def amc_figures(contract, today) -> dict | None:
+    """A project's AMC contract in brief; days_left is below 0 once it has ended."""
+    if not contract:
+        return None
+    return {
+        "contract": contract.name,
+        "contract_name": contract.contract_name or contract.name,
+        "start": str(contract.start_date) if contract.start_date else None,
+        "end": str(contract.end_date) if contract.end_date else None,
+        "days_left": date_diff(contract.end_date, today) if contract.end_date else None,
+    }
 
 
 def payment_figures(money: dict | None, erp) -> dict:
@@ -817,6 +862,8 @@ def project_summary(rows: list[dict]) -> dict:
         "overdue_payments": sum(bool(r["overdue_amount"]) for r in rows),
         "pending_payments": sum(bool(r["outstanding"]) for r in rows),
         "attention": sum(bool(r["attention"]) for r in rows),
+        "under_amc": sum(r["amc_status"] == UNDER_AMC for r in rows),
+        "amc_expired": sum(r["amc_status"] == AMC_EXPIRED for r in rows),
         "open_completion_pct": average(
             [r["completion_pct"] for r in open_rows if r["completion_pct"] is not None]
         ),
@@ -1016,6 +1063,10 @@ def payment_labels() -> dict:
     }
 
 
+def amc_labels() -> dict:
+    return {UNDER_AMC: _("Under AMC"), AMC_EXPIRED: _("AMC expired")}
+
+
 def report_title(report: dict) -> str:
     """The PDF's title: one project's or one person's report when narrowed to it."""
     f = report["filters"]
@@ -1064,6 +1115,8 @@ def summary_cards(report: dict) -> list[dict]:
     cards += [
         (_("Over estimated hours"), s["over_estimate"]),
         (_("Overdue payments"), s["overdue_payments"]),
+        (_("Under AMC"), s["under_amc"]),
+        (_("AMC expired"), s["amc_expired"]),
     ]
     return [{"label": label, "value": value} for label, value in cards]
 
@@ -1186,7 +1239,19 @@ def project_deck(report: dict) -> "slides.Deck":
                 else _("the ERP site didn't answer"),
                 "tone": "danger" if s["overdue_payments"] else None,
             },
+            {
+                "label": _("Under AMC"),
+                "value": s["under_amc"],
+                "sub": _("with an AMC running"),
+            },
+            {
+                "label": _("AMC expired"),
+                "value": s["amc_expired"],
+                "sub": _("to renew with the client"),
+                "tone": "danger" if s["amc_expired"] else None,
+            },
         ],
+        per_row=5,
     )
     open_rows = [r for r in rows if r["state"] in OPEN_STATES]
     deck.charts(
@@ -1257,6 +1322,7 @@ def project_deck(report: dict) -> "slides.Deck":
             ],
             "",
         )
+    amc_expired_slide(deck, report)
     deck.table(
         _("Project-wise performance"),
         _("Each project's dates, tasks and hours."),
@@ -1530,6 +1596,45 @@ def project_deck(report: dict) -> "slides.Deck":
     return deck
 
 
+def amc_expired_slide(deck: "slides.Deck", report: dict):
+    """The projects whose AMC has expired, with their last contract; none, no slide."""
+    expired = sorted(
+        (r for r in report["projects"] if r["amc_status"] == AMC_EXPIRED),
+        key=lambda r: (r["amc"] or {}).get("end") or "",
+    )
+    if not expired:
+        return
+    deck.table(
+        _("AMC expired"),
+        _(
+            "Projects whose AMC contracts have all ended: talk to the client about renewing."
+        ),
+        [
+            {"key": "name", "label": _("Project"), "width": "24%"},
+            {"key": "client", "label": _("Client")},
+            {"key": "manager", "label": _("Manager")},
+            {"key": "contract", "label": _("Last AMC contract")},
+            {"key": "start", "label": _("Started"), "num": True},
+            {"key": "end", "label": _("Ended"), "num": True},
+            {"key": "since", "label": _("Days since"), "num": True},
+        ],
+        [
+            {
+                "name": r["project_name"],
+                "client": r["customer"] or "—",
+                "manager": r["manager_name"] or "—",
+                "contract": r["amc"]["contract_name"] if r["amc"] else _("None"),
+                "start": formatdate(r["amc"]["start"]) if r["amc"] else "—",
+                "end": formatdate(r["amc"]["end"]) if r["amc"] else "—",
+                "since": max(-r["amc"]["days_left"], 0) if r["amc"] else "—",
+                "_tone_end": slides.TONE_COLORS["danger"],
+            }
+            for r in expired
+        ],
+        "",
+    )
+
+
 # the tone of each workload_lines finding, in its order
 WORKLOAD_TONES = (None, None, None, "danger", "success", "warning")
 
@@ -1559,6 +1664,9 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
             _("Actual hours"),
             _("Hours in range"),
             _("Needs attention"),
+            _("AMC status"),
+            _("AMC contract"),
+            _("AMC ends"),
         ]
     ] + [
         [
@@ -1578,6 +1686,9 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
             r["actual_hours"],
             r["range_hours"],
             "; ".join(r["attention"]),
+            amc_labels().get(r["amc_status"], ""),
+            r["amc"]["contract_name"] if r["amc"] else "",
+            r["amc"]["end"] if r["amc"] else "",
         ]
         for r in report["projects"]
     ]
