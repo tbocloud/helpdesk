@@ -269,7 +269,7 @@
         class="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"
       >
         <div class="flex flex-wrap gap-2">
-          <!-- before it starts: delete or cancel; while it runs: cancel; completed: neither -->
+          <!-- before it starts: delete or cancel; while it runs: cancel; a Meetings Admin deletes any -->
           <Button
             v-if="m.can_delete"
             variant="ghost"
