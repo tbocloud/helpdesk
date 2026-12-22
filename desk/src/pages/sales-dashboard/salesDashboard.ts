@@ -77,7 +77,12 @@ export interface MyDashboard {
     total: number;
   } | null;
   /** their own totals for the same days of the month before, with what was invoiced then */
-  previous?: { totals: LeadTotals; invoiced?: number | null } | null;
+  previous?: {
+    from_date?: string;
+    to_date?: string;
+    totals: LeadTotals;
+    invoiced?: number | null;
+  } | null;
   /** what was invoiced on their leads, what their won deals have paid and still owe; null
    * when the ERP site didn't count it */
   money?: {

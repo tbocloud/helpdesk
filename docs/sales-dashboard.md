@@ -81,9 +81,10 @@ palette, `cc-card` with one colour each; the rest of the app now shares it).
 gauge, the podium, the period card, Period performance, Forecasted revenue, Sales target, the
 leaderboard and each person's target gauge) is the Sales Invoices posted in the period on the
 leads (TBO Smart's `invoiced`, `hub-leads-api.md` §2.8.1; hand-made invoices count,
-[leads.md](leads.md) *Billing*), per lead owner. The won value typed at Closed – Won is only a
-deal's size: it no longer counts as revenue anywhere here, so a salesperson's revenue grows as
-their deals are invoiced. Deal counts (won, Total won, Converted) stay as they were. Targets
+[leads.md](leads.md) *Billing*), per lead owner. The won value typed at Closed – Won is no longer
+shown or counted anywhere here, so a salesperson's revenue grows as their deals are invoiced.
+Deal counts (won, Total won, Converted) stay as they were; a won deal's worth is **what was
+paid** (Converted's "₹… paid", the period's `money.advances`). Targets
 follow: the dashboards read the **Target Amount** criteria measured as `invoiced`
 ([sales-targets.md](sales-targets.md)). An ERP site older than the `invoiced` figure, or a
 department or source picked, shows "—" with a note, never 0.
@@ -103,14 +104,14 @@ is already its own link.
 
 | Card | Figure | Source |
 | --- | --- | --- |
-| Invoiced revenue vs target (pink, `RevenueHero`) | a half gauge: what was invoiced in the period against the team's (or the person's) **invoiced value target**, summed from the Sales targets (`measure = invoiced`; month view, Sales Heads only) **of the people on this page only** (a target set for anyone else, such as a test account, would inflate it), what is still to go and the target; without a target the invoiced value and the period before. "—" with a note when it isn't counted | `money.invoiced`; `get_team` |
+| Invoiced revenue vs target (pink, `RevenueHero`) | a half gauge: what was invoiced in the period against the team's (or the person's) **invoiced value target**, summed from the Sales targets (`measure = invoiced`; month view, Sales Heads only) **of the people on this page only** (a target set for anyone else, such as a test account, would inflate it), what is still to go and the target; without a target the invoiced value and, as "Invoiced 7 Dec – 13 Dec 2026", what was invoiced on the same days just before (`previous`), named by its dates. "—" with a note when it isn't counted | `money.invoiced`; `get_team` |
 | Top revenue by salesperson (amber) | the top three by invoiced value, then deals won, on a podium (first in the middle with the crown), level ones sharing a place; only people with something invoiced in the period are on it; each opens their won leads. Everyone's view only | `revenue` |
 | Four small cards | the period's invoiced value and deals won, each with the change against the same days before (arrow and %); Collected (receipts posted in the period) and To collect (outstanding **now**, not the period) | `previous`, `money` |
 | Forecasted revenue (orange) | a running month only: invoiced value ÷ days gone × days in the month, the rate per day now and the rate per day the target still needs | `forecastOf` |
 | Active pipeline stages (blue) | every open stage holding leads, in the ERP site's order: its leads (the bar) and their value; each opens its leads | `get_overview` `pipeline` (`count`, `value`) |
 | Team calls this week (cyan) | each salesperson's calls per day since Monday, one line each in the chart palette, up to five (those who called most) | `get_lead_analysis` per day |
 | Period performance (violet, `PeriodCompare`) | new leads, contacted, meetings, proposals, won and invoiced, now and on the same days before, with the change; the invoiced row is left out when it isn't counted and opens nothing (there is no Leads list of invoices) | `previous`, `money` |
-| Number cards (`CcStat`) | Total leads, Active pipeline (its value), Hot leads, Contacted (% of new), Proposals sent (their value), Converted (its value, or how many have no amount), Conversion ratio (the ERP site's `conversion_rate`: leads created in the period that are won now; with the win rate), Sales target (the invoiced value target, with what's still to invoice), Revenue received (in the period), Total receivables and Payments overdue (both now), Overdue follow-ups; the lead counts open their leads (`metric`) | `get_overview` `totals`; `money`; the target |
+| Number cards (`CcStat`) | Total leads, Active pipeline (its value), Hot leads, Contacted (% of new), Proposals sent (their value), Converted (what was paid in the period, or the period while money isn't counted), Conversion ratio (the ERP site's `conversion_rate`: leads created in the period that are won now; with the win rate), Sales target (the invoiced value target, with what's still to invoice), Revenue received (in the period), Total receivables and Payments overdue (both now), Overdue follow-ups; the lead counts open their leads (`metric`) | `get_overview` `totals`; `money`; the target |
 | Lead funnel (violet) | new, contacted, meetings held, proposals sent, won, each as a share of the step before, and the biggest drop in words | `get_overview` `funnel` |
 | Stage pipeline (amber, `StageBars`) | the open stages as upright bars, one colour each, the count on top; a bar opens its leads | `get_overview` `pipeline` |
 | Sales executive performance & target leaderboard (`TeamLeaderboard`) | everyone in the sales team with calls **or** leads in the period (someone who only held meetings has no call row), ranked by invoiced value, then deals won, answered and called: called of handed out, **Answered** (call-list leads where someone answered, and its share of those called; not the Contacted card, which counts every touch), talk time per **answered** call (calls − missed; "—" when the call log has no talk time, never 0s), meetings, proposals, won, invoiced; for a **Sales Head** also the month's target progress (`overallOf`) and On track / Behind | `people` (`get_lead_analysis(period)` `calling`), `overview.by_owner`, `revenue`; `get_team` and `get_team_progress` |

@@ -752,6 +752,7 @@ import CcCard from "./CcCard.vue";
 import CcStat from "./CcStat.vue";
 import MyTargetsCard from "./MyTargetsCard.vue";
 import RevenueHero from "./RevenueHero.vue";
+import { rangeText } from "@/pages/leads/business/businessFormat";
 import PartError from "./PartError.vue";
 import {
   accentStyle,
@@ -985,7 +986,11 @@ const currency = computed(
 const previousWon = computed(() => {
   const before = data.value?.previous;
   return before
-    ? { value: before.invoiced ?? null, won: before.totals.won ?? 0 }
+    ? {
+        value: before.invoiced ?? null,
+        won: before.totals.won ?? 0,
+        range: before.from_date ? rangeText(before) : undefined,
+      }
     : null;
 });
 const pipelineTotal = computed(() =>
