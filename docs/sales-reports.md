@@ -127,7 +127,9 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   footer across the cover, and on no other slide, in every report's deck (the owner asked,
   2026-12-21; until then the header sat small in every slide's top-right corner, asked for
   2026-12-14), so each slide has its whole width. Without a Letter Head the cover
-  is plain teal. `send_report_pdf` puts `brand` in every report's context, so the A4
+  is plain teal. The sales decks are the exception (2026-12-22, see *The sales decks'
+  design*): the brand logo on every slide and only the Letter Head's footer, on the cover.
+  `send_report_pdf` puts `brand` in every report's context, so the A4
   division overview prints it too, through `helpdesk/templates/report_letterhead.html`.
 - **Any report's deck**: `report_slides.Deck` collects slides (`cover`, `tiles` (number
   cards, `per_row` to a row, each with an optional change chip and a split by part),
@@ -141,24 +143,59 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   for the slides added after it (each slide keeps its own), so the Digital Marketing deck
   can carry a client's Client report slides under that report's head. The HR, Finance,
   Digital Marketing, Project Head and Client report downloads use the deck.
-- **Slides**: a cover page with the title alone (the report, who it is for, the month; the
-  owner asked for a real cover, 2026-12-21: its four headline numbers were also At a glance's
-  first cards); At a glance (the seven number cards,
-  where the leads stand, the month's work from new lead to won); Leads by stage (one card of
-  bars, each coloured by its stage's type, with a key); for the Sales Head report Sales (money cards, won
-  value and activity by salesperson) and Team performance; Sales targets in both reports (two
-  people to a slide, the Sales report's one person; a card each with who set the targets,
-  how many they reached and a meter for every target: green reached, red behind the pace;
-  more than 10 targets go on in a second card); the
-  tracker (Yes / No pills); Key observations. Cards are as tall as what they hold (two
-  target cards side by side as tall as the longer), so no slide has an empty box.
-- **Colours carry meaning only** (the owner asked, 2026-12-21; `PLAIN`, `GOOD`, `BAD`, `MUTED`
-  in `sales_report.py`): every plain figure, bar and card edge is the brand teal; green is
-  won, collected or a target reached; red is lost, overdue (only when anything is) or behind
-  the pace; gray is a stage on hold or a target not done. A stage's bar takes its stage's
-  type (Open / Ongoing teal, Won green, Lost red, anything else gray), not the ERP site's
-  colour for it, which was decorative. Tables are split across slides (`pages`) so none
-  runs off its page.
+- **The sales decks' design** (the owner's "Sales Head Report — Design C", 2026-12-22): light
+  slides with white rounded cards, the brand logo (`brand.logo`, Settings' brand logo, else
+  the brand name) top right on every slide, an orange running head, and a colour key and the
+  page number in the foot. The cover is white: the logo, "Monthly sales review", the title
+  with its last word in orange, the month, who prepared it, and four staggered cards (what
+  the month's wins are worth in short money such as ₹6.45L, leads in progress, meetings held against last
+  month, follow-ups overdue), over the Letter Head's footer band (`brand.letter_head_footer`)
+  when the site has one. The Sales Employee report shares the template, so it has the same
+  look without the head-only slides. What the wins are worth (`won_worth`) is what was
+  invoiced, else what was paid (an older TBO Smart), else the number of deals when the ERP
+  site counts no money: never the won value. The icons are Lucide's, inlined as SVG
+  (`slides/icons.html`, generated from `desk/node_modules/lucide-static`), since
+  wkhtmltopdf can't load an icon font.
+- **Slides**, each worded and laid out by `sales_report.deck` (one function per slide):
+  1. **Cover** (`cover_slide`).
+  2. **<Month> at a glance** (`glance_slide`): won this month (`won_worth`, "invoiced, paid" under it,
+     and the clients won, from the tracker), Total leads, Interested, Active pipeline and Closed / lost cards, an
+     All leads ring (active, lost, won, on hold: the `On Hold` stage type, `summary.hold`),
+     and the month's funnel (new leads → meetings → proposals → won), each step's share of
+     the new leads and, between steps, how much of the step before carried on (green from
+     50%, amber from 20%, red under).
+  3. **Leads by stage** (`stages_slide`): the working stages as bars coloured by what they
+     say: fresh (New Lead, Contacted, Email Sent; teal), stuck (Not Responding, Follow-up
+     Required, Old Follow-up; amber), moving towards a deal (the rest; green); the lost
+     stages in red; Won and On hold cards.
+  4. **Sales value** (Sales Head report, `sales_slide`): what was invoiced, proposals,
+     collected, to collect and overdue as columns (none while the ERP site has no
+     `get_proposal_money`; "—" for invoiced from an older TBO Smart), the top seller by what
+     was invoiced on their leads, and each salesperson's meetings · proposals. The design's
+     "Won value" column is Invoiced: revenue is never the won value (see *Sales Head report:
+     the rest*).
+  5. **Team performance** (Sales Head report, `team_cards`): four cards a slide, most
+     invoiced first, each with a badge (top seller, most meetings, behind targets, no
+     meetings), the month's counts, what was invoiced and targets reached.
+  6. **Sales targets, head to head** (`targets_slide`): two people a slide (the Sales
+     report's one person alone), every target as a bar of its percent from the middle out,
+     the month's pace as a dashed line ("21 of 31 days ≈ 68%"); green reached, teal on pace,
+     red behind. A pair with more than 9 targets goes on in a second slide.
+  7. **Deal board** (`board_slide`): the tracker's leads in three columns, met with no
+     proposal yet, proposal sent and won, each with its stage, salesperson and latest
+     remark; a lead lost since stays where it got to, its stage in red. Under the won cards,
+     what the month's wins are worth and what is next to convert. More than 3 leads in a column go on
+     in another slide.
+  8. **Key observations & next moves** (`notes_slide`): the observations in Act now (danger),
+     Watch (warning) and Good & notes (the rest), four a column, and a Next moves line from
+     the numbers (`next_moves`: overdue follow-ups, met leads to send proposals to, money to
+     collect or chase, untouched leads).
+- **Colours carry meaning only** (the owner asked, 2026-12-21; the tones `GOOD`, `PLAIN`,
+  `WATCH`, `BAD`, `MUTED` in `sales_report.py`, drawn by the template's classes): green is
+  won, reached or collected; teal a figure in progress; amber needs attention; red lost,
+  behind or overdue; gray on hold or nothing yet. Amber and gray figures use darker shades
+  than their bars, and small text sits on its tone's soft background, for contrast. A
+  stage's bar never takes the ERP site's colour for it, which was decorative.
 - **Charts are inline SVG worked out in Python**: wkhtmltopdf's WebKit has no flexbox, grid or
   canvas, and it drops a dashed circle's dashes after the first, so ring slices are SVG paths
   (`report_slides.donut`, `ring_slice`) and bars are widths (`bars`). Amounts on slides are in
@@ -170,7 +207,11 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - `helpdesk/report_slides.py`, `helpdesk/templates/slides/` (`base.html`, `macros.html`,
   `deck.html`): the shared slide deck; `helpdesk/templates/report_letterhead.html`: the
   letterhead on the A4 division overview.
-- `helpdesk/templates/sales_report_pdf.html`: the sales decks.
+- `helpdesk/templates/sales_report_pdf.html`: the sales decks (their look in its `style`
+  block, which `slides/base.html` leaves for a deck's own CSS);
+  `helpdesk/templates/slides/icons.html`: the Lucide icons as inline SVG.
+  `report_slides.short_money` (₹6.45L, ₹1.25Cr; K/M elsewhere) and `number` format the
+  slides' figures.
 - `desk/src/pages/reports/SalesEmployeeReport.vue`, `SalesHeadReport.vue`, and
   `desk/src/pages/reports/sales/`: the pages and their sections (`SalesTiles`,
   `SalesStagesSection`, `SalesTrackerSection`, `SalesObservations`,

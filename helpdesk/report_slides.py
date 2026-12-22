@@ -304,6 +304,35 @@ def whole(amount, currency) -> str:
     return fmt_money(flt(amount), 0, currency)
 
 
+def number(value) -> str:
+    """A count with the site's thousands separators (3,361; 1,00,000 in India)."""
+    from frappe.utils import fmt_money
+
+    return fmt_money(flt(value), 0)
+
+
+def short_money(amount, currency) -> str:
+    """An amount in a few characters, for a big figure: ₹6.45L or ₹1.2Cr in rupees,
+    $12.5K or $3.4M otherwise; under a thousand in full."""
+    import frappe
+
+    amount = flt(amount)
+    units = (
+        ((1e7, "Cr"), (1e5, "L"), (1e3, "K"))
+        if currency == "INR"
+        else ((1e9, "B"), (1e6, "M"), (1e3, "K"))
+    )
+    size, suffix = next(((s, u) for s, u in units if abs(amount) >= s), (1, ""))
+    if not suffix:
+        return whole(amount, currency)
+    symbol = (
+        frappe.db.get_value("Currency", currency, "symbol", cache=True) or currency
+        if currency
+        else ""
+    )
+    return f"{symbol}{amount / size:.2f}".rstrip("0").rstrip(".") + suffix
+
+
 def ring(parts: list[tuple], text=None) -> dict:
     """A ring from (label, value, colour) parts; `text` words a value (money, say) for
     the legend and the centre, which otherwise show the bare count."""
