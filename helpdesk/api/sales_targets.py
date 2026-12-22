@@ -72,7 +72,7 @@ def assign_targets(month: str, employees, criteria) -> dict:
     if refused:
         frappe.throw(
             _(
-                "{0} can't be given targets by you: they need the Presales Executive or Sales User role, an enabled account and, for a Division Admin, to be in your division."
+                "{0} can't be given targets by you: they need the Presales Executive or Sales User role, an enabled account and, for a Company Admin, to be in your company."
             ).format(", ".join(frappe.bold(get_fullname(e)) for e in refused))
         )
     for employee in employees:
@@ -272,15 +272,12 @@ def read_figures(method: str, employee: str, when: dict, fresh) -> dict:
     """One of the ERP site's overview reads for one person's own leads, read as that
     person so their own scope applies, and cached a minute like the Leads Overview."""
     params = {"period": "custom", **when, "owner": employee}
-    # the site of the division the page shows, not the employee's own last pick
-    division = active_division()
     return cached_read(
         f"targets:{method}",
         params,
         READ_TTL,
         fresh,
-        lambda: call(method, acting_user=employee, site_division=division, **params)
-        or {},
+        lambda: call(method, acting_user=employee, **params) or {},
     )
 
 
@@ -347,9 +344,8 @@ def save_target(employee: str, start, criteria: list[dict]):
 
 
 def currency() -> str:
-    """A division's own currency for a Division Admin's or Division Sales User's targets
-    (their division's ERP site is the one counted), else the CRM dashboards' reporting
-    currency, else the site's, else INR."""
+    """A company's own currency for a Division Admin's or Division Sales User's targets,
+    else the reporting currency, else the site's, else INR."""
     division = targets_division() or (
         active_division() if is_division_sales_user() else None
     )

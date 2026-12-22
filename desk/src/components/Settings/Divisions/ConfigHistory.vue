@@ -83,7 +83,7 @@ const history = createResource<{
   created_on: string;
   changes: { at: string; by: string; lines: string[] }[];
 }>({
-  url: "helpdesk.api.erp_sites.get_history",
+  url: "helpdesk.api.lead_reporting.get_history",
   makeParams: () => ({ doctype: props.doctype, name: props.name }),
   auto: true,
 });

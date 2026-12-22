@@ -541,7 +541,7 @@ export const agentNavAreas: NavArea[] = [
             to: "SalesHeadReport",
             salesHeadReportOnly: true,
           },
-          // expense claims on the division's ERP site: claim and approve (docs/expenses.md)
+          // expense claims on the ERP site: claim and approve (docs/expenses.md)
           {
             id: "expenses",
             label: __("Expenses"),
@@ -741,10 +741,10 @@ export const agentNavAreas: NavArea[] = [
     groups: [
       {
         items: [
-          // across divisions (docs/divisions.md)
+          // across divisions (docs/companies.md)
           {
             id: "divisions",
-            label: __("Divisions"),
+            label: __("Companies"),
             icon: LucideBuilding2,
             to: "DivisionsHome",
             also: ["DivisionDashboard"],
@@ -766,7 +766,7 @@ export const agentNavAreas: NavArea[] = [
           },
           {
             id: "division-reports",
-            label: __("Division reports"),
+            label: __("Company reports"),
             icon: LucideFileChartColumn,
             to: "DivisionReports",
             divisionOverviewOnly: true,

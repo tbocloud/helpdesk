@@ -37,12 +37,12 @@ forecast, quotations, invoices, payroll: {by_department, rows | null}, expenses:
   - invoices: paid, partly paid, unpaid or overdue, credit notes and cancelled (Return,
     Credit Note Issued, Cancelled).
 - `review`: section 9, four cards of figures this month and last month (below).
-- `division` / `all_divisions`: whose ERP site the figures are from (`scope()`). The
-  report asks the active division's site (docs/divisions.md), so switching division
-  switches the figures; the page names the division beside the company. On "All divisions"
-  it is still one site, the CRM connection's, not every division added up (each division
-  keeps its own accounts, in its own currency): the page says so in a notice under the
-  month and asks to switch division.
+- `division` / `all_divisions`: the company the page is shown in (`scope()`), named beside
+  the ERP company. Every company is on the one ERP site (docs/companies.md), and TBO Smart's
+  `get_finance_report` takes no company: it answers for the person's default company there
+  (`company`), whichever company is active (companies.md#known-limits). On "All companies"
+  a notice under the month says these are that company's figures only, not every company's
+  added up (each keeps its own accounts, in its own currency).
 - `unavailable`: what the ERP site doesn't give, with the reason; the page and the PDF say
   "Not available" with it, never 0.
 

@@ -1,11 +1,11 @@
 <template>
-  <!-- Super Admins and managers of several divisions see which division they're in and
+  <!-- Super Admins and anyone in several divisions see which division they're in and
        switch it; everyone else works in their own division without the card -->
   <Dropdown v-if="auth.canSwitchDivision" :options="options">
     <button
       type="button"
       class="flex h-11 w-full items-center gap-2.5 rounded-[10px] border border-outline-gray-2 bg-surface-base px-3 text-start transition-colors hover:bg-surface-gray-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-      :aria-label="__('Division: {0}. Switch division', current.label)"
+      :aria-label="__('Company: {0}. Switch company', current.label)"
     >
       <component
         :is="current.all ? LucideLayers : LucideMapPin"
@@ -36,7 +36,6 @@ import { Dropdown, toast } from "frappe-ui";
 import { computed, h } from "vue";
 import LucideCheck from "~icons/lucide/check";
 import LucideChevronsUpDown from "~icons/lucide/chevrons-up-down";
-import LucideExternalLink from "~icons/lucide/external-link";
 import LucideLayers from "~icons/lucide/layers";
 import LucideMapPin from "~icons/lucide/map-pin";
 
@@ -57,7 +56,7 @@ const current = computed(() =>
       }
     : {
         all: true,
-        label: __("All divisions"),
+        label: __("All companies"),
         sub: __("Consolidated"),
       }
 );
@@ -71,20 +70,20 @@ async function pick(division: string | null) {
   try {
     await switchDivision(division);
   } catch (error: any) {
-    toast.error(error?.messages?.[0] || __("Couldn't switch division"));
+    toast.error(error?.messages?.[0] || __("Couldn't switch company"));
   }
 }
 
 const options = computed(() => {
   const groups: any[] = [
     {
-      group: __("Switch division"),
+      group: __("Switch company"),
       items: [
         // only a Super Admin sees every division at once
         ...(auth.isSuperAdmin
           ? [
               {
-                label: __("All divisions"),
+                label: __("All companies"),
                 icon: mark(!active.value),
                 onClick: () => pick(null),
               },
@@ -100,19 +99,6 @@ const options = computed(() => {
       ],
     },
   ];
-  if (active.value?.workspace_url) {
-    const url = active.value.workspace_url;
-    groups.push({
-      group: __("Workspace"),
-      items: [
-        {
-          label: __("Open {0} workspace", active.value.division_name),
-          icon: LucideExternalLink,
-          onClick: () => window.open(url, "_blank", "noopener"),
-        },
-      ],
-    });
-  }
   return groups;
 });
 </script>

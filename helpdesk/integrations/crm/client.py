@@ -355,6 +355,49 @@ class CRMClient:
                 ).format(role)
             )
 
+    def add_company_permission(self, email: str, company: str):
+        """Let `email` see `company`'s records on the site: a User Permission on Company
+        (docs/companies.md). With such permissions Frappe shows a user only the records of
+        their companies; one already there isn't added again."""
+        have = self.get_list(
+            "User Permission",
+            ["name"],
+            [
+                ["user", "=", email],
+                ["allow", "=", "Company"],
+                ["for_value", "=", company],
+            ],
+        )
+        if have:
+            return
+        self.request(
+            "POST",
+            f"/api/resource/{quote('User Permission')}",
+            json={
+                "user": email,
+                "allow": "Company",
+                "for_value": company,
+                "apply_to_all_doctypes": 1,
+            },
+        )
+
+    def remove_company_permission(self, email: str, company: str):
+        """Take back `add_company_permission`: every User Permission of `email` on
+        `company`."""
+        for row in self.get_list(
+            "User Permission",
+            ["name"],
+            [
+                ["user", "=", email],
+                ["allow", "=", "Company"],
+                ["for_value", "=", company],
+            ],
+        ):
+            self.request(
+                "DELETE",
+                f"/api/resource/{quote('User Permission')}/{quote(row['name'])}",
+            )
+
     # --- ERPNext on the CRM site, for invoicing (docs/timesheet-invoicing.md) ---
 
     def get_list(self, doctype: str, fields: list[str], filters=None) -> list[dict]:
@@ -422,44 +465,8 @@ class CRMClient:
         data = self.request("GET", f"/api/resource/{quote(doctype)}/{quote(name)}")
         return None if data is None else data.get("data")
 
-    def users_with_roles(self) -> list[dict]:
-        """The site's desk users with their roles, for access that follows the site's
-        roles (docs/divisions.md, "ERP sites"): [{email, full_name, enabled, roles}]."""
-        users = self.get_list(
-            "User",
-            ["name", "full_name", "enabled"],
-            [
-                ["user_type", "=", "System User"],
-                ["name", "not in", ["Administrator", "Guest"]],
-            ],
-        )
-        # a child table is listed through its parent; a GET sends JSON as text
-        rows = (
-            self.call(
-                "frappe.client.get_list",
-                doctype="Has Role",
-                parent="User",
-                fields=json.dumps(["parent", "role"]),
-                filters=json.dumps([["parenttype", "=", "User"]]),
-                limit_page_length=0,
-            )
-            or []
-        )
-        roles: dict[str, list[str]] = {}
-        for row in rows:
-            roles.setdefault(row.get("parent"), []).append(row.get("role"))
-        return [
-            {
-                "email": user["name"],
-                "full_name": user.get("full_name") or "",
-                "enabled": int(user.get("enabled") or 0),
-                "roles": sorted(set(roles.get(user["name"], []))),
-            }
-            for user in users
-        ]
-
     def companies(self) -> list[dict]:
-        return self.get_list("Company", ["name", "default_currency"])
+        return self.get_list("Company", ["name", "abbr", "country", "default_currency"])
 
     def service_items(self) -> list[dict]:
         """Enabled sales items that aren't stocked: what support hours are billed as."""

@@ -10,6 +10,7 @@ from helpdesk.api.meetings import is_meetings_admin
 from helpdesk.api.project_report import can_see_report as can_see_project_report
 from helpdesk.api.sales_report import can_see_head_report as can_see_sales_head_report
 from helpdesk.api.work import can_see_overview, can_see_team
+from helpdesk.company_roles import active_permissions, can_manage_roles
 from helpdesk.content_team import (
     can_edit_content,
     can_work_tickets,
@@ -23,11 +24,7 @@ from helpdesk.content_team import (
     is_sales_employee,
     manages_sales,
 )
-from helpdesk.divisions import (
-    division_info,
-    division_without_site,
-    leads_closed_by_site,
-)
+from helpdesk.divisions import division_info
 from helpdesk.helpdesk.doctype.hd_customer.hd_customer import can_set_ticket_owner
 from helpdesk.integrations.crm.leads import can_use_lead_bank, can_use_leads
 from helpdesk.sales_targets import (
@@ -158,9 +155,7 @@ def get_user():
         "can_use_company_knowledge": company_knowledge.can_read(current_user),
         "can_edit_company_knowledge": company_knowledge.can_edit(current_user),
         # the Leads page, live from the CRM site (docs/leads.md)
-        "can_use_leads": can_use_leads(current_user)
-        and not division_without_site(current_user)
-        and not leads_closed_by_site(current_user),
+        "can_use_leads": can_use_leads(current_user),
         # Add a lead and My leads: every active agent while Leads is on (docs/lead-bank.md)
         "can_use_lead_bank": can_use_lead_bank(current_user),
         # Assign sales targets and Team targets: Sales Heads, and Division Admins for their
@@ -185,8 +180,11 @@ def get_user():
         # chime with a new ticket's notice (Settings → Preferences, default off)
         "new_ticket_sound": bool(user.hd_new_ticket_sound),
         "user_teams": user_team_names,
-        # divisions, the active one and what the person may do with them (docs/divisions.md)
+        # divisions, the active one and what the person may do with them (docs/companies.md)
         **division_info(current_user),
+        # what the active company's role lets them open and do; None: no role limits them
+        "company_permissions": active_permissions(current_user),
+        "can_manage_company_roles": can_manage_roles(current_user),
         "availability": availability.get("availability"),
         "availability_changed_on": availability.get("availability_changed_on"),
         "persona_captured": persona_captured,

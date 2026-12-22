@@ -1,8 +1,13 @@
 # Employee onboarding
 
 HR brings new employees into the hub without being an admin. An **HR Manager** invites people
-as agents with the team and division they start in, sets an employee's team and adds people
-to a division. The owner asked for it on 2026-12-17.
+as agents with the team and company they start in, sets an employee's team and adds people
+to a company. The owner asked for it on 2026-12-17.
+
+> **Company roles** (docs/companies.md, "Job roles", 2026-12-22): an invite into a company
+> gives one of its roles (never its Company Super Admin), whose Team is the wall; the Team
+> choice is for someone joining no company. A company member's team is changed through their
+> company role, not here.
 
 ## Who can do what
 
@@ -11,7 +16,7 @@ to a division. The owner asked for it on 2026-12-17.
 | HR dashboard and report ([hr-dashboard.md](hr-dashboard.md)) | yes | yes | yes |
 | Invite someone as an Agent | no | yes | yes |
 | Set someone's team (the department wall) | no | yes, but not their own or a manager's | yes |
-| Add someone to a division, as Employee | no | only divisions they are in themselves | yes, any role |
+| Add someone to a company, as Employee | no | only companies they are in themselves | yes, any role |
 | Give any other role, deactivate an agent | no | no | yes (roles on the User page: System Managers) |
 
 HR Manager brings no other access: `can_onboard` (`helpdesk/tasky/permissions.py`) is its own
@@ -20,13 +25,13 @@ person also needs the **Agent** role, as everyone who works in the hub.
 
 ## The steps
 
-1. An admin gives the HR person Agent and HR Manager, and adds them to each division they hire
-   for (Settings → Divisions → People).
+1. An admin gives the HR person Agent and HR Manager, and adds them to each company they hire
+   for (Settings → Companies → People).
 2. IT makes the new employee's Microsoft account; HR makes their Employee record on the ERP
    site with the same email.
-3. HR: Settings → **Invite employees**: the company email, the team, the division, Send invites.
+3. HR: Settings → **Invite employees**: the company email, the team, the company, Send invites.
 4. The new employee opens the email within 3 days and accepts. That makes their User and HD
-   Agent, gives them the team's role and puts them in the division.
+   Agent, gives them the team's role and puts them in the company.
 5. An admin gives any extra role (DM Coordinator, Project Manager, ...), and their project
    manager adds them to projects.
 

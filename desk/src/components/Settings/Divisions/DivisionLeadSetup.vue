@@ -3,7 +3,7 @@
     :title="__('Lead setup')"
     :description="
       __(
-        'The lead departments and Lead Bank referral of {0}, on its own ERP site. A country with no department sends its Lead Bank leads to a waiting list.',
+        'The lead departments and Lead Bank referral on the ERP site, which every company shares; pick {0}\'s people for its departments. A country with no department sends its Lead Bank leads to a waiting list.',
         [divisionName]
       )
     "

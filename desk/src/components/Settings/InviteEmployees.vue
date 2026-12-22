@@ -3,7 +3,7 @@
     :title="__('Invite employees')"
     :description="
       __(
-        'Send new employees an email. When they accept, their account is made and they start in the team and division you pick.'
+        'Send new employees an email. When they accept, their account is made and they start in the company and role, or the team, you pick.'
       )
     "
   >
@@ -22,19 +22,31 @@
               "
             />
             <FormControl
+              v-if="divisionOptions.length > 1"
+              v-model="division"
+              type="select"
+              :label="__('Company')"
+              :options="divisionOptions"
+            />
+            <FormControl
+              v-if="division"
+              v-model="companyRole"
+              type="select"
+              :label="__('Role in the company')"
+              :options="companyRoleOptions"
+              :description="
+                __(
+                  'Their role decides what they open and their team; set roles in Roles & permissions.'
+                )
+              "
+            />
+            <FormControl
+              v-else
               v-model="wall"
               type="select"
               :label="__('Team')"
               :options="TEAMS"
               :description="teamHelp"
-            />
-            <FormControl
-              v-if="divisionOptions.length > 1"
-              v-model="division"
-              type="select"
-              :label="__('Division')"
-              :options="divisionOptions"
-              :description="__('They join it as an Employee.')"
             />
             <div
               v-if="problems.length"
@@ -107,7 +119,7 @@ import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, call, createResource, FormControl, toast } from "frappe-ui";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import LucideMail from "~icons/lucide/mail";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import LucideX from "~icons/lucide/x";
@@ -120,7 +132,14 @@ interface EmployeeInvite {
   name: string;
   email: string;
   division: string | null;
+  division_role: string | null;
   department_wall: string | null;
+}
+
+interface InviteRole {
+  name: string;
+  role_name: string;
+  preset: string | null;
 }
 
 // the walls of Settings → Agents, in HR's words (helpdesk.api.departments.WALL_ROLES)
@@ -147,6 +166,7 @@ const division = ref(
     auth.divisions[0]?.name ??
     ""
 );
+const companyRole = ref("");
 const sending = ref(false);
 const cancelling = ref("");
 const problems = ref<string[]>([]);
@@ -158,13 +178,30 @@ const onboarding = createResource({
 
 const teamHelp = computed(() => TEAM_HELP[wall.value]);
 const divisionOptions = computed(() => [
-  { value: "", label: __("No division") },
+  { value: "", label: __("No company") },
   ...auth.divisions.map((d) => ({ value: d.name, label: d.division_name })),
 ]);
 
+const companyRoles = computed<InviteRole[]>(
+  () => onboarding.data?.roles?.[division.value] ?? []
+);
+const companyRoleOptions = computed(() =>
+  companyRoles.value.map((r) => ({ label: r.role_name, value: r.name }))
+);
+// a company's roles are its own: start on its Employee role, or its first
+watch(companyRoles, (list) => {
+  if (list.some((r) => r.name === companyRole.value)) return;
+  companyRole.value =
+    list.find((r) => r.preset === "Employee")?.name ?? list[0]?.name ?? "";
+});
+
 function inviteDetail(invite: EmployeeInvite) {
+  const role = (onboarding.data?.roles?.[invite.division ?? ""] ?? []).find(
+    (r: InviteRole) => r.name === invite.division_role
+  );
   return [
-    TEAMS.find((t) => t.value && t.value === invite.department_wall)?.label,
+    role?.role_name ??
+      TEAMS.find((t) => t.value && t.value === invite.department_wall)?.label,
     divisionOptions.value.find((d) => d.value && d.value === invite.division)
       ?.label,
   ]
@@ -182,8 +219,9 @@ async function onSubmit() {
   try {
     const r = await call(`${ONBOARDING_API}.invite`, {
       emails: emails.value,
-      wall: wall.value,
+      wall: division.value ? "" : wall.value,
       division: division.value,
+      company_role: division.value ? companyRole.value : "",
     });
     if (r.invited.length) {
       toast.success(__("{0} invited", String(r.invited.length)));

@@ -7,6 +7,10 @@ A Sales Head sees the people on the sales team and manages them on **Sales team*
 (Sales → Team, `/helpdesk/sales-team`): adds an agent to the team, changes which sales roles
 they hold, or removes them from the team.
 
+> **Company members** (docs/companies.md, "Job roles", 2026-12-22): their Presales Executive
+> and Sales Employee come from their company role, so changing those here is refused for them
+> (`sales_team.keep_company_job_roles`); Sales User, which the CRM gives too, still changes here.
+
 ## Who
 
 | Role | What they get |

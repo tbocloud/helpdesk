@@ -1,53 +1,37 @@
-"""Settings → Divisions → ERP sites: each division's ERP site (connection, field and status
-mapping, roles, sync) and the reporting currency, for Super Admins (System Managers and Agent
-Managers; docs/divisions.md, "ERP sites").
+"""Settings → Companies → Lead reporting: the copy of the ERP site's leads the company
+overview counts (field and status mapping, sync) and the reporting currency, for Super
+Admins (System Managers and Agent Managers; docs/companies.md, "Lead reporting").
 
-A source's API secret never leaves the server: the page gets whether one is set and a masked
-hint, and sends a secret only to replace or remove it."""
+Every company is on the one ERP site, the CRM connection's, so there is one setup
+(`HD CRM Source`); its connection is Settings → CRM's."""
 
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Count
 
-from helpdesk.api.chat_settings import mask
 from helpdesk.crm_dashboard.registry import STANDARD_FIELDS, describe, mapped_fields
 from helpdesk.crm_dashboard.sync import enqueue_sync, is_syncing
 from helpdesk.divisions import is_super_admin
-from helpdesk.integrations.crm.client import CRMError
+from helpdesk.integrations.crm.client import CRMClient, CRMError
 
 SETTINGS = "HD CRM Settings"
 SOURCE = "HD CRM Source"
 LEAD = "HD CRM Report Lead"
-SOURCE_USER = "HD CRM Source User"
 SOURCE_FIELDS = (
     "enabled",
     "company_label",
-    "use_crm_connection",
-    "site_url",
-    "api_key",
     "lead_doctype",
-    "currency",
-    "exchange_rate",
     "sync_every",
-    "use_erp_roles",
     *mapped_fields(),
 )
-# a change to these is checked against the source's own lead fields on save
-CHECKED_FIELDS = (
-    "use_crm_connection",
-    "site_url",
-    "api_key",
-    "lead_doctype",
-    *mapped_fields(),
-)
+# a change to these is checked against the ERP site's own lead fields on save
+CHECKED_FIELDS = ("lead_doctype", *mapped_fields())
 SOURCE_HEALTH = (
     "last_sync_status",
     "last_synced_on",
     "last_full_sync_on",
     "leads_synced",
     "last_error",
-    "users_read_on",
-    "users_error",
 )
 HISTORY_DOCTYPES = (SETTINGS, SOURCE)
 HISTORY_LIMIT = 20
@@ -58,7 +42,7 @@ def require_admin():
     if not is_super_admin():
         frappe.throw(
             _(
-                "Only Super Admins (System Managers and Agent Managers) can change ERP sites."
+                "Only Super Admins (System Managers and Agent Managers) can change lead reporting."
             ),
             frappe.PermissionError,
         )
@@ -67,41 +51,23 @@ def require_admin():
 # ---------- the page ----------
 
 
+def setup_name() -> str | None:
+    """The one lead reporting setup, if it has been made."""
+    return frappe.db.get_value(SOURCE, {})
+
+
 @frappe.whitelist()
-def get_sources() -> dict:
-    """The reporting currency, the CRM connection, what a source maps (the registry), and
-    every source in summary with the divisions it serves."""
+def get_reporting() -> dict:
+    """The reporting currency, the CRM connection, what the setup maps (the registry) and
+    the setup itself (None until made)."""
     require_admin()
     crm = frappe.get_cached_doc(SETTINGS)
-    divisions = {}
-    for division, source in frappe.qb.get_query(
-        "HD Division",
-        fields=["division_name", "crm_source"],
-        filters={"crm_source": ["is", "set"]},
-    ).run():
-        divisions.setdefault(source, []).append(division)
+    name = setup_name()
     return {
         "currency": crm.dashboard_currency,
         "crm_connection": {"enabled": bool(crm.enabled), "site_url": crm.site_url},
         "registry": describe(),
-        "sources": [
-            {
-                **source,
-                "running": is_syncing(source.name),
-                "divisions": divisions.get(source.name, []),
-            }
-            for source in frappe.qb.get_query(
-                SOURCE,
-                fields=[
-                    "name",
-                    "enabled",
-                    "use_crm_connection",
-                    "site_url",
-                    *SOURCE_HEALTH,
-                ],
-                order_by="source_name asc",
-            ).run(as_dict=True)
-        ],
+        "source": get_source(name) if name else None,
     }
 
 
@@ -119,13 +85,10 @@ def set_currency(currency: str) -> dict:
 # ---------- data sources ----------
 
 
-@frappe.whitelist()
 def get_source(name: str) -> dict:
-    """A source's settings without its secret, its sync health, and the statuses its copied
-    leads carry with how many leads each (to map them)."""
-    require_admin()
+    """The setup, its sync health, and the statuses its copied leads carry with how many
+    leads each (to map them)."""
     doc = frappe.get_doc(SOURCE, name)
-    secret = doc.get_password("api_secret", raise_exception=False)
     L = frappe.qb.DocType(LEAD)
     statuses = (
         frappe.qb.from_(L)
@@ -140,76 +103,29 @@ def get_source(name: str) -> dict:
         "source_name": doc.source_name,
         **{f: doc.get(f) for f in SOURCE_FIELDS},
         **{f: doc.get(f) for f in SOURCE_HEALTH},
-        "api_secret": {"set": bool(secret), "masked": mask(secret) if secret else ""},
         "status_map": [
             {"status": r.status, "category": r.category, "company": r.company or ""}
             for r in doc.status_map
         ],
         "statuses": statuses,
-        "role_map": [
-            {"erp_role": r.erp_role, "access": r.access} for r in doc.role_map
-        ],
-        "users": source_users(doc.name),
         "running": is_syncing(doc.name),
         "modified": doc.modified,
         "modified_by": doc.modified_by,
     }
 
 
-def source_users(source: str) -> list[dict]:
-    """The site's users as the last sync read them, with whether each has a hub account
-    (matched by email): managers first, then executives, then the rest."""
-    rows = frappe.qb.get_query(
-        SOURCE_USER,
-        fields=["email", "full_name", "enabled", "access", "erp_roles"],
-        filters={"source": source},
-        order_by="full_name asc",
-    ).run(as_dict=True)
-    hub = set(
-        frappe.qb.get_query(
-            "User",
-            fields=["name"],
-            filters={"name": ["in", [r.email for r in rows] or [""]], "enabled": 1},
-        ).run(pluck=True)
-    )
-    rank = {"Manager": 0, "Executive": 1}
-    return sorted(
-        (
-            {
-                "email": r.email,
-                "full_name": r.full_name or r.email,
-                "enabled": r.enabled,
-                "access": r.access or "",
-                "roles": (r.erp_roles or "").splitlines(),
-                "in_hub": r.email in hub,
-            }
-            for r in rows
-        ),
-        key=lambda u: (rank.get(u["access"], 2), not u["enabled"]),
-    )
-
-
 @frappe.whitelist(methods=["POST"])
-def save_source(values: dict, name: str | None = None) -> dict:
-    """Make or change a source. The name is fixed once saved. When the connection or the
-    mapping changes, the mapped fields are checked against the source's own lead fields;
-    a field it doesn't have refuses the save, and an unreachable site saves with a warning."""
+def save_source(values: dict) -> dict:
+    """Make or change the setup. Its name is fixed once saved. When the mapping changes, the
+    mapped fields are checked against the ERP site's own lead fields; a field it doesn't
+    have refuses the save, and an unreachable site saves with a warning."""
     require_admin()
+    name = setup_name()
     doc = frappe.get_doc(SOURCE, name) if name else frappe.new_doc(SOURCE)
     if not name:
-        doc.source_name = (values.get("source_name") or "").strip()
+        doc.source_name = (values.get("source_name") or "").strip() or _("ERP leads")
     before = {f: doc.get(f) for f in CHECKED_FIELDS}
     doc.update({k: v for k, v in values.items() if k in SOURCE_FIELDS})
-    if values.get("api_secret") is not None:
-        doc.api_secret = str(values["api_secret"]).strip()
-    if "role_map" in values:
-        doc.set(
-            "role_map",
-            [
-                {k: row.get(k) for k in ("erp_role", "access")}
-                for row in values["role_map"] or []
-            ],
-        )
     if "status_map" in values:
         doc.set(
             "status_map",
@@ -227,17 +143,17 @@ def save_source(values: dict, name: str | None = None) -> dict:
 
 
 def check_fields(doc) -> str | None:
-    """Refuses the save when a mapped field doesn't fit the source's lead fields. Returns a
-    warning when they couldn't be read."""
+    """Refuses the save when a mapped field doesn't fit the ERP site's lead fields. Returns
+    a warning when they couldn't be read."""
     try:
         fields = doc.client().doctype_fields(doc.lead_doctype)
     except CRMError as e:
         return _("Saved, but the mapped fields couldn't be checked: {0}").format(str(e))
     if not fields:
         frappe.throw(
-            _("{0} has no document type {1}, or its API user may not read it.").format(
-                doc.name, doc.lead_doctype
-            )
+            _(
+                "The ERP site has no document type {0}, or its API user may not read it."
+            ).format(doc.lead_doctype)
         )
     problems = doc.check_remote_fields([*STANDARD_FIELDS, *fields])
     if problems:
@@ -249,20 +165,11 @@ def check_fields(doc) -> str | None:
 
 
 @frappe.whitelist(methods=["POST"])
-def delete_source(name: str) -> dict:
-    """Deletes the source with its copied leads and users; the source's own site is never
-    touched. A division still on it refuses (its link)."""
+def test_source() -> dict:
+    """{ok, message, details}: who the CRM connection's key is on the ERP site, how many
+    leads it may read, and whether the mapped fields fit."""
     require_admin()
-    frappe.delete_doc(SOURCE, name)
-    return {"deleted": name}
-
-
-@frappe.whitelist(methods=["POST"])
-def test_source(name: str) -> dict:
-    """{ok, message, details}: who the key is on the source, how many leads it may read, and
-    whether the mapped fields fit."""
-    require_admin()
-    doc = frappe.get_doc(SOURCE, name)
+    doc = frappe.get_doc(SOURCE, setup_name())
     try:
         client = doc.client()
         user = client.logged_user()
@@ -288,26 +195,26 @@ def test_source(name: str) -> dict:
 
 
 @frappe.whitelist()
-def get_remote_fields(name: str) -> dict:
-    """{ok, fields: [{fieldname, label, fieldtype, options}], message}: the source's lead
+def get_remote_fields(lead_doctype: str = "Lead") -> dict:
+    """{ok, fields: [{fieldname, label, fieldtype, options}], message}: the ERP site's lead
     fields, custom ones included, for the mapping pickers."""
     require_admin()
-    doc = frappe.get_doc(SOURCE, name)
     try:
-        fields = doc.client().doctype_fields(doc.lead_doctype)
+        client = CRMClient.from_settings()
+        fields = client.doctype_fields(lead_doctype)
     except CRMError as e:
         return {"ok": False, "fields": [], "message": str(e)}
     return {"ok": True, "fields": [*STANDARD_FIELDS, *fields], "message": ""}
 
 
 @frappe.whitelist(methods=["POST"])
-def sync_source_now(name: str, full: bool = False) -> dict:
+def sync_source_now(full: bool = False) -> dict:
     """Queue a sync now: changed leads only, or every lead with `full` (which also drops
-    the leads deleted on the source)."""
+    the leads deleted on the ERP site)."""
     require_admin()
-    doc = frappe.get_doc(SOURCE, name)
-    if not doc.enabled:
-        frappe.throw(_("Switch {0} on first.").format(name))
+    name = setup_name()
+    if not (name and frappe.db.get_value(SOURCE, name, "enabled")):
+        frappe.throw(_("Switch lead reporting on first."))
     enqueue_sync(name, full=bool(full))
     return {"queued": True}
 
@@ -317,7 +224,7 @@ def sync_source_now(name: str, full: bool = False) -> dict:
 
 @frappe.whitelist()
 def get_history(doctype: str, name: str) -> dict:
-    """{created_by, created_on, changes: [{at, by, lines}]}: who changed a source or the
+    """{created_by, created_on, changes: [{at, by, lines}]}: who changed the setup or the
     reporting currency, and what, newest first. Secrets show as masked."""
     require_admin()
     if doctype not in HISTORY_DOCTYPES:

@@ -298,7 +298,7 @@ def get_content_team(users: list[str] | str) -> list[str]:
 @frappe.whitelist(methods=["POST"])
 def set_department_wall(user: str, role: str | None = None) -> list[str]:
     """Give an agent one wall role (DM, ERP or Sales Employee), or none (empty role);
-    their other roles stay."""
+    their other roles stay. A company member's wall is their company role's team."""
     _check_can_set_walls()
     role = role or None
     if role and role not in WALL_ROLES:
@@ -306,6 +306,9 @@ def set_department_wall(user: str, role: str | None = None) -> list[str]:
     if not frappe.db.exists("HD Agent", user):
         frappe.throw(_("{0} is not an agent.").format(user), frappe.DoesNotExistError)
     _check_hr_may_change(user)
+    from helpdesk.company_roles import refuse_for_member
+
+    refuse_for_member(user)
     return give_wall(user, role)
 
 

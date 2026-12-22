@@ -23,6 +23,7 @@ from frappe.utils import (
 )
 
 from helpdesk import meeting_ai_minutes, teams_meetings
+from helpdesk.divisions import can_see_division
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import (
     ACCEPTED,
     ASSIGNED,
@@ -1288,9 +1289,14 @@ def can_view_meeting(meeting, user: str | None = None) -> bool:
     project leads and managers (who see the team's meetings). The same rule guards
     the meeting itself (HD Meeting's permission hooks)."""
     user = user or frappe.session.user
-    if meeting.scheduled_by == user or sees_every_meeting(user):
+    if meeting.scheduled_by == user or _email_of(user) in {
+        a.email for a in meeting.attendees
+    }:
         return True
-    if _email_of(user) in {a.email for a in meeting.attendees}:
+    # another company's meeting only for the people in it (docs/companies.md)
+    if not can_see_division(meeting.get("division"), user):
+        return False
+    if sees_every_meeting(user):
         return True
     return bool(
         meeting.reference_doctype

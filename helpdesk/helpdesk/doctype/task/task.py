@@ -8,6 +8,7 @@ from frappe.query_builder.functions import Coalesce
 from frappe.utils import add_days, flt, formatdate, getdate, now, now_datetime, nowdate
 
 from helpdesk.automation import acting_user
+from helpdesk.divisions import project_company, record_company
 from helpdesk.tasky.time_sessions import record_session
 from helpdesk.utils import join_malayalam_signs
 from helpdesk.work_calendar import due_on_working_day
@@ -38,6 +39,7 @@ class Task(Document):
         self.clear_escalation()
         self.unmark_ai_description_when_edited()
         self.mend_pasted_malayalam()
+        self.set_company()
 
     def after_insert(self):
         self.queue_ai_description()
@@ -54,6 +56,15 @@ class Task(Document):
         self.tell_assigner_it_is_done()
         self.refresh_follow_ups()
         self.sync_assignments_with_status()
+
+    def set_company(self):
+        """Its project's company; a new task outside one takes its maker's, and then the
+        company of whoever it is given to (divisions.follow_assignee)."""
+        company = project_company(self.project)
+        if company:
+            self.division = company
+        elif self.is_new() and not self.division:
+            self.division = record_company(people=[frappe.session.user])
 
     def sync_assignments_with_status(self):
         """Finished work leaves the assignees' open ToDos; reopened work comes back to them."""

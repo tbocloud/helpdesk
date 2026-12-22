@@ -7,13 +7,12 @@ from frappe.utils import getdate
 
 from helpdesk import divisions
 from helpdesk.api import weekly_lead_report as api
-from helpdesk.helpdesk.doctype.hd_crm_source.hd_crm_source import HDCRMSource
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.test_utils import (
     FakeWeeklyLeadERP,
+    delete_companies,
     enable_leads,
     hold_commits,
-    make_crm_source,
     make_division,
     make_tasky_user,
     weekly_report_lead,
@@ -32,8 +31,7 @@ class WeeklyLeadReportCase(FrappeTestCase):
         hold_commits(self)
         self.addCleanup(frappe.set_user, "Administrator")
         frappe.set_user("Administrator")
-        for table in ("HD Division", "HD Division Member", "HD CRM Source"):
-            frappe.db.delete(table)
+        delete_companies()
         frappe.db.delete("DefaultValue", {"defkey": divisions.ACTIVE_DEFAULT})
         frappe.clear_cache()
         enable_leads()
@@ -44,7 +42,6 @@ class WeeklyLeadReportCase(FrappeTestCase):
             (IAN, "Ian India"),
         ):
             make_tasky_user(email, name)
-        source = make_crm_source("KSA ERP")
         self.ksa = make_division(
             "KSA",
             "KSA",
@@ -55,7 +52,6 @@ class WeeklyLeadReportCase(FrappeTestCase):
             ],
             country="Saudi Arabia",
             currency="SAR",
-            crm_source=source.name,
             weekly_lead_report=1,
         )
         make_division("IND", "India", members=[(IAN, divisions.DIVISION_SALES_USER)])
@@ -111,7 +107,10 @@ class WeeklyLeadReportCase(FrappeTestCase):
                 ADA: {"CRM-LEAD-1", "CRM-LEAD-2", "CRM-LEAD-3"},
             },
         )
-        client = patch.object(HDCRMSource, "client", return_value=self.erp)
+        client = patch(
+            "helpdesk.integrations.crm.client.CRMClient.from_settings",
+            return_value=self.erp,
+        )
         client.start()
         self.addCleanup(client.stop)
 
@@ -189,6 +188,14 @@ class TestReading(WeeklyLeadReportCase):
         week = self.week_as(SAM, salesperson=SARA)
         self.assertEqual({r["salesperson"] for r in week["rows"]}, {SAM})
         self.assertEqual(week["people"], [])
+
+    def test_another_companys_leads_on_the_one_site_are_left_out(self):
+        self.erp.leads["CRM-LEAD-9"] = weekly_report_lead(
+            "CRM-LEAD-9", "Mumbai Traders", lead_owner=SAM, erp_company="ERP IND"
+        )
+        leads = [r["lead"] for r in self.week_as(ADA)["rows"]]
+        self.assertNotIn("CRM-LEAD-9", leads)
+        self.assertIn("CRM-LEAD-1", leads)
 
     def test_the_division_admin_sees_everyone_and_leads_with_no_owner(self):
         week = self.week_as(ADA)

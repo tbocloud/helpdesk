@@ -3,7 +3,7 @@
     <LayoutHeader
       :title="__('Business overview')"
       :subtitle="
-        __('Leads, sales, quotations and projects across your divisions.')
+        __('Leads, sales, quotations and projects across your companies.')
       "
     >
       <template #right-header>
@@ -52,7 +52,7 @@
           :message="
             noAccess
               ? __(
-                  'It is for Super Admins and the managers of a division. Ask a Super Admin if you need it.'
+                  'It is for Super Admins and the managers of a company. Ask a Super Admin if you need it.'
                 )
               : errorText(overview.error, __('Try again in a minute.'))
           "
@@ -166,7 +166,7 @@
               id="division-compare"
               class="border-b border-outline-gray-2 px-4 py-4 text-base font-semibold text-ink-gray-9"
             >
-              {{ __("Divisions compared") }}
+              {{ __("Companies compared") }}
             </h2>
             <div class="overflow-x-auto">
               <table class="w-full text-sm">
@@ -175,7 +175,7 @@
                     class="h-11 bg-surface-gray-1 text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
                   >
                     <th scope="col" class="pl-4 pr-3 text-left">
-                      {{ __("Division") }}
+                      {{ __("Company") }}
                     </th>
                     <th
                       v-for="column in COMPARE"
@@ -285,7 +285,7 @@ const scopeText = computed(() => {
   const names = data.value.rows.map((r) => r.division_name);
   return names.length > 1
     ? __("Consolidated: {0}", names.join(", "))
-    : __("{0} division only", names[0] || "");
+    : __("{0} company only", names[0] || "");
 });
 
 const COMPARE: ReportColumn[] = [
@@ -312,7 +312,7 @@ const kpis = computed(() => {
   }[] = [
     {
       key: "divisions",
-      label: __("Divisions"),
+      label: __("Companies"),
       value: count(k.divisions),
       icon: LucideBuilding2,
     },
@@ -320,7 +320,7 @@ const kpis = computed(() => {
       key: "employees",
       label: __("Employees"),
       value: count(k.employees),
-      sub: __("Members of these divisions"),
+      sub: __("Members of these companies"),
       icon: LucideUserRound,
     },
     {
@@ -343,7 +343,7 @@ const kpis = computed(() => {
       key: "customers",
       label: __("Customers"),
       value: count(k.customers),
-      sub: __("Enabled, on the ERP sites"),
+      sub: __("Enabled, on the ERP site"),
       icon: LucideBuilding2,
     },
     {
@@ -378,7 +378,7 @@ const kpis = computed(() => {
       key: "pending_activities",
       label: __("Pending activities"),
       value: count(k.pending_activities),
-      sub: __("Open tasks on these divisions' projects"),
+      sub: __("Open tasks on these companies' projects"),
       icon: LucideActivity,
     },
   ];

@@ -65,7 +65,7 @@
           </div>
           <p v-if="data?.available" class="text-sm text-ink-gray-6">
             <template v-if="data.division"
-              >{{ __("{0} division", data.division) }} ·
+              >{{ __("{0} company", data.division) }} ·
             </template>
             <template v-if="data.company">{{ data.company }} · </template>
             {{
@@ -76,7 +76,7 @@
           </p>
         </div>
 
-        <!-- each division keeps its own books, so "All divisions" can't add them up -->
+        <!-- each company keeps its own books, so "All companies" can't add them up -->
         <div
           v-if="data?.available && data.all_divisions"
           class="flex items-start gap-3 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3.5 text-sm text-ink-gray-7"
@@ -88,7 +88,7 @@
           />
           {{
             __(
-              "These are {0}'s figures only, not every division's added up: each division keeps its own accounts. Switch to a division in the menu to see its report.",
+              "These are {0}'s figures only, your default company on the ERP site, not every company's added up: each company keeps its own accounts.",
               data.company || __("the main ERP site")
             )
           }}

@@ -12,7 +12,7 @@ Sales rows say why their numbers are missing. See docs/team-dashboard.md, Sales.
 import frappe
 from frappe import _
 
-from helpdesk.divisions import NoDivisionSiteError, division_client
+from helpdesk.divisions import division_client
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.integrations.crm.leads import API, friendly_error, leads_on
 
@@ -113,8 +113,6 @@ def fetch(start, end, division: str | None = None) -> dict:
     Scoreboard is open to everyone and closes periods at night."""
     try:
         client = division_client(division)
-    except NoDivisionSiteError as e:
-        return unavailable(str(e))
     except CRMError:
         return unavailable(
             _("The ERP site isn't connected. Ask an admin to set up Settings → CRM.")

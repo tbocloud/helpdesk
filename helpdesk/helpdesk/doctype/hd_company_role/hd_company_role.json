@@ -1,0 +1,95 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-21 23:40:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "division",
+  "role_name",
+  "description",
+  "team",
+  "is_super_admin",
+  "preset",
+  "permissions"
+ ],
+ "fields": [
+  {
+   "fieldname": "division",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "HD Division",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "role_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Role name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  },
+  {
+   "description": "The department wall its people get (docs/departments.md).",
+   "fieldname": "team",
+   "fieldtype": "Select",
+   "label": "Team",
+   "options": "\nERP Employee\nDM Employee\nSales Employee"
+  },
+  {
+   "default": "0",
+   "description": "The company's built-in full access role; it can't be changed or deleted.",
+   "fieldname": "is_super_admin",
+   "fieldtype": "Check",
+   "label": "Company Super Admin",
+   "read_only": 1
+  },
+  {
+   "description": "The company role it was made from (HD Division Member's roles); blank for a role made here.",
+   "fieldname": "preset",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Made from",
+   "read_only": 1
+  },
+  {
+   "fieldname": "permissions",
+   "fieldtype": "Table",
+   "label": "Permissions",
+   "options": "HD Company Role Permission"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-22 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Helpdesk",
+ "name": "HD Company Role",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "role_name",
+ "track_changes": 1
+}

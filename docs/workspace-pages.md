@@ -207,7 +207,7 @@ task details, Edit task and the project dashboard show the task controls on it. 
 counts only on the project where the person holds it.
 
 **The Digital Marketing Head has the same powers in every Digital and content calendar
-project** of their divisions without being on its team (2026-12-17: the head follows the
+project** of their companies without being on its team (2026-12-17: the head follows the
 whole team's tasks and gives them out). `is_project_coordinator` and
 `get_coordinated_projects` include them. One power more than a coordinator's: they may give
 a task to someone outside the team, which adds that person to it (`can_bring_in_people`,
@@ -220,7 +220,7 @@ member's My Work. It is apart from `can_see_overview` on purpose: that one also 
 everyone's meetings, the team's timesheets and the tickets' SLA. The Team page lists only
 the DM Employees and DM Coordinators (and the head), never anyone else: not the rest of a
 Digital project's team, and not ERP people, even when the head also holds an admin role
-(Agent Manager, System Manager), leads or manages other projects, or manages a division
+(Agent Manager, System Manager), leads or manages other projects, or manages a company
 (2026-12-18). Picking a project shows that project's DM people. `_team_members` narrows it, so
 Capacity and opening a team member's My Work follow the same list (an admin head may still
 open anyone's My Work by link).

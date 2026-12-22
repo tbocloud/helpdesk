@@ -35,7 +35,7 @@
           :title="__('Where the leads go')"
           :description="
             __(
-              'A number or email that is already on a lead adds a note to that lead instead of a second lead. A project in a division sends its leads to that division\'s ERP site.'
+              'A number or email that is already on a lead adds a note to that lead instead of a second lead.'
             )
           "
         >

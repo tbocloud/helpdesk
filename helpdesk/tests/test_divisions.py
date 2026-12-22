@@ -8,14 +8,13 @@ from helpdesk import content_team, division_overview, divisions
 from helpdesk.api import division_overview as overview_api
 from helpdesk.api import divisions as divisions_api
 from helpdesk.api import leads as leads_api
-from helpdesk.crm_dashboard import sync
-from helpdesk.helpdesk.doctype.hd_crm_source.hd_crm_source import HDCRMSource
 from helpdesk.integrations.crm import leads
 from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.test_utils import (
     FakeCRM,
-    FakeCRMSite,
     FakeERPSales,
+    company_role_named,
+    delete_companies,
     enable_leads,
     hold_commits,
     make_assignment,
@@ -36,8 +35,6 @@ TABLES = (
     "HD Division",
     "HD Division Member",
     "HD CRM Source",
-    "HD CRM Source Role",
-    "HD CRM Source User",
     "HD CRM Report Lead",
 )
 
@@ -50,6 +47,7 @@ class DivisionCase(FrappeTestCase):
         frappe.db.set_value("Project", {"division": ("is", "set")}, "division", None)
         for doctype in ("HD Team", "HD Department"):
             frappe.db.set_value(doctype, {"division": ("is", "set")}, "division", None)
+        delete_companies()
         for table in TABLES:
             frappe.db.delete(table)
         frappe.db.delete("DefaultValue", {"defkey": divisions.ACTIVE_DEFAULT})
@@ -164,20 +162,23 @@ class TestDivisionIsolation(DivisionCase):
 
 
 class TestActiveDivision(DivisionCase):
-    def test_employees_in_several_divisions_dont_switch(self):
+    def test_employees_in_several_divisions_switch_between_them(self):
         self.make_india_and_ksa()
         self.india.append("members", {"user": BOB, "role": divisions.EMPLOYEE})
         self.india.save()
-        # Bob is in India and KSA but manages neither: he works in his first
+        make_division("UAE", "UAE", members=[(CARA, divisions.EMPLOYEE)])
+        # Bob is in India and KSA and manages neither: he starts in his first
         self.assertEqual(divisions.active_division(BOB), "IND")
-        self.assertFalse(divisions.division_info(BOB)["can_switch_division"])
+        self.assertTrue(divisions.division_info(BOB)["can_switch_division"])
         frappe.set_user(BOB)
-        for division in ("KSA", "IND", None):
-            with self.assertRaisesRegex(frappe.PermissionError, "Only Super Admins"):
-                divisions_api.switch_division(division)
-        # a pick saved for him doesn't move him either
-        frappe.defaults.set_user_default(divisions.ACTIVE_DEFAULT, "KSA", BOB)
-        self.assertEqual(divisions.active_division(BOB), "IND")
+        divisions_api.switch_division("KSA")
+        self.assertEqual(divisions.active_division(BOB), "KSA")
+        # never a company he isn't in, nor every company at once
+        with self.assertRaisesRegex(frappe.PermissionError, "can't switch to"):
+            divisions_api.switch_division("UAE")
+        with self.assertRaisesRegex(frappe.PermissionError, "Only Super Admins see"):
+            divisions_api.switch_division(None)
+        self.assertEqual(divisions.active_division(BOB), "KSA")
 
     def test_a_manager_of_several_divisions_switches_between_them(self):
         self.make_india_and_ksa()
@@ -186,9 +187,10 @@ class TestActiveDivision(DivisionCase):
         uae = make_division("UAE", "UAE", members=[(CARA, divisions.EMPLOYEE)])
         info = divisions.division_info(CARA)
         self.assertTrue(info["can_switch_division"])
+        # a company she only works in is one of hers too
         self.assertEqual(
             {d["name"]: d["can_switch"] for d in info["divisions"]},
-            {"IND": True, "KSA": True, uae.name: False},
+            {"IND": True, "KSA": True, uae.name: True},
         )
         self.assertEqual(info["overview_division"], "IND")
 
@@ -196,9 +198,7 @@ class TestActiveDivision(DivisionCase):
         divisions_api.switch_division("KSA")
         self.assertEqual(divisions.active_division(CARA), "KSA")
         self.assertEqual(divisions.division_info(CARA)["overview_division"], "KSA")
-        # not a division she only works in, and not every division at once
-        with self.assertRaisesRegex(frappe.PermissionError, "can't switch to"):
-            divisions_api.switch_division(uae.name)
+        # not every division at once
         with self.assertRaisesRegex(frappe.PermissionError, "Only Super Admins see"):
             divisions_api.switch_division(None)
         self.assertEqual(divisions.active_division(CARA), "KSA")
@@ -220,15 +220,6 @@ class TestActiveDivision(DivisionCase):
         log = divisions_api.get_audit_log()
         self.assertTrue(any("Switched to KSA" in e["lines"][0] for e in log))
 
-    def test_the_workspace_url_picks_the_division(self):
-        self.make_india_and_ksa()
-        self.ksa.db_set("workspace_url", "https://erp.teambackoffice.com")
-        request = frappe._dict(host="erp.teambackoffice.com")
-        with patch.object(frappe.local, "request", request, create=True):
-            self.assertEqual(divisions.active_division(DEV), "KSA")
-            # Ann isn't in KSA, so her own division stays
-            self.assertEqual(divisions.active_division(ANN), "IND")
-
     def test_user_info_lists_only_the_persons_divisions(self):
         self.make_india_and_ksa()
         info = divisions.division_info(ANN)
@@ -245,33 +236,48 @@ class TestActiveDivision(DivisionCase):
         self.assertIsNone(divisions.division_info(ANN)["overview_division"])
 
 
-class TestDivisionLeadsConnection(DivisionCase):
-    def test_leads_go_to_the_active_divisions_erp_site(self):
-        source = make_crm_source("KSA ERP")
+class TestCompanyOnTheERPSite(DivisionCase):
+    def test_every_company_is_on_the_crm_connection(self):
         self.make_india_and_ksa()
-        self.ksa.db_set("crm_source", source.name)
         home = object()
         with patch.object(CRMClient, "from_settings", return_value=home):
-            client = divisions.crm_client(BOB)
-            self.assertIsInstance(client, CRMClient)
-            self.assertEqual(client.base, "https://ksa_erp.example")
-            # all divisions: the CRM connection, as before divisions
-            self.assertIs(divisions.crm_client(DEV), home)
-            # India has no ERP site: the CRM connection's leads are another division's
-            with self.assertRaisesRegex(divisions.NoDivisionSiteError, "no ERP site"):
-                divisions.crm_client(ANN)
-        self.assertFalse(divisions.on_crm_connection(BOB))
-        self.assertFalse(divisions.on_crm_connection(ANN), "never India's copy")
-        self.assertTrue(divisions.on_crm_connection(DEV))
+            for user in (ANN, BOB, DEV):
+                self.assertIs(divisions.crm_client(user), home)
+        self.assertEqual(divisions.active_company(BOB), "ERP KSA")
+        self.assertEqual(divisions.active_company(ANN), "ERP IND")
+        self.assertIsNone(divisions.active_company(DEV), "all companies")
 
-    def test_a_division_without_an_erp_site_keeps_the_leads_page_closed(self):
+    def test_the_lead_copy_is_used_only_outside_a_company(self):
         self.make_india_and_ksa()
-        self.assertEqual(divisions.division_without_site(ANN), "IND")
-        self.assertIsNone(divisions.division_without_site(DEV), "all divisions")
-        frappe.set_user(ANN)
-        with patch.object(leads, "can_use_leads", return_value=True):
-            with self.assertRaisesRegex(frappe.PermissionError, "no ERP site"):
-                leads.require_leads()
+
+        def down():
+            frappe.throw("down", exc=leads.LeadsUnavailableError)
+
+        with patch.object(leads_api.lead_mirror_read, "ready", return_value=True):
+            frappe.set_user(DEV)
+            self.assertEqual(leads_api.read_or_copy(down, lambda: "copy"), "copy")
+            # the copy has no company: India's people would see KSA's leads
+            frappe.set_user(ANN)
+            with self.assertRaises(leads.LeadsUnavailableError):
+                leads_api.read_or_copy(down, lambda: "copy")
+
+    def test_super_admins_pick_an_erp_company(self):
+        self.make_india_and_ksa()
+        erp = FakeCRM()
+        erp.company_rows = [
+            {"name": "ERP IND", "abbr": "IND", "default_currency": "INR"},
+            {"name": "TEAM BACK OFFICE", "abbr": "KSA", "default_currency": "SAR"},
+        ]
+        frappe.set_user(DEV)
+        with patch.object(divisions_api, "crm_client", return_value=erp):
+            answer = divisions_api.get_erp_companies()
+        self.assertEqual(
+            [c["name"] for c in answer["companies"]], ["ERP IND", "TEAM BACK OFFICE"]
+        )
+        self.assertEqual(answer["used"], {"ERP IND": "IND", "ERP KSA": "KSA"})
+        frappe.set_user(CARA)
+        with self.assertRaises(frappe.PermissionError):
+            divisions_api.get_erp_companies()
 
 
 class TestDivisionSettings(DivisionCase):
@@ -280,9 +286,10 @@ class TestDivisionSettings(DivisionCase):
             make_division("india!")
         with self.assertRaisesRegex(frappe.ValidationError, "isn't a time zone"):
             make_division("IND", time_zone="Mars/Olympus")
-        make_division("IND", workspace_url="https://india.teambackoffice.com/")
-        with self.assertRaisesRegex(frappe.ValidationError, "already uses"):
-            make_division("IN2", workspace_url="https://india.teambackoffice.com")
+        make_division("IND", erp_company="TEAM BACK OFFICE")
+        # one hub company per ERP company
+        with self.assertRaises(frappe.UniqueValidationError):
+            make_division("IN2", erp_company="TEAM BACK OFFICE")
         with self.assertRaisesRegex(frappe.ValidationError, "listed twice"):
             make_division(
                 "UAE",
@@ -364,10 +371,8 @@ class TestDivisionOverview(DivisionCase):
         super().setUp()
         self.make_india_and_ksa()
         frappe.db.set_single_value("HD CRM Settings", "dashboard_currency", "INR")
-        self.site = FakeERPSales(customers=7)
-        source = make_crm_source("India ERP")
-        self.india.db_set("crm_source", source.name)
-        client = patch.object(HDCRMSource, "client", lambda doc: self.site)
+        self.site = FakeERPSales(customers={"ERP IND": 7, "ERP KSA": 3})
+        client = patch.object(division_overview, "crm_client", lambda: self.site)
         client.start()
         self.addCleanup(client.stop)
         frappe.cache.delete_keys(division_overview.CACHE_PREFIX)
@@ -389,11 +394,15 @@ class TestDivisionOverview(DivisionCase):
             project.name, "Div late", exp_end_date=add_days(self.today, -2)
         )
         make_assignment("Task", late.name, ANN)
-        self.site.add_quotation("Ordered", 1000, self.today)
-        self.site.add_quotation("Lost", 400, self.today)
+        self.site.add_quotation("Ordered", 1000, self.today, "ERP IND")
+        self.site.add_quotation("Lost", 400, self.today, "ERP IND")
         self.site.add_quotation(
-            "Open", 600, add_days(self.today, -800)
+            "Open", 600, add_days(self.today, -800), "ERP IND"
         )  # out of period
+        # another company's quotation on the same site
+        self.site.add_quotation("Ordered", 50, self.today, "TEAM BACK OFFICE")
+        # KSA hasn't named its ERP company yet
+        self.ksa.db_set("erp_company", None)
 
         frappe.set_user(DEV)
         result = overview_api.get_overview(from_date=str(add_days(self.today, -30)))
@@ -409,7 +418,7 @@ class TestDivisionOverview(DivisionCase):
         self.assertEqual(india["overdue_tasks"], 1)
         self.assertEqual(india["quotation_conversion"], 50.0)
         ksa = next(r for r in result["rows"] if r["name"] == "KSA")
-        # no ERP site: unknown, never zero
+        # no ERP company: unknown, never zero
         self.assertIsNone(ksa["customers"])
         self.assertTrue(ksa["erp_error"])
         ann = next(p for p in result["top_people"] if p["user"] == ANN)
@@ -423,7 +432,7 @@ class TestDivisionOverview(DivisionCase):
         self.assertEqual(result["errors"][0]["division"], "India")
 
     def test_every_report_builds_and_exports(self):
-        self.site.add_quotation("Ordered", 1000, self.today)
+        self.site.add_quotation("Ordered", 1000, self.today, "ERP IND")
         frappe.set_user(DEV)
         keys = [r["key"] for r in overview_api.get_reports()["reports"]]
         self.assertEqual(len(keys), 9)
@@ -435,7 +444,7 @@ class TestDivisionOverview(DivisionCase):
         self.assertTrue(
             frappe.db.exists(
                 "Activity Log",
-                {"subject": ("like", "Exported Division-wise quotations%")},
+                {"subject": ("like", "Exported Company-wise quotations%")},
             )
         )
 
@@ -445,34 +454,24 @@ class TestDivisionSales(DivisionCase):
         super().setUp()
         self.make_india_and_ksa()
         frappe.db.set_single_value("HD CRM Settings", "dashboard_currency", "INR")
-        india = make_crm_source("India ERP")
-        ksa = make_crm_source("KSA ERP")
-        self.india.db_set("crm_source", india.name)
-        self.ksa.db_set("crm_source", ksa.name)
-        frappe.db.set_value("HD CRM Source", india.name, "exchange_rate", 1)
-        self.answers = {
-            india.name: {
-                "activity": {
-                    "currency": "INR",
-                    "people": [
-                        {
-                            "user": ANN,
-                            "full_name": "Ann India",
-                            "won": 2,
-                            "won_value": 5000,
-                            "new": 10,
-                            "calls": 30,
-                            "contacted": 8,
-                            "follow_ups_overdue": 1,
-                        },
-                        {"user": CARA, "full_name": "Cara Admin", "new": 3},
-                    ],
+        self.ksa.db_set("exchange_rate", 20)
+        self.answer = {
+            "people": [
+                {
+                    "user": ANN,
+                    "full_name": "Ann India",
+                    "won": 2,
+                    "won_value": 5000,
+                    "new": 10,
+                    "calls": 30,
+                    "contacted": 8,
+                    "follow_ups_overdue": 1,
                 },
-                "money": {
-                    "totals": {"advances": 1500, "to_collect": 3500, "overdue": 500}
-                },
-            },
-            ksa.name: CRMError("The KSA site didn't answer."),
+                {"user": CARA, "full_name": "Cara Admin", "new": 3},
+                {"user": BOB, "full_name": "Bob Saudi", "won": 1, "won_value": 100},
+                # on the site, in no hub company: counted nowhere
+                {"user": "stranger@example.com", "won": 9, "won_value": 9000},
+            ],
         }
         read = patch.object(division_overview, "read_sales", self.read)
         read.start()
@@ -483,29 +482,32 @@ class TestDivisionSales(DivisionCase):
         targets.start()
         self.addCleanup(targets.stop)
 
-    def read(self, source, start, end, fresh):
-        answer = self.answers[source]
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
+    def read(self, start, end, fresh):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
 
-    def test_sales_money_and_activity_per_division(self):
+    def test_sales_and_activity_per_company_from_its_members(self):
         frappe.set_user(DEV)
         result = overview_api.get_division_sales()
         rows = {r["name"]: r for r in result["divisions"]}
         india = rows["IND"]
         self.assertEqual((india["won_value"], india["target"]), (5000, 10000))
         self.assertEqual((india["calls"], india["new"], india["won"]), (30, 13, 2))
-        self.assertEqual(india["money"]["to_collect"], 3500)
-        # a site that can't answer is named, not counted as zero
-        self.assertTrue(rows["KSA"]["error"])
-        self.assertEqual(result["totals"]["won_value"], 5000)
-        self.assertEqual(result["totals"]["advances"], 1500)
-        # only people who won something are ranked
+        self.assertEqual((rows["KSA"]["won"], rows["KSA"]["won_value"]), (1, 100))
+        # in the reporting currency, KSA at its rate
+        self.assertEqual(result["totals"]["won_value"], 5000 + 100 * 20)
         self.assertEqual(
             [(p["user"], p["division_name"]) for p in result["top_people"]],
-            [(ANN, "India")],
+            [(ANN, "India"), (BOB, "KSA")],
         )
+
+    def test_a_site_that_cant_answer_is_named_for_every_company(self):
+        self.answer = CRMError("The ERP site didn't answer.")
+        frappe.set_user(DEV)
+        result = overview_api.get_division_sales()
+        self.assertTrue(all(r["error"] for r in result["divisions"]))
+        self.assertIsNone(result["totals"]["won_value"])
 
     def test_a_division_admin_sees_their_division_only(self):
         frappe.set_user(CARA)
@@ -520,31 +522,32 @@ class TestDivisionDashboards(DivisionCase):
     def setUp(self):
         super().setUp()
         self.make_india_and_ksa()
-        india = make_crm_source("India ERP")
-        ksa = make_crm_source("KSA ERP")
-        self.india.db_set("crm_source", india.name)
-        self.ksa.db_set("crm_source", ksa.name)
+        source = make_crm_source("ERP leads").name
         today = getdate()
-        for lead, status, category, employee, source in (
+        for lead, status, category, employee, lead_source in (
             ("I1", "Lead", "Open", ANN, "Website"),
             ("I2", "Interested", "Open", ANN, "Cold Calling"),
             ("I3", "Converted", "Converted", CARA, "Website"),
             ("I4", "Do Not Contact", "Lost", CARA, "Website"),
         ):
             make_report_lead(
-                india.name,
+                source,
                 lead,
                 status,
                 category,
                 today,
+                company="ERP IND",
                 employee=employee,
-                lead_source=source,
+                lead_source=lead_source,
                 expected_revenue=100,
             )
-        make_report_lead(ksa.name, "K1", "Lead", "Open", today, employee=BOB)
-        make_report_lead(ksa.name, "K2", "Meeting", "", today, employee=BOB)
+        ksa = {"company": "ERP KSA"}
+        make_report_lead(source, "K1", "Lead", "Open", today, employee=BOB, **ksa)
+        make_report_lead(source, "K2", "Meeting", "", today, employee=BOB, **ksa)
         # out of the period
-        make_report_lead(ksa.name, "K3", "Lead", "Open", add_days(today, -800))
+        make_report_lead(source, "K3", "Lead", "Open", add_days(today, -800), **ksa)
+        # another company of the site, which isn't one of the hub's
+        make_report_lead(source, "X1", "Lead", "Open", today, company="Elsewhere")
 
     def test_every_status_per_division(self):
         frappe.set_user(DEV)
@@ -599,7 +602,7 @@ class TestDivisionDashboards(DivisionCase):
         self.assertEqual(india["admins"], ["Cara Admin"])
         self.assertEqual((india["people"], india["leads"]), (2, 4))
         self.assertEqual((india["active_projects"], india["overdue_tasks"]), (1, 1))
-        self.assertEqual(india["site"]["name"], "India ERP")
+        self.assertEqual(india["site"]["name"], "ERP leads")
         self.assertEqual(cards["KSA"]["admins"], [])
         # a manager gets only their own division's card
         frappe.set_user(CARA)
@@ -625,45 +628,11 @@ class TestDivisionDashboards(DivisionCase):
             overview_api.get_division_dashboard("KSA")
 
 
-class TestDivisionSiteRoles(DivisionCase):
-    """A division whose ERP site decides access (docs/divisions.md): KSA's site makes Ann a
-    Sales Manager (she is a member of India only) and Bob, its Sales Executive, a Sales User.
-    """
-
-    def setUp(self):
-        super().setUp()
-        self.make_india_and_ksa()
-        self.site = FakeCRMSite()
-        client = patch.object(HDCRMSource, "client", lambda doc: self.site)
-        client.start()
-        self.addCleanup(client.stop)
-        self.site.add_user(ANN, "Sales Manager")
-        self.site.add_user(BOB, "Sales User")
-        self.ksa.db_set("crm_source", make_crm_source("KSA ERP", use_erp_roles=1).name)
-        sync.run_job("KSA ERP")
-
-    def test_the_sites_managers_and_the_division_admins_see_its_overview(self):
-        self.assertEqual(divisions.overview_divisions(ANN), ["KSA"])
-        self.assertEqual(divisions.overview_divisions(BOB), [], "an executive there")
-        self.assertEqual(divisions.overview_divisions(CARA), ["IND"], "India unchanged")
-        self.assertEqual(divisions.overview_divisions(DEV), ["IND", "KSA"])
-
-    def test_the_leads_page_needs_a_sales_role_on_the_divisions_site(self):
-        self.assertIsNone(divisions.leads_closed_by_site(BOB))
-        self.site.add_user(BOB, "Employee")
-        sync.run_job("KSA ERP")
-        self.assertEqual(divisions.leads_closed_by_site(BOB), "KSA ERP")
-        self.assertIsNone(divisions.leads_closed_by_site(ANN), "India is not narrowed")
-        frappe.set_user(BOB)
-        with patch.object(leads, "can_use_leads", return_value=True):
-            with self.assertRaisesRegex(frappe.PermissionError, "no sales role"):
-                leads.require_leads()
-
-
 class TestDivisionSalesRoles(DivisionCase):
-    """Division Admins and Division Sales Users get their role on the division's ERP site,
-    whose lead rules decide what they see: a Sales Manager every lead, a Sales User their
-    own. Ann is a Sales Manager on India's site, Cara (India's Division Admin) a Sales User
+    """Every member gets their company on the ERP site (a User Permission on Company), and
+    Division Admins and Division Sales Users their sales role there, whose lead rules decide
+    which of the company's leads they see: a Sales Manager every one, a Sales User their
+    own. Ann is a Sales Manager on the site, Cara (India's Division Admin) a Sales User
     there and Bob has no user there."""
 
     def setUp(self):
@@ -678,10 +647,9 @@ class TestDivisionSalesRoles(DivisionCase):
                 {"name": CARA, "roles": [{"role": "Sales User"}]},
             ]
         )
-        client = patch.object(HDCRMSource, "client", lambda doc: self.erp)
+        client = patch.object(CRMClient, "from_settings", lambda *a, **k: self.erp)
         client.start()
         self.addCleanup(client.stop)
-        self.source = make_crm_source("India ERP")
 
     def roles(self, user):
         return {r["role"] for r in self.erp.users[user]["roles"]}
@@ -691,14 +659,22 @@ class TestDivisionSalesRoles(DivisionCase):
             "IND", [{"user": u, "role": r} for u, r in members]
         )
 
-    def test_giving_the_division_its_site_makes_its_admin_a_sales_manager(self):
-        result = divisions_api.save_division({"crm_source": self.source.name}, "IND")
+    def test_a_new_erp_company_gives_every_member_its_company(self):
+        result = divisions_api.save_division({"erp_company": "ERP India"}, "IND")
         self.assertEqual(result["erp_problems"], [])
         self.assertEqual(self.roles(CARA), {"Sales User", "Sales Manager"})
         self.assertEqual(self.roles(ANN), {"Sales Manager", "Blogger"}, "an employee")
+        self.assertEqual(
+            sorted(self.erp.company_calls),
+            [
+                (ANN, "-ERP IND"),
+                (ANN, "ERP India"),
+                (CARA, "-ERP IND"),
+                (CARA, "ERP India"),
+            ],
+        )
 
     def test_a_division_sales_user_keeps_only_their_own_leads(self):
-        self.india.db_set("crm_source", self.source.name)
         result = self.set_india_members(
             (ANN, divisions.DIVISION_SALES_USER), (CARA, divisions.DIVISION_ADMIN)
         )
@@ -710,18 +686,55 @@ class TestDivisionSalesRoles(DivisionCase):
         )
 
     def test_every_save_sets_whoever_isnt_right_on_the_site_yet(self):
-        self.india.db_set("crm_source", self.source.name)
-        # Cara was Division Admin before the site was set: the next save fixes her
+        # Cara isn't a Sales Manager on the site yet: the save fixes her
         self.set_india_members(
             (ANN, divisions.EMPLOYEE), (CARA, divisions.DIVISION_ADMIN)
         )
         self.assertEqual(self.erp.role_calls, [(CARA, "Sales Manager")])
         # already right there: nothing is written again
-        self.set_india_members((CARA, divisions.DIVISION_ADMIN))
+        self.set_india_members(
+            (ANN, divisions.EMPLOYEE), (CARA, divisions.DIVISION_ADMIN)
+        )
         self.assertEqual(self.erp.role_calls, [(CARA, "Sales Manager")])
 
+    def test_who_leaves_their_only_company_loses_it_and_the_sales_roles(self):
+        result = self.set_india_members((CARA, divisions.DIVISION_ADMIN))
+        self.assertEqual(result["erp_problems"], [])
+        self.assertIn((ANN, "-ERP IND"), self.erp.company_calls)
+        # with no User Permission on Company left the site would show her every company
+        self.assertEqual(self.roles(ANN), {"Blogger"})
+
+    def test_a_division_admin_moved_to_employee_keeps_the_company_not_sales_manager(
+        self,
+    ):
+        self.set_india_members(
+            (ANN, divisions.EMPLOYEE), (CARA, divisions.DIVISION_ADMIN)
+        )
+        self.set_india_members((ANN, divisions.EMPLOYEE), (CARA, divisions.EMPLOYEE))
+        self.assertNotIn((CARA, "-ERP IND"), self.erp.company_calls)
+        self.assertEqual(self.roles(CARA), {"Sales User"})
+
+    def test_who_is_still_in_another_company_keeps_what_that_one_gives(self):
+        self.ksa.append("members", {"user": CARA, "role": divisions.DIVISION_ADMIN})
+        self.ksa.save(ignore_permissions=True)
+        self.erp.users[CARA]["roles"] = [{"role": "Sales Manager"}]
+        self.set_india_members((ANN, divisions.EMPLOYEE))
+        self.assertIn((CARA, "-ERP IND"), self.erp.company_calls)
+        self.assertNotIn((CARA, "-ERP KSA"), self.erp.company_calls)
+        self.assertEqual(self.roles(CARA), {"Sales Manager"})
+
+    def test_a_new_erp_company_takes_the_old_one_away(self):
+        divisions_api.save_division({"erp_company": "ERP India"}, "IND")
+        self.assertIn((ANN, "-ERP IND"), self.erp.company_calls)
+        self.assertIn((CARA, "-ERP IND"), self.erp.company_calls)
+        self.assertIn("Sales Manager", self.roles(CARA), "still India's admin")
+
+    def test_deleting_a_company_takes_it_away_on_the_site(self):
+        result = divisions_api.delete_division("KSA")
+        self.assertEqual(result["erp_problems"], [])
+        self.assertIn((BOB, "-ERP KSA"), self.erp.company_calls)
+
     def test_what_the_site_cant_do_is_reported_per_person(self):
-        self.india.db_set("crm_source", self.source.name)
         self.erp.users[ANN]["roles"].append({"role": "System Manager"})
         result = self.set_india_members(
             (ANN, divisions.DIVISION_SALES_USER),
@@ -730,19 +743,19 @@ class TestDivisionSalesRoles(DivisionCase):
         )
         problems = result["erp_problems"]
         self.assertEqual(len(problems), 2)
-        self.assertIn("System Manager on India ERP", problems[0])
-        self.assertIn("Bob Saudi has no enabled user on India ERP", problems[1])
+        self.assertIn("System Manager on the ERP site", problems[0])
+        self.assertIn("Bob Saudi has no enabled user on the ERP site", problems[1])
         self.assertEqual(frappe.db.count("HD Division Member", {"parent": "IND"}), 3)
 
-    def test_without_a_site_nothing_is_sent(self):
+    def test_without_an_erp_company_nothing_is_sent(self):
+        self.india.db_set("erp_company", None)
         result = self.set_india_members((ANN, divisions.DIVISION_SALES_USER))
         self.assertEqual(result["erp_problems"], [])
-        self.assertEqual(self.erp.role_calls, [])
+        self.assertEqual((self.erp.role_calls, self.erp.company_calls), ([], []))
 
     def test_the_two_roles_open_the_leads_page_in_their_division(self):
         make_team("Leads Only Team", [])
         enable_leads(teams=("Leads Only Team",))
-        self.india.db_set("crm_source", self.source.name)
         self.assertFalse(leads.can_use_leads(ANN), "an employee outside the team")
         self.set_india_members(
             (ANN, divisions.DIVISION_SALES_USER), (CARA, divisions.DIVISION_ADMIN)
@@ -752,7 +765,6 @@ class TestDivisionSalesRoles(DivisionCase):
         self.assertFalse(leads.can_use_leads(BOB), "a Sales Executive in KSA")
 
     def test_the_two_roles_get_the_sales_screens_as_manager_or_salesperson(self):
-        self.india.db_set("crm_source", self.source.name)
         self.set_india_members(
             (ANN, divisions.DIVISION_SALES_USER), (CARA, divisions.DIVISION_ADMIN)
         )
@@ -781,7 +793,6 @@ class TestDivisionSalesRoles(DivisionCase):
         )
 
     def test_the_two_roles_get_the_sales_area_of_the_sidebar(self):
-        self.india.db_set("crm_source", self.source.name)
         self.assertFalse(content_team.in_sales(ANN), "before they are given a role")
         self.set_india_members(
             (ANN, divisions.DIVISION_SALES_USER), (CARA, divisions.DIVISION_ADMIN)
@@ -794,7 +805,6 @@ class TestDivisionSalesRoles(DivisionCase):
         from helpdesk.api import leads as leads_api
 
         enable_leads()
-        self.india.db_set("crm_source", self.source.name)
         self.set_india_members((CARA, divisions.DIVISION_ADMIN))
         self.erp.lead_answers.update(
             save_lead_department={"name": "KSA"}, save_referral_settings={"ok": True}
@@ -802,7 +812,7 @@ class TestDivisionSalesRoles(DivisionCase):
         frappe.set_user(CARA)
         leads_api.save_lead_department({"department_name": "KSA", "members": [CARA]})
         lead_bank_api.save_referral_settings({"regions": [], "cap": 0})
-        # sent to India's own site as Cara, who is its Sales Manager: that site decides
+        # sent to the ERP site as Cara, who is a Sales Manager there: the site decides
         sent = [(name, kw["acting_user"]) for name, _, kw in self.erp.lead_calls]
         self.assertEqual(
             sent, [("save_lead_department", CARA), ("save_referral_settings", CARA)]
@@ -811,7 +821,7 @@ class TestDivisionSalesRoles(DivisionCase):
 
 
 class TestDivisionAgents(DivisionCase):
-    """A division's admins see its agents and bring people into it (docs/divisions.md,
+    """A division's admins see its agents and bring people into it (docs/companies.md,
     "Agents of a division"): Cara runs India, Ann works in it, Bob in KSA."""
 
     NEW = "new.division.agent@example.com"
@@ -852,9 +862,10 @@ class TestDivisionAgents(DivisionCase):
         self.assertEqual(result["invited"], [self.NEW])
         invitation = frappe.get_doc("User Invitation", {"email": self.NEW})
         self.assertEqual([r.role for r in invitation.roles], ["Agent"])
+        # the company rule named is given as its ready-made company role
         self.assertEqual(
             (invitation.division, invitation.division_role),
-            ("IND", divisions.DIVISION_SALES_USER),
+            ("IND", company_role_named("IND", "Sales User")),
         )
         pending = divisions_api.get_division_agents("IND")["invites"]
         self.assertEqual([i["email"] for i in pending], [self.NEW])
@@ -902,3 +913,100 @@ class TestDivisionAgents(DivisionCase):
         # no division_invite flag: Cara holds no inviting role of her own
         with self.assertRaisesRegex(frappe.ValidationError, "not an allowed role"):
             invitation.insert(ignore_permissions=True)
+
+
+class TestCompanyOnTheERPSiteCalls(DivisionCase):
+    """The person's active company goes with TBO Smart's lead and report calls as
+    `erp_company`, so the ERP site answers for that company only."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_india_and_ksa()
+        self.erp = FakeCRM()
+        client = patch.object(CRMClient, "from_settings", lambda *a, **k: self.erp)
+        client.start()
+        self.addCleanup(client.stop)
+
+    def sent(self):
+        return self.erp.lead_calls[-1][2]
+
+    def test_lead_and_report_calls_carry_the_active_company(self):
+        frappe.set_user(CARA)
+        leads.call("get_overview")
+        self.assertEqual(self.sent()["erp_company"], "ERP IND")
+        leads.call("get_finance_report", api="tbo_smart.api.hub_reports")
+        self.assertEqual(self.sent()["erp_company"], "ERP IND")
+
+    def test_other_apis_and_all_companies_send_none(self):
+        frappe.set_user(CARA)
+        leads.call("get_proposal", api="tbo_smart.api.hub_proposals")
+        self.assertNotIn("erp_company", self.sent())
+        frappe.set_user("Administrator")
+        leads.call("get_overview")
+        self.assertNotIn("erp_company", self.sent(), "All companies")
+
+    def test_a_caller_naming_the_company_keeps_it_none_included(self):
+        frappe.set_user(CARA)
+        leads.call("create_lead", erp_company="ERP KSA")
+        self.assertEqual(self.sent()["erp_company"], "ERP KSA")
+        leads.call("create_lead", erp_company=None)
+        self.assertNotIn("erp_company", self.sent())
+
+
+class TestCompanySettingsReachItsPeople(DivisionCase):
+    """A company's time zone and language become its people's, unless they chose their
+    own; its rate to the reporting currency can come from the ERP site each day."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_india_and_ksa()
+        system = frappe.utils.get_system_timezone()
+        frappe.db.set_value("User", ANN, {"time_zone": system, "language": "en"})
+        frappe.db.set_value("User", CARA, "time_zone", "Europe/London")
+
+    def zone(self, user):
+        return frappe.db.get_value("User", user, "time_zone")
+
+    def test_people_on_the_default_take_the_companys_time_zone_and_language(self):
+        self.india.update({"time_zone": "Asia/Dubai", "language": "ar"})
+        self.india.save(ignore_permissions=True)
+        self.assertEqual(self.zone(ANN), "Asia/Dubai")
+        self.assertEqual(frappe.db.get_value("User", ANN, "language"), "ar")
+        self.assertEqual(self.zone(CARA), "Europe/London", "her own choice")
+        # following the company: a new time zone reaches her too
+        self.india.time_zone = "Asia/Riyadh"
+        self.india.save(ignore_permissions=True)
+        self.assertEqual(self.zone(ANN), "Asia/Riyadh")
+        self.assertEqual(self.zone(CARA), "Europe/London")
+
+    def rates(self, answer):
+        frappe.db.set_single_value("HD CRM Settings", "dashboard_currency", "INR")
+        erp = FakeCRM()
+        erp.lead_answers["get_exchange_rate"] = answer
+        with patch.object(CRMClient, "from_settings", lambda *a, **k: erp):
+            from helpdesk.helpdesk.doctype.hd_division.hd_division import (
+                update_exchange_rates,
+            )
+
+            update_exchange_rates()
+        return erp
+
+    def test_the_rate_comes_from_the_erp_site_each_day(self):
+        erp = self.rates(22.15)
+        self.assertEqual(
+            frappe.db.get_value("HD Division", "KSA", "exchange_rate"), 22.15
+        )
+        self.assertEqual(frappe.db.get_value("HD Division", "IND", "exchange_rate"), 1)
+        self.assertEqual(
+            [p for name, _, p in erp.lead_calls if name == "get_exchange_rate"],
+            [{"from_currency": "SAR", "to_currency": "INR"}],
+            "only SAR: INR is the reporting currency",
+        )
+
+    def test_a_typed_rate_stays_and_a_missing_one_changes_nothing(self):
+        self.ksa.db_set("exchange_rate", 21)
+        self.rates(0)
+        self.assertEqual(frappe.db.get_value("HD Division", "KSA", "exchange_rate"), 21)
+        self.ksa.db_set("rate_from_erp", 0)
+        self.rates(25)
+        self.assertEqual(frappe.db.get_value("HD Division", "KSA", "exchange_rate"), 21)

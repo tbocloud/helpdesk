@@ -5,13 +5,13 @@
       :subtitle="
         card
           ? [card.country, card.currency].filter(Boolean).join(' · ')
-          : __('Division dashboard')
+          : __('Company dashboard')
       "
     >
       <template #right-header>
         <Button
           size="md"
-          :label="__('All divisions')"
+          :label="__('All companies')"
           :route="{ name: 'DivisionsHome', query: periodQuery }"
         >
           <template #prefix>
@@ -61,8 +61,8 @@
           :icon="noAccess ? LucideLock : LucideCircleAlert"
           :title="
             noAccess
-              ? __('This division isn\'t yours to see')
-              : __('Couldn\'t load the division')
+              ? __('This company isn\'t yours to see')
+              : __('Couldn\'t load the company')
           "
           :message="
             noAccess
@@ -73,7 +73,7 @@
           "
         >
           <Button
-            :label="noAccess ? __('Back to divisions') : __('Try again')"
+            :label="noAccess ? __('Back to companies') : __('Try again')"
             @click="
               noAccess ? router.push({ name: 'DivisionsHome' }) : dash.reload()
             "
@@ -108,7 +108,7 @@
         </div>
 
         <template v-else-if="card && data">
-          <!-- who runs it and how its ERP site stands -->
+          <!-- who runs it and how its lead copy stands -->
           <section
             :aria-label="__('Profile')"
             class="flex flex-wrap gap-x-6 gap-y-2 rounded-xl border border-outline-gray-2 bg-surface-base px-5 py-3.5 text-p-sm text-ink-gray-7"
@@ -126,16 +126,7 @@
                 :class="fact.ink || 'text-ink-gray-6'"
                 aria-hidden="true"
               />
-              <a
-                v-if="fact.href"
-                :href="fact.href"
-                target="_blank"
-                rel="noopener"
-                class="truncate text-brand-ink underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-              >
-                {{ fact.text }}
-              </a>
-              <span v-else class="truncate">{{ fact.text }}</span>
+              <span class="truncate">{{ fact.text }}</span>
             </span>
           </section>
 
@@ -189,7 +180,7 @@
               >
                 {{
                   __(
-                    "No ERP site yet, so no leads. A Super Admin sets it in Settings → Divisions."
+                    "No ERP company or lead reporting yet, so no leads. A Super Admin sets them in Settings → Companies."
                   )
                 }}
               </p>
@@ -276,7 +267,7 @@
                 v-if="!data.people.length"
                 class="px-5 py-10 text-center text-p-sm text-ink-gray-6"
               >
-                {{ __("No one is in this division yet.") }}
+                {{ __("No one is in this company yet.") }}
               </p>
               <div v-else class="overflow-x-auto">
                 <table class="w-full text-sm">
@@ -313,7 +304,7 @@
                             <span
                               class="block truncate text-p-xs font-normal text-ink-gray-6"
                             >
-                              {{ p.role }}
+                              {{ roleLabel(p.role) }}
                             </span>
                           </span>
                         </span>
@@ -358,7 +349,7 @@
               >
                 {{
                   __(
-                    "No open projects in this division. Projects join it in Settings → Divisions."
+                    "No open projects in this company. Projects join it in Settings → Companies."
                   )
                 }}
               </p>
@@ -462,7 +453,7 @@ import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideCircleX from "~icons/lucide/circle-x";
 import LucideClock from "~icons/lucide/clock";
 import LucideDatabase from "~icons/lucide/database";
-import LucideExternalLink from "~icons/lucide/external-link";
+import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideFolderOpen from "~icons/lucide/folder-open";
 import LucideLanguages from "~icons/lucide/languages";
 import LucideListTodo from "~icons/lucide/list-todo";
@@ -475,7 +466,12 @@ import LucideUsers from "~icons/lucide/users";
 import DivisionFilters from "./DivisionFilters.vue";
 import GroupLabel from "./LeadGroupLabel.vue";
 import { formatValue } from "./chartLook";
-import { OVERVIEW_API, siteHealth, type DivisionCard } from "./divisions";
+import {
+  OVERVIEW_API,
+  roleLabel,
+  siteHealth,
+  type DivisionCard,
+} from "./divisions";
 import { GROUP_LOOK, type LeadGroup, type LeadStatusData } from "./leadStatus";
 import { useDivisionFilters } from "./useDivisionFilters";
 
@@ -485,10 +481,9 @@ interface DashboardData {
   card: DivisionCard;
   profile: {
     status: string;
-    workspace_url: string | null;
     time_zone: string | null;
     language: string | null;
-    crm_source: string | null;
+    erp_company: string | null;
   };
   people: {
     user: string;
@@ -562,7 +557,7 @@ const card = computed(() => data.value?.card);
 const noAccess = computed(() => dash.error?.exc_type === "PermissionError");
 
 usePageMeta(() => ({
-  title: card.value?.division_name || __("Division dashboard"),
+  title: card.value?.division_name || __("Company dashboard"),
 }));
 
 const count = (v: number | null) => formatValue("count", v, null);
@@ -570,20 +565,19 @@ const count = (v: number | null) => formatValue("count", v, null);
 const facts = computed(() => {
   const c = card.value!;
   const p = data.value!.profile;
-  const health = siteHealth(c.site);
+  const health = siteHealth(c);
   const list: {
     key: string;
     icon: Component;
     text: string;
     ink?: string;
-    href?: string;
   }[] = [
     {
       key: "admins",
       icon: LucideShieldUser,
       text: c.admins.length
         ? __("Run by {0}", c.admins.join(", "))
-        : __("No Division Admin yet"),
+        : __("No Company Admin yet"),
     },
     {
       key: "site",
@@ -598,13 +592,8 @@ const facts = computed(() => {
   if (p.language) {
     list.push({ key: "lang", icon: LucideLanguages, text: p.language });
   }
-  if (p.workspace_url) {
-    list.push({
-      key: "url",
-      icon: LucideExternalLink,
-      text: p.workspace_url,
-      href: p.workspace_url,
-    });
+  if (p.erp_company) {
+    list.push({ key: "erp", icon: LucideBuilding2, text: p.erp_company });
   }
   return list;
 });
@@ -625,7 +614,7 @@ const kpis = computed(() => {
       key: "people",
       label: __("People"),
       value: count(c.people),
-      sub: __("Members of the division"),
+      sub: __("Members of the company"),
       icon: LucideUsers,
     },
     {
@@ -718,7 +707,7 @@ const units = computed(() => [
     label: __("Teams"),
     items: data.value?.teams || [],
     empty: __(
-      "No teams yet. A Super Admin moves them in Settings → Divisions."
+      "No teams yet. A Super Admin moves them in Settings → Companies."
     ),
   },
   {

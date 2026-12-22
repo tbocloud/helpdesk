@@ -48,8 +48,9 @@ leads or any money except your own.
    Bank)**. Defaults: India 2%, UAE 3%, KSA 3%, cap 25,000 per lead.
 4. **Departments per region.** India goes to the department called **TBO** until you pick another.
    Make the **UAE** and **KSA** departments in Settings → CRM → Lead departments when those teams
-   exist, then pick them in the same Referral card. In a division with its own ERP site, its
-   Division Admin does both in Settings → Central administration → **Lead setup**. Until then
+   exist, then pick them in the same Referral card. A Company Admin can do both for their
+   active company in Settings → Central administration → **Lead setup** (saved on the one ERP
+   site, so every company shares them). Until then
    those leads wait in a list on the Team page and the Sales Managers and TBO Management are
    notified.
 5. **Managers' dashboard:** Lead Bank → Team (Sales Manager, System Manager, TBO Management).
@@ -75,7 +76,7 @@ leads or any money except your own.
 - **Who sees the links:** the whole **Sales** area of the sidebar, and the Home page's Add a lead
   button, show only for people in sales: `helpdesk.content_team.in_sales`, in `get_user` as
   `in_sales` (Sales User, Sales Manager, Sales Head, Presales Executive, Sales Employee, a
-  Division Admin or Division Sales User of their active division, and System Managers). Others
+  Company Admin or Company Sales User of their active company, and System Managers). Others
   keep the Lead Bank itself (the routes, the phone shortcut), but no longer see it in the menu:
   it is not their work.
 - **The phone:** the photo inputs use `accept="image/*" capture="environment"` (the camera) and a

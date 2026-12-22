@@ -5,16 +5,16 @@ update it with every change.
 
 The KSA sales team reported their week in an Excel sheet: one row per lead, with the company,
 contact, requirement, whether it was quoted, its chances, the visits that week, a follow-up
-plan and remarks. **Sales → Lead report** is that sheet in the hub, for the divisions that
+plan and remarks. **Sales → Lead report** is that sheet in the hub, for the companies that
 keep it (KSA). It is a report, not a visit log (owner, 2026-11-25), with filters; it was
 called *Weekly lead report* until the owner renamed it (2026-11-26). The code keeps the
 `weekly_lead_report` names.
 
 ## Why it works this way
 
-- **Everything is on the lead, on the KSA ERP site** (erp.teambackoffice.com). The owner asked
-  for the sheet's fields on the Lead, for KSA only; the KSA site is KSA's alone, so fields made
-  there are KSA's only. The hub keeps nothing: the report reads and writes the leads.
+- **Everything is on the lead, on the ERP site** (the CRM connection, which holds every
+  company since 2026-12-21, docs/companies.md). The owner asked for the sheet's fields on the
+  Lead, for KSA. The hub keeps nothing: the report reads and writes the leads.
 - **A row is a lead created or updated in the period** (owner's choice, 2026-11-25; the
   period filter replaced the week picker on 2026-11-26). Filling in a lead's visits or
   remarks updates it, so it shows that day. Changing a lead from an older period's report
@@ -22,18 +22,18 @@ called *Weekly lead report* until the owner renamed it (2026-11-26). The code ke
   tomorrow, so it would always be empty.
 - **No salesperson column**: the template has none (owner, 2026-11-26). Managers still pick
   one salesperson's leads with the Salesperson filter.
-- **What the lead already had is reused**: Designation is `job_title`, Requirement the KSA
+- **What the lead already had is reused**: Designation is `job_title`, Requirement the
   site's Lead Segment, Remarks the lead's *Comment*.
-- **Switched on per division, not by name.** A Super Admin ticks *Weekly lead report* on the
-  division (Settings → Divisions → the division's profile, under ERP site; labelled *Lead
-  report*). Only KSA keeps it.
+- **Switched on per company, not by name.** A Super Admin ticks *Lead report* on the company
+  (Settings → Companies → the company's profile; it needs an ERP company). Only KSA keeps it.
 - **A week runs Sunday to Saturday** (This week, Last week, and the period when none is given):
   KSA works Sunday to Thursday (`week_start`).
 
-## On the KSA ERP site
+## On the ERP site
 
-Custom Fields made directly on erp.teambackoffice.com on 2026-11-25 through the hub's API key
-(the owner's choice over shipping them in `tbo_ksa`), so they are in no app's source:
+Custom Fields made directly on the then KSA site (erp.teambackoffice.com) on 2026-11-25 through
+the hub's API key (the owner's choice over shipping them in `tbo_ksa`), so they are in no app's
+source. The report now reads the one ERP site, whose Lead must have them:
 
 | Lead field | Type | Where |
 | --- | --- | --- |
@@ -46,22 +46,24 @@ before anything was logged, when the owner asked for a report instead.
 
 ## Who sees what
 
-The page opens (`weekly_lead_report.report_division`) when the person's **active division**
-keeps the report, they are its member (or a Super Admin), and its Leads are open to them
-(`can_use_leads`, the division has an ERP site, the site gives them a sales role).
+The page opens (`weekly_lead_report.report_division`) when the person's **active company**
+keeps the report, they are its member (or a Super Admin), and Leads are open to them
+(`can_use_leads`).
 `get_user` sends it as `has_weekly_lead_report`: the Sales menu item and the route follow it.
 
 | Who | Sees | Changes |
 | --- | --- | --- |
-| A salesperson (Division Sales User, or any other member with Leads) | the leads they own | the sheet fields of their leads |
-| Division managers (`overview_divisions`: Group Admin, Division Admin, Division Manager, Sales Manager, Project Manager) and Super Admins | every owner's rows, or one person's (Salesperson filter); leads with no owner as *No owner* | the sheet fields of the leads the site shows them |
+| A salesperson (Company Sales User, or any other member with Leads) | the leads they own | the sheet fields of their leads |
+| Company managers (`overview_divisions`: Group Admin, Company Admin, Company Manager, Sales Manager, Project Manager) and Super Admins | every owner's rows, or one person's (Salesperson filter); leads with no owner as *No owner* | the sheet fields of the leads the site shows them |
 
 - **Every write first reads the lead on the ERP site as the person** (`get_lead` with
   `acting_user`), so only a lead the site shows them is changed. The write itself goes with
   the hub's key (the site's Administrator), since TBO Smart's `update_lead` takes only its
   own fields; the lead's *Last modified by* shows that user.
-- **Reading** goes with the hub's key: the period's leads (`modified` in it, `lead_owner`
-  the salesperson for a salesperson) and their quotations.
+- **Reading** goes with the hub's key (`division_client`, the CRM connection): the period's
+  leads (`modified` in it, `company` the company's ERP company, `lead_owner` the salesperson
+  for a salesperson) and their quotations. The key sees every company, so the company filter
+  is what keeps a manager's *Everyone* to their company's leads.
 - The server enforces all of this; the page only hides what isn't theirs.
 
 ## The columns
@@ -82,7 +84,7 @@ keeps the report, they are its member (or a Super Admin), and its Leads are open
 | Future Follow-up Plan | `custom_follow_up_plan` |
 | Remarks | The lead's `custom_comment`, as plain text (written back escaped, lines as `<br>`) |
 
-A division that keeps the report must have these fields on its site's Lead (KSA's has them).
+The ERP site's Lead must have these fields for a company to keep the report.
 
 ## The page
 
@@ -126,9 +128,9 @@ For the people the report is open to (`has_weekly_lead_report`, so KSA only):
 ## Excel
 
 `export_report` sends the rows as the page shows them (the same period and filters) in the
-template's columns and order, titled *Lead report*, with the division, the dates, whose rows
+template's columns and order, titled *Lead report*, with the company, the dates, whose rows
 they are and the filters used above the table (`lead-report-<from>-to-<to>.xlsx`). A salesperson's file is always their own. Every export is in the audit log
-(Settings → Divisions → Audit log). Reuses `division_overview.send_xlsx`.
+(Settings → Central administration → Audit log). Reuses `division_overview.send_xlsx`.
 
 ## API (`helpdesk.api.weekly_lead_report`)
 
@@ -141,8 +143,8 @@ they are and the filters used above the table (`lead-report-<from>-to-<to>.xlsx`
 
 ## Data model
 
-Nothing in the hub but `HD Division.weekly_lead_report` (Check): the division keeps the report.
-The data is the KSA site's Lead (above).
+Nothing in the hub but `HD Division.weekly_lead_report` (Check): the company keeps the report.
+The data is the ERP site's Lead (above).
 
 ## Files
 
@@ -155,7 +157,7 @@ The data is the KSA site's Lead (above).
 
 ## To set up on a site
 
-1. Migrate (the division field).
-2. Settings → Divisions → KSA: tick **Weekly lead report** and save.
-3. Add the KSA salespeople to the KSA division as **Division Sales User** (Settings → Divisions →
-   People). Only members get the report; their rows are the leads they own on the KSA site.
+1. Migrate (the `HD Division` field).
+2. Settings → Companies → KSA (with its ERP company set): tick **Lead report** and save.
+3. Add the KSA salespeople to the KSA company as **Company Sales User** (Settings → Companies →
+   People). Only members get the report; their rows are the leads they own on the ERP site.

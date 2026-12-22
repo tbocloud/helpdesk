@@ -38,7 +38,7 @@ from helpdesk.api.hr_report import (
 )
 from helpdesk.api.performance import visible_employees
 from helpdesk.chat_notifications import is_enabled as chat_is_on
-from helpdesk.divisions import NoDivisionSiteError, crm_client
+from helpdesk.divisions import crm_client
 from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError, call
 from helpdesk.team_dashboard import logged_hours
@@ -637,7 +637,7 @@ def get_part(part: str) -> dict:
 
 
 # what reading HRMS on the ERP site can raise when it can't be read
-ERP_ERRORS = (LeadsError, NoDivisionSiteError, CRMError)
+ERP_ERRORS = (LeadsError, CRMError)
 
 
 def erp_error(e: Exception) -> str:

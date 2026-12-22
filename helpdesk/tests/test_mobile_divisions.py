@@ -1,8 +1,9 @@
 # Copyright (c) 2026, Frappe Technologies and Contributors
 # See license.txt
-"""TBO Smart across divisions (docs/tbo-smart-api.md, Divisions): one manager and one
-employee in each of India, KSA and UAE. Each tries to open another division's or
-another person's records through the mobile API, and the server refuses."""
+"""TBO Smart across companies (docs/tbo-smart-api.md, Companies): one manager and one
+employee in each of India, KSA and UAE, companies on the one ERP site. Each tries to
+open another company's or another person's records through the mobile API, and the
+server refuses."""
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -10,20 +11,21 @@ from frappe.utils import add_days, nowdate
 
 from helpdesk.test_utils import (
     call_mobile_as,
+    delete_companies,
     freeze_work_day,
     hold_commits,
-    make_crm_source,
     make_division,
     make_planned_task,
     make_project,
     make_tasky_user,
+    set_crm_connection,
 )
 
 DIVISIONS = {
-    # code: (name, currency, time zone, ERP site)
-    "IN": ("India", "INR", "Asia/Kolkata", "https://india.teambackoffice.com"),
-    "KSA": ("KSA", "SAR", "Asia/Riyadh", "https://erp.teambackoffice.com"),
-    "UAE": ("UAE", "AED", "Asia/Dubai", "https://uae.teambackoffice.com"),
+    # code: (name, currency, time zone, ERP company)
+    "IN": ("India", "INR", "Asia/Kolkata", "TBO TEAM BACK OFFICE INTERNATIONAL LLP"),
+    "KSA": ("KSA", "SAR", "Asia/Riyadh", "TEAM BACK OFFICE"),
+    "UAE": ("UAE", "AED", "Asia/Dubai", "TEAM BACK OFFICE INTERNATIONAL"),
 }
 MANAGER = {
     code: f"manager.{code.lower()}@divisions-mobile.example" for code in DIVISIONS
@@ -51,14 +53,13 @@ class TestMobileDivisions(FrappeTestCase):
         hold_commits(self)
         freeze_work_day(self, 12)
         self.addCleanup(frappe.set_user, "Administrator")
-        frappe.db.delete("HD Division Member")
-        frappe.db.delete("HD Division")
+        delete_companies()
         self.tasks = {}
         self.projects = {}
-        for code, (name, currency, tz, url) in DIVISIONS.items():
+        set_crm_connection()
+        for code, (name, currency, tz, company) in DIVISIONS.items():
             for user in (MANAGER[code], EMPLOYEE[code], COLLEAGUE[code]):
                 make_tasky_user(user, f"{code} {user.split('.')[0].title()}")
-            source = make_crm_source(f"{name} ERP", site_url=url, currency=currency)
             make_division(
                 code,
                 name,
@@ -69,7 +70,7 @@ class TestMobileDivisions(FrappeTestCase):
                 ],
                 currency=currency,
                 time_zone=tz,
-                crm_source=source.name,
+                erp_company=company,
             )
             # the manager oversees the division but is not on this project's team
             project = make_project(
@@ -108,7 +109,9 @@ class TestMobileDivisions(FrappeTestCase):
     def test_each_person_is_told_only_their_own_division_with_its_erp_currency_and_zone(
         self,
     ):
-        for code, (name, currency, tz, url) in DIVISIONS.items():
+        # every company is on the one ERP site
+        url = frappe.db.get_single_value("HD CRM Settings", "site_url")
+        for code, (name, currency, tz, company) in DIVISIONS.items():
             for user in (MANAGER[code], EMPLOYEE[code]):
                 me = call_mobile_as(user, "get_me")["data"]
                 state = me["division"]
@@ -117,7 +120,8 @@ class TestMobileDivisions(FrappeTestCase):
                 self.assertFalse(state["can_switch"], user)
                 d = state["divisions"][0]
                 self.assertEqual(
-                    (d["currency"], d["time_zone"], d["erp_url"]), (currency, tz, url)
+                    (d["currency"], d["time_zone"], d["erp_url"], d["erp_company"]),
+                    (currency, tz, url, company),
                 )
                 self.assertNotIn("api_key", str(me))
                 self.assertNotIn("secret", str(me))

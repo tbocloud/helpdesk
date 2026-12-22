@@ -17,9 +17,9 @@ connection in Settings → CRM (HD CRM Settings: site URL, API key and secret), 
 Smart's hub leads API on the ERP site. So there is nothing to sync, nothing to go stale, and
 ERPNext's own rules (visibility, stages, validation) apply to every change.
 
-With divisions (docs/divisions.md), the page talks to the ERP site of the person's active
-division when that division has a site of its own (its ERP site, an `HD CRM Source`), and to the CRM
-connection otherwise. The read cache is kept per division.
+Every company (docs/companies.md) is on that one ERP site: the page always talks to the CRM
+connection, as the person, so the site's User Permissions on Company keep each company's leads
+to its people. The read cache is kept per company.
 
 The hub never gets ERPNext installed.
 
@@ -936,8 +936,8 @@ remembers the lead. The cache holds it per person for 3 days, at most 50. When t
 to the page (`visibilitychange` or window focus; for a call the **call box** placed, when the box
 sees the call end) the **result sheet** opens for it: six big buttons (Connected, Not answered, Busy, Call back, Not interested,
 Wrong number), an optional note; Call back asks *In 1 hour / In 2 hours / Tomorrow 10:00* (sent
-as the moment itself; the hub turns it into the ERP site's clock time in the division's time
-zone and refuses a time already past there, `leads.erp_wall_time`), Not
+as the moment itself; the hub turns it into the ERP site's clock time (the hub's system time
+zone, `erp_time_zone`) and refuses a time already past there, `leads.erp_wall_time`), Not
 interested asks why in one tap. A small banner, *You have N calls without a result*, stays on every
 screen for Sales Employees with **Add results**, which opens them one by one. The result goes to
 `record_call_outcome` (a call from Today's calls) or `log_call` (any other); both take the lead off
@@ -1099,7 +1099,7 @@ mode opens the same dialog for two ticked leads. Hub tests: `helpdesk/tests/test
 
 ## Send mail to picked leads (2026-12-14)
 
-A manager or division admin emails many leads at once from the list, from one of the hub's
+A manager or Company Admin emails many leads at once from the list, from one of the hub's
 own mail accounts. The Email Sent stage (step 5) needs the TBO Smart release that has it.
 
 ### How to use (managers)
@@ -1170,11 +1170,11 @@ The hub's `helpdesk/api/lead_email.py`:
 - Placeholders are a fixed list replaced by a regex, never rendered as Jinja: the text is the
   person's, and Jinja would run what they type. Values are HTML-escaped in the message.
 - The same job puts each email on its lead's timeline (`log_message_sent`, channel `email`,
-  the subject as filled in for that lead). The job is given the active division and the person
-  (`call(site_division=…, acting_user=…)`), since a job has no request to read the division
-  from. A lead the ERP site refuses only misses the entry.
+  the subject as filled in for that lead). The job is given the person
+  (`call(acting_user=…)`), since a job has no request to read them from. A lead the ERP site
+  refuses only misses the entry.
 
-Both are for managers (`refuse_team`: not a BD, nor a Division Sales User), as the list's
+Both are for managers (`refuse_team`: not a BD, nor a Company Sales User), as the list's
 tick boxes are. Hub tests: `helpdesk/tests/test_lead_email.py`.
 
 ## Find prospects
@@ -1387,8 +1387,7 @@ that show it (My leads, and every tab for a BD).
 
 | What happened | Message |
 | --- | --- |
-| No connection saved | Leads aren't connected yet. Ask an admin to set up Settings → CRM. |
-| The active division's own ERP site has no key or secret, or a secret this site can't decrypt | The (division) division's ERP site isn't connected: its API key or secret is missing. Ask a Super Admin to check it in Settings → Divisions. |
+| No connection saved, or its key or secret missing (or a secret this site can't decrypt) | Leads aren't connected yet. Ask an admin to set up Settings → CRM. |
 | ERP site unreachable or timed out | Couldn't reach the ERP site (host). Try again in a minute. |
 | 401 | The ERP site refused the hub's API key. Ask an admin to check Settings → CRM. |
 | 403 saying the person signed in is an integration user, as Administrator | Administrator can't work on leads on (host): the ERP site acts as the person signed in here, and Administrator holds every role there. Sign in with your own account. (Anyone else is told to have the Hub Integration role removed from their user there.) |
@@ -1699,7 +1698,7 @@ is TBO Smart's `hub-leads-api.md` §2.14.
 
 ## Bulk edit (2026-12-21)
 
-Managers (and a Division Admin, a Sales Manager on their division's ERP site) tick leads on the
+Managers (and a Company Admin, a Sales Manager on the ERP site) tick leads on the
 list, or Select all of a list of up to 5,000, and press **Bulk edit** in the selection bar
 (`LeadBulkEditDialog.vue`, in place of the earlier *Set category*). One form changes, on every
 picked lead:

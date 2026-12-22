@@ -192,10 +192,10 @@ def scale_budgets(data: dict, first, last):
 
 
 def scope() -> dict:
-    """Whose ERP site the figures are from: the active division's (`division`, its name),
-    else the CRM connection's; `all_divisions` when the person is on "All divisions", whose
-    figures are that one site's, not every division's added up (each division keeps its
-    own books, in its own currency)."""
+    """Which company the page is shown in: the active one's name (`division`), and
+    `all_divisions` on "All companies". The ERP site reports the person's own default
+    company there (`company` in the report), not every company added up: each keeps its
+    own books, in its own currency (docs/companies.md)."""
     division = active_division()
     return {
         "division": frappe.db.get_value(DIVISION, division, "division_name")

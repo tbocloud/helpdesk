@@ -17,7 +17,7 @@ which records they may read, because every row is read as the signed-in person.
 
 ## Where the numbers come from
 
-All of it comes from HRMS on the active division's ERP site, through TBO Smart's
+All of it comes from HRMS on the one ERP site (the CRM connection), through TBO Smart's
 `hub_hr.get_hr_rows` (`hr_dashboard.HrSite`). No TBO Smart change was needed: `get_hr_rows`
 already lists these doctypes, takes date filters and answers `owner` (a standard field).
 `hr_recruitment.read_rows` reads the period and the period before in one call per doctype:

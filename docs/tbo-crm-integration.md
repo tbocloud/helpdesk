@@ -225,5 +225,5 @@ Tests: `helpdesk/tests/test_crm_user_sync.py` and `helpdesk/tests/test_timesheet
 - Every call to an ERP site goes through one connection pool per worker (`POOL` in
   `helpdesk/integrations/crm/client.py`), so a page's calls reuse the open connection
   instead of a new TLS handshake each (about 0.3 s a call). The pool keeps no cookies and
-  each request carries its own site's key, so nothing from one person's or one division's
-  call is sent with another's.
+  each request carries its own key and parameters, so nothing from one person's call is sent
+  with another's.

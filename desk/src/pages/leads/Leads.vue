@@ -1201,7 +1201,7 @@ const TABS: { value: LeadTab; label: string }[] = [
   ...LEAD_VIEWS,
 ];
 // what a BD may open; Commission is their own, the ERP site shows them nobody else's
-// the team's figures, closed to a Division Sales User (docs/divisions.md)
+// the team's figures, closed to a Division Sales User (docs/companies.md)
 const TEAM_TABS: LeadTab[] = ["overview", "business"];
 const BD_TABS: LeadTab[] = [
   "today",
@@ -1435,7 +1435,7 @@ const emptyCategories = (): LeadCategories => ({
 });
 
 // managers pick many leads and edit them at once; a Division Admin is a Sales
-// Manager on their division's ERP site, which checks it again
+// Manager on the ERP site, which checks it again
 const canCategorise = computed(
   () =>
     (authStore.isManager || authStore.isActiveDivisionAdmin) &&

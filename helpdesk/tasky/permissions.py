@@ -32,6 +32,7 @@ import json
 import frappe
 from frappe import _
 
+from helpdesk.company_roles import can as company_can
 from helpdesk.content_team import (
     DM_COORDINATOR_ROLE,
     DM_EMPLOYEE_ROLE,
@@ -43,6 +44,7 @@ from helpdesk.content_team import (
 from helpdesk.divisions import (
     can_see_division,
     check_assignment_division,
+    company_or_own,
     division_condition,
     team_divisions,
 )
@@ -730,11 +732,20 @@ def _team_divisions_sql(user: str) -> str | None:
 # --- permission_query_conditions ---
 
 
+def company_allows_projects(ptype: str | None, user: str) -> bool:
+    """The active company role's Projects checkboxes (docs/companies.md, "Roles &
+    permissions"): open to read, create, edit (write) and delete; tasks follow them."""
+    action = {"create": "create", "write": "edit", "delete": "delete"}.get(
+        ptype or "read", "open"
+    )
+    return company_can("projects", action, user)
+
+
 def project_query(user: str | None = None) -> str | None:
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return None
-    if is_sales_employee(user):
+    if is_sales_employee(user) or not company_can("projects", user=user):
         return "1 = 0"
     u = frappe.db.escape(user)
     condition = (
@@ -747,7 +758,7 @@ def project_query(user: str | None = None) -> str | None:
     if headed:
         condition += f" or `tabProject`.`name` in ({_names_sql(headed)})"
     managed = _team_divisions_sql(user)
-    # a division's managers see every project of the division (docs/divisions.md)
+    # a division's managers see every project of the division (docs/companies.md)
     condition += f" or `tabProject`.`division` in ({managed}))" if managed else ")"
     hidden = hidden_departments(user)
     if hidden:
@@ -762,7 +773,7 @@ def task_query(user: str | None = None) -> str | None:
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return None
-    if is_sales_employee(user):
+    if is_sales_employee(user) or not company_can("projects", user=user):
         return "1 = 0"
     # a task someone added for a teammate stays visible to them
     owner = frappe.db.escape(user)
@@ -792,6 +803,14 @@ def task_query(user: str | None = None) -> str | None:
             " and ifnull(`tabTask`.`project`, '') not in (select `name` from `tabProject` "
             f"where not {division})"
         )
+    # a task outside a project has its own company; theirs stay visible to them
+    company = company_or_own(
+        "`tabTask`.`division`",
+        f"`tabTask`.`name` in ({_own_tasks_subquery(user)}) or `tabTask`.`owner` = {owner}",
+        user,
+    )
+    if company:
+        condition += f" and {company}"
     if is_erp_only(user):
         # the content calendar is the Digital team's, whatever its project's department
         condition += " and ifnull(`tabTask`.`content_post`, '') = ''"
@@ -813,10 +832,14 @@ def timesheet_query(user: str | None = None) -> str | None:
     if is_sales_employee(user):
         # no projects, so nobody else's timesheets either
         return f"`tabTimesheet`.`owner` = {u}"
-    return (
+    condition = (
         f"(`tabTimesheet`.`owner` = {u} or `tabTimesheet`.`name` in "
         f"(select `parent` from `tabTimesheet Detail` where `project` in ({_managed_projects_subquery(user)})))"
     )
+    company = company_or_own(
+        "`tabTimesheet`.`division`", f"`tabTimesheet`.`owner` = {u}", user
+    )
+    return f"{condition} and {company}" if company else condition
 
 
 # --- has_permission ---
@@ -828,7 +851,7 @@ def project_has_permission(
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return True
-    if is_sales_employee(user):
+    if is_sales_employee(user) or not company_allows_projects(ptype, user):
         return False
     if ptype == "create":
         return True
@@ -853,11 +876,17 @@ def task_has_permission(doc, ptype: str | None = None, user: str | None = None) 
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return True
-    if is_sales_employee(user) or is_hidden_project(doc.project, user):
+    if (
+        is_sales_employee(user)
+        or not company_allows_projects(ptype, user)
+        or is_hidden_project(doc.project, user)
+    ):
         return False
     if doc.project and not can_see_division(
         frappe.db.get_value("Project", doc.project, "division"), user
     ):
+        return False
+    if not can_see_division(doc.get("division"), user) and not is_own_task(doc, user):
         return False
     # outside the content team, only their own content tasks; never for ERP Employees
     if (
@@ -904,8 +933,10 @@ def timesheet_has_permission(
     # the same projects as timesheet_query: managed or led, so a lead can open
     # the timesheets the list shows them
     managed = set(get_managed_projects(user)) | set(get_led_projects(user))
-    if ptype == "read" and any(
-        log.project in managed for log in doc.get("time_logs", [])
+    if (
+        ptype == "read"
+        and can_see_division(doc.get("division"), user)
+        and any(log.project in managed for log in doc.get("time_logs", []))
     ):
         return True
     return False

@@ -12,6 +12,7 @@ from helpdesk.test_utils import (
     FakeCRM,
     disable_leads,
     enable_leads,
+    give_company_role,
     hold_commits,
     make_division,
     make_presales_executive,
@@ -388,6 +389,8 @@ class TestDivisionAdminTargets(FrappeTestCase):
             country="Saudi Arabia",
             currency="SAR",
         )
+        # in a company, Presales Executive comes from the company role
+        give_company_role("KSAT", PERSON, "Presales Executive")
 
     def test_the_admin_sees_only_their_divisions_people_in_its_currency(self):
         frappe.set_user(self.ADMIN)

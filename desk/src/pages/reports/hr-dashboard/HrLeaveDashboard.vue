@@ -519,7 +519,7 @@ const dateLine = computed(() => {
   const day = dayjs(data.value?.today).format("dddd, D MMMM YYYY");
   if (!auth.divisions.length) return day;
   const division = auth.divisions.find((d) => d.name === auth.activeDivision);
-  return `${day} · ${division?.division_name ?? __("All divisions")}`;
+  return `${day} · ${division?.division_name ?? __("All companies")}`;
 });
 const year = computed(() => (data.value?.today ?? "").slice(0, 4));
 

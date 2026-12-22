@@ -42,14 +42,17 @@ leads) and the Page connection each project already has ([meta-publishing.md](me
 
 **Which department:** each client's leads go to their own department on the ERP site (a
 StayVeX client's to *StayVeX*). The project's Meta page has a **Lead department** select once
-the client allowed lead ads: *Default (…)* plus the active departments of the project's ERP
+the client allowed lead ads: *Default (…)* plus the active departments of the ERP
 site (`get_lead_departments` as the Create leads as person, `lead_departments`); a pick is
 checked against that list and saved on the connection (`set_lead_department`, the people who
 may connect Meta for the project). A department since closed still shows as picked.
 *Default* uses Settings → Lead ads' **Default lead department**.
 
-**Which ERP site:** the project's division's site; a project with no division uses the CRM
-connection (Settings → CRM). The person in Create leads as needs a sales role on that site.
+**Which ERP site:** the CRM connection (Settings → CRM), for every project and company. The
+lead is made as the person in Create leads as, who needs a sales role there. Its company is the
+project's company's ERP company (`project_company`, sent as `erp_company`); a project with no
+company leaves it to the site, that person's default company there
+([companies.md](companies.md#known-limits)).
 
 **Statuses** (HD Meta Lead): *Queued*, *Created*, *Duplicate* (a note on an existing lead),
 *Failed* (Meta or the ERP site refused; the reason is kept), *Ignored* (the Page isn't connected
@@ -115,5 +118,5 @@ Messenger channel in that case.
 
 `helpdesk/tests/test_meta_lead_ads.py` (helpers `enable_meta_lead_ads`, `leadgen_payload`,
 `call_lead_webhook` in `test_utils.py`): Meta's check, the signature, a lead kept once, the
-field mapping and note, a duplicate's note on the existing lead, the division's site, failures
+field mapping and note, a duplicate's note on the existing lead, failures
 and retries, Ignored Pages, the project's lead department, the permissions and the Page subscription, and the settings page.

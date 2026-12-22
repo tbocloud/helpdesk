@@ -3,7 +3,7 @@
     :title="__('Audit log')"
     :description="
       __(
-        'Who changed a division, its people or its ERP site, moved a project between divisions, switched division or exported a report.'
+        'Who changed a company, its people or its ERP company, moved a project between companies, switched company or exported a report.'
       )
     "
     :error="log.error"
@@ -16,7 +16,7 @@
         :loading="log.loading"
         :empty-icon="LucideScrollText"
         :empty-title="__('Nothing logged yet')"
-        :empty-message="__('Changes to divisions show up here.')"
+        :empty-message="__('Changes to companies show up here.')"
       >
         <template #default="{ item }">
           <div class="flex flex-col gap-1 px-3 py-3">

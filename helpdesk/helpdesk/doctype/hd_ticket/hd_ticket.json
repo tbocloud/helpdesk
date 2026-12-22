@@ -55,6 +55,7 @@
   "additional_info",
   "contact",
   "customer",
+  "division",
   "email_account",
   "column_break_16",
   "via_customer_portal",
@@ -335,6 +336,15 @@
    "options": "HD Customer"
   },
   {
+   "description": "Its project's company, else the company of the person it is given to (docs/companies.md).",
+   "fieldname": "division",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "HD Division",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "email_account",
    "fieldtype": "Link",
    "label": "Email Account",
@@ -504,7 +514,7 @@
  "icon": "fa fa-issue",
  "idx": 61,
  "links": [],
- "modified": "2026-10-14 12:00:00.000000",
+ "modified": "2026-12-22 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HD Ticket",

@@ -25,7 +25,7 @@ class HelpdeskUserInvitation(UserInvitation):
         # by helpdesk.api.divisions.invite_to_division and may only make an agent
         if self.flags.division_invite and self.division:
             if {r.role for r in self.roles} != AGENT_INVITE_ROLES:
-                frappe.throw(_("A division's invite makes an agent only."))
+                frappe.throw(_("A company's invite makes an agent only."))
             return
         # an HR Manager neither: helpdesk.api.employee_onboarding.invite checked theirs
         if self.flags.onboarding_invite:

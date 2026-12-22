@@ -4,5 +4,5 @@
 from frappe.model.document import Document
 
 
-class HDCRMSourceRole(Document):
-    """A role on a data source's site and the access it gives to that source's leads."""
+class HDCompanyRolePermission(Document):
+    """What a company role may do with one hub feature (docs/companies.md)."""

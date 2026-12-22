@@ -22,8 +22,7 @@ still open. Only the people below see the area.
 
 **The backend is the ERP site.** Everything HR does (recruitment, onboarding, attendance,
 leave, appraisals, grievances, claims, separations, payroll) is read from HRMS on
-the active division's ERP site, the one its HD CRM Source names (the CRM connection without a
-division): `india.teambackoffice.com` for India in production. The hub adds only what it owns:
+the one ERP site, the CRM connection's, which holds every company (docs/companies.md). The hub adds only what it owns:
 who logged time, its mirror of approved leave and its holiday calendar. HRMS is read, and
 HR's work done, through TBO Smart's HR API on that site (`tbo_smart.api.hub_hr`, its
 docs/hub-leads-api.md §2.39) as the signed-in person, so the ERP site's own roles and
@@ -58,7 +57,7 @@ An HR Manager also invites employees ([employee-onboarding.md](employee-onboardi
 | Logged time today | `team_dashboard.logged_hours(today, today)` |
 | Employees, departments, joining dates, leave balances | TBO Smart `hub_reports.get_hr_data`, through `hr_report.erp_data`, as the signed-in person: the HR report's call; only the Employees the ERP site lets them read |
 | Timesheets and scores by department | `HrMonth.person_rows` for this month (the HR report's rules), grouped by department, else the person's first HD Team, else "No department" |
-| Recruitment, payroll, appraisals, leave waiting for approval | HRMS on the ERP site, read by `hr_dashboard.get_part` through TBO Smart's `hub_hr.get_hr_rows` as the signed-in person (`leads.call` on the active division's ERP site) |
+| Recruitment, payroll, appraisals, leave waiting for approval | HRMS on the ERP site, read by `hr_dashboard.get_part` through TBO Smart's `hub_hr.get_hr_rows` as the signed-in person (`leads.call`, the CRM connection) |
 | Onboarding, employees, attendance, engagement, expenses, separation | The same, through the step parts in `helpdesk/api/hr_steps.py` |
 | Hours this week, holidays this month | The hub: `logged_hours` from Monday (`week_hours` in `get_dashboard`), and its holiday calendar (`holidays_between`, named holidays only) |
 
@@ -78,11 +77,11 @@ or "The ERP site needs the latest TBO Smart for the HR pages" (its TBO Smart has
 say the same, not `call`'s Leads wording. `HrSite.rows` sends the fields and filters as JSON; TBO Smart answers only the
 fields the site has, since HRMS versions differ, and never private text (reasons,
 descriptions, grievance details, bank and pay details). A part is kept in Redis for 5
-minutes per person and division (`hr_dashboard:<part>:<division>:<user>`), since each
+minutes per person and company (`hr_dashboard:<part>:<division>:<user>`), since each
 person's answer is what the ERP site lets them read; **Refresh** (`hr_dashboard.refresh`)
 and every create or decision from the hub clear the person's own (`forget_parts`); other
 people's are read again within the 5 minutes. Until 2026-12-18 the parts were read with the
-connection's API user over REST and kept per division.
+connection's API user over REST.
 Payroll is checked against the person's salary access before the cache. Every answer
 carries `erp_url`, the ERP site's address, so the step pages open records there.
 
@@ -151,7 +150,7 @@ passed on.
   Full and Final Statements not Paid; attrition: leavers of the last 12 months against the
   headcount averaged over its two ends; exits by month for 12 months.
 
-The salary access answer from the dashboard call is kept per person and division for 10
+The salary access answer from the dashboard call is kept per person and company for 10
 minutes (`cache_key("salaries")`, cleared by Refresh), so the payroll part needn't ask the
 ERP again; without it, the part asks `get_hr_data` itself. Only an answer is kept: an ERP
 site that failed or is too old to say is asked again, rather than hiding payroll for the
@@ -164,7 +163,7 @@ The steps are defined once in `hrSteps.ts` (phase, icon, figures, chart, page ta
 ERPNext doctypes); `hrStepRoutes.ts` holds their order and route names for the router and
 the sidebar; `useHrData.ts` reads the dashboard call and the parts and runs Refresh.
 
-- **Hero** (`HrHero.vue`): the date and division ("All divisions" for someone over all of
+- **Hero** (`HrHero.vue`): the date and company ("All companies" for someone over all of
   them), the title and a line on what the page is for, Refresh and **Monthly HR report**,
   and a chip for each thing worth a look today, each a link to its step: people at work,
   leave requests to approve (amber, with an icon), timesheets not logged on a working day,
@@ -230,7 +229,7 @@ orange; clicking the same figure again opens it again.
 
 The owner asked on 2026-12-18 for all HR work to be done from the hub: one generic form, and
 approve, reject and submit as the signed-in person. `helpdesk/api/hr_actions.py` passes each
-to TBO Smart's `hub_hr` on the active division's ERP site (`leads.call`, the HR people of
+to TBO Smart's `hub_hr` on the ERP site (`leads.call`, the HR people of
 `require_access` only), which acts as the person: their roles, the doctype's workflow and
 HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
 

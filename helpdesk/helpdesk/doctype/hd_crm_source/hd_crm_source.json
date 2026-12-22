@@ -10,14 +10,7 @@
 		"column_break_name",
 		"company_label",
 		"connection_section",
-		"use_crm_connection",
-		"site_url",
-		"api_key",
-		"api_secret",
-		"column_break_connection",
 		"lead_doctype",
-		"currency",
-		"exchange_rate",
 		"mapping_section",
 		"company_field",
 		"branch_field",
@@ -42,17 +35,11 @@
 		"column_break_sync",
 		"leads_synced",
 		"last_error",
-		"sync_cursor",
-		"users_section",
-		"use_erp_roles",
-		"role_map",
-		"column_break_users",
-		"users_read_on",
-		"users_error"
+		"sync_cursor"
 	],
 	"fields": [
 		{
-			"description": "The company or site these leads come from, e.g. TBO India.",
+			"description": "What the hub calls the ERP site's lead copy, e.g. TBO ERP.",
 			"fieldname": "source_name",
 			"fieldtype": "Data",
 			"in_list_view": 1,
@@ -72,7 +59,7 @@
 			"fieldtype": "Column Break"
 		},
 		{
-			"description": "Leads with no company (or no company field mapped) are counted under this company.",
+			"description": "Leads with no company are counted under this ERP company.",
 			"fieldname": "company_label",
 			"fieldtype": "Data",
 			"label": "Company for leads without one"
@@ -80,35 +67,7 @@
 		{
 			"fieldname": "connection_section",
 			"fieldtype": "Section Break",
-			"label": "Connection"
-		},
-		{
-			"description": "Read the leads with the site URL and API key in Settings → CRM.",
-			"fieldname": "use_crm_connection",
-			"fieldtype": "Check",
-			"label": "Use the CRM connection"
-		},
-		{
-			"depends_on": "eval:!doc.use_crm_connection",
-			"fieldname": "site_url",
-			"fieldtype": "Data",
-			"label": "Site URL"
-		},
-		{
-			"depends_on": "eval:!doc.use_crm_connection",
-			"fieldname": "api_key",
-			"fieldtype": "Data",
-			"label": "API key"
-		},
-		{
-			"depends_on": "eval:!doc.use_crm_connection",
-			"fieldname": "api_secret",
-			"fieldtype": "Password",
-			"label": "API secret"
-		},
-		{
-			"fieldname": "column_break_connection",
-			"fieldtype": "Column Break"
+			"label": "Leads"
 		},
 		{
 			"default": "Lead",
@@ -119,29 +78,17 @@
 			"reqd": 1
 		},
 		{
-			"fieldname": "currency",
-			"fieldtype": "Link",
-			"label": "Currency",
-			"options": "Currency",
-			"reqd": 1
-		},
-		{
-			"default": "1",
-			"description": "What one of this currency is worth in the reporting currency.",
-			"fieldname": "exchange_rate",
-			"fieldtype": "Float",
-			"label": "Rate to the reporting currency"
-		},
-		{
 			"fieldname": "mapping_section",
 			"fieldtype": "Section Break",
 			"label": "Field mapping"
 		},
 		{
-			"description": "The lead field that holds the company.",
+			"description": "The lead field that holds the ERP company: the overview splits leads by it (docs/companies.md).",
 			"fieldname": "company_field",
 			"fieldtype": "Data",
-			"label": "Company"
+			"label": "Company",
+			"reqd": 1,
+			"default": "company"
 		},
 		{
 			"description": "The lead field that holds the branch.",
@@ -278,52 +225,17 @@
 			"read_only": 1
 		},
 		{
-			"description": "The newest `modified` copied, on the source's clock.",
+			"description": "The newest `modified` copied, on the ERP site's clock.",
 			"fieldname": "sync_cursor",
 			"fieldtype": "Data",
 			"hidden": 1,
 			"label": "Sync cursor",
 			"read_only": 1
-		},
-		{
-			"fieldname": "users_section",
-			"fieldtype": "Section Break",
-			"label": "Users and roles"
-		},
-		{
-			"default": "0",
-			"description": "Each hub user sees this source's leads by their role on the site, matched by email: its managers every lead, its executives their own. Hub admins see everything.",
-			"fieldname": "use_erp_roles",
-			"fieldtype": "Check",
-			"label": "Access follows this site's roles"
-		},
-		{
-			"depends_on": "use_erp_roles",
-			"fieldname": "role_map",
-			"fieldtype": "Table",
-			"label": "Role mapping",
-			"options": "HD CRM Source Role"
-		},
-		{
-			"fieldname": "column_break_users",
-			"fieldtype": "Column Break"
-		},
-		{
-			"fieldname": "users_read_on",
-			"fieldtype": "Datetime",
-			"label": "Users last read",
-			"read_only": 1
-		},
-		{
-			"fieldname": "users_error",
-			"fieldtype": "Small Text",
-			"label": "Last error reading users",
-			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-17 12:00:00.000000",
+	"modified": "2026-12-21 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD CRM Source",

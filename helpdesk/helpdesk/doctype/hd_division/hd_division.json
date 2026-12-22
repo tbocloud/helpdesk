@@ -10,13 +10,14 @@
 		"status",
 		"country",
 		"column_break_profile",
-		"workspace_url",
 		"currency",
 		"time_zone",
 		"language",
 		"division_admin",
 		"connection_section",
-		"crm_source",
+		"erp_company",
+		"exchange_rate",
+		"rate_from_erp",
 		"weekly_lead_report",
 		"members_section",
 		"members"
@@ -25,51 +26,45 @@
 		{
 			"fieldname": "division_name",
 			"fieldtype": "Data",
-			"label": "Division name",
-			"reqd": 1,
-			"in_list_view": 1
+			"in_list_view": 1,
+			"label": "Company name",
+			"reqd": 1
 		},
 		{
+			"description": "2 to 10 capital letters or digits, e.g. IND. It names the company in the hub and can't change later.",
 			"fieldname": "division_code",
 			"fieldtype": "Data",
-			"label": "Division code",
-			"reqd": 1,
-			"unique": 1,
-			"set_only_once": 1,
 			"in_list_view": 1,
-			"description": "2 to 10 capital letters or digits, e.g. IND. It names the division and can't change later."
+			"label": "Code",
+			"reqd": 1,
+			"set_only_once": 1,
+			"unique": 1
 		},
 		{
+			"default": "Active",
+			"description": "An inactive company's records are hidden from its members; Super Admins still see them.",
 			"fieldname": "status",
 			"fieldtype": "Select",
-			"label": "Status",
-			"options": "Active\nInactive",
-			"default": "Active",
 			"in_list_view": 1,
 			"in_standard_filter": 1,
-			"description": "An inactive division's records are hidden from its members; Super Admins still see them."
+			"label": "Status",
+			"options": "Active\nInactive"
 		},
 		{
 			"fieldname": "country",
 			"fieldtype": "Link",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
 			"label": "Country",
 			"options": "Country",
-			"reqd": 1,
-			"in_list_view": 1,
-			"in_standard_filter": 1
+			"reqd": 1
 		},
 		{
 			"fieldname": "column_break_profile",
 			"fieldtype": "Column Break"
 		},
 		{
-			"fieldname": "workspace_url",
-			"fieldtype": "Data",
-			"label": "Workspace URL",
-			"options": "URL",
-			"description": "Where the division's people work, e.g. https://india.teambackoffice.com."
-		},
-		{
+			"description": "The ERP company's currency.",
 			"fieldname": "currency",
 			"fieldtype": "Link",
 			"label": "Currency",
@@ -77,10 +72,10 @@
 			"reqd": 1
 		},
 		{
+			"description": "An IANA time zone, e.g. Asia/Kolkata.",
 			"fieldname": "time_zone",
 			"fieldtype": "Data",
-			"label": "Time zone",
-			"description": "An IANA time zone, e.g. Asia/Kolkata."
+			"label": "Time zone"
 		},
 		{
 			"fieldname": "language",
@@ -89,28 +84,43 @@
 			"options": "Language"
 		},
 		{
+			"description": "Added to the members as Division Admin when saved.",
 			"fieldname": "division_admin",
 			"fieldtype": "Link",
-			"label": "Division administrator",
-			"options": "User",
-			"description": "Added to the members as Division Admin when saved."
+			"label": "Company administrator",
+			"options": "User"
 		},
 		{
 			"fieldname": "connection_section",
 			"fieldtype": "Section Break",
-			"label": "ERP connection"
+			"label": "ERP company"
 		},
 		{
-			"fieldname": "crm_source",
-			"fieldtype": "Link",
-			"label": "ERP site",
-			"options": "HD CRM Source",
-			"unique": 1,
-			"description": "The data source of this division's ERP site (Settings \u2192 Divisions \u2192 ERP sites): its leads, customers and quotations are read and written there."
+			"description": "The Company on the ERP site (Settings → CRM) this is, e.g. TEAM BACK OFFICE. Its leads, customers, quotations and employees are this company's.",
+			"fieldname": "erp_company",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "ERP company",
+			"unique": 1
+		},
+		{
+			"default": "1",
+			"description": "1 of this company's currency in the reporting currency (Settings → CRM), for the overview's money.",
+			"fieldname": "exchange_rate",
+			"fieldtype": "Float",
+			"label": "Rate to the reporting currency",
+			"non_negative": 1
+		},
+		{
+			"default": "1",
+			"description": "Each day the rate comes from the ERP site (its Currency Exchange records, else ERPNext's rate service). Untick to type it yourself.",
+			"fieldname": "rate_from_erp",
+			"fieldtype": "Check",
+			"label": "Update the rate daily from the ERP site"
 		},
 		{
 			"default": "0",
-			"description": "Sales \u2192 Lead report: each salesperson's leads created or updated in a week, in the KSA template, read from this site.",
+			"description": "Sales → Lead report: each salesperson's leads created or updated in a week, in the KSA template, read from the ERP site.",
 			"fieldname": "weekly_lead_report",
 			"fieldtype": "Check",
 			"label": "Lead report"
@@ -129,7 +139,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-26 12:00:00.000000",
+	"modified": "2026-12-21 23:30:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Division",
@@ -161,10 +171,10 @@
 			"write": 1
 		}
 	],
+	"show_title_field_in_link": 1,
 	"sort_field": "division_name",
 	"sort_order": "ASC",
 	"states": [],
 	"title_field": "division_name",
-	"show_title_field_in_link": 1,
 	"track_changes": 1
 }
