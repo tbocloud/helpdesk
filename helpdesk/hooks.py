@@ -70,6 +70,8 @@ scheduler_events = {
             # the async stand-up: drafts, the reminder and the summaries (docs/standup.md)
             "helpdesk.standup.run",
             "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.sync_with_outlook",
+            # a Teams meeting's MOM drafted by AI from its transcript (docs/meeting-ai-minutes.md)
+            "helpdesk.meeting_ai_minutes.draft_minutes",
             # Copilot fix approvals: remind the approver, then hand to a senior
             "helpdesk.copilot.approvals.remind_and_escalate",
             # action approvals (Press, AWS, repairs): remind, escalate, expire (Phase 18)

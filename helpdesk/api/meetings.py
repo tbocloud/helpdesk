@@ -22,7 +22,7 @@ from frappe.utils import (
     nowdate,
 )
 
-from helpdesk import teams_meetings
+from helpdesk import meeting_ai_minutes, teams_meetings
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import (
     ACCEPTED,
     ASSIGNED,
@@ -759,7 +759,11 @@ def test_connection() -> dict:
     # a test right after granting a permission must not reuse the old sign-in
     teams_meetings.forget_token()
     try:
-        return teams_meetings.check_connection(teams_meetings.organizer_mailbox())
+        result = teams_meetings.check_connection(teams_meetings.organizer_mailbox())
+        # recording and the AI MOM need two more permissions (docs/meeting-ai-minutes.md)
+        if settings.get("ai_minutes"):
+            result["missing_ai_permissions"] = teams_meetings.missing_ai_minutes_roles()
+        return result
     except teams_meetings.GraphError as e:
         frappe.throw(str(e), title=_("Connection failed"))
 
@@ -1089,6 +1093,7 @@ def get_meeting_board(
             Meeting.join_url,
             Meeting.reference_doctype,
             Meeting.reference_name,
+            Meeting.ai_minutes_status,
         ),
         views[view],
     )
@@ -1194,6 +1199,8 @@ def _board_rows(rows: list[dict]) -> list[dict]:
                 "attendees": attendees,
                 "has_minutes": has_minutes,
                 "needs_minutes": needs_minutes(row, has_minutes),
+                "ai_minutes_ready": not has_minutes
+                and row.ai_minutes_status == meeting_ai_minutes.READY,
                 "waiting_for": _waiting_for(row, attendees),
                 "can_see_minutes": can_see_minutes(row, attendees),
                 "can_write_minutes": can_write_minutes(row),
@@ -1384,6 +1391,10 @@ def _meeting_detail(doc) -> dict:
         "attendees": attendees,
         "has_minutes": has_minutes,
         "needs_minutes": needs_minutes(doc, has_minutes),
+        # the AI's MOM, drafted from the Teams transcript, waits for its writer
+        "ai_minutes_ready": not has_minutes
+        and doc.ai_minutes_status == meeting_ai_minutes.READY,
+        "ai_minutes_note": doc.ai_minutes_note if can_write_minutes(doc) else None,
         "waiting_for": _waiting_for(doc, attendees),
         # a Meetings Admin approves or rejects for whoever hasn't answered
         "can_answer_for_others": doc.status == SCHEDULED and is_meetings_admin(),
@@ -1517,11 +1528,29 @@ def get_minutes(meeting: str) -> dict:
         }
     if not can_edit:
         frappe.throw(_("This meeting has no minutes yet."))
+    minutes = _draft_minutes(doc)
+    # a Teams meeting's MOM drafted by AI from its transcript (docs/meeting-ai-minutes.md):
+    # its own agenda, points, actions and next meeting, with the meeting's attendees
+    ai_draft = meeting_ai_minutes.draft_for(doc)
+    if ai_draft:
+        minutes.update(
+            {
+                "agenda": ai_draft.get("agenda") or minutes["agenda"],
+                "next_meeting": ai_draft.get("next_meeting") or "",
+                "discussion_points": ai_draft.get("discussion_points") or [],
+                # the organizer picks each item's project
+                "action_items": [
+                    {**item, "project": None, "estimated_hours": 0}
+                    for item in ai_draft.get("action_items") or []
+                ],
+            }
+        )
     return {
         "exists": False,
         "can_edit": True,
         "default_project": default_project,
-        "minutes": _draft_minutes(doc),
+        "ai_draft": bool(ai_draft),
+        "minutes": minutes,
     }
 
 
@@ -1717,6 +1746,9 @@ def save_minutes(meeting: str, minutes: str | dict) -> dict:
     _check_action_projects(record.action_items)
     meeting_tasks.link_tasks(doc, record, earlier)
     record.save(ignore_permissions=True)
+    # saved, the minutes are the MOM: an AI draft of them goes
+    if doc.get("ai_minutes_draft"):
+        meeting_ai_minutes.forget_draft(doc.name)
     given, refused = meeting_tasks.give_tasks(doc, record)
     return {
         "name": record.name,

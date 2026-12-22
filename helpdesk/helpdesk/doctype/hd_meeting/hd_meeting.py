@@ -220,10 +220,14 @@ class HDMeeting(Document):
 
     def schedule_in_teams(self):
         """Creates the Outlook event with its Teams link; the caller saves."""
+        from helpdesk import meeting_ai_minutes
+
         created = teams_meetings.create_event(self)
         self.provider = TEAMS
         self.external_id = created["external_id"]
         self.join_url = created["join_url"]
+        # records and transcribes on its own, for the AI MOM (docs/meeting-ai-minutes.md)
+        meeting_ai_minutes.prepare_recording(self)
 
     def cancel_in_teams(self, reason: str = ""):
         """Cancels the Outlook event (attendees are told) and marks this meeting; the caller saves."""

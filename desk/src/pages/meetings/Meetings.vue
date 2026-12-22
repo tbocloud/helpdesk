@@ -407,6 +407,15 @@
                         :icon-left="LucideNotebookPen"
                         @click="writeMinutes(m)"
                       />
+                      <!-- the AI's MOM from the Teams transcript waits for its writer -->
+                      <Button
+                        v-else-if="m.ai_minutes_ready && m.can_write_minutes"
+                        size="sm"
+                        variant="solid"
+                        :label="__('Review AI MOM')"
+                        :icon-left="LucideSparkles"
+                        @click="writeMinutes(m)"
+                      />
                       <template v-else-if="m.has_minutes && m.can_see_minutes">
                         <Button
                           size="sm"
@@ -555,6 +564,7 @@ import LucideFileWarning from "~icons/lucide/file-warning";
 import LucideHistory from "~icons/lucide/history";
 import LucideNotebookPen from "~icons/lucide/notebook-pen";
 import LucideShapes from "~icons/lucide/shapes";
+import LucideSparkles from "~icons/lucide/sparkles";
 import LucidePencil from "~icons/lucide/pencil";
 import LucidePlay from "~icons/lucide/play";
 import LucidePlus from "~icons/lucide/plus";

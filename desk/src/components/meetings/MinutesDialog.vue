@@ -33,6 +33,25 @@
     >
       <p class="-mt-2 text-p-sm text-ink-gray-6">{{ subject }}</p>
 
+      <!-- drafted by AI from the Teams transcript: checked here before it is saved -->
+      <p
+        v-if="aiDraft"
+        role="note"
+        class="flex items-start gap-2 rounded-md bg-info-soft px-3 py-2 text-p-sm text-ink-gray-8"
+      >
+        <LucideSparkles
+          class="mt-0.5 size-4 shrink-0 text-info"
+          aria-hidden="true"
+        />
+        <span>
+          {{
+            __(
+              "Drafted by AI from the Teams transcript, translated into English. Check every point and name, pick the project of each action item, then save: nothing is final until you do."
+            )
+          }}
+        </span>
+      </p>
+
       <Textarea
         v-model="form.agenda"
         :label="__('Agenda')"
@@ -289,6 +308,7 @@ import {
   toast,
 } from "frappe-ui";
 import { computed, reactive, ref, useId, watch } from "vue";
+import LucideSparkles from "~icons/lucide/sparkles";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucidePlus from "~icons/lucide/plus";
 import LucideX from "~icons/lucide/x";
@@ -352,13 +372,20 @@ const ready = ref(false);
 const formError = ref("");
 /** the project of the task the meeting is about: where new action items start */
 const defaultProject = ref<string | null>(null);
+/** the minutes come from the AI's draft of the Teams transcript, not yet saved */
+const aiDraft = ref(false);
 const askComplete = ref(false);
 
 const load = createResource({
   url: "helpdesk.api.meetings.get_minutes",
   makeParams: () => ({ meeting: props.meeting }),
-  onSuccess(data: { minutes: any; default_project?: string | null }) {
+  onSuccess(data: {
+    minutes: any;
+    default_project?: string | null;
+    ai_draft?: boolean;
+  }) {
     const m = data.minutes;
+    aiDraft.value = !!data.ai_draft;
     defaultProject.value = data.default_project || null;
     form.agenda = m.agenda || "";
     form.next_meeting = m.next_meeting || "";

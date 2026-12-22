@@ -10,7 +10,9 @@
 		"shared_mailbox",
 		"column_break_defaults",
 		"default_duration",
-		"reminder_minutes"
+		"reminder_minutes",
+		"ai_section",
+		"ai_minutes"
 	],
 	"fields": [
 		{
@@ -61,11 +63,23 @@
 			"default": "15",
 			"non_negative": 1,
 			"description": "Everyone in a meeting, and the person who scheduled it, is reminded this many minutes before it starts. 0 turns these reminders off."
+		},
+		{
+			"fieldname": "ai_section",
+			"fieldtype": "Section Break",
+			"label": "Record and draft the MOM with AI"
+		},
+		{
+			"fieldname": "ai_minutes",
+			"fieldtype": "Check",
+			"label": "Record Teams meetings and draft the MOM with AI",
+			"default": "0",
+			"description": "Each Teams meeting made here records and transcribes automatically; after it ends, the AI reads the transcript (mostly Malayalam), writes a draft MOM in English for the organizer to check and save, and the transcript is not kept. Needs the Microsoft permissions in docs/meeting-ai-minutes.md, and an AI model (AI models: Meeting minutes)."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-28 18:00:00.000000",
+	"modified": "2026-12-22 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

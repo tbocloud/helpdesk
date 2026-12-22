@@ -209,6 +209,9 @@ meeting's part is filled in as it goes ([lead-checklists.md](lead-checklists.md)
 designation, organisation), discussion points (discussion, outcome), action items (action,
 responsible, deadline), next meeting.
 
+A Teams meeting can record itself and have its MOM drafted by AI from the transcript, in
+English, for the organizer to check and save: [meeting-ai-minutes.md](meeting-ai-minutes.md).
+
 - **Who writes them** (`can_write_minutes`): whoever scheduled the meeting, and Meetings
   Admins; not the people in it and not managers. They write them once the meeting has started
   (`save_minutes`); anyone else gets "Only the person who scheduled this meeting or a Meetings

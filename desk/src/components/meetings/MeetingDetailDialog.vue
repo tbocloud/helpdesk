@@ -48,7 +48,22 @@
         >
           {{ __("No MOM yet") }}
         </span>
+        <span
+          v-if="m.ai_minutes_ready && m.can_write_minutes"
+          class="rounded px-1.5 py-0.5 text-xs font-medium"
+          :class="BADGE_CLASSES.info"
+        >
+          {{ __("AI MOM ready to review") }}
+        </span>
       </div>
+
+      <!-- why the AI MOM didn't come, or when it was drafted (docs/meeting-ai-minutes.md) -->
+      <p
+        v-if="m.ai_minutes_note && !m.has_minutes"
+        class="rounded-md bg-surface-gray-1 px-3 py-2 text-p-sm text-ink-gray-7"
+      >
+        {{ m.ai_minutes_note }}
+      </p>
 
       <!-- a request not yet answered holds the start back (docs/meetings.md) -->
       <p
@@ -330,8 +345,14 @@
               ['In Progress', 'Completed'].includes(m.status)
             "
             :variant="m.status === 'In Progress' ? 'solid' : 'subtle'"
-            :label="m.has_minutes ? __('Edit MOM') : __('Create MOM')"
-            :icon-left="LucideNotebookPen"
+            :label="
+              m.has_minutes
+                ? __('Edit MOM')
+                : m.ai_minutes_ready
+                ? __('Review AI MOM')
+                : __('Create MOM')
+            "
+            :icon-left="m.ai_minutes_ready ? LucideSparkles : LucideNotebookPen"
             @click="emit('minutes', m)"
           />
           <Button
@@ -379,6 +400,7 @@ import LucideHourglass from "~icons/lucide/hourglass";
 import LucideNotebookPen from "~icons/lucide/notebook-pen";
 import LucidePencil from "~icons/lucide/pencil";
 import LucidePlay from "~icons/lucide/play";
+import LucideSparkles from "~icons/lucide/sparkles";
 import LucideSquare from "~icons/lucide/square";
 import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideVideo from "~icons/lucide/video";
