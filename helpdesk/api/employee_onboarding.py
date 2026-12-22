@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 
 from helpdesk.api.departments import WALL_ROLES
+from helpdesk.company_roles import ROLE
 from helpdesk.divisions import DIVISION, EMPLOYEE, log_activity, user_divisions
 from helpdesk.overrides.user_invitation import AGENT_INVITE_ROLES
 from helpdesk.tasky.permissions import can_onboard, is_project_manager
@@ -28,24 +29,32 @@ def require_division(division: str):
     """HR adds people only to the divisions they work in themselves."""
     if division not in user_divisions():
         frappe.throw(
-            _("You can only add people to a division you are in yourself."),
+            _("You can only add people to a company you are in yourself."),
             frappe.PermissionError,
         )
 
 
 @frappe.whitelist()
 def get_onboarding() -> dict:
-    """The divisions the person may add people to, each with who is in it, and the
-    agent invites not yet accepted."""
+    """The divisions the person may add people to, each with who is in it and the roles
+    an invite can give there, and the agent invites not yet accepted."""
     require_onboard()
     members = {name: [] for name in user_divisions()}
+    roles = {name: [] for name in members}
+    for row in frappe.get_all(
+        ROLE,
+        filters={"division": ("in", list(members) or [""]), "is_super_admin": 0},
+        fields=["name", "division", "role_name", "preset"],
+        order_by="creation asc",
+    ):
+        roles[row.division].append(row)
     for row in frappe.get_all(
         "HD Division Member",
         filters={"parenttype": DIVISION, "parent": ("in", list(members) or [""])},
         fields=["parent", "user"],
     ):
         members[row.parent].append(row.user)
-    return {"members": members, "invites": pending_invites()}
+    return {"members": members, "roles": roles, "invites": pending_invites()}
 
 
 def pending_invites() -> list[dict]:
@@ -53,7 +62,7 @@ def pending_invites() -> list[dict]:
     invites = frappe.get_all(
         INVITATION,
         filters={"status": "Pending", "app_name": "helpdesk"},
-        fields=["name", "email", "division", "department_wall"],
+        fields=["name", "email", "division", "division_role", "department_wall"],
         order_by="creation desc",
     )
     roles = {}
@@ -76,14 +85,25 @@ def pending_invites() -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
-def invite(emails: str, wall: str | None = None, division: str | None = None) -> dict:
-    """Invite people as Agents; on accepting they get the team `wall` and join `division`
-    as an Employee. {invited, already_invited, already_agent, needs_admin}."""
+def invite(
+    emails: str,
+    wall: str | None = None,
+    division: str | None = None,
+    company_role: str | None = None,
+) -> dict:
+    """Invite people as Agents; on accepting they join `division` with `company_role` (an
+    Employee without one), whose team is their wall, or, in no company, get the team
+    `wall`. {invited, already_invited, already_agent, needs_admin}."""
     require_onboard()
     if wall and wall not in WALL_ROLES:
         frappe.throw(_("Pick the ERP, Digital or Sales team, or no team."))
     if division:
         require_division(division)
+        check_invite_role(division, company_role)
+        # their company role's team is their wall
+        wall = None
+    elif company_role:
+        frappe.throw(_("Pick the company the role belongs to."))
     frappe.utils.validate_email_address(emails, throw=True)
     emails = [e.lower() for e in frappe.utils.split_emails(emails)]
     if not emails:
@@ -94,7 +114,7 @@ def invite(emails: str, wall: str | None = None, division: str | None = None) ->
     for email in dict.fromkeys(emails):
         state = invite_state(email)
         if state == "invited":
-            send_invite(email, wall, division)
+            send_invite(email, wall, division, company_role)
         result[state].append(email)
     if result["invited"]:
         log_activity(
@@ -131,7 +151,27 @@ def invite_state(email: str) -> str:
     return "invited"
 
 
-def send_invite(email: str, wall: str | None, division: str | None):
+def check_invite_role(division: str, company_role: str | None):
+    """An invite gives one of the company's own roles, never its Company Super Admin."""
+    if not company_role:
+        return
+    role = frappe.db.get_value(
+        ROLE, company_role, ["division", "is_super_admin"], as_dict=True
+    )
+    if not role or role.division != division:
+        frappe.throw(_("Pick one of the company's roles."))
+    if role.is_super_admin:
+        frappe.throw(
+            _("Give the Company Super Admin role in Settings → Companies → People.")
+        )
+
+
+def send_invite(
+    email: str,
+    wall: str | None,
+    division: str | None,
+    company_role: str | None = None,
+):
     invitation = frappe.get_doc(
         doctype=INVITATION,
         email=email,
@@ -140,7 +180,7 @@ def send_invite(email: str, wall: str | None, division: str | None):
         redirect_to_path="/helpdesk",
         department_wall=wall or None,
         division=division or None,
-        division_role=EMPLOYEE if division else None,
+        division_role=(company_role or EMPLOYEE) if division else None,
     )
     invitation.flags.onboarding_invite = True
     invitation.insert(ignore_permissions=True)

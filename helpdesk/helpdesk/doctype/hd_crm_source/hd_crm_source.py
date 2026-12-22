@@ -6,7 +6,6 @@ import re
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
 
 from helpdesk.crm_dashboard.registry import (
     CATEGORIES,
@@ -14,114 +13,48 @@ from helpdesk.crm_dashboard.registry import (
     REQUIRED_FIELDS,
     mapped_fields,
 )
-from helpdesk.integrations.crm.client import (
-    CRMClient,
-    CRMError,
-    check_secret_destination,
-    read_secret,
-)
+from helpdesk.integrations.crm.client import CRMClient
 
 DOCTYPE = "HD CRM Source"
 FIELDNAME = re.compile(r"^[a-z_][a-z0-9_]*$")
 # changing these makes every copied lead stale: they are read again in full
-READ_FIELDS = (
-    "use_crm_connection",
-    "site_url",
-    "api_key",
-    "lead_doctype",
-    *mapped_fields(),
-)
+READ_FIELDS = ("lead_doctype", *mapped_fields())
 # changing these only changes how the copied leads are counted: worked out again locally
-COUNT_FIELDS = ("company_label", "currency", "exchange_rate", "enabled")
+COUNT_FIELDS = ("company_label", "enabled")
 
 
 class HDCRMSource(Document):
-    """A division's ERP site: where to read its leads, which of their fields mean what, how
-    their statuses count, how often to copy them, and whose roles there count
-    (docs/divisions.md, "ERP sites")."""
+    """Lead reporting: the one copy of the ERP site's leads (over the CRM connection, every
+    company's site) for the company overview. Which lead fields mean what, how their
+    statuses count and how often to copy them (docs/companies.md, "Lead reporting")."""
 
     def validate(self):
-        self.validate_connection()
+        self.validate_single()
+        self.validate_crm_connection()
         self.validate_mapping()
         self.validate_status_map()
-        self.validate_money()
-        self.fill_default_role_map()
-        self.validate_role_map()
 
     def on_update(self):
         self.refresh_copies()
-        self.refresh_access()
 
     def on_trash(self):
         self.delete_copies()
 
     # ---------- validation ----------
 
-    def validate_connection(self):
-        if self.use_crm_connection:
-            self.validate_crm_connection()
-        else:
-            self.validate_own_connection()
-
-    def validate_crm_connection(self):
-        other = frappe.db.get_value(
-            DOCTYPE, {"use_crm_connection": 1, "name": ("!=", self.name)}
-        )
+    def validate_single(self):
+        other = frappe.db.get_value(DOCTYPE, {"name": ("!=", self.name)})
         if other:
             frappe.throw(
                 _(
-                    "{0} already reads the CRM connection. One data source per site, so its leads aren't counted twice."
+                    "{0} already copies the ERP site's leads. Every company is on that one site, so keep one."
                 ).format(other)
             )
+
+    def validate_crm_connection(self):
         settings = frappe.get_cached_doc("HD CRM Settings")
         if not (settings.site_url and settings.api_key):
             frappe.throw(_("Set up the CRM connection in Settings → CRM first."))
-        # the connection's own key is used; nothing is kept twice
-        self.site_url = ""
-        self.api_key = ""
-
-    def validate_own_connection(self):
-        self.site_url = (self.site_url or "").strip().rstrip("/")
-        self.api_key = (self.api_key or "").strip()
-        if not re.match(r"^https?://[^/\s]+", self.site_url):
-            frappe.throw(
-                _("Type the site's full address, e.g. https://erp.example.com.")
-            )
-        if not self.api_key:
-            frappe.throw(_("Add the API key of a user on {0}.").format(self.site_url))
-        if not (self.api_secret or self.stored_secret()):
-            frappe.throw(_("Add the API secret that goes with the key."))
-        check_secret_destination(self)
-        self.validate_site_is_new()
-
-    def validate_site_is_new(self):
-        crm_site = (
-            frappe.db.get_single_value("HD CRM Settings", "site_url") or ""
-        ).rstrip("/")
-        if crm_site and crm_site == self.site_url:
-            frappe.throw(
-                _(
-                    "{0} is the CRM connection's site. Switch on Use the CRM connection instead."
-                ).format(self.site_url)
-            )
-        other = frappe.db.get_value(
-            DOCTYPE,
-            {
-                "site_url": ("in", (self.site_url, self.site_url + "/")),
-                "name": ("!=", self.name),
-            },
-        )
-        if other:
-            frappe.throw(
-                _("{0} already reads {1}, so its leads would be counted twice.").format(
-                    other, self.site_url
-                )
-            )
-
-    def stored_secret(self) -> str | None:
-        if self.is_new():
-            return None
-        return self.get_password("api_secret", raise_exception=False)
 
     def validate_mapping(self):
         fields = mapped_fields()
@@ -189,39 +122,6 @@ class HDCRMSource(Document):
                 )
             seen.add(key)
 
-    def validate_money(self):
-        reporting = frappe.db.get_single_value("HD CRM Settings", "dashboard_currency")
-        if reporting and self.currency == reporting:
-            self.exchange_rate = 1
-        if flt(self.exchange_rate) <= 0:
-            frappe.throw(
-                _("Type what one {0} is worth in {1}.").format(
-                    self.currency, reporting or _("the reporting currency")
-                )
-            )
-
-    def fill_default_role_map(self):
-        """A source switched to its site's roles starts with ERPNext's sales roles."""
-        from helpdesk.crm_dashboard.erp_roles import DEFAULT_ROLE_MAP
-
-        if self.use_erp_roles and not self.role_map:
-            for role, access in DEFAULT_ROLE_MAP:
-                self.append("role_map", {"erp_role": role, "access": access})
-
-    def validate_role_map(self):
-        seen = set()
-        for row in self.role_map:
-            row.erp_role = (row.erp_role or "").strip()
-            if not row.erp_role:
-                frappe.throw(
-                    _("Row {0}: type the role's name on the site.").format(row.idx)
-                )
-            if row.erp_role in seen:
-                frappe.throw(
-                    _("{0} is mapped twice. Keep one row.").format(row.erp_role)
-                )
-            seen.add(row.erp_role)
-
     def check_remote_fields(self, remote_fields: list[dict]) -> list[str]:
         """What's wrong with the mapping on the source's own lead fields: a field it doesn't
         have, or one of the wrong type. Empty when the mapping fits."""
@@ -262,27 +162,6 @@ class HDCRMSource(Document):
         elif self.changed(*COUNT_FIELDS) or self.status_map_changed():
             enqueue_recompute(self.name)
 
-    def refresh_access(self):
-        """A new role mapping changes who sees what at once; the site isn't read. Switched
-        on before its users were ever read, the source reads them now."""
-        from helpdesk.crm_dashboard.erp_roles import recompute_access
-        from helpdesk.crm_dashboard.sync import enqueue_sync
-
-        if self.changed("use_erp_roles") or self.role_map_changed():
-            recompute_access(self)
-        if self.use_erp_roles and self.enabled and not self.users_read_on:
-            enqueue_sync(self.name)
-
-    def role_map_changed(self) -> bool:
-        before = self.get_doc_before_save()
-        if not before:
-            return False
-        return self.role_rows(before) != self.role_rows(self)
-
-    @staticmethod
-    def role_rows(doc) -> list[tuple]:
-        return sorted((r.erp_role, r.access) for r in doc.role_map)
-
     def changed(self, *fields: str) -> bool:
         before = self.get_doc_before_save()
         if not before:
@@ -301,21 +180,11 @@ class HDCRMSource(Document):
 
     def delete_copies(self):
         frappe.db.delete("HD CRM Report Lead", {"source": self.name})
-        frappe.db.delete("HD CRM Source User", {"source": self.name})
 
     # ---------- used by the sync and the report ----------
 
     def client(self) -> CRMClient:
-        if self.use_crm_connection:
-            return CRMClient.from_settings()
-        secret = read_secret(self)
-        if not (self.site_url and self.api_key and secret):
-            raise CRMError(
-                _("Add the site URL, API key and API secret of {0} first.").format(
-                    self.name
-                )
-            )
-        return CRMClient(self.site_url, self.api_key, secret)
+        return CRMClient.from_settings()
 
     def field_map(self) -> dict[str, str]:
         """{fieldname on this doctype: the source's lead field} for the mapped ones."""
@@ -323,10 +192,6 @@ class HDCRMSource(Document):
 
     def fields_to_read(self) -> list[str]:
         return sorted({"name", "modified", *self.field_map().values()})
-
-    def role_map_dict(self) -> dict[str, str]:
-        """{role on the site: Manager or Executive}."""
-        return {r.erp_role: r.access for r in self.role_map}
 
     def categories(self) -> dict[tuple[str, str], str]:
         """{(company, status): category}; company "" is every company of the source."""

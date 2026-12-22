@@ -34,7 +34,7 @@ CHUNK = 500
 class HDCRMReportLead(Document):
     """The hub's reporting copy of one lead of an ERP site: its mapped fields as the site sent
     them (`raw`) and the columns the division overview counts by. Nobody edits it; the sync
-    writes it in bulk and the site always wins (docs/divisions.md, "ERP sites")."""
+    writes it in bulk and the site always wins (docs/companies.md, "ERP sites")."""
 
     @staticmethod
     def name_of(source: str, remote_name: str) -> str:

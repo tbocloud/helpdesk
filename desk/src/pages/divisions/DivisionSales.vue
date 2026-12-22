@@ -1,14 +1,14 @@
 <template>
-  <!-- every division's sales against its target, its money and its team's activity, read
-       from each division's ERP site (helpdesk.division_overview.division_sales) -->
-  <section class="flex flex-col gap-4" :aria-label="__('Sales by division')">
+  <!-- every company's sales against its target and its team's activity, read from the
+       ERP site (helpdesk.division_overview.division_sales) -->
+  <section class="flex flex-col gap-4" :aria-label="__('Sales by company')">
     <div
       v-if="sales.error && !sales.data"
       class="rounded-xl border border-outline-gray-2 bg-surface-base px-5 py-4 text-p-sm text-ink-gray-7"
       role="alert"
     >
       {{
-        errorText(sales.error, __("Couldn't load the sales of the divisions."))
+        errorText(sales.error, __("Couldn't load the sales of the companies."))
       }}
       <Button
         class="ml-2"
@@ -20,21 +20,21 @@
 
     <div
       v-else-if="!sales.data"
-      class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6"
+      class="grid grid-cols-1 gap-3 sm:grid-cols-3"
       aria-busy="true"
       :aria-label="__('Loading')"
     >
       <div
-        v-for="i in 6"
+        v-for="i in 3"
         :key="i"
         class="h-24 animate-pulse rounded-xl bg-surface-gray-3"
       />
     </div>
 
     <template v-else>
-      <!-- every division together, in the reporting currency -->
+      <!-- every company together, in the reporting currency -->
       <div
-        class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6"
+        class="grid grid-cols-1 gap-3 sm:grid-cols-3"
         :class="sales.loading ? 'opacity-60' : ''"
       >
         <CcStat
@@ -54,12 +54,12 @@
           class="xl:col-span-2"
           accent="violet"
           :icon="LucideTarget"
-          :title="__('Sales vs target, by division')"
+          :title="__('Sales vs target, by company')"
           :sub="periodText"
         >
           <ul
             class="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3"
-            :aria-label="__('Sales vs target, by division')"
+            :aria-label="__('Sales vs target, by company')"
           >
             <li v-for="row in rows" :key="row.name" class="min-w-0">
               <RouterLink
@@ -71,7 +71,7 @@
                 class="flex h-full flex-col gap-3 rounded-xl border border-outline-gray-1 p-4 transition-colors hover:bg-surface-gray-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
                 :style="{ borderTop: `4px solid ${row.colour}` }"
                 :aria-label="
-                  __('Open the {0} division\'s dashboard', row.division_name)
+                  __('Open the {0} company\'s dashboard', row.division_name)
                 "
               >
                 <div class="flex items-start justify-between gap-2">
@@ -101,7 +101,7 @@
 
                 <p
                   v-if="row.error"
-                  class="flex flex-1 items-start gap-2 text-p-sm text-ink-amber-3"
+                  class="flex flex-1 items-start gap-2 text-p-sm text-warning"
                 >
                   <LucideTriangleAlert
                     class="mt-0.5 size-4 shrink-0"
@@ -161,28 +161,6 @@
                     }}
                   </p>
 
-                  <dl class="grid grid-cols-3 gap-2 text-center">
-                    <div
-                      v-for="figure in row.money"
-                      :key="figure.label"
-                      class="rounded-lg px-1 py-1.5"
-                      :style="{ background: figure.soft }"
-                    >
-                      <dt class="text-[11px] text-ink-gray-6">
-                        {{ figure.label }}
-                      </dt>
-                      <dd
-                        class="font-mono text-sm font-semibold tabular-nums"
-                        :style="{ color: figure.colour }"
-                      >
-                        {{ figure.value }}
-                      </dd>
-                    </div>
-                  </dl>
-                  <p v-if="row.moneyNote" class="text-xs text-ink-gray-6">
-                    {{ row.moneyNote }}
-                  </p>
-
                   <ul
                     class="mt-auto flex flex-wrap gap-x-3 gap-y-1 border-t border-outline-gray-1 pt-2 text-xs text-ink-gray-7"
                   >
@@ -206,7 +184,7 @@
         <CcCard
           accent="amber"
           :icon="LucideTrophy"
-          :title="__('Top salespeople, all divisions')"
+          :title="__('Top salespeople, all companies')"
           :sub="
             __('By won revenue in {0}', currency || __('each site\'s currency'))
           "
@@ -273,23 +251,21 @@ import { Button, createResource, dayjs } from "frappe-ui";
 import { computed, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import LucideAlarmClock from "~icons/lucide/alarm-clock";
-import LucideHandCoins from "~icons/lucide/hand-coins";
 import LucidePhone from "~icons/lucide/phone";
 import LucideTarget from "~icons/lucide/target";
 import LucideTrendingUp from "~icons/lucide/trending-up";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import LucideTrophy from "~icons/lucide/trophy";
-import LucideWallet from "~icons/lucide/wallet";
 import { formatValue } from "./chartLook";
 import { OVERVIEW_API, type DivisionSales } from "./divisions";
 
 const props = defineProps<{
-  /** the Divisions page's period */
+  /** the Companies page's period */
   range: { from_date: string; to_date: string };
 }>();
 
 const route = useRoute();
-// a division's dashboard opens on the same period
+// a company's dashboard opens on the same period
 const periodQuery = computed(() => {
   const { period, from, to } = route.query;
   return Object.fromEntries(
@@ -308,7 +284,7 @@ watch(
     deep: true,
   }
 );
-/** the header's Refresh reads the ERP sites again */
+/** the header's Refresh reads the ERP site again */
 function reload() {
   sales.submit({ ...props.range, fresh: 1 });
 }
@@ -343,12 +319,6 @@ function colourOf(division: string) {
   );
   return COLOURS[Math.max(index, 0) % COLOURS.length];
 }
-const MONEY_LOOK = {
-  in: { colour: "#15803d", soft: "#dcfce7" },
-  due: { colour: "#b45309", soft: "#fef3c7" },
-  late: { colour: "#b91c1c", soft: "#fee2e2" },
-};
-
 const stats = computed(() => {
   const t = sales.data?.totals;
   const cur = currency.value;
@@ -368,30 +338,6 @@ const stats = computed(() => {
           : __("{0}% of {1} target", String(percent), money(t.target, cur)),
       icon: LucideTrendingUp,
       accent: "green" as const,
-    },
-    {
-      label: __("Advances in"),
-      value: money(t.advances, cur),
-      title: money(t.advances, cur, "full"),
-      sub: __("received on won deals"),
-      icon: LucideWallet,
-      accent: "cyan" as const,
-    },
-    {
-      label: __("To collect"),
-      value: money(t.to_collect, cur),
-      title: money(t.to_collect, cur, "full"),
-      sub: __("payments still to come"),
-      icon: LucideHandCoins,
-      accent: "amber" as const,
-    },
-    {
-      label: __("Overdue money"),
-      value: money(t.overdue, cur),
-      title: money(t.overdue, cur, "full"),
-      sub: __("past its due date"),
-      icon: LucideTriangleAlert,
-      accent: "red" as const,
     },
     {
       label: __("Calls"),
@@ -426,7 +372,6 @@ const rows = computed(() =>
             colour: "#1d4ed8",
             soft: "#dbeafe",
           };
-    const m = d.money;
     return {
       ...d,
       colour,
@@ -434,30 +379,6 @@ const rows = computed(() =>
       // no target: a full arc once anything is won
       fill: d.target ? Math.min(percent, 100) : d.won_value > 0 ? 100 : 0,
       status,
-      money: m
-        ? [
-            {
-              label: __("Advances"),
-              value: money(m.advances, d.currency),
-              ...MONEY_LOOK.in,
-            },
-            {
-              label: __("To collect"),
-              value: money(m.to_collect, d.currency),
-              ...MONEY_LOOK.due,
-            },
-            {
-              label: __("Overdue"),
-              value: money(m.overdue, d.currency),
-              ...MONEY_LOOK.late,
-            },
-          ]
-        : [],
-      moneyNote: m
-        ? ""
-        : __(
-            "Money shows once this division's ERP site has the latest TBO Smart."
-          ),
       activity: [
         { label: __("new leads"), value: count(d.new) },
         { label: __("calls"), value: count(d.calls) },

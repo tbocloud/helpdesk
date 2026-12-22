@@ -1,9 +1,9 @@
 <template>
   <div class="flex h-full flex-col">
     <LayoutHeader
-      :title="__('Divisions')"
+      :title="__('Companies')"
       :subtitle="
-        __('Every division at a glance; open one for its own dashboard.')
+        __('Every company at a glance; open one for its own dashboard.')
       "
     >
       <template #right-header>
@@ -58,13 +58,13 @@
           :icon="noAccess ? LucideLock : LucideCircleAlert"
           :title="
             noAccess
-              ? __('The divisions aren\'t for you')
-              : __('Couldn\'t load the divisions')
+              ? __('The companies aren\'t for you')
+              : __('Couldn\'t load the companies')
           "
           :message="
             noAccess
               ? __(
-                  'They are for Super Admins and the managers of a division. Ask a Super Admin if you need them.'
+                  'They are for Super Admins and the managers of a company. Ask a Super Admin if you need them.'
                 )
               : errorText(cards.error, __('Try again in a minute.'))
           "
@@ -101,8 +101,8 @@
           v-else-if="!cards.data.cards.length"
           class="rounded-xl border border-outline-gray-2 bg-surface-base py-14"
           :icon="LucideBuilding2"
-          :title="__('No divisions yet')"
-          :message="__('A Super Admin creates them in Settings → Divisions.')"
+          :title="__('No companies yet')"
+          :message="__('A Super Admin creates them in Settings → Companies.')"
         />
 
         <template v-else>
@@ -146,7 +146,7 @@ import { formatValue } from "./chartLook";
 import { OVERVIEW_API, type DivisionCard as Card } from "./divisions";
 import { useDivisionFilters } from "./useDivisionFilters";
 
-usePageMeta(() => ({ title: __("Divisions") }));
+usePageMeta(() => ({ title: __("Companies") }));
 
 const route = useRoute();
 const { period, custom, range } = useDivisionFilters();
@@ -166,7 +166,7 @@ watch(
 
 const noAccess = computed(() => cards.error?.exc_type === "PermissionError");
 const salesPart = ref<InstanceType<typeof DivisionSales> | null>(null);
-// the cards, and the sales read again from every division's ERP site
+// the cards, and the sales read again from the ERP site
 function refresh() {
   cards.reload();
   salesPart.value?.reload();
@@ -178,7 +178,7 @@ const summary = computed(() => {
     list.reduce((total, c) => total + (Number(c[key]) || 0), 0);
   const count = (v: number) => formatValue("count", v, null);
   return __(
-    "{0} divisions · {1} people · {2} leads in the period · {3} open projects",
+    "{0} companies · {1} people · {2} leads in the period · {3} open projects",
     count(list.length),
     count(sum("people")),
     count(sum("leads")),

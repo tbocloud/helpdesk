@@ -433,7 +433,7 @@ def get_custom_fields():
                 "set_only_once": 1,
             },
             # a division admin's invite: the person joins this division with this role
-            # when they accept (docs/divisions.md, "Agents of a division")
+            # when they accept (docs/companies.md, "Agents of a division")
             {
                 "fieldname": "division",
                 "label": "Division",

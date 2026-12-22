@@ -21,6 +21,7 @@ from frappe.utils.scheduler import get_scheduler_tick
 from helpdesk import teams_meetings
 from helpdesk.automation import acting_user, credit
 from helpdesk.chat_notifications import helpdesk_url
+from helpdesk.divisions import company_or_own, record_company
 from helpdesk.work_reminders import helpdesk_path, notify_users
 
 REFERENCE_DOCTYPES = ("HD Ticket", "Task")
@@ -62,6 +63,7 @@ class HDMeeting(Document):
         self.clean_attendees()
         self.set_customer()
         self.set_client()
+        self.set_company()
 
     def validate_reference(self):
         """A meeting is about a ticket or a task, or is an internal one about neither."""
@@ -69,6 +71,15 @@ class HDMeeting(Document):
             return
         if self.reference_doctype not in REFERENCE_DOCTYPES or not self.reference_name:
             frappe.throw(_("Meetings can be scheduled from tickets and tasks only."))
+
+    def set_company(self):
+        """The company of the ticket or task it is about, else of whoever scheduled it."""
+        about = self.reference_name and frappe.db.get_value(
+            self.reference_doctype, self.reference_name, "division"
+        )
+        self.division = about or record_company(
+            people=[self.scheduled_by or self.owner or frappe.session.user]
+        )
 
     def validate_times(self):
         if get_datetime(self.ends_on) <= get_datetime(self.starts_on):
@@ -804,15 +815,18 @@ def permission_query(user: str | None = None) -> str | None:
     from helpdesk.tasky.permissions import task_query
 
     user = user or frappe.session.user
-    if sees_every_meeting(user):
-        return None
     email = (frappe.db.get_value("User", user, "email") or "").lower()
     meeting = "`tabHD Meeting`"
-    conditions = [
+    theirs = [
         f"{meeting}.`scheduled_by` = {frappe.db.escape(user)}",
         f"{meeting}.`name` in (select `parent` from `tabHD Meeting Attendee` "
         f"where `parenttype` = 'HD Meeting' and `email` = {frappe.db.escape(email)})",
     ]
+    # another company's meetings only for the people in them (docs/companies.md)
+    company = company_or_own(f"{meeting}.`division`", " or ".join(theirs), user)
+    if sees_every_meeting(user):
+        return company
+    conditions = list(theirs)
     for doctype, readable in (
         ("HD Ticket", ticket_query(user)),
         ("Task", task_query(user)),
@@ -822,4 +836,5 @@ def permission_query(user: str | None = None) -> str | None:
             f"({meeting}.`reference_doctype` = {frappe.db.escape(doctype)} "
             f"and {meeting}.`reference_name` in (select `name` from `tab{doctype}`{where}))"
         )
-    return "(" + " or ".join(conditions) + ")"
+    visible = "(" + " or ".join(conditions) + ")"
+    return f"{visible} and {company}" if company else visible

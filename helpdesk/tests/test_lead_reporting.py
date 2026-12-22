@@ -5,17 +5,18 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, get_datetime, getdate
 
-from helpdesk.api import erp_sites as settings_api
+from helpdesk.api import lead_reporting as settings_api
 from helpdesk.crm_dashboard import sync
-from helpdesk.crm_dashboard.erp_roles import access_levels
 from helpdesk.helpdesk.doctype.hd_crm_source.hd_crm_source import HDCRMSource
-from helpdesk.integrations.crm.client import CRMError
+from helpdesk.integrations.crm.client import CRMClient
+from helpdesk.patches.v16_0_3 import companies_on_one_erp_site as companies_patch
 from helpdesk.test_utils import (
     FakeCRMSite,
     fill_crm_site,
     hold_commits,
     make_crm_source,
     make_division,
+    make_old_crm_source,
     make_sales_employee,
 )
 
@@ -27,15 +28,15 @@ VIEWER = "viewer.crmdash@example.com"
 TABLES = (
     "HD Division Member",
     "HD Division",
+    "HD Company Role",
+    "HD Company Role Permission",
     LEAD,
     "HD CRM Status Map",
-    "HD CRM Source Role",
-    "HD CRM Source User",
     "HD CRM Source",
 )
 
 
-class ERPSiteCase(FrappeTestCase):
+class LeadReportingCase(FrappeTestCase):
     def setUp(self):
         hold_commits(self)
         self.addCleanup(frappe.set_user, "Administrator")
@@ -43,11 +44,14 @@ class ERPSiteCase(FrappeTestCase):
         for table in TABLES:
             frappe.db.delete(table)
         frappe.db.set_single_value("HD CRM Settings", "dashboard_currency", "INR")
-        self.sites = {SOURCE: FakeCRMSite()}
-        self.site = self.sites[SOURCE]
-        client = patch.object(HDCRMSource, "client", lambda doc: self.sites[doc.name])
-        client.start()
-        self.addCleanup(client.stop)
+        self.site = FakeCRMSite()
+        # the setup and the settings page both read the CRM connection
+        for target in (
+            patch.object(HDCRMSource, "client", lambda doc: self.site),
+            patch.object(CRMClient, "from_settings", lambda *a, **k: self.site),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
         # nothing here may reach a real queue; tests run the jobs themselves
         enqueue = patch.object(frappe, "enqueue")
         self.enqueue = enqueue.start()
@@ -65,7 +69,7 @@ class ERPSiteCase(FrappeTestCase):
         return frappe.get_doc(LEAD, f"{source}::{name}")
 
 
-class TestERPSiteSync(ERPSiteCase):
+class TestLeadReportingSync(LeadReportingCase):
     def test_sync_copies_the_mapped_fields_and_counts_each_status_once(self):
         make_crm_source(company_label="Head Office")
         fill_crm_site(self.site, self.today)
@@ -184,7 +188,7 @@ class TestERPSiteSync(ERPSiteCase):
         self.assertEqual(self.lead("L3").lead_source, "untouched")
 
 
-class TestERPSiteSettings(ERPSiteCase):
+class TestLeadReportingSettings(LeadReportingCase):
     def test_a_source_refuses_mappings_that_make_no_sense(self):
         with self.assertRaisesRegex(frappe.ValidationError, "both"):
             make_crm_source(branch_field="company")
@@ -197,58 +201,37 @@ class TestERPSiteSettings(ERPSiteCase):
         # one amount field for both, and the owner as the employee, are fine
         make_crm_source(expected_revenue_field="won", employee_field="lead_owner")
 
-    def test_a_site_is_read_by_one_source_only(self):
+    def test_the_site_has_one_setup(self):
         make_crm_source()
-        with self.assertRaisesRegex(frappe.ValidationError, "counted twice"):
-            make_crm_source("Other", site_url="https://test_source.example/")
+        with self.assertRaisesRegex(frappe.ValidationError, "keep one"):
+            make_crm_source("Other")
+
+    def test_the_company_field_is_required(self):
+        with self.assertRaisesRegex(frappe.ValidationError, "company"):
+            make_crm_source(company_field="")
 
     def test_saving_checks_the_mapping_against_the_sites_fields(self):
         source = make_crm_source()
         with self.assertRaisesRegex(frappe.ValidationError, "has no field nope"):
-            settings_api.save_source({"team_field": "nope"}, SOURCE)
+            settings_api.save_source({"team_field": "nope"})
         with self.assertRaisesRegex(frappe.ValidationError, "Currency field"):
-            settings_api.save_source({"team_field": "annual_revenue"}, SOURCE)
+            settings_api.save_source({"team_field": "annual_revenue"})
 
         self.site.down = True
-        saved = settings_api.save_source({"team_field": "team"}, SOURCE)
+        saved = settings_api.save_source({"team_field": "team"})
         self.assertIn("couldn't be checked", saved["warning"])
         self.assertEqual(source.reload().team_field, "team")
 
-    def test_the_api_secret_never_leaves_the_server(self):
+    def test_the_page_gets_the_setup_or_none(self):
+        self.assertIsNone(settings_api.get_reporting()["source"])
         make_crm_source()
-        source = settings_api.get_source(SOURCE)
-        self.assertEqual(source["api_secret"]["set"], True)
-        self.assertNotIn("secret", frappe.as_json(source["api_secret"]))
-        self.assertNotIn("api_secret", settings_api.SOURCE_FIELDS)
-
-    def test_the_list_names_the_divisions_each_site_serves(self):
-        make_crm_source()
-        make_crm_source("Spare", site_url="https://spare.example")
-        make_division("IND", "India", crm_source=SOURCE)
-
-        sources = {s["name"]: s for s in settings_api.get_sources()["sources"]}
-
-        self.assertEqual(sources[SOURCE]["divisions"], ["India"])
-        self.assertEqual(sources["Spare"]["divisions"], [])
-
-    def test_a_site_a_division_uses_cant_be_deleted(self):
-        make_crm_source()
-        fill_crm_site(self.site, self.today)
-        self.sync()
-        division = make_division("IND", "India", crm_source=SOURCE)
-        with self.assertRaises(frappe.LinkExistsError):
-            settings_api.delete_source(SOURCE)
-
-        division.crm_source = ""
-        division.save()
-        settings_api.delete_source(SOURCE)
-        self.assertFalse(frappe.db.count(LEAD), "its copied leads go with it")
+        self.assertEqual(settings_api.get_reporting()["source"]["name"], SOURCE)
 
     def test_history_says_who_changed_what(self):
         make_crm_source()
         # Frappe keeps no versions in tests unless told to
         with patch.dict(frappe.flags, {"in_test": False}):
-            settings_api.save_source({"sync_every": "Daily"}, SOURCE)
+            settings_api.save_source({"sync_every": "Daily"})
         history = settings_api.get_history("HD CRM Source", SOURCE)
         self.assertIn("Daily", history["changes"][0]["lines"][0])
         self.assertEqual(history["changes"][0]["by"], "Administrator")
@@ -258,103 +241,98 @@ class TestERPSiteSettings(ERPSiteCase):
         make_sales_employee(VIEWER, "Vee Viewer")
         frappe.set_user(VIEWER)
         for call in (
-            settings_api.get_sources,
-            lambda: settings_api.get_source(SOURCE),
+            settings_api.get_reporting,
+            lambda: settings_api.save_source({"sync_every": "Daily"}),
             lambda: settings_api.set_currency("USD"),
         ):
             with self.assertRaises(frappe.PermissionError):
                 call()
 
 
-class TestERPSiteRoles(ERPSiteCase):
-    """Access that follows the site's roles (docs/divisions.md, "ERP sites"). Ann is a
-    Sales Manager there, Bob a Sales User, the viewer has no sales role."""
-
-    def setUp(self):
-        super().setUp()
-        for email, name in ((ANN, "Ann Seller"), (BOB, "Bob Seller"), (VIEWER, "Vee")):
-            make_sales_employee(email, name)
-        self.site.add_user(ANN, "Sales Manager", "Employee")
-        self.site.add_user(BOB, "Sales User")
-        self.site.add_user(VIEWER, "Accounts User")
-        make_crm_source(company_label="Head Office", use_erp_roles=1)
+class TestLeadMoneyByCompany(LeadReportingCase):
+    def test_each_leads_money_is_at_its_companys_rate(self):
+        make_division("IND", "India", erp_company="Acme", exchange_rate=1)
+        make_division(
+            "KSA", "KSA", erp_company="Beta", exchange_rate=22, currency="SAR"
+        )
+        make_crm_source()
         fill_crm_site(self.site, self.today)
         self.sync()
 
-    def access(self, user: str) -> str | None:
-        return access_levels(user, [SOURCE]).get(SOURCE)
-
-    def test_the_sync_reads_the_sites_users_and_their_access(self):
         self.assertEqual(
-            {u: self.access(u) for u in (ANN, BOB, VIEWER)},
-            {ANN: "Manager", BOB: "Executive", VIEWER: ""},
+            self.lead("L2").won_value, 500, "Acme is in the reporting currency"
         )
-        self.assertEqual(self.access("Administrator"), "Manager", "hub admins")
-        source = frappe.get_doc("HD CRM Source", SOURCE)
-        self.assertEqual(
-            [(r.erp_role, r.access) for r in source.role_map],
-            [
-                ("Sales Manager", "Manager"),
-                ("Sales Master Manager", "Manager"),
-                ("Sales User", "Executive"),
-            ],
-            "starts with ERPNext's sales roles",
-        )
-        self.assertTrue(source.users_read_on)
+        self.assertEqual(self.lead("L4").won_value, 300 * 22, "Beta at its rate")
 
-        del self.site.users[VIEWER]
+    def test_a_new_rate_recounts_the_copy(self):
+        ksa = make_division("KSA", "KSA", erp_company="Beta", exchange_rate=22)
+        make_crm_source()
+        fill_crm_site(self.site, self.today)
         self.sync()
-        self.assertFalse(frappe.db.exists("HD CRM Source User", f"{SOURCE}::{VIEWER}"))
 
-    def test_a_new_role_mapping_applies_at_once_without_reading_the_site(self):
-        pages = len(self.site.pages)
-        source = frappe.get_doc("HD CRM Source", SOURCE)
-        source.append("role_map", {"erp_role": "Accounts User", "access": "Manager"})
-        source.save()
-        self.assertEqual(self.access(VIEWER), "Manager")
-        self.assertEqual(len(self.site.pages), pages)
-
-    def test_a_user_disabled_on_the_site_loses_access(self):
-        self.site.add_user(ANN, "Sales Manager", enabled=False)
-        self.sync()
-        self.assertEqual(self.access(ANN), "")
-
-    def test_switched_off_the_hubs_own_rules_apply_again(self):
-        source = frappe.get_doc("HD CRM Source", SOURCE)
-        source.use_erp_roles = 0
-        source.save()
-        self.assertIsNone(self.access(VIEWER))
-
-    def test_a_site_that_wont_list_its_users_keeps_the_last_copy(self):
-        with patch.object(
-            self.site,
-            "users_with_roles",
-            side_effect=CRMError("The CRM site answered 403: no access", 403),
-        ):
-            self.sync()
-        source = frappe.get_doc("HD CRM Source", SOURCE)
-        self.assertEqual(source.last_sync_status, "OK", "the leads still synced")
-        self.assertIn("403", source.users_error)
-        self.assertEqual(self.access(ANN), "Manager")
-
-    def test_settings_list_the_users_and_save_the_role_mapping(self):
-        users = settings_api.get_source(SOURCE)["users"]
-        self.assertEqual([u["email"] for u in users], [ANN, BOB, VIEWER])
-        self.assertTrue(all(u["in_hub"] for u in users))
-        self.assertEqual(users[0]["roles"], ["Employee", "Sales Manager"])
-
-        settings_api.save_source(
-            {"role_map": [{"erp_role": "Sales User", "access": "Manager"}]}, name=SOURCE
+        ksa.exchange_rate = 23
+        ksa.save()
+        self.assertIn(
+            "crm_dashboard::recount::" + SOURCE,
+            [c.kwargs.get("job_id") for c in self.enqueue.call_args_list],
         )
-        self.assertEqual(self.access(BOB), "Manager")
-        self.assertEqual(self.access(ANN), "", "Sales Manager is no longer mapped")
-        with self.assertRaisesRegex(frappe.ValidationError, "mapped twice"):
-            settings_api.save_source(
-                {
-                    "role_map": [
-                        {"erp_role": "Sales User", "access": "Manager"},
-                        {"erp_role": "Sales User", "access": "Executive"},
-                    ]
-                },
-                name=SOURCE,
+        sync.recompute_source(SOURCE)
+        self.assertEqual(self.lead("L4").won_value, 300 * 23)
+
+
+class TestCompaniesOnOneERPSitePatch(FrappeTestCase):
+    """Moving to companies on one ERP site keeps one lead reporting setup, the one on the
+    CRM connection, and never throws away every setup when none was marked so."""
+
+    def setUp(self):
+        hold_commits(self)
+        if not frappe.db.has_column("HD CRM Source", "site_url"):
+            self.skipTest("the table no longer has the old columns")
+        for table in ("HD CRM Source", "HD CRM Status Map", "HD CRM Report Lead"):
+            frappe.db.delete(table)
+        frappe.db.set_single_value(
+            "HD CRM Settings", "site_url", "https://tbo.teambackoffice.com"
+        )
+        # the doctypes it drops are gone here already, and DDL would commit the test
+        removed = patch.object(companies_patch, "REMOVED", ())
+        removed.start()
+        self.addCleanup(removed.stop)
+
+    def left(self) -> dict:
+        return dict(
+            frappe.db.sql(
+                "select source, count(*) from `tabHD CRM Report Lead` group by source"
             )
+        )
+
+    def test_the_setup_on_the_crm_connections_own_url_is_kept_with_its_copy(self):
+        make_old_crm_source("India", "http://localhost:8001", leads=3)
+        make_old_crm_source("TBO", "https://TBO.teambackoffice.com/", leads=2)
+        make_old_crm_source("KSA", "https://erp.teambackoffice.com", enabled=0, leads=1)
+        companies_patch.execute()
+        self.assertEqual(frappe.get_all("HD CRM Source", pluck="name"), ["TBO"])
+        self.assertEqual(self.left(), {"TBO": 2})
+        source = frappe.db.get_value(
+            "HD CRM Source", "TBO", ["sync_cursor", "company_field"], as_dict=True
+        )
+        self.assertEqual(
+            (source.sync_cursor or "", source.company_field), ("", "company")
+        )
+        self.assertTrue(frappe.db.exists("HD CRM Status Map", {"parent": "TBO"}))
+
+    def test_one_marked_for_the_crm_connection_wins(self):
+        make_old_crm_source("India", use_crm_connection=1, leads=1)
+        make_old_crm_source("TBO", "https://tbo.teambackoffice.com", leads=2)
+        companies_patch.execute()
+        self.assertEqual(frappe.get_all("HD CRM Source", pluck="name"), ["India"])
+        self.assertEqual(self.left(), {"India": 1})
+
+    def test_with_none_on_it_the_busiest_enabled_setup_stays_without_its_copy(self):
+        make_old_crm_source("India", "http://localhost:8001", leads=3)
+        make_old_crm_source("KSA", "https://erp.teambackoffice.com", enabled=0, leads=5)
+        companies_patch.execute()
+        self.assertEqual(frappe.get_all("HD CRM Source", pluck="name"), ["India"])
+        # another site's leads: the next sync reads the CRM connection's instead
+        self.assertEqual(self.left(), {})
+        self.assertTrue(frappe.db.exists("HD CRM Status Map", {"parent": "India"}))
+        self.assertFalse(frappe.db.exists("HD CRM Status Map", {"parent": "KSA"}))

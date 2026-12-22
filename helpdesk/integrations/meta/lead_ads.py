@@ -14,6 +14,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_to_date, get_url, now_datetime
 
+from helpdesk.divisions import division_company
 from helpdesk.helpdesk.doctype.hd_meta_lead.hd_meta_lead import (
     CREATED,
     DUPLICATE,
@@ -247,7 +248,16 @@ def make_erp_lead(doc, connection, company: str = ""):
     }
     data = {k: v for k, v in data.items() if v}
     try:
-        created = leads.call("create_lead", post=True, data=data, **site) or {}
+        created = (
+            leads.call(
+                "create_lead",
+                post=True,
+                data=data,
+                erp_company=project_company(connection.project),
+                **site,
+            )
+            or {}
+        )
     except leads.LeadsError as e:
         if not is_duplicate(str(e)):
             raise
@@ -260,12 +270,15 @@ def make_erp_lead(doc, connection, company: str = ""):
 
 
 def erp_site(project: str) -> dict:
-    """Who and where `leads.call` acts for a project's leads: the person in Create Leads As,
-    on the project's division's ERP site (none: the CRM connection)."""
-    return {
-        "acting_user": frappe.db.get_single_value(connect.SETTINGS, "lead_user"),
-        "site_division": frappe.db.get_value("Project", project, "division") or None,
-    }
+    """Who `leads.call` acts as for a project's leads: the person in Create Leads As, on the
+    ERP site (every company's)."""
+    return {"acting_user": frappe.db.get_single_value(connect.SETTINGS, "lead_user")}
+
+
+def project_company(project: str) -> str | None:
+    """The ERP Company a project's leads go to: its hub company's. None (a project without
+    one) leaves it to the ERP site: the Create Leads As person's default company there."""
+    return division_company(frappe.db.get_value("Project", project, "division"))
 
 
 def lead_departments(project: str) -> list[dict]:

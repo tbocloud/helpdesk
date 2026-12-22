@@ -2,7 +2,7 @@
   <div
     class="flex flex-wrap items-end gap-3"
     role="group"
-    :aria-label="__('Division and period')"
+    :aria-label="__('Company and period')"
   >
     <FormControl
       v-if="options.length > 1"
@@ -10,7 +10,7 @@
       size="md"
       type="select"
       class="w-full sm:w-52"
-      :label="__('Division')"
+      :label="__('Company')"
       :model-value="division"
       :options="divisionOptions"
       @update:model-value="emit('update:division', $event)"
@@ -77,7 +77,7 @@ const emit = defineEmits<{
 }>();
 
 const divisionOptions = computed(() => [
-  { label: __("All divisions"), value: "" },
+  { label: __("All companies"), value: "" },
   ...props.options.map((d) => ({ label: d.division_name, value: d.name })),
 ]);
 </script>

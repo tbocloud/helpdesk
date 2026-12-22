@@ -3,7 +3,7 @@
     :title="__('Invite Agents')"
     :description="
       __(
-        'Bring people into your division. Someone who already works here joins it now; anyone else gets an email and joins when they accept.'
+        'Bring people into your company. Someone who already works here joins it now; anyone else gets an email and joins when they accept.'
       )
     "
   >
@@ -15,7 +15,7 @@
               v-if="divisions.length > 1"
               v-model="picked"
               type="select"
-              :label="__('Division')"
+              :label="__('Company')"
               :options="
                 divisions.map((d) => ({
                   label: d.division_name,
@@ -78,7 +78,7 @@
             <template #default="{ item: invite }">
               <SettingsListItem
                 :title="invite.email"
-                :subtitle="__(invite.division_role)"
+                :subtitle="roleName(invite.division_role)"
               >
                 <template #actions>
                   <Button
@@ -105,7 +105,7 @@
 
 <script setup lang="ts">
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
-import { DIVISIONS_API } from "@/pages/divisions/divisions";
+import { DIVISIONS_API, roleLabel } from "@/pages/divisions/divisions";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, call, FormControl, toast } from "frappe-ui";
@@ -118,19 +118,12 @@ import SettingsListItem from "../SettingsListItem.vue";
 import SettingsSection from "../SettingsSection.vue";
 import { type DivisionInvite, useDivisionAgents } from "./divisionAgents";
 
-const DEFAULT_ROLE = "Division Sales User";
-const ROLE_HELP: Record<string, string> = {
-  "Division Admin": __(
-    "Runs the division: every lead of it (a Sales Manager on its ERP site), its people and reports."
-  ),
-  "Division Sales User": __(
-    "Sells in the division: their own leads only (a Sales User on its ERP site)."
-  ),
-};
+// the ready-made role a new invite starts on, when the company still has it
+const DEFAULT_ROLE_NAME = "Employee";
 
 const { divisions, picked, agents } = useDivisionAgents();
 const emails = ref("");
-const role = ref(DEFAULT_ROLE);
+const role = ref("");
 const sending = ref(false);
 const cancelling = ref("");
 const problems = ref<string[]>([]);
@@ -141,18 +134,29 @@ const divisionName = computed(
     picked.value
 );
 const invites = computed<DivisionInvite[]>(() => agents.data?.invites ?? []);
-const roleOptions = computed(() =>
-  (agents.data?.roles ?? [DEFAULT_ROLE]).map((r: string) => ({
-    label: __(r),
-    value: r,
-  }))
+const roles = computed<{ name: string; role_name: string }[]>(
+  () => agents.data?.roles ?? []
 );
-const roleDescription = computed(
-  () =>
-    ROLE_HELP[role.value] ??
-    __("Sees the division's records; what they do in it follows the role.")
+const roleOptions = computed(() =>
+  roles.value.map((r) => ({ label: r.role_name, value: r.name }))
+);
+const roleDescription = __(
+  "What they open and do in the company is set in Roles & permissions."
 );
 watch(picked, () => (problems.value = []));
+// a company's roles are its own: start on its Employee role, or its first
+watch(roles, (list) => {
+  if (list.some((r) => r.name === role.value)) return;
+  role.value =
+    list.find((r) => r.role_name === DEFAULT_ROLE_NAME)?.name ??
+    list[0]?.name ??
+    "";
+});
+
+function roleName(name: string): string {
+  // an invite sent before company roles holds a company rule instead
+  return agents.data?.role_names?.[name] ?? roleLabel(name);
+}
 
 async function onSubmit() {
   if (!emails.value.trim()) {

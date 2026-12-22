@@ -1,4 +1,5 @@
 import { currentView, useView } from "@/composables/useView";
+import { featureOpen } from "./companyFeatures";
 import {
   CONTENT_ROUTES,
   CONTENT_TEAM_ROUTES,
@@ -63,7 +64,7 @@ export function useNavigation() {
       )
   );
   const canViewBusiness = computed(() => !!leadOptions.data?.can_view_business);
-  // the team's figures: not for a BD, nor a Division Sales User (docs/divisions.md)
+  // the team's figures: not for a BD, nor a Division Sales User (docs/companies.md)
   const seesTeam = computed(
     () => !isBd.value && !authStore.isDivisionSalesUser
   );
@@ -129,6 +130,7 @@ export function useNavigation() {
       (!item.dmReportOnly || authStore.canSeeDmReport) &&
       (!item.salesManagersOnly || seesTeam.value) &&
       (!item.ownDashboardOnly || authStore.hasOwnSalesDashboard) &&
+      featureOpen(authStore.companyPermissions, item.id) &&
       (!authStore.isContentTeam || CONTENT_TEAM_ROUTES.has(to))
     );
   }

@@ -76,7 +76,7 @@ scheduler_events = {
             "helpdesk.copilot.approvals.remind_and_escalate",
             # action approvals (Press, AWS, repairs): remind, escalate, expire (Phase 18)
             "helpdesk.copilot.actions.remind_and_escalate",
-            # each ERP site whose sync interval has passed (docs/divisions.md, "ERP sites")
+            # each ERP site whose sync interval has passed (docs/companies.md, "ERP sites")
             "helpdesk.crm_dashboard.sync.sync_due_sources",
         ],
         # mid-morning: the one reminder for a sign-off unanswered for two working days
@@ -220,6 +220,8 @@ scheduler_events = {
         "helpdesk.helpdesk.doctype.hd_recurring_task.hd_recurring_task.create_recurring_tasks",
         # nightly: the lead copy against the ERP's index of every lead
         "helpdesk.lead_mirror.check_drift",
+        # each company's rate to the reporting currency, from the ERP site (docs/companies.md)
+        "helpdesk.helpdesk.doctype.hd_division.hd_division.update_exchange_rates",
         # nightly: every lead of every ERP site, which drops deleted ones
         "helpdesk.crm_dashboard.sync.full_sync_all",
         # nightly: each client's Facebook and Instagram reach (docs/meta-insights.md)
@@ -316,6 +318,8 @@ doc_events = {
             "helpdesk.copilot.people.on_ticket_assigned",
             # a Messages chat given to someone: a Teams notice (docs/messages.md, "Teams notices")
             "helpdesk.messages_notices.on_todo_insert",
+            # a task or ticket no project places takes its assignee's company (docs/companies.md)
+            "helpdesk.divisions.follow_assignee",
         ],
         # In progress and Overview reload when a task changes hands
         "on_update": "helpdesk.tasky.api.notify_task_assignment",

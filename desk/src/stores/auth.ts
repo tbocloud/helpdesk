@@ -1,3 +1,4 @@
+import type { CompanyPermissions } from "@/components/layouts/companyFeatures";
 import type { Division } from "@/pages/divisions/divisions";
 import { LOGIN_PAGE, router } from "@/router";
 import { call, createResource } from "frappe-ui";
@@ -155,7 +156,7 @@ export const useAuthStore = defineStore("auth", () => {
     () => !!user__.value.can_use_lead_bank
   );
   // divisions the person may switch to, the active one, and what they may do with them
-  // (docs/divisions.md); the server enforces every one of these
+  // (docs/companies.md); the server enforces every one of these
   const divisions: ComputedRef<Division[]> = computed(
     () => user__.value.divisions || []
   );
@@ -168,11 +169,11 @@ export const useAuthStore = defineStore("auth", () => {
   const canManageDivisions: ComputedRef<boolean> = computed(
     () => !!user__.value.can_manage_divisions
   );
-  // a Super Admin, or a manager of several divisions (divisions.can_switch_division)
+  // a Super Admin, or anyone in several divisions (divisions.can_switch_division)
   const canSwitchDivision: ComputedRef<boolean> = computed(
     () => !!user__.value.can_switch_division
   );
-  // a Division Admin of the active division is a Sales Manager on its ERP site
+  // a Division Admin of the active company is a Sales Manager on the ERP site
   // (divisions.ERP_SALES_ROLES), so they set up its lead departments; a Group Admin isn't
   const isActiveDivisionAdmin: ComputedRef<boolean> = computed(
     () =>
@@ -181,7 +182,7 @@ export const useAuthStore = defineStore("auth", () => {
         "Division Admin"
   );
   // a Division Sales User of the active division works their own and allocated leads and
-  // sees none of the team's figures (docs/divisions.md)
+  // sees none of the team's figures (docs/companies.md)
   const isDivisionSalesUser: ComputedRef<boolean> = computed(
     () =>
       !isSuperAdmin.value &&
@@ -190,6 +191,15 @@ export const useAuthStore = defineStore("auth", () => {
   );
   const canViewDivisionOverview: ComputedRef<boolean> = computed(
     () => !!user__.value.can_view_division_overview
+  );
+  // what the active company's role lets them open and do, by feature (the menu ids of
+  // company_roles.SECTIONS); null when no company role limits them
+  const companyPermissions: ComputedRef<CompanyPermissions | null> = computed(
+    () => user__.value.company_permissions || null
+  );
+  // Settings → Roles & permissions: Super Admins and Company Super Admins
+  const canManageCompanyRoles: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_manage_company_roles
   );
   // where the overview and reports open: the active division when its figures are theirs
   const overviewDivision: ComputedRef<string | null> = computed(
@@ -343,6 +353,8 @@ export const useAuthStore = defineStore("auth", () => {
     isActiveDivisionAdmin,
     isDivisionSalesUser,
     canViewDivisionOverview,
+    companyPermissions,
+    canManageCompanyRoles,
     overviewDivision,
     canAssignSalesTargets,
     canManageSalesTeam,

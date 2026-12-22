@@ -447,9 +447,8 @@ def create_project_from_lead(lead: str) -> dict:
 
 
 def this_division() -> dict:
-    """The filter for projects of the division being worked in: ERP names (leads, plans,
-    proposals) repeat across the divisions' ERP sites, so another division's project with
-    the same CRM link is not this one's. A new project takes the same division."""
+    """The filter for projects of the company being worked in: another company's project
+    with the same CRM link is not this one's. A new project takes the same company."""
     return {"division": active_division() or ("is", "not set")}
 
 

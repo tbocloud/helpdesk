@@ -1,4 +1,4 @@
-"""The division overview page and the division reports (docs/divisions.md)."""
+"""The division overview page and the division reports (docs/companies.md)."""
 
 import frappe
 from frappe import _
@@ -100,7 +100,7 @@ def export_report(
     scope = (
         frappe.db.get_value(DIVISION, division, "division_name")
         if division
-        else _("All divisions")
+        else _("All companies")
     )
     period = _("{0} to {1}").format(
         formatdate(result["from_date"]), formatdate(result["to_date"])

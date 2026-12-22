@@ -27,7 +27,7 @@ def after_accept(invitation: Document, user: Document, user_inserted: bool) -> N
 
 def join_division(invitation: Document, user: Document) -> None:
     """A division admin's invite puts the new agent in their division with the role picked
-    (docs/divisions.md, "Agents of a division"), and gives them its ERP site's role."""
+    (docs/companies.md, "Agents of a division"), and gives them its ERP site's role."""
     division = invitation.get("division")
     if not (division and frappe.db.exists("HD Division", division)):
         return
@@ -40,8 +40,10 @@ def join_division(invitation: Document, user: Document) -> None:
 
 def put_on_team(invitation: Document, user: Document) -> None:
     """An HR Manager's invite gives the new agent the team wall picked in it
-    (docs/employee-onboarding.md)."""
+    (docs/employee-onboarding.md); in a company their company role's team is it."""
     wall = invitation.get("department_wall")
+    if invitation.get("division"):
+        return
     if wall in WALL_ROLES:
         give_wall(user.name, wall)
 

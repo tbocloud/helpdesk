@@ -1,0 +1,495 @@
+# Companies: one hub, one ERP site, every country
+
+**Status:** built 2026-11-16 as _divisions_ (one ERP site per country); changed 2026-12-21 to
+_companies on one ERP site_ (owner: "the site has 3 companies of India, KSA and UAE, do like
+this instead of the division"). This document is the living source of truth for the feature;
+update it with every change.
+
+TeamBackOffice works in several countries. Its ERP site (tbo.teambackoffice.com: ERPNext,
+HRMS and TBO Smart) holds one ERPNext **Company** per country:
+
+| Hub company | ERP company                            | Currency |
+| ----------- | -------------------------------------- | -------- |
+| India (IND) | TBO TEAM BACK OFFICE INTERNATIONAL LLP | INR      |
+| KSA         | TEAM BACK OFFICE                       | SAR      |
+| UAE         | TEAM BACK OFFICE INTERNATIONAL         | AED      |
+
+The site's group company (TEAM BACK OFFICE GROUP OF COMPANIES) holds no records and isn't a hub
+company (owner, 2026-12-21). The hub at **teams.teambackoffice.com** is the central
+administration: Super Admins see and compare every company; everyone else works in their own.
+
+**Names in code.** Screens say _company_. The code, the doctypes and the APIs keep their
+first names, so nothing stored or called by TBO Smart had to move: `HD Division`,
+`helpdesk/divisions.py`, `active_division`, the roles _Division Admin_, _Division Manager_,
+_Division Sales User_ (shown as Company Admin, Company Manager, Company Sales User;
+`roleLabel` in `pages/divisions/divisions.ts`), the mobile API's `division` keys and the
+`/divisions` routes.
+
+## Why it works this way
+
+- **Every company is on the one ERP site in Settings → CRM.** The hub reads and writes it only
+  through its REST API with the CRM connection's key (Frappe permissions apply there). There is
+  no per-company connection, URL or secret any more.
+- **A hub company points at its ERP Company** (`HD Division.erp_company`, unique). Figures read
+  from the site are split by it: the reporting copy's `company` column, Quotation `company`,
+  Customer `custom_company`.
+- **What a person sees on the ERP site follows ERP User Permissions.** On save (see Lead access)
+  each member gets a User Permission on their company's Company. TBO Smart's hub APIs read as
+  the person (`acting_user`, `frappe.get_list`), so their leads and records are their companies'
+  only. Lead `company` doesn't ignore user permissions on the site.
+- **Hub data is isolated by a `division` field.** Projects live in the hub, so they carry a
+  company, and server-side permission hooks keep each company's projects (and their tasks) to its
+  members. Hiding things in the page is never the protection.
+- **Super Admin is the hub's existing full access.** System Managers and Agent Managers
+  (`is_tasky_admin`) already see every project, task and report; making them the Super Admins
+  keeps all those paths correct, with no second "see everything" rule. The other roles are
+  per-company membership roles.
+- **Until the first company exists, nothing changes for anyone.**
+
+**Removed on 2026-12-21** (owner): several ERP sites (`HD CRM Source` connections, their users
+and roles, _Access follows this site's roles_), the Workspace URL (and request-host switching),
+the TEST division, and the per-site currency and rate (the rate is the company's now). Patch
+`v16_0_3.companies_on_one_erp_site` drops `HD CRM Source User` and `HD CRM Source Role`, keeps
+the one source that read the CRM connection (deleting the others with their copied leads and
+status maps) and reads every lead again.
+
+## Data model
+
+| DocType / field                              | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HD Division`                                | Name, code (2–10 capitals or digits; the record's name, can't change), status (Active / Inactive), country, currency, time zone (IANA), default language (both handed to its people, see below), company administrator (added to the members as Division Admin), **ERP company** (`erp_company`, unique, the Company's name on the ERP site), **rate to the reporting currency** (`exchange_rate`, default 1: what 1 of its currency is in the reporting currency), **update the rate daily from the ERP site** (`rate_from_erp`, default on), members. Tracks changes. |
+| `HD Division Member`                         | Child: user and their role in the company. A user may be in several companies, with a role in each.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `HD Division.weekly_lead_report`             | The company keeps Sales → Weekly lead report ([weekly-lead-report.md](weekly-lead-report.md)). Super Admins set it on the profile; it needs an ERP company.                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `Project.division`                           | The project's company. New projects take the maker's active company. Empty = visible as before companies.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `HD Team.division`, `HD Department.division` | Which company a team or department belongs to (set in Settings → Companies).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+
+## Roles
+
+The rules below are each member's `HD Division Member.role`, now worked out from their company
+role (see Roles & permissions).
+
+| Role (shown as)                                                    | Where                           | What it allows                                                                                                                                                                              |
+| ------------------------------------------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Super Admin                                                        | System Manager or Agent Manager | Every company: create, edit, deactivate, delete; move teams and projects between companies; the audit log; the consolidated overview and reports; switch to any company or "All companies". |
+| Group Admin                                                        | membership                      | Runs that company like a Company Admin. Given and taken away only by Super Admins. With several companies, sees their overview consolidated.                                                |
+| Division Admin (Company Admin)                                     | membership                      | Their company's time zone, language, people (any role but Group Admin), teams and departments; its overview and reports.                                                                    |
+| Division Manager (Company Manager), Sales Manager, Project Manager | membership                      | Their company's overview and reports.                                                                                                                                                       |
+| Division Sales User (Company Sales User)                           | membership                      | A salesperson in that company: their own and allocated leads (a Sales User on the ERP site), with proposals and the client documents; none of the team's figures.                           |
+| Sales Executive, Employee                                          | membership                      | Their company's records only.                                                                                                                                                               |
+
+Every membership role from Group Admin to Project Manager is a **manager role**
+(`OVERVIEW_ROLES`): someone who holds one in several companies switches between them (see The
+active company).
+
+### Roles & permissions (owner, 2026-12-22)
+
+Each company has its **own roles** (`HD Company Role`: company, name, description, built in or
+not, permissions). Settings → Central administration → **Roles & permissions**
+(`CompanyRoles.vue`, `helpdesk.api.company_roles`) lets Super Admins and the company's
+**Company Super Admins** pick a company and a role, tick what it may do and save.
+
+- **Features** are the menu's pages, by menu id, in sections (`company_roles.SECTIONS`); a few
+  menu items share one (Board and Calendar are My work; every HR step is "Hire, work, grow, pay
+  and exit"). Per feature: **Open**, and **Create / Edit / Delete** only where the server checks
+  them (Projects and tasks; Leads create and edit; Company profile edit), else a dash; **Whose
+  records** (their own / the whole company) for Leads and Projects.
+- **Ready-made roles** (`PRESETS`, made with every company and by the `company_roles` and
+  `company_job_roles` patches for those before): Company Super Admin, Company Admin, Company
+  Manager, Sales Manager, Sales Executive, Sales User, Project Manager, Employee (made from a
+  company rule, each with what that company role allowed before), and Digital team, DM
+  Coordinator, Digital Marketing Head, Content writer, ERP team, Sales Employee, Sales Head,
+  Presales Executive (made from a job role: an Employee's own work plus what the job is for,
+  see Job roles). All can be changed, renamed, duplicated or deleted (not while someone has
+  it). A company that already has a role of a ready-made role's name keeps it.
+- **The Company Super Admin role is built in and locked**: every feature, every action, the whole
+  company; it can't be changed or deleted, only duplicated. Only Super Admins and Company Super
+  Admins give it (or a role that works out to as much).
+- **People get a role** in Settings → Companies → People (`HD Division Member.company_role`); an
+  invite or older caller that names only a rule gets that rule's ready-made role.
+- **What a role decides**
+  - **The menu and routes**: an unopened feature leaves the menu (`useNavigation`,
+    `companyFeatures.featureOpen`) and its pages send people Home (`routeOpen` in the router).
+    The active company's role counts; Super Admins, "All companies" and people without a role
+    there aren't limited by roles. A role never opens a page the hub's other rules keep from
+    the person (Tickets still need a support agent).
+  - **On the server**: Leads open (`leads.can_use_leads`: the role opens or closes the Leads page
+    whatever the Leads teams say), create (`create_lead`), edit (`update_lead`,
+    `bulk_update_leads`, `set_stage`, `merge_leads`); Projects and tasks open, create, edit and
+    delete (`tasky.permissions`: `project_query`, `task_query`, `company_allows_projects`).
+  - **The company rule** (`HD Division Member.role`, `company_roles.derived_role`), which every
+    other company check reads: editing the company profile makes a Company Admin (sales screens
+    only) or a Group Admin; the company's overview pages a Company Manager (with every project) or
+    a Sales Manager; every project a Project Manager; leads without work pages a Company Sales
+    User; else an Employee. A ready-made role that still works the same keeps its own rule.
+  - **The ERP site** (`erp_sales_role`): Leads open with their own records makes a Sales User
+    there, with the whole company's a Sales Manager, else none; saving a role sets its people
+    there (and takes back what it no longer calls for, see Lead access).
+  - **Their job roles**, see below.
+
+### Job roles (owner, 2026-12-22)
+
+The hub's own roles that the code checks for a person's job (`content_team.py`,
+`sales_targets.py`, docs/departments.md) come from company roles for anyone in a company, so
+their permissions are set with ticks too (`company_roles.job_roles`, `JOB_ROLES`):
+
+| Job role                                                         | Given by                                                         |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------- |
+| ERP Employee, DM Employee, Sales Employee (the department walls) | the role's **Team**: ERP team, Digital team, Sales team          |
+| DM Coordinator (adds and changes content entries)                | Content with **Create** or **Edit**                              |
+| Content Team (a writer: content only, attaches files)            | Content **Open** only, without the Digital team or Approve posts |
+| Digital Marketing Head                                           | **Approve posts** (Content section)                              |
+| Sales Head (everyone's targets, the Sales team)                  | **Sales team** (Sales section)                                   |
+| Presales Executive (targets, no Today's calls)                   | **My sales targets** without **Today's calls**                   |
+
+- **Kept in step** (`company_roles.sync_job_roles`): saving a company (People, an invite
+  accepted, a role saved, which saves its companies) gives each member, and whoever it just
+  lost, exactly the job roles their company roles give, in every company together; someone who
+  leaves every company, or whose company is deleted, loses them all. Super Admins and System
+  Managers keep theirs. Sales User is not one: the CRM gives it too (helpdesk.integrations.crm).
+- **Never by hand for a member:** Settings → Agents' department wall (`set_department_wall`)
+  and the Sales team's Presales Executive and Sales Employee (`sales_team.set_team_roles`) are
+  refused for someone in a company, with where to change it; a role given on the User form is
+  taken back at the next save. People in no company keep those screens as before.
+- **The Company Super Admin gives none**: job roles reach every company (a Sales Head sets
+  everyone's targets), so they go with a role of their own.
+- **A team that hides the ticked content is refused** (`team_problem`): the Sales team never
+  sees content; the ERP team sees it only to change it (Create or Edit).
+- **The page** shows the Team choice with what it keeps out, and the job roles the saved role
+  gives ("They reach every company").
+- **Invites give a company role:** Invite employees (HR) offers the picked company's roles
+  (never its Company Super Admin; the role's team is the wall), the Team only for someone joining
+  no company; Settings → Companies → Invite Agents offers the company's roles the inviter may
+  give. The role travels in the invite's `division_role` (`HDDivision.add_member` takes a company
+  role or a rule; an older invite holding a rule gets its ready-made role).
+- **Bringing people in** (`company_job_roles` patch): each member moves to a role of their
+  company that gives exactly the job roles they hold, keeping their company rule: a ready-made
+  one, or a copy of their role named `<role> + <job roles>` with the ticks and team they need.
+  Someone no role can fit (two walls) keeps their role and is printed; their job roles go at
+  their company's next save. The ready-made roles made from a company rule lose Sales team,
+  which now makes a Sales Head.
+
+### Lead access by company role
+
+The owner's request (2026-11-17): per company, a **Company Admin** sees every lead of the
+company and a **Company Sales User** only their own. The ERP site's lead rules (TBO Smart's
+`sales/permissions.py`) draw the line inside what a user may see: a **Sales Manager** sees every
+lead, a **Sales User** what they own, were given or created. The company's User Permission draws
+the line between companies.
+
+- **On save** (Settings → Companies → People, `set_members`, for every member; `save_division`
+  when the ERP company or the Company Admin changes; an accepted company invite),
+  `HDDivision.apply_erp_roles` gives each member on the ERP site:
+  - a **User Permission on Company** for the company's ERP company (`CRMClient. add_company_permission`, all doctypes; one already there isn't added again);
+  - a Company Admin **Sales Manager**; a Company Sales User **Sales User**, losing Sales Manager
+    first (the removal writes back the roles it read). Their other roles stay.
+- **Taken back** (`HDDivision.revoke_erp_access`, owner 2026-12-21): when someone leaves the
+  company (People save), loses the Company Admin or Company Sales User role, when the company's
+  ERP company changes (for its old one) or the company is deleted:
+  - their **User Permission** on the ERP company goes (`CRMClient.remove_company_permission`),
+    unless they are still in a company on it;
+  - the **sales role of the role they lost** goes, unless a role in another company still calls
+    for it (a Company Admin elsewhere keeps Sales Manager);
+  - someone left in **no company** loses both Sales Manager and Sales User there: with no User
+    Permission on Company the site would show them every company's records. This also takes
+    roles they had on the site before the hub gave them, and so their leads there.
+    A changed ERP company takes no role away. What couldn't be done is listed like a save's
+    problems (a deleted company's in its toast).
+- **What can't be done is shown, not hidden:** the save goes through and the People section lists
+  each person the site couldn't set (no enabled user there for a sales role; a Role Profile that
+  puts a role back; the site unreachable). Members without a sales role and without a user there
+  are skipped quietly.
+- **A Super Admin who is a member** gets the User Permission too, and so sees only that company's
+  records on the ERP site. Keep Super Admins out of the members unless that is wanted.
+- **The Leads page** opens for a Company Admin or Company Sales User of the active company
+  (`divisions.leads_role`, in `can_use_leads`), on top of the Leads teams and Sales Employees.
+- **Their screens** (owner, 2026-11-17, 2026-11-24): both roles are on the sales wall like a
+  Sales Employee (sales screens only, no tasks, projects, tickets or content). A **Company Admin**
+  gets Add a lead, My leads, Leads, Commission, Overview and the Scoreboard, Assign sales targets
+  and Team targets for their company's people (docs/sales-targets.md), and Reports → Business
+  overview, Lead status and Company reports; as a Sales Manager they pick many leads to set their
+  category or merge them. A **Company Sales User** is a salesperson, not a BD: their lists hold
+  every lead the site's Sales User rule gives them, but none of the team's figures (no Overview,
+  Business or Team dashboard; `divisions.is_division_sales_user`, `api.leads.refuse_team`,
+  `authStore.isDivisionSalesUser`). They keep Add a lead, My leads, Commission, Daily report and
+  the Scoreboard, and make proposals, quotations and the client documents as far as the site lets
+  a Sales User.
+- **Scoreboard** (`divisions.scoreboard_people`): a Company Admin sees only their company's
+  members, a Company Sales User only themselves; the sales numbers come from the ERP site. The
+  team-wide parts (stored champions, the year's champions, the month table, the AI analysis) are
+  left out for them.
+
+## Who sees what (server side)
+
+`helpdesk/divisions.py` is the one home of these rules.
+
+- **Projects** (`tasky.permissions.project_query` / `project_has_permission`): a non-Super Admin
+  sees a project only when it has no company or one of their _active_ companies (on top of the
+  existing rules: owner, lead, member, assigned task, department walls).
+- **Tasks, tickets, timesheets and meetings** have their own company (below, "A record's
+  company"). A non-Super Admin lists and opens one only when it has no company or one of
+  theirs, unless it is theirs: a task they made, were given or gave out; a ticket they raised,
+  own or were given; a timesheet they filled in; a meeting they organised or are invited to.
+  Managers who see every meeting (`sees_every_meeting`) see their companies' meetings only. A
+  task in a company's project is also held to the project's company, as before.
+- **Inactive company**: its records are hidden from its members; Super Admins still see them.
+- **Assignment** (`check_assignment_department`): a task of a company's project goes only to that
+  company's members.
+- **A project's people**: its lead and members must be members of its company.
+- **Leads, quotations, call batches and the rest of the Leads page** (`integrations/crm/ leads.call` / `download`): always the CRM connection (`divisions.crm_client()`), called as the
+  person, so the ERP site's User Permissions and lead rules decide. Calls to TBO Smart's
+  `hub_leads` and `hub_reports` also carry **`erp_company`**, the active company's ERP company
+  (`leads.with_company`; none on "All companies"): TBO Smart then answers for that company only
+  (lists, counts, overview, money, daily report, finance report) and a new lead gets it as its
+  `company`. TBO Smart refuses a company the person can't read (403); an older TBO Smart drops
+  the argument (Frappe passes a method only what it takes). A caller may name `erp_company`
+  itself (None: no company). The Leads cache key carries
+  the company. The lead mirror (docs/lead-mirror.md) has no company column, so it is a fallback
+  only when there is no active company.
+- **Company managers read their company** (owner, 2026-11-30): a Group Admin, Company Admin,
+  Company Manager or Project Manager (`TEAM_ROLES`) reads every project and task of it and sees
+  its people's work.
+- **Team views follow the active company** (`team_scope`): the team workload, a member's work,
+  teammates and stand-ups hold only the active company's people.
+- **Not divided (yet):** HD Customers, and the scheduled jobs that read
+  the ERP (stale-lead follow-ups, daily sales report, WhatsApp outreach, lead mirror, user,
+  customer and holiday sync, invoicing): they run on the CRM connection as before.
+
+## A record's company (owner, 2026-12-22)
+
+Task, Project, HD Ticket, Timesheet and HD Meeting carry a read-only **Company** (`division`),
+set by the hub, never typed. The owner's rule: the project's company when there is one, else
+the company of the person the work is for (`divisions.record_company`).
+
+| Record    | Company                                                                                                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Project   | Its lead's company when the maker is in it too, else the maker's active company (`Project.set_default_division`)                      |
+| Task      | Its project's company, always (a project moving company takes its tasks along); outside one, its maker's, then its assignee's (below) |
+| HD Ticket | The agent who makes it; a ticket a customer raises gets one when it is assigned (below)                                               |
+| Timesheet | Its time logs' project company, else its employee's, else whoever filled it in                                                        |
+| Meeting   | The company of the ticket or task it is about, else of whoever scheduled it                                                           |
+
+- **Given to someone** (`divisions.follow_assignee`, a ToDo `after_insert` hook): a task outside
+  a company's project, or a ticket, given to someone not in its company takes theirs. Someone in
+  two companies gets the **giver's active company** when they are in it too (the owner's pick),
+  else their first.
+- **Nobody in a company, no company**: work made and given by people outside every company keeps
+  none, and everyone sees it, as before. Records get companies as people join companies.
+- **Existing records**: patch `company_on_records` leaves projects as they are (a project's
+  people need not be in its lead's company, and moving it would hide it from them) and fills
+  other records' empty companies by the same rules (a
+  task's open assignee, then its maker; a ticket's open assignee, then its maker), and points
+  every task of a company's project at the project's company.
+- **Limits**: a timesheet keeps the company it had when last saved, if its project moves later;
+  a task made by a system job (no member) waits for its assignee to get a company.
+
+## The active company
+
+`active_division(user)`: the one they last picked (user default `hd_active_division`) when they
+may still switch to it; else, for a Super Admin, "All companies" (none), and for everyone else
+their first company (by name).
+
+**Who switches** (owner, 2026-11-23):
+
+- **Super Admins**: any active company, or "All companies".
+- **Anyone in several companies** (managers since 2026-11-23, Employees and salespeople too
+  since 2026-12-22): between their companies (`switchable_divisions`), never "All companies".
+  The active company decides their company role, their Leads and report calls' company and
+  whose people their team views hold; they see the projects of all their companies either way.
+- **Someone in one company** works in it; `switch_division` refuses them.
+
+`switch_division` saves the pick and writes the audit log; the page reloads so every list, cache
+and the overview follow. The browser's saved lead and proposal options (`LEAD_OPTIONS_CACHE`,
+`PROPOSAL_OPTIONS_CACHE`) are dropped first: the site answers them as the person, so they can
+differ per company.
+
+The **switcher** (`DivisionSwitcher.vue`) sits under the workspace name in the menu panel when
+`can_switch_division`: the companies they may switch to ("All companies" first, for a Super
+Admin).
+
+**Proposal templates, lead departments, rates and letter heads** live on the one ERP site, so
+every company shares them (Settings → Rates and proposals says so).
+
+Call back times are the ERP site's clock time (`erp_time_zone`: the hub's system time zone, one
+site, one clock); `leads.erp_wall_time` turns the browser's moment into it.
+
+**A company's time zone and language become its people's** (`HDDivision. share_time_zone_and_language`, on every save): a member whose User time zone or language is
+empty, the site's default (new users get it; a blank system language is English) or the
+company's old value takes the company's, so the hub shows their times (`dayjsLocal`, the user's
+time zone) and words in it. One they chose themselves stays; someone in several companies may
+follow whichever was saved last, so they should pick their own.
+
+**The rate to the reporting currency** comes from the ERP site each day while _Update the rate
+daily from the ERP site_ is on (`update_exchange_rates`, daily; also on each save of the
+company): ERPNext's `erpnext.setup.utils.get_exchange_rate` from the company's currency to
+the reporting currency, which reads the site's Currency Exchange records, else ERPNext's rate
+service. A changed rate counts the lead copy again. No rate there leaves the old one (a save
+says so; the daily job logs it). Off, the rate is typed.
+
+`get_user` sends `divisions` (each with `erp_company`, the person's `role` and `can_switch`),
+`active_division`, `overview_division`, `is_super_admin`, `can_switch_division`,
+`can_manage_divisions` and `can_view_division_overview` (`divisions.division_info`). TBO Smart's
+`get_me` gets each company's `erp_company` and the CRM connection's `erp_url`.
+
+## Settings
+
+**Central administration** group of the Settings modal (`components/Settings/Divisions/`):
+
+- **Companies** (`can_manage_divisions`): Super Admins see every company, create companies, and
+  can put every project without a company into one. A company's own admins see only the
+  companies they run. The editor (`DivisionEditor.vue`) has Profile (name, code, **ERP
+  company** picked from the site's Companies, `get_erp_companies`, which fills in its currency
+  and country; country, currency, rate, time zone, language, administrator, status, lead report;
+  the central fields are read only for company admins), People, Teams and Departments; one Save
+  sends what changed (`save_division`, `set_members`, `set_units`). An ERP company already used
+  by another hub company can't be picked. Deleting is refused while projects, teams or
+  departments are in the company.
+- **Lead reporting** (Super Admins, a section of the Companies page, `LeadReporting.vue`): the
+  one reporting copy's sync health, _Set up lead reporting_ when there is none, and the reporting
+  currency. See Lead reporting below.
+- **Audit log** (Super Admins): newest first, up to 100: changes to companies, projects moved
+  between companies, company switches and report exports.
+
+### Agents of a company (owner, 2026-11-17)
+
+A company's own admins (Company Admin, Group Admin) who aren't Super Admins get **Agents** and
+**Invite Agents** under Central administration (`DivisionAgents.vue`, `DivisionInvite.vue`).
+
+- **Agents** (`get_division_agents`): the company's members, their role and pending invites.
+- **Invite Agents** (`invite_to_division`): emails and a company role (never Group Admin).
+  Someone already an active agent joins at once (and gets the ERP access a People save gives);
+  anyone else gets a hub invite as **Agent** that carries `division` and `division_role` and
+  joins when they accept (`hooks/user_invitation.join_division`).
+- **Lead setup** (Company Admins of their active company, `DivisionLeadSetup.vue`): the same
+  Lead departments and Referral sections as Settings → CRM, saved on the ERP site as the person
+  (a Company Admin is a Sales Manager there).
+
+## Overview and reports
+
+`helpdesk/division_overview.py` computes every figure; `helpdesk/api/division_overview.py`
+serves it. Open to Super Admins and members with Group Admin, Company Admin, Company Manager,
+Sales Manager or Project Manager (`overview_divisions`); each sees only those companies.
+
+- **Scope**: one company, or every company the person may see (consolidated), said in words
+  ("Consolidated: India, KSA" / "India company only").
+- **Period**: this month, last 3 months, this year (default), last 12 months or custom; kept in
+  the URL with the company.
+- **Where each figure comes from:**
+  - Employees, projects, tasks, employee performance: the hub, by company.
+  - Leads, won (Won + Converted), lost, open, conversion and the monthly trend: the reporting
+    copy (`HD CRM Report Lead`), by its `company` column = the company's ERP company.
+  - Customers: enabled Customers on the ERP site whose `custom_company` is the ERP company
+    (`CUSTOMER_COMPANY_FIELD`).
+  - Quotations (dated in the period, not cancelled) of the ERP company, quoted value, ordered and
+    their value (= **Sales value**), lost, conversion: read in pages of 500 (at most 20,000 per
+    period), `base_grand_total` times the company's rate, in the reporting currency.
+- **ERP reads are cached** 10 minutes per company, rate and period. A company with no ERP
+  company, or a site that can't answer, is named in a notice and its figures show "—", never 0.
+- **The page** (`/helpdesk/business-overview`), **Reports** (`/helpdesk/division-reports`:
+  company-wise leads, country-wise customers, company-wise quotations, sales performance,
+  project status, employee productivity, monthly business performance, lead conversion and
+  pending activities; Excel and PDF, each export in the audit log).
+
+## Companies home, a company's dashboard and its sales
+
+- **Companies home** (`/helpdesk/divisions`, `DivisionsHome.vue`, `DivisionCard.vue`;
+  `division_cards`): one card per company: who runs it, its people, the lead copy's sync in words
+  (warning with no ERP company or no lead reporting), and for the period its leads, conversion,
+  open leads, open projects, pending and overdue tasks.
+- **Sales by company** (`DivisionSales.vue`, `division_sales`): won revenue against its
+  salespeople's won value targets, new leads, calls, contacted and follow-ups overdue, and the top
+  salespeople across companies. The ERP site's sales activity (`get_sales_activity`) is read once
+  for the whole site (cached per period) and split by who is a member of which company. Amounts
+  are in each company's currency; totals in the reporting currency at each company's rate.
+- **A company's dashboard** (`/helpdesk/divisions/<code>`, `DivisionDashboard.vue`;
+  `division_dashboard`): the profile (who runs it, lead copy, time zone, language, ERP company),
+  tiles, leads by status group, its people, open projects, teams and departments.
+
+## Lead status
+
+`/helpdesk/lead-status` (`DivisionLeads.vue`, `division_overview.lead_status`). Same access and
+scope as the overview. It counts the reporting copy's leads created in the period by their own
+status on the site, grouped by the status mapping (Open, Won, Converted, Lost, or **Not
+grouped**), per company by the `company` column. Filters (status group, status, salesperson,
+lead source) are in the URL. The copy is as fresh as its last sync, said on the page. A company
+with no ERP company is named: it has no leads.
+
+## Lead reporting
+
+One `HD CRM Source` (default name "ERP leads") keeps a reporting copy of the ERP site's leads for
+the overview's lead figures. It always reads the CRM connection in Settings → CRM; a second one
+is refused. Settings → Companies → Lead reporting, Super Admins only
+(`helpdesk/api/lead_reporting.py`; editor `LeadReportingEditor.vue`).
+
+| DocType / field                      | What it is                                                                                                                                                                                                                                                                                 |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `HD CRM Source`                      | The setup: lead doctype (Lead / CRM Lead), company for leads without one, the field mapping (the **company field is required**, default `company`), the status mapping (`HD CRM Status Map`), sync interval and health. Tracks changes.                                                    |
+| `HD CRM Status Map`                  | Child: a status → Open / Won / Lost / Converted / Other, optionally for one company.                                                                                                                                                                                                       |
+| `HD CRM Report Lead`                 | The copy: `raw` (the mapped fields as sent) plus columns (company, branch, department, team, employee, lead owner, status, category, lead source, expected revenue and won value in the reporting currency, created on and its month, closed on, days to close). Named `<source>::<lead>`. |
+| `HD CRM Settings.dashboard_currency` | The reporting currency.                                                                                                                                                                                                                                                                    |
+
+**Sync** (`helpdesk/crm_dashboard/sync.py`): every 15 minutes `sync_due_sources` queues it when
+its interval has passed; nightly `full_sync_all` reads every lead (dropping deleted ones). A run
+reads the leads changed since the last one in pages of 500 and writes only the rows that changed.
+Changing the lead doctype or field mapping queues a full sync; changing the status mapping or
+company label queues a recount. **Money** is the mapped amount times the rate of the lead's
+company (`company_rates`, from `HD Division.exchange_rate`; a company that isn't a hub company
+counts at 1). Changing a company's rate or ERP company recounts the copy (`recompute_all`).
+
+**API** (`helpdesk.api.lead_reporting`, Super Admins): `get_reporting` (currency, CRM
+connection, registry, the setup or none), `set_currency`, `save_source`, `test_source`,
+`get_remote_fields`, `sync_source_now`, `get_history`.
+
+## Known limits
+
+- **The company filter needs TBO Smart with `erp_company`** (its hub-leads API v1.47). Until
+  the ERP site has it, a manager of several companies sees all their companies' leads together
+  and the Finance report shows their default company there. Leads with no `company` on the site
+  show under no company once it filters: fill it on older leads.
+- Not filtered by company in TBO Smart: `get_lead`, `get_options`, `get_my_calls`, the people
+  lists of the overview and daily report, `get_hr_data` and `get_project_finance` (the default
+  company). Someone whose only role there can't read Company (e.g. only TBO Management) is refused
+  a company-filtered call.
+- **Per-company money on Sales by company is still gone** (advances, to collect, overdue); TBO
+  Smart can now split it, but the page doesn't ask yet.
+- **Meta lead ads** go to their project's company (`lead_ads.project_company`); a project with
+  none leaves it to the site: the Create Leads As person's default company. That person must be
+  able to read every company the leads go to.
+- **Checklists** saved for another site's lead before the change are hidden (`crm_source` set);
+  the CRM connection's stay.
+- Project budgets aren't tracked in the hub, so the overview has none.
+- **A project with no company is everyone's**: it shows to every member of every company (as
+  before companies). Give each project its company so the walls apply.
+- **Job roles are hub-wide.** Someone in two companies holds the job roles of both roles
+  together (a Sales Head in KSA is one everywhere), and two walls from two companies both apply.
+- **Some ticks still can't open a page another job role closes**: a Sales Head has no own Sales
+  dashboard (`manages_sales`), a Content writer no Team overview, a Digital team member no
+  Tickets, whatever the ticks say.
+- **The Agents and Sales team screens** still list job roles for everyone; for a company member
+  a change is refused there with where to make it.
+
+## Code
+
+- Roles: `helpdesk/company_roles.py` (features, teams, ready-made roles, `derived_role`,
+  `erp_sales_role`, `job_roles`, `sync_job_roles`, `can`/`require`),
+  `helpdesk/api/company_roles.py`, doctypes `hd_company_role`, `hd_company_role_permission`,
+  patches `v16_0_3/company_roles` and `v16_0_3/company_job_roles`;
+  `desk/src/components/Settings/Divisions/CompanyRoles.vue`,
+  `desk/src/components/layouts/companyFeatures.ts`; tests `test_company_roles.py`,
+  `test_company_isolation.py` (what each person of two companies sees and may do).
+- Backend: `helpdesk/divisions.py` (access, active company, ERP client, audit),
+  `helpdesk/division_overview.py` (figures and reports), `helpdesk/api/divisions.py`
+  (`get_erp_companies`, saves), `helpdesk/api/division_overview.py`,
+  `helpdesk/helpdesk/doctype/hd_division/` (`apply_erp_roles`, `recount_leads`),
+  `hd_division_member/`, `helpdesk/integrations/crm/client.py` (`add_company_permission`,
+  `companies`), `helpdesk/templates/division_report_pdf.html`.
+- Lead reporting: `helpdesk/api/lead_reporting.py`, `helpdesk/crm_dashboard/` (registry, sync),
+  doctypes `hd_crm_source`, `hd_crm_status_map`, `hd_crm_report_lead`.
+- Frontend: `desk/src/pages/divisions/`, `components/layouts/DivisionSwitcher.vue`,
+  `components/Settings/Divisions/` (`Divisions.vue`, `DivisionsList.vue`, `DivisionEditor.vue`,
+  `LeadReporting.vue`, `LeadReportingEditor.vue`, `leadReporting.ts`, `ConfigHistory.vue`).
+- Tests: `helpdesk/tests/test_divisions.py` (`TestCompanyOnTheERPSite`, `TestDivisionSales`,
+  `TestDivisionSalesRoles`, `TestDivisionAgents`, `TestDivisionDashboards`; helpers
+  `make_division`, `FakeERPSales`, `make_report_lead`), `test_lead_reporting.py` (the sync and the
+  setup, against `FakeCRMSite` with `make_crm_source` and `set_crm_connection`),
+  `test_erp_site.py`, `test_mobile_divisions.py`,
+  `test_sales_scoreboard.TestDivisionScoreboard`.

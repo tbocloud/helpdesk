@@ -3,7 +3,7 @@ import { __ } from "@/translation";
 import type { DashboardChart } from "./chartLook";
 import { chart } from "./divisions";
 
-/** The Lead status page (helpdesk.division_overview.lead_status, docs/divisions.md). */
+/** The Lead status page (helpdesk.division_overview.lead_status, docs/companies.md). */
 
 export type LeadGroup = "Open" | "Won" | "Converted" | "Lost" | "Other";
 
@@ -119,10 +119,10 @@ export function leadStatusCharts(data: LeadStatusData): DashboardChart[] {
       0,
       chart(
         {
-          title: __("Open, won and lost by division"),
+          title: __("Open, won and lost by company"),
           chart_type: "table",
           dimension: "division",
-          dimension_label: __("Division"),
+          dimension_label: __("Company"),
           metric: "total_leads",
           metric_label: __("Leads"),
           columns: [

@@ -10,7 +10,6 @@ from frappe.core.utils import html2text
 from frappe.utils import escape_html, validate_email_address
 
 from helpdesk.api.leads import refuse_team
-from helpdesk.divisions import active_division
 from helpdesk.integrations.crm.leads import LeadsError, call, require_leads
 
 # as many as Select all can pick (lead_export.MAX_ROWS)
@@ -58,7 +57,7 @@ def send_lead_email(
     if len(to_send) > MAX_RECIPIENTS:
         frappe.throw(_("Send to {0} leads or fewer at a time.").format(MAX_RECIPIENTS))
     # thousands of emails would hold the page: the job sends them and fills the
-    # timelines; it names the site and the person, since a job has no request
+    # timelines; it names the person, since a job has no request
     frappe.enqueue(
         send_and_log,
         queue="long",
@@ -68,7 +67,6 @@ def send_lead_email(
         cc=copies,
         subject=subject,
         message=message,
-        division=active_division(),
         user=frappe.session.user,
         enqueue_after_commit=True,
     )
@@ -185,7 +183,6 @@ def send_and_log(
     cc: list[str],
     subject: str,
     message: str,
-    division: str | None,
     user: str,
 ) -> None:
     """One email per lead into the Email Queue, then each on its lead's timeline as the
@@ -203,12 +200,11 @@ def send_and_log(
         log_on_timeline(
             lead["lead"],
             f"{filled_subject}\n\n{html2text(body).strip()}",
-            division,
             user,
         )
 
 
-def log_on_timeline(lead: str, text: str, division: str | None, user: str) -> None:
+def log_on_timeline(lead: str, text: str, user: str) -> None:
     """The email on the lead's timeline on the ERP site. A refusal doesn't stop the rest of
     the send, but goes to the Error Log: the mail has gone and nobody is watching the job,
     so a silent failure left the lead without the entry or its Email Sent stage, unseen."""
@@ -219,7 +215,6 @@ def log_on_timeline(lead: str, text: str, division: str | None, user: str) -> No
             name=lead,
             channel="email",
             text=text,
-            site_division=division,
             acting_user=user,
         )
     except LeadsError:

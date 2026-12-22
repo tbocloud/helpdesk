@@ -1,0 +1,588 @@
+<template>
+  <SettingsLayoutBase
+    :title="__('Roles & permissions')"
+    :description="
+      __(
+        'Each company has its own roles. Tick what a role can open and do, and whose records it sees.'
+      )
+    "
+    :loading="roles.loading && !roles.data"
+    :error="roles.error"
+    :dirty="dirty"
+    :on-save="draft && !draft.is_super_admin ? save : undefined"
+    :saving="saving"
+    :save-disabled="!dirty || !draft?.role_name.trim()"
+    @retry="roles.reload()"
+  >
+    <template v-if="companies.length > 1" #header-actions>
+      <FormControl
+        type="select"
+        :model-value="division"
+        :options="companies"
+        :aria-label="__('Company')"
+        class="w-44"
+        @update:model-value="pickCompany"
+      />
+    </template>
+    <template #content>
+      <div v-if="roles.data" class="flex flex-wrap items-start gap-4">
+        <nav
+          :aria-label="__('Roles')"
+          class="flex min-w-[12rem] flex-1 basis-48 flex-col gap-1 sm:max-w-[15rem]"
+        >
+          <p class="px-2 text-xs font-medium text-ink-gray-6">
+            {{ __("Roles in {0}", String(companyName)) }}
+          </p>
+          <button
+            v-for="role in roles.data.roles"
+            :key="role.name"
+            type="button"
+            class="flex min-h-11 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left"
+            :class="
+              draft?.name === role.name
+                ? 'border-brand-soft-border bg-brand-soft'
+                : 'border-transparent hover:bg-surface-gray-2'
+            "
+            :aria-current="draft?.name === role.name ? 'true' : undefined"
+            @click="pick(role)"
+          >
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span
+                class="truncate text-sm font-medium"
+                :class="
+                  draft?.name === role.name
+                    ? 'text-brand-ink'
+                    : 'text-ink-gray-9'
+                "
+              >
+                {{ role.role_name }}
+              </span>
+              <span class="truncate text-xs text-ink-gray-6">
+                {{ role.description || " " }}
+              </span>
+            </span>
+            <LucideLock
+              v-if="role.is_super_admin"
+              class="size-3.5 shrink-0 text-ink-gray-6"
+              :aria-label="__('Built in, can\'t be changed')"
+            />
+            <span class="font-mono text-xs tabular-nums text-ink-gray-6">
+              {{ role.people }}
+            </span>
+          </button>
+          <Button
+            class="mt-1"
+            variant="outline"
+            :label="__('New role')"
+            @click="startNew()"
+          >
+            <template #prefix><LucidePlus class="size-4" /></template>
+          </Button>
+        </nav>
+
+        <div
+          v-if="draft"
+          class="flex min-w-0 flex-[999_1_28rem] flex-col gap-4"
+        >
+          <section
+            class="flex flex-wrap items-end gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+          >
+            <FormControl
+              v-model="draft.role_name"
+              :label="__('Role name')"
+              :disabled="draft.is_super_admin"
+              class="min-w-[12rem] flex-1"
+            />
+            <FormControl
+              v-model="draft.description"
+              :label="__('What it is for')"
+              :disabled="draft.is_super_admin"
+              class="min-w-[12rem] flex-[2]"
+            />
+            <FormControl
+              v-if="!draft.is_super_admin"
+              v-model="draft.team"
+              type="select"
+              :label="__('Team')"
+              :options="teamOptions"
+              class="min-w-[12rem] flex-1"
+            />
+            <div class="flex gap-2">
+              <Button
+                :label="__('Duplicate')"
+                :disabled="!draft.name"
+                @click="duplicate()"
+              />
+              <Button
+                v-if="draft.name && !draft.is_super_admin"
+                theme="red"
+                variant="outline"
+                :label="__('Delete')"
+                :disabled="peopleOf(draft.name) > 0"
+                :title="
+                  peopleOf(draft.name) > 0
+                    ? __('Give its people another role first.')
+                    : undefined
+                "
+                @click="remove()"
+              />
+            </div>
+            <p
+              v-if="!draft.is_super_admin"
+              class="basis-full text-p-xs text-ink-gray-6"
+            >
+              {{ teamHelp }}
+              <template v-if="savedJobRoles.length">
+                {{
+                  __(
+                    "Job roles it gives its people: {0}. They reach every company.",
+                    savedJobRoles.join(", ")
+                  )
+                }}
+              </template>
+              <template v-if="dirty">
+                {{ __("Saving updates its people's job roles.") }}
+              </template>
+            </p>
+          </section>
+
+          <p
+            v-if="draft.is_super_admin"
+            class="flex items-start gap-2 rounded-lg bg-info-soft px-3 py-2.5 text-p-sm text-info"
+          >
+            <LucideInfo class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            {{
+              __(
+                "The Company Super Admin sees and manages everything in {0}, these roles included. Duplicate it to make a role you can change.",
+                String(companyName)
+              )
+            }}
+          </p>
+          <p
+            v-if="erpProblems.length"
+            class="flex flex-col gap-1 rounded-lg bg-warning-soft px-3 py-2.5 text-p-sm text-warning"
+            role="status"
+          >
+            <span class="font-medium">{{
+              __("Saved. The ERP site couldn't be set for:")
+            }}</span>
+            <span v-for="line in erpProblems" :key="line">{{ line }}</span>
+          </p>
+
+          <section
+            class="overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
+          >
+            <div
+              class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-gray-2 px-4 py-3"
+            >
+              <div>
+                <h2 class="text-base font-semibold text-ink-gray-9">
+                  {{ __("Hub sections and features") }}
+                </h2>
+                <p class="text-p-xs text-ink-gray-6">
+                  {{
+                    __(
+                      "An unticked feature leaves the menu for this role. Create, edit and delete are set where the hub checks them."
+                    )
+                  }}
+                </p>
+              </div>
+              <span class="font-mono text-xs tabular-nums text-ink-gray-6">
+                {{
+                  __("{0} of {1} open", String(openCount), String(featureCount))
+                }}
+              </span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full min-w-[31rem] border-collapse text-sm">
+                <thead>
+                  <tr
+                    class="bg-surface-gray-1 text-left text-xs text-ink-gray-7"
+                  >
+                    <th scope="col" class="px-3 py-2 font-medium">
+                      {{ __("Section / feature") }}
+                    </th>
+                    <th
+                      v-for="action in ACTIONS"
+                      :key="action"
+                      scope="col"
+                      class="w-14 px-1 py-2 text-center font-medium"
+                    >
+                      {{ ACTION_LABELS[action] }}
+                    </th>
+                    <th scope="col" class="w-36 px-3 py-2 font-medium">
+                      {{ __("Whose records") }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody
+                  v-for="section in roles.data.sections"
+                  :key="section.label"
+                >
+                  <tr class="border-t border-outline-gray-2 bg-surface-gray-1">
+                    <th
+                      scope="rowgroup"
+                      colspan="6"
+                      class="px-3 py-2 text-left"
+                    >
+                      <div class="flex items-center gap-2.5">
+                        <Checkbox
+                          :model-value="sectionState(section) === 'all'"
+                          :disabled="draft.is_super_admin"
+                          :aria-label="
+                            __(
+                              'Open every feature of {0}',
+                              String(section.label)
+                            )
+                          "
+                          @update:model-value="(on: boolean) => setSection(section, !!on)"
+                        />
+                        <span class="text-sm font-semibold text-ink-gray-9">
+                          {{ section.label }}
+                        </span>
+                        <span class="text-xs font-normal text-ink-gray-6">
+                          {{ sectionSummary(section) }}
+                        </span>
+                      </div>
+                    </th>
+                  </tr>
+                  <tr
+                    v-for="feature in section.features"
+                    :key="feature.key"
+                    class="border-t border-outline-gray-1"
+                  >
+                    <th
+                      scope="row"
+                      class="py-2 pl-10 pr-2 text-left font-normal text-ink-gray-8"
+                    >
+                      {{ feature.label }}
+                    </th>
+                    <td
+                      v-for="action in ACTIONS"
+                      :key="action"
+                      class="px-1 py-2 text-center"
+                    >
+                      <Checkbox
+                        v-if="feature.actions.includes(action)"
+                        class="inline-flex"
+                        :model-value="has(feature.key, action)"
+                        :disabled="
+                          draft.is_super_admin ||
+                          (action !== 'open' && !has(feature.key, 'open'))
+                        "
+                        :aria-label="`${ACTION_LABELS[action]} ${feature.label}`"
+                        @update:model-value="(on: boolean) => set(feature, action, !!on)"
+                      />
+                      <span
+                        v-else
+                        class="text-ink-gray-4"
+                        :aria-label="__('Doesn\'t apply')"
+                        >—</span
+                      >
+                    </td>
+                    <td class="px-3 py-2">
+                      <FormControl
+                        v-if="feature.scoped"
+                        type="select"
+                        size="sm"
+                        :model-value="scopeOf(feature.key)"
+                        :options="SCOPES"
+                        :disabled="
+                          draft.is_super_admin || !has(feature.key, 'open')
+                        "
+                        :aria-label="
+                          __('Whose records: {0}', String(feature.label))
+                        "
+                        @update:model-value="(v: string) => setScope(feature.key, v)"
+                      />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <p class="text-p-xs text-ink-gray-6">
+            {{
+              __(
+                "Leads' “whose records” sets the role on the ERP site: their own leads make a Sales User there, the whole company's a Sales Manager. A role can't open a page the hub's other rules keep from the person (Tickets need a support agent, for example)."
+              )
+            }}
+          </p>
+        </div>
+      </div>
+    </template>
+  </SettingsLayoutBase>
+</template>
+
+<script setup lang="ts">
+import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
+import type { CompanyPermissions } from "@/components/layouts/companyFeatures";
+import { useAuthStore } from "@/stores/auth";
+import { __ } from "@/translation";
+import { errorText } from "@/utils";
+import {
+  Button,
+  Checkbox,
+  FormControl,
+  call,
+  createResource,
+  toast,
+} from "frappe-ui";
+import { computed, ref } from "vue";
+import LucideInfo from "~icons/lucide/info";
+import LucideLock from "~icons/lucide/lock";
+import LucidePlus from "~icons/lucide/plus";
+
+const API = "helpdesk.api.company_roles";
+type Action = "open" | "create" | "edit" | "delete";
+const ACTIONS: Action[] = ["open", "create", "edit", "delete"];
+const ACTION_LABELS: Record<Action, string> = {
+  open: __("Open"),
+  create: __("Create"),
+  edit: __("Edit"),
+  delete: __("Delete"),
+};
+const SCOPES = [
+  { label: __("Their own"), value: "own" },
+  { label: __("Whole company"), value: "company" },
+];
+
+interface Feature {
+  key: string;
+  label: string;
+  actions: Action[];
+  scoped: boolean;
+}
+interface Section {
+  label: string;
+  features: Feature[];
+}
+interface Team {
+  value: string;
+  label: string;
+  help: string;
+}
+interface Role {
+  name: string;
+  role_name: string;
+  description: string | null;
+  is_super_admin: 0 | 1;
+  team: string;
+  job_roles: string[];
+  people: number;
+  permissions: CompanyPermissions;
+}
+interface Draft {
+  name: string | null;
+  role_name: string;
+  description: string;
+  is_super_admin: boolean;
+  team: string;
+  permissions: CompanyPermissions;
+}
+
+const auth = useAuthStore();
+const division = ref<string | null>(null);
+const draft = ref<Draft | null>(null);
+const savedJson = ref("");
+const saving = ref(false);
+const erpProblems = ref<string[]>([]);
+
+const roles = createResource<{
+  companies: { name: string; division_name: string }[];
+  division: string;
+  sections: Section[];
+  teams: Team[];
+  roles: Role[];
+}>({
+  url: `${API}.get_roles`,
+  makeParams: () => ({ division: division.value }),
+  auto: true,
+  onSuccess(data) {
+    division.value = data.division;
+    const keep = draft.value?.name;
+    const role =
+      data.roles.find((r) => r.name === keep) ||
+      data.roles.find((r) => !r.is_super_admin) ||
+      data.roles[0];
+    if (role) load(role);
+  },
+});
+
+const companies = computed(() =>
+  (roles.data?.companies || []).map((c) => ({
+    label: c.division_name,
+    value: c.name,
+  }))
+);
+const companyName = computed(
+  () =>
+    roles.data?.companies.find((c) => c.name === division.value)
+      ?.division_name || ""
+);
+const teamOptions = computed(() =>
+  (roles.data?.teams || []).map((t) => ({ label: t.label, value: t.value }))
+);
+const teamHelp = computed(
+  () => roles.data?.teams.find((t) => t.value === draft.value?.team)?.help || ""
+);
+const savedJobRoles = computed(
+  () =>
+    roles.data?.roles.find((r) => r.name === draft.value?.name)?.job_roles || []
+);
+const dirty = computed(
+  () => !!draft.value && JSON.stringify(draft.value) !== savedJson.value
+);
+const featureCount = computed(() =>
+  (roles.data?.sections || []).reduce((n, s) => n + s.features.length, 0)
+);
+const openCount = computed(
+  () =>
+    Object.values(draft.value?.permissions || {}).filter((p) => p.open).length
+);
+
+function load(role: Role | Draft) {
+  draft.value = {
+    name: role.name,
+    role_name: role.role_name,
+    description: role.description || "",
+    is_super_admin: !!role.is_super_admin,
+    team: role.team || "",
+    permissions: JSON.parse(JSON.stringify(role.permissions || {})),
+  };
+  savedJson.value = JSON.stringify(draft.value);
+  erpProblems.value = [];
+}
+
+function leaveDraft(): boolean {
+  return (
+    !dirty.value || window.confirm(__("Discard the changes to this role?"))
+  );
+}
+
+function pick(role: Role) {
+  if (draft.value?.name === role.name || !leaveDraft()) return;
+  load(role);
+}
+
+function pickCompany(value: string) {
+  if (value === division.value || !leaveDraft()) return;
+  draft.value = null;
+  division.value = value;
+  roles.reload();
+}
+
+function startNew(from?: Draft) {
+  if (!leaveDraft()) return;
+  const base: CompanyPermissions = from
+    ? JSON.parse(JSON.stringify(from.permissions))
+    : { home: { open: 1 } };
+  draft.value = {
+    name: null,
+    role_name: from ? __("{0} copy", String(from.role_name)) : __("New role"),
+    description: from?.description || "",
+    is_super_admin: false,
+    team: from?.team || "",
+    permissions: base,
+  };
+  // a new role is unsaved from the start
+  savedJson.value = "";
+  erpProblems.value = [];
+}
+
+function duplicate() {
+  if (draft.value) startNew(draft.value);
+}
+
+function peopleOf(name: string): number {
+  return roles.data?.roles.find((r) => r.name === name)?.people || 0;
+}
+
+function has(key: string, action: Action): boolean {
+  return !!draft.value?.permissions[key]?.[action];
+}
+
+function scopeOf(key: string): string {
+  return draft.value?.permissions[key]?.scope || "own";
+}
+
+function set(feature: Feature, action: Action, on: boolean) {
+  const perms = draft.value!.permissions;
+  if (action === "open") {
+    if (on)
+      perms[feature.key] = { open: 1, scope: feature.scoped ? "own" : "" };
+    else delete perms[feature.key];
+    return;
+  }
+  const current = perms[feature.key] || { open: 1 };
+  perms[feature.key] = { ...current, open: 1, [action]: on ? 1 : 0 };
+}
+
+function setScope(key: string, value: string) {
+  const perms = draft.value!.permissions;
+  if (perms[key])
+    perms[key] = { ...perms[key], scope: value as "own" | "company" };
+}
+
+function sectionState(section: Section): "all" | "some" | "none" {
+  const open = section.features.filter((f) => has(f.key, "open")).length;
+  return open === section.features.length ? "all" : open ? "some" : "none";
+}
+
+function sectionSummary(section: Section): string {
+  const open = section.features.filter((f) => has(f.key, "open")).length;
+  return open
+    ? __("{0} of {1} open", String(open), String(section.features.length))
+    : __("Hidden");
+}
+
+function setSection(section: Section, on: boolean) {
+  for (const feature of section.features) {
+    if (on && !has(feature.key, "open")) set(feature, "open", true);
+    if (!on) set(feature, "open", false);
+  }
+}
+
+async function save() {
+  if (!draft.value || !division.value) return;
+  saving.value = true;
+  try {
+    const result = await call(`${API}.save_role`, {
+      division: division.value,
+      name: draft.value.name,
+      role_name: draft.value.role_name.trim(),
+      description: draft.value.description,
+      permissions: draft.value.permissions,
+      team: draft.value.team,
+    });
+    draft.value.name = result.name;
+    savedJson.value = JSON.stringify(draft.value);
+    erpProblems.value = result.erp_problems || [];
+    toast.success(__("Role saved"));
+    roles.reload();
+    // their own role may have changed what they see
+    auth.reloadUser();
+  } catch (error) {
+    toast.error(errorText(error, __("Couldn't save the role")));
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function remove() {
+  if (!draft.value?.name) return;
+  if (
+    !window.confirm(__("Delete the role {0}?", String(draft.value.role_name)))
+  )
+    return;
+  try {
+    await call(`${API}.delete_role`, { name: draft.value.name });
+    toast.success(__("Role deleted"));
+    draft.value = null;
+    savedJson.value = "";
+    roles.reload();
+  } catch (error) {
+    toast.error(errorText(error, __("Couldn't delete the role")));
+  }
+}
+</script>

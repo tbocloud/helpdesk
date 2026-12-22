@@ -666,25 +666,16 @@ def _erp_call(project: str, method: str, post: bool = False, **params):
     from helpdesk.api.proposals import PROPOSALS
     from helpdesk.integrations.crm.leads import call
 
-    maker, division = frappe.db.get_value(
-        "Project", project, ["custom_crm_acting_user", "division"]
-    ) or (None, None)
+    maker = frappe.db.get_value("Project", project, "custom_crm_acting_user")
     if not maker:
         frappe.throw(
             _(
                 "This project doesn't say who made it from the plan, so the ERP site can't be asked. Press Create project on the lead's documents strip once more: it links the same project and records you."
             )
         )
-    # the site the plan came from: the project's division, whoever is signed in (a
-    # customer signing on the portal is Guest)
-    return call(
-        method,
-        post=post,
-        api=PROPOSALS,
-        acting_user=maker,
-        site_division=division or None,
-        **params,
-    )
+    # as the person who made the project from the plan, whoever is signed in (a customer
+    # signing on the portal is Guest)
+    return call(method, post=post, api=PROPOSALS, acting_user=maker, **params)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -805,17 +796,15 @@ def note_signed_on_crm_lead(signoff: str, note: str) -> None:
     from helpdesk.work_reminders import notify_users
 
     doc = frappe.get_doc(SIGNOFF, signoff)
-    lead, maker, division = frappe.db.get_value(
-        "Project",
-        doc.project,
-        ["custom_crm_lead", "custom_crm_acting_user", "division"],
+    lead, maker = frappe.db.get_value(
+        "Project", doc.project, ["custom_crm_lead", "custom_crm_acting_user"]
     )
     acting = maker or doc.link_sent_by
     if not lead or not acting:
         return
     try:
-        # the lead's site: the project's division (this job runs as Guest)
-        site = {"acting_user": acting, "site_division": division or None}
+        # as the project's maker (this job runs as Guest)
+        site = {"acting_user": acting}
         call("add_note", post=True, name=lead, note=note, **site)
         detail = call("get_lead", name=lead, **site) or {}
     except LeadsError as e:

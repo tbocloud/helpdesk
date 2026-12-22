@@ -567,7 +567,7 @@ def competition(
 
     data = td.collect(start, end, with_overdue=not closed, today=today)
     prev = td.collect(c_start, c_end, with_overdue=False, today=today)
-    # a division's people see their division's boards only (docs/divisions.md)
+    # a division's people see their division's boards only (docs/companies.md)
     people = scoreboard_people(user)
     if people is not None:
         data, prev = td.only_people(data, people), td.only_people(prev, people)

@@ -260,7 +260,7 @@ choice never disappears silently.
 Then **ERPNext customisation** (each customisation's own
 price, or its days at the day rate), **Branch rollout** (the additional branches × the price per
 branch, or the ERP site's branch rate, `options.branch_rate`; with neither it says to set one and
-adds nothing), and the **Total before GST** (VAT for a Gulf division; `useTaxName` in `proposals.ts` names the tax from the active division's country: GST in India or with no division, VAT elsewhere) in the ERP site's currency
+adds nothing), and the **Total before GST** (VAT for a Gulf company; `useTaxName` in `proposals.ts` names the tax from the active company's country: GST in India or with no company, VAT elsewhere) in the ERP site's currency
 (`options.currency`, INR when the site doesn't send it). A note says a module linked to an Item
 takes the segment's rate and that the quotation has the final figures. On **Generate** the basis and its
 prices go with the scoping; by Module the prices typed are set on the new proposal's modules by
@@ -301,7 +301,7 @@ points. In order:
    can't, its reason is shown in words. **No website** skips the read. Then what the client does
    and the industry, if still missing.
 2. **Pain points**, asked outright with multi-select chips (Manual payroll, No real-time stock,
-   GST filing is slow (VAT … in a Gulf division), Data in Excel; stored in English) plus a box for their own words or voice;
+   GST filing is slow (VAT … in a Gulf company), Data in Excel; stored in English) plus a box for their own words or voice;
    **Send** takes the picks and the text together, one a line in the profile.
 3. **What the client needs** (skipped when the requirements are filled) (typed, pasted or "Use the lead's notes"): kept as the requirements
    and, with the AI on, read into the form by the one extraction call (template, modules,
@@ -475,7 +475,7 @@ shows inline and stays on the page.
   the Acceptance. The Investment shows the pricing summary (`ProposalPricingSummary.vue`): the
   Quotation's number as a small staff-only reference linking to its desk form, its status, lines
   and discount, then the **net total, each tax line ("GST 18%") and the grand total**, the same
-  figures as the client's Investment section; "No GST on this price…" (VAT for a Gulf division) when it has no taxes.
+  figures as the client's Investment section; "No GST on this price…" (VAT for a Gulf company) when it has no taxes.
 - **Changes asked:** a revision the ERP site made because the client asked for changes shows who
   asked, when and their words at the top ("No reason given. Ask the client what to change." when
   they gave none).
@@ -626,10 +626,8 @@ make it now and keeps it on the lead's Project step (`link_project` with no plan
 the project just made is deleted, so nothing is left behind (it refuses while an approved plan,
 or a content lead's accepted proposal, is what makes the project). Pressing it again finds the
 same project. All three *Create project* paths (lead, plan, proposal) look the project up only in
-the division being worked in (`proposals.this_division`, none for a Super Admin's "every
-division"): each division's ERP site numbers its own leads, plans and proposals, so another
-division's project with the same name on its CRM link is never taken over (it would have given
-that person its sign-offs through the lead). The UAT sign-off tests the plan's SRS, so on such a project the card shows the ERP
+the company being worked in (`proposals.this_division`: the project's `division` is the active
+company, or empty for a Super Admin's "All companies"), and a new project takes that company. The UAT sign-off tests the plan's SRS, so on such a project the card shows the ERP
 site's note instead of a UAT button, and the UAT step can be skipped from its menu (a UAT without
 an SRS is a follow-up to TASK-2026-01777).
 
@@ -658,9 +656,8 @@ client accepts it", roles, screens and fields, validations, notifications).
 ### Settings → Rates and proposals (`components/Settings/Sales/`)
 
 For everyone who sees Leads; read only for people who may not change it on the ERP site.
-Everything here is the active division's (its own ERP site), and the description names the
-division, so each division keeps its own templates and libraries
-([divisions.md](divisions.md), The active division and the workspace URL).
+Everything here lives on the one ERP site, shared by every company, and each section's
+description says so ([companies.md](companies.md#the-active-company)).
 
 - **Segment rate card**, **Service rates**, **Proposal letter head** (as before).
 - **Proposal email**: the team's proposal email template (below), saved with the page's Save.
@@ -696,8 +693,7 @@ The owner's request of 2026-12-08: salespeople edit the email a proposal goes ou
 template. One template for the whole sales team, which anyone in sales may change (not only the
 preset editors): its **subject** (up to 140 characters) and **message** (up to 2,000). It lives
 on the ERP site (TBO Smart Settings → Proposal email subject / message), like the proposal
-templates, so each division has its own wording; a single hub-wide template would have given
-India and KSA one text. The options carry it as `email_template: {subject, message}`.
+templates, so every company shares the one wording. The options carry it as `email_template: {subject, message}`.
 
 The text is stored with its placeholders and the Send dialog fills them in
 (`fillEmailTemplate` in `proposals.ts`), so the salesperson sees the final words and can change

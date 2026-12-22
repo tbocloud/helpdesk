@@ -4,7 +4,7 @@
     :description="
       isHrOnboarding
         ? __(
-            'Everyone who works here. Set the team someone works in, or add them to a division, from their menu.'
+            'Everyone who works here. Set the team someone works in, or add them to a company, from their menu.'
           )
         : __(
             'Everyone who works here: agent or manager, and their wall (ERP, Digital or Sales team), set from each agent\'s menu. Only the content team sees the content calendar; put someone on the Digital team to add them. The Sales team sees only Leads and the Scoreboard.'
@@ -285,7 +285,7 @@ function hrOptions(agent: string) {
     ...(divisions.length
       ? [
           {
-            group: __("Add to division"),
+            group: __("Add to company"),
             options: divisions.map((d) => ({
               label: d.division_name,
               selected: members[d.name].includes(agent),
@@ -304,7 +304,7 @@ async function addToDivision(user: string, division: string, label: string) {
     toast.success(__("{0} is now in {1}", user, label));
     onboarding.reload();
   } catch (e) {
-    toast.error(errorText(e, __("Couldn't add them to the division.")));
+    toast.error(errorText(e, __("Couldn't add them to the company.")));
   }
 }
 

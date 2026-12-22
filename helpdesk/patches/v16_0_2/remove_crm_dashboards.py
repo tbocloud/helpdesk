@@ -1,7 +1,7 @@
 import frappe
 
 # the CRM dashboards and their organisation were removed; the ERP sites (HD CRM Source) and
-# their leads' reporting copy stay for the divisions (docs/divisions.md, "ERP sites")
+# their leads' reporting copy stay for the divisions (docs/companies.md, "ERP sites")
 DOCTYPES = (
     "HD CRM Dashboard KPI",
     "HD CRM Dashboard Chart",

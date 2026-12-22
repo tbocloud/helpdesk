@@ -23,7 +23,7 @@
           >
             <th scope="col" class="pl-4 pr-3 text-left">{{ firstLabel }}</th>
             <th v-if="showDivision" scope="col" class="px-3 text-left">
-              {{ __("Division") }}
+              {{ __("Company") }}
             </th>
             <th
               v-for="c in COLUMNS"

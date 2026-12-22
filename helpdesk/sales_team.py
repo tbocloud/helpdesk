@@ -9,6 +9,7 @@ import frappe
 from frappe import _
 
 from helpdesk.api.departments import WALL_ROLES
+from helpdesk.company_roles import JOB_ROLES, refuse_for_member
 from helpdesk.content_team import (
     FULL_ACCESS_ROLES,
     PRESALES_EXECUTIVE_ROLE,
@@ -92,11 +93,13 @@ def candidates(members: list[dict]) -> list[dict]:
 def set_team_roles(user: str, roles: list[str]) -> list[str]:
     """Gives `user` exactly these team roles; none takes them off the team. Their other
     roles stay, except that Sales Employee, a department wall, replaces the ERP or Digital
-    wall, as Settings → Agents does (one wall at a time)."""
+    wall, as Settings → Agents does (one wall at a time). A company member's job roles
+    stay with their company role (`keep_company_job_roles`)."""
     if set(roles) - set(TEAM_ROLES):
         frappe.throw(_("Pick Sales User, Presales Executive or Sales Employee."))
     roles = [r for r in TEAM_ROLES if r in set(roles)]
     doc = get_manageable_user(user, adding=bool(roles))
+    keep_company_job_roles(doc, roles)
     ensure_role()
     drop = set(TEAM_ROLES) - set(roles)
     if SALES_EMPLOYEE_ROLE in roles:
@@ -109,6 +112,14 @@ def set_team_roles(user: str, roles: list[str]) -> list[str]:
     # a Sales Head has no write access on User; require_sales_head decided
     doc.save(ignore_permissions=True)
     return roles
+
+
+def keep_company_job_roles(doc, roles: list[str]):
+    """A company member's Presales Executive and Sales Employee come from their company
+    role; only Sales User, which the CRM gives too, is changed here for them."""
+    held = {r.role for r in doc.roles} & set(TEAM_ROLES) & set(JOB_ROLES)
+    if held != set(roles) & set(JOB_ROLES):
+        refuse_for_member(doc.name)
 
 
 def get_manageable_user(user: str, adding: bool):

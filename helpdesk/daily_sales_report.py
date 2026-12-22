@@ -202,9 +202,6 @@ def run():
             report = call_if_deployed(
                 "get_daily_report",
                 acting_user=user,
-                # the CRM connection's site (docs/divisions.md, "Not divided (yet)"), not
-                # the division Administrator, whom the scheduler runs as, last picked
-                site_division=None,
                 date=str(day),
             )
             if report is None:
@@ -260,7 +257,6 @@ def batch_section(user: str, day):
         report = call_if_deployed(
             "get_call_batches_report",
             acting_user=user,
-            site_division=None,
             date=str(day),
         )
     except LeadsError:

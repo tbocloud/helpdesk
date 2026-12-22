@@ -1,4 +1,5 @@
 import { useScreenSize } from "@/composables/screen";
+import { routeOpen } from "@/components/layouts/companyFeatures";
 import { canViewPersona, personaInterrupt } from "@/persona";
 import { useAuthStore } from "@/stores/auth";
 import { useUserStore } from "@/stores/user";
@@ -242,7 +243,7 @@ const portalRoutes = [
     component: () => import("@/pages/leads/Proposal.vue"),
     props: true,
   },
-  // the central and per-division overview and reports (docs/divisions.md)
+  // the central and per-division overview and reports (docs/companies.md)
   {
     path: "/divisions",
     name: "DivisionsHome",
@@ -332,7 +333,7 @@ const portalRoutes = [
     component: () => import("@/pages/weekly-lead-report/WeeklyLeadReport.vue"),
     beforeEnter: () => useAuthStore().hasWeeklyLeadReport || { name: "Home" },
   },
-  // expense claims on the division's ERP site: claim and approve (docs/expenses.md)
+  // expense claims on the ERP site: claim and approve (docs/expenses.md)
   {
     path: "/expenses",
     name: "Expenses",
@@ -869,6 +870,12 @@ router.beforeEach(async (to, _, next) => {
       (redirectURL ? `?redirect-to=/helpdesk${redirectURL}` : "/helpdesk");
   } else if (!to.meta.public && !authStore.hasDeskAccess) {
     next({ name: "TicketsCustomer" });
+  } else if (
+    !to.meta.public &&
+    !routeOpen(authStore.companyPermissions, String(to.name))
+  ) {
+    // the page isn't open to their role in the active company
+    next({ name: "Home" });
   } else if (
     LEAD_BANK_ROUTES.has(String(to.name)) &&
     !authStore.canUseLeadBank

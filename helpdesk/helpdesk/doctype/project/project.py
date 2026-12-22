@@ -6,7 +6,12 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate
 
-from helpdesk.divisions import active_division, can_see_division, check_division_for
+from helpdesk.divisions import (
+    active_division,
+    can_see_division,
+    check_division_for,
+    person_company,
+)
 from helpdesk.tasky.permissions import hidden_departments
 
 # set by Create project on the lead's documents strip (docs/proposals.md)
@@ -28,8 +33,19 @@ class Project(Document):
         self.validate_division()
         self.protect_plan_link()
 
+    def on_update(self):
+        self.move_tasks_with_company()
+
     def on_trash(self):
         self.delete_file_folders()
+
+    def move_tasks_with_company(self):
+        """A task has its project's company, so they move together."""
+        if self.division and self.has_value_changed("division"):
+            task = frappe.qb.DocType("Task")
+            frappe.qb.update(task).set(task.division, self.division).where(
+                task.project == self.name
+            ).run()
 
     def delete_file_folders(self):
         from helpdesk.helpdesk.doctype.hd_project_folder.hd_project_folder import (
@@ -57,17 +73,20 @@ class Project(Document):
                 )
 
     def set_default_division(self):
-        if not self.division:
-            self.division = active_division()
+        """Its lead's company when the maker is in it too, else the maker's active one."""
+        if self.division:
+            return
+        lead = person_company(self.project_lead)
+        self.division = lead if lead and can_see_division(lead) else active_division()
 
     def validate_division(self):
         """Nobody moves a project into a division they aren't in (they'd lose it), and its
-        lead and members are the division's people (docs/divisions.md)."""
+        lead and members are the division's people (docs/companies.md)."""
         if not self.division:
             return
         if self.has_value_changed("division") and not can_see_division(self.division):
             frappe.throw(
-                _("You aren't a member of the {0} division.").format(self.division),
+                _("You aren't a member of the {0} company.").format(self.division),
                 frappe.PermissionError,
             )
         if self.has_value_changed("division") or self.has_value_changed("project_lead"):

@@ -1,9 +1,9 @@
 <template>
   <SettingsLayoutBase
-    :title="__('Divisions')"
+    :title="__('Companies')"
     :description="
       __(
-        'The countries and business divisions, their workspaces, ERP sites and people. Each division sees only its own records.'
+        'India, KSA, UAE and the rest: each a company on the ERP site, with its own people. Each company sees only its own records.'
       )
     "
     :error="divisions.error"
@@ -12,7 +12,7 @@
     <template v-if="divisions.data?.can_create" #header-actions>
       <Button
         variant="solid"
-        :label="__('New division')"
+        :label="__('New company')"
         @click="emit('open', null)"
       >
         <template #prefix>
@@ -22,21 +22,7 @@
     </template>
     <template #content>
       <div class="flex flex-col gap-4">
-        <p
-          v-if="divisions.data?.can_create"
-          class="flex items-center gap-2 text-p-sm text-ink-gray-7"
-        >
-          <LucideGlobe
-            class="size-4 shrink-0 text-ink-gray-6"
-            aria-hidden="true"
-          />
-          <span>
-            {{ __("Central administration:") }}
-            <span class="font-mono">{{ divisions.data.central_url }}</span>
-          </span>
-        </p>
-
-        <!-- records made before divisions: visible to everyone until placed -->
+        <!-- records made before companies: visible to everyone until placed -->
         <div
           v-if="
             divisions.data?.unassigned_projects &&
@@ -49,14 +35,14 @@
           <span class="min-w-0 flex-1">
             {{
               __(
-                "{0} projects have no division, so every member of every division can see them as before.",
+                "{0} projects have no company, so every member of every company can see them as before.",
                 String(divisions.data.unassigned_projects)
               )
             }}
           </span>
           <Dropdown :options="assignOptions">
             <Button
-              :label="__('Put them in a division')"
+              :label="__('Put them in a company')"
               :loading="assign.loading"
             >
               <template #suffix>
@@ -68,13 +54,13 @@
 
         <SettingsList
           :items="divisions.data?.divisions"
-          :label="__('Divisions')"
+          :label="__('Companies')"
           :loading="divisions.loading"
-          :empty-icon="LucideGlobe"
-          :empty-title="__('No divisions yet')"
+          :empty-icon="LucideBuilding2"
+          :empty-title="__('No companies yet')"
           :empty-message="
             __(
-              'Until there is one, everyone works as before. Add India, KSA, UAE and the rest to give each its own people and records.'
+              'Until there is one, everyone works as before. Add India, KSA, UAE and the rest, each with its ERP company, to give each its own people and records.'
             )
           "
           row-key="name"
@@ -93,9 +79,9 @@
           </template>
         </SettingsList>
 
-        <ErpSites
+        <LeadReporting
           v-if="divisions.data?.can_create"
-          @open="emit('openSource', $event)"
+          @open="emit('openReporting')"
         />
       </div>
     </template>
@@ -110,12 +96,12 @@ import { __ } from "@/translation";
 import { Button, createResource, Dropdown, toast } from "frappe-ui";
 import { computed } from "vue";
 import LucideChevronDown from "~icons/lucide/chevron-down";
-import LucideGlobe from "~icons/lucide/globe";
+import LucideBuilding2 from "~icons/lucide/building-2";
 import LucidePlus from "~icons/lucide/plus";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import SettingsList from "../SettingsList.vue";
 import SettingsListItem from "../SettingsListItem.vue";
-import ErpSites from "./ErpSites.vue";
+import LeadReporting from "./LeadReporting.vue";
 
 interface DivisionSummary {
   name: string;
@@ -123,8 +109,7 @@ interface DivisionSummary {
   status: string;
   country: string;
   currency: string;
-  workspace_url: string | null;
-  crm_source: string | null;
+  erp_company: string | null;
   members: number;
   teams: number;
   projects: number;
@@ -132,13 +117,12 @@ interface DivisionSummary {
 
 const emit = defineEmits<{
   open: [name: string | null];
-  openSource: [name: string | null];
+  openReporting: [];
 }>();
 
 const divisions = createResource<{
   divisions: DivisionSummary[];
   can_create: boolean;
-  central_url: string;
   unassigned_projects: number;
 }>({
   url: `${DIVISIONS_API}.get_divisions`,
@@ -147,12 +131,11 @@ const divisions = createResource<{
 
 function subtitle(d: DivisionSummary) {
   return [
+    d.erp_company || __("No ERP company yet"),
     d.country,
     d.currency,
-    d.workspace_url?.replace(/^https?:\/\//, ""),
     __("{0} people", String(d.members)),
     __("{0} projects", String(d.projects)),
-    d.crm_source ? __("ERP: {0}", d.crm_source) : __("No ERP site"),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -164,7 +147,7 @@ const assign = createResource({
     toast.success(
       result.skipped.length
         ? __(
-            "{0} projects moved; {1} stayed because their people aren't in that division",
+            "{0} projects moved; {1} stayed because their people aren't in that company",
             String(result.moved),
             String(result.skipped.length)
           )

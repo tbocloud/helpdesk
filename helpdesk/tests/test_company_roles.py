@@ -1,0 +1,319 @@
+from unittest.mock import patch
+
+import frappe
+
+from helpdesk import company_roles, content_team, divisions, sales_team
+from helpdesk.api import company_roles as roles_api
+from helpdesk.api import departments
+from helpdesk.api import divisions as divisions_api
+from helpdesk.api import employee_onboarding
+from helpdesk.integrations.crm import leads
+from helpdesk.integrations.crm.client import CRMClient
+from helpdesk.patches.v16_0_3 import company_job_roles as job_roles_patch
+from helpdesk.tasky import permissions
+from helpdesk.test_utils import FakeCRM
+from helpdesk.test_utils import company_member as member
+from helpdesk.test_utils import company_role_named as role_named
+from helpdesk.test_utils import enable_leads
+from helpdesk.tests.test_divisions import ANN, BOB, CARA, DivisionCase
+
+
+class CompanyRolesCase(DivisionCase):
+    """India: Ann an Employee, Cara its Company Admin; KSA: Bob a Sales Executive."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_india_and_ksa()
+        self.erp = FakeCRM(
+            users=[
+                {"name": ANN, "roles": []},
+                {"name": CARA, "roles": []},
+            ]
+        )
+        client = patch.object(CRMClient, "from_settings", lambda *a, **k: self.erp)
+        client.start()
+        self.addCleanup(client.stop)
+
+    def erp_roles(self, user):
+        return {r["role"] for r in self.erp.users[user]["roles"]}
+
+
+class TestReadyMadeRoles(CompanyRolesCase):
+    def test_a_new_company_gets_the_ready_made_roles_and_its_people_theirs(self):
+        names = set(
+            frappe.get_all(company_roles.ROLE, {"division": "IND"}, pluck="role_name")
+        )
+        self.assertEqual(names, {name for _p, name, _d in company_roles.PRESETS})
+        self.assertEqual(
+            member("IND", CARA).company_role, role_named("IND", "Company Admin")
+        )
+        self.assertEqual(member("IND", ANN).company_role, role_named("IND", "Employee"))
+
+    def test_every_ready_made_role_works_as_the_rule_it_was_made_from(self):
+        for preset in company_roles.RULE_PRESETS:
+            permissions = company_roles.clean(company_roles.preset_permissions(preset))
+            self.assertEqual(
+                company_roles.derived_role(
+                    permissions, preset == divisions.GROUP_ADMIN, preset
+                ),
+                preset,
+            )
+
+    def test_the_company_super_admin_role_is_locked(self):
+        super_admin = role_named("IND", company_roles.SUPER_ADMIN_NAME)
+        with self.assertRaises(frappe.ValidationError):
+            roles_api.save_role("IND", "Renamed", {}, name=super_admin)
+        with self.assertRaises(frappe.ValidationError):
+            frappe.delete_doc(company_roles.ROLE, super_admin)
+        self.assertEqual(
+            len(company_roles.role_permissions(super_admin)),
+            len(company_roles.FEATURES),
+        )
+
+
+class TestChangingRoles(CompanyRolesCase):
+    def test_a_role_with_every_lead_makes_its_people_sales_managers_there(self):
+        employee = role_named("IND", "Employee")
+        permissions = company_roles.role_permissions(employee)
+        permissions["leads"] = {"open": 1, "create": 1, "edit": 1, "scope": "company"}
+        result = roles_api.save_role("IND", "Employee", permissions, name=employee)
+        self.assertEqual(result["erp_problems"], [])
+        self.assertIn("Sales Manager", self.erp_roles(ANN))
+        # back to none: the role it gave goes, the company stays
+        permissions.pop("leads")
+        roles_api.save_role("IND", "Employee", permissions, name=employee)
+        self.assertNotIn("Sales Manager", self.erp_roles(ANN))
+
+    def test_a_new_role_is_given_from_the_people_list(self):
+        made = roles_api.save_role(
+            "IND",
+            "Caller",
+            {"leads": {"open": 1, "create": 1, "scope": "own"}, "home": {"open": 1}},
+        )
+        divisions_api.set_members(
+            "IND",
+            [
+                {"user": ANN, "company_role": made["name"]},
+                {"user": CARA, "company_role": role_named("IND", "Company Admin")},
+            ],
+        )
+        self.assertEqual(member("IND", ANN).role, divisions.DIVISION_SALES_USER)
+        self.assertIn("Sales User", self.erp_roles(ANN))
+
+    def test_a_role_of_another_company_is_refused(self):
+        with self.assertRaises(frappe.ValidationError):
+            divisions_api.set_members(
+                "IND", [{"user": ANN, "company_role": role_named("KSA", "Employee")}]
+            )
+
+    def test_a_role_with_people_isnt_deleted(self):
+        with self.assertRaises(frappe.ValidationError):
+            roles_api.delete_role(role_named("IND", "Employee"))
+        roles_api.delete_role(role_named("IND", "Project Manager"))
+        self.assertFalse(role_named("IND", "Project Manager"))
+
+    def test_only_super_admins_and_company_super_admins_change_roles(self):
+        frappe.set_user(CARA)
+        with self.assertRaises(frappe.PermissionError):
+            roles_api.get_roles("IND")
+        frappe.set_user("Administrator")
+        divisions_api.set_members(
+            "IND",
+            [
+                {"user": ANN, "company_role": role_named("IND", "Employee")},
+                {
+                    "user": CARA,
+                    "company_role": role_named("IND", company_roles.SUPER_ADMIN_NAME),
+                },
+            ],
+        )
+        frappe.set_user(CARA)
+        answer = roles_api.get_roles()
+        self.assertEqual([c["name"] for c in answer["companies"]], ["IND"])
+        with self.assertRaises(frappe.PermissionError):
+            roles_api.save_role("KSA", "X", {})
+
+
+class TestWhatARoleOpens(CompanyRolesCase):
+    def limit_ann(self, permissions: dict):
+        employee = role_named("IND", "Employee")
+        roles_api.save_role("IND", "Employee", permissions, name=employee)
+
+    def test_the_app_gets_the_active_companys_permissions(self):
+        self.assertIn("projects", company_roles.active_permissions(ANN))
+        self.assertIsNone(company_roles.active_permissions("Administrator"))
+
+    def test_projects_closed_hide_every_project_and_task(self):
+        self.limit_ann({"home": {"open": 1}})
+        self.assertEqual(permissions.project_query(ANN), "1 = 0")
+        self.assertEqual(permissions.task_query(ANN), "1 = 0")
+        self.assertFalse(permissions.company_allows_projects("read", ANN))
+
+    def test_leads_follow_the_role_both_ways(self):
+        enable_leads()
+        self.assertFalse(leads.can_use_leads(ANN), "an Employee has no Leads")
+        self.limit_ann({"leads": {"open": 1, "scope": "own"}})
+        self.assertTrue(leads.can_use_leads(ANN))
+        frappe.set_user(ANN)
+        with self.assertRaises(frappe.PermissionError):
+            company_roles.require("leads", "create")
+
+
+class TestJobRoles(CompanyRolesCase):
+    """The hub's job roles (DM Employee, Sales Head, ...) come from company roles."""
+
+    def setUp(self):
+        super().setUp()
+        content_team.ensure_role()
+
+    def put_ann_on(self, role_name: str):
+        divisions_api.set_members(
+            "IND",
+            [
+                {"user": ANN, "company_role": role_named("IND", role_name)},
+                {"user": CARA, "company_role": role_named("IND", "Company Admin")},
+            ],
+        )
+
+    def job_roles_of(self, user: str) -> set:
+        return set(frappe.get_roles(user)) & set(company_roles.JOB_ROLES)
+
+    def test_each_job_role_has_a_ready_made_role_giving_it_alone(self):
+        for preset in set(company_roles.JOB_ROLES):
+            permissions = company_roles.clean(company_roles.preset_permissions(preset))
+            self.assertEqual(
+                company_roles.job_roles(permissions, company_roles.preset_team(preset)),
+                {preset},
+                preset,
+            )
+            self.assertEqual(
+                company_roles.derived_role(permissions, False, preset),
+                divisions.EMPLOYEE,
+                preset,
+            )
+
+    def test_the_ticks_and_team_decide_the_job_roles(self):
+        job = company_roles.job_roles
+        opened = {"open": 1}
+        self.assertEqual(
+            job({"content-calendar": {"open": 1, "edit": 1}}),
+            {content_team.DM_COORDINATOR_ROLE},
+        )
+        self.assertEqual(
+            job({"content-calendar": opened}), {content_team.CONTENT_TEAM_ROLE}
+        )
+        self.assertEqual(
+            job({"content-calendar": opened}, content_team.DM_EMPLOYEE_ROLE),
+            {content_team.DM_EMPLOYEE_ROLE},
+        )
+        self.assertEqual(
+            job({"content-calendar": opened, "content-approval": opened}),
+            {content_team.DM_HEAD_ROLE},
+        )
+        self.assertEqual(job({"sales-team": opened}), {content_team.SALES_HEAD_ROLE})
+        self.assertEqual(
+            job({"my-targets": opened}), {content_team.PRESALES_EXECUTIVE_ROLE}
+        )
+        self.assertEqual(job({"my-targets": opened, "todays-calls": opened}), set())
+        self.assertEqual(job({"sales-team": opened}, is_super=True), set())
+
+    def test_a_job_role_comes_and_goes_with_the_company_role(self):
+        self.put_ann_on("Digital team")
+        self.assertEqual(self.job_roles_of(ANN), {content_team.DM_EMPLOYEE_ROLE})
+        self.put_ann_on("Employee")
+        self.assertEqual(self.job_roles_of(ANN), set())
+
+    def test_changing_a_role_changes_its_peoples_job_roles(self):
+        employee = role_named("IND", "Employee")
+        permissions = company_roles.role_permissions(employee)
+        permissions["content-calendar"] = {"open": 1, "create": 1, "edit": 1}
+        roles_api.save_role("IND", "Employee", permissions, name=employee)
+        self.assertEqual(self.job_roles_of(ANN), {content_team.DM_COORDINATOR_ROLE})
+        roles_api.save_role(
+            "IND", "Employee", permissions, name=employee, team="ERP Employee"
+        )
+        self.assertEqual(
+            self.job_roles_of(ANN),
+            {content_team.DM_COORDINATOR_ROLE, content_team.ERP_EMPLOYEE_ROLE},
+        )
+
+    def test_leaving_every_company_takes_them_back(self):
+        self.put_ann_on("Sales Head")
+        self.assertEqual(self.job_roles_of(ANN), {content_team.SALES_HEAD_ROLE})
+        divisions_api.set_members(
+            "IND",
+            [{"user": CARA, "company_role": role_named("IND", "Company Admin")}],
+        )
+        self.assertEqual(self.job_roles_of(ANN), set())
+
+    def test_a_deleted_company_takes_them_back(self):
+        self.put_ann_on("Presales Executive")
+        divisions_api.delete_division("IND")
+        self.assertEqual(self.job_roles_of(ANN), set())
+
+    def test_a_team_that_hides_the_ticked_content_is_refused(self):
+        content = {"content-calendar": {"open": 1}}
+        with self.assertRaises(frappe.ValidationError):
+            roles_api.save_role("IND", "Seller", content, team="Sales Employee")
+        with self.assertRaises(frappe.ValidationError):
+            roles_api.save_role("IND", "ERP writer", content, team="ERP Employee")
+
+    def test_a_members_job_roles_arent_set_by_hand(self):
+        with self.assertRaises(frappe.ValidationError):
+            departments.set_department_wall(ANN, content_team.DM_EMPLOYEE_ROLE)
+        with self.assertRaises(frappe.ValidationError):
+            sales_team.set_team_roles(ANN, [content_team.PRESALES_EXECUTIVE_ROLE])
+        # Sales User comes from the CRM too, so the Sales team still sets it
+        sales_team.set_team_roles(ANN, ["Sales User"])
+        self.assertIn("Sales User", frappe.get_roles(ANN))
+
+    def test_an_invite_gives_a_company_role_never_its_super_admin(self):
+        with self.assertRaises(frappe.ValidationError):
+            employee_onboarding.check_invite_role(
+                "IND", role_named("IND", company_roles.SUPER_ADMIN_NAME)
+            )
+        with self.assertRaises(frappe.ValidationError):
+            employee_onboarding.check_invite_role("IND", role_named("KSA", "Employee"))
+        india = frappe.get_doc(divisions.DIVISION, "IND")
+        self.assertTrue(india.add_member(BOB, role_named("IND", "ERP team")))
+        india.save()
+        self.assertEqual(member("IND", BOB).company_role, role_named("IND", "ERP team"))
+        self.assertEqual(self.job_roles_of(BOB), {content_team.ERP_EMPLOYEE_ROLE})
+
+
+class TestBringingJobRolesIn(CompanyRolesCase):
+    """The patch moves people onto roles that give the job roles they hold."""
+
+    def setUp(self):
+        super().setUp()
+        content_team.ensure_role()
+
+    def give(self, user: str, *roles: str):
+        frappe.get_doc("User", user).add_roles(*roles)
+
+    def test_someone_with_a_job_role_moves_to_its_ready_made_role(self):
+        self.give(ANN, content_team.DM_EMPLOYEE_ROLE)
+        job_roles_patch.move_member(ANN)
+        self.assertEqual(
+            member("IND", ANN).company_role, role_named("IND", "Digital team")
+        )
+
+    def test_someone_with_several_gets_a_copy_of_their_role(self):
+        self.give(CARA, content_team.SALES_HEAD_ROLE, content_team.DM_EMPLOYEE_ROLE)
+        job_roles_patch.move_member(CARA)
+        role = member("IND", CARA).company_role
+        self.assertEqual(
+            company_roles.role_job_roles(role),
+            {content_team.SALES_HEAD_ROLE, content_team.DM_EMPLOYEE_ROLE},
+        )
+        self.assertEqual(member("IND", CARA).role, divisions.DIVISION_ADMIN)
+        self.assertTrue(
+            frappe.db.get_value(company_roles.ROLE, role, "role_name").startswith(
+                "Company Admin + "
+            )
+        )
+
+    def test_someone_no_role_can_fit_keeps_theirs(self):
+        self.give(ANN, content_team.DM_EMPLOYEE_ROLE, content_team.ERP_EMPLOYEE_ROLE)
+        job_roles_patch.move_member(ANN)
+        self.assertEqual(member("IND", ANN).company_role, role_named("IND", "Employee"))

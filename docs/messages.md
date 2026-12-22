@@ -676,7 +676,7 @@ the move at once (their choice confirms it).
   once an email or number is given).
 - **No duplicate:** `find_duplicate_leads` by phone and email first, as the owner; a match is linked instead of a new
   lead. The ERP site also refuses a number another lead has; its reason goes on the ticket.
-- `create_lead` on the ERP site of the owner's division, as the owner: name and company given, phone, email,
+- `create_lead` on the ERP site (the CRM connection), as the owner: name and company given, phone, email,
   **source = the channel** (WhatsApp, Instagram, Facebook, Website: the ERP site's Lead Sources must have them), owner.
 - The lead's timeline gets a note with the chat's link and its customer messages (`add_note`). The chat and the ticket
   keep the lead (*ERP Lead*).

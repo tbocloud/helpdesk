@@ -84,7 +84,7 @@ def is_dm_employee(user: str | None = None) -> bool:
 
 def is_sales_employee(user: str | None = None) -> bool:
     """A Sales Employee, or a Division Admin or Division Sales User of their active
-    division (docs/divisions.md): the hub shows them the sales screens only. Their task,
+    division (docs/companies.md): the hub shows them the sales screens only. Their task,
     project, ticket and content lists are empty and those records are refused when
     opened, and nobody can give them a task or a ticket. System Managers and Agent
     Managers keep everything, as with the department walls."""
@@ -101,7 +101,7 @@ def is_sales_bd_role(user: str | None = None) -> bool:
     """A salesperson by role: a Sales Employee who is not a System Manager, Agent Manager or
     Sales Manager. A Division Admin or Division Sales User of the active division never is:
     both get the whole CRM, and the ERP site keeps a Division Sales User to their own leads
-    (docs/divisions.md). Whether they
+    (docs/companies.md). Whether they
     also head a department is known on the ERP site only (`helpdesk.api.leads.is_bd`
     settles it); a BD sees Today's calls, their own leads and follow-ups, nothing of the
     team's (docs/leads.md)."""

@@ -4119,6 +4119,8 @@ class FakeCRM:
         self.failing = set(failing)
         # (email, role) for each sales role given on the CRM site
         self.role_calls: list[tuple[str, str]] = []
+        # (email, ERP company) for each User Permission on Company given on the site
+        self.company_calls: list[tuple[str, str]] = []
         # False: Frappe CRM is gone from the CRM site, so there's no CRM Organization
         self.has_crm_organizations = True
         # an Exception reading ERPNext Customers raises, as the CRM site would
@@ -4236,6 +4238,13 @@ class FakeCRM:
     def add_role(self, email, role):
         self.role_calls.append((email, role))
         self.users[email]["roles"].append({"role": role})
+
+    def add_company_permission(self, email, company):
+        if (email, company) not in self.company_calls:
+            self.company_calls.append((email, company))
+
+    def remove_company_permission(self, email, company):
+        self.company_calls.append((email, f"-{company}"))
 
     def remove_role(self, email, user, role):
         # like the CRM site: the roles sent (those read into `user`, minus `role`) replace them
@@ -7420,10 +7429,10 @@ class FakeLeadERP:
 
 
 class FakeCRMSite:
-    """In-memory stand-in for the ERPNext site an HD CRM Source reads (CRMClient's
-    get_page, doctype_fields, logged_user, users_with_roles and call). Leads keep
-    the fields they are given; each change moves the site's clock a second, so `modified`
-    orders them. `users` are its desk users, added with `add_user`."""
+    """In-memory stand-in for the ERP site the lead reporting setup (HD CRM Source) reads
+    (CRMClient's get_page, doctype_fields, logged_user and call). Leads keep the fields
+    they are given; each change moves the site's clock a second, so `modified` orders
+    them."""
 
     LEAD_FIELDS = (
         ("company", "Link"),
@@ -7445,7 +7454,6 @@ class FakeCRMSite:
         self.clock = datetime(2031, 3, 4, 5, 6, 7)
         self.down = False
         self.pages: list[dict] = []
-        self.users: dict[str, dict] = {}
 
     def tick(self) -> str:
         self.clock += timedelta(seconds=1)
@@ -7460,19 +7468,6 @@ class FakeCRMSite:
 
     def remove(self, name: str):
         self.leads.pop(name, None)
-
-    def add_user(self, email: str, *roles: str, enabled: bool = True):
-        """Adds or replaces a desk user of the site with these roles."""
-        self.users[email] = {
-            "email": email,
-            "full_name": email.split("@")[0].title(),
-            "enabled": int(enabled),
-            "roles": sorted(roles),
-        }
-
-    def users_with_roles(self):
-        self.check()
-        return [dict(user) for user in self.users.values()]
 
     def check(self):
         if self.down:
@@ -7519,18 +7514,32 @@ class FakeCRMSite:
         raise AssertionError(f"FakeCRMSite has no method {method}")
 
 
+def set_crm_connection():
+    """Points Settings → CRM at a fake ERP site (a URL and key; nothing is called), when
+    it has none: the lead reporting setup reads that connection. Read from the table, as a
+    cached value can outlive a test's rollback."""
+    stored = dict(
+        frappe.db.sql(
+            "select field, value from tabSingles where doctype = 'HD CRM Settings'"
+            " and field in ('site_url', 'api_key')"
+        )
+    )
+    if not stored.get("site_url"):
+        frappe.db.set_single_value("HD CRM Settings", "site_url", "https://erp.example")
+    if not stored.get("api_key"):
+        frappe.db.set_single_value("HD CRM Settings", "api_key", "key")
+    frappe.clear_document_cache("HD CRM Settings", "HD CRM Settings")
+
+
 def make_crm_source(name: str = "Test Source", **values):
-    """Creates an ERP site's data source with its own (fake) connection, mapped to
-    FakeCRMSite's lead fields, statuses New → Open, Won, Lost and Converted mapped, in INR.
-    `values` override any field, e.g. a status_map."""
+    """Creates the lead reporting setup (the one HD CRM Source, on the CRM connection, which
+    `set_crm_connection` fills when empty), mapped to FakeCRMSite's lead fields, statuses
+    New → Open, Won, Lost and Converted mapped. `values` override any field."""
+    set_crm_connection()
     doc = frappe.get_doc(
         {
             "doctype": "HD CRM Source",
             "source_name": name,
-            "site_url": f"https://{frappe.scrub(name)}.example",
-            "api_key": "key",
-            "api_secret": "secret",
-            "currency": "INR",
             "company_field": "company",
             "branch_field": "branch",
             "department_field": "department",
@@ -7617,14 +7626,52 @@ def fill_crm_site(site: FakeCRMSite, today):
     )
 
 
+def delete_companies():
+    """Deletes every company (HD Division) with its members and roles."""
+    for table in (
+        "HD Division",
+        "HD Division Member",
+        "HD Company Role",
+        "HD Company Role Permission",
+    ):
+        frappe.db.delete(table)
+
+
+def company_role_named(division: str, role_name: str) -> str | None:
+    """The HD Company Role of `division` called `role_name`, e.g. "Employee"."""
+    return frappe.db.get_value(
+        "HD Company Role", {"division": division, "role_name": role_name}
+    )
+
+
+def give_company_role(division: str, user: str, role_name: str):
+    """Gives `user`, a member of `division`, its company role called `role_name` (e.g.
+    "Presales Executive") and saves the company, so their job roles follow."""
+    doc = frappe.get_doc("HD Division", division)
+    row = next(m for m in doc.members if m.user == user)
+    row.company_role = company_role_named(division, role_name)
+    doc.save(ignore_permissions=True)
+
+
+def company_member(division: str, user: str):
+    """`user`'s row in `division`: its company rule (`role`) and `company_role`."""
+    return frappe.db.get_value(
+        "HD Division Member",
+        {"parent": division, "user": user},
+        ["role", "company_role"],
+        as_dict=True,
+    )
+
+
 def make_division(
     code: str,
     name: str | None = None,
     members: list[tuple[str, str]] | None = None,
     **values,
 ):
-    """Creates an active division (docs/divisions.md) with `members` as (user, role) pairs,
-    e.g. ("ann@example.com", "Division Admin"). `values` override any field."""
+    """Creates an active company (an HD Division, docs/companies.md) with `members` as
+    (user, role) pairs, e.g. ("ann@example.com", "Division Admin"); its ERP company is
+    "ERP <code>" unless `values` say otherwise. `values` override any field."""
     doc = frappe.get_doc(
         {
             "doctype": "HD Division",
@@ -7632,12 +7679,55 @@ def make_division(
             "division_name": name or code,
             "country": "India",
             "currency": "INR",
+            "erp_company": f"ERP {code}",
             "members": [{"user": u, "role": r} for u, r in members or []],
             **values,
         }
     )
     doc.insert(ignore_permissions=True)
     return doc
+
+
+def make_old_crm_source(
+    name: str,
+    site_url: str = "",
+    use_crm_connection: int = 0,
+    enabled: int = 1,
+    leads: int = 0,
+):
+    """Writes an HD CRM Source as one was before companies were on one ERP site (its own
+    `site_url`, or `use_crm_connection`, in the columns the table keeps), skipping the
+    validation that now allows one, with a status mapping row and `leads` copied leads: for
+    the companies_on_one_erp_site patch."""
+    frappe.get_doc(
+        {
+            "doctype": "HD CRM Source",
+            "name": name,
+            "source_name": name,
+            "enabled": enabled,
+            "lead_doctype": "Lead",
+            "status_field": "status",
+            "created_field": "creation",
+            "sync_cursor": "2026-12-01 00:00:00",
+        }
+    ).db_insert()
+    frappe.get_doc(
+        {
+            "doctype": "HD CRM Status Map",
+            "parent": name,
+            "parenttype": "HD CRM Source",
+            "parentfield": "status_map",
+            "status": "Won",
+            "category": "Won",
+        }
+    ).db_insert()
+    frappe.db.sql(
+        "update `tabHD CRM Source` set site_url = %s, use_crm_connection = %s"
+        " where name = %s",
+        (site_url, use_crm_connection, name),
+    )
+    for i in range(leads):
+        make_report_lead(name, f"CRM-LEAD-{i:04}", "Won", "Won")
 
 
 def make_report_lead(
@@ -7648,9 +7738,10 @@ def make_report_lead(
     created_on=None,
     **values,
 ):
-    """Writes one lead of the reporting copy (`HD CRM Report Lead`) of `source`'s ERP site
-    as its sync would, without a site: `values` set the other columns (employee,
-    lead_source, expected_revenue, won_value, ...)."""
+    """Writes one lead of the reporting copy (`HD CRM Report Lead`) as `source`'s sync
+    would, without a site: `values` set the other columns (company, which names the hub
+    company it counts for by its ERP company; employee, lead_source, expected_revenue,
+    won_value, ...)."""
     created_on = getdate(created_on or nowdate())
     doc = frappe.get_doc(
         {
@@ -7670,22 +7761,24 @@ def make_report_lead(
 
 
 class FakeERPSales:
-    """In-memory stand-in for a division's ERP site as the division overview reads it:
-    the count of its enabled Customers and its Quotations (CRMClient's call and get_page).
-    `down` makes every read fail as an unreachable site would."""
+    """In-memory stand-in for the ERP site as the company overview reads it: the count of
+    each company's enabled Customers and its Quotations (CRMClient's call and get_page).
+    `customers` is {ERP company: count}. `down` makes every read fail as an unreachable
+    site would."""
 
-    def __init__(self, customers: int = 0):
-        self.customers = customers
+    def __init__(self, customers: dict[str, int] | None = None):
+        self.customers = customers or {}
         self.quotations: list[dict] = []
         self.down = False
 
-    def add_quotation(self, status: str, value: float, transaction_date):
+    def add_quotation(self, status: str, value: float, transaction_date, company: str):
         self.quotations.append(
             {
                 "name": f"QTN-{len(self.quotations) + 1}",
                 "status": status,
                 "base_grand_total": value,
                 "transaction_date": str(transaction_date),
+                "company": company,
             }
         )
 
@@ -7698,7 +7791,10 @@ class FakeERPSales:
     def call(self, method, post=False, **params):
         self.check()
         if method == "frappe.client.get_count" and params.get("doctype") == "Customer":
-            return self.customers
+            from helpdesk.division_overview import CUSTOMER_COMPANY_FIELD
+
+            filters = json.loads(params["filters"])
+            return self.customers.get(filters[CUSTOMER_COMPANY_FIELD], 0)
         raise AssertionError(f"FakeERPSales has no method {method}")
 
     def get_page(
@@ -7713,6 +7809,7 @@ class FakeERPSales:
             if bounds.get(("transaction_date", ">="), "")
             <= q["transaction_date"]
             <= bounds.get(("transaction_date", "<="), "9999")
+            and q["company"] == bounds.get(("company", "="))
         ]
         return rows[start : start + page_length]
 
@@ -7779,10 +7876,15 @@ class FakeWeeklyLeadERP:
         return {">=": have >= value, "<": have < value, "=": have == value}[operator]
 
 
-def weekly_report_lead(name: str, company: str, **fields) -> dict:
-    """A Lead on FakeWeeklyLeadERP, with the template's fields empty unless given."""
+def weekly_report_lead(
+    name: str, company: str, erp_company: str = "ERP KSA", **fields
+) -> dict:
+    """A Lead on FakeWeeklyLeadERP of `company` (its company name), on the ERP site's
+    `erp_company` (`make_division`'s for KSA by default), with the template's fields empty
+    unless given."""
     return {
         "name": name,
+        "company": erp_company,
         "company_name": company,
         "lead_owner": None,
         "modified": "2026-11-24 10:00:00",

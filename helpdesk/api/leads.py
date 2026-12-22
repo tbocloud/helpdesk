@@ -25,15 +25,10 @@ from frappe.utils import (
 
 from helpdesk import lead_export, lead_mirror_read, whatsapp_outreach
 from helpdesk.api import pending_calls
+from helpdesk.company_roles import require as require_company
 from helpdesk.content_team import is_sales_bd_role, only_sales_team
-from helpdesk.divisions import (
-    active_division,
-    erp_time_zone,
-    is_division_sales_user,
-    on_crm_connection,
-)
+from helpdesk.divisions import active_division, erp_time_zone, is_division_sales_user
 from helpdesk.integrations.crm.leads import (
-    ACTIVE_DIVISION,
     LeadsError,
     LeadsNotDeployedError,
     LeadsUnavailableError,
@@ -146,7 +141,7 @@ def refuse_bd() -> None:
 
 def refuse_team() -> None:
     """For the team's figures (Overview, Business, the team dashboard): not for a BD, nor a
-    Division Sales User, who works their own and allocated leads (docs/divisions.md)."""
+    Division Sales User, who works their own and allocated leads (docs/companies.md)."""
     refuse_bd()
     if is_division_sales_user():
         frappe.throw(
@@ -159,7 +154,7 @@ def cached_read(part: str, params: dict, ttl: int, fresh, read, keep=bool):
     """`read()`'s answer, from the signed-in person's cache while it is fresh enough.
     `fresh` skips the cache and renews it. A failed read caches nothing, nor does an
     answer `keep` refuses (an ERP site that doesn't have the part yet)."""
-    # per division too: each reads its own ERP site
+    # per company too: the overview and reports a page asks for follow the active one
     division = active_division() or ""
     key = f"{CACHE_PREFIX}:{frappe.session.user}:{division}:{part}:{json.dumps(params, sort_keys=True)}"
     if not cint(fresh):
@@ -376,15 +371,16 @@ def pick_all_leads(**params) -> list[dict]:
 def read_or_copy(read, copy):
     """`read` from the ERP site; when it can't be used right now and the hub's copy of the
     leads is ready, `copy` instead (docs/lead-mirror.md, phase 2a). The ERP's error stands
-    when the copy has no answer either (`copy` returns None). The copy holds only the CRM
-    connection's leads, so another division's ERP site never falls back to it."""
+    when the copy has no answer either (`copy` returns None). The copy has no company, so
+    someone working in one (an active company) never falls back to it."""
     try:
         return read()
     except LeadsUnavailableError as error:
         if (
             isinstance(error, LeadsNotDeployedError)
             or not lead_mirror_read.ready()
-            or not on_crm_connection()
+            # the copy has no company: someone working in one would see the others'
+            or active_division()
         ):
             raise
         answer = copy()
@@ -825,8 +821,8 @@ def report_deployed() -> bool:
 
 
 def erp_wall_time(value: str) -> str:
-    """A call back time as the ERP site takes it: its own clock time, in the time zone of
-    the person's division (`erp_time_zone`). The browser sends the moment with its offset
+    """A call back time as the ERP site takes it: its own clock time (`erp_time_zone`, one
+    clock for every company). The browser sends the moment with its offset
     (a salesperson in Riyadh and the hub in India are hours apart); a time without one is
     already the ERP's clock time. It must be in the future there."""
     zone = erp_time_zone()
@@ -1300,6 +1296,7 @@ def get_stale_leads(fresh: int | str = 0) -> dict:
     allows, for the "No activity" chip on the list. `available` is false while the ERP
     site's TBO Smart is older than this."""
     require_leads()
+    require_company("leads", "edit")
     rows = cached_read(
         "stale",
         {},
@@ -1325,7 +1322,6 @@ def stale_days(department: str | None, departments: list[dict]) -> int:
 def read_stale_leads(
     departments: list[dict],
     acting_user: str | None = None,
-    site_division=ACTIVE_DIVISION,
 ):
     """The stale leads the acting user (default: the signed-in person) may see, each kept
     only once idle for its own department's days; None while the ERP site's TBO Smart is
@@ -1342,7 +1338,6 @@ def read_stale_leads(
     rows = call_if_deployed(
         "get_stale_leads",
         acting_user=acting_user,
-        site_division=site_division,
         days=days,
     )
     if rows is None:
@@ -1361,6 +1356,7 @@ def create_lead(data: dict | str, allow_duplicate: int | str = 0) -> dict:
     person confirms with `allow_duplicate`, and one whose number another lead has always
     (docs/leads.md, "One lead per number")."""
     require_leads()
+    require_company("leads", "create")
     data = parse_data(data)
     # a new lead needs a number to call (the form says so first); the email is optional
     if not (data.get("mobile_no") or "").strip():
@@ -1374,6 +1370,7 @@ def create_lead(data: dict | str, allow_duplicate: int | str = 0) -> dict:
 @frappe.whitelist(methods=["POST"])
 def update_lead(name: str, data: dict | str) -> dict:
     require_leads()
+    require_company("leads", "edit")
     data = parse_data(data)
     if "next_follow_up" in data:
         # "No follow-up": the date is cleared, not set to an empty string
@@ -1503,6 +1500,7 @@ def bulk_update_leads(leads: list | str, values: dict | str) -> dict:
     site takes at most ERP_BULK_MAX leads a call, so more go in batches; categories alone go
     as `bulk_set_lead_category`, which an older TBO Smart has too."""
     require_leads()
+    require_company("leads", "edit")
     names = list(dict.fromkeys(as_list(leads)))
     if not names:
         frappe.throw(_("Pick the leads first."))
@@ -1548,6 +1546,7 @@ def set_stage(
     An ERP site without the won amount drops it silently, so the reply then says
     `won_amount_not_kept` for the page to warn."""
     require_leads()
+    require_company("leads", "edit")
     if stage == PROPOSAL_SENT:
         refuse_proposal_sent_without_proposal(name)
     params = {"name": name, "stage": stage, "note": (note or "").strip() or None}

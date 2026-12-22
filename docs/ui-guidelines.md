@@ -313,11 +313,11 @@ the TBO look.
   contact's initials, as the approved mockup draws it.
 - The channel is never told by colour alone: the tab and the header name it.
 
-### The owner's exception: the division overview's charts are colourful (2026-11-13)
+### The owner's exception: the business overview's charts are colourful (2026-11-13)
 
 The owner asked for the CRM dashboards page to be colourful, so each figure carries a tone
 **on its charts only**. The CRM dashboards were removed on 2026-11-17; the Business overview
-(docs/divisions.md) draws its charts with the same `DashboardChart` and keeps the rule. The
+(docs/companies.md) draws its charts with the same `DashboardChart` and keeps the rule. The
 reason: the page is scanned for many figures at once, and a tone per kind of figure tells won
 from lost from money still to win at a glance. The mapping is fixed, uses the existing tokens,
 and lives in one place (`METRIC_LOOK` in `desk/src/pages/divisions/chartLook.ts`):

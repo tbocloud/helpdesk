@@ -6,7 +6,7 @@
       query: periodQuery,
     }"
     class="group flex flex-col rounded-xl border border-outline-gray-2 bg-surface-base transition-colors hover:border-outline-gray-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-    :aria-label="__('Open the {0} division\'s dashboard', card.division_name)"
+    :aria-label="__('Open the {0} company\'s dashboard', card.division_name)"
   >
     <header class="flex items-start gap-3 px-5 pb-3 pt-4">
       <div class="min-w-0 flex-1">
@@ -52,7 +52,7 @@
           {{
             card.admins.length
               ? __("Run by {0}", card.admins.join(", "))
-              : __("No Division Admin yet")
+              : __("No Company Admin yet")
           }}
         </span>
       </li>
@@ -136,7 +136,7 @@ const peopleText = computed(() =>
     ? __("1 person")
     : __("{0} people", count(props.card.people))
 );
-const health = computed(() => siteHealth(props.card.site));
+const health = computed(() => siteHealth(props.card));
 // full class names, so Tailwind finds them
 const TONE_INK = { danger: "text-danger", warning: "text-warning" };
 </script>

@@ -109,7 +109,7 @@ out with its message in `errors`, shown in its section; the rest still shows
 
 Someone else's month is refused unless the person may see the Sales Head report
 (`report_person`); the ERP site still refuses a salesperson outside their sales scope. The
-Sales Head report also refuses BDs and Division Sales Users (`leads.refuse_team`). `get_user`
+Sales Head report also refuses BDs and Company Sales Users (`leads.refuse_team`). `get_user`
 sends `can_see_sales_head_report`; the menu item and the route follow it. Both routes are on
 the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 
@@ -131,7 +131,7 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   design*): the Letter Head's header on the cover only, and its footer on a closing slide
   at the end only.
   `send_report_pdf` puts `brand` in every report's context, so the A4
-  division overview prints it too, through `helpdesk/templates/report_letterhead.html`.
+  company overview prints it too, through `helpdesk/templates/report_letterhead.html`.
 - **Any report's deck**: `report_slides.Deck` collects slides (`cover`, `tiles` (number
   cards, `per_row` to a row, each with an optional change chip and a split by part),
   `charts` with up to three cards of a ring, bars or day-by-day columns, `table` split over
@@ -211,7 +211,7 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - `helpdesk/api/sales_report.py`: endpoints, the reports, observations, the deck.
 - `helpdesk/report_slides.py`, `helpdesk/templates/slides/` (`base.html`, `macros.html`,
   `deck.html`): the shared slide deck; `helpdesk/templates/report_letterhead.html`: the
-  letterhead on the A4 division overview.
+  letterhead on the A4 company overview (`division_report_pdf.html`).
 - `helpdesk/templates/sales_report_pdf.html`: the sales decks (their look in its `style`
   block, which `slides/base.html` leaves for a deck's own CSS);
   `helpdesk/templates/slides/icons.html`: the Lucide icons as inline SVG.

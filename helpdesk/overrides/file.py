@@ -39,10 +39,9 @@ class HelpdeskFile(File):
         if not lead:
             return False
         from helpdesk.api.lead_checklists import read_lead
-        from helpdesk.divisions import leads_site
 
-        # the same lead name on the person's own ERP site is another lead
-        if (site or "") != leads_site():
+        # filled in on a former country ERP site: the same lead name here is another lead
+        if site:
             return False
 
         try:

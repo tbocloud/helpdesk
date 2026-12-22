@@ -8,7 +8,7 @@ import { monthLabel } from "@/pages/leads/business/businessFormat";
 import { __ } from "@/translation";
 import { call, dayjs, deleteLocal } from "frappe-ui";
 
-/** The division module (docs/divisions.md). The server enforces every permission; the
+/** The division module (docs/companies.md). The server enforces every permission; the
  * flags here only decide what to show. */
 export const DIVISIONS_API = "helpdesk.api.divisions";
 export const OVERVIEW_API = "helpdesk.api.division_overview";
@@ -19,24 +19,37 @@ export interface Division {
   division_name: string;
   country: string;
   currency: string;
-  workspace_url: string | null;
+  /** the Company on the ERP site it stands for */
+  erp_company: string | null;
   /** their role in it; null for a Super Admin who isn't a member */
   role: string | null;
   /** whether the person may switch to it (divisions.switchable_divisions) */
   can_switch: boolean;
 }
 
-/** Resources whose browser cache holds one ERP site's setup (each division has its own
- * site: its stages, proposal templates and libraries), so it can't outlive a switch. */
+/** The roles are stored by their old names (helpdesk.divisions.ROLES); people read them
+ * as company roles. */
+const ROLE_LABELS: Record<string, string> = {
+  "Division Admin": __("Company Admin"),
+  "Division Manager": __("Company Manager"),
+  "Division Sales User": __("Company Sales User"),
+};
+export function roleLabel(role: string | null | undefined): string {
+  if (!role) return "";
+  return ROLE_LABELS[role] || __(role);
+}
+
+/** Resources whose browser cache holds what the ERP site answered for one company (its
+ * stages, proposal templates and libraries), so it can't outlive a switch. */
 export const LEAD_OPTIONS_CACHE = "hd-lead-options";
 export const PROPOSAL_OPTIONS_CACHE = "hd-proposal-options";
 
-/** Switch the active division. The page reloads, so every list, cache and the Leads
- * page's ERP site follow the new division at once. */
+/** Switch the active company. The page reloads, so every list and cache follow the new
+ * company at once. */
 export async function switchDivision(division: string | null) {
   await call(`${DIVISIONS_API}.switch_division`, { division });
-  // the reload would show the old division's copy until the new site answers, and keep
-  // it if that site can't; frappe-ui keys its cache as the JSON of [key]
+  // the reload would show the old company's copy until the ERP site answers, and keep
+  // it if the site can't; frappe-ui keys its cache as the JSON of [key]
   await Promise.all(
     [LEAD_OPTIONS_CACHE, PROPOSAL_OPTIONS_CACHE].map((key) =>
       deleteLocal(JSON.stringify([key])).catch(() => null)
@@ -200,17 +213,19 @@ export function overviewCharts(data: Overview): DashboardChart[] {
   const sum = (rows: MonthRow[], key: keyof MonthRow) =>
     rows.reduce((total, r) => total + (Number(r[key]) || 0), 0);
   const erpMissing = data.rows.every((r) => r.erp_error)
-    ? __("No division's ERP site answered, so there are no quotation figures.")
+    ? __(
+        "No company could be read on the ERP site, so there are no quotation figures."
+      )
     : null;
   const many = data.rows.length > 1;
 
   return [
     chart(
       {
-        title: many ? __("Leads by division") : __("Leads"),
+        title: many ? __("Leads by company") : __("Leads"),
         chart_type: "bar",
         dimension: "division",
-        dimension_label: __("Division"),
+        dimension_label: __("Company"),
         metric: "total_leads",
         metric_label: __("Leads"),
         compare_metric: "won_leads",
@@ -223,10 +238,10 @@ export function overviewCharts(data: Overview): DashboardChart[] {
     ),
     chart(
       {
-        title: many ? __("Sales by division") : __("Sales"),
+        title: many ? __("Sales by company") : __("Sales"),
         chart_type: "bar",
         dimension: "division",
-        dimension_label: __("Division"),
+        dimension_label: __("Company"),
         metric: "won_value",
         metric_label: __("Sales value"),
         kind: "money",
@@ -278,10 +293,10 @@ export function overviewCharts(data: Overview): DashboardChart[] {
     ),
     chart(
       {
-        title: many ? __("Projects by division") : __("Projects"),
+        title: many ? __("Projects by company") : __("Projects"),
         chart_type: "table",
         dimension: "division",
-        dimension_label: __("Division"),
+        dimension_label: __("Company"),
         metric: "active_projects",
         metric_label: __("Open"),
         columns: [
@@ -381,6 +396,8 @@ export interface DivisionCard {
   division_name: string;
   country: string;
   currency: string;
+  /** the Company on the ERP site; none picked yet means no ERP figures */
+  erp_company: string | null;
   admins: string[];
   people: number;
   site: {
@@ -403,12 +420,16 @@ export interface DivisionCard {
   done_tasks: number;
 }
 
-/** How a division's ERP site stands, in words; a tone only when something is wrong. */
-export function siteHealth(site: DivisionCard["site"]): {
+/** How a company's lead copy stands, in words; a tone only when something is wrong. A
+ * company with no ERP company has no copy of its own (`site` is then null too). */
+export function siteHealth(card: Pick<DivisionCard, "site" | "erp_company">): {
   label: string;
   tone: "danger" | "warning" | null;
 } {
-  if (!site) return { label: __("No ERP site"), tone: "warning" };
+  const site = card.site;
+  if (!card.erp_company)
+    return { label: __("No ERP company"), tone: "warning" };
+  if (!site) return { label: __("No lead reporting"), tone: "warning" };
   if (site.last_sync_status === "Failed") {
     return { label: __("{0}: last sync failed", site.name), tone: "danger" };
   }
@@ -420,22 +441,13 @@ export function siteHealth(site: DivisionCard["site"]): {
     : { label: __("{0} · sync off, {1}", site.name, when), tone: "warning" };
 }
 
-/** The money a division's won deals bring in (helpdesk.division_overview.division_sales). */
-export interface DivisionMoney {
-  proposals_value: number;
-  won_value: number;
-  advances: number;
-  to_collect: number;
-  overdue: number;
-}
-
-/** One division's sales, money and team activity for the period, in its site currency. */
+/** One company's sales and team activity for the period, in its currency. */
 export interface DivisionSalesRow {
   name: string;
   division_name: string;
   country: string;
   currency: string;
-  /** site currency → reporting currency */
+  /** its currency → reporting currency */
   rate: number;
   /** its members' won value targets of the period's months */
   target: number;
@@ -448,9 +460,8 @@ export interface DivisionSalesRow {
   meetings_held: number;
   quotations_sent: number;
   follow_ups_overdue: number;
-  /** null while its site can't read the whole site's money (TBO Smart to update) */
-  money: DivisionMoney | null;
-  /** why the site couldn't be read; its figures are then unknown, not zero */
+  /** why its figures couldn't be read (no ERP company, or the site didn't answer); they
+   * are then unknown, not zero */
   error: string | null;
 }
 
@@ -474,7 +485,7 @@ export interface DivisionSales {
   /** the reporting currency of `totals`' amounts */
   currency: string | null;
   divisions: DivisionSalesRow[];
-  /** every division read together; null when none could be read */
+  /** every company read together; null when none could be read */
   totals: Record<
     | "won_value"
     | "target"
@@ -482,10 +493,7 @@ export interface DivisionSales {
     | "new"
     | "calls"
     | "contacted"
-    | "follow_ups_overdue"
-    | "advances"
-    | "to_collect"
-    | "overdue",
+    | "follow_ups_overdue",
     number | null
   >;
   top_people: DivisionSalesPerson[];
