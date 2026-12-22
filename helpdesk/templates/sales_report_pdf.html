@@ -46,21 +46,6 @@
     margin: 0 0 22px;
     width: 960px;
   }
-  .sd-logo {
-    position: absolute;
-    top: 30px;
-    right: 56px;
-    max-width: 190px;
-    max-height: 72px;
-  }
-  .sd-brand {
-    position: absolute;
-    top: 34px;
-    right: 56px;
-    font-size: 18px;
-    font-weight: 800;
-    color: #12667d;
-  }
   .sd-foot {
     position: absolute;
     left: 56px;
@@ -205,6 +190,23 @@
     background: #ffffff;
     padding: 0;
   }
+  /* the slide under the Letter Head's header, or the whole cover without one */
+  .cover-body {
+    position: relative;
+    height: 719px;
+  }
+  .lettered .cover-body {
+    height: 562px;
+  }
+  .lettered .cover-kicker {
+    margin-top: 0;
+  }
+  .lettered .cover-left {
+    top: 30px;
+  }
+  .lettered .cover-panel {
+    top: 24px;
+  }
   .cover-left {
     position: absolute;
     left: 64px;
@@ -295,19 +297,22 @@
     font-size: 30px;
     margin-top: 6px;
   }
-  .cover-band {
+  /* the closing slide, over the Letter Head's footer */
+  .sd.sd-end {
+    background: #ffffff;
+    padding: 180px 0 0;
+    text-align: center;
+  }
+  .sd-end h1 {
+    font-size: 56px;
+    font-weight: 800;
+    margin: 0 0 12px;
+  }
+  .sd-end .lh-bottom {
     position: absolute;
     left: 0;
     bottom: 0;
     width: 1280px;
-  }
-  .cover-band img {
-    display: block;
-    width: 1280px !important;
-    height: auto !important;
-  }
-  .cover-band div {
-    text-align: left !important;
   }
 
   /* bars with a name, a track and a figure */
@@ -490,13 +495,12 @@
 </style>
 {% endblock %}
 
-{# a slide with the deck's header, the logo and the colour key under it #}
+{# a slide with the deck's header and the colour key under it #}
 {% macro slide(title, lede) -%}
 <div class="sd">
   <div class="sd-eyebrow">{{ deck.eyebrow|e }}</div>
   <h2>{{ title|e }}</h2>
   <p class="sd-lede">{{ lede|e }}</p>
-  {% if brand.logo %}<img class="sd-logo" src="{{ brand.logo }}" alt="{{ brand.name|e }}" />{% else %}<div class="sd-brand">{{ brand.name|e }}</div>{% endif %}
   {{ caller() }}
   <div class="sd-foot">
     <table>
@@ -541,9 +545,12 @@
 {% block slides %}
 {% set c = deck.cover %}
 <!-- the cover -->
-<div class="sd sd-cover">
+{# the Letter Head's header is on the cover only, and its footer on the closing slide only #}
+<div class="sd sd-cover{{ ' lettered' if brand.letter_head else '' }}">
+  {% if brand.letter_head %}<div class="lh-top">{{ brand.letter_head }}</div>{% endif %}
+  <div class="cover-body">
   <div class="cover-left">
-    {% if brand.logo %}<img class="cover-logo" src="{{ brand.logo }}" alt="{{ brand.name|e }}" />{% else %}<div class="cover-brand">{{ brand.name|e }}</div>{% endif %}
+    {% if not brand.letter_head %}{% if brand.logo %}<img class="cover-logo" src="{{ brand.logo }}" alt="{{ brand.name|e }}" />{% else %}<div class="cover-brand">{{ brand.name|e }}</div>{% endif %}{% endif %}
     <div class="cover-kicker">{{ c.kicker|e }}</div>
     <h1>{{ c.title|e }} <span class="accent">{{ c.accent|e }}</span></h1>
     <div class="cover-month">{{ c.month|e }}</div>
@@ -571,7 +578,7 @@
     </div>
     {% endfor %}
   </div>
-  {% if brand.letter_head_footer %}<div class="cover-band">{{ brand.letter_head_footer }}</div>{% endif %}
+  </div>
 </div>
 
 <!-- at a glance -->
@@ -970,4 +977,13 @@
 {% endif %}
 {% endcall %}
 {% endfor %}
+
+{% if brand.letter_head_footer %}
+<!-- the closing slide -->
+<div class="sd sd-end">
+  <h1>{{ _("Thank you")|e }}</h1>
+  <div class="cover-by">{{ deck.eyebrow|e }} &nbsp;·&nbsp; {{ _("Prepared by")|e }} <b>{{ generated_by|e }}</b></div>
+  <div class="lh-bottom">{{ brand.letter_head_footer }}</div>
+</div>
+{% endif %}
 {% endblock %}

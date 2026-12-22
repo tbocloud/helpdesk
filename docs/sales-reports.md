@@ -128,7 +128,8 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   2026-12-21; until then the header sat small in every slide's top-right corner, asked for
   2026-12-14), so each slide has its whole width. Without a Letter Head the cover
   is plain teal. The sales decks are the exception (2026-12-22, see *The sales decks'
-  design*): the brand logo on every slide and only the Letter Head's footer, on the cover.
+  design*): the Letter Head's header on the cover only, and its footer on a closing slide
+  at the end only.
   `send_report_pdf` puts `brand` in every report's context, so the A4
   division overview prints it too, through `helpdesk/templates/report_letterhead.html`.
 - **Any report's deck**: `report_slides.Deck` collects slides (`cover`, `tiles` (number
@@ -144,13 +145,15 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   can carry a client's Client report slides under that report's head. The HR, Finance,
   Digital Marketing, Project Head and Client report downloads use the deck.
 - **The sales decks' design** (the owner's "Sales Head Report — Design C", 2026-12-22): light
-  slides with white rounded cards, the brand logo (`brand.logo`, Settings' brand logo, else
-  the brand name) top right on every slide, an orange running head, and a colour key and the
-  page number in the foot. The cover is white: the logo, "Monthly sales review", the title
+  slides with white rounded cards, an orange running head, and a colour key and the
+  page number in the foot. The cover is white: the Letter Head's header across the top (without a Letter Head, the
+  brand logo, `brand.logo`, else the brand name), "Monthly sales review", the title
   with its last word in orange, the month, who prepared it, and four staggered cards (what
   the month's wins are worth in short money such as ₹6.45L, leads in progress, meetings held against last
-  month, follow-ups overdue), over the Letter Head's footer band (`brand.letter_head_footer`)
-  when the site has one. The Sales Employee report shares the template, so it has the same
+  month, follow-ups overdue). The deck ends on a "Thank you" slide over the Letter Head's
+  footer (`brand.letter_head_footer`) when the site has one (the owner asked, 2026-12-22:
+  the footer on the last page, not the cover; the notes slide is full, so it gets a page
+  of its own). The Sales Employee report shares the template, so it has the same
   look without the head-only slides. What the wins are worth (`won_worth`) is what was
   invoiced, else what was paid (an older TBO Smart), else the number of deals when the ERP
   site counts no money: never the won value. The icons are Lucide's, inlined as SVG
@@ -190,6 +193,8 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
      Watch (warning) and Good & notes (the rest), four a column, and a Next moves line from
      the numbers (`next_moves`: overdue follow-ups, met leads to send proposals to, money to
      collect or chase, untouched leads).
+  9. **Thank you**, over the Letter Head's footer, only when the site has a Letter Head
+     footer.
 - **Colours carry meaning only** (the owner asked, 2026-12-21; the tones `GOOD`, `PLAIN`,
   `WATCH`, `BAD`, `MUTED` in `sales_report.py`, drawn by the template's classes): green is
   won, reached or collected; teal a figure in progress; amber needs attention; red lost,

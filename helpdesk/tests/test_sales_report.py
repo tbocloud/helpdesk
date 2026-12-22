@@ -363,6 +363,30 @@ class TestSalesReport(FrappeTestCase):
                 self.assertIn("Leads by stage", html)
                 self.assertIn("Kesera Interiors", html)
                 self.assertEqual("Team performance" in html, report["kind"] == "head")
+                self.assertNotIn("Thank you", html)
+                # the letterhead's header on the cover only, its footer on the last slide
+                lettered = frappe.render_template(
+                    "helpdesk/templates/sales_report_pdf.html",
+                    {
+                        "title": "Sales report",
+                        "deck": deck,
+                        "brand": {
+                            "name": "TBO",
+                            "logo": None,
+                            "letter_head": "<p>LH-TOP</p>",
+                            "letter_head_footer": "<p>LH-FOOT</p>",
+                        },
+                        "generated_by": "Hana Head",
+                        "generated_on": nowdate(),
+                        "auto_print": False,
+                    },
+                )
+                self.assertEqual(lettered.count("LH-TOP"), 1)
+                self.assertEqual(lettered.count("LH-FOOT"), 1)
+                self.assertLess(lettered.index("LH-TOP"), lettered.index("at a glance"))
+                self.assertGreater(
+                    lettered.index("LH-FOOT"), lettered.index("Key observations")
+                )
 
     def test_every_target_is_on_the_slides(self):
         frappe.set_user(HEAD)
