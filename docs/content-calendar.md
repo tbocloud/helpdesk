@@ -126,7 +126,7 @@ Grouped by day (day number, weekday, number of entries that day), sorted by time
 screens the day's date column stays pinned at the top of the list while its cards scroll past.
 
 - **Header:** a building tile, then the client in a larger semibold font (always shown, even
-  with the customer filter set); below it the copy, labelled **Copy:** like the Sub copy box (owner's request,
+  with the customer filter set); below it the copy, labelled **Copy:** like the Sub copy line under it (owner's request,
   2026-10-14: people didn't know what it was; the post's `title`, opens the post) and the
   post type as a tinted tag (brand-soft, its `PostTypeIcon` and name, 28px tall; owner's request,
   2026-10-14: "catchy and attractive"). On the right: the platforms (brand mark + name, from `ChannelIcon.vue`, coloured with
@@ -136,8 +136,11 @@ screens the day's date column stays pinned at the top of the list while its card
   everyone else.
 - **Warning line** "Goes live within 2 days and isn't approved yet." when the post isn't
   Approved/Scheduled/Published and goes live within 48 hours.
-- **Sub Copy** (`caption`) and **Description** (`brief`) side by side in white boxes ("Not
-  written yet" / "No description yet" when empty).
+- **Sub copy** (`caption`) as a line under the copy, labelled **Sub copy:** (two lines at most,
+  "Not written yet" when empty).
+- **Concept** (`concept`) and **Description** (`brief`) side by side in white boxes ("No concept
+  yet" / "No description yet" when empty). Owner's request, 2026-12-22: the box that held the
+  Sub copy now holds the Concept, and the Sub copy moved up under the copy.
 - **Roles** (`RoleBox.vue`): Writer, Designer, Video editor, Digital marketer. Each assigned
   person shows with a role-coloured initial tile, their name and task status (and "late" when
   the task is past due); an empty role shows a dashed **+ Assign** box in the card's tone,
