@@ -294,10 +294,12 @@ def cancel_meeting(meeting: str, reason: str | None = None) -> dict:
 @frappe.whitelist(methods=["POST"])
 @agent_only
 def delete_meeting(meeting: str) -> dict:
-    """Whoever scheduled it, or a Meetings Admin, deletes a meeting that hasn't started
-    (`can_delete_meeting`); once started it can only be cancelled. A Teams meeting is
-    cancelled in Outlook first (attendees are told there); the others are emailed.
-    Follow-ups of it no longer follow anything."""
+    """Whoever scheduled it deletes a meeting that hasn't started; a Meetings Admin
+    deletes any meeting, its minutes with it (`can_delete_meeting`). A meeting still to
+    happen or under way is cancelled in Outlook first if it is a Teams one (attendees
+    are told there) and its people are emailed; a completed or cancelled one is removed
+    quietly. Tasks given from its action items stay. Follow-ups of it no longer follow
+    anything."""
     doc = frappe.get_doc("HD Meeting", meeting)
     if doc.reference_doctype:
         _reference(doc.reference_doctype, doc.reference_name)
@@ -308,12 +310,16 @@ def delete_meeting(meeting: str) -> dict:
             ),
             frappe.PermissionError,
         )
-    if doc.status != SCHEDULED:
+    if not can_delete_meeting(doc):
         frappe.throw(
-            _("A meeting that has started can't be deleted: cancel it instead.")
+            _(
+                "A meeting that has started can't be deleted: cancel it instead, or ask a Meetings Admin."
+            )
         )
     me = frappe.session.user
-    if doc.external_id:
+    # its people still expect it: tell them it is gone
+    live = doc.status in (SCHEDULED, IN_PROGRESS)
+    if live and doc.external_id:
         try:
             teams_meetings.cancel_event(doc, _("The meeting was deleted."))
         except teams_meetings.GraphError as e:
@@ -321,13 +327,15 @@ def delete_meeting(meeting: str) -> dict:
     message = _("Meeting on {0} deleted: {1}").format(doc.when_label(), doc.subject)
     if doc.reference_doctype:
         doc.note_on_reference(message)
-        # the note opens the ticket or task; an internal meeting's would open nothing
-        doc.notify_staff(message, skip_user=me, deliver=False)
-    doc.email_attendees(
-        _("Meeting deleted: {0} on {1}").format(doc.subject, doc.when_label()),
-        _("{0} deleted this meeting.").format(frappe.utils.get_fullname(me)),
-        skip_user=me,
-    )
+        if live:
+            # the note opens the ticket or task; an internal meeting's would open nothing
+            doc.notify_staff(message, skip_user=me, deliver=False)
+    if live:
+        doc.email_attendees(
+            _("Meeting deleted: {0} on {1}").format(doc.subject, doc.when_label()),
+            _("{0} deleted this meeting.").format(frappe.utils.get_fullname(me)),
+            skip_user=me,
+        )
     frappe.db.set_value(
         "HD Meeting",
         {"parent_meeting": doc.name},
@@ -340,8 +348,11 @@ def delete_meeting(meeting: str) -> dict:
         "HD Notification",
         {"reference_doctype": doc.doctype, "reference_name": doc.name},
     )
+    # its minutes go with it; the tasks given from their action items stay
+    for minutes in frappe.get_all(MINUTES, filters={"meeting": doc.name}, pluck="name"):
+        frappe.delete_doc(MINUTES, minutes, ignore_permissions=True, force=True)
     frappe.delete_doc("HD Meeting", doc.name, ignore_permissions=True)
-    return {"name": doc.name, "deleted": True}
+    return {"name": doc.name, "deleted": True, "told": live}
 
 
 @frappe.whitelist()
@@ -803,7 +814,10 @@ def _may_delete(meeting) -> bool:
 
 
 def can_delete_meeting(meeting) -> bool:
-    """Before it starts only: once started it is cancelled instead, and kept."""
+    """A Meetings Admin deletes any meeting, started, completed or cancelled too; whoever
+    scheduled it only before it starts (once started they cancel it instead)."""
+    if is_meetings_admin():
+        return True
     return meeting.status == SCHEDULED and _may_delete(meeting)
 
 

@@ -783,6 +783,74 @@ class TestMinutes(BoardCase):
             self.as_user(ORGANISER[0], meetings.get_minutes, name)["can_edit"]
         )
 
+    def test_a_meetings_admin_deletes_a_completed_meeting_with_its_minutes(self):
+        meetings.ensure_role()
+        name = self.started()
+        action = {
+            "action": "Send the revised quote",
+            "responsible": f"{COLLEAGUE[1]}, Developer",
+            "deadline": "2026-12-01",
+        }
+        saved = self.as_user(
+            ORGANISER[0],
+            meetings.save_minutes,
+            name,
+            json.dumps(self.minutes(action_items=self.actions([action]))),
+        )
+        task = saved["tasks"][0]["task"]
+        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        frappe.get_doc("User", OTHER[0]).add_roles(meetings.MEETINGS_ADMIN_ROLE)
+
+        # the organiser can't delete it once held; a Meetings Admin can
+        self.assertFalse(
+            self.as_user(ORGANISER[0], meetings.get_meeting, name)["can_delete"]
+        )
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(ORGANISER[0], meetings.delete_meeting, name)
+        self.assertTrue(
+            self.as_user(OTHER[0], meetings.get_meeting, name)["can_delete"]
+        )
+        self.sendmail.reset_mock()
+
+        result = self.as_user(OTHER[0], meetings.delete_meeting, name)
+
+        self.assertFalse(result["told"])
+        self.assertFalse(frappe.db.exists("HD Meeting", name))
+        self.assertFalse(frappe.db.exists(meetings.MINUTES, {"meeting": name}))
+        # the task given from its action item stays
+        self.assertTrue(frappe.db.exists("Task", task))
+        # a meeting already held goes quietly
+        self.assertNotIn(
+            "Meeting deleted",
+            " ".join(c.kwargs.get("subject", "") for c in self.sendmail.call_args_list),
+        )
+
+    def test_a_meetings_admin_deletes_a_meeting_under_way_and_its_people_are_told(
+        self,
+    ):
+        meetings.ensure_role()
+        name = self.started()
+        frappe.get_doc("User", OTHER[0]).add_roles(meetings.MEETINGS_ADMIN_ROLE)
+        self.sendmail.reset_mock()
+
+        self.assertTrue(self.as_user(OTHER[0], meetings.delete_meeting, name)["told"])
+
+        self.assertFalse(frappe.db.exists("HD Meeting", name))
+        mail = self.sendmail.call_args.kwargs
+        self.assertIn("Meeting deleted", mail["subject"])
+        self.assertIn(COLLEAGUE[0], mail["recipients"])
+
+    def test_a_meetings_admin_deletes_a_cancelled_meeting(self):
+        meetings.ensure_role()
+        name = self.schedule()["name"]
+        self.as_user(ORGANISER[0], meetings.cancel_meeting, name, "Client away")
+        frappe.get_doc("User", OTHER[0]).add_roles(meetings.MEETINGS_ADMIN_ROLE)
+
+        with self.assertRaises(frappe.ValidationError):
+            self.as_user(ORGANISER[0], meetings.delete_meeting, name)
+        self.as_user(OTHER[0], meetings.delete_meeting, name)
+        self.assertFalse(frappe.db.exists("HD Meeting", name))
+
     def test_the_minutes_print_on_the_letterhead(self):
         name = self.started(client="Green Bio Products")
         self.as_user(

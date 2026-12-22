@@ -149,20 +149,25 @@ What its details offer follows its status (`can_delete` and `can_cancel` on each
 | Status | Delete | Cancel meeting |
 | --- | --- | --- |
 | Scheduled (not started) | whoever scheduled it, a Meetings Admin | whoever may change it |
-| In Progress | no | whoever may change it |
-| Completed or Cancelled | no | no |
+| In Progress | a Meetings Admin | whoever may change it |
+| Completed or Cancelled | a Meetings Admin | no |
 
 - **Delete** (`delete_meeting`, `components/meetings/DeleteMeetingDialog.vue`, after a
-  confirm): the meeting is removed for good. A Teams meeting is cancelled in Outlook first
-  (Outlook tells its people); the others are emailed "Meeting deleted". A meeting about a
-  ticket or task gets a note there, and its staff a note opening the ticket or task. The notes
-  about the meeting itself (invitations, reminders) are removed, as they would open nothing,
-  and a follow-up of it keeps its agenda but no longer follows it. Agent Managers cancel but
-  don't delete. Deleting is refused once the meeting has started.
+  confirm): the meeting is removed for good. Whoever scheduled it deletes it before it starts;
+  a Meetings Admin deletes any meeting, in any status (to clear test meetings, or ones held
+  by mistake). A meeting still to happen or under way is told about: a Teams meeting is
+  cancelled in Outlook first (Outlook tells its people), the others are emailed "Meeting
+  deleted", and the staff of its ticket or task get a note. A completed or cancelled one goes
+  quietly: nobody is emailed. Either way a meeting about a ticket or task gets a note there,
+  its minutes of meeting (HD Meeting Minutes) are deleted with it, and the tasks given from
+  their action items stay (their "Open the meeting" link then opens nothing). The notes about
+  the meeting itself (invitations, reminders) are removed, as they would open nothing, and a
+  follow-up of it keeps its agenda but no longer follows it. Agent Managers cancel but don't
+  delete.
 - **Cancel meeting** (`cancel_meeting`, `CancelMeetingDialog.vue`, a reason required): before
   it starts or while it runs (a meeting broken off part way); it stays, Cancelled, and its
-  people are free again. A completed meeting is neither cancelled nor deleted. The ticket or
-  task panel (`MeetingsCard.vue`) and the Calendar offer Cancel by the same rule
+  people are free again. A completed meeting isn't cancelled (a Meetings Admin may delete it).
+  The ticket or task panel (`MeetingsCard.vue`) and the Calendar offer Cancel by the same rule
   (`can_cancel_meeting`); Delete is on the Meetings page.
 
 ## Meeting requests (approve or reject)

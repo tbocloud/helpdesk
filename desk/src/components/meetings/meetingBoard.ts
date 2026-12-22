@@ -53,7 +53,7 @@ export interface MeetingRow {
   can_manage: boolean;
   /** before it starts or while it runs; never once completed */
   can_cancel: boolean;
-  /** before it starts, for whoever scheduled it and Meetings Admins */
+  /** whoever scheduled it, before it starts; a Meetings Admin, any meeting */
   can_delete: boolean;
   can_start: boolean;
 }
