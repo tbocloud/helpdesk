@@ -130,6 +130,10 @@ class TestChangingRoles(CompanyRolesCase):
         frappe.set_user(CARA)
         answer = roles_api.get_roles()
         self.assertEqual([c["name"] for c in answer["companies"]], ["IND"])
+        people = {r["role_name"]: r["people"] for r in answer["roles"]}
+        self.assertEqual(people["Employee"], 1)
+        self.assertEqual(people[company_roles.SUPER_ADMIN_NAME], 1)
+        self.assertEqual(people["Project Manager"], 0)
         with self.assertRaises(frappe.PermissionError):
             roles_api.save_role("KSA", "X", {})
 

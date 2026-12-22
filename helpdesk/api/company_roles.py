@@ -18,6 +18,7 @@ from helpdesk.company_roles import (
     teams,
 )
 from helpdesk.divisions import DIVISION
+from helpdesk.utils import aggregate
 
 
 def require_role_manager(division: str):
@@ -51,7 +52,7 @@ def get_roles(division: str | None = None) -> dict:
         frappe.get_all(
             MEMBER,
             {"parent": division, "parenttype": DIVISION},
-            ["company_role", "count(*)"],
+            ["company_role", aggregate("count", "name", "people")],
             group_by="company_role",
             as_list=True,
         )
