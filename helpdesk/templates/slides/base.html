@@ -647,6 +647,8 @@
         font-size: 15px;
       }
     </style>
+    {# a deck's own look, on top of the shared one #}
+    {% block style %}{% endblock %}
   </head>
   <body{% if deck is defined and deck.large %} class="large"{% endif %}>
     {% block slides %}{% endblock %}

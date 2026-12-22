@@ -1,97 +1,787 @@
 {% extends "helpdesk/templates/slides/base.html" %}
-{% import "helpdesk/templates/slides/macros.html" as s with context %}
-{# the Sales Employee and Sales Head reports as a slide deck (docs/sales-reports.md) #}
+{% import "helpdesk/templates/slides/icons.html" as i with context %}
+{# the Sales Employee and Sales Head reports as a slide deck (docs/sales-reports.md, "The
+   download"); the deck's data and words come from sales_report.deck #}
+
+{% block style %}
+<style>
+  /* the sales deck's look: light slides, white rounded cards, one colour per tone
+     (sales_report.py GOOD, PLAIN, WATCH, BAD, MUTED). `fill` draws bars and dots, `fig`
+     big figures, `ink` small text on the tone's `soft` background */
+  body {
+    font-family: Inter, Lato, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #1b2a33;
+  }
+  .sd {
+    position: relative;
+    width: 1280px;
+    height: 719px;
+    overflow: hidden;
+    box-sizing: border-box;
+    padding: 34px 56px 0;
+    background: #f3f6f9;
+    page-break-after: always;
+    counter-increment: slide;
+  }
+  .sd:last-child {
+    page-break-after: auto;
+  }
+  .sd-eyebrow {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: #b85a12;
+  }
+  .sd h2 {
+    font-size: 40px;
+    font-weight: 800;
+    line-height: 1.1;
+    margin: 8px 0 6px;
+    letter-spacing: -0.01em;
+  }
+  .sd-lede {
+    font-size: 17px;
+    color: #4f5f6b;
+    margin: 0 0 22px;
+    width: 960px;
+  }
+  .sd-logo {
+    position: absolute;
+    top: 30px;
+    right: 56px;
+    max-width: 190px;
+    max-height: 72px;
+  }
+  .sd-brand {
+    position: absolute;
+    top: 34px;
+    right: 56px;
+    font-size: 18px;
+    font-weight: 800;
+    color: #12667d;
+  }
+  .sd-foot {
+    position: absolute;
+    left: 56px;
+    right: 56px;
+    bottom: 16px;
+    font-size: 11px;
+    color: #64748b;
+  }
+  .sd-foot .key-title {
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    margin-right: 6px;
+  }
+  .sd-foot .key {
+    margin-left: 16px;
+    color: #4f5f6b;
+  }
+  .sd-foot .page:after {
+    content: counter(slide);
+  }
+  /* boxes side by side; the inside of a slide is 1168px wide */
+  table.row {
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    width: 1168px;
+  }
+  table.row > tbody > tr > td {
+    vertical-align: top;
+    padding: 0;
+  }
+  td.gap {
+    width: 16px;
+  }
+  .box {
+    background: #ffffff;
+    border: 1px solid #e3e9ef;
+    border-radius: 18px;
+    padding: 20px 24px;
+    box-sizing: border-box;
+  }
+  .caps {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #4f5f6b;
+  }
+  .muted {
+    color: #64748b;
+  }
+  .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .fig {
+    font-weight: 800;
+    line-height: 1.05;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  /* an icon on its tone's soft square */
+  .ibox {
+    display: inline-block;
+    text-align: center;
+    border-radius: 12px;
+  }
+  .ibox svg {
+    display: block;
+    margin: 0 auto;
+  }
+  .chip {
+    display: inline-block;
+    padding: 4px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .dot {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 6px;
+    margin-right: 7px;
+    vertical-align: -1px;
+  }
+  .track {
+    position: relative;
+    background: #eef2f7;
+    border-radius: 9px;
+    height: 16px;
+  }
+  .track .fill {
+    position: absolute;
+    top: 0;
+    height: 16px;
+    border-radius: 9px;
+  }
+  .good-fill { background: #1f9d68; }
+  .plain-fill { background: #1a85a3; }
+  .watch-fill { background: #d99a00; }
+  .bad-fill { background: #df4f4f; }
+  .muted-fill { background: #94a3b8; }
+  .good-fig { color: #1f9d68; }
+  .plain-fig { color: #1a85a3; }
+  .watch-fig { color: #a87400; }
+  .bad-fig { color: #df4f4f; }
+  .muted-fig { color: #7d8ea3; }
+  .good-soft { background: #e0f3ea; color: #137a50; }
+  .plain-soft { background: #e0eff4; color: #12667d; }
+  .watch-soft { background: #fbf0d4; color: #8a5a00; }
+  .bad-soft { background: #fbe4e4; color: #b42f2f; }
+  .muted-soft { background: #eef1f5; color: #64748b; }
+  .good-ink { color: #137a50; }
+  .plain-ink { color: #12667d; }
+  .watch-ink { color: #8a5a00; }
+  .bad-ink { color: #b42f2f; }
+  .muted-ink { color: #64748b; }
+  svg .good-fill { fill: #1f9d68; }
+  svg .plain-fill { fill: #1a85a3; }
+  svg .bad-fill { fill: #df4f4f; }
+  svg .muted-fill { fill: #94a3b8; }
+  .warn-box {
+    background: #fbf0d4;
+    color: #6b4600;
+    border-radius: 14px;
+    padding: 14px 18px;
+    font-size: 15px;
+  }
+  .empty {
+    padding: 60px 0;
+    text-align: center;
+    color: #64748b;
+    font-size: 17px;
+  }
+
+  /* the cover */
+  .sd.sd-cover {
+    background: #ffffff;
+    padding: 0;
+  }
+  .cover-left {
+    position: absolute;
+    left: 64px;
+    top: 40px;
+    width: 640px;
+  }
+  .cover-logo {
+    max-width: 260px;
+    max-height: 104px;
+    display: block;
+  }
+  .cover-brand {
+    font-size: 30px;
+    font-weight: 800;
+    color: #12667d;
+  }
+  .cover-kicker {
+    display: inline-block;
+    margin-top: 34px;
+    padding: 8px 48px 8px 54px;
+    border-radius: 999px;
+    background: #fdf0e1;
+    color: #b85a12;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .sd-cover h1 {
+    font-size: 62px;
+    font-weight: 800;
+    line-height: 1.05;
+    margin: 22px 0 6px;
+    letter-spacing: -0.01em;
+  }
+  .accent {
+    color: #e07b12;
+  }
+  .cover-month {
+    font-size: 36px;
+    color: #e07b12;
+    margin: 0 0 16px;
+  }
+  .cover-lede {
+    font-size: 19px;
+    color: #4f5f6b;
+    margin: 0;
+  }
+  .cover-by {
+    margin-top: 26px;
+    font-size: 14px;
+    color: #7b8a95;
+  }
+  .cover-by b {
+    color: #1b2a33;
+  }
+  .cover-key {
+    margin-top: 18px;
+    font-size: 14px;
+    color: #4f5f6b;
+  }
+  .cover-key span.k {
+    margin-right: 36px;
+  }
+  .cover-panel {
+    position: absolute;
+    right: 52px;
+    top: 34px;
+    width: 560px;
+    height: 476px;
+    background: #f1f5f9;
+    border-radius: 36px;
+  }
+  .cover-tile {
+    position: absolute;
+    width: 340px;
+    height: 96px;
+    background: #ffffff;
+    border-radius: 18px;
+    box-sizing: border-box;
+    padding: 18px 20px;
+  }
+  .cover-tile .label {
+    font-size: 14px;
+    color: #4f5f6b;
+  }
+  .cover-tile .fig {
+    font-size: 30px;
+    margin-top: 6px;
+  }
+  .cover-band {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 1280px;
+  }
+  .cover-band img {
+    display: block;
+    width: 1280px !important;
+    height: auto !important;
+  }
+  .cover-band div {
+    text-align: left !important;
+  }
+
+  /* bars with a name, a track and a figure */
+  table.bars td {
+    padding: 0;
+    height: 37px;
+    vertical-align: middle;
+    font-size: 15px;
+  }
+  table.bars.tight td {
+    height: 33px;
+  }
+  table.bars td.name {
+    text-align: right;
+    padding-right: 16px;
+    color: #4f5f6b;
+    white-space: nowrap;
+  }
+  table.bars td.val {
+    text-align: right;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .card-key {
+    font-size: 14px;
+    color: #4f5f6b;
+  }
+  .card-key span.k {
+    margin-right: 28px;
+  }
+
+  /* the funnel's step circles */
+  .step {
+    width: 62px;
+    height: 62px;
+    line-height: 62px;
+    border-radius: 31px;
+    border: 2px solid;
+    background: #ffffff;
+    text-align: center;
+    font-size: 14px;
+    font-weight: 700;
+    margin: 58px auto 0;
+  }
+  .step.good { border-color: #1f9d68; color: #137a50; }
+  .step.watch { border-color: #d99a00; color: #8a5a00; }
+  .step.bad { border-color: #df4f4f; color: #b42f2f; }
+  .step.muted { border-color: #94a3b8; color: #64748b; }
+
+  /* money columns */
+  .col-track {
+    position: relative;
+    width: 84px;
+    margin: 0 auto;
+    background: #f1f5f9;
+    border-radius: 16px;
+  }
+  .col-track .fill {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 84px;
+    border-radius: 16px;
+  }
+  .col-track .val {
+    position: absolute;
+    left: -20px;
+    width: 124px;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* team cards */
+  .avatar {
+    width: 76px;
+    height: 76px;
+    line-height: 76px;
+    border-radius: 38px;
+    text-align: center;
+    font-size: 26px;
+    font-weight: 700;
+  }
+  table.stats td {
+    padding: 9px 0;
+    border-bottom: 1px solid #edf1f5;
+    font-size: 15px;
+    color: #4f5f6b;
+  }
+  table.stats tr:last-child td {
+    border-bottom: 0;
+  }
+  table.stats td.num {
+    font-weight: 800;
+    color: #1b2a33;
+  }
+  .card-foot {
+    background: #f3f6f9;
+    border-radius: 14px;
+    padding: 12px 16px;
+    margin-top: 14px;
+  }
+  .card-foot .caps {
+    font-size: 11px;
+  }
+
+  /* targets head to head */
+  .pace {
+    position: absolute;
+    top: -6px;
+    height: 28px;
+    border-left: 2px dashed #475569;
+  }
+  table.h2h td {
+    height: 42px;
+    padding: 0;
+    vertical-align: middle;
+    font-size: 15px;
+  }
+  table.h2h td.mid {
+    text-align: center;
+    color: #4f5f6b;
+    padding: 0 12px;
+  }
+  .mini-avatar {
+    display: inline-block;
+    width: 40px;
+    height: 40px;
+    line-height: 40px;
+    border-radius: 20px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+    vertical-align: middle;
+  }
+
+  /* the deal board */
+  .deal {
+    background: #ffffff;
+    border: 1px solid #e3e9ef;
+    border-radius: 16px;
+    padding: 16px 22px;
+    height: 136px;
+    box-sizing: border-box;
+    margin-top: 14px;
+    overflow: hidden;
+  }
+  .deal .name {
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .deal .remark {
+    margin-top: 8px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  /* observations */
+  .obs {
+    height: 400px;
+  }
+  .obs ul {
+    margin: 18px 0 0;
+    padding-left: 22px;
+  }
+  .obs li {
+    font-size: 16px;
+    line-height: 1.45;
+    margin-bottom: 14px;
+  }
+  .moves {
+    margin-top: 22px;
+    background: #f6ebdd;
+    border-radius: 18px;
+    padding: 14px 24px;
+    font-size: 17px;
+  }
+</style>
+{% endblock %}
+
+{# a slide with the deck's header, the logo and the colour key under it #}
+{% macro slide(title, lede) -%}
+<div class="sd">
+  <div class="sd-eyebrow">{{ deck.eyebrow|e }}</div>
+  <h2>{{ title|e }}</h2>
+  <p class="sd-lede">{{ lede|e }}</p>
+  {% if brand.logo %}<img class="sd-logo" src="{{ brand.logo }}" alt="{{ brand.name|e }}" />{% else %}<div class="sd-brand">{{ brand.name|e }}</div>{% endif %}
+  {{ caller() }}
+  <div class="sd-foot">
+    <table>
+      <tr>
+        <td style="width: 300px">{{ brand.name|e }} · {{ deck.who|e }}</td>
+        <td style="text-align: center">
+          <span class="key-title">{{ _("Colour key")|e }}</span>
+          <span class="key"><span class="dot good-fill"></span>{{ _("Won / on target")|e }}</span>
+          <span class="key"><span class="dot plain-fill"></span>{{ _("In progress")|e }}</span>
+          <span class="key"><span class="dot watch-fill"></span>{{ _("Needs attention")|e }}</span>
+          <span class="key"><span class="dot bad-fill"></span>{{ _("Lost / behind")|e }}</span>
+          <span class="key"><span class="dot muted-fill"></span>{{ _("On hold")|e }}</span>
+        </td>
+        <td class="num" style="width: 60px"><span class="page"></span></td>
+      </tr>
+    </table>
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro ibox(name, tone, size=48, icon=24) -%}
+<span class="ibox {{ tone }}-soft" style="width: {{ size }}px; height: {{ size }}px; padding-top: {{ (size - icon) // 2 }}px; box-sizing: border-box">{{ i.icon(name, "currentColor", icon) }}</span>
+{%- endmacro %}
+
+{% macro key(items) -%}
+<div class="card-key">{% for label, tone in items %}<span class="k"><span class="dot {{ tone }}-fill"></span>{{ label|e }}</span>{% endfor %}</div>
+{%- endmacro %}
+
+{# horizontal bars: rows of {label, text, width, tone} #}
+{% macro bars(rows, name_width=230, tight=False) -%}
+<table class="bars{{ ' tight' if tight else '' }}">
+  {% for r in rows %}
+  <tr>
+    <td class="name" style="width: {{ name_width }}px">{{ r.label|e }}</td>
+    <td><div class="track"><div class="fill {{ r.tone }}-fill" style="left: 0; width: {{ [r.width, 4]|max }}%"></div></div></td>
+    <td class="val" style="width: 76px">{{ r.text|e }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{%- endmacro %}
 
 {% block slides %}
-{% set d = deck %}
-{% set head = report.kind == "head" %}
-
+{% set c = deck.cover %}
 <!-- the cover -->
-{# the cover holds the title alone: the numbers open the next slide, At a glance #}
-{{ s.cover(d.kicker, d.who, d.month ~ " · " ~ d.lede) }}
-
-<!-- the number cards -->
-{% call s.slide(d.eyebrow, _("At a glance"), _("Stages {0}; meetings, proposals, wins and losses in the month.").format(d.stages_when), d.foot) %}
-<table class="cols gap-y">
-  <tr>
-    {% for t in d.tiles[:4] %}
-    <td>{{ s.tile(t.label, t.value, t.sub, t.accent) }}</td>
+<div class="sd sd-cover">
+  <div class="cover-left">
+    {% if brand.logo %}<img class="cover-logo" src="{{ brand.logo }}" alt="{{ brand.name|e }}" />{% else %}<div class="cover-brand">{{ brand.name|e }}</div>{% endif %}
+    <div class="cover-kicker">{{ c.kicker|e }}</div>
+    <h1>{{ c.title|e }} <span class="accent">{{ c.accent|e }}</span></h1>
+    <div class="cover-month">{{ c.month|e }}</div>
+    <p class="cover-lede">{{ c.lede|e }}</p>
+    <div class="cover-by">{{ _("Prepared by")|e }} <b>{{ generated_by|e }}</b> &nbsp;·&nbsp; {{ _("Generated {0}").format(generated_on)|e }}</div>
+    <div class="cover-key">{% for label, tone in c.key %}<span class="k"><span class="dot {{ tone }}-fill"></span>{{ label|e }}</span>{% endfor %}</div>
+  </div>
+  <div class="cover-panel">
+    {% for t in c.tiles %}
+    <div class="cover-tile" style="top: {{ 22 + loop.index0 * 112 }}px; left: {{ 22 if loop.index0 is even else 198 }}px">
+      <table>
+        <tr>
+          <td style="width: 88px; vertical-align: middle">{{ ibox(t.icon, t.tone, 64, 30) }}</td>
+          <td style="vertical-align: middle">
+            <div class="label">{{ t.label|e }}</div>
+            <table>
+              <tr>
+                <td><div class="fig {{ t.tone }}-fig">{{ t.value|e }}</div></td>
+                <td class="num" style="vertical-align: bottom"><span class="chip {{ t.tone }}-soft">{{ t.chip|e }}</span></td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </div>
     {% endfor %}
-  </tr>
+  </div>
+  {% if brand.letter_head_footer %}<div class="cover-band">{{ brand.letter_head_footer }}</div>{% endif %}
+</div>
+
+<!-- at a glance -->
+{% set g = deck.glance %}
+{% call slide(g.title, g.lede) %}
+<table class="row">
   <tr>
-    {% for t in d.tiles[4:] %}
-    <td>{{ s.tile(t.label, t.value, t.sub, t.accent) }}</td>
+    <td style="width: 340px">
+      <div class="box" style="height: 236px; padding: 24px 28px">
+        <table><tr>
+          <td style="width: 66px">{{ ibox("trophy", g.won.tone, 54, 28) }}</td>
+          <td class="caps" style="font-size: 14px; vertical-align: middle">{{ _("Won this month")|e }}</td>
+        </tr></table>
+        <div class="fig {{ g.won.tone }}-fig" style="font-size: 52px; margin: 22px 0 4px">{{ g.won.value|e }}</div>
+        <div class="muted" style="font-size: 13px; height: 18px; margin-bottom: 12px">{{ g.won.worth|e }}</div>
+        <span class="chip {{ g.won.tone }}-soft" style="font-size: 13px; padding: 6px 22px">{{ g.won.note|e }}</span>
+      </div>
+    </td>
+    <td class="gap"></td>
+    {% for pair in g.cards|batch(2) %}
+    <td style="width: 240px">
+      {% for card in pair %}
+      <div class="box" style="height: 110px; padding: 16px 20px;{{ ' margin-top: 16px' if not loop.first else '' }}">
+        <table><tr>
+          <td style="width: 46px">{{ ibox(card.icon, card.tone, 36, 18) }}</td>
+          <td class="caps" style="vertical-align: middle">{{ card.label|e }}</td>
+        </tr></table>
+        <table style="margin-top: 8px"><tr>
+          <td><span class="fig {{ card.tone }}-fig" style="font-size: 32px">{{ card.value|e }}</span></td>
+          <td class="num muted" style="font-size: 13px; vertical-align: bottom; padding-bottom: 4px">{{ card.sub|e }}</td>
+        </tr></table>
+      </div>
+      {% endfor %}
+    </td>
+    <td class="gap"></td>
     {% endfor %}
     <td>
-      <div class="card" style="border-top-color: {{ d.plain }}; padding: 12px 18px">
-        <h3>{{ _("Where the leads stand")|e }}</h3>
-        {% set chart = d.standing_donut %}
-        <table class="legend">
-          {% for seg in chart.segments %}
-          <tr>
-            <td><span class="swatch" style="background: {{ seg.color }}"></span>{{ seg.label|e }}</td>
-            <td class="num"><b>{{ seg.value|int }}</b></td>
-            <td class="num muted" style="width: 48px">{{ seg.share }}%</td>
-          </tr>
-          {% endfor %}
-        </table>
+      {% set d = g.standing %}
+      <div class="box" style="height: 236px">
+        <div class="caps">{{ _("All leads")|e }}</div>
+        <table style="margin-top: 22px"><tr>
+          <td style="width: 128px">
+            <svg width="116" height="116" viewBox="0 0 {{ d.size }} {{ d.size }}">
+              <circle cx="{{ d.size / 2 }}" cy="{{ d.size / 2 }}" r="{{ d.radius }}" fill="none" stroke="#eef2f7" stroke-width="{{ d.width }}" />
+              {% for s in d.segments if s.path %}<path d="{{ s.path }}" class="{{ s.tone }}-fill" stroke="#ffffff" stroke-width="3" />{% endfor %}
+            </svg>
+          </td>
+          <td style="vertical-align: middle">
+            {% for s in d.segments %}
+            <div style="font-size: 14px; color: #4f5f6b; margin: 7px 0"><span class="dot {{ s.tone }}-fill"></span>{{ s.label|e }} <b style="color: #1b2a33">{{ s.share }}%</b></div>
+            {% endfor %}
+          </td>
+        </tr></table>
       </div>
     </td>
   </tr>
 </table>
-<div class="card" style="margin-top: 16px; border-top-color: {{ d.plain }}">
-  <h3>{{ _("This month's work: from new lead to won")|e }}</h3>
-  {{ s.hbars(d.work_bars) }}
-</div>
+<div class="caps" style="margin: 26px 0 12px">{{ _("This month's funnel — from new lead to won")|e }}</div>
+<table class="row">
+  <tr>
+    {% for f in g.funnel %}
+    {% if f.step %}<td style="width: 74px"><div class="step {{ f.step.tone }}">{{ f.step.text|e }}</div></td>{% endif %}
+    <td>
+      <div class="box" style="height: 176px">
+        <table><tr>
+          <td>{{ ibox(f.icon, f.tone, 50, 26) }}</td>
+          <td class="num"><span class="fig {{ f.tone }}-fig" style="font-size: 40px">{{ f.value|e }}</span></td>
+        </tr></table>
+        <table style="margin-top: 12px; height: 28px"><tr>
+          <td style="font-size: 18px; font-weight: 700">{{ f.label|e }}</td>
+          <td class="num">{% if f.chip %}<span class="chip {{ f.chip.tone }}-soft" style="font-size: 11px; padding: 3px 10px">{{ f.chip.text|e }}</span>{% endif %}</td>
+        </tr></table>
+        <div class="track" style="margin-top: 16px; height: 14px"><div class="fill {{ f.tone }}-fill" style="left: 0; height: 14px; width: {{ [f.width, 6]|max }}%"></div></div>
+        <div class="muted" style="font-size: 12.5px; margin-top: 8px">{{ f.sub|e }}</div>
+      </div>
+    </td>
+    {% endfor %}
+  </tr>
+</table>
 {% endcall %}
 
 <!-- leads by stage -->
-{% call s.slide(d.eyebrow, _("Leads by stage"), _("Every lead, by its stage {0}.").format(d.stages_when), d.foot) %}
-{% if d.stage_bars %}
-<div class="card" style="border-top-color: {{ d.plain }}">
-  <table>
-    <tr>
-      <td><h3 style="margin: 0">{{ _("Leads per stage")|e }}</h3></td>
-      <td class="num">
-        {% for k in d.stage_key %}<span class="key"><span class="swatch" style="background: {{ k.color }}"></span>{{ k.label|e }}</span>{% endfor %}
-      </td>
-    </tr>
-  </table>
-  <div style="margin-top: 14px">{{ s.hbars(d.stage_bars) }}</div>
-</div>
-{% else %}
-<div class="card empty">{{ _("No leads yet.")|e }}</div>
-{% endif %}
-{% endcall %}
-
-{% if head %}
-<!-- the team's sales -->
-{% call s.slide(d.eyebrow, _("Sales"), _("What was invoiced this month, the proposals in money, and what is still to collect."), d.foot) %}
-{% if d.money_tiles %}
-<table class="cols">
+{% set st = deck.stages %}
+{% call slide(_("Leads by stage"), st.lede) %}
+<table class="row">
   <tr>
-    {% for t in d.money_tiles %}
-    <td>{{ s.tile(t.label, t.value, "", t.accent, small=True) }}</td>
-    {% endfor %}
-  </tr>
-</table>
-{% elif d.errors.money %}
-<div class="warn-box">{{ d.errors.money|e }}</div>
-{% endif %}
-<table class="cols" style="margin-top: 18px">
-  <tr>
-    <td>
-      <div class="card" style="border-top-color: {{ d.good }}">
-        <h3>{{ _("Invoiced by salesperson")|e }}</h3>
-        {% if d.revenue_bars %}{{ s.hbars(d.revenue_bars) }}{% else %}
-        <div class="empty">{{ _("Nothing was invoiced this month.")|e }}</div>{% endif %}
+    <td style="width: 752px">
+      <div class="box" style="height: 494px">
+        <table><tr>
+          <td style="width: 58px">{{ ibox("refresh-cw", "plain", 46, 24) }}</td>
+          <td style="font-size: 18px; font-weight: 700; vertical-align: middle">{{ _("In progress")|e }} <span class="fig plain-fig" style="font-size: 26px; margin-left: 6px">{{ st.active|e }}</span></td>
+          <td class="num"><span class="chip plain-soft" style="font-size: 13px; padding: 6px 20px">{{ st.active_share|e }}</span></td>
+        </tr></table>
+        <div style="margin-top: 14px; height: 372px">
+          {% if st.working %}{{ bars(st.working, 210, st.working|length > 10) }}{% else %}<div class="empty">{{ _("No lead is in progress.")|e }}</div>{% endif %}
+        </div>
+        {{ key(st.key) }}
       </div>
     </td>
+    <td class="gap"></td>
     <td>
-      <div class="card" style="border-top-color: {{ d.plain }}">
-        <h3>{{ _("Meetings and proposals by salesperson")|e }}</h3>
-        {% if d.activity_bars %}{{ s.hbars(d.activity_bars) }}{% else %}
-        <div class="empty">{{ _("No meeting or proposal this month.")|e }}</div>{% endif %}
+      <div class="box" style="height: 290px">
+        <table><tr>
+          <td style="width: 58px">{{ ibox("circle-x", "bad", 46, 24) }}</td>
+          <td style="font-size: 18px; font-weight: 700; vertical-align: middle">{{ _("Lost")|e }} <span class="fig bad-fig" style="font-size: 26px; margin-left: 6px">{{ st.lost_count|e }}</span></td>
+          <td class="num"><span class="chip bad-soft" style="font-size: 13px; padding: 6px 16px">{{ st.lost_share|e }}</span></td>
+        </tr></table>
+        <div style="margin-top: 22px">
+          {% if st.lost %}{{ bars(st.lost, 130) }}{% else %}<div class="empty" style="padding: 40px 0">{{ _("No lead is lost.")|e }}</div>{% endif %}
+        </div>
+      </div>
+      <table class="row" style="width: 400px; margin-top: 16px">
+        <tr>
+          <td>
+            <div class="box" style="height: 188px">
+              <table><tr>
+                <td style="width: 56px">{{ ibox("trophy", "good", 44, 22) }}</td>
+                <td style="font-size: 18px; font-weight: 700; vertical-align: middle">{{ _("Won")|e }}</td>
+              </tr></table>
+              <div class="fig good-fig" style="font-size: 44px; margin: 20px 0 8px">{{ st.won|e }}</div>
+              <div class="muted" style="font-size: 13px">{{ st.won_note|e }}</div>
+            </div>
+          </td>
+          <td class="gap"></td>
+          <td>
+            <div class="box" style="height: 188px">
+              <table><tr>
+                <td style="width: 56px">{{ ibox("circle-pause", "muted", 44, 22) }}</td>
+                <td style="font-size: 18px; font-weight: 700; vertical-align: middle">{{ _("On hold")|e }}</td>
+              </tr></table>
+              <div class="fig muted-fig" style="font-size: 44px; margin: 20px 0 8px">{{ st.hold|e }}</div>
+              <div class="muted" style="font-size: 13px">{{ st.hold_note|e }}</div>
+            </div>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+{% endcall %}
+
+{% if deck.head %}
+<!-- the money -->
+{% set sv = deck.sales %}
+{% call slide(_("Sales value"), sv.lede) %}
+<table class="row">
+  <tr>
+    <td style="width: 790px">
+      <div class="box" style="height: 494px">
+        <table><tr>
+          <td style="width: 58px">{{ ibox("indian-rupee", "plain", 46, 24) }}</td>
+          <td style="font-size: 18px; font-weight: 700; vertical-align: middle">{{ _("Money this month")|e }}</td>
+        </tr></table>
+        {% if deck.errors.money %}<div class="warn-box" style="margin-top: 12px">{{ deck.errors.money|e }}</div>{% endif %}
+        {% if sv.columns %}
+        <table style="margin-top: {{ 12 if deck.errors.money else 44 }}px; table-layout: fixed">
+          <tr>
+            {% for col in sv.columns %}
+            {% set tall = 230 if deck.errors.money else 290 %}
+            {% set px = (col.height * tall / 100)|round|int %}
+            <td style="vertical-align: bottom">
+              <div class="col-track" style="height: {{ tall }}px">
+                {% if px %}<div class="fill {{ col.tone }}-fill" style="height: {{ px }}px"></div>{% endif %}
+                <div class="val{{ ' muted' if not px else '' }}" style="bottom: {{ px + 10 }}px">{{ col.text|e }}</div>
+              </div>
+              <div style="text-align: center; font-size: 15px; color: #4f5f6b; margin-top: 12px">{{ col.label|e }}</div>
+            </td>
+            {% endfor %}
+          </tr>
+        </table>
+        <div style="margin-top: 18px">{{ key(sv.key) }}</div>
+        {% elif not deck.errors.money %}
+        <div class="empty">{{ sv.lede|e }}</div>
+        {% endif %}
+      </div>
+    </td>
+    <td class="gap"></td>
+    <td>
+      <div class="box" style="height: 230px; padding: 24px 26px">
+        {% if sv.seller %}
+        <table><tr>
+          <td style="width: 104px">{{ ibox("medal", "good", 86, 40) }}</td>
+          <td style="vertical-align: middle">
+            <span class="chip good-soft">{{ _("Top seller")|e }}</span>
+            <div style="font-size: 26px; font-weight: 800; margin-top: 8px">{{ sv.seller.name|e }}</div>
+            <div class="muted" style="font-size: 14px; margin-top: 2px">{{ sv.seller.note|e }}</div>
+          </td>
+        </tr></table>
+        <div class="fig good-fig" style="font-size: 40px; margin-top: 22px">{{ sv.seller.value|e }}</div>
+        <div class="muted" style="font-size: 13px; margin-top: 4px">{{ _("invoiced this month")|e }}</div>
+        {% else %}
+        <div class="caps">{{ _("Top seller")|e }}</div>
+        <div class="empty">{{ _("Nothing was invoiced this month.")|e }}</div>
+        {% endif %}
+      </div>
+      <div class="box" style="height: 248px; margin-top: 16px">
+        <div class="caps">{{ _("Meetings · proposals")|e }}</div>
+        {% if sv.activity %}
+        <table style="margin-top: 10px">
+          {% for r in sv.activity %}
+          <tr style="height: 32px">
+            <td style="font-size: 15px; width: 160px;{{ ' color: #7d8ea3' if r.idle else '' }}">{{ r.name|e }}</td>
+            <td style="vertical-align: middle"><div class="track" style="height: 12px">{% if r.width %}<div class="fill plain-fill" style="left: 0; height: 12px; width: {{ r.width }}%"></div>{% endif %}</div></td>
+            <td class="num" style="width: 60px; font-size: 15px; font-weight: 800"><span class="{{ 'muted-fig' if r.idle else 'plain-fig' }}">{{ r.text|e }}</span></td>
+          </tr>
+          {% endfor %}
+        </table>
+        {% else %}
+        <div class="empty">{{ _("Nobody on the sales team had leads this month.")|e }}</div>
+        {% endif %}
       </div>
     </td>
   </tr>
@@ -99,131 +789,185 @@
 {% endcall %}
 
 <!-- each salesperson's month -->
-{% for page in d.team_pages %}
-{% call s.slide(d.eyebrow, _("Team performance"), _("Each salesperson's month, most invoiced first."), d.foot) %}
+{% for page in deck.team_pages %}
+{% call slide(_("Team performance"), _("One card per salesperson, most invoiced first.")) %}
 {% if page %}
-<table class="data">
-  <tr>
-    <th>{{ _("Salesperson")|e }}</th>
-    <th class="num">{{ _("New")|e }}</th>
-    <th class="num">{{ _("Contacted")|e }}</th>
-    <th class="num">{{ _("Open")|e }}</th>
-    <th class="num">{{ _("Meetings")|e }}</th>
-    <th class="num">{{ _("Proposals")|e }}</th>
-    <th class="num">{{ _("Won")|e }}</th>
-    <th class="num">{{ _("Invoiced")|e }}</th>
-    <th class="num">{{ _("Targets reached")|e }}</th>
-  </tr>
-  {% for r in page %}
-  <tr>
-    <td><b>{{ r.full_name|e }}</b></td>
-    <td class="num">{{ r.new }}</td>
-    <td class="num">{{ r.contacted }}</td>
-    <td class="num">{{ r.open }}</td>
-    <td class="num">{{ r.meetings }}</td>
-    <td class="num">{{ r.proposals }}</td>
-    <td class="num">{{ r.won }}</td>
-    <td class="num">{{ r.invoiced_text|e }}</td>
-    <td class="num">{% if r.targets %}{{ r.targets.reached }} / {{ r.targets.counted }}{% else %}—{% endif %}</td>
-  </tr>
-  {% endfor %}
-</table>
-{% else %}
-<div class="card empty">{{ _("Nobody on the sales team had leads this month.")|e }}</div>
-{% endif %}
-{% endcall %}
-{% endfor %}
-
-{% endif %}
-
-<!-- targets against what was reached -->
-{% for page in d.target_pages %}
-{% call s.slide(d.eyebrow, _("Sales targets"), d.targets_note, d.foot) %}
-{% if page %}
-{# both cards as tall as the one with more targets, so they stay level #}
-{% set most = page|map(attribute="rows")|map("length")|max %}
-<table class="cols">
+<table class="row">
   <tr>
     {% for p in page %}
-    <td style="width: 50%">
-      <div class="card" style="height: {{ 96 + most * 44 }}px; border-top-color: {{ d.plain }}">
-        <table>
-          <tr style="height: 28px">
-            <td><h3 style="margin: 0">{{ p.full_name|e }}</h3></td>
-            <td class="num">{% if p.reached %}<span class="pill yes">{{ p.reached|e }}</span>{% endif %}</td>
-          </tr>
-        </table>
-        <div class="muted" style="font-size: 13px; height: 18px">{{ p.assigned|e }}</div>
-        {% if p.reason %}<div class="muted" style="margin-top: 6px">{{ p.reason|e }}</div>{% endif %}
-        {% for r in p.rows %}
-        <table style="margin-top: 9px">
+    {% if not loop.first %}<td class="gap"></td>{% endif %}
+    <td>
+      <div class="box" style="height: 494px; padding: 24px 22px">
+        <table style="height: 80px"><tr>
+          <td style="width: 90px"><div class="avatar {{ p.tone }}-soft">{{ p.initials|e }}</div></td>
+          <td style="vertical-align: middle">
+            <div style="font-size: 20px; font-weight: 800; line-height: 1.15">{{ p.name|e }}</div>
+            {% if p.badge %}<span class="chip {{ p.tone }}-soft" style="margin-top: 6px">{{ p.badge|e }}</span>{% endif %}
+          </td>
+        </tr></table>
+        <table class="stats" style="margin-top: 14px">
+          {% for label, value, tone in p.rows %}
           <tr>
-            <td style="font-size: 15px">{{ r.label|e }}</td>
-            <td class="num" style="font-size: 15px"><b>{{ r.text|e }}</b>{% if r.percent is not none and r.percent != 100 %} <span class="muted">· {{ r.percent }}%</span>{% endif %}</td>
+            <td>{{ label|e }}</td>
+            <td class="num"><span class="{{ (tone ~ '-fig') if tone else ('muted-fig' if not value else '') }}">{{ value }}</span></td>
           </tr>
+          {% endfor %}
         </table>
-        {{ s.meter(r.percent, r.color) }}
-        {% endfor %}
+        <div class="card-foot">
+          <table>
+            <tr><td class="caps">{{ _("Invoiced")|e }}</td><td class="caps num">{{ _("Targets")|e }}</td></tr>
+            <tr>
+              <td><span class="fig {{ p.invoiced_tone }}-fig" style="font-size: 22px">{{ p.invoiced|e }}</span></td>
+              <td class="num"><span class="fig {{ p.targets_tone }}-fig" style="font-size: 22px">{{ p.targets|e }}</span></td>
+            </tr>
+          </table>
+        </div>
       </div>
     </td>
     {% endfor %}
-    {% if page|length == 1 %}<td></td>{% endif %}
+    {% for n in range(4 - page|length) %}<td class="gap"></td><td></td>{% endfor %}
   </tr>
 </table>
-{% elif d.errors.targets %}
-<div class="warn-box">{{ d.errors.targets|e }}</div>
 {% else %}
-<div class="card empty">{{ d.targets_empty|e }}</div>
+<div class="box empty">{{ _("Nobody on the sales team had leads this month.")|e }}</div>
+{% endif %}
+{% endcall %}
+{% endfor %}
+{% endif %}
+
+<!-- targets against what was reached -->
+{% set tg = deck.targets %}
+{% for page in (tg.pages or [None]) %}
+{% call slide(_("Sales targets, head to head") if deck.head else _("Sales targets"), tg.lede) %}
+{% if page %}
+{% set pair = page.people|length == 2 %}
+<div class="box" style="height: 494px; padding: 22px 26px">
+  <table style="height: 46px">
+    <tr>
+      {% set p = page.people[0] %}
+      <td style="width: 380px">
+        <span class="mini-avatar {{ p.tone }}-soft">{{ p.initials|e }}</span>
+        <span style="font-size: 18px; font-weight: 800; margin-left: 10px; vertical-align: middle">{{ p.name|e }}{% if page.continued %} <span class="muted" style="font-weight: 400">· {{ _("continued")|e }}</span>{% endif %}</span>
+        {% if not page.continued %}<span class="chip {{ p.tone }}-soft" style="margin-left: 14px; vertical-align: middle">{{ p.reached|e }}</span>{% endif %}
+      </td>
+      <td style="text-align: center; vertical-align: middle" class="muted">{{ page.assigned|e }}</td>
+      {% if pair %}
+      {% set q = page.people[1] %}
+      <td class="num" style="width: 380px">
+        {% if not page.continued %}<span class="chip {{ q.tone }}-soft" style="margin-right: 14px; vertical-align: middle">{{ q.reached|e }}</span>{% endif %}
+        <span style="font-size: 18px; font-weight: 800; margin-right: 10px; vertical-align: middle">{{ q.name|e }}</span>
+        <span class="mini-avatar {{ q.tone }}-soft">{{ q.initials|e }}</span>
+      </td>
+      {% endif %}
+    </tr>
+  </table>
+  {% set notes = page.people|selectattr("reason")|list %}
+  {% if notes and not page.continued %}<div class="muted" style="font-size: 13px; margin-top: 4px">{% for p in notes %}{{ p.name|e }}: {{ p.reason|e }}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+  <table class="h2h" style="margin-top: 12px; table-layout: fixed">
+    {% for r in page.rows %}
+    {% set a = r.cells[0] %}
+    <tr>
+      {% if pair %}
+      {% set b = r.cells[1] %}
+      <td class="num" style="width: 112px; padding-right: 12px">{% if a %}{{ a.text|e }} <b class="{{ a.tone }}-ink">{{ a.percent|e }}</b>{% endif %}</td>
+      <td style="width: 360px"><div class="track">{% if a %}{% if a.width %}<div class="fill {{ a.tone }}-fill" style="right: 0; width: {{ [a.width, 4]|max }}%"></div>{% endif %}<div class="pace" style="right: {{ tg.pace }}%"></div>{% endif %}</div></td>
+      <td class="mid">{{ r.label|e }}</td>
+      <td style="width: 360px"><div class="track">{% if b %}{% if b.width %}<div class="fill {{ b.tone }}-fill" style="left: 0; width: {{ [b.width, 4]|max }}%"></div>{% endif %}<div class="pace" style="left: {{ tg.pace }}%"></div>{% endif %}</div></td>
+      <td style="width: 112px; padding-left: 12px; white-space: nowrap">{% if b %}{{ b.text|e }} <b class="{{ b.tone }}-ink">{{ b.percent|e }}</b>{% endif %}</td>
+      {% else %}
+      <td style="width: 260px; color: #4f5f6b">{{ r.label|e }}</td>
+      <td><div class="track">{% if a.width %}<div class="fill {{ a.tone }}-fill" style="left: 0; width: {{ [a.width, 4]|max }}%"></div>{% endif %}<div class="pace" style="left: {{ tg.pace }}%"></div></div></td>
+      <td class="num" style="width: 170px">{{ a.text|e }} <b class="{{ a.tone }}-ink">{{ a.percent|e }}</b></td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </table>
+  <div style="margin-top: 14px; text-align: center">{{ key(tg.key) }}</div>
+</div>
+{% elif deck.errors.targets %}
+<div class="warn-box">{{ deck.errors.targets|e }}</div>
+{% else %}
+<div class="box empty">{{ tg.empty|e }}</div>
 {% endif %}
 {% endcall %}
 {% endfor %}
 
-<!-- meetings and proposals -->
-{% for page in d.tracker_pages %}
-{% call s.slide(d.eyebrow, _("Meeting & proposal tracker"), _("The leads met or sent a proposal this month, with the latest remark on each."), d.foot) %}
-{% if page %}
-<table class="data">
-  <tr>
-    <th style="width: 22%">{{ _("Client")|e }}</th>
-    <th>{{ _("Stage now")|e }}</th>
-    {% if head %}<th>{{ _("Salesperson")|e }}</th>{% endif %}
-    <th class="mid">{{ _("1st meeting")|e }}</th>
-    <th class="mid">{{ _("Proposal sent")|e }}</th>
-    <th style="width: 34%">{{ _("Remarks")|e }}</th>
-  </tr>
-  {% for r in page %}
-  <tr>
-    <td><b>{{ r.organization|e }}</b></td>
-    <td>{{ r.stage|e }}</td>
-    {% if head %}<td>{{ r.owner_name|e }}</td>{% endif %}
-    <td class="mid">{{ s.yes_no(r.first_meeting, yes, no) }}</td>
-    <td class="mid">{{ s.yes_no(r.proposal_sent, yes, no) }}</td>
-    <td class="muted">{{ (r.remark or "—")|e }}</td>
-  </tr>
-  {% endfor %}
-</table>
-{% elif d.errors.tracker %}
-<div class="warn-box">{{ d.errors.tracker|e }}</div>
+<!-- the deal board -->
+{% set bd = deck.board %}
+{% for page in bd.pages %}
+{% set first_page = loop.first %}
+{% call slide(_("Deal board"), bd.lede) %}
+{% if bd.empty %}
+{% if deck.errors.tracker %}<div class="warn-box">{{ deck.errors.tracker|e }}</div>{% else %}<div class="box empty">{{ _("No meeting or proposal this month.")|e }}</div>{% endif %}
 {% else %}
-<div class="card empty">{{ _("No meeting or proposal this month.")|e }}</div>
+<table class="row">
+  <tr>
+    {% for col in bd.columns %}
+    {% if not loop.first %}<td class="gap" style="width: 24px"></td>{% endif %}
+    <td>
+      <table style="height: 50px"><tr>
+        <td style="width: 58px">{{ ibox(col.icon, col.tone, 46, 24) }}</td>
+        <td style="font-size: 18px; font-weight: 700; vertical-align: middle">{{ col.title|e }}</td>
+        <td class="num"><span class="chip {{ col.tone }}-soft" style="padding: 5px 16px">{{ bd.counts[col.key] }}</span></td>
+      </tr></table>
+      {% for card in page[col.key] %}
+      <div class="deal">
+        <table><tr>
+          <td class="name">{{ card.name|e }}</td>
+          <td class="num" style="width: 1%; padding-left: 10px; vertical-align: top"><span class="chip {{ 'bad' if card.lost else col.tone }}-soft">{{ card.stage|e }}</span></td>
+        </tr></table>
+        {% if card.owner %}<div class="muted" style="font-size: 14px; margin-top: 2px">{{ card.owner|e }}</div>{% endif %}
+        <div class="remark{{ ' muted' if not card.remark else '' }}">{{ (card.remark or card.no_remark)|e }}</div>
+      </div>
+      {% endfor %}
+      {% if col.key == "won" and first_page and page.won|length < 2 %}
+      <div class="good-soft" style="border-radius: 18px; margin-top: 14px; padding: 26px 30px; text-align: center; height: {{ 430 - page.won|length * 150 }}px; box-sizing: border-box">
+        <div class="caps" style="color: #4f5f6b; margin-top: {{ 90 if not page.won else 20 }}px">{{ _("Won this month")|e }}</div>
+        <div class="fig good-fig" style="font-size: 44px; margin: 22px 0 6px">{{ bd.won_value|e }}</div>
+        {% if bd.won_worth %}<div class="muted" style="font-size: 13px; margin-bottom: 14px">{{ bd.won_worth|e }}</div>{% endif %}
+        <div style="font-size: 15px; color: #4f5f6b">{{ bd.next|e }}</div>
+      </div>
+      {% endif %}
+    </td>
+    {% endfor %}
+  </tr>
+</table>
 {% endif %}
 {% endcall %}
 {% endfor %}
 
 <!-- what the numbers say -->
-{% for page in d.note_pages %}
-{% call s.slide(d.eyebrow, _("Key observations"), _("What the month's numbers say."), d.foot) %}
-{% for n in page %}
-<table class="note">
+{% set nt = deck.notes %}
+{% for page in nt.pages %}
+{% call slide(_("Key observations & next moves"), _("What the month's numbers say, grouped by how urgent they are.")) %}
+<table class="row">
   <tr>
-    <td class="bar {{ n.tone or '' }}"></td>
-    <td class="text">
-      <div class="tag">{{ d.tone_labels[n.tone]|e }}</div>
-      {{ n.text|e }}
+    {% for grp in nt.groups %}
+    {% if not loop.first %}<td class="gap" style="width: 24px"></td>{% endif %}
+    <td>
+      <div class="box obs" style="padding: 24px 26px">
+        <table><tr>
+          <td style="width: 70px">{{ ibox(grp.icon, grp.tone, 56, 28) }}</td>
+          <td class="{{ grp.tone }}-fig" style="font-size: 26px; font-weight: 800; vertical-align: middle">{{ grp.title|e }}</td>
+        </tr></table>
+        {% if page[grp.key] %}
+        <ul>{% for text in page[grp.key] %}<li>{{ text|e }}</li>{% endfor %}</ul>
+        {% else %}
+        <div class="muted" style="font-size: 16px; margin-top: 22px">{{ _("Nothing here this month.")|e }}</div>
+        {% endif %}
+      </div>
     </td>
+    {% endfor %}
   </tr>
 </table>
-{% endfor %}
+{% if nt.moves and loop.last %}
+<div class="moves">
+  <table><tr>
+    <td style="width: 70px">{{ ibox("arrow-right", "watch", 50, 26) }}</td>
+    <td style="vertical-align: middle"><b style="color: #b85a12; margin-right: 10px">{{ _("Next moves")|e }}</b>{{ nt.moves|join(" · ")|e }}</td>
+  </tr></table>
+</div>
+{% endif %}
 {% endcall %}
 {% endfor %}
 {% endblock %}

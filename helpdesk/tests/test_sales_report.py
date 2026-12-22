@@ -308,9 +308,11 @@ class TestSalesReport(FrappeTestCase):
             [("Client Meeting", 15, 3, 20)],
         )
         deck = api.deck(report, "Sales report")
-        ((card,),) = deck["target_pages"]
-        self.assertEqual(card["assigned"], "Set by Hana Head")
-        self.assertIn("No targets were set", deck["targets_empty"])
+        (page,) = deck["targets"]["pages"]
+        (person,) = page["people"]
+        self.assertEqual(page["assigned"], "Set by Hana Head")
+        self.assertEqual(person["cells"]["Client Meeting"]["text"], "3 / 15")
+        self.assertIn("No targets were set", deck["targets"]["empty"])
 
     def test_a_salesperson_cannot_open_the_head_report(self):
         frappe.set_user(SALES)
@@ -326,20 +328,33 @@ class TestSalesReport(FrappeTestCase):
                 api.build_head(first, 1),
             ):
                 deck = api.deck(report, "Sales report")
-                # a stage's bar is coloured by what it means, not by the ERP site
-                colors = {b["label"]: b["color"] for b in deck["stage_bars"]}
-                self.assertEqual(colors["Not Responding"], api.PLAIN)
-                self.assertEqual(colors["Closed – Won"], api.GOOD)
-                self.assertEqual(colors["Wrong Number"], api.BAD)
-                self.assertEqual(deck["tiles"][0]["value"], 73)
+                # a stage's bar is coloured by what it says about the lead, not by the
+                # ERP site: fresh, moving towards a deal or stuck; lost stages apart
+                stages = deck["stages"]
+                tones = {b["label"]: b["tone"] for b in stages["working"]}
+                self.assertEqual(tones["New Lead"], api.PLAIN)
+                self.assertEqual(tones["Proposal Sent"], api.GOOD)
+                self.assertEqual(tones["Not Responding"], api.WATCH)
+                self.assertNotIn("Closed – Won", tones)
+                self.assertEqual(
+                    {b["label"]: b["tone"] for b in stages["lost"]},
+                    {"Not Interested": api.BAD, "Wrong Number": api.BAD},
+                )
+                self.assertEqual(deck["glance"]["cards"][0]["value"], "73")
+                # the tracker's leads by where they got to
+                (page,) = deck["board"]["pages"]
+                self.assertEqual(
+                    [c["name"] for c in page["met"]], ["Unicorn Coach Works"]
+                )
+                self.assertEqual(
+                    [c["name"] for c in page["sent"]], ["Kesera Interiors"]
+                )
                 html = frappe.render_template(
                     "helpdesk/templates/sales_report_pdf.html",
                     {
                         "title": "Sales report",
-                        "report": report,
                         "deck": deck,
-                        "yes": "Yes",
-                        "no": "No",
+                        "brand": {"name": "TBO", "logo": None},
                         "generated_by": "Hana Head",
                         "generated_on": nowdate(),
                         "auto_print": False,
@@ -347,6 +362,7 @@ class TestSalesReport(FrappeTestCase):
                 )
                 self.assertIn("Leads by stage", html)
                 self.assertIn("Kesera Interiors", html)
+                self.assertEqual("Team performance" in html, report["kind"] == "head")
 
     def test_every_target_is_on_the_slides(self):
         frappe.set_user(HEAD)
@@ -369,16 +385,16 @@ class TestSalesReport(FrappeTestCase):
         }
         with patch.object(api, "team_targets", return_value=[person]):
             deck = api.deck(api.build_head(get_first_day(nowdate()), 1), "Sales")
-        (page,) = deck["target_pages"]
-        first, rest = page
-        # more targets than fit one card go on in a second, which says so
+        first, rest = deck["targets"]["pages"]
+        # more targets than fit one slide go on in a second, which says so
         self.assertEqual(len(first["rows"]), api.TARGET_ROWS)
-        self.assertEqual(rest["full_name"], "Sam Sales (continued)")
+        self.assertEqual((first["continued"], rest["continued"]), (False, True))
         self.assertEqual(
-            [r["label"] for card in page for r in card["rows"]],
+            [r["label"] for page in (first, rest) for r in page["rows"]],
             [f"Target {i}" for i in range(1, 13)],
         )
-        self.assertEqual((first["reached"], rest["reached"]), ("1 reached", ""))
+        self.assertEqual(first["people"][0]["reached"], "1 reached")
+        self.assertEqual(rest["rows"][-1]["cells"][0]["tone"], api.GOOD)
 
 
 class TestReportSlides(FrappeTestCase):
@@ -399,6 +415,12 @@ class TestReportSlides(FrappeTestCase):
     def test_one_part_draws_a_whole_ring(self):
         ring = slides.donut([{"label": "A", "value": 5, "color": "#000"}])
         self.assertTrue(ring["segments"][0]["path"].startswith("M "))
+
+    def test_big_amounts_are_shortened(self):
+        self.assertEqual(slides.short_money(645000, "INR"), "₹6.45L")
+        self.assertEqual(slides.short_money(400000, "INR"), "₹4L")
+        self.assertEqual(slides.short_money(12500000, "INR"), "₹1.25Cr")
+        self.assertEqual(slides.short_money(800, "INR"), slides.whole(800, "INR"))
 
     def test_rows_are_split_into_slides(self):
         self.assertEqual(slides.pages(list(range(5)), 2), [[0, 1], [2, 3], [4]])
