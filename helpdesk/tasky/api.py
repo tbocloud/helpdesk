@@ -146,6 +146,32 @@ def _format_tasks(tasks) -> list[dict]:
     return [_format_task(t, names) for t in tasks]
 
 
+# the board's columns of work still to do; finished ones keep their own order per person
+ACTIVE_COLUMNS = ("Open", "Working", "Pending Review", ON_HOLD)
+
+
+def by_person(tasks: list[dict], by_due: bool = True) -> list[dict]:
+    """Formatted tasks person by person, for a project's Checklist and Board: each
+    person's tasks together, people A-Z by name (a task with several assignees goes
+    under the first, the one its row shows), tasks with no one last. Each person's
+    tasks by due date, soonest first and undated last; `by_due` False keeps the order
+    they came in instead (a finished column's latest first)."""
+
+    def key(task):
+        name = (task.get("assigned_to_name") or task.get("assigned_to") or "").lower()
+        due = str(task.get("due_date") or "") if by_due else ""
+        return (
+            not task.get("assigned_to"),
+            name,
+            task.get("assigned_to") or "",
+            not due,
+            due,
+        )
+
+    # sorted() is stable: ties keep the order they came in
+    return sorted(tasks, key=key)
+
+
 def _format_task(task, hold_names: dict[str, str] | None = None):
     """Normalize a Task dict for frontend consumption.
 
@@ -2005,7 +2031,8 @@ def get_project_dashboard(project: str):
     return {
         "phases": phases,
         "milestones": milestones,
-        "tasks": _format_tasks(tasks),
+        # the Checklist lists them person by person (its unphased and filtered lists)
+        "tasks": by_person(_format_tasks(tasks)),
         # the task names behind each count, for the checklist's tile filter
         "stat_tasks": stat_tasks,
         "stats": {
@@ -2049,7 +2076,8 @@ def get_phase_tasks(project: str, phase: str):
         ],
         order_by="subject asc",
     )
-    return _format_tasks(tasks)
+    # person by person, each one's by due date (subject breaks ties)
+    return by_person(_format_tasks(tasks))
 
 
 @frappe.whitelist()
@@ -2152,6 +2180,11 @@ def get_kanban_tasks(project: str | None = None):
         key=lambda t: (str(t.get("completed_on") or ""), str(t.get("modified"))),
         reverse=True,
     )
+    # a project's board reads person by person: the work to do by due date, the
+    # finished columns latest first within each person. My own board stays as it was.
+    if project:
+        for status, cards in columns.items():
+            columns[status] = by_person(cards, by_due=status in ACTIVE_COLUMNS)
 
     return {"columns": columns}
 
