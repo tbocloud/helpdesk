@@ -454,8 +454,16 @@ def job_row(job: str | None, settings=None):
 APPLICATIONS = (
     {
         "name": "TBO Support",
-        "note": "TBO Support's own AI: triage, drafts, summaries, tasks, chat, and the Copilot assistant's replies to staff (Teams and the TBO Copilot panel, Phase 41).",
-        "purposes": ("triage", "draft", "summary", "task", "chat", "assistant"),
+        "note": "TBO Support's own AI: triage, drafts, summaries, tasks, chat, the Copilot assistant's replies to staff (Teams and the TBO Copilot panel, Phase 41), and the minutes of a Teams meeting drafted from its transcript, in English (docs/meeting-ai-minutes.md).",
+        "purposes": (
+            "triage",
+            "draft",
+            "summary",
+            "task",
+            "chat",
+            "assistant",
+            "minutes",
+        ),
     },
     {
         "name": "Copilot worker",
@@ -499,6 +507,7 @@ DESKTOP_GATEWAY_NAMES = {
 }
 PURPOSE_LABELS = {
     "assistant": "Copilot assistant",
+    "minutes": "Meeting minutes",
     "desktop_simple": "Simple",
     "desktop_medium": "Medium",
     "desktop_hard": "Hard",

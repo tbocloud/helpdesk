@@ -40,6 +40,8 @@ export interface MeetingRow {
   has_minutes: boolean;
   /** held, running or past its start, and no minutes yet: shown in red */
   needs_minutes: boolean;
+  /** a Teams meeting's MOM drafted by AI from its transcript, waiting to be checked and saved */
+  ai_minutes_ready: boolean;
   /** the requested people who haven't approved or rejected: it can't start till they do */
   waiting_for: string[];
   /** views and downloads its minutes: whoever writes them, the people in it, and the people let in */
@@ -82,6 +84,8 @@ export interface MeetingDetail extends MeetingRow {
   is_teams: boolean;
   /** a Meetings Admin, while it is scheduled: approves or rejects for whoever hasn't */
   can_answer_for_others: boolean;
+  /** for whoever writes the minutes: when the AI drafted them, or why it couldn't */
+  ai_minutes_note: string | null;
 }
 
 /** the status as a label and its tone; colour only beside the words */

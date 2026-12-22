@@ -287,6 +287,13 @@ const JOBS = [
     description: __("The chatbot in Teams and the helpdesk, when it comes."),
   },
   {
+    job: "minutes",
+    label: __("Meeting minutes"),
+    description: __(
+      "A Teams meeting's MOM, drafted in English from its transcript."
+    ),
+  },
+  {
     job: "investigate",
     label: __("Copilot: investigate"),
     description: __("Finding a ticket's root cause."),
