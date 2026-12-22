@@ -441,14 +441,24 @@ connection, registry, the setup or none), `set_currency`, `save_source`, `test_s
 
 ## Known limits
 
-- **The company filter needs TBO Smart with `erp_company`** (its hub-leads API v1.47). Until
-  the ERP site has it, a manager of several companies sees all their companies' leads together
-  and the Finance report shows their default company there. Leads with no `company` on the site
-  show under no company once it filters: fill it on older leads.
-- Not filtered by company in TBO Smart: `get_lead`, `get_options`, `get_my_calls`, the people
-  lists of the overview and daily report, `get_hr_data` and `get_project_finance` (the default
-  company). Someone whose only role there can't read Company (e.g. only TBO Management) is refused
-  a company-filtered call.
+- **The company filter needs TBO Smart with `erp_company`** (its hub-leads API v1.47,
+  tbocloud/tbo_smart#204; found missing 2026-12-22). Until the ERP site has it, TBO Smart drops
+  the argument and everyone sees every company's leads (a lead with no `company` passes a User
+  Permission on Company), and the Finance report shows the default company. Leads with no
+  `company` on the site show under no company once it filters; TBO Smart's patch
+  `v1.fill_lead_company` (tbocloud/tbo_smart#205) gives each its owner's one company, else the
+  default sales company (owner's choice, 2026-12-22).
+- **A new lead is never put in a group company** (tbocloud/tbo_smart#208): ERPNext refuses one, and
+  the site's default company is the group. On "All companies" (no `erp_company`) a lead from the
+  Leads page gets its owner's one company, else the default sales company unless it is a group,
+  else TBO Smart refuses it with "Pick the company this lead is for: switch from All companies to
+  one company." A Lead Bank lead gets the company of the region picked on the form.
+- With v1.47 a lead of another company, or with none, doesn't open (403) inside a company.
+  Still not filtered by company in TBO Smart: `get_options`, `get_my_calls`, the people lists of
+  the overview and daily report and its per-person calls and follow-ups, the Business overview's
+  invoices, collections, outstanding and profit, duplicate checks, `get_hr_data` and
+  `get_project_finance` (the default company). Someone whose only role there can't read Company
+  (e.g. only TBO Management) is refused a company-filtered call.
 - **Per-company money on Sales by company is still gone** (advances, to collect, overdue); TBO
   Smart can now split it, but the page doesn't ask yet.
 - **Meta lead ads** go to their project's company (`lead_ads.project_company`); a project with
