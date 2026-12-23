@@ -90,9 +90,9 @@ not, permissions). Settings → Central administration → **Roles & permissions
 
 - **Features** are the menu's pages, by menu id, in sections (`company_roles.SECTIONS`); a few
   menu items share one (Board and Calendar are My work; every HR step is "Hire, work, grow, pay
-  and exit"). Per feature: **Open**, and **Create / Edit / Delete** only where the server checks
-  them (Projects and tasks; Leads create and edit; Company profile edit), else a dash; **Whose
-  records** (their own / the whole company) for Leads and Projects.
+  and exit"). Every feature has **Open**, **Create / Edit / Delete** (greyed out until Open is
+  ticked) and **Whose records** (their own / the whole company). Reports and dashboards have
+  nothing to create, edit or delete, so only Open counts there (the page says so).
 - **Ready-made roles** (`PRESETS`, made with every company and by the `company_roles` and
   `company_job_roles` patches for those before): Company Super Admin, Company Admin, Company
   Manager, Sales Manager, Sales Executive, Sales User, Project Manager, Employee (made from a
@@ -116,6 +116,30 @@ not, permissions). Settings → Central administration → **Roles & permissions
     whatever the Leads teams say), create (`create_lead`), edit (`update_lead`,
     `bulk_update_leads`, `set_stage`, `merge_leads`); Projects and tasks open, create, edit and
     delete (`tasky.permissions`: `project_query`, `task_query`, `company_allows_projects`).
+  - **Every other page's records** (`company_roles.RECORDS`: doctype → the features whose ticks
+    decide, the fields naming whose it is besides its owner). A `"*"` `validate` / `on_trash`
+    doc event (`check_record`) refuses a create, edit or delete the role doesn't tick, or an
+    edit or delete of someone else's record under "their own", whichever API saves it (most
+    save with `ignore_permissions`). It runs only in a person's request, never in a migration,
+    an install, an import or a background job. A `"*"` `has_permission` (`record_has_permission`)
+    and `permission_query_conditions` (`record_query`) keep "their own" to their records in
+    lists and on a record's page. Content's create and edit still mean DM Coordinator (see Job
+    roles), so for Content only delete is checked. Writes made with `frappe.db.set_value`
+    skip doc events, so they aren't checked.
+  - **A page the role doesn't open leaves its records to the hub's other rules**
+    (`opened_ticks`). Ticks decide only once the page is open, so a customer's ticket or a task
+    made from a stand-up still saves for someone whose role hides Tickets or My work, as it
+    did before.
+  - **Pages kept on the ERP site** are checked where the hub calls it (`require_action`):
+    Expenses (`create_expense_claim`, `decide_expense`), Lead bank (`submit_lead`,
+    `reassign_credit`, `save_referral_settings`), Commission (`generate_statements`,
+    `save_commission_plan`, `save_project_commission`), HR steps (`save_hr_doc`,
+    `act_on_hr_doc`, `act_on_hr_record`, `run_hr_doc_method`) and Sales team
+    (`set_member_roles`). Whose records there is the ERP site's own lead and employee rules.
+  - **Ready-made roles and roles saved before** keep working as they did. `all_of` gives every
+    action and the whole company everywhere except Projects' delete and Leads' and Projects'
+    records (`LIMITED_BEFORE`), and the `company_role_actions_everywhere` patch gives saved
+    roles the actions and the whole company's records on the pages that had no such ticks.
   - **The company rule** (`HD Division Member.role`, `company_roles.derived_role`), which every
     other company check reads: editing the company profile makes a Company Admin (sales screens
     only) or a Group Admin; the company's overview pages a Company Manager (with every project) or

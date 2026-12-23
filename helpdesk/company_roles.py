@@ -86,115 +86,115 @@ JOB_ROLES = (
     PRESALES_EXECUTIVE_ROLE,
 )
 
-# the menu's pages by section: (key = the menu item's id, label, what can be set). "o" open,
-# "c" create, "e" edit, "d" delete: only where the server enforces them; "s" whose records.
+# the menu's pages by section: (key = the menu item's id, label). Each can be opened,
+# created in, edited and deleted in, with whose records (their own / the whole company).
 SECTIONS = (
     (
         "Home",
         (
-            ("home", "Home", "o"),
-            ("standup", "Stand-up", "o"),
-            ("scoreboard", "Scoreboard", "o"),
+            ("home", "Home"),
+            ("standup", "Stand-up"),
+            ("scoreboard", "Scoreboard"),
         ),
     ),
     (
         "Work",
         (
-            ("my-work", "My work, board and calendar", "o"),
-            ("in-progress", "In progress", "o"),
-            ("timesheets", "Timesheets", "o"),
-            ("projects", "Projects and tasks", "ocdes"),
-            ("project-status", "Project status", "o"),
-            ("templates", "Project templates", "o"),
-            ("overview", "Team overview", "o"),
-            ("team", "Team workload", "o"),
-            ("adoption", "Adoption", "o"),
-            ("handover", "Handover", "o"),
+            ("my-work", "My work, board and calendar"),
+            ("in-progress", "In progress"),
+            ("timesheets", "Timesheets"),
+            ("projects", "Projects and tasks"),
+            ("project-status", "Project status"),
+            ("templates", "Project templates"),
+            ("overview", "Team overview"),
+            ("team", "Team workload"),
+            ("adoption", "Adoption"),
+            ("handover", "Handover"),
         ),
     ),
     (
         "Meetings",
         (
-            ("all-meetings", "Meetings", "o"),
-            ("meeting-types", "Meeting types", "o"),
+            ("all-meetings", "Meetings"),
+            ("meeting-types", "Meeting types"),
         ),
     ),
     (
         "Support",
         (
-            ("messages", "Messages", "o"),
-            ("tickets", "Tickets", "o"),
-            ("customer-chats", "Customer chats", "o"),
-            ("copilot-board", "Copilot board", "o"),
-            ("ai-models", "AI models", "o"),
-            ("knowledge-base", "Knowledge base", "o"),
-            ("company-knowledge", "Company knowledge", "o"),
+            ("messages", "Messages"),
+            ("tickets", "Tickets"),
+            ("customer-chats", "Customer chats"),
+            ("copilot-board", "Copilot board"),
+            ("ai-models", "AI models"),
+            ("knowledge-base", "Knowledge base"),
+            ("company-knowledge", "Company knowledge"),
         ),
     ),
     (
         "Sales",
         (
-            ("sales-dashboard", "Sales dashboard", "o"),
-            ("my-targets", "My sales targets", "o"),
-            ("todays-calls", "Today's calls", "o"),
-            ("leads", "Leads", "oces"),
-            ("lead-bank", "Add a lead and My leads", "o"),
-            ("lead-checklists", "Checklists", "o"),
-            ("lead-commission", "Commission", "o"),
-            ("weekly-lead-report", "Lead report", "o"),
-            ("sales-employee-report", "Sales report", "o"),
-            ("sales-head-report", "Sales Head report", "o"),
-            ("expenses", "Expenses", "o"),
-            ("sales-team-dashboard", "Team dashboard", "o"),
-            ("leads-overview", "Sales overview", "o"),
-            ("leads-business", "Business", "o"),
-            ("sales-targets", "Assign sales targets and team targets", "o"),
-            ("sales-team", "Sales team", "o"),
-            ("assign-leads", "Assign leads", "o"),
+            ("sales-dashboard", "Sales dashboard"),
+            ("my-targets", "My sales targets"),
+            ("todays-calls", "Today's calls"),
+            ("leads", "Leads"),
+            ("lead-bank", "Add a lead and My leads"),
+            ("lead-checklists", "Checklists"),
+            ("lead-commission", "Commission"),
+            ("weekly-lead-report", "Lead report"),
+            ("sales-employee-report", "Sales report"),
+            ("sales-head-report", "Sales Head report"),
+            ("expenses", "Expenses"),
+            ("sales-team-dashboard", "Team dashboard"),
+            ("leads-overview", "Sales overview"),
+            ("leads-business", "Business"),
+            ("sales-targets", "Assign sales targets and team targets"),
+            ("sales-team", "Sales team"),
+            ("assign-leads", "Assign leads"),
         ),
     ),
     (
         "Content",
         (
-            ("content-calendar", "Content", "oce"),
-            ("content-approval", "Approve posts", "o"),
-            ("performance", "Performance", "o"),
+            ("content-calendar", "Content"),
+            ("content-approval", "Approve posts"),
+            ("performance", "Performance"),
         ),
     ),
     (
         "People and HR",
         (
-            ("customers", "Customers", "o"),
-            ("contacts", "Contacts", "o"),
-            ("hr-dashboard", "HR dashboard", "o"),
-            ("hr-steps", "Hire, work, grow, pay and exit", "o"),
-            ("hr-report", "HR report", "o"),
-            ("hr-recruitment-report", "Recruitment report", "o"),
+            ("customers", "Customers"),
+            ("contacts", "Contacts"),
+            ("hr-dashboard", "HR dashboard"),
+            ("hr-steps", "Hire, work, grow, pay and exit"),
+            ("hr-report", "HR report"),
+            ("hr-recruitment-report", "Recruitment report"),
         ),
     ),
     (
         "Reports",
         (
-            ("divisions", "Companies", "o"),
-            ("business-overview", "Business overview", "o"),
-            ("lead-status", "Lead status", "o"),
-            ("division-reports", "Company reports", "o"),
-            ("dm-report", "Digital Marketing report", "o"),
-            ("finance-report", "Finance report", "o"),
-            ("project-report", "Project report", "o"),
-            ("summaries", "Summaries", "o"),
-            ("customer-report", "Customer report", "o"),
-            ("support-hours", "Support hours", "o"),
+            ("divisions", "Companies"),
+            ("business-overview", "Business overview"),
+            ("lead-status", "Lead status"),
+            ("division-reports", "Company reports"),
+            ("dm-report", "Digital Marketing report"),
+            ("finance-report", "Finance report"),
+            ("project-report", "Project report"),
+            ("summaries", "Summaries"),
+            ("customer-report", "Customer report"),
+            ("support-hours", "Support hours"),
         ),
     ),
     (
         "Settings",
-        (("company-settings", "Company profile, people and teams", "oe"),),
+        (("company-settings", "Company profile, people and teams"),),
     ),
 )
-FEATURES = {
-    key: kinds for _section, features in SECTIONS for key, _label, kinds in features
-}
+FEATURES = {key for _section, features in SECTIONS for key, _label in features}
+# the features a ready-made role limited before every page had every action (`all_of`)
+LIMITED_BEFORE = {"leads", "projects"}
 WORK = {"my-work", "in-progress", "timesheets", "projects", "project-status"}
 OVERVIEW = {"divisions", "business-overview", "lead-status", "division-reports"}
 SALES = {
@@ -279,15 +279,7 @@ def sections() -> list[dict]:
     return [
         {
             "label": _(section),
-            "features": [
-                {
-                    "key": key,
-                    "label": _(label),
-                    "actions": [a for a in ACTIONS if a[0] in kinds],
-                    "scoped": "s" in kinds,
-                }
-                for key, label, kinds in features
-            ],
+            "features": [{"key": key, "label": _(label)} for key, label in features],
         }
         for section, features in SECTIONS
     ]
@@ -328,7 +320,7 @@ def rule_preset_permissions(preset: str, everything: dict) -> dict[str, dict]:
     if preset == DIVISION_MANAGER:
         keys = base | WORK | OVERVIEW | {"overview", "team", "all-meetings"}
         return {k: all_of(k, COMPANY, delete=False) for k in keys} | {
-            "company-settings": {"open": 1, "scope": ""}
+            "company-settings": {"open": 1, "scope": COMPANY}
         }
     if preset == SALES_MANAGER:
         keys = base | WORK | OVERVIEW | SALES | SALES_TEAM | {"all-meetings"}
@@ -353,7 +345,7 @@ def job_preset_permissions(job_role: str) -> dict[str, dict]:
         return {k: all_of(k, OWN) for k in keys}
     perms = dict(employee)
     content = {"content-calendar": all_of("content-calendar", OWN)}
-    content_view = {"content-calendar": {"open": 1, "scope": ""}}
+    content_view = {"content-calendar": {"open": 1, "scope": COMPANY}}
     extra = {
         DM_EMPLOYEE_ROLE: content_view | {"performance": all_of("performance", OWN)},
         CONTENT_TEAM_ROLE: content_view | {"performance": all_of("performance", OWN)},
@@ -389,31 +381,29 @@ def preset_team(preset: str) -> str:
 
 
 def all_of(key: str, scope: str, delete: bool = True) -> dict:
-    kinds = FEATURES[key]
+    """Every action on `key`. Before every page had every action only Projects' delete and
+    Leads' and Projects' records were limited, so a ready-made role limits only those and
+    keeps working as it did: elsewhere the hub's other rules alone decide."""
     return {
         "open": 1,
-        "create": int("c" in kinds),
-        "edit": int("e" in kinds),
-        "delete": int("d" in kinds and delete),
-        "scope": scope if "s" in kinds else "",
+        "create": 1,
+        "edit": 1,
+        "delete": int(delete or key != "projects"),
+        "scope": scope if key in LIMITED_BEFORE else COMPANY,
     }
 
 
 def clean(permissions: dict) -> dict[str, dict]:
-    """`permissions` as a role may hold them: known features only, an action only where
-    the feature has it, nothing without open, a scope only where it applies."""
+    """`permissions` as a role may hold them: known features only, nothing without open,
+    their own records unless the whole company's."""
     out = {}
     for key, value in (permissions or {}).items():
-        kinds = FEATURES.get(key)
-        if not kinds or not value or not frappe.utils.cint(value.get("open")):
+        if key not in FEATURES or not value or not frappe.utils.cint(value.get("open")):
             continue
-        out[key] = {"open": 1, "scope": ""}
+        out[key] = {"open": 1}
         for action in ACTIONS[1:]:
-            out[key][action] = int(
-                action[0] in kinds and bool(frappe.utils.cint(value.get(action)))
-            )
-        if "s" in kinds:
-            out[key]["scope"] = COMPANY if value.get("scope") == COMPANY else OWN
+            out[key][action] = int(bool(frappe.utils.cint(value.get(action))))
+        out[key]["scope"] = COMPANY if value.get("scope") == COMPANY else OWN
     return out
 
 
@@ -579,6 +569,167 @@ def require(feature: str, action: str = "open", user: str | None = None):
         frappe.throw(
             _("Your role in this company doesn't allow that."), frappe.PermissionError
         )
+
+
+# ---------- records ----------
+
+# the hub's records each feature works on: doctype: (the features whose ticks decide,
+# the fields naming whose it is besides its owner, the actions checked)
+# Projects and tasks have their own (`tasky.permissions`: `company_allows_projects`)
+RECORDS = {
+    "Task": (("home", "my-work", "in-progress"), ("_assign",)),
+    "HD Standup": (("standup",), ("user",)),
+    "Timesheet": (("timesheets",), ("employee",)),
+    "HD Project Status Update": (("project-status",), ("written_by",)),
+    "HD Task Template": (("templates",), ()),
+    "HD Employee Handover": (("handover",), ("employee", "default_owner")),
+    "HD Meeting": (("all-meetings",), ("scheduled_by",)),
+    "HD Meeting Type": (("meeting-types",), ()),
+    "HD Chat Conversation": (("messages",), ("lead_owner", "_assign")),
+    "HD Chat Message": (("messages",), ()),
+    "HD Ticket": (("tickets",), ("_assign",)),
+    "HDS Copilot Change Set": (("copilot-board",), ("applied_by",)),
+    "HD Article": (("knowledge-base",), ("author",)),
+    "HD Article Category": (("knowledge-base",), ()),
+    "HD Company Knowledge": (("company-knowledge",), ()),
+    "HD Sales Target": (("my-targets", "sales-targets"), ("employee",)),
+    "HD Lead Checklist": (("lead-checklists",), ()),
+    # Content's create and edit make a DM Coordinator (`job_roles`), whose rules decide
+    # them; writers change their own entries without either
+    "HD Content Post": (
+        ("content-calendar", "content-approval"),
+        ("writer", "designer", "marketer", "video_editor"),
+        ("delete",),
+    ),
+    "HD Content Campaign": (("content-calendar",), (), ("delete",)),
+    "HD Customer": (("customers",), ("ticket_owner", "backup_ticket_owner")),
+    "Contact": (("contacts",), ()),
+    "HD Work Summary": (("summaries",), ()),
+}
+PTYPE_ACTIONS = {"create": "create", "write": "edit", "delete": "delete"}
+
+
+def opened_ticks(features, user: str | None = None) -> list[dict] | None:
+    """The active company role's ticks for those of `features` it opens; None when no
+    company role limits `user` or it opens none of them: a page the role doesn't open
+    leaves its records to the hub's other rules, as before (a customer's ticket, a task
+    made from a stand-up)."""
+    permissions = active_permissions(user)
+    if permissions is None:
+        return None
+    ticks = [permissions[f] for f in features if (permissions.get(f) or {}).get("open")]
+    return ticks or None
+
+
+def allows(features, action: str, user: str | None = None) -> bool:
+    """Whether the company role lets `user` do `action` with the records of `features`."""
+    ticks = opened_ticks(features, user)
+    return ticks is None or any(t.get(action) for t in ticks)
+
+
+def require_action(feature: str, action: str, user: str | None = None):
+    """For the pages whose records live on the ERP site, checked where the hub calls it."""
+    if not allows((feature,), action, user):
+        frappe.throw(
+            _("Your role in this company doesn't allow that."), frappe.PermissionError
+        )
+
+
+def own_only(features, user: str | None = None) -> bool:
+    """Whether the company role shows `user` only their own records of `features`."""
+    ticks = opened_ticks(features, user)
+    return bool(ticks) and all(t.get("scope") == OWN for t in ticks)
+
+
+def is_theirs(doc, fields, user: str) -> bool:
+    if doc.owner == user:
+        return True
+    for field in fields:
+        value = doc.get(field)
+        if field == "_assign":
+            if user in (frappe.parse_json(value) or []):
+                return True
+        elif value and value in (user, employee_of(user)):
+            return True
+    return False
+
+
+def employee_of(user: str) -> str | None:
+    return frappe.db.get_value("Employee", {"user_id": user}, "name", cache=True)
+
+
+def record_problem(doc, action: str, user: str) -> bool:
+    """Whether the company role refuses `user` `action` on `doc`, a record of RECORDS."""
+    features, fields, *checked = RECORDS[doc.doctype]
+    if action in (checked[0] if checked else ACTIONS[1:]) and not allows(
+        features, action, user
+    ):
+        return True
+    return (
+        action != "create"
+        and own_only(features, user)
+        and not is_theirs(doc, fields, user)
+    )
+
+
+def check_record(doc, method=None):
+    """doc_events: a record of RECORDS created, saved or deleted in a request follows the
+    company role's ticks, whichever API saved it (most save with ignore_permissions)."""
+    if doc.doctype not in RECORDS or not checks_records():
+        return
+    action = "delete" if method == "on_trash" else "create" if doc.is_new() else "edit"
+    if record_problem(doc, action, frappe.session.user):
+        frappe.throw(
+            _("Your role in this company doesn't allow that."), frappe.PermissionError
+        )
+
+
+def checks_records() -> bool:
+    """A person's request: never a migration, an install, an import or a background job."""
+    flags = frappe.flags
+    if flags.in_migrate or flags.in_install or flags.in_patch or flags.in_import:
+        return False
+    return bool(getattr(frappe.local, "request", None))
+
+
+def record_has_permission(doc, ptype=None, user=None):
+    """has_permission ("*"): refuses what the company role doesn't allow, else leaves it
+    to the doctype's own rules (None)."""
+    if isinstance(doc, str) or doc.doctype not in RECORDS:
+        return None
+    action = PTYPE_ACTIONS.get(ptype or "read", "open")
+    user = user or frappe.session.user
+    if action == "open":
+        features, fields, *_rest = RECORDS[doc.doctype]
+        return (
+            False
+            if own_only(features, user) and not is_theirs(doc, fields, user)
+            else None
+        )
+    return False if record_problem(doc, action, user) else None
+
+
+def record_query(user=None, doctype=None) -> str | None:
+    """permission_query_conditions ("*"): only their own records where the role says so."""
+    if doctype not in RECORDS:
+        return None
+    user = user or frappe.session.user
+    features, fields, *_rest = RECORDS[doctype]
+    if not own_only(features, user):
+        return None
+    table = f"`tab{doctype}`"
+    u = frappe.db.escape(user)
+    mine = [f"{table}.`owner` = {u}"]
+    employee = employee_of(user)
+    for field in fields:
+        if field == "_assign":
+            mine.append(
+                f"{table}.`_assign` like {frappe.db.escape(f'%{frappe.as_json(user)}%')}"
+            )
+        else:
+            names = [u] + ([frappe.db.escape(employee)] if employee else [])
+            mine.append(f"{table}.`{field}` in ({', '.join(names)})")
+    return "(" + " or ".join(mine) + ")"
 
 
 def scope(feature: str, user: str | None = None) -> str | None:

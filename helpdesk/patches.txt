@@ -119,3 +119,4 @@ helpdesk.patches.v16_0_3.companies_on_one_erp_site
 helpdesk.patches.v16_0_3.company_roles
 helpdesk.patches.v16_0_3.company_job_roles
 helpdesk.patches.v16_0_3.company_on_records
+helpdesk.patches.v16_0_3.company_role_actions_everywhere

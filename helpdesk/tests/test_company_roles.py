@@ -6,10 +6,11 @@ from helpdesk import company_roles, content_team, divisions, sales_team
 from helpdesk.api import company_roles as roles_api
 from helpdesk.api import departments
 from helpdesk.api import divisions as divisions_api
-from helpdesk.api import employee_onboarding
+from helpdesk.api import employee_onboarding, expenses
 from helpdesk.integrations.crm import leads
 from helpdesk.integrations.crm.client import CRMClient
 from helpdesk.patches.v16_0_3 import company_job_roles as job_roles_patch
+from helpdesk.patches.v16_0_3 import company_role_actions_everywhere as actions_patch
 from helpdesk.tasky import permissions
 from helpdesk.test_utils import FakeCRM
 from helpdesk.test_utils import company_member as member
@@ -33,6 +34,10 @@ class CompanyRolesCase(DivisionCase):
         client = patch.object(CRMClient, "from_settings", lambda *a, **k: self.erp)
         client.start()
         self.addCleanup(client.stop)
+
+    def limit_ann(self, permissions: dict):
+        employee = role_named("IND", "Employee")
+        roles_api.save_role("IND", "Employee", permissions, name=employee)
 
     def erp_roles(self, user):
         return {r["role"] for r in self.erp.users[user]["roles"]}
@@ -139,10 +144,6 @@ class TestChangingRoles(CompanyRolesCase):
 
 
 class TestWhatARoleOpens(CompanyRolesCase):
-    def limit_ann(self, permissions: dict):
-        employee = role_named("IND", "Employee")
-        roles_api.save_role("IND", "Employee", permissions, name=employee)
-
     def test_the_app_gets_the_active_companys_permissions(self):
         self.assertIn("projects", company_roles.active_permissions(ANN))
         self.assertIsNone(company_roles.active_permissions("Administrator"))
@@ -161,6 +162,70 @@ class TestWhatARoleOpens(CompanyRolesCase):
         frappe.set_user(ANN)
         with self.assertRaises(frappe.PermissionError):
             company_roles.require("leads", "create")
+
+
+class TestWhatARoleDoes(CompanyRolesCase):
+    """Create, edit, delete and whose records, on every page."""
+
+    def test_a_missing_tick_refuses_that_action(self):
+        self.limit_ann({"meeting-types": {"open": 1, "create": 1, "scope": "company"}})
+        doc = frappe.get_doc({"doctype": "HD Meeting Type", "owner": ANN})
+        self.assertFalse(company_roles.record_problem(doc, "create", ANN))
+        self.assertTrue(company_roles.record_problem(doc, "edit", ANN))
+        self.assertTrue(company_roles.record_problem(doc, "delete", ANN))
+
+    def test_their_own_records_only(self):
+        self.limit_ann({"meeting-types": {"open": 1, "edit": 1, "scope": "own"}})
+        mine = frappe.get_doc({"doctype": "HD Meeting Type", "owner": ANN})
+        bobs = frappe.get_doc({"doctype": "HD Meeting Type", "owner": BOB})
+        self.assertFalse(company_roles.record_problem(mine, "edit", ANN))
+        self.assertTrue(company_roles.record_problem(bobs, "edit", ANN))
+        self.assertFalse(company_roles.record_has_permission(bobs, "read", ANN))
+        self.assertIn(
+            "`owner` =", company_roles.record_query(ANN, doctype="HD Meeting Type")
+        )
+
+    def test_a_page_the_role_doesnt_open_leaves_its_records_to_the_other_rules(self):
+        self.limit_ann({"home": {"open": 1}})
+        bobs = frappe.get_doc({"doctype": "HD Meeting Type", "owner": BOB})
+        self.assertFalse(company_roles.record_problem(bobs, "delete", ANN))
+        self.assertIsNone(company_roles.record_query(ANN, doctype="HD Meeting Type"))
+
+    def test_a_save_in_a_request_is_checked_whatever_saves_it(self):
+        self.limit_ann({"meeting-types": {"open": 1, "scope": "company"}})
+        frappe.set_user(ANN)
+        doc = frappe.get_doc({"doctype": "HD Meeting Type"})
+        with patch.object(company_roles, "checks_records", return_value=True):
+            with self.assertRaises(frappe.PermissionError):
+                company_roles.check_record(doc, "validate")
+
+    def test_pages_on_the_erp_site_check_their_ticks(self):
+        self.limit_ann({"expenses": {"open": 1, "scope": "own"}})
+        frappe.set_user(ANN)
+        with self.assertRaises(frappe.PermissionError):
+            expenses.create_expense_claim("Travel", 10, "2026-12-01")
+
+    def test_a_ready_made_role_limits_only_what_it_limited_before(self):
+        perms = company_roles.preset_permissions(divisions.EMPLOYEE)
+        self.assertEqual(
+            perms["timesheets"],
+            {"open": 1, "create": 1, "edit": 1, "delete": 1, "scope": "company"},
+        )
+        self.assertEqual(perms["projects"]["delete"], 0)
+        self.assertEqual(perms["projects"]["scope"], "own")
+
+    def test_the_patch_keeps_a_saved_role_working(self):
+        employee = role_named("IND", "Employee")
+        frappe.db.set_value(
+            company_roles.PERMISSION,
+            {"parent": employee, "feature": "timesheets"},
+            {"can_create": 0, "can_edit": 0, "can_delete": 0, "scope": ""},
+        )
+        actions_patch.execute()
+        self.assertEqual(
+            company_roles.role_permissions(employee)["timesheets"],
+            {"open": 1, "create": 1, "edit": 1, "delete": 1, "scope": "company"},
+        )
 
 
 class TestJobRoles(CompanyRolesCase):
