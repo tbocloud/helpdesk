@@ -2003,6 +2003,35 @@ def make_error_log(title: str, at=None, test_case=None):
     return doc
 
 
+def make_meeting_type(
+    name: str,
+    approver: str | None = None,
+    branches: list[tuple[str, str]] | None = None,
+    duration: int = 30,
+) -> str:
+    """An HD Meeting Type (replaced if it exists) with its `approver` and `branches`,
+    each (branch, approver)."""
+    if frappe.db.exists("HD Meeting Type", name):
+        frappe.db.delete("HD Meeting Type Branch", {"parent": name})
+        frappe.db.delete("HD Meeting Type", name)
+    return (
+        frappe.get_doc(
+            {
+                "doctype": "HD Meeting Type",
+                "meeting_type": name,
+                "default_duration": duration,
+                "approver": approver,
+                "branches": [
+                    {"branch": branch, "approver": user}
+                    for branch, user in branches or []
+                ],
+            }
+        )
+        .insert(ignore_permissions=True)
+        .name
+    )
+
+
 def enable_teams_meetings(**values):
     """Turns on HD Meeting Settings with a dummy Microsoft Connected App (no real Graph call)."""
     app_name = "Test Microsoft Graph"

@@ -183,8 +183,10 @@ function when(m: MeetingRow) {
     ? __("Today")
     : start.isSame(dayjs().add(1, "day"), "day")
     ? __("Tomorrow")
-    : start.format("ddd D MMM");
-  return `${day}, ${start.format("HH:mm")}–${dayjs(m.ends_on).format("HH:mm")}`;
+    : start.format("ddd D MMM YYYY");
+  return `${day}, ${start.format("h:mm A")} – ${dayjs(m.ends_on).format(
+    "h:mm A"
+  )}`;
 }
 
 // replies come from Outlook every 15 minutes

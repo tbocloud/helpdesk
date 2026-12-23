@@ -13,6 +13,7 @@ from frappe.utils import (
     escape_html,
     format_datetime,
     get_datetime,
+    get_fullname,
     now_datetime,
     validate_email_address,
 )
@@ -35,6 +36,13 @@ REQUESTED = "Requested"
 ACCEPTED = "Accepted"
 DECLINED = "Declined"
 NO_REPLY = "No reply"
+# a meeting whose type (or branch) has an approver waits for them before it starts
+PENDING = "Pending"
+APPROVED = "Approved"
+REJECTED = "Rejected"
+# times as people read them here: 3:30 PM, not 15:30
+TIME = "h:mm a"
+DATE_TIME = "EEE d MMM yyyy, h:mm a"
 # how early the organizer may press Start
 START_EARLY = 15
 TEAMS = "Microsoft Teams"
@@ -163,11 +171,17 @@ class HDMeeting(Document):
                     "Waiting for {0} to approve or reject the meeting. A Meetings Admin can answer for them."
                 ).format(", ".join(a.full_name or a.email for a in waiting))
             )
+        if self.approval_status == PENDING:
+            frappe.throw(
+                _(
+                    "Waiting for {0} to approve the meeting. A Meetings Admin can answer for them."
+                ).format(get_fullname(self.approver))
+            )
         now = now_datetime()
         if now < add_to_date(get_datetime(self.starts_on), minutes=-START_EARLY):
             frappe.throw(
                 _("The meeting can be started from {0} minutes before {1}.").format(
-                    START_EARLY, format_datetime(self.starts_on, "HH:mm")
+                    START_EARLY, format_datetime(self.starts_on, TIME)
                 )
             )
         self.status = IN_PROGRESS
@@ -286,9 +300,7 @@ class HDMeeting(Document):
                 self.reset_reminders()
                 changes.append(_("moved to {0}").format(self.when_label()))
             else:
-                changes.append(
-                    _("now ends at {0}").format(format_datetime(end, "HH:mm"))
-                )
+                changes.append(_("now ends at {0}").format(format_datetime(end, TIME)))
         replies_changed = self.take_replies(event.get("attendees") or [])
         return changes, bool(changes) or replies_changed
 
@@ -345,6 +357,68 @@ class HDMeeting(Document):
         subject = frappe.db.get_value("Task", self.reference_name, "subject")
         return _("TBO Support task {0}: {1}").format(self.reference_name, subject)
 
+    # --- approval by its type's (or branch's) approver ---
+
+    def require_approval(self, approver: str | None) -> bool:
+        """Whose approval the meeting needs (`approval_route` of its type): pending with
+        them, approved at once when they scheduled it themselves, none without an
+        approver. Returns whether they are to be asked (`ask_approval`, once saved).
+        The caller saves."""
+        self.approver = approver or None
+        self.approval_by = None
+        self.approval_on = None
+        if not approver:
+            self.approval_status = ""
+            return False
+        if approver == self.scheduled_by:
+            self.approval_status = APPROVED
+            self.approval_by = approver
+            self.approval_on = now_datetime()
+            return False
+        self.approval_status = PENDING
+        return True
+
+    def ask_approval(self):
+        """A note in TBO Support (and on their phone) and an email to the approver,
+        with when the meeting is."""
+        if not self.approver:
+            return
+        message = _(
+            "{0} asks you to approve a meeting on {1}: {2}. Approve or reject it in TBO Support."
+        ).format(
+            get_fullname(self.scheduled_by) if self.scheduled_by else _("Someone"),
+            self.when_label(),
+            self.subject,
+        )
+        notify_users(
+            [self.approver],
+            self.doctype,
+            self.name,
+            message,
+            chat_or_email=False,
+            once=False,
+        )
+        self.send_email(
+            [frappe.db.get_value("User", self.approver, "email")],
+            _("Approval needed: {0} on {1}").format(self.subject, self.when_label()),
+            message,
+            "Meeting approval request not emailed",
+        )
+
+    def answer_approval(self, approved: bool, reason: str = ""):
+        """The approver (or a Meetings Admin for them) approves the meeting, or rejects
+        it, which cancels it (in Outlook too) with the reason. The caller saves."""
+        if self.status != SCHEDULED or self.approval_status != PENDING:
+            frappe.throw(_("This meeting isn't waiting for approval."))
+        me = frappe.session.user
+        self.approval_status = APPROVED if approved else REJECTED
+        self.approval_by = me
+        self.approval_on = now_datetime()
+        if not approved:
+            self.cancel_in_teams(
+                _("Rejected by {0}: {1}").format(get_fullname(me), reason)
+            )
+
     # --- notes and reminders ---
 
     def note_on_reference(self, text: str):
@@ -373,7 +447,11 @@ class HDMeeting(Document):
             )
 
     def when_label(self) -> str:
-        return format_datetime(self.starts_on, "d MMM, HH:mm")
+        """Its date and time, start to end: "Wed 23 Dec 2026, 3:00 PM – 3:30 PM"."""
+        return "{0} – {1}".format(
+            format_datetime(self.starts_on, DATE_TIME),
+            format_datetime(self.ends_on, TIME),
+        )
 
     def staff_users(self, attending_only: bool = False) -> list[str]:
         """The TBO staff invited, and whoever scheduled it; `attending_only` leaves out
@@ -399,7 +477,7 @@ class HDMeeting(Document):
         """Reminds the TBO staff in the meeting (the organizer has their own): a note in
         TBO Support and on their phones, and an email with the meeting's details and
         its Teams link, sent at once. The caller saves."""
-        at = format_datetime(self.starts_on, "HH:mm")
+        at = format_datetime(self.starts_on, TIME)
         message = _("Meeting at {0}: {1}").format(at, self.subject)
         if self.join_url:
             message += " " + _("Join: {0}").format(self.join_url)
@@ -429,10 +507,10 @@ class HDMeeting(Document):
         """The caller saves."""
         self.email_organizer(
             _("Reminder: {0} at {1}").format(
-                self.subject, format_datetime(self.starts_on, "HH:mm")
+                self.subject, format_datetime(self.starts_on, TIME)
             ),
             _("Your meeting starts at {0}.").format(
-                format_datetime(self.starts_on, "HH:mm")
+                format_datetime(self.starts_on, TIME)
             ),
         )
         self.organizer_reminder_sent = 1
@@ -450,7 +528,7 @@ class HDMeeting(Document):
 
     def remind_organizer_overrun(self):
         """The meeting passed its end without being stopped; the caller saves."""
-        end = format_datetime(self.ends_on, "HH:mm")
+        end = format_datetime(self.ends_on, TIME)
         if self.status == IN_PROGRESS:
             subject = _("Still running: {0}").format(self.subject)
             intro = _(
@@ -557,14 +635,10 @@ class HDMeeting(Document):
 
     def email_body(self, intro: str, extra_html: str = "") -> str:
         rows = [
-            (
-                _("When"),
-                "{0} – {1}".format(
-                    format_datetime(self.starts_on, "EEE d MMM yyyy, HH:mm"),
-                    format_datetime(self.ends_on, "HH:mm"),
-                ),
-            ),
+            (_("When"), self.when_label()),
             (_("Type"), self.meeting_type),
+            (_("Branch"), self.branch),
+            (_("Approver"), self.approver and get_fullname(self.approver)),
             (_("Client"), self.client),
             (_("People"), ", ".join(a.full_name or a.email for a in self.attendees)),
             (_("Agenda"), self.agenda),
@@ -614,6 +688,28 @@ def is_unanswered(row) -> bool:
 def is_attending(row) -> bool:
     """In the meeting: assigned to it, or requested and approved."""
     return (row.get("role") or ASSIGNED) != REQUESTED or row.get("response") == ACCEPTED
+
+
+def timing(meeting) -> dict:
+    """How long a meeting was planned for, how long it has run (to now while it is in
+    progress; None before it starts or once cancelled), and the extra minutes beyond
+    its planned length, shown in red. A meeting started late but held for its length
+    took no extra time."""
+    planned = _minutes(meeting.starts_on, meeting.ends_on)
+    ran = None
+    if meeting.started_at and meeting.status == IN_PROGRESS:
+        ran = _minutes(meeting.started_at, now_datetime())
+    elif meeting.started_at and meeting.completed_at and meeting.status == COMPLETED:
+        ran = _minutes(meeting.started_at, meeting.completed_at)
+    return {
+        "planned_minutes": planned,
+        "actual_minutes": ran,
+        "extra_minutes": max(ran - planned, 0) if ran is not None else 0,
+    }
+
+
+def _minutes(start, end) -> int:
+    return max(int((get_datetime(end) - get_datetime(start)).total_seconds() // 60), 0)
 
 
 def people_in_meetings(starts_on, ends_on, exclude: str | None = None) -> dict:
@@ -819,6 +915,7 @@ def permission_query(user: str | None = None) -> str | None:
     meeting = "`tabHD Meeting`"
     theirs = [
         f"{meeting}.`scheduled_by` = {frappe.db.escape(user)}",
+        f"{meeting}.`approver` = {frappe.db.escape(user)}",
         f"{meeting}.`name` in (select `parent` from `tabHD Meeting Attendee` "
         f"where `parenttype` = 'HD Meeting' and `email` = {frappe.db.escape(email)})",
     ]

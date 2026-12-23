@@ -37,7 +37,7 @@
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
         <!-- the cards: a count each, and pressing one narrows the list to it -->
         <div
-          class="grid grid-cols-3 gap-2 sm:gap-4 lg:grid-cols-5"
+          class="grid grid-cols-3 gap-2 sm:gap-4 lg:grid-cols-6"
           role="group"
           :aria-label="__('Meeting summary')"
         >
@@ -60,7 +60,7 @@
             :loading="!board.data"
             :pressed="view === card.view"
             :aria-controls="listId"
-            @click="toggleView(card.view)"
+            @click="selectView(card.view)"
           />
         </div>
 
@@ -184,6 +184,15 @@
                 :label="__('Clear filters')"
                 @click="clearFilters"
               />
+              <!-- a Meetings Admin takes every MOM listed here, as filtered, in one PDF -->
+              <Button
+                v-if="auth.isMeetingsAdmin"
+                class="sm:ml-auto"
+                :label="__('Download all MOMs')"
+                :icon-left="LucideDownload"
+                :loading="downloadingAll"
+                @click="downloadAll"
+              />
             </div>
           </div>
 
@@ -273,11 +282,12 @@
                     <div
                       class="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-start md:gap-4"
                     >
+                      <!-- every meeting says its date, not only its time -->
                       <p
-                        class="shrink-0 pt-1 font-mono text-sm tabular-nums text-ink-gray-7 md:w-28"
+                        class="shrink-0 pt-1 font-mono text-sm tabular-nums text-ink-gray-7 md:w-44"
                       >
-                        <span v-if="!byDay" class="block text-ink-gray-5">
-                          {{ dayjs(m.starts_on).format("D MMM") }}
+                        <span class="block text-ink-gray-5">
+                          {{ dayjs(m.starts_on).format("ddd, D MMM YYYY") }}
                         </span>
                         {{ timeRange(m) }}
                       </p>
@@ -300,7 +310,10 @@
                             v-if="m.meeting_type"
                             class="rounded px-1.5 text-2xs text-ink-gray-7 ring-1 ring-inset ring-outline-gray-3"
                           >
-                            {{ m.meeting_type }}
+                            {{ m.meeting_type
+                            }}<template v-if="m.branch">
+                              · {{ m.branch }}</template
+                            >
                           </span>
                           <span v-if="m.client" class="flex items-center gap-1">
                             <LucideBuilding2
@@ -339,6 +352,21 @@
                           {{ __("{0} people", String(m.attendees.length)) }}
                         </span>
                       </span>
+                      <MeetingTimeTaken :meeting="m" />
+                      <span
+                        v-if="
+                          m.approval_status === 'Pending' &&
+                          !m.needs_my_approval &&
+                          m.status === 'Scheduled'
+                        "
+                        class="rounded px-1.5 py-0.5 text-2xs font-medium"
+                        :class="BADGE_CLASSES.warning"
+                        :title="
+                          __('Waiting for {0} to approve it', m.approver_name)
+                        "
+                      >
+                        {{ __("Awaiting approval · {0}", m.approver_name) }}
+                      </span>
                       <span
                         v-if="m.needs_minutes"
                         class="rounded px-1.5 py-0.5 text-2xs font-medium"
@@ -362,13 +390,13 @@
                       <span
                         class="rounded px-1.5 py-0.5 text-2xs font-medium"
                         :class="
-                          needsMyReply(m)
+                          needsMyAnswer(m)
                             ? BADGE_CLASSES.warning
                             : BADGE_CLASSES[statusBadge(m.status).tone]
                         "
                       >
                         {{
-                          needsMyReply(m)
+                          needsMyAnswer(m)
                             ? __("Approval needed")
                             : statusBadge(m.status).label
                         }}
@@ -436,7 +464,7 @@
                         </Button>
                       </template>
                       <Button
-                        v-else-if="needsMyReply(m)"
+                        v-else-if="needsMyAnswer(m)"
                         size="sm"
                         :label="__('Approve or reject')"
                         @click="openMeeting(m.name)"
@@ -520,6 +548,7 @@ import CancelMeetingDialog from "@/components/meetings/CancelMeetingDialog.vue";
 import DeleteMeetingDialog from "@/components/meetings/DeleteMeetingDialog.vue";
 import { useAuthStore } from "@/stores/auth";
 import MeetingDetailDialog from "@/components/meetings/MeetingDetailDialog.vue";
+import MeetingTimeTaken from "@/components/meetings/MeetingTimeTaken.vue";
 import MinutesDialog from "@/components/meetings/MinutesDialog.vue";
 import LeadChecklistDialog from "@/pages/leads/LeadChecklistDialog.vue";
 import TeamMeetingDialog from "@/components/meetings/TeamMeetingDialog.vue";
@@ -530,6 +559,7 @@ import {
   download,
   meetingAction,
   minutesUrl,
+  needsMyAnswer,
   needsMyReply,
   statusBadge,
   timeRange,
@@ -554,6 +584,7 @@ import { computed, reactive, ref, useId, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideCalendarCheck from "~icons/lucide/calendar-check";
+import LucideCalendarDays from "~icons/lucide/calendar-days";
 import LucideCalendarClock from "~icons/lucide/calendar-clock";
 import LucideCalendarRange from "~icons/lucide/calendar-range";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
@@ -589,6 +620,14 @@ const route = useRoute();
 const router = useRouter();
 
 const cards = [
+  // every meeting, whatever its date or status
+  {
+    view: "all" as View,
+    label: __("All meetings"),
+    sub: __("Every meeting"),
+    icon: LucideCalendarDays,
+    tone: "neutral" as const,
+  },
   // held, or past their start, with no minutes yet: red while there are any
   {
     view: "no_mom" as View,
@@ -640,9 +679,10 @@ const filters = reactive({
   sort: "date_asc" as Sort,
 });
 
-/** pressing the card that is on shows every meeting again */
-function toggleView(next: View) {
-  view.value = view.value === next ? "all" : next;
+/** pressing a card shows its meetings; pressing the one that is on keeps it on (it
+ * used to fall back to every meeting, which read as Today showing the wrong ones) */
+function selectView(next: View) {
+  view.value = next;
   // what was held reads latest first; what is coming, soonest first
   if (filters.sort.startsWith("date"))
     filters.sort = ["completed", "previous", "no_mom", "all"].includes(
@@ -702,7 +742,9 @@ const board = createResource({
   onError() {},
 });
 
+// an older answer must not land over a newer one (a quick card or filter change)
 function reload() {
+  board.abort();
   board.reload();
 }
 
@@ -739,6 +781,50 @@ const viewLabel = computed(
     cards.find((c) => c.view === view.value)?.label ??
     (view.value === "cancelled" ? __("Cancelled") : __("All meetings"))
 );
+
+// --- every MOM listed, as filtered, in one PDF (Meetings Admin) ---
+
+const downloadingAll = ref(false);
+
+async function downloadAll() {
+  downloadingAll.value = true;
+  try {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params()))
+      if (key !== "start" && value !== null) query.set(key, String(value));
+    const res = await fetch(
+      `/api/method/helpdesk.api.meetings.download_all_minutes?${query}`
+    );
+    if (!res.ok)
+      throw new Error(serverMessage(await res.json().catch(() => null)));
+    const file = /filename="?([^";]+)"?/.exec(
+      res.headers.get("Content-Disposition") || ""
+    )?.[1];
+    const url = URL.createObjectURL(await res.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file || "MOMs.pdf";
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    toast.error(errorText(err, __("Couldn't download the MOMs.")));
+  } finally {
+    downloadingAll.value = false;
+  }
+}
+
+/** the message Frappe sent with a refused request */
+function serverMessage(body: { _server_messages?: string } | null) {
+  try {
+    const messages: string[] = JSON.parse(body?._server_messages || "[]");
+    return messages
+      .map((m) => JSON.parse(m).message as string)
+      .join(" ")
+      .replace(/<[^>]+>/g, "");
+  } catch {
+    return "";
+  }
+}
 
 /** pressing the type that is on shows every type again */
 function toggleType(type: string) {

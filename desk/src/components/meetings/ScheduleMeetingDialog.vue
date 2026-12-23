@@ -91,6 +91,7 @@
             v-model="form.date"
             type="date"
             :label="__('Date')"
+            :min="dayjs().format('YYYY-MM-DD')"
             required
           />
           <TextInput
@@ -108,6 +109,13 @@
           :options="durationOptions"
         />
       </div>
+      <p v-if="inPast" role="alert" class="-mt-2 text-xs text-danger">
+        {{
+          __(
+            "A meeting can't be scheduled in the past. Pick a time from now on, today or a later date."
+          )
+        }}
+      </p>
 
       <fieldset class="flex flex-col gap-2">
         <legend class="mb-1.5 text-xs text-ink-gray-5">
@@ -385,11 +393,26 @@ const errorMessage = computed(() =>
     : errorText(schedule.error, __("Couldn't schedule the meeting."))
 );
 
+// as the server's PAST_GRACE: a few minutes behind now is let through
+const PAST_GRACE = 15;
+
+/** a later meeting whose time is already gone */
+const inPast = computed(
+  () =>
+    mode.value === "later" &&
+    !!form.date &&
+    !!form.time &&
+    dayjs(`${form.date} ${form.time}`).isBefore(
+      dayjs().subtract(PAST_GRACE, "minute")
+    )
+);
+
 const canSubmit = computed(
   () =>
     !!form.subject.trim() &&
     form.attendees.length > 0 &&
     (mode.value === "now" || (!!form.date && !!form.time)) &&
+    !inPast.value &&
     !busy.value
 );
 
