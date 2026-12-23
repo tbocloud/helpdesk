@@ -193,8 +193,8 @@ class Deck:
     ):
         """`tiles`: {label, value, sub?, tone?, chip?, split?}, `per_row` to a row;
         `chip` a change beside the value ({text, tone}), `split` the value's parts under
-        it ({label, value, color, chip?}); `chart` an optional {title, kind, data} card
-        under them."""
+        it ({label, value, color, chip?}); `chart` an optional {title, kind, data,
+        height?} card under them."""
         for i, tile in enumerate(tiles):
             tile.setdefault("sub", "")
             tile["accent"] = TONE_COLORS[tile["tone"]] if tile.get("tone") else color(i)

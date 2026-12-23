@@ -108,6 +108,8 @@ export interface NavItem {
   /** Business overview and Division reports: Super Admins and division managers */
   divisionOverviewOnly?: boolean;
   hrReportOnly?: boolean;
+  /** the CEO report: admins and Agent Managers */
+  ceoReportOnly?: boolean;
   financeReportOnly?: boolean;
   /** the Sales Head report: Sales Heads, Sales Managers and whoever sets targets */
   salesHeadReportOnly?: boolean;
@@ -741,6 +743,14 @@ export const agentNavAreas: NavArea[] = [
     groups: [
       {
         items: [
+          // every department's month on one page (docs/ceo-report.md)
+          {
+            id: "ceo-report",
+            label: __("CEO report"),
+            icon: LucideBriefcaseBusiness,
+            to: "CeoReport",
+            ceoReportOnly: true,
+          },
           // across divisions (docs/companies.md)
           {
             id: "divisions",

@@ -69,6 +69,8 @@ export interface Tracker {
 export interface Observation {
   text: string;
   tone: Exclude<Tone, "neutral" | "info"> | null;
+  /** the department it is about (the CEO report) */
+  source?: string;
 }
 
 interface Report {

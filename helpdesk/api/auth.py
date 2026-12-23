@@ -4,6 +4,7 @@ from helpdesk import chat_messages, company_knowledge
 from helpdesk.adoption import can_see_adoption
 from helpdesk.api import customer_chats
 from helpdesk.api.dm_report import can_see_report as can_see_dm_report
+from helpdesk.api.ceo_report import can_see_report as can_see_ceo_report
 from helpdesk.api.finance_report import can_see_report as can_see_finance_report
 from helpdesk.api.hr_report import can_see_report as can_see_hr_report
 from helpdesk.api.meetings import is_meetings_admin
@@ -125,6 +126,8 @@ def get_user():
         # docs/finance-monthly-report.md)
         "can_see_hr_report": can_see_hr_report(current_user),
         "can_see_finance_report": can_see_finance_report(current_user),
+        # every department's month on one page (docs/ceo-report.md)
+        "can_see_ceo_report": can_see_ceo_report(current_user),
         # the Sales Head report (docs/sales-reports.md); the Sales Employee report
         # follows Leads
         "can_see_sales_head_report": can_see_sales_head_report(current_user),
