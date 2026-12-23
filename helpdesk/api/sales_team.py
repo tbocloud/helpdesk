@@ -26,7 +26,7 @@ def get_team() -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def set_member_roles(user: str, roles) -> list[str]:
+def set_member_roles(user: str, roles: str | list) -> list[str]:
     """Gives `user` exactly these team roles (adding them to the team); an empty list
     removes them from it. Returns the team roles they now hold."""
     require_sales_head()

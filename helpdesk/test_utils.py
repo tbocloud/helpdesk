@@ -8773,3 +8773,14 @@ def make_project_finance(hub_project: str, amount: float, paid: float, due) -> d
             }
         },
     }
+
+
+def frappe_16_controller_check(doc, ptype, user=None, debug=False) -> bool:
+    """Frappe 16's `has_controller_permissions`, for tests on Frappe 15: every has_permission
+    hook of the doctype and of "*" is asked, and any falsy answer (None too) refuses."""
+    hooks = frappe.get_hooks("has_permission")
+    methods = hooks.get(doc.doctype, []) + hooks.get("*", [])
+    return all(
+        frappe.call(method, doc=doc, ptype=ptype, user=user)
+        for method in reversed(methods)
+    )

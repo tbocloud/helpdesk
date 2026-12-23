@@ -124,6 +124,15 @@ not, permissions). Settings → Central administration → **Roles & permissions
       resources, `frappe.client`, a plain `insert()` / `save()` / `delete_doc`, `has_permission`
       calls) refuse what the role doesn't tick, and "their own" keeps lists and record pages to
       their records.
+      When the role doesn't object it answers `NO_OBJECTION`: `None` on Frappe 15, which takes
+      the first hook's True or False and skips the rest (this `"*"` hook is asked first), and
+      `True` on Frappe 16, which asks every hook and refuses on any falsy answer (`None` there
+      refused every record to everyone but Administrator).
+    - A refusal says why (`refused`, `not_allowed_by_role`): Frappe shows the reason above its
+      own "Not allowed via controller permission check", naming the company and the page's
+      box, e.g. "Your role in India doesn't allow editing on the Projects page". Tasky's
+      project and task rules give theirs too (another company, a hidden department, not
+      assigned).
     - `require_record(doc, action)` in each page's own endpoints that save with
       `ignore_permissions`: Stand-up (`standup.save`), Meetings (`schedule_meeting`,
       `start_meeting_now`, `schedule_team_meeting`, `update_team_meeting`, `cancel_meeting`,

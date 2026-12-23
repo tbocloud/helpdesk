@@ -193,6 +193,9 @@ SECTIONS = (
     ),
 )
 FEATURES = {key for _section, features in SECTIONS for key, _label in features}
+FEATURE_LABELS = {
+    key: label for _section, features in SECTIONS for key, label in features
+}
 # the features a ready-made role limited before every page had every action (`all_of`)
 LIMITED_BEFORE = {"leads", "projects"}
 WORK = {"my-work", "in-progress", "timesheets", "projects", "project-status"}
@@ -566,9 +569,7 @@ def can(feature: str, action: str = "open", user: str | None = None) -> bool:
 
 def require(feature: str, action: str = "open", user: str | None = None):
     if not can(feature, action, user):
-        frappe.throw(
-            _("Your role in this company doesn't allow that."), frappe.PermissionError
-        )
+        refuse(feature, action, user)
 
 
 # ---------- records ----------
@@ -607,6 +608,11 @@ RECORDS = {
     "HD Work Summary": (("summaries",), ()),
 }
 PTYPE_ACTIONS = {"create": "create", "write": "edit", "delete": "delete"}
+# what the "*" has_permission hook answers when the company role doesn't object. Frappe 15
+# takes the first hook that answers True or False (this "*" one is asked first) and skips
+# the rest, so it must be None there, leaving the doctype's own hook to decide; Frappe 16
+# asks every hook and refuses on any falsy answer, so None would refuse everything there.
+NO_OBJECTION = True if int(frappe.__version__.split(".")[0]) >= 16 else None
 # a record with this field set is another page's: a task in a project follows the
 # Projects ticks (`tasky.permissions`), so My work's ticks only decide loose tasks
 HANDED_OVER = {"Task": "project"}
@@ -638,9 +644,7 @@ def allows(features, action: str, user: str | None = None) -> bool:
 def require_action(feature: str, action: str, user: str | None = None):
     """For the pages whose records live on the ERP site, checked where the hub calls it."""
     if not allows((feature,), action, user):
-        frappe.throw(
-            _("Your role in this company doesn't allow that."), frappe.PermissionError
-        )
+        refuse(feature, action, user)
 
 
 def own_only(features, user: str | None = None) -> bool:
@@ -692,26 +696,60 @@ def require_record(doc, action: str | None = None, user: str | None = None):
     if action is None:
         action = "create" if doc.is_new() else "edit"
     if record_problem(doc, action, user or frappe.session.user):
-        frappe.throw(
-            _("Your role in this company doesn't allow that."), frappe.PermissionError
-        )
+        refuse(RECORDS[doc.doctype][0][0], action, user)
+
+
+ACTION_WORDS = {
+    "create": "adding",
+    "edit": "editing",
+    "delete": "deleting",
+    "open": "opening",
+}
+
+
+def refused(reason: str) -> bool:
+    """A has_permission hook's "no", with why: Frappe shows the reason above its own
+    "Not allowed via controller permission check", which names no rule."""
+    from frappe.permissions import push_perm_check_log
+
+    push_perm_check_log(reason)
+    return False
+
+
+def not_allowed_by_role(feature: str, action: str, user: str | None = None) -> str:
+    """Why the company role refuses, in the words of its row on Roles & permissions: the
+    company whose role it is, and the page and box not ticked."""
+    company = active_division(user or frappe.session.user)
+    return _("Your role in {0} doesn't allow {1} on the {2} page.").format(
+        frappe.bold(company) if company else _("this company"),
+        _(ACTION_WORDS.get(action, action)),
+        frappe.bold(_(FEATURE_LABELS.get(feature, feature))),
+    )
+
+
+def refuse(feature: str, action: str, user: str | None = None):
+    frappe.throw(not_allowed_by_role(feature, action, user), frappe.PermissionError)
 
 
 def record_has_permission(doc, ptype=None, user=None):
     """has_permission ("*"): refuses what the company role doesn't allow, else leaves it
-    to the doctype's own rules (None)."""
+    to the doctype's own rules (`NO_OBJECTION`)."""
     if isinstance(doc, str) or doc.doctype not in RECORDS or is_handed_over(doc):
-        return None
+        return NO_OBJECTION
     action = PTYPE_ACTIONS.get(ptype or "read", "open")
     user = user or frappe.session.user
+    features, fields, *_rest = RECORDS[doc.doctype]
     if action == "open":
-        features, fields, *_rest = RECORDS[doc.doctype]
-        return (
-            False
-            if own_only(features, user) and not is_theirs(doc, fields, user)
-            else None
-        )
-    return False if record_problem(doc, action, user) else None
+        if own_only(features, user) and not is_theirs(doc, fields, user):
+            return refused(
+                _("Your role shows you only your own records on the {0} page.").format(
+                    frappe.bold(_(FEATURE_LABELS[features[0]]))
+                )
+            )
+        return NO_OBJECTION
+    if record_problem(doc, action, user):
+        return refused(not_allowed_by_role(features[0], action, user))
+    return NO_OBJECTION
 
 
 def record_query(user=None, doctype=None) -> str | None:

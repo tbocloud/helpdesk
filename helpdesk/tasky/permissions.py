@@ -33,6 +33,7 @@ import frappe
 from frappe import _
 
 from helpdesk.company_roles import can as company_can
+from helpdesk.company_roles import not_allowed_by_role, refused
 from helpdesk.content_team import (
     DM_COORDINATOR_ROLE,
     DM_EMPLOYEE_ROLE,
@@ -732,13 +733,32 @@ def _team_divisions_sql(user: str) -> str | None:
 # --- permission_query_conditions ---
 
 
+def projects_action(ptype: str | None) -> str:
+    return {"create": "create", "write": "edit", "delete": "delete"}.get(
+        ptype or "read", "open"
+    )
+
+
 def company_allows_projects(ptype: str | None, user: str) -> bool:
     """The active company role's Projects checkboxes (docs/companies.md, "Roles &
     permissions"): open to read, create, edit (write) and delete; tasks follow them."""
-    action = {"create": "create", "write": "edit", "delete": "delete"}.get(
-        ptype or "read", "open"
+    return company_can("projects", projects_action(ptype), user)
+
+
+def refusal_before_the_project(ptype: str | None, user: str) -> str | None:
+    """Why a project or task is refused whatever the project: a sales employee, or the
+    company role's Projects row; None when neither refuses."""
+    if is_sales_employee(user):
+        return _("Sales employees don't work on projects or their tasks.")
+    if not company_allows_projects(ptype, user):
+        return not_allowed_by_role("projects", projects_action(ptype), user)
+    return None
+
+
+def other_company(division: str | None) -> str:
+    return _("This belongs to {0}, a company you aren't a member of.").format(
+        frappe.bold(division)
     )
-    return company_can("projects", action, user)
 
 
 def project_query(user: str | None = None) -> str | None:
@@ -851,14 +871,15 @@ def project_has_permission(
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return True
-    if is_sales_employee(user) or not company_allows_projects(ptype, user):
-        return False
+    refusal = refusal_before_the_project(ptype, user)
+    if refusal:
+        return refused(refusal)
     if ptype == "create":
         return True
     if doc.get("custom_department") in hidden_departments(user):
-        return False
+        return refused(_("This project's department is hidden from you."))
     if not can_see_division(doc.get("division"), user):
-        return False
+        return refused(other_company(doc.get("division")))
     if is_project_owner(doc.name, user):
         return True
     if ptype in ("read", "print", "email", "report") and (
@@ -869,41 +890,45 @@ def project_has_permission(
         or heads_project(doc.name, user)
     ):
         return True
-    return False
+    return refused(_("Only this project's owner, lead and managers can change it."))
 
 
 def task_has_permission(doc, ptype: str | None = None, user: str | None = None) -> bool:
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return True
-    if (
-        is_sales_employee(user)
-        or not company_allows_projects(ptype, user)
-        or is_hidden_project(doc.project, user)
-    ):
-        return False
-    if doc.project and not can_see_division(
-        frappe.db.get_value("Project", doc.project, "division"), user
-    ):
-        return False
+    refusal = refusal_before_the_project(ptype, user)
+    if refusal:
+        return refused(refusal)
+    if is_hidden_project(doc.project, user):
+        return refused(_("This task's project is in a department hidden from you."))
+    project_division = doc.project and frappe.db.get_value(
+        "Project", doc.project, "division"
+    )
+    if project_division and not can_see_division(project_division, user):
+        return refused(other_company(project_division))
     if not can_see_division(doc.get("division"), user) and not is_own_task(doc, user):
-        return False
+        return refused(other_company(doc.get("division")))
     # outside the content team, only their own content tasks; never for ERP Employees
     if (
         doc.get("content_post")
         and not in_content_team(user)
         and (is_erp_only(user) or not is_own_task(doc, user))
     ):
-        return False
+        return refused(
+            _("Only the content team works on other people's content tasks.")
+        )
     if can_manage_project(doc.project, user):
         return True
     # coordinators run every task of the project; deleting stays with its managers
     if ptype != "delete" and is_project_coordinator(doc.project, user):
         return True
     if ptype == "create":
-        return bool(can_add_tasks(doc.project, user))
+        return bool(can_add_tasks(doc.project, user)) or refused(
+            _("Only people on this project can add tasks to it.")
+        )
     if ptype == "delete":
-        return False
+        return refused(_("Only this project's managers can delete its tasks."))
     if ptype in ("read", "print", "email", "report") and (
         sees_all_tasks(doc.project, user)
         or is_own_task(doc, user)
@@ -911,7 +936,9 @@ def task_has_permission(doc, ptype: str | None = None, user: str | None = None) 
         or _in_team_division(doc.project, user)
     ):
         return True
-    return bool(is_assigned(doc, user))
+    return bool(is_assigned(doc, user)) or refused(
+        _("This task isn't assigned to you.")
+    )
 
 
 def _in_team_division(project: str | None, user: str) -> bool:

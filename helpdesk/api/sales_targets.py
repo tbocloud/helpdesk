@@ -56,7 +56,7 @@ def get_team(month: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def assign_targets(month: str, employees, criteria) -> dict:
+def assign_targets(month: str, employees: str | list, criteria: str | list) -> dict:
     """Sales Heads and Division Admins: gives every one of `employees` these criteria for
     the month, replacing what they had for it. All or none: one invalid row saves nobody's."""
     require_assigner()
