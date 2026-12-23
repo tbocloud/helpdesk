@@ -359,9 +359,11 @@ headcount, with who is at work; the card opens the Attendance step's today card,
 `/hr/attendance?show=card`, asked for on 2026-12-19) with **Review N requests** (scrolls to the approvals) and
 Refresh; then six tiles: on leave today, taken this month (against last month), waiting
 approval (the oldest), the next 30 days, the average balance left and, where a leave type is
-named sick, its share of the year. Each tile links to `?show=<section>` and scrolls to the
-part that explains it (the calendar, Leave by department, the approvals, the next 30 days,
-Average balance left, Leave by type; asked for on 2026-12-18). Then:
+named sick, its share of the year. On leave today opens a panel naming who is out, with
+their department, leave type and the day they are back (asked for on 2026-12-23;
+`HrOutTodayList.vue`, the Today card's list too). Each other tile links to `?show=<section>`
+and scrolls to the part that explains it (Leave by department, the approvals, the next 30
+days, Average balance left, Leave by type; asked for on 2026-12-18). Then:
 
 - **Leave taken by month**, January to this month (days of approved leave, a leave across
   months shared out by its calendar days) and **Leave by type** this year (a ring and its

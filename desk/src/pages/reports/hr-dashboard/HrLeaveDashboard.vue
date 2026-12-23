@@ -179,9 +179,12 @@
             :loading="!data"
             :style="{ '--accent': `var(--cc-${tile.accent})` }"
             :to="
-              data ? { query: { ...route.query, show: tile.show } } : undefined
+              data && tile.show
+                ? { query: { ...route.query, show: tile.show } }
+                : undefined
             "
-            @click="reveal(tile.show)"
+            :action="!!data && !tile.show"
+            @click="tile.show ? reveal(tile.show) : (outOpen = !!data)"
           />
         </div>
 
@@ -437,12 +440,21 @@
         </p>
       </div>
     </div>
+
+    <SlideOver
+      v-model:open="outOpen"
+      :title="__('On leave today')"
+      :subtitle="dateLine"
+    >
+      <HrOutTodayList v-if="data" :people="data.out_today" />
+    </SlideOver>
   </div>
 </template>
 
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import PersonAvatar from "@/components/PersonAvatar.vue";
+import SlideOver from "@/components/SlideOver.vue";
 import StatTile from "@/components/StatTile.vue";
 import DonutChart from "@/pages/sales-dashboard/DonutChart.vue";
 import { percent } from "@/pages/sales-dashboard/salesDashboard";
@@ -450,7 +462,7 @@ import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, dayjs, Dropdown } from "frappe-ui";
-import { computed, nextTick, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideArrowRight from "~icons/lucide/arrow-right";
 import LucideBuilding2 from "~icons/lucide/building-2";
@@ -469,6 +481,7 @@ import HrLeaveApprovals from "./HrLeaveApprovals.vue";
 import HrLeaveCalendar from "./HrLeaveCalendar.vue";
 import HrLeaveTimeline from "./HrLeaveTimeline.vue";
 import HrMiniChart from "./HrMiniChart.vue";
+import HrOutTodayList from "./HrOutTodayList.vue";
 import { recordRoute } from "./hrRecord";
 import {
   barWidth,
@@ -566,6 +579,8 @@ const monthsChart = computed<Chart>(() => ({
   })),
 }));
 
+// the On leave today tile's panel
+const outOpen = ref(false);
 const fullDaysOut = computed(
   () => (data.value?.out_today ?? []).filter((p) => !p.half_day).length
 );
@@ -595,9 +610,10 @@ const tiles = computed(() => {
   const last = d?.month.last_month_days;
   return [
     {
+      // no section to scroll to: it opens the list of who is out
       label: __("On leave today"),
       accent: "amber",
-      show: "calendar",
+      show: "",
       value: d?.headcount != null ? `${out} / ${d.headcount}` : String(out),
       sub: d?.headcount
         ? __("{0}% of headcount", String(percent(out, d.headcount)))
