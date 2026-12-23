@@ -11,6 +11,8 @@ from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import MAX_DURATION, MIN_DU
 class HDMeetingType(Document):
     def validate(self):
         self.validate_duration()
+        self.validate_branches()
+        self.validate_approvers()
 
     def on_trash(self):
         """Only a type no meeting uses is deleted: a meeting keeps its type, so one in
@@ -36,3 +38,44 @@ class HDMeetingType(Document):
                     MIN_DURATION, MAX_DURATION
                 )
             )
+
+    def validate_branches(self):
+        """Each branch named once (trimmed), so a meeting's branch picks one row."""
+        seen = set()
+        for row in self.branches:
+            row.branch = (row.branch or "").strip()
+            if not row.branch:
+                frappe.throw(_("Name each branch of {0}.").format(self.name))
+            key = row.branch.casefold()
+            if key in seen:
+                frappe.throw(_("The branch {0} is listed twice.").format(row.branch))
+            seen.add(key)
+
+    def validate_approvers(self):
+        """An approver has an active account, to be asked and to answer."""
+        for user in {self.approver, *(row.approver for row in self.branches)} - {
+            None,
+            "",
+        }:
+            if not frappe.db.get_value("User", user, "enabled"):
+                frappe.throw(
+                    _("{0} has no active account, so can't approve meetings.").format(
+                        user
+                    )
+                )
+
+    def approval_route(self, branch: str | None) -> tuple[str | None, str | None]:
+        """(branch, approver) of a meeting of this type: with branches, one of them is
+        picked and its approver approves; without, the type's approver, if any."""
+        branch = (branch or "").strip()
+        if not self.branches:
+            return None, self.approver or None
+        if not branch:
+            frappe.throw(_("Pick the branch of the {0} meeting.").format(self.name))
+        row = next(
+            (b for b in self.branches if b.branch.casefold() == branch.casefold()),
+            None,
+        )
+        if not row:
+            frappe.throw(_("{0} is not a branch of {1}.").format(branch, self.name))
+        return row.branch, row.approver

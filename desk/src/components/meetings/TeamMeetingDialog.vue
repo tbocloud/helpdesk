@@ -30,8 +30,40 @@
           required
         />
       </div>
+      <!-- a type with branches (e.g. Internal: DM department, ERP department) asks
+           which; its approver approves the meeting before it can start -->
+      <div
+        v-if="branchOptions.length || approverName"
+        class="grid grid-cols-1 gap-4 sm:grid-cols-3"
+      >
+        <FormControl
+          v-if="branchOptions.length"
+          v-model="form.branch"
+          type="select"
+          :label="__('Branch')"
+          :options="branchOptions"
+          :placeholder="__('Pick a branch')"
+          required
+        />
+        <p
+          v-if="approverName"
+          class="flex items-center gap-2 self-end text-p-sm text-ink-gray-7"
+          :class="branchOptions.length ? 'sm:col-span-2' : 'sm:col-span-3'"
+        >
+          <LucideShieldCheck
+            class="size-4 shrink-0 text-ink-gray-5"
+            aria-hidden="true"
+          />
+          {{
+            __(
+              "{0} is asked to approve it. It can start once they approve.",
+              approverName
+            )
+          }}
+        </p>
+      </div>
       <p
-        v-if="meetingTypes.data && !meetingTypes.data.length"
+        v-if="meetingTypes.data && !activeTypes.length"
         role="alert"
         class="-mt-2 text-p-xs text-ink-gray-6"
       >
@@ -345,7 +377,6 @@ import {
   TextInput,
   Textarea,
   call,
-  createListResource,
   createResource,
   dayjs,
   toast,
@@ -353,7 +384,8 @@ import {
 import { computed, nextTick, reactive, ref, useId, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucidePlus from "~icons/lucide/plus";
-import type { MeetingDetail } from "./meetingBoard";
+import LucideShieldCheck from "~icons/lucide/shield-check";
+import { TIME, type MeetingDetail } from "./meetingBoard";
 import { meetingsEnabled } from "./meetingsBus";
 
 interface BusyWith {
@@ -404,6 +436,8 @@ const DEFAULT_MINUTES = 30;
 const form = reactive({
   subject: "",
   meetingType: "",
+  /** the type's branch, when it has branches */
+  branch: "",
   date: today,
   start: "",
   end: "",
@@ -561,27 +595,61 @@ watch(
   }
 );
 
-const meetingTypes = createListResource({
-  doctype: "HD Meeting Type",
-  fields: ["name", "default_duration"],
-  filters: { disabled: 0 },
-  orderBy: "name asc",
-  pageLength: 100,
+interface MeetingTypeBranch {
+  branch: string;
+  approver: string;
+  approver_name: string;
+}
+interface MeetingType {
+  name: string;
+  default_duration: number;
+  disabled: 0 | 1;
+  approver: string | null;
+  approver_name: string | null;
+  branches: MeetingTypeBranch[];
+}
+
+const meetingTypes = createResource({
+  url: "helpdesk.api.meetings.get_meeting_types",
+  transform: (data: { types: MeetingType[] }) => data.types,
   auto: true,
 });
 
+const activeTypes = computed<MeetingType[]>(() =>
+  (meetingTypes.data ?? []).filter((t: MeetingType) => !t.disabled)
+);
+
 const typeOptions = computed(() =>
-  (meetingTypes.data ?? []).map((t: { name: string }) => ({
-    label: t.name,
-    value: t.name,
+  activeTypes.value.map((t) => ({ label: t.name, value: t.name }))
+);
+
+const selectedType = computed(() =>
+  activeTypes.value.find((t) => t.name === form.meetingType)
+);
+
+const branchOptions = computed(() =>
+  (selectedType.value?.branches ?? []).map((b) => ({
+    label: `${b.branch} · ${b.approver_name}`,
+    value: b.branch,
   }))
 );
 
+/** who will be asked to approve it: the branch's approver, else the type's */
+const approverName = computed(() => {
+  const type = selectedType.value;
+  if (!type) return "";
+  if (type.branches.length)
+    return (
+      type.branches.find((b) => b.branch === form.branch)?.approver_name ?? ""
+    );
+  return type.approver_name ?? "";
+});
+
 function lengthOf(type: string) {
-  const found = (meetingTypes.data ?? []).find(
-    (t: { name: string }) => t.name === type
+  return (
+    activeTypes.value.find((t) => t.name === type)?.default_duration ||
+    DEFAULT_MINUTES
   );
-  return found?.default_duration || DEFAULT_MINUTES;
 }
 
 function addMinutes(time: string, minutes: number) {
@@ -597,6 +665,9 @@ watch(
     if (filling) return;
     length.value = lengthOf(type);
     if (form.start) form.end = addMinutes(form.start, length.value);
+    // a branch belongs to its type
+    if (!branchOptions.value.some((b) => b.value === form.branch))
+      form.branch = "";
   }
 );
 watch(
@@ -700,8 +771,8 @@ function setRequested(person: Person, requested: boolean) {
 }
 
 function busyTime(busy: BusyWith) {
-  return `${dayjs(busy.starts_on).format("HH:mm")}–${dayjs(busy.ends_on).format(
-    "HH:mm"
+  return `${dayjs(busy.starts_on).format(TIME)} – ${dayjs(busy.ends_on).format(
+    TIME
   )}`;
 }
 
@@ -750,6 +821,7 @@ const canSubmit = computed(
     !linkError.value &&
     !!form.subject.trim() &&
     !!form.meetingType &&
+    (!branchOptions.value.length || !!form.branch) &&
     !!form.agenda.trim() &&
     timeIsValid.value &&
     form.people.length > 0 &&
@@ -760,6 +832,7 @@ const canSubmit = computed(
 function reset() {
   form.subject = "";
   form.meetingType = "";
+  form.branch = "";
   // a new meeting starts and ends now: the organizer sets the times by hand
   const now = dayjs();
   endAtStart = true;
@@ -786,6 +859,8 @@ function reset() {
   if (props.meeting) fillFrom(props.meeting);
   clients.fetch();
   parents.fetch();
+  // a type's branches or approver may have changed since the page opened
+  meetingTypes.fetch();
 }
 
 /** the form as the meeting has it, to change it */
@@ -795,6 +870,7 @@ function fillFrom(m: MeetingDetail) {
   const end = dayjs(m.ends_on);
   form.subject = m.subject;
   form.meetingType = m.meeting_type || "";
+  form.branch = m.branch || "";
   form.date = start.format("YYYY-MM-DD");
   form.start = start.format("HH:mm");
   form.end = end.format("HH:mm");
@@ -831,6 +907,7 @@ function submit() {
   const values = {
     subject: form.subject.trim(),
     meeting_type: form.meetingType || null,
+    branch: form.branch || null,
     starts_on: startsOn.value,
     ends_on: endsOn.value,
     attendees: JSON.stringify(

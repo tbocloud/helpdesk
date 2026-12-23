@@ -8,7 +8,10 @@
 		"meeting_type",
 		"default_duration",
 		"disabled",
-		"description"
+		"description",
+		"approval_section",
+		"approver",
+		"branches"
 	],
 	"fields": [
 		{
@@ -39,11 +42,30 @@
 			"fieldname": "description",
 			"fieldtype": "Small Text",
 			"label": "Description"
+		},
+		{
+			"fieldname": "approval_section",
+			"fieldtype": "Section Break",
+			"label": "Approval"
+		},
+		{
+			"fieldname": "approver",
+			"fieldtype": "Link",
+			"label": "Approver",
+			"options": "User",
+			"description": "Approves or rejects this type's meetings before they start. With branches, a branch's own approver does."
+		},
+		{
+			"fieldname": "branches",
+			"fieldtype": "Table",
+			"label": "Branches",
+			"options": "HD Meeting Type Branch",
+			"description": "Departments under this type (e.g. DM department, ERP department), each with its approver. Scheduling a meeting of this type then asks for the branch."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-13 18:00:00.000000",
+	"modified": "2026-12-23 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Meeting Type",

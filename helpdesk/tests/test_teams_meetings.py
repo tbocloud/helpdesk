@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, add_to_date, now_datetime, nowdate
+from frappe.utils import add_days, add_to_date, format_datetime, now_datetime, nowdate
 
 from helpdesk import teams_meetings
 from helpdesk.api import meetings
@@ -318,7 +318,12 @@ class TestCancelAndRemind(MeetingCase):
                 for m in get_reminder_messages(AGENT[0], name)
                 if m.startswith("Reminder")
             ],
-            ["Reminder: Walk through the GST report at {0}".format(self.start[11:16])],
+            # the time as people read it here: 11:30 AM, not 11:30
+            [
+                "Reminder: Walk through the GST report at {0}".format(
+                    format_datetime(self.start, "h:mm a")
+                )
+            ],
         )
 
 

@@ -56,6 +56,22 @@ export interface MeetingRow {
   /** whoever scheduled it, before it starts; a Meetings Admin, any meeting */
   can_delete: boolean;
   can_start: boolean;
+  started_at: string | null;
+  completed_at: string | null;
+  /** its planned length; how long it ran (to now while in progress); minutes beyond the plan */
+  planned_minutes: number;
+  actual_minutes: number | null;
+  extra_minutes: number;
+  /** the branch of its type, whose approver approves it */
+  branch: string | null;
+  approver: string | null;
+  approver_name: string | null;
+  /** Pending (it can't start yet), Approved or Rejected (cancelled); null: no approver */
+  approval_status: "Pending" | "Approved" | "Rejected" | null;
+  /** waiting for me, its approver */
+  needs_my_approval: boolean;
+  /** I approve or reject it now: its approver, or a Meetings Admin for them */
+  can_approve: boolean;
 }
 
 export interface MeetingLink {
@@ -73,8 +89,9 @@ export interface MeetingDetail extends MeetingRow {
   lead_meeting_no: number | null;
   /** the lead's discovery checklists are saved with every box ticked */
   lead_checklist_complete: boolean;
-  started_at: string | null;
-  completed_at: string | null;
+  /** who approved or rejected it, and when */
+  approval_by_name: string | null;
+  approval_on: string | null;
   cancel_reason: string | null;
   reference_doctype: string | null;
   reference_name: string | null;
@@ -116,10 +133,66 @@ export function personTone(
   return person.response === "Declined" ? "danger" : "warning";
 }
 
+/** a time as people read it here: 3:30 PM, not 15:30 */
+export const TIME = "h:mm A";
+
 export function timeRange(m: { starts_on: string; ends_on: string }) {
-  return `${dayjs(m.starts_on).format("HH:mm")}–${dayjs(m.ends_on).format(
-    "HH:mm"
+  return `${dayjs(m.starts_on).format(TIME)} – ${dayjs(m.ends_on).format(
+    TIME
   )}`;
+}
+
+/** its date and time, start to end: "Wed 23 Dec 2026, 3:00 PM – 3:30 PM" */
+export function whenLabel(m: { starts_on: string; ends_on: string }) {
+  return `${dayjs(m.starts_on).format("ddd D MMM YYYY")}, ${timeRange(m)}`;
+}
+
+/** 45 -> "45 min"; 80 -> "1 h 20 min" */
+export function durationLabel(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!hours) return __("{0} min", String(rest));
+  return rest
+    ? __("{0} h {1} min", String(hours), String(rest))
+    : __("{0} h", String(hours));
+}
+
+/** a running meeting's clock since it started: "1:05:09" */
+export function elapsedClock(since: string, now: number) {
+  const seconds = Math.max(
+    Math.floor((now - dayjs(since).valueOf()) / 1000),
+    0
+  );
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+/** how long it has run, how long it was planned for, and the minutes over the plan:
+ * counted live while it runs (`now`), as the server counted them once it is done */
+export function timeTaken(
+  m: Pick<
+    MeetingRow,
+    | "status"
+    | "started_at"
+    | "planned_minutes"
+    | "actual_minutes"
+    | "extra_minutes"
+  >,
+  now: number
+) {
+  if (m.status === "In Progress" && m.started_at) {
+    const ran = Math.floor((now - dayjs(m.started_at).valueOf()) / 60000);
+    return {
+      running: true,
+      ran,
+      extra: Math.max(ran - m.planned_minutes, 0),
+    };
+  }
+  if (m.actual_minutes === null) return null;
+  return { running: false, ran: m.actual_minutes, extra: m.extra_minutes };
 }
 
 export function dayLabel(date: string) {
@@ -168,6 +241,11 @@ export function needsMyReply(m: MeetingRow) {
   );
 }
 
+/** waiting for my answer: a request to me to attend, or my approval as its approver */
+export function needsMyAnswer(m: MeetingRow) {
+  return needsMyReply(m) || m.needs_my_approval;
+}
+
 /** the minutes PDF: `view` opens it in the browser, else it downloads */
 export function minutesUrl(meeting: string, view: boolean) {
   const params = new URLSearchParams({ meeting, view: view ? "1" : "0" });
@@ -178,7 +256,7 @@ export function download(meeting: string) {
   window.location.href = minutesUrl(meeting, false);
 }
 
-/** start_meeting, stop_meeting, respond_to_meeting or respond_as_admin: answers with the meeting's details */
+/** start_meeting, stop_meeting, respond_to_meeting, respond_as_admin or answer_approval: answers with the meeting's details */
 export function meetingAction(method: string, params: object) {
   return call(
     `helpdesk.api.meetings.${method}`,

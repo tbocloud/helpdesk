@@ -815,9 +815,9 @@ function detail(event: Record<string, any>) {
     const isTicket = m.reference_doctype === "HD Ticket";
     return {
       title: m.subject,
-      when: `${dayjs(m.starts_on).format("ddd D MMM, HH:mm")}–${dayjs(
+      when: `${dayjs(m.starts_on).format("ddd D MMM YYYY, h:mm A")} – ${dayjs(
         m.ends_on
-      ).format("HH:mm")}`,
+      ).format("h:mm A")}`,
       context: [
         m.meeting_type,
         isTicket

@@ -6,6 +6,7 @@
 	"field_order": [
 		"subject",
 		"meeting_type",
+		"branch",
 		"starts_on",
 		"ends_on",
 		"status",
@@ -33,6 +34,12 @@
 		"organizer_reminder_sent",
 		"start_reminder_sent",
 		"overrun_reminder_sent",
+		"approval_section",
+		"approver",
+		"approval_status",
+		"column_break_approval",
+		"approval_by",
+		"approval_on",
 		"details_section",
 		"parent_meeting",
 		"agenda",
@@ -272,11 +279,56 @@
 			"read_only": 1,
 			"hidden": 1,
 			"description": "The AI's draft (JSON), until the minutes are saved; the transcript itself is never kept."
+		},
+		{
+			"fieldname": "branch",
+			"fieldtype": "Data",
+			"label": "Branch",
+			"read_only": 1,
+			"description": "The branch of its type, whose approver approves it."
+		},
+		{
+			"fieldname": "approval_section",
+			"fieldtype": "Section Break",
+			"label": "Approval",
+			"collapsible": 1
+		},
+		{
+			"fieldname": "approver",
+			"fieldtype": "Link",
+			"label": "Approver",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "approval_status",
+			"fieldtype": "Select",
+			"label": "Approval",
+			"options": "\nPending\nApproved\nRejected",
+			"read_only": 1,
+			"description": "Pending: it can't start until the approver approves. Rejected meetings are cancelled."
+		},
+		{
+			"fieldname": "column_break_approval",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "approval_by",
+			"fieldtype": "Link",
+			"label": "Answered by",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "approval_on",
+			"fieldtype": "Datetime",
+			"label": "Answered on",
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-22 13:00:00.000000",
+	"modified": "2026-12-23 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

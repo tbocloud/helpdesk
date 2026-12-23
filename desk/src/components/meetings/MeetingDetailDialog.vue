@@ -35,12 +35,13 @@
           {{ statusBadge(m.status).label }}
         </span>
         <span
-          v-if="needsMyReply(m)"
+          v-if="needsMyReply(m) || m.needs_my_approval"
           class="rounded px-1.5 py-0.5 text-xs font-medium"
           :class="BADGE_CLASSES.warning"
         >
           {{ __("Waiting for your approval") }}
         </span>
+        <MeetingTimeTaken :meeting="m" />
         <span
           v-if="m.needs_minutes"
           class="rounded px-1.5 py-0.5 text-xs font-medium"
@@ -90,16 +91,99 @@
         </span>
       </p>
 
+      <!-- its type's (or branch's) approver holds the start back until they approve;
+           a rejection cancels it (docs/meetings.md) -->
+      <div
+        v-if="m.approval_status === 'Pending' && m.status === 'Scheduled'"
+        role="status"
+        class="flex flex-col gap-2 rounded-md bg-warning-soft px-3 py-2 text-p-sm text-ink-gray-8"
+      >
+        <p class="flex items-start gap-2">
+          <LucideShieldCheck
+            class="mt-0.5 size-4 shrink-0 text-warning"
+            aria-hidden="true"
+          />
+          <span>
+            {{
+              m.needs_my_approval
+                ? __(
+                    "You approve this meeting. It can start once you approve it; rejecting it cancels it."
+                  )
+                : m.can_approve
+                ? __(
+                    "Waiting for {0} to approve. You can answer for them as admin.",
+                    m.approver_name
+                  )
+                : __(
+                    "Waiting for {0} to approve. The meeting can start once they do.",
+                    m.approver_name
+                  )
+            }}
+          </span>
+        </p>
+        <template v-if="m.can_approve">
+          <Textarea
+            v-if="rejecting"
+            v-model="rejectReason"
+            :label="__('Why is it rejected?')"
+            :placeholder="__('Everyone invited reads this')"
+            :rows="2"
+          />
+          <div class="flex flex-wrap justify-end gap-2">
+            <template v-if="rejecting">
+              <Button :label="__('Back')" @click="rejecting = false" />
+              <Button
+                theme="red"
+                variant="solid"
+                :label="__('Reject meeting')"
+                :loading="busy === 'reject'"
+                :disabled="!rejectReason.trim() || !!busy"
+                @click="answerApproval('Rejected')"
+              />
+            </template>
+            <template v-else>
+              <Button
+                theme="red"
+                :label="__('Reject')"
+                :disabled="!!busy"
+                @click="rejecting = true"
+              />
+              <Button
+                variant="solid"
+                :label="
+                  m.needs_my_approval ? __('Approve') : __('Approve as admin')
+                "
+                :loading="busy === 'approve'"
+                :disabled="!!busy"
+                @click="answerApproval('Approved')"
+              />
+            </template>
+          </div>
+        </template>
+      </div>
+
       <dl class="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
         <div>
           <dt class="text-xs text-ink-gray-5">{{ __("When") }}</dt>
           <dd class="tabular-nums text-ink-gray-9">
-            {{ dayLabel(m.starts_on) }} · {{ timeRange(m) }}
+            {{ whenLabel(m) }}
           </dd>
         </div>
         <div>
           <dt class="text-xs text-ink-gray-5">{{ __("Type") }}</dt>
-          <dd class="text-ink-gray-9">{{ m.meeting_type || __("None") }}</dd>
+          <dd class="text-ink-gray-9">
+            {{ m.meeting_type || __("None") }}
+            <template v-if="m.branch"> · {{ m.branch }}</template>
+          </dd>
+        </div>
+        <div v-if="m.approver">
+          <dt class="text-xs text-ink-gray-5">{{ __("Approver") }}</dt>
+          <dd class="text-ink-gray-9">
+            {{ m.approver_name }} ·
+            <span :class="APPROVAL_INK[m.approval_status || 'Pending']">
+              {{ approvalLabel(m) }}
+            </span>
+          </dd>
         </div>
         <div>
           <dt class="text-xs text-ink-gray-5">{{ __("Client") }}</dt>
@@ -110,12 +194,17 @@
           <dd class="text-ink-gray-9">{{ m.organizer_name || "—" }}</dd>
         </div>
         <div v-if="m.started_at">
-          <dt class="text-xs text-ink-gray-5">{{ __("Started") }}</dt>
+          <dt class="text-xs text-ink-gray-5">{{ __("Held") }}</dt>
           <dd class="tabular-nums text-ink-gray-9">
-            {{ dayjs(m.started_at).format("HH:mm") }}
-            <template v-if="m.completed_at">
-              · {{ __("completed {0}", dayjs(m.completed_at).format("HH:mm")) }}
-            </template>
+            {{ dayjs(m.started_at).format(TIME) }} –
+            {{
+              m.completed_at
+                ? dayjs(m.completed_at).format(TIME)
+                : __("still running")
+            }}
+            <span class="text-ink-gray-5">
+              · {{ __("planned {0}", durationLabel(m.planned_minutes)) }}
+            </span>
           </dd>
         </div>
         <div v-if="m.parent">
@@ -127,7 +216,7 @@
               @click="meeting = m.parent.name"
             >
               {{ m.parent.subject }} ·
-              {{ dayjs(m.parent.starts_on).format("D MMM") }}
+              {{ dayjs(m.parent.starts_on).format("D MMM YYYY") }}
             </button>
           </dd>
         </div>
@@ -255,7 +344,7 @@
               @click="meeting = next.name"
             >
               {{ next.subject }} ·
-              {{ dayjs(next.starts_on).format("D MMM, HH:mm") }} ·
+              {{ dayjs(next.starts_on).format(`D MMM YYYY, ${TIME}`) }} ·
               {{ statusBadge(next.status).label }}
             </button>
           </li>
@@ -385,6 +474,7 @@ import {
   Button,
   Checkbox,
   Dialog,
+  Textarea,
   createResource,
   dayjs,
   toast,
@@ -401,14 +491,17 @@ import LucideNotebookPen from "~icons/lucide/notebook-pen";
 import LucidePencil from "~icons/lucide/pencil";
 import LucidePlay from "~icons/lucide/play";
 import LucideSparkles from "~icons/lucide/sparkles";
+import LucideShieldCheck from "~icons/lucide/shield-check";
 import LucideSquare from "~icons/lucide/square";
 import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideVideo from "~icons/lucide/video";
+import MeetingTimeTaken from "./MeetingTimeTaken.vue";
 import {
   BADGE_CLASSES,
+  TIME,
   canEdit,
-  dayLabel,
   download,
+  durationLabel,
   isAttending,
   isUnanswered,
   meetingAction,
@@ -417,10 +510,29 @@ import {
   personTone,
   responseLabel,
   statusBadge,
-  timeRange,
+  whenLabel,
   type MeetingDetail,
   type MeetingPerson,
 } from "./meetingBoard";
+
+// the approval's words in its colour, always beside the words
+const APPROVAL_INK = {
+  Pending: "text-warning",
+  Approved: "text-success",
+  Rejected: "text-danger",
+};
+
+function approvalLabel(meeting: MeetingDetail) {
+  const by = meeting.approval_by_name;
+  const on = meeting.approval_on
+    ? dayjs(meeting.approval_on).format(`D MMM YYYY, ${TIME}`)
+    : "";
+  if (meeting.approval_status === "Approved")
+    return by ? __("Approved by {0}, {1}", by, on) : __("Approved");
+  if (meeting.approval_status === "Rejected")
+    return by ? __("Rejected by {0}, {1}", by, on) : __("Rejected");
+  return __("Waiting for approval");
+}
 
 // a reply's words in the colour of the person's badge
 const TONE_INK = {
@@ -524,6 +636,26 @@ function respond(response: "Accepted" | "Declined") {
     "respond_to_meeting",
     { meeting: m.value.name, response },
     response === "Accepted" ? __("You've approved.") : __("You've rejected.")
+  );
+}
+
+const rejecting = ref(false);
+const rejectReason = ref("");
+watch(meeting, () => {
+  rejecting.value = false;
+  rejectReason.value = "";
+});
+
+/** Its approver (or a Meetings Admin for them) approves it, or rejects it with a reason. */
+function answerApproval(response: "Approved" | "Rejected") {
+  if (!m.value) return;
+  run(
+    response === "Approved" ? "approve" : "reject",
+    "answer_approval",
+    { meeting: m.value.name, response, reason: rejectReason.value.trim() },
+    response === "Approved"
+      ? __("Meeting approved. The organizer has been told.")
+      : __("Meeting rejected and cancelled. Everyone invited has been told.")
   );
 }
 
