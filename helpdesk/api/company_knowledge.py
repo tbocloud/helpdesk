@@ -15,6 +15,7 @@ from frappe.query_builder.functions import Count
 from frappe.utils import add_days, cint, get_fullname, nowdate
 
 from helpdesk import ai_engine, chat_messages, company_knowledge
+from helpdesk.company_roles import require_record
 from helpdesk.utils import agent_only
 
 ITEM = company_knowledge.ITEM
@@ -240,6 +241,7 @@ def save_item(values: dict | str, name: str | None = None) -> dict:
                 if isinstance(row, dict)
             ],
         )
+    require_record(doc)
     # the editors' rights were checked above; the doctype's roles give write to managers only
     if name:
         doc.save(ignore_permissions=True)
@@ -252,7 +254,9 @@ def save_item(values: dict | str, name: str | None = None) -> dict:
 @agent_only
 def delete_item(name: str) -> dict:
     _require_edit()
-    frappe.delete_doc(ITEM, _item(name).name, ignore_permissions=True)
+    doc = _item(name)
+    require_record(doc, "delete")
+    frappe.delete_doc(ITEM, doc.name, ignore_permissions=True)
     return {"ok": True}
 
 

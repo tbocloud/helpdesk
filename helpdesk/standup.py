@@ -40,6 +40,7 @@ from helpdesk import home_plan
 from helpdesk import team_dashboard as td
 from helpdesk.ai_engine import call_haiku
 from helpdesk.api.work import ON_HOLD, PENDING_REVIEW, WAITING_ON_TASK
+from helpdesk.company_roles import require_record
 from helpdesk.content_team import in_content_team, is_sales_employee
 from helpdesk.follow_ups import WorkCalendar, open_work_owners
 from helpdesk.tasky.permissions import (
@@ -1150,6 +1151,7 @@ def save(user: str, values: dict, submit: bool = False) -> dict:
             doc.set(field, clean_text(raw, MAX_NOTE))
     if "needs_help" in values:
         doc.needs_help = cint(values.get("needs_help"))
+    require_record(doc)
     if submit:
         doc.status = SUBMITTED
         doc.submitted_on = now_datetime()

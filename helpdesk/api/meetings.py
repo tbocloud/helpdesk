@@ -23,6 +23,7 @@ from frappe.utils import (
 )
 
 from helpdesk import meeting_ai_minutes, teams_meetings
+from helpdesk.company_roles import require_record
 from helpdesk.divisions import can_see_division
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import (
     ACCEPTED,
@@ -201,6 +202,7 @@ def _create_meeting(
                 "Teams meetings are not set up. Ask an admin to fill in HD Meeting Settings."
             )
         )
+    require_record("HD Meeting", "create")
     reference = _reference(reference_doctype, reference_name)
     minutes = cint(duration)
     if not MIN_DURATION <= minutes <= MAX_DURATION:
@@ -257,6 +259,7 @@ def cancel_meeting(meeting: str, reason: str | None = None) -> dict:
             ),
             frappe.PermissionError,
         )
+    require_record(doc, "edit")
     if doc.status not in (SCHEDULED, IN_PROGRESS):
         frappe.throw(_("A completed or cancelled meeting can't be cancelled."))
     reason = (reason or "").strip()
@@ -310,6 +313,7 @@ def delete_meeting(meeting: str) -> dict:
             ),
             frappe.PermissionError,
         )
+    require_record(doc, "delete")
     if not can_delete_meeting(doc):
         frappe.throw(
             _(
@@ -396,6 +400,7 @@ def schedule_team_meeting(
     The client is a `customer`, a `lead`, or a `client` name typed in. A meeting that
     follows up `parent_meeting` takes that meeting's action items as its agenda when
     none is written; any other needs an agenda."""
+    require_record("HD Meeting", "create")
     values, people, asked = _team_meeting_values(
         subject,
         starts_on,
@@ -463,6 +468,7 @@ def update_team_meeting(
     the others hear of a new time or new details; a Teams meeting is changed in
     Outlook, which sends the attendees the update, and keeps its Teams link."""
     doc = _changeable(meeting)
+    require_record(doc, "edit")
     if doc.status != SCHEDULED:
         frappe.throw(_("Only a meeting that hasn't started can be changed."))
     if doc.reference_doctype:

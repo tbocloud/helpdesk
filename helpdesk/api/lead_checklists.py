@@ -13,6 +13,7 @@ from frappe.query_builder.functions import Count, IfNull
 from frappe.utils import cint, format_datetime, get_fullname
 
 from helpdesk.api import leads as leads_api
+from helpdesk.company_roles import require_record
 from helpdesk.integrations.crm.leads import require_leads
 from helpdesk.lead_checklists import (
     CHECKLISTS,
@@ -102,6 +103,7 @@ def save_lead_checklist(
     doc.flags.round_notes = notes
     if meeting and frappe.db.get_value("HD Meeting", meeting, "lead") == lead:
         doc.flags.round_meeting = meeting
+    require_record(doc)
     # who may fill it in is whoever may open the lead (checked above), not a desk role
     doc.save(ignore_permissions=True)
     return saved_summary(doc)

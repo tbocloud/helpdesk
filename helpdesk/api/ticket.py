@@ -2,6 +2,7 @@ import frappe
 from frappe import _
 from frappe.utils import now_datetime
 
+from helpdesk.company_roles import require_record
 from helpdesk.utils import agent_only, is_admin
 
 # a list page is 20 to 100 rows; "Load more" can pile up a few pages
@@ -80,6 +81,7 @@ def delete_ticket(name: str):
             title=_("Not Allowed"),
             exc=frappe.PermissionError,
         )
+    require_record(frappe.get_doc("HD Ticket", name), "delete")
     frappe.delete_doc("HD Ticket", name, force=True, ignore_permissions=True)
 
 

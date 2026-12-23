@@ -296,12 +296,6 @@ doctype_js = {
 }
 
 doc_events = {
-    # a hub record created, saved or deleted follows the company role's ticks
-    # (docs/companies.md, "Roles & permissions")
-    "*": {
-        "validate": "helpdesk.company_roles.check_record",
-        "on_trash": "helpdesk.company_roles.check_record",
-    },
     # a disabled user keeps no OAuth tokens (helpdesk/offboarding.py)
     "User": {
         "on_update": "helpdesk.offboarding.revoke_tokens_of_disabled_user",

@@ -4,6 +4,7 @@ from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import cint, get_user_info_for_avatar
 
+from helpdesk.company_roles import require_record
 from helpdesk.utils import is_agent
 
 
@@ -69,6 +70,7 @@ def move_to_category(category: str, articles: list[str]):
     frappe.has_permission("HD Article", "write", throw=True)
 
     for article in articles:
+        require_record(frappe.get_doc("HD Article", article), "edit")
         try:
             article_category = frappe.db.get_value("HD Article", article, "category")
             category_existing_articles = frappe.db.count(

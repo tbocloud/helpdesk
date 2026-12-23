@@ -6,6 +6,7 @@ from frappe import _
 from frappe.utils import add_days, add_months, cint, get_fullname, getdate, nowdate
 
 from helpdesk.api.leads import READ_TTL, cached_read
+from helpdesk.company_roles import require_record
 from helpdesk.divisions import DIVISION, active_division, is_division_sales_user
 from helpdesk.integrations.crm.leads import LeadsError, call, leads_on
 from helpdesk.sales_targets import (
@@ -75,6 +76,7 @@ def assign_targets(month: str, employees, criteria) -> dict:
                 "{0} can't be given targets by you: they need the Presales Executive or Sales User role, an enabled account and, for a Company Admin, to be in your company."
             ).format(", ".join(frappe.bold(get_fullname(e)) for e in refused))
         )
+    require_record(TARGET, "create")
     for employee in employees:
         save_target(employee, start, criteria)
     return {"month": start.strftime("%Y-%m"), "assigned": len(employees)}
@@ -87,6 +89,7 @@ def remove_targets(month: str, employee: str) -> dict:
     require_target_person(employee)
     start = month_start(month)
     target = target_doc(employee, start)
+    require_record(target, "delete")
     # a Division Admin holds no write permission on targets; require_target_person checked
     frappe.delete_doc(TARGET, target.name, ignore_permissions=True)
     return {"month": start.strftime("%Y-%m"), "removed": employee}
@@ -177,6 +180,7 @@ def mark_kpi_done(
             SalesTargetsForbiddenError,
         )
     target = target_doc(user, month_start(month))
+    require_record(target, "edit")
     target.mark_kpi(criterion, bool(cint(done)), note)
     # the person has no write permission on targets; what they may change was checked above
     target.save(ignore_permissions=True)
@@ -191,6 +195,7 @@ def confirm_kpi(
     reopen a confirmed one."""
     require_target_person(employee)
     target = target_doc(employee, month_start(month))
+    require_record(target, "edit")
     target.confirm_kpi(criterion, bool(cint(confirmed)), frappe.session.user)
     # a Division Admin holds no write permission on targets; require_target_person checked
     target.save(ignore_permissions=True)
