@@ -261,14 +261,20 @@
                     >
                       <Checkbox
                         class="inline-flex"
-                        :model-value="has(feature.key, action)"
+                        :model-value="
+                          has(feature.key, action) ||
+                          alwaysAllowed(feature.key, action)
+                        "
                         :disabled="
                           draft.is_super_admin ||
-                          (action !== 'open' && !has(feature.key, 'open'))
+                          (action !== 'open' && !has(feature.key, 'open')) ||
+                          alwaysAllowed(feature.key, action)
                         "
                         :title="
                           action !== 'open' && !has(feature.key, 'open')
                             ? __('Tick Open first')
+                            : alwaysAllowed(feature.key, action)
+                            ? ALWAYS_ALLOWED[feature.key]?.reason
                             : undefined
                         "
                         :aria-label="`${ACTION_LABELS[action]} ${feature.label}`"
@@ -492,6 +498,18 @@ function peopleOf(name: string): number {
 
 function has(key: string, action: Action): boolean {
   return !!draft.value?.permissions[key]?.[action];
+}
+
+// boxes every role has, whatever is saved (the server's company_roles.RECORDS skips them)
+const ALWAYS_ALLOWED: Record<string, { actions: Action[]; reason: string }> = {
+  "all-meetings": {
+    actions: ["create"],
+    reason: __("Everyone can schedule meetings"),
+  },
+};
+
+function alwaysAllowed(key: string, action: Action): boolean {
+  return has(key, "open") && !!ALWAYS_ALLOWED[key]?.actions.includes(action);
 }
 
 function scopeOf(key: string): string {

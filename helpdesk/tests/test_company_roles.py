@@ -213,6 +213,44 @@ class TestWhatARoleDoes(CompanyRolesCase):
         self.assertTrue(company_roles.record_problem(doc, "edit", ANN))
         self.assertTrue(company_roles.record_problem(doc, "delete", ANN))
 
+    def test_anyone_schedules_a_meeting_whatever_the_create_box(self):
+        self.limit_ann({"all-meetings": {"open": 1, "scope": "own"}})
+        meeting = frappe.get_doc({"doctype": "HD Meeting", "owner": ANN})
+        self.assertFalse(company_roles.record_problem(meeting, "create", ANN))
+        frappe.set_user(ANN)
+        try:
+            company_roles.require_record("HD Meeting", "create")
+        finally:
+            frappe.set_user("Administrator")
+        # changing one still follows the role
+        self.assertTrue(company_roles.record_problem(meeting, "edit", ANN))
+        self.assertTrue(company_roles.record_problem(meeting, "delete", ANN))
+
+    def test_scheduling_from_the_meetings_page_needs_no_create_box(self):
+        from helpdesk.api import meetings
+        from helpdesk.test_utils import make_meeting_type, make_tasky_user
+
+        self.limit_ann({"all-meetings": {"open": 1, "scope": "own"}})
+        make_tasky_user("guest.meeting@company-roles.example", "Gita Rao")
+        frappe.db.set_value(
+            "HD Agent", "guest.meeting@company-roles.example", "is_active", 1
+        )
+        make_meeting_type("Roles check")
+        day = frappe.utils.add_days(frappe.utils.nowdate(), 2)
+        frappe.set_user(ANN)
+        try:
+            name = meetings.schedule_team_meeting(
+                subject="Christmas celebration",
+                starts_on=f"{day} 16:00:00",
+                ends_on=f"{day} 16:30:00",
+                attendees='["guest.meeting@company-roles.example"]',
+                meeting_type="Roles check",
+                agenda="Christmas celebration",
+            )["name"]
+        finally:
+            frappe.set_user("Administrator")
+        self.assertEqual(frappe.db.get_value("HD Meeting", name, "scheduled_by"), ANN)
+
     def test_their_own_records_only(self):
         self.limit_ann({"meeting-types": {"open": 1, "edit": 1, "scope": "own"}})
         mine = frappe.get_doc({"doctype": "HD Meeting Type", "owner": ANN})
@@ -256,7 +294,10 @@ class TestWhatARoleDoes(CompanyRolesCase):
         self.limit_ann({"my-work": {"open": 1, "scope": "company"}})
         in_project = frappe.get_doc({"doctype": "Task", "project": "P", "owner": BOB})
         loose = frappe.get_doc({"doctype": "Task", "owner": BOB})
-        self.assertIsNone(company_roles.record_has_permission(in_project, "write", ANN))
+        self.assertEqual(
+            company_roles.record_has_permission(in_project, "write", ANN),
+            company_roles.NO_OBJECTION,
+        )
         self.assertFalse(company_roles.record_has_permission(loose, "write", ANN))
         company_roles.require_record(in_project, "edit", ANN)
         with self.assertRaises(frappe.PermissionError):

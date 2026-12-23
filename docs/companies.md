@@ -134,9 +134,8 @@ not, permissions). Settings → Central administration → **Roles & permissions
       project and task rules give theirs too (another company, a hidden department, not
       assigned).
     - `require_record(doc, action)` in each page's own endpoints that save with
-      `ignore_permissions`: Stand-up (`standup.save`), Meetings (`schedule_meeting`,
-      `start_meeting_now`, `schedule_team_meeting`, `update_team_meeting`, `cancel_meeting`,
-      `delete_meeting`), Sales targets (`assign_targets`, `remove_targets`, `mark_kpi_done`,
+      `ignore_permissions`: Stand-up (`standup.save`), Meetings (`update_team_meeting`,
+      `cancel_meeting`, `delete_meeting`), Sales targets (`assign_targets`, `remove_targets`, `mark_kpi_done`,
       `confirm_kpi`), Hand-over (`complete_handover`), Lead checklists
       (`save_lead_checklist`), Company knowledge (`save_item`, `delete_item`), Knowledge base
       (`move_to_category`), Tickets (`delete_ticket`, `split_ticket`), Customers
@@ -145,6 +144,11 @@ not, permissions). Settings → Central administration → **Roles & permissions
     - A record another page saves on the way is never checked: the timesheet a finished task
       logs, a ticket's new contact, a meeting's people answering. (An earlier `"*"` doc event
       checked every save and so broke My board when a role lacked Timesheets → Create.)
+    - **Anyone schedules a meeting**: Meetings' Create box is never checked (`RECORDS` lists
+      only edit and delete for `HD Meeting`), so a role that opens Meetings can always schedule
+      one, from the Meetings page or a ticket or task; the Roles page shows that box ticked
+      and greyed, "Everyone can schedule meetings". Edit, delete and whose meetings still
+      follow the role.
     - Content's create and edit still mean DM Coordinator (see Job roles), so for Content only
       delete is checked. A task in a project is left to the Projects ticks (`HANDED_OVER`):
       Home, My work and In progress only decide tasks without a project, so a role that edits
