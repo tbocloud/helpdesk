@@ -3,6 +3,7 @@ from unittest.mock import patch
 import frappe
 
 from helpdesk import company_roles, content_team, divisions, sales_team
+from helpdesk.api import company_knowledge as knowledge_api
 from helpdesk.api import company_roles as roles_api
 from helpdesk.api import departments
 from helpdesk.api import divisions as divisions_api
@@ -191,13 +192,37 @@ class TestWhatARoleDoes(CompanyRolesCase):
         self.assertFalse(company_roles.record_problem(bobs, "delete", ANN))
         self.assertIsNone(company_roles.record_query(ANN, doctype="HD Meeting Type"))
 
-    def test_a_save_in_a_request_is_checked_whatever_saves_it(self):
+    def test_a_pages_own_endpoint_checks_its_ticks(self):
+        self.limit_ann({"company-knowledge": {"open": 1, "scope": "company"}})
+        frappe.set_user(ANN)
+        item = frappe.get_doc({"doctype": "HD Company Knowledge", "owner": BOB})
+        with patch.object(
+            knowledge_api.company_knowledge, "can_edit", return_value=True
+        ):
+            with patch.object(knowledge_api, "_item", return_value=item):
+                with patch.object(frappe, "delete_doc") as deleted:
+                    with self.assertRaises(frappe.PermissionError):
+                        knowledge_api.delete_item("anything")
+        deleted.assert_not_called()
+
+    def test_a_record_another_page_saves_on_the_way_isnt_checked(self):
         self.limit_ann({"meeting-types": {"open": 1, "scope": "company"}})
         frappe.set_user(ANN)
-        doc = frappe.get_doc({"doctype": "HD Meeting Type"})
-        with patch.object(company_roles, "checks_records", return_value=True):
-            with self.assertRaises(frappe.PermissionError):
-                company_roles.check_record(doc, "validate")
+        meeting_type = frappe.get_doc(
+            {"doctype": "HD Meeting Type", "meeting_type": "Saved on the way"}
+        )
+        meeting_type.insert(ignore_permissions=True)
+        self.assertTrue(frappe.db.exists("HD Meeting Type", meeting_type.name))
+
+    def test_a_project_task_follows_the_projects_ticks_not_my_work(self):
+        self.limit_ann({"my-work": {"open": 1, "scope": "company"}})
+        in_project = frappe.get_doc({"doctype": "Task", "project": "P", "owner": BOB})
+        loose = frappe.get_doc({"doctype": "Task", "owner": BOB})
+        self.assertIsNone(company_roles.record_has_permission(in_project, "write", ANN))
+        self.assertFalse(company_roles.record_has_permission(loose, "write", ANN))
+        company_roles.require_record(in_project, "edit", ANN)
+        with self.assertRaises(frappe.PermissionError):
+            company_roles.require_record(loose, "edit", ANN)
 
     def test_pages_on_the_erp_site_check_their_ticks(self):
         self.limit_ann({"expenses": {"open": 1, "scope": "own"}})

@@ -8,6 +8,7 @@ HDCustomer.validate_ticket_owners; this only applies them to each customer.
 import frappe
 from frappe import _
 
+from helpdesk.company_roles import require_record
 from helpdesk.helpdesk.doctype.hd_customer.hd_customer import can_set_ticket_owner
 
 
@@ -43,6 +44,7 @@ def set_ticket_owner(
             doc.backup_ticket_owner = backup_ticket_owner or None
         elif doc.backup_ticket_owner == ticket_owner:
             doc.backup_ticket_owner = None
+        require_record(doc, "edit")
         # agents can't edit customers; validate_ticket_owners checks who may set owners
         doc.save(ignore_permissions=True)
     return {"updated": len(names)}

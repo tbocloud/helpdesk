@@ -575,7 +575,7 @@ def require(feature: str, action: str = "open", user: str | None = None):
 
 # the hub's records each feature works on: doctype: (the features whose ticks decide,
 # the fields naming whose it is besides its owner, the actions checked)
-# Projects and tasks have their own (`tasky.permissions`: `company_allows_projects`)
+# Projects and their tasks have their own (`tasky.permissions`: `company_allows_projects`)
 RECORDS = {
     "Task": (("home", "my-work", "in-progress"), ("_assign",)),
     "HD Standup": (("standup",), ("user",)),
@@ -607,6 +607,14 @@ RECORDS = {
     "HD Work Summary": (("summaries",), ()),
 }
 PTYPE_ACTIONS = {"create": "create", "write": "edit", "delete": "delete"}
+# a record with this field set is another page's: a task in a project follows the
+# Projects ticks (`tasky.permissions`), so My work's ticks only decide loose tasks
+HANDED_OVER = {"Task": "project"}
+
+
+def is_handed_over(doc) -> bool:
+    field = HANDED_OVER.get(doc.doctype)
+    return bool(field and doc.get(field))
 
 
 def opened_ticks(features, user: str | None = None) -> list[dict] | None:
@@ -672,30 +680,27 @@ def record_problem(doc, action: str, user: str) -> bool:
     )
 
 
-def check_record(doc, method=None):
-    """doc_events: a record of RECORDS created, saved or deleted in a request follows the
-    company role's ticks, whichever API saved it (most save with ignore_permissions)."""
-    if doc.doctype not in RECORDS or not checks_records():
+def require_record(doc, action: str | None = None, user: str | None = None):
+    """A page's own endpoint, before it creates, edits or deletes one of its records
+    (`doc`, or its doctype for a create): most save with ignore_permissions, which skips
+    has_permission. Only there: a record another page saves on the way (the timesheet a
+    finished task logs, a ticket's new contact) never trips this page's ticks."""
+    if isinstance(doc, str):
+        doc, action = frappe._dict(doctype=doc), action or "create"
+    if doc.doctype not in RECORDS or is_handed_over(doc):
         return
-    action = "delete" if method == "on_trash" else "create" if doc.is_new() else "edit"
-    if record_problem(doc, action, frappe.session.user):
+    if action is None:
+        action = "create" if doc.is_new() else "edit"
+    if record_problem(doc, action, user or frappe.session.user):
         frappe.throw(
             _("Your role in this company doesn't allow that."), frappe.PermissionError
         )
 
 
-def checks_records() -> bool:
-    """A person's request: never a migration, an install, an import or a background job."""
-    flags = frappe.flags
-    if flags.in_migrate or flags.in_install or flags.in_patch or flags.in_import:
-        return False
-    return bool(getattr(frappe.local, "request", None))
-
-
 def record_has_permission(doc, ptype=None, user=None):
     """has_permission ("*"): refuses what the company role doesn't allow, else leaves it
     to the doctype's own rules (None)."""
-    if isinstance(doc, str) or doc.doctype not in RECORDS:
+    if isinstance(doc, str) or doc.doctype not in RECORDS or is_handed_over(doc):
         return None
     action = PTYPE_ACTIONS.get(ptype or "read", "open")
     user = user or frappe.session.user
@@ -720,6 +725,8 @@ def record_query(user=None, doctype=None) -> str | None:
     table = f"`tab{doctype}`"
     u = frappe.db.escape(user)
     mine = [f"{table}.`owner` = {u}"]
+    if doctype in HANDED_OVER:
+        mine.append(f"ifnull({table}.`{HANDED_OVER[doctype]}`, '') != ''")
     employee = employee_of(user)
     for field in fields:
         if field == "_assign":

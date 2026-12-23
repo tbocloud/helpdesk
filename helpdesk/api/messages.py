@@ -25,6 +25,7 @@ from helpdesk import (
     inbox_purposes,
 )
 from helpdesk.channels import email as mail_channel
+from helpdesk.company_roles import require_record
 from helpdesk.utils import (
     add_assignment,
     agent_only,
@@ -74,8 +75,9 @@ def _settings():
     return frappe.get_cached_doc(chat_messages.SETTINGS)
 
 
-def _chat(name: str):
-    """The bridge's ChatConversation for a Messages conversation the user may work."""
+def _chat(name: str, action: str | None = None):
+    """The bridge's ChatConversation for a Messages conversation the user may work; with
+    `action`, one the company role lets them do on it."""
     from helpdesk.chatwoot_bridge import ChatConversation
 
     if not name or not frappe.db.exists(chat_messages.CONVERSATION, name):
@@ -92,6 +94,8 @@ def _chat(name: str):
         frappe.throw(
             _("This conversation is for another team only."), frappe.PermissionError
         )
+    if action:
+        require_record(row, action)
     return ChatConversation(row, settings)
 
 
@@ -712,7 +716,7 @@ def send_message(
     WhatsApp, Instagram and Facebook refuse a free-form reply once their 24-hour window has
     closed."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     text = (text or "").strip()
     uploads = _uploads(files)
     if not text and not uploads:
@@ -933,7 +937,7 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
     from helpdesk import whatsapp_outreach
 
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     if chat.row.channel != "Channel::Whatsapp":
         frappe.throw(_("Templates are for WhatsApp chats."))
     chosen = whatsapp_outreach.find_template(template, chat.settings)
@@ -977,7 +981,7 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
 def take_over(name: str) -> dict:
     """ "I'll answer": the AI stops on this chat, and its ticket is the person's."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     _take_over(chat)
     return {"state": STATES["Open"]}
 
@@ -1039,7 +1043,7 @@ def close_chat(name: str) -> dict:
     """ "Close chat": a chat without a ticket closed. The customer's next message opens it
     again."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     _no_ticket(chat)
     if chat.row.status != "Resolved":
         # the channel is told (a direct one needs nothing), and our own row is its status
@@ -1054,7 +1058,7 @@ def give_back_to_ai(name: str) -> dict:
     """ "Back to the AI": a chat without a ticket that a person has goes back to the AI, which
     answers the customer's next message."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     _no_ticket(chat)
     if chat.row.status != "Open":
         frappe.throw(_("Only a chat with a person goes back to the AI."))
@@ -1084,7 +1088,7 @@ def _assignees(ticket) -> list[str]:
 def assign(name: str, user: str | None = None, team: str | None = None) -> dict:
     """The chat's ticket to a person, a team, or both."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     ticket = chat.row.hd_ticket
     if not ticket:
         frappe.throw(_("This chat has no ticket yet."))
@@ -1182,7 +1186,7 @@ def mark_spam(name: str) -> dict:
     """ "Mark as spam": the ticket closes and the chat closes. The contact's new messages
     are still kept, but open no ticket and get no AI reply until a person clears the mark."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     marked = chat_messages.mark_spam(chat, frappe.session.user)
     return {"conversations": marked}
 
@@ -1192,7 +1196,7 @@ def mark_spam(name: str) -> dict:
 def clear_spam(name: str) -> dict:
     """ "Not spam": the contact's next message opens a new ticket and the AI answers again."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     return {"conversations": chat_messages.clear_spam(chat)}
 
 
@@ -1228,7 +1232,7 @@ def set_purpose(name: str, purpose: str) -> dict:
     """A person changes the chat's purpose: it goes to that purpose's team and person, and spam
     or Move to Support happen at once."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     _require_purposes(chat)
     _require_ticket_write(chat)
     return inbox_purposes.set_purpose(chat, purpose, frappe.session.user)

@@ -117,15 +117,29 @@ not, permissions). Settings → Central administration → **Roles & permissions
     `bulk_update_leads`, `set_stage`, `merge_leads`); Projects and tasks open, create, edit and
     delete (`tasky.permissions`: `project_query`, `task_query`, `company_allows_projects`).
   - **Every other page's records** (`company_roles.RECORDS`: doctype → the features whose ticks
-    decide, the fields naming whose it is besides its owner). A `"*"` `validate` / `on_trash`
-    doc event (`check_record`) refuses a create, edit or delete the role doesn't tick, or an
-    edit or delete of someone else's record under "their own", whichever API saves it (most
-    save with `ignore_permissions`). It runs only in a person's request, never in a migration,
-    an install, an import or a background job. A `"*"` `has_permission` (`record_has_permission`)
-    and `permission_query_conditions` (`record_query`) keep "their own" to their records in
-    lists and on a record's page. Content's create and edit still mean DM Coordinator (see Job
-    roles), so for Content only delete is checked. Writes made with `frappe.db.set_value`
-    skip doc events, so they aren't checked.
+    decide, the fields naming whose it is besides its owner). Two places check them, and only
+    for the record the person acts on:
+    - A `"*"` `has_permission` (`record_has_permission`) and `permission_query_conditions`
+      (`record_query`): Frappe's own create, save and delete (the frontend's list and document
+      resources, `frappe.client`, a plain `insert()` / `save()` / `delete_doc`, `has_permission`
+      calls) refuse what the role doesn't tick, and "their own" keeps lists and record pages to
+      their records.
+    - `require_record(doc, action)` in each page's own endpoints that save with
+      `ignore_permissions`: Stand-up (`standup.save`), Meetings (`schedule_meeting`,
+      `start_meeting_now`, `schedule_team_meeting`, `update_team_meeting`, `cancel_meeting`,
+      `delete_meeting`), Sales targets (`assign_targets`, `remove_targets`, `mark_kpi_done`,
+      `confirm_kpi`), Hand-over (`complete_handover`), Lead checklists
+      (`save_lead_checklist`), Company knowledge (`save_item`, `delete_item`), Knowledge base
+      (`move_to_category`), Tickets (`delete_ticket`, `split_ticket`), Customers
+      (`set_ticket_owner`) and Messages (`_chat(name, "edit")`: sending, taking over, closing,
+      assigning, spam, purpose).
+    - A record another page saves on the way is never checked: the timesheet a finished task
+      logs, a ticket's new contact, a meeting's people answering. (An earlier `"*"` doc event
+      checked every save and so broke My board when a role lacked Timesheets → Create.)
+    - Content's create and edit still mean DM Coordinator (see Job roles), so for Content only
+      delete is checked. A task in a project is left to the Projects ticks (`HANDED_OVER`):
+      Home, My work and In progress only decide tasks without a project, so a role that edits
+      projects can move its tasks on My board whatever My work's Edit says.
   - **A page the role doesn't open leaves its records to the hub's other rules**
     (`opened_ticks`). Ticks decide only once the page is open, so a customer's ticket or a task
     made from a stand-up still saves for someone whose role hides Tickets or My work, as it

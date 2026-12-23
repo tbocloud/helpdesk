@@ -16,6 +16,7 @@ from pypika import Criterion, Order
 
 from helpdesk.api.doc import handle_at_me_support
 from helpdesk.automation import automation_user
+from helpdesk.company_roles import require_record
 from helpdesk.consts import DEFAULT_TICKET_TEMPLATE
 from helpdesk.helpdesk.doctype.hd_form_script.hd_form_script import get_form_script
 from helpdesk.helpdesk.doctype.hd_settings.helpers import get_rendered_banner_msg
@@ -465,6 +466,7 @@ def split_ticket(subject: str, communication_id: str):
 
     ticket_id = frappe.db.get_value("Communication", communication_id, "reference_name")
     ticket_doc = frappe.get_doc("HD Ticket", ticket_id)
+    require_record(ticket_doc, "create")
     new_ticket = duplicate_ticket(ticket_doc, subject)
 
     # update emails
