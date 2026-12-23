@@ -75,6 +75,9 @@ BOARD_VIEWS = (
 )
 BOARD_SORTS = ("date_asc", "date_desc", "client", "type")
 BOARD_PAGE = 50
+# how far behind now a new meeting may start: the form opens on the minute, and takes a
+# moment to fill in
+PAST_GRACE = 15
 # the most minutes one "Download all MOMs" PDF holds
 MAX_MINUTES_EXPORT = 200
 MAX_CLIENTS = 200
@@ -170,8 +173,8 @@ def schedule_meeting(
     agenda: str | None = None,
 ) -> dict:
     """Creates the Teams meeting in Outlook (invitations go out) and records it."""
-    # any time, a past one too (a meeting already held, to record with its minutes)
     start = get_datetime(starts_on)
+    _not_in_the_past(start)
     return _create_meeting(
         reference_doctype, reference_name, subject, start, duration, attendees, agenda
     )
@@ -423,6 +426,7 @@ def schedule_team_meeting(
         lead,
         parent_meeting,
     )
+    _not_in_the_past(values["starts_on"])
     branch, approver = _approval_route(meeting_type, branch)
     values["branch"] = branch
     teams = bool(cint(teams_link))
@@ -511,6 +515,9 @@ def update_team_meeting(
     moved = get_datetime(values["starts_on"]) != get_datetime(doc.starts_on) or (
         get_datetime(values["ends_on"]) != get_datetime(doc.ends_on)
     )
+    # a meeting late to start keeps its start when only its details (or end) change
+    if get_datetime(values["starts_on"]) != get_datetime(doc.starts_on):
+        _not_in_the_past(values["starts_on"])
     details_changed = moved or any(
         (values[key] or None) != (doc.get(key) or None)
         for key in (
@@ -727,6 +734,19 @@ def _notify_emails(meeting, emails: list[str], message: str):
 def _user_list(value) -> list[str]:
     users = value if isinstance(value, list) else json.loads(value or "[]")
     return list(dict.fromkeys(u for u in users if u))
+
+
+def _not_in_the_past(start):
+    """A meeting is scheduled from now on, never on a past date or an hour already gone;
+    `PAST_GRACE` minutes behind is let through, as the form opens on the minute it is
+    opened and takes a moment to fill in."""
+    if get_datetime(start) < add_to_date(now_datetime(), minutes=-PAST_GRACE):
+        frappe.throw(
+            _(
+                "A meeting can't be scheduled in the past. Pick a time from now on, today or a later date."
+            ),
+            title=_("Time already gone"),
+        )
 
 
 def _meeting_times(starts_on: str, ends_on: str):

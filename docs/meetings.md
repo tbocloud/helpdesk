@@ -107,9 +107,14 @@ when none is needed), `approval_by`, `approval_on`.
 `components/meetings/TeamMeetingDialog.vue`. Purpose, meeting type (one in use), date, start
 and end, all required. A new meeting opens on today with its start **and** end at the time
 it is opened, for the organizer to set by hand (moving the start or picking a type then
-moves the end along, as before); Schedule waits until the end is after the start. **Any time** is allowed, a past one too (a meeting already held,
-recorded so its minutes can be written); the end must only come after the start, and the
-length be a real meeting's. A past meeting gets no "starts soon" reminder. Then:
+moves the end along, as before); Schedule waits until the end is after the start. **No past time**: a meeting starts today or later, never on a past date or at an
+hour already gone (`_not_in_the_past`, "A meeting can't be scheduled in the past"). The date
+picker starts at today and the form says so before Schedule; the server checks it too.
+`PAST_GRACE` (15 minutes, the same in the form) lets a start a few minutes back through, as the
+form opens on the current minute and takes a moment to fill in. A meeting already held can't be
+recorded afterwards. The end must come after the start, and the length be a real meeting's.
+Meetings about a ticket or task (`schedule_meeting`, `ScheduleMeetingDialog.vue`, "Later")
+follow the same rule. Then:
 
 - **Client**: a customer (HD Customer), a lead from the hub's copy of the ERP's leads
   ([lead-mirror.md](lead-mirror.md); read from the copy, never the ERP, so it works while the
@@ -143,7 +148,9 @@ length be a real meeting's. A past meeting gets no "starts soon" reminder. Then:
 **Edit** in a meeting's details, and the pencil on its row: the organizer (or a manager or
 Meetings Admin) changes a team meeting until it starts, in the same form, filled from the meeting (it keeps
 its length; a Teams meeting keeps its link, so the Teams box is not offered). The same checks
-as scheduling apply, but the meeting doesn't make its own people busy. A meeting about a ticket
+as scheduling apply, but the meeting doesn't make its own people busy. The past-time rule
+applies only when the start moves: a meeting late to start can still change its details or its
+end, keeping its start, but can't be moved to another time already gone. A meeting about a ticket
 or task is changed from it.
 
 - People added are told they were assigned or requested, as when scheduling; a person whose

@@ -79,6 +79,7 @@
           v-model="form.date"
           type="date"
           :label="__('Date')"
+          :min="dayjs().format('YYYY-MM-DD')"
           required
         />
         <TextInput
@@ -691,9 +692,25 @@ watch(
 const startsOn = computed(() => `${form.date} ${form.start}:00`);
 const endsOn = computed(() => `${form.date} ${form.end}:00`);
 
+// as the server's PAST_GRACE: the form opens on the minute, and takes a moment to fill
+const PAST_GRACE = 15;
+
+/** a start already gone; a meeting being changed may keep its own start */
+const inPast = computed(() => {
+  if (!form.date || !form.start) return false;
+  const start = dayjs(startsOn.value);
+  if (props.meeting && start.isSame(dayjs(props.meeting.starts_on), "minute"))
+    return false;
+  return start.isBefore(dayjs().subtract(PAST_GRACE, "minute"));
+});
+
 // the end starts at the start's time (both now): no error until it is moved before it
 const timeError = computed(() => {
   if (!form.date || !form.start || !form.end) return "";
+  if (inPast.value)
+    return __(
+      "A meeting can't be scheduled in the past. Pick a time from now on, today or a later date."
+    );
   if (form.end < form.start) return __("The meeting must end after it starts.");
   return "";
 });
@@ -824,6 +841,7 @@ const canSubmit = computed(
     (!branchOptions.value.length || !!form.branch) &&
     !!form.agenda.trim() &&
     timeIsValid.value &&
+    !inPast.value &&
     form.people.length > 0 &&
     !busySelected.value.length &&
     !saving.value

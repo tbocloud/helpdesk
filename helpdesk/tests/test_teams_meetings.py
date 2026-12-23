@@ -170,10 +170,19 @@ class TestScheduling(MeetingCase):
         with self.assertRaises(frappe.ValidationError):
             self.schedule(duration=600)
 
-    def test_a_past_time_is_allowed(self):
+    def test_a_past_time_is_refused(self):
+        graph = self.graph()
+        for starts_on in (
+            add_to_date(now_datetime(), hours=-2),
+            f"{add_days(nowdate(), -1)} 15:00:00",
+        ):
+            with self.assertRaisesRegex(frappe.ValidationError, "in the past"):
+                self.schedule(starts_on=str(starts_on))
+        self.assertFalse(graph.called)
+
+    def test_a_start_a_few_minutes_back_is_let_through(self):
         self.graph()
-        # a meeting already held, recorded afterwards
-        self.schedule(starts_on=str(add_to_date(now_datetime(), hours=-2)))
+        self.schedule(starts_on=str(add_to_date(now_datetime(), minutes=-5)))
 
     def test_nothing_happens_when_meetings_are_off(self):
         enable_teams_meetings(enabled=0)
