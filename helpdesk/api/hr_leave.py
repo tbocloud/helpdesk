@@ -322,7 +322,7 @@ def get_leave_dashboard() -> dict:
 def year_leaves(staff: dict, erp: dict | None, start, today) -> list[dict]:
     """The approved leave of 1 January to today, each with whose it is (`key`, the staff
     key), its department and its days inside the year so far: the ERP site's, else the
-    hub's mirror (HD Leave). No reasons."""
+    hub's mirror (HD Leave) of the listed employees. No reasons."""
     key_of = {person["employee"]: key for key, person in staff.items()}
     data = usable(erp)
     if "leaves" in data:
@@ -350,6 +350,7 @@ def year_leaves(staff: dict, erp: dict | None, start, today) -> list[dict]:
                 filters={"from_date": ("<=", today), "to_date": (">=", start)},
                 fields=["user", "leave_type", "from_date", "to_date", "half_day"],
             )
+            if leave.user in staff
         ]
     for row in rows:
         row["department"] = (staff.get(row["key"]) or {}).get("team")
@@ -387,15 +388,17 @@ def by_type(taken: list[dict]) -> dict[str, float]:
 
 
 def month_summary(taken: list[dict], staff: dict, start, today) -> dict:
-    """This month's days and people, by department, and last month's days (None in
-    January, which this year's leave doesn't reach back before)."""
+    """This month's days and people, by department and by person, and last month's days
+    (None in January, which this year's leave doesn't reach back before)."""
     days, people = defaultdict(float), defaultdict(set)
+    leaves = defaultdict(list)
     for leave in taken:
         share = month_split(leave, start, today).get(today.month)
         if share:
             department = leave["department"] or _("No department")
             days[department] += share
             people[department].add(leave["key"])
+            leaves[leave["key"]].append({**leave, "days": share})
     last = 0.0
     if today.month > 1:
         last = sum(
@@ -408,7 +411,33 @@ def month_summary(taken: list[dict], staff: dict, start, today) -> dict:
         "by_department": [
             {**row, "people": len(people[row["label"]])} for row in ranked(days)
         ],
+        "per_person": month_people(leaves, staff),
     }
+
+
+def month_people(leaves: dict[str, list[dict]], staff: dict) -> list[dict]:
+    """Who took leave this month, the most days first, each with their leave, earliest
+    first; its days are those inside the month."""
+    rows = [
+        {
+            "key": key,
+            # someone the ERP site no longer lists as active has only their ID here
+            "name": (staff.get(key) or {}).get("name") or key.removeprefix("employee:"),
+            "department": taken[0]["department"],
+            "days": tidy(sum(leave["days"] for leave in taken)),
+            "leaves": [
+                {
+                    "leave_type": leave["leave_type"],
+                    "from_date": str(leave["from_date"]),
+                    "to_date": str(leave["to_date"]),
+                    "days": tidy(leave["days"]),
+                }
+                for leave in sorted(taken, key=lambda leave: leave["from_date"])
+            ],
+        }
+        for key, taken in leaves.items()
+    ]
+    return sorted(rows, key=lambda row: (-row["days"], row["name"].lower()))
 
 
 def calendar_days(taken: list[dict], ahead: list[dict], start, end) -> list[dict]:

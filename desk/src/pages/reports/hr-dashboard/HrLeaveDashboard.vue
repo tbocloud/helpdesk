@@ -168,7 +168,7 @@
           {{ __("Leave below is the hub's mirror of approved leave.") }}
         </p>
 
-        <div class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <StatTile
             v-for="tile in tiles"
             :key="tile.label"
@@ -178,13 +178,8 @@
             :hint="tile.hint"
             :loading="!data"
             :style="{ '--accent': `var(--cc-${tile.accent})` }"
-            :to="
-              data && tile.show
-                ? { query: { ...route.query, show: tile.show } }
-                : undefined
-            "
-            :action="!!data && !tile.show"
-            @click="tile.show ? reveal(tile.show) : (outOpen = !!data)"
+            :action="!!data"
+            @click="openPanel(tile.panel)"
           />
         </div>
 
@@ -204,7 +199,6 @@
             <HrMiniChart :chart="monthsChart" tall />
           </HrCard>
           <HrCard
-            id="leave-types"
             accent="violet"
             :icon="LucideChartPie"
             :title="__('Leave by type')"
@@ -442,11 +436,39 @@
     </div>
 
     <SlideOver
-      v-model:open="outOpen"
-      :title="__('On leave today')"
-      :subtitle="dateLine"
+      v-model:open="panelOpen"
+      :title="panelTile.label"
+      :subtitle="panelTile.subtitle"
     >
-      <HrOutTodayList v-if="data" :people="data.out_today" />
+      <template v-if="data">
+        <HrOutTodayList v-if="panel === 'today'" :people="data.out_today" />
+        <HrLeavePeopleList
+          v-else-if="panel === 'month'"
+          :people="monthPeople"
+          :empty="__('No leave this month.')"
+          :colour="colour"
+        />
+        <HrPartState
+          v-else
+          :loading="requests.loading"
+          :error="requests.error"
+          :data="requests.data"
+          @retry="reloadRequests"
+        >
+          <HrLeavePeopleList
+            :people="waitingPeople"
+            :empty="__('No leave is waiting for approval.')"
+            :colour="colour"
+          />
+        </HrPartState>
+      </template>
+      <template v-if="panel === 'requests' && waiting" #footer>
+        <Button
+          size="md"
+          :label="__('Approve or reject')"
+          @click="reviewRequests"
+        />
+      </template>
     </SlideOver>
   </div>
 </template>
@@ -480,8 +502,10 @@ import HrHero from "./HrHero.vue";
 import HrLeaveApprovals from "./HrLeaveApprovals.vue";
 import HrLeaveCalendar from "./HrLeaveCalendar.vue";
 import HrLeaveTimeline from "./HrLeaveTimeline.vue";
+import HrLeavePeopleList from "./HrLeavePeopleList.vue";
 import HrMiniChart from "./HrMiniChart.vue";
 import HrOutTodayList from "./HrOutTodayList.vue";
+import HrPartState from "./HrPartState.vue";
 import { recordRoute } from "./hrRecord";
 import {
   barWidth,
@@ -579,8 +603,46 @@ const monthsChart = computed<Chart>(() => ({
   })),
 }));
 
-// the On leave today tile's panel
-const outOpen = ref(false);
+// a tile's panel: the people its figure counts
+type Panel = "today" | "month" | "requests";
+const panel = ref<Panel>("today");
+const panelOpen = ref(false);
+function openPanel(name: Panel) {
+  if (!data.value) return;
+  panel.value = name;
+  panelOpen.value = true;
+}
+const panelTile = computed(
+  () => tiles.value.find((t) => t.panel === panel.value)!
+);
+const monthPeople = computed(() =>
+  (data.value?.month.per_person ?? []).map((p) => ({
+    ...p,
+    detail: p.department,
+  }))
+);
+const waitingPeople = computed(() =>
+  (requests.value.data?.rows ?? []).map((r) => ({
+    key: r.name,
+    name: r.employee_name ?? r.employee,
+    detail: [
+      r.department,
+      r.posting_date
+        ? __("applied {0}", dayjs(r.posting_date).format("D MMM"))
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    days: r.days,
+    leaves: [r],
+  }))
+);
+async function reviewRequests() {
+  panelOpen.value = false;
+  // once the panel has slid out and given the focus back to its tile
+  await new Promise((done) => setTimeout(done, 250));
+  reveal("requests");
+}
 const fullDaysOut = computed(
   () => (data.value?.out_today ?? []).filter((p) => !p.half_day).length
 );
@@ -601,19 +663,17 @@ function peopleText(n: number) {
 const tiles = computed(() => {
   const d = data.value;
   const out = d?.out_today.length ?? 0;
-  const sick = d?.by_type.find((t) => /sick/i.test(t.label));
   const oldest = Math.max(
     -1,
     ...(requests.value.data?.rows ?? []).map((r) => r.waiting_days ?? -1)
   );
-  const ahead = (d?.upcoming ?? []).reduce((sum, l) => sum + l.days, 0);
   const last = d?.month.last_month_days;
   return [
     {
-      // no section to scroll to: it opens the list of who is out
+      panel: "today" as Panel,
+      subtitle: dateLine.value,
       label: __("On leave today"),
       accent: "amber",
-      show: "",
       value: d?.headcount != null ? `${out} / ${d.headcount}` : String(out),
       sub: d?.headcount
         ? __("{0}% of headcount", String(percent(out, d.headcount)))
@@ -621,9 +681,14 @@ const tiles = computed(() => {
       hint: __("People on approved leave today, half days included"),
     },
     {
+      panel: "month" as Panel,
+      subtitle: d
+        ? `${dayjs(d.today).format("MMMM YYYY")} · ${daysText(
+            d.month.days
+          )} · ${peopleText(d.month.people)}`
+        : "",
       label: __("Taken this month"),
       accent: "blue",
-      show: "month",
       value: d ? daysText(d.month.days) : "—",
       sub: d
         ? last != null
@@ -637,9 +702,10 @@ const tiles = computed(() => {
       hint: __("Approved leave days this month so far"),
     },
     {
+      panel: "requests" as Panel,
+      subtitle: __("Leave applications still open on the ERP site"),
       label: __("Waiting approval"),
       accent: "red",
-      show: "requests",
       value: waiting.value ?? "—",
       sub:
         oldest > 0
@@ -649,38 +715,6 @@ const tiles = computed(() => {
           : undefined,
       hint: __("Leave applications still open on the ERP site"),
     },
-    {
-      label: __("Next 30 days"),
-      accent: "violet",
-      show: "upcoming",
-      value: d?.upcoming.length ?? "—",
-      sub: d ? __("{0} approved ahead", daysText(ahead)) : undefined,
-      hint: __("Approved leave starting in the next 30 days"),
-    },
-    {
-      label: __("Avg balance left"),
-      accent: "green",
-      show: "balances",
-      value: d?.balances.total != null ? daysText(d.balances.total) : "—",
-      sub: __("Per employee, all types"),
-      hint: __("Days left across every leave type, averaged per employee"),
-    },
-    ...(sick
-      ? [
-          {
-            label: __("Sick leave share"),
-            accent: "cyan",
-            show: "types",
-            value: `${percent(sick.days, yearDays.value)}%`,
-            sub: __(
-              "{0} of {1} this year",
-              String(sick.days),
-              daysText(yearDays.value)
-            ),
-            hint: __("Sick leave out of all leave taken this year"),
-          },
-        ]
-      : []),
   ];
 });
 
@@ -711,8 +745,7 @@ watch(
 );
 
 /**
- * Scroll to and focus a section: calendar, month, types, balances, requests or upcoming.
- * A tile does it on click as well as through ?show=, which a second click wouldn't change.
+ * Scroll to and focus a section: calendar, month, balances, requests or upcoming.
  */
 function reveal(section: string) {
   const el = document.getElementById(`leave-${section}`);
