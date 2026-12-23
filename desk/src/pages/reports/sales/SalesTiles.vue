@@ -7,7 +7,7 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Leads by stage {0}; meetings, proposals, wins and losses in {1}. Point at a card to see what it counts.",
+            "Leads by stage {0}; follow-ups overdue now; meetings, proposals, wins and losses in {1}. Point at a card to see what it counts.",
             stagesWhen(report),
             monthLabel(report.month)
           )
@@ -28,9 +28,7 @@
         }}
       </p>
     </div>
-    <div
-      class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7"
-    >
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <StatTile v-for="tile in tiles" :key="tile.label" v-bind="tile" />
     </div>
   </section>
@@ -40,6 +38,7 @@
 import StatTile from "@/components/StatTile.vue";
 import { __ } from "@/translation";
 import { computed, useId } from "vue";
+import LucideAlarmClock from "~icons/lucide/alarm-clock";
 import LucideCalendarCheck from "~icons/lucide/calendar-check";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideHeart from "~icons/lucide/heart";
@@ -132,6 +131,17 @@ const tiles = computed(() => {
       ),
       icon: LucideHeart,
       to: now ? stageLink("Positive / Interested", owner) : undefined,
+    },
+    {
+      label: __("Follow-ups overdue"),
+      value: s.overdue.toLocaleString(),
+      sub: s.overdue ? __("past their day, now") : __("all caught up"),
+      hint: __(
+        "Leads whose next follow-up day has passed, as of now, whichever month is picked."
+      ),
+      icon: LucideAlarmClock,
+      iconTone: s.overdue ? ("danger" as const) : ("success" as const),
+      to: metricLink(r, "overdue", owner),
     },
     {
       label: __("Meetings completed"),

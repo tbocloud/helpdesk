@@ -587,7 +587,7 @@
 <table class="row">
   <tr>
     <td style="width: 340px">
-      <div class="box" style="height: 236px; padding: 24px 28px">
+      <div class="box" style="height: 280px; padding: 32px 28px 24px">
         <table><tr>
           <td style="width: 66px">{{ ibox("trophy", g.won.tone, 54, 28) }}</td>
           <td class="caps" style="font-size: 14px; vertical-align: middle">{{ _("Won this month")|e }}</td>
@@ -598,10 +598,13 @@
       </div>
     </td>
     <td class="gap"></td>
+    <td style="width: 496px">
+      <table class="row" style="width: 496px"><tr>
     {% for pair in g.cards|batch(2) %}
+    {% if not loop.first %}<td class="gap"></td>{% endif %}
     <td style="width: 240px">
       {% for card in pair %}
-      <div class="box" style="height: 110px; padding: 16px 20px;{{ ' margin-top: 16px' if not loop.first else '' }}">
+      <div class="box" style="height: 102px; padding: 12px 20px;{{ ' margin-top: 12px' if not loop.first else '' }}">
         <table><tr>
           <td style="width: 46px">{{ ibox(card.icon, card.tone, 36, 18) }}</td>
           <td class="caps" style="vertical-align: middle">{{ card.label|e }}</td>
@@ -613,13 +616,24 @@
       </div>
       {% endfor %}
     </td>
-    <td class="gap"></td>
     {% endfor %}
+      </tr></table>
+      {% set o = g.overdue %}
+      <div class="box" style="height: 52px; margin-top: 12px; padding: 7px 20px">
+        <table><tr>
+          <td style="width: 46px">{{ ibox(o.icon, o.tone, 36, 18) }}</td>
+          <td class="caps" style="vertical-align: middle">{{ o.label|e }}</td>
+          <td class="num" style="vertical-align: middle"><span class="fig {{ o.tone }}-fig" style="font-size: 28px">{{ o.value|e }}</span></td>
+          <td class="num" style="width: 104px; vertical-align: middle"><span class="chip {{ o.tone }}-soft">{{ o.chip|e }}</span></td>
+        </tr></table>
+      </div>
+    </td>
+    <td class="gap"></td>
     <td>
       {% set d = g.standing %}
-      <div class="box" style="height: 236px">
+      <div class="box" style="height: 280px">
         <div class="caps">{{ _("All leads")|e }}</div>
-        <table style="margin-top: 22px"><tr>
+        <table style="margin-top: 42px"><tr>
           <td style="width: 128px">
             <svg width="116" height="116" viewBox="0 0 {{ d.size }} {{ d.size }}">
               <circle cx="{{ d.size / 2 }}" cy="{{ d.size / 2 }}" r="{{ d.radius }}" fill="none" stroke="#eef2f7" stroke-width="{{ d.width }}" />
@@ -636,23 +650,23 @@
     </td>
   </tr>
 </table>
-<div class="caps" style="margin: 26px 0 12px">{{ _("This month's funnel — from new lead to won")|e }}</div>
+<div class="caps" style="margin: 18px 0 10px">{{ _("This month's funnel — from new lead to won")|e }}</div>
 <table class="row">
   <tr>
     {% for f in g.funnel %}
     {% if f.step %}<td style="width: 74px"><div class="step {{ f.step.tone }}">{{ f.step.text|e }}</div></td>{% endif %}
     <td>
-      <div class="box" style="height: 176px">
+      <div class="box" style="height: 166px; padding: 16px 24px">
         <table><tr>
           <td>{{ ibox(f.icon, f.tone, 50, 26) }}</td>
           <td class="num"><span class="fig {{ f.tone }}-fig" style="font-size: 40px">{{ f.value|e }}</span></td>
         </tr></table>
-        <table style="margin-top: 12px; height: 28px"><tr>
+        <table style="margin-top: 10px; height: 28px"><tr>
           <td style="font-size: 18px; font-weight: 700">{{ f.label|e }}</td>
           <td class="num">{% if f.chip %}<span class="chip {{ f.chip.tone }}-soft" style="font-size: 11px; padding: 3px 10px">{{ f.chip.text|e }}</span>{% endif %}</td>
         </tr></table>
-        <div class="track" style="margin-top: 16px; height: 14px"><div class="fill {{ f.tone }}-fill" style="left: 0; height: 14px; width: {{ [f.width, 6]|max }}%"></div></div>
-        <div class="muted" style="font-size: 12.5px; margin-top: 8px">{{ f.sub|e }}</div>
+        <div class="track" style="margin-top: 8px; height: 14px"><div class="fill {{ f.tone }}-fill" style="left: 0; height: 14px; width: {{ [f.width, 6]|max }}%"></div></div>
+        <div class="muted" style="font-size: 12.5px; margin-top: 6px">{{ f.sub|e }}</div>
       </div>
     </td>
     {% endfor %}

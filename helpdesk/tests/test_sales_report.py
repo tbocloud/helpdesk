@@ -341,6 +341,8 @@ class TestSalesReport(FrappeTestCase):
                     {"Not Interested": api.BAD, "Wrong Number": api.BAD},
                 )
                 self.assertEqual(deck["glance"]["cards"][0]["value"], "73")
+                self.assertEqual(deck["glance"]["overdue"]["value"], "4")
+                self.assertEqual(deck["glance"]["overdue"]["tone"], api.BAD)
                 # the tracker's leads by where they got to
                 (page,) = deck["board"]["pages"]
                 self.assertEqual(
@@ -361,6 +363,8 @@ class TestSalesReport(FrappeTestCase):
                     },
                 )
                 self.assertIn("Leads by stage", html)
+                # on the cover and at a glance
+                self.assertEqual(html.count("Follow-ups overdue"), 2)
                 self.assertIn("Kesera Interiors", html)
                 self.assertEqual("Team performance" in html, report["kind"] == "head")
                 self.assertNotIn("Thank you", html)
