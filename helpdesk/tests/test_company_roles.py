@@ -1,3 +1,4 @@
+import inspect
 from unittest.mock import patch
 
 import frappe
@@ -16,7 +17,12 @@ from helpdesk.tasky import permissions
 from helpdesk.test_utils import FakeCRM
 from helpdesk.test_utils import company_member as member
 from helpdesk.test_utils import company_role_named as role_named
-from helpdesk.test_utils import enable_leads
+from helpdesk.test_utils import (
+    enable_leads,
+    frappe_16_controller_check,
+    make_assigned_task,
+    make_project,
+)
 from helpdesk.tests.test_divisions import ANN, BOB, CARA, DivisionCase
 
 
@@ -154,6 +160,38 @@ class TestWhatARoleOpens(CompanyRolesCase):
         self.assertEqual(permissions.project_query(ANN), "1 = 0")
         self.assertEqual(permissions.task_query(ANN), "1 = 0")
         self.assertFalse(permissions.company_allows_projects("read", ANN))
+
+    def test_a_refused_task_says_which_box_is_missing(self):
+        self.limit_ann({"projects": {"open": 1, "scope": "own"}})
+        task = frappe.get_doc({"doctype": "Task", "project": "P", "owner": ANN})
+        frappe.flags.has_permission_check_logs = []
+        try:
+            self.assertFalse(permissions.task_has_permission(task, "write", ANN))
+            reason = frappe.flags.has_permission_check_logs[0]
+        finally:
+            frappe.flags.pop("has_permission_check_logs", None)
+        self.assertIn("editing", reason)
+        self.assertIn("Projects", reason)
+
+    def test_no_objection_fits_this_frappes_rule(self):
+        source = inspect.getsource(frappe.permissions.has_controller_permissions)
+        every_hook_must_agree = "if not controller_permission" in source
+        self.assertEqual(
+            company_roles.NO_OBJECTION, True if every_hook_must_agree else None
+        )
+
+    def test_under_frappe_16_what_the_role_allows_stays_allowed(self):
+        self.limit_ann({"projects": {"open": 1, "edit": 1, "scope": "own"}})
+        project = make_project("Frappe 16 rule", members=[(ANN, "Developer")]).name
+        task = frappe.get_doc("Task", make_assigned_task(project, "Moved", ANN, CARA))
+        with patch.object(company_roles, "NO_OBJECTION", True), patch.object(
+            frappe.permissions,
+            "has_controller_permissions",
+            frappe_16_controller_check,
+        ):
+            self.assertTrue(frappe.has_permission("Task", "write", task, user=ANN))
+            todo = frappe.get_last_doc("ToDo", {"reference_name": task.name})
+            self.assertTrue(frappe.has_permission("ToDo", "read", todo, user=ANN))
 
     def test_leads_follow_the_role_both_ways(self):
         enable_leads()
