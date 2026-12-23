@@ -296,6 +296,12 @@ doctype_js = {
 }
 
 doc_events = {
+    # a hub record created, saved or deleted follows the company role's ticks
+    # (docs/companies.md, "Roles & permissions")
+    "*": {
+        "validate": "helpdesk.company_roles.check_record",
+        "on_trash": "helpdesk.company_roles.check_record",
+    },
     # a disabled user keeps no OAuth tokens (helpdesk/offboarding.py)
     "User": {
         "on_update": "helpdesk.offboarding.revoke_tokens_of_disabled_user",
@@ -437,6 +443,8 @@ doc_events = {
 
 # For List View
 permission_query_conditions = {
+    # their own records only, where the company role says so (docs/companies.md)
+    "*": "helpdesk.company_roles.record_query",
     "HD Ticket": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.permission_query",
     "HD Saved Reply": "helpdesk.helpdesk.doctype.hd_saved_reply.hd_saved_reply.permission_query",
     "HD Customer": "helpdesk.helpdesk.doctype.hd_customer.hd_customer.permission_query",
@@ -457,6 +465,7 @@ permission_query_conditions = {
 }
 
 has_permission = {
+    "*": "helpdesk.company_roles.record_has_permission",
     "HD Ticket": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.has_permission",
     "HD Saved Reply": "helpdesk.helpdesk.doctype.hd_saved_reply.hd_saved_reply.has_permission",
     "HD Customer": "helpdesk.helpdesk.doctype.hd_customer.hd_customer.has_permission",

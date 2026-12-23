@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 
 from helpdesk.api.leads import parse_data
+from helpdesk.company_roles import require_action
 from helpdesk.integrations.crm.leads import (
     LeadsUnavailableError,
     call_if_deployed,
@@ -63,6 +64,7 @@ def get_commission(
 def generate_statements(month: str) -> list:
     """Managers: creates or refreshes the month's Draft statements. Approved and Paid ones are
     left as they are (`skipped`)."""
+    require_action("lead-commission", "create")
     return ask("generate_statements", post=True, month=month)
 
 
@@ -88,6 +90,7 @@ def get_commission_plans() -> dict:
 def save_commission_plan(values: dict | str, name: str | None = None) -> dict:
     """Managers: adds a plan, or edits `name`: its rule conditions (department, lead type,
     project type, user), basis, target, above-target rate and slabs."""
+    require_action("lead-commission", "edit" if name else "create")
     return ask(
         "save_commission_plan",
         post=True,
@@ -107,6 +110,7 @@ def get_project_commission(project: str) -> dict:
 def save_project_commission(values: dict | str) -> dict:
     """Managers: sets who earns on a project (shares adding up to 100) and its plan or own
     slabs."""
+    require_action("lead-commission", "edit")
     return ask(
         "save_project_commission",
         post=True,

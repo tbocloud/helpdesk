@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 
 from helpdesk.api.leads import send_file
+from helpdesk.company_roles import require_action
 from helpdesk.integrations.crm.leads import (
     LeadsUnavailableError,
     call_if_deployed,
@@ -54,6 +55,7 @@ def create_expense_claim(
 ) -> dict:
     """A draft claim of one expense, routed to the person's expense approver; the receipt (a
     PDF or picture, base64) is kept private on the ERP site."""
+    require_action("expenses", "create")
     return ask(
         "create_expense_claim",
         post=True,
@@ -69,6 +71,7 @@ def create_expense_claim(
 @frappe.whitelist(methods=["POST"])
 def decide_expense(name: str, approve: int, reason: str | None = None) -> dict:
     """Approve (1) or reject (0) a claim waiting for the person; a rejection needs a reason."""
+    require_action("expenses", "edit")
     return ask(
         "decide_expense",
         post=True,

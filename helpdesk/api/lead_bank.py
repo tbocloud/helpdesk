@@ -11,6 +11,7 @@ from frappe.utils import cint
 
 from helpdesk import lead_bank
 from helpdesk.api.leads import MAX_PAGE, parse_data
+from helpdesk.company_roles import require_action
 from helpdesk.integrations.crm.leads import (
     LeadsUnavailableError,
     call_if_deployed,
@@ -96,6 +97,7 @@ def check_duplicate(
 def submit_lead(data: dict | str, photos: list | str) -> dict:
     """Add the lead: {created, duplicate, mine, lead, region, department, in_pool, message}. A
     business the team already has is not made again; the first collector keeps the credit."""
+    require_action("lead-bank", "create")
     photos = frappe.parse_json(photos) if isinstance(photos, str) else photos
     if photos:
         lead_bank.photo_images(photos)
@@ -127,6 +129,7 @@ def get_dashboard(month: str | None = None) -> dict:
 @frappe.whitelist(methods=["POST"])
 def reassign_credit(lead: str, user: str, reason: str) -> dict:
     """Managers: move a lead's referral credit to another person, with a reason."""
+    require_action("lead-bank", "edit")
     return ask(
         "reassign_credit", post=True, managers=True, lead=lead, user=user, reason=reason
     )
@@ -141,6 +144,7 @@ def get_referral_settings() -> dict:
 @frappe.whitelist(methods=["POST"])
 def save_referral_settings(values: dict | str) -> dict:
     """Managers: set the rates, the cap and the departments."""
+    require_action("lead-bank", "edit")
     return ask(
         "save_referral_settings",
         post=True,

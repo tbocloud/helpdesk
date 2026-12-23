@@ -11,6 +11,7 @@ import frappe
 from helpdesk.api.hr_dashboard import HR_API, forget_parts, not_deployed_message
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
+from helpdesk.company_roles import require_action
 from helpdesk.divisions import crm_client
 from helpdesk.integrations.crm.leads import LeadsNotDeployedError, call, download
 
@@ -63,6 +64,7 @@ def act_on_hr_record(
 ) -> dict:
     """approve, reject (with a reason) or submit a record, or `complete` a submitted
     onboarding: {doctype, name, docstatus}."""
+    require_action("hr-steps", "edit")
     answer = hr_call(
         "act_on_hr_record",
         post=True,
@@ -105,10 +107,12 @@ def save_hr_doc(
 ) -> dict:
     """Save the record from its page: `action` Save, Submit or Update (a submitted record's
     fields allowed on submit); get_hr_doc's answer for it after."""
+    doc = frappe.parse_json(doc) if isinstance(doc, str) else doc
+    require_action("hr-steps", "edit" if doc.get("name") else "create")
     answer = hr_call(
         "save_hr_doc",
         post=True,
-        doc=frappe.parse_json(doc) if isinstance(doc, str) else doc,
+        doc=doc,
         action=action,
         from_doctype=from_doctype or None,
         from_name=from_name or None,
@@ -123,6 +127,7 @@ def act_on_hr_doc(
 ) -> dict:
     """cancel, delete or amend a record, or apply one of its `workflow_action`s:
     get_hr_doc's answer after (amend: the new amendment, not saved yet)."""
+    require_action("hr-steps", "delete" if action == "delete" else "edit")
     answer = hr_call(
         "act_on_hr_doc",
         post=True,
@@ -140,6 +145,7 @@ def run_hr_doc_method(doctype: str, name: str, doc_method: str) -> dict:
     """Press one of the desk form's buttons the record offers (its `methods`: a payroll
     entry's Get Employees, Create and Submit Salary Slips, and the like): get_hr_doc's
     answer after, with `message` what HRMS said."""
+    require_action("hr-steps", "edit")
     answer = hr_call(
         "run_hr_doc_method",
         post=True,

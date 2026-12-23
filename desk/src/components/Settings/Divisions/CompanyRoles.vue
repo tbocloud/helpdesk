@@ -180,11 +180,7 @@
                   {{ __("Hub sections and features") }}
                 </h2>
                 <p class="text-p-xs text-ink-gray-6">
-                  {{
-                    __(
-                      "An unticked feature leaves the menu for this role. Create, edit and delete are set where the hub checks them."
-                    )
-                  }}
+                  {{ __("An unticked feature leaves the menu for this role.") }}
                 </p>
               </div>
               <span class="font-mono text-xs tabular-nums text-ink-gray-6">
@@ -193,12 +189,13 @@
                 }}
               </span>
             </div>
-            <div class="overflow-x-auto">
+            <!-- its own scroll area, so the column headings can stay pinned -->
+            <div class="max-h-[65vh] overflow-auto">
               <table class="w-full min-w-[31rem] border-collapse text-sm">
-                <thead>
-                  <tr
-                    class="bg-surface-gray-1 text-left text-xs text-ink-gray-7"
-                  >
+                <thead
+                  class="sticky top-0 z-10 bg-surface-gray-1 shadow-[0_1px_0_var(--outline-gray-2)]"
+                >
+                  <tr class="text-left text-xs text-ink-gray-7">
                     <th scope="col" class="px-3 py-2 font-medium">
                       {{ __("Section / feature") }}
                     </th>
@@ -263,26 +260,23 @@
                       class="px-1 py-2 text-center"
                     >
                       <Checkbox
-                        v-if="feature.actions.includes(action)"
                         class="inline-flex"
                         :model-value="has(feature.key, action)"
                         :disabled="
                           draft.is_super_admin ||
                           (action !== 'open' && !has(feature.key, 'open'))
                         "
+                        :title="
+                          action !== 'open' && !has(feature.key, 'open')
+                            ? __('Tick Open first')
+                            : undefined
+                        "
                         :aria-label="`${ACTION_LABELS[action]} ${feature.label}`"
                         @update:model-value="(on: boolean) => set(feature, action, !!on)"
                       />
-                      <span
-                        v-else
-                        class="text-ink-gray-4"
-                        :aria-label="__('Doesn\'t apply')"
-                        >—</span
-                      >
                     </td>
                     <td class="px-3 py-2">
                       <FormControl
-                        v-if="feature.scoped"
                         type="select"
                         size="sm"
                         :model-value="scopeOf(feature.key)"
@@ -304,7 +298,7 @@
           <p class="text-p-xs text-ink-gray-6">
             {{
               __(
-                "Leads' “whose records” sets the role on the ERP site: their own leads make a Sales User there, the whole company's a Sales Manager. A role can't open a page the hub's other rules keep from the person (Tickets need a support agent, for example)."
+                "Reports and dashboards have nothing to create, edit or delete: only Open counts there. On pages kept on the ERP site (Expenses, HR, Lead bank) the ERP site decides whose records. Leads' “whose records” sets the role on the ERP site: their own leads make a Sales User there, the whole company's a Sales Manager. A role can't open a page the hub's other rules keep from the person (Tickets need a support agent, for example)."
               )
             }}
           </p>
@@ -350,8 +344,6 @@ const SCOPES = [
 interface Feature {
   key: string;
   label: string;
-  actions: Action[];
-  scoped: boolean;
 }
 interface Section {
   label: string;
@@ -509,8 +501,7 @@ function scopeOf(key: string): string {
 function set(feature: Feature, action: Action, on: boolean) {
   const perms = draft.value!.permissions;
   if (action === "open") {
-    if (on)
-      perms[feature.key] = { open: 1, scope: feature.scoped ? "own" : "" };
+    if (on) perms[feature.key] = { open: 1, scope: "own" };
     else delete perms[feature.key];
     return;
   }

@@ -3,6 +3,7 @@ people (docs/sales-team.md)."""
 
 import frappe
 
+from helpdesk.company_roles import require_action
 from helpdesk.sales_team import (
     TEAM_ROLES,
     candidates,
@@ -29,4 +30,5 @@ def set_member_roles(user: str, roles) -> list[str]:
     """Gives `user` exactly these team roles (adding them to the team); an empty list
     removes them from it. Returns the team roles they now hold."""
     require_sales_head()
+    require_action("sales-team", "edit")
     return set_team_roles(user, frappe.parse_json(roles) or [])
