@@ -112,6 +112,26 @@ class TestSalesDashboard(FrappeTestCase):
         self.assertEqual(getdate(days[0]).weekday(), 0)
         self.assertEqual(page["week"]["people"][0]["called"], [68] * len(days))
 
+    def test_the_picker_lists_every_erp_sales_user(self):
+        users = [
+            {"user": SALES, "full_name": "Sia Sales"},
+            {"user": "erp-only@salesdash.example", "full_name": "Erp Only"},
+        ]
+        self.crm.lead_answers["get_lead_intake"] = {"days": [], "people": users}
+        frappe.set_user(MANAGER)
+        page = api.get_team_dashboard(fresh=1)
+        # someone who isn't on the hub's sales team can be picked, but has no row
+        self.assertEqual(page["sales_users"], users)
+        self.assertEqual([p["user"] for p in page["people"]], [SALES])
+
+    def test_the_page_opens_when_the_erp_site_cannot_list_sales_users(self):
+        self.crm.lead_answers["get_lead_intake"] = LeadsUnavailableError("Down")
+        frappe.set_user(MANAGER)
+        page = api.get_team_dashboard(fresh=1)
+        self.assertIsNone(page["sales_users"])
+        self.assertIn("sales_users", page["errors"])
+        self.assertTrue(page["people"])
+
     def test_batches_are_grouped_by_slot_in_the_order_they_start(self):
         frappe.set_user(MANAGER)
         page = api.get_team_dashboard(fresh=1)

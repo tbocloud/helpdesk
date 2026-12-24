@@ -63,6 +63,7 @@ import LucideChartPie from "~icons/lucide/chart-pie";
 import LucideGlobe from "~icons/lucide/globe";
 import LucideUserMinus from "~icons/lucide/user-minus";
 import LucideUserCheck from "~icons/lucide/user-check";
+import LucideShieldCheck from "~icons/lucide/shield-check";
 
 /** A page in the sidebar. The flags are the role rules; see `isNavItemVisible`. */
 export interface NavItem {
@@ -82,6 +83,8 @@ export interface NavItem {
   query?: Record<string, string>;
   /** key of `helpdesk.api.sidebar.get_nav_counts` shown as the badge */
   countKey?: string;
+  /** shown only while its count is above zero (Approvals: while something waits) */
+  onlyWithCount?: boolean;
   /** a count shown in red beside the badge: work over its target (Messages' response target) */
   alertKey?: string;
   ticketWorkersOnly?: boolean;
@@ -241,6 +244,17 @@ export const agentNavAreas: NavArea[] = [
             to: "MyWork",
             also: ["TaskyMyTasks"],
             countKey: "my_work",
+          },
+          // meetings waiting for this person's approval, while there are any: the Meetings
+          // page on them, each with Approve or reject (docs/meetings.md)
+          {
+            id: "meeting-approvals",
+            label: __("Approvals"),
+            icon: LucideShieldCheck,
+            to: "Meetings",
+            query: { view: "approvals" },
+            countKey: "meeting_approvals",
+            onlyWithCount: true,
           },
           // the person's own tasks from every project, as a board
           {

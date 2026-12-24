@@ -63,7 +63,8 @@ MANAGER_ROLES = {"Agent Manager", "System Manager"}
 # sees every meeting and its minutes, and does all the organizer does (docs/meetings.md)
 MEETINGS_ADMIN_ROLE = "Meetings Admin"
 # the Meetings page: its cards, and the list under them a page at a time
-# previous: before today; no_mom: held (or due to be) with no minutes written yet
+# previous: before today; no_mom: held (or due to be) with no minutes written yet;
+# approvals: waiting for my approval (the sidebar's Approvals opens it)
 BOARD_VIEWS = (
     "all",
     "today",
@@ -72,6 +73,7 @@ BOARD_VIEWS = (
     "completed",
     "no_mom",
     "cancelled",
+    "approvals",
 )
 BOARD_SORTS = ("date_asc", "date_desc", "client", "type")
 BOARD_PAGE = 50
@@ -336,6 +338,7 @@ def delete_meeting(meeting: str) -> dict:
             teams_meetings.cancel_event(doc, _("The meeting was deleted."))
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not deleted"))
+    doc.withdraw_approval_request(_("The meeting was deleted."))
     message = _("Meeting on {0} deleted: {1}").format(doc.when_label(), doc.subject)
     if doc.reference_doctype:
         doc.note_on_reference(message)
@@ -456,9 +459,10 @@ def schedule_team_meeting(
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not created"))
         meeting.save(ignore_permissions=True)
-    _tell_invited(meeting, people, asked)
+    # the approver first: their mail goes out before the invitations
     if ask:
         meeting.ask_approval()
+    _tell_invited(meeting, people, asked)
     return {"name": meeting.name, "join_url": meeting.join_url}
 
 
@@ -550,6 +554,9 @@ def update_team_meeting(
     doc.update({k: v for k, v in values.items() if k != "attendees"})
     doc.set("attendees", values["attendees"])
     ask = doc.require_approval(approver) if reroute else False
+    if reroute and not ask:
+        # no approval needed any more (or the approver scheduled it): their request goes
+        doc.withdraw_approval_request(_("This meeting no longer needs your approval."))
     if moved:
         doc.reset_reminders()
     if doc.external_id:
@@ -558,6 +565,9 @@ def update_team_meeting(
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not changed"))
     doc.save(ignore_permissions=True)
+    # the approver first: their mail goes out before the people's
+    if ask:
+        doc.ask_approval()
 
     now = {a.email: a.role for a in doc.attendees}
     new_people = [
@@ -593,8 +603,6 @@ def update_team_meeting(
             text,
             emails=stayed,
         )
-    if ask:
-        doc.ask_approval()
     return _meeting_detail(doc)
 
 
@@ -1187,7 +1195,8 @@ def get_meeting_board(
 ) -> dict:
     """The Meetings page: a count for each card, and a page of the meetings in `view`
     (today: today's, but the cancelled; upcoming: scheduled from tomorrow; completed;
-    cancelled; all), filtered and in `sort` order. `type_counts`: the meetings of each
+    cancelled; approvals: waiting for my approval; all), filtered and in `sort`
+    order (the page asks for the latest first). `type_counts`: the meetings of each
     type in `view` with the other filters, for the small type cards (every type in
     use, and a turned-off one that still has meetings)."""
     Meeting, mine, criteria, by_type, views = _board_criteria(
@@ -1300,6 +1309,7 @@ def _board_criteria(view, sort, client, meeting_type, search, from_date, to_date
         "completed": Meeting.status == COMPLETED,
         "no_mom": _without_minutes(Meeting),
         "cancelled": Meeting.status == CANCELLED,
+        "approvals": _waiting_for_approval(Meeting, frappe.session.user),
     }
 
     # the type cards count across types, so every filter but the type
@@ -1317,6 +1327,27 @@ def _board_order(query, Meeting, sort: str):
     return query.orderby(
         Meeting.starts_on,
         order=frappe.qb.desc if sort == "date_desc" else frappe.qb.asc,
+    )
+
+
+def _waiting_for_approval(Meeting, user: str):
+    """Meetings that wait for `user` to approve them: they are its approver, it is
+    still to happen, and they haven't answered."""
+    return (
+        (Meeting.approver == user)
+        & (Meeting.approval_status == PENDING)
+        & (Meeting.status == SCHEDULED)
+    )
+
+
+def approvals_waiting(user: str) -> int:
+    """How many meetings wait for `user`'s approval: the sidebar's Approvals badge."""
+    Meeting = frappe.qb.DocType("HD Meeting")
+    return (
+        frappe.qb.from_(Meeting)
+        .select(Count(Meeting.name))
+        .where(_waiting_for_approval(Meeting, user))
+        .run()[0][0]
     )
 
 

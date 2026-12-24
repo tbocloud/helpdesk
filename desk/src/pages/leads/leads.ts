@@ -201,6 +201,9 @@ export interface LeadRow {
   segment?: string;
   lead_owner?: string;
   owner_name?: string;
+  /** the names of the people with an open assignment or follow-up on it (absent from an
+   * older TBO Smart) */
+  assigned_to?: string[];
   /** who created it: a salesperson also reads the leads they created (absent from an older TBO Smart) */
   created_by?: string | null;
   /** calls the lead has had (absent from an older TBO Smart) */

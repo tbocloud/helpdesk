@@ -12,6 +12,8 @@ page shows those too.
 - **Cards** (`StatTile`, pressed narrows the list to its meetings; pressing the card that
   is on keeps it on: it used to fall back to every meeting, which read as Today showing the
   wrong meetings and its count flickering, 2026-12-23):
+  - **Approvals** (first, amber, only while some wait or it is on): meetings waiting for
+    my approval (`approvals`; "Approvals in the sidebar" below).
   - **All meetings**: every meeting, whatever its date or status (`all`).
   - **No MOM**: meetings held, running, or past their start time, not cancelled, that have
     no minutes yet (`no_mom`, `_without_minutes`). The card turns red while there are any,
@@ -32,8 +34,9 @@ page shows those too.
 - **Download all MOMs** (Meetings Admin): every MOM the list holds with the card and filters
   that are on, in one PDF, a meeting to a page ("Minutes of meeting" below).
 - **Filters**: search (subject or client), client (the clients of my meetings), type, from / to
-  date, and the order: date soonest or latest first, client, or type (meetings without one go
-  last). Previous, Completed, No MOM and All read latest first; Today and Upcoming soonest first. Project
+  date, and the order: date latest or soonest first, client, or type (meetings without one go
+  last). Every card reads latest first until the order is changed (the API's own default,
+  `get_meeting_board(sort=…)`, stays soonest first; the page asks for `date_desc`). Project
   leads, managers and Meetings Admins (`sees_every_meeting`) switch Mine / Team. On a phone the filters fold
   behind **Filters (n)**.
 - **Times** read on the 12-hour clock everywhere a meeting is shown or told about: 3:30 PM,
@@ -82,14 +85,47 @@ required, one of the type's, and its approver approves; without, the type's appr
 On HD Meeting: `branch`, `approver`, `approval_status` (Pending / Approved / Rejected; empty
 when none is needed), `approval_by`, `approval_on`.
 
-- **Asked** (`require_approval`, `ask_approval`): on scheduling, the approver gets a note in
-  TBO Support (and on their phone) and an email, "… asks you to approve a meeting on Wed 23
-  Dec 2026, 4:00 PM – 4:30 PM: …", the email with the meeting's details. An approver who
-  scheduled it themselves approves it at once. The people invited are told as usual.
+- **Asked** (`require_approval`, `ask_approval`): on scheduling, the approver (the branch's,
+  or the type's) gets a note in TBO Support (and on their phone), "… asks you to approve a
+  meeting on Wed 23 Dec 2026, 4:00 PM – 4:30 PM: …", which opens the meeting where they
+  approve or reject it, and an **Outlook meeting request** (below). An approver who scheduled
+  it themselves approves it at once. The people invited are told as usual, after the
+  approver (see "The approver's email" below).
+- **The Outlook request** (`send_approval_request`, `teams_meetings.create_approval_event`):
+  when Teams meetings are set up (HD Meeting Settings; the same Graph app and its
+  Calendars.ReadWrite, nothing new to grant), the approver gets "Approval needed: <subject>"
+  as an Outlook meeting request for the meeting's own time, from the organizer mailbox
+  (`organizer_mailbox` of whoever scheduled it: the shared mailbox, or their own). It lands in
+  their Outlook inbox and calendar with the meeting's details and **Open in TBO Support**;
+  it asks for no reply and keeps their time free, since they answer in TBO Support. Its ID
+  is kept (`approval_event_id`, hidden). It is withdrawn (Outlook tells them and clears it,
+  `withdraw_approval_request`) once it no longer stands: answered either way, moved or
+  rerouted (a new one follows), no longer needing approval, cancelled or deleted. Outlook
+  not set up, or refusing (logged as "Meeting approval request not sent to Outlook"): the
+  email goes instead, as before. A failed withdrawal is logged and never stops the change.
+- **The approver's email** (`send_email`, `APPROVAL_MAIL_PRIORITY`; only without Outlook,
+  above): every mail of a
+  request is queued and sent right after the save, in the order it was made. The approval
+  request used to be made last, after every invitation, so on a meeting with a few people it
+  was the mail that hit the mail server's limits: the live site sends through Resend
+  (smtp.resend.com), which refuses mail past its per-second rate and its daily quota ("550
+  You have reached your daily email sending quota", seen on live). A refused mail is tried
+  again three times by the queue (about every 4 minutes), with everything else queued, and
+  then left as Error, so the approver had the note in TBO Support and no email. Now the
+  approver is asked **before** the people are invited, so theirs is the first mail out, and
+  at priority 10 (the others 1), so a retry reaches it first. If the daily quota is used up,
+  no mail goes out at all until it resets: the plan's limit is then the fix, not the code
+  (Email Queue on the site shows "daily email sending quota" in the error).
 - **Seen**: the approver sees the meeting (`can_view_meeting`, `visible_meetings`, the
   permission query) among their own; its row reads **Approval needed** with **Approve or
   reject**, and the details show the approval panel. Everyone else sees **Awaiting approval ·
   name** and, in the details, the approver and where it stands ("Approved by …, date").
+- **Approvals in the sidebar**: while meetings wait for my approval (Pending, still
+  Scheduled, `approvals_waiting`), the sidebar shows **Approvals** under Work → My work with
+  their count (`get_nav_counts` → `meeting_approvals`; the item is `onlyWithCount`, so it is
+  hidden at 0). It opens the Meetings page on the **Approvals** card (`?view=approvals`, the
+  board's `approvals` view), shown first among the cards while it has any; each row there has
+  **Approve or reject**. The count refreshes as I move between pages.
 - **Start waits** while it is Pending (`_can_start`, `HD Meeting.start`: "Waiting for … to
   approve the meeting").
 - **Answer** (`answer_approval(meeting, response, reason)`): the approver, or a Meetings Admin

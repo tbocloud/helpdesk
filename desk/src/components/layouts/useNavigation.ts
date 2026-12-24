@@ -98,6 +98,11 @@ export function useNavigation() {
   function isItemVisible(item: NavItem) {
     const to = item.to;
     if (isCustomerPortal.value) return true;
+    if (
+      item.onlyWithCount &&
+      !(item.countKey && Number(navCounts.data?.[item.countKey]) > 0)
+    )
+      return false;
     return (
       (!item.leadTab || isLeadTabVisible(item.leadTab)) &&
       (!item.ticketWorkersOnly || authStore.canWorkTickets) &&
@@ -198,6 +203,9 @@ export function useNavigation() {
   function isOnItem(item: NavItem, name: string, view?: string) {
     if (item.also?.includes(name)) return true;
     if (item.to !== name) return false;
+    // a page's own view (Meetings → Approvals) is its item's; the page's plain item
+    // keeps the rest
+    if (!item.leadTab && item.query?.view) return view === item.query.view;
     if (!item.leadTab) return true;
     const tab = view || defaultLeadTab();
     return item.leadTab === "all"
