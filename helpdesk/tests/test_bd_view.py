@@ -85,7 +85,7 @@ class TestBDGate(BDCase):
         leads_api.list_leads(view="all", owner="someone@else.example")
         sent = self.calls("list_leads")[-1]
         self.assertEqual(sent["view"], "mine")
-        # the ones they own or created (the ERP site picks them); no other owner is asked for
+        # the ones they own, created or are assigned (the ERP site picks them); no other owner is asked for
         self.assertEqual((sent["mine"], sent["owner"]), (1, None))
 
     def test_their_other_views_are_kept_but_only_their_own_leads(self):
@@ -134,6 +134,16 @@ class TestBDGate(BDCase):
             }
         }
         self.assertEqual(leads_api.get_lead("LEAD-1")["lead"]["name"], "LEAD-1")
+
+    def test_a_bd_opens_a_lead_assigned_to_them(self):
+        lead = {"name": "LEAD-1", "lead_owner": "someone@else.example"}
+        self.crm.lead_answers["get_lead"] = {"lead": {**lead, "assigned_to_me": True}}
+        frappe.set_user(BD)
+        self.assertEqual(leads_api.get_lead("LEAD-1")["lead"]["name"], "LEAD-1")
+        # once the assignment is closed it is someone else's again
+        self.crm.lead_answers["get_lead"] = {"lead": {**lead, "assigned_to_me": False}}
+        with self.assertRaises(frappe.PermissionError):
+            leads_api.get_lead("LEAD-1")
 
     def test_a_head_opens_a_lead_of_their_team(self):
         self.crm.lead_answers["get_lead"] = {
