@@ -10,6 +10,7 @@ from frappe.utils import add_days, add_months, cint, flt, get_last_day, getdate,
 
 from helpdesk.api import call_batches, leads
 from helpdesk.content_team import manages_sales, only_sales_team
+from helpdesk.divisions import company_people
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, require_leads
 
 TEAM_PERIODS = (
@@ -91,7 +92,9 @@ def get_team_dashboard(
     year, or custom from `from_date` to `to_date`; with month, `month`, "YYYY-MM", is the
     month picked: a past one whole), everyone's or one person's:
     `overview` (the Leads Overview's totals, pipeline, funnel, AI counts and each person's
-    leads), `people` (each salesperson's calls in the period), `week` (each one's calls per
+    leads), `sales_users` (whom the person picker offers: the active company's
+    enabled Sales Users on the ERP site),
+    `people` (each salesperson's calls in the period), `week` (each one's calls per
     day since Monday), `handed_out` (today's call batches by slot), `previous` (the same
     days of the period before, with what was invoiced in them), `revenue` (each
     salesperson's invoiced value, everyone's view only) and `money` (invoiced, collected
@@ -115,6 +118,7 @@ def get_team_dashboard(
         "period": period,
         "month": month,
         "overview": overview,
+        "sales_users": None,
         "people": None,
         "week": None,
         "handed_out": None,
@@ -123,6 +127,7 @@ def get_team_dashboard(
         "money": None,
     }
     parts = [
+        ("sales_users", lambda: erp_sales_users(owner, fresh)),
         ("people", lambda: team_calls(when, owner, fresh, **narrow)),
         ("week", lambda: week_calls(owner, fresh, **narrow)),
         ("handed_out", lambda: handed_out_today(narrow["department"])),
@@ -138,6 +143,9 @@ def get_team_dashboard(
         if not owner:
             parts.append(("revenue", lambda: invoiced_by_person(when, overview, fresh)))
     page["errors"] = read_parts(page, parts)
+    # the picker offers the active company's people; cut only here, as the revenue above
+    # counts whoever invoiced in the company, a member of it or not
+    overview["people"] = company_people(overview["people"], keep=(owner,))
     return page
 
 
@@ -183,7 +191,7 @@ def own_follow_ups(user: str, fresh) -> dict:
 def team_overview(
     when: tuple, owner: str | None, fresh, department=None, source=None
 ) -> dict:
-    """The Overview's figures for the period, with the owner picker cut to the sales team."""
+    """The Overview's figures for the period, with its people cut to the sales team."""
     overview = leads.read_overview(
         *when, owner, fresh, source=source, department=department
     )
@@ -205,6 +213,16 @@ def team_overview(
         "currency": overview.get("currency"),
         "by_owner": by_owner,
     }
+
+
+def erp_sales_users(owner: str | None, fresh) -> list[dict] | None:
+    """The ERP site's enabled Sales Users the signed-in person may see, of the active company
+    (every company's on "All companies"), with or without leads and whatever their role on the
+    hub; `owner`, already picked, stays. None while the ERP site is older than this."""
+    intake = leads.read_erp_intake(fresh)
+    if intake is None:
+        return None
+    return company_people(intake.get("people") or [], keep=(owner,))
 
 
 def past_month(month: str | None, day=None) -> str | None:

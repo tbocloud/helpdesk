@@ -577,9 +577,11 @@ def get_lead_intake(fresh: int | str = 0) -> dict:
     return read_lead_intake(fresh)
 
 
-def read_lead_intake(fresh) -> dict:
+def read_erp_intake(fresh) -> dict | None:
+    """The ERP site's intake for yesterday and today, uncut: its `people` are the enabled
+    Sales Users the signed-in person may see. None while the ERP site is older than this."""
     day = getdate(today())
-    result = cached_read(
+    return cached_read(
         "intake",
         {"day": str(day)},
         READ_TTL,
@@ -590,6 +592,10 @@ def read_lead_intake(fresh) -> dict:
         # None: an older ERP site, asked again next time so a deploy shows at once
         keep=lambda answer: answer is not None,
     )
+
+
+def read_lead_intake(fresh) -> dict:
+    result = read_erp_intake(fresh)
     if result is None:
         return {"available": False}
     # the target is the hub's own setting, so it is read live

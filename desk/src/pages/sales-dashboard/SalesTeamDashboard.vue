@@ -974,15 +974,16 @@ const sourceOptions = computed(() =>
   choices(options.value?.sources, __("Any source"))
 );
 
+// the active company's Sales Users on the ERP site; its hub sales team when it can't list them
+const pickable = computed(
+  () => data.value?.sales_users ?? data.value?.overview.people ?? []
+);
 const ownerOptions = computed(() => [
   {
-    label: __(
-      "Everyone · {0} people",
-      String(data.value?.overview.people.length ?? 0)
-    ),
+    label: __("Everyone · {0} people", String(pickable.value.length)),
     value: "",
   },
-  ...(data.value?.overview.people ?? []).map((p) => ({
+  ...pickable.value.map((p) => ({
     label: p.full_name,
     value: p.user,
   })),
