@@ -336,6 +336,7 @@ def delete_meeting(meeting: str) -> dict:
             teams_meetings.cancel_event(doc, _("The meeting was deleted."))
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not deleted"))
+    doc.withdraw_approval_request(_("The meeting was deleted."))
     message = _("Meeting on {0} deleted: {1}").format(doc.when_label(), doc.subject)
     if doc.reference_doctype:
         doc.note_on_reference(message)
@@ -456,9 +457,10 @@ def schedule_team_meeting(
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not created"))
         meeting.save(ignore_permissions=True)
-    _tell_invited(meeting, people, asked)
+    # the approver first: their mail goes out before the invitations
     if ask:
         meeting.ask_approval()
+    _tell_invited(meeting, people, asked)
     return {"name": meeting.name, "join_url": meeting.join_url}
 
 
@@ -550,6 +552,9 @@ def update_team_meeting(
     doc.update({k: v for k, v in values.items() if k != "attendees"})
     doc.set("attendees", values["attendees"])
     ask = doc.require_approval(approver) if reroute else False
+    if reroute and not ask:
+        # no approval needed any more (or the approver scheduled it): their request goes
+        doc.withdraw_approval_request(_("This meeting no longer needs your approval."))
     if moved:
         doc.reset_reminders()
     if doc.external_id:
@@ -558,6 +563,9 @@ def update_team_meeting(
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not changed"))
     doc.save(ignore_permissions=True)
+    # the approver first: their mail goes out before the people's
+    if ask:
+        doc.ask_approval()
 
     now = {a.email: a.role for a in doc.attendees}
     new_people = [
@@ -593,8 +601,6 @@ def update_team_meeting(
             text,
             emails=stayed,
         )
-    if ask:
-        doc.ask_approval()
     return _meeting_detail(doc)
 
 

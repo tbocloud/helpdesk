@@ -41,6 +41,8 @@ PENDING = "Pending"
 APPROVED = "Approved"
 REJECTED = "Rejected"
 # times as people read them here: 3:30 PM, not 15:30
+# the approval request is the first mail the queue sends or tries again (default 1)
+APPROVAL_MAIL_PRIORITY = 10
 TIME = "h:mm a"
 DATE_TIME = "EEE d MMM yyyy, h:mm a"
 # how early the organizer may press Start
@@ -255,11 +257,13 @@ class HDMeeting(Document):
         meeting_ai_minutes.prepare_recording(self)
 
     def cancel_in_teams(self, reason: str = ""):
-        """Cancels the Outlook event (attendees are told) and marks this meeting; the caller saves."""
+        """Cancels the Outlook event (attendees are told), withdraws the approver's
+        request, and marks this meeting; the caller saves."""
         if self.status == CANCELLED:
             return
         if self.external_id:
             teams_meetings.cancel_event(self, reason)
+        self.withdraw_approval_request(reason)
         self.status = CANCELLED
         self.cancel_reason = reason
 
@@ -379,8 +383,13 @@ class HDMeeting(Document):
         return True
 
     def ask_approval(self):
-        """A note in TBO Support (and on their phone) and an email to the approver,
-        with when the meeting is."""
+        """Asks the approver, with when the meeting is: a note in TBO Support (and on
+        their phone) that opens the meeting, where they approve or reject it, and an
+        Outlook meeting request for the meeting's time (`send_approval_request`), or,
+        when Outlook isn't connected or refuses, an email. Asked before the people are
+        invited: the meeting can't start without it, so its mail is the first of the
+        request's mails to go out (`send_email`), and the first the queue tries again
+        if the mail server refused it."""
         if not self.approver:
             return
         message = _(
@@ -398,22 +407,67 @@ class HDMeeting(Document):
             chat_or_email=False,
             once=False,
         )
+        if self.send_approval_request(message):
+            return
         self.send_email(
             [frappe.db.get_value("User", self.approver, "email")],
             _("Approval needed: {0} on {1}").format(self.subject, self.when_label()),
             message,
             "Meeting approval request not emailed",
+            priority=APPROVAL_MAIL_PRIORITY,
         )
+
+    def send_approval_request(self, message: str) -> bool:
+        """The approver's Outlook meeting request for the meeting's time ("Approval
+        needed: …", `teams_meetings.create_approval_event`), in place of one sent
+        before. False when Outlook isn't connected or refused it (logged), for the
+        caller to email instead."""
+        self.withdraw_approval_request(
+            _("The meeting changed; this request is replaced by a new one.")
+        )
+        if not teams_meetings.is_enabled():
+            return False
+        try:
+            event_id = teams_meetings.create_approval_event(
+                self,
+                frappe.db.get_value("User", self.approver, "email") or self.approver,
+                get_fullname(self.approver),
+                self.email_body(message),
+            )
+        except teams_meetings.GraphError:
+            self.log_error("Meeting approval request not sent to Outlook")
+            return False
+        self.db_set("approval_event_id", event_id or None, update_modified=False)
+        return True
+
+    def withdraw_approval_request(self, comment: str = ""):
+        """Takes the approver's Outlook request back (answered, moved to someone or
+        some time else, cancelled, deleted); Outlook tells them and clears it from
+        their calendar. A failure is logged and never stops the change."""
+        event_id = self.get("approval_event_id")
+        if not event_id:
+            return
+        self.db_set("approval_event_id", None, update_modified=False)
+        try:
+            teams_meetings.cancel_approval_event(self, event_id, comment)
+        except teams_meetings.GraphError:
+            self.log_error("Meeting approval request not withdrawn in Outlook")
 
     def answer_approval(self, approved: bool, reason: str = ""):
         """The approver (or a Meetings Admin for them) approves the meeting, or rejects
-        it, which cancels it (in Outlook too) with the reason. The caller saves."""
+        it, which cancels it (in Outlook too) with the reason. Their Outlook request is
+        withdrawn either way. The caller saves."""
         if self.status != SCHEDULED or self.approval_status != PENDING:
             frappe.throw(_("This meeting isn't waiting for approval."))
         me = frappe.session.user
         self.approval_status = APPROVED if approved else REJECTED
         self.approval_by = me
         self.approval_on = now_datetime()
+        self.withdraw_approval_request(
+            _("Approved by {0} in TBO Support.").format(get_fullname(me))
+            if approved
+            else _("Rejected by {0}: {1}").format(get_fullname(me), reason)
+        )
         if not approved:
             self.cancel_in_teams(
                 _("Rejected by {0}: {1}").format(get_fullname(me), reason)
@@ -612,11 +666,14 @@ class HDMeeting(Document):
         intro: str,
         error_title: str,
         extra_html: str = "",
+        priority: int = 1,
     ):
         """The meeting's details under `intro` (and `extra_html`, already escaped),
         sent as soon as the change is saved (`now`), not when the email queue next
         runs: the scheduler on Frappe Cloud runs every few minutes, which is too late
-        for an invitation or a reminder."""
+        for an invitation or a reminder. Mails made in one request go out in the order
+        they were made; one the mail server refuses (its per-second or daily limit) is
+        tried again by the queue, highest `priority` first."""
         recipients = [email for email in recipients if email]
         if not recipients:
             return
@@ -628,6 +685,7 @@ class HDMeeting(Document):
                 reference_doctype=self.doctype,
                 reference_name=self.name,
                 now=True,
+                send_priority=priority,
             )
         except frappe.OutgoingEmailError:
             # no outgoing email account yet; the in-app notification is still there

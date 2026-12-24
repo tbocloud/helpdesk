@@ -82,10 +82,37 @@ required, one of the type's, and its approver approves; without, the type's appr
 On HD Meeting: `branch`, `approver`, `approval_status` (Pending / Approved / Rejected; empty
 when none is needed), `approval_by`, `approval_on`.
 
-- **Asked** (`require_approval`, `ask_approval`): on scheduling, the approver gets a note in
-  TBO Support (and on their phone) and an email, "… asks you to approve a meeting on Wed 23
-  Dec 2026, 4:00 PM – 4:30 PM: …", the email with the meeting's details. An approver who
-  scheduled it themselves approves it at once. The people invited are told as usual.
+- **Asked** (`require_approval`, `ask_approval`): on scheduling, the approver (the branch's,
+  or the type's) gets a note in TBO Support (and on their phone), "… asks you to approve a
+  meeting on Wed 23 Dec 2026, 4:00 PM – 4:30 PM: …", which opens the meeting where they
+  approve or reject it, and an **Outlook meeting request** (below). An approver who scheduled
+  it themselves approves it at once. The people invited are told as usual, after the
+  approver (see "The approver's email" below).
+- **The Outlook request** (`send_approval_request`, `teams_meetings.create_approval_event`):
+  when Teams meetings are set up (HD Meeting Settings; the same Graph app and its
+  Calendars.ReadWrite, nothing new to grant), the approver gets "Approval needed: <subject>"
+  as an Outlook meeting request for the meeting's own time, from the organizer mailbox
+  (`organizer_mailbox` of whoever scheduled it: the shared mailbox, or their own). It lands in
+  their Outlook inbox and calendar with the meeting's details and **Open in TBO Support**;
+  it asks for no reply and keeps their time free, since they answer in TBO Support. Its ID
+  is kept (`approval_event_id`, hidden). It is withdrawn (Outlook tells them and clears it,
+  `withdraw_approval_request`) once it no longer stands: answered either way, moved or
+  rerouted (a new one follows), no longer needing approval, cancelled or deleted. Outlook
+  not set up, or refusing (logged as "Meeting approval request not sent to Outlook"): the
+  email goes instead, as before. A failed withdrawal is logged and never stops the change.
+- **The approver's email** (`send_email`, `APPROVAL_MAIL_PRIORITY`; only without Outlook,
+  above): every mail of a
+  request is queued and sent right after the save, in the order it was made. The approval
+  request used to be made last, after every invitation, so on a meeting with a few people it
+  was the mail that hit the mail server's limits: the live site sends through Resend
+  (smtp.resend.com), which refuses mail past its per-second rate and its daily quota ("550
+  You have reached your daily email sending quota", seen on live). A refused mail is tried
+  again three times by the queue (about every 4 minutes), with everything else queued, and
+  then left as Error, so the approver had the note in TBO Support and no email. Now the
+  approver is asked **before** the people are invited, so theirs is the first mail out, and
+  at priority 10 (the others 1), so a retry reaches it first. If the daily quota is used up,
+  no mail goes out at all until it resets: the plan's limit is then the fix, not the code
+  (Email Queue on the site shows "daily email sending quota" in the error).
 - **Seen**: the approver sees the meeting (`can_view_meeting`, `visible_meetings`, the
   permission query) among their own; its row reads **Approval needed** with **Approve or
   reject**, and the details show the approval panel. Everyone else sees **Awaiting approval ·
