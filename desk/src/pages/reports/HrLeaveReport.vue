@@ -64,7 +64,7 @@
 
         <div
           v-else-if="!data || report.loading"
-          class="h-96 animate-pulse rounded-xl bg-surface-gray-3"
+          class="h-96 animate-pulse rounded-xl bg-surface-gray-5"
           aria-busy="true"
           :aria-label="__('Loading')"
         />

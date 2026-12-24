@@ -24,7 +24,7 @@
         />
         <div
           v-else-if="!dashboard.error"
-          class="h-56 animate-pulse rounded-xl bg-surface-gray-3"
+          class="h-56 animate-pulse rounded-xl bg-surface-gray-5"
           aria-busy="true"
           :aria-label="__('Loading')"
         />

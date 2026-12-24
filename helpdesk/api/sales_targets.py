@@ -5,10 +5,10 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, cint, get_fullname, getdate, nowdate
 
-from helpdesk.api.leads import READ_TTL, cached_read
+from helpdesk.api.leads import READ_TTL, cached, cached_read, clear_cached_reads
 from helpdesk.company_roles import require_record
 from helpdesk.divisions import DIVISION, active_division, is_division_sales_user
-from helpdesk.integrations.crm.leads import LeadsError, call, leads_on
+from helpdesk.integrations.crm.leads import LeadsError, call, call_many, leads_on
 from helpdesk.sales_targets import (
     MEASURES,
     MONEY_MEASURES,
@@ -79,6 +79,7 @@ def assign_targets(month: str, employees: str | list, criteria: str | list) -> d
     require_record(TARGET, "create")
     for employee in employees:
         save_target(employee, start, criteria)
+    clear_cached_reads()
     return {"month": start.strftime("%Y-%m"), "assigned": len(employees)}
 
 
@@ -92,6 +93,7 @@ def remove_targets(month: str, employee: str) -> dict:
     require_record(target, "delete")
     # a Division Admin holds no write permission on targets; require_target_person checked
     frappe.delete_doc(TARGET, target.name, ignore_permissions=True)
+    clear_cached_reads()
     return {"month": start.strftime("%Y-%m"), "removed": employee}
 
 
@@ -184,6 +186,7 @@ def mark_kpi_done(
     target.mark_kpi(criterion, bool(cint(done)), note)
     # the person has no write permission on targets; what they may change was checked above
     target.save(ignore_permissions=True)
+    clear_cached_reads()
     return targets_for(target.month, [user])[user]
 
 
@@ -199,6 +202,7 @@ def confirm_kpi(
     target.confirm_kpi(criterion, bool(cint(confirmed)), frappe.session.user)
     # a Division Admin holds no write permission on targets; require_target_person checked
     target.save(ignore_permissions=True)
+    clear_cached_reads()
     return targets_for(target.month, [employee])[employee]
 
 
@@ -271,6 +275,34 @@ def progress_for(employee: str, start, criteria: list[dict], fresh=0) -> dict:
                 criterion["measure"], totals, money
             )
     return result
+
+
+def warm_figures(start, targets: dict[str, dict], fresh=0) -> None:
+    """Reads what `progress_for` needs for everyone in `targets` ({person: their targets})
+    a few at a time into its cache, instead of one person after another. One that fails is
+    left for `progress_for`, which says why."""
+    today = getdate(nowdate())
+    if start > today or not leads_on():
+        return
+    to_date = min(add_days(add_months(start, 1), -1), today)
+    when = {"from_date": str(start), "to_date": str(to_date)}
+    people = {"get_overview": [], "get_proposal_money": []}
+    for employee, target in targets.items():
+        measures = {c["measure"] for c in target["criteria"] if c.get("measure")}
+        if measures:
+            people["get_overview"].append(employee)
+        if measures & MONEY_MEASURES:
+            people["get_proposal_money"].append(employee)
+    for method, employees in people.items():
+        reads = [{"period": "custom", **when, "owner": e} for e in employees]
+        if not cint(fresh):
+            reads = [r for r in reads if cached(f"targets:{method}", r) is None]
+        answers = call_many(method, [{**r, "acting_user": r["owner"]} for r in reads])
+        for params, answer in zip(reads, answers):
+            if answer:
+                cached_read(
+                    f"targets:{method}", params, READ_TTL, 1, lambda found=answer: found
+                )
 
 
 def read_figures(method: str, employee: str, when: dict, fresh) -> dict:

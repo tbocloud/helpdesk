@@ -271,6 +271,94 @@ class TestSalesReport(FrappeTestCase):
         texts = [n["text"] for n in report["observations"]]
         self.assertTrue(any("Omar Other" in t for t in texts))
 
+    def test_the_money_cards_carry_the_rows_behind_them(self):
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]):
+            # an older TBO Smart lists no invoices or receipts
+            cash = api.get_head_report(fresh=1)["money"]
+            self.assertEqual(cash["splits"], [])
+            self.assertEqual((cash["invoices"], cash["receipts"]), (None, None))
+            invoice = {"invoice": "SINV-1", "lead": "LD-1", "amount": 147000}
+            due = {"lead": "LD-1", "outstanding": 5000, "status": "Overdue"}
+            self.crm.lead_answers["get_proposal_money"] = {
+                "currency": "INR",
+                "totals": {"invoiced": 147000, "to_collect": 5000, "overdue": 5000},
+                "splits": [{**due, "outstanding": 0, "status": "Received"}, due],
+                "invoices": [invoice],
+                "receipts": [],
+            }
+            cash = api.get_head_report(fresh=1)["money"]
+        # a split already paid isn't still to collect
+        self.assertEqual(cash["splits"], [due])
+        self.assertEqual((cash["invoices"], cash["receipts"]), ([invoice], []))
+
+    def calls_of(self, name):
+        return [p for n, _p, p in self.crm.lead_calls if n == name]
+
+    def test_a_brief_report_reads_the_cards_only_and_a_whole_one_is_kept(self):
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]):
+            brief = api.get_head_report(fresh=1, brief=1)
+            self.assertTrue(brief["brief"])
+            self.assertEqual(brief["summary"]["total"], 73)
+            self.assertEqual(brief["money"]["invoiced"], 147000)
+            self.assertEqual((brief["tracker"], brief["observations"]), (None, []))
+            # the month, the one before and the money: no list, lead or person
+            self.assertEqual(len(self.crm.lead_calls), 3)
+            whole = api.get_head_report(fresh=1)
+            self.assertFalse(whole["brief"])
+            # opened again, first step or whole: nothing is read
+            self.crm.lead_calls.clear()
+            self.assertEqual(api.get_head_report(brief=1), whole)
+            self.assertEqual(api.get_head_report(), whole)
+            self.assertEqual(self.crm.lead_calls, [])
+
+    def test_a_report_with_a_refused_part_is_not_kept(self):
+        frappe.set_user(HEAD)
+        works = self.crm.lead_answers["list_leads"]
+        self.crm.lead_answers["list_leads"] = LeadsUnavailableError("Updating.")
+        with patch.object(api, "team_targets", return_value=[]):
+            self.assertIn("tracker", api.get_head_report(fresh=1)["errors"])
+            self.crm.lead_answers["list_leads"] = works
+            self.assertEqual(api.get_head_report()["errors"], {})
+
+    def test_the_erp_sites_own_counts_save_a_read_per_person(self):
+        overview = self.crm.lead_answers["get_overview"]
+        owners = [
+            {**row, "overdue": count}
+            for row, count in zip(overview["by_owner"], (3, 0, 7))
+        ]
+        self.crm.lead_answers["get_overview"] = {
+            **overview,
+            "totals": {**overview["totals"], "overdue_leads": 12},
+            "by_owner": owners,
+        }
+        self.crm.lead_answers["get_proposal_money"] = {
+            "currency": "INR",
+            "totals": {"invoiced": 150000},
+            "invoices": [
+                {"invoice": "A", "lead": "LD-1", "lead_owner": SALES, "amount": 100000},
+                {"invoice": "B", "lead": "LD-2", "lead_owner": SALES, "amount": 47000},
+                {"invoice": "C", "lead": "LD-3", "lead_owner": HEAD, "amount": 3000},
+            ],
+            "invoices_total": 3,
+        }
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]):
+            report = api.get_head_report(fresh=1)
+        self.assertEqual(
+            [(r["user"], r["overdue"]) for r in report["overdue_owners"]],
+            [(HEAD, 7), (SALES, 3), (None, 2)],
+        )
+        self.assertEqual(
+            [(r["user"], r["invoiced"]) for r in report["revenue"]], [(SALES, 147000)]
+        )
+        # for everyone only (twice: a fresh report skips the cache), never per person
+        self.assertEqual(
+            [p["owner"] for p in self.calls_of("get_proposal_money")], [None, None]
+        )
+        self.assertNotIn("overdue", [p["metric"] for p in self.calls_of("list_leads")])
+
     def test_the_head_report_says_who_has_the_overdue_follow_ups(self):
         # the head isn't on the sales team but owns leads; two leads have no owner
         overdue = {None: 12, SALES: 3, OTHER: 0, HEAD: 7}
@@ -292,16 +380,8 @@ class TestSalesReport(FrappeTestCase):
                 ],
                 [(HEAD, 7, 30), (SALES, 3, 30), (None, 2, None)],
             )
-            # nothing overdue: nobody is asked for one by one
-            overdue[None] = 0
-            self.crm.lead_calls.clear()
+            overdue.update(dict.fromkeys(overdue, 0))
             self.assertEqual(api.get_head_report(fresh=1)["overdue_owners"], [])
-        asked = [
-            p.get("owner")
-            for n, _p, p in self.crm.lead_calls
-            if n == "list_leads" and p.get("metric") == "overdue"
-        ]
-        self.assertEqual(asked, [None])
 
     def test_a_salesperson_sees_their_own_targets(self):
         frappe.set_user(SALES)

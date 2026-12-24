@@ -154,17 +154,25 @@ def cached_read(part: str, params: dict, ttl: int, fresh, read, keep=bool):
     """`read()`'s answer, from the signed-in person's cache while it is fresh enough.
     `fresh` skips the cache and renews it. A failed read caches nothing, nor does an
     answer `keep` refuses (an ERP site that doesn't have the part yet)."""
-    # per company too: the overview and reports a page asks for follow the active one
-    division = active_division() or ""
-    key = f"{CACHE_PREFIX}:{frappe.session.user}:{division}:{part}:{json.dumps(params, sort_keys=True)}"
     if not cint(fresh):
-        hit = frappe.cache.get_value(key, expires=True)
+        hit = cached(part, params)
         if hit is not None:
             return hit
     result = read()
     if keep(result):
-        frappe.cache.set_value(key, result, expires_in_sec=ttl)
+        frappe.cache.set_value(cache_key(part, params), result, expires_in_sec=ttl)
     return result
+
+
+def cached(part: str, params: dict):
+    """What `cached_read` holds for these, or None."""
+    return frappe.cache.get_value(cache_key(part, params), expires=True)
+
+
+def cache_key(part: str, params: dict) -> str:
+    # per company too: the overview and reports a page asks for follow the active one
+    division = active_division() or ""
+    return f"{CACHE_PREFIX}:{frappe.session.user}:{division}:{part}:{json.dumps(params, sort_keys=True)}"
 
 
 def clear_cached_reads() -> None:

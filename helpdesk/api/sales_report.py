@@ -29,11 +29,11 @@ from helpdesk import report_slides as slides
 from helpdesk.api import leads
 from helpdesk.api.dm_report import month_label, month_start, offered_months
 from helpdesk.api.sales_dashboard import invoiced_by_person, read_parts
-from helpdesk.api.sales_targets import progress_for, targets_for
+from helpdesk.api.sales_targets import progress_for, targets_for, warm_figures
 from helpdesk.content_team import manages_sales, only_sales_team
 from helpdesk.integrations.crm.leads import (
-    LeadsError,
     call,
+    call_many,
     can_use_leads,
     require_leads,
 )
@@ -64,6 +64,10 @@ PAGE = leads.MAX_PAGE
 # each remark is one more read of a lead on the ERP site
 REMARKS = 15
 REMARK_LENGTH = 200
+# a whole report is kept this long: opening it again, or its slides, doesn't read it again
+REPORT_TTL = 300
+# a brief report reads its first parts only: last month and the money, for the cards
+BRIEF_PARTS = 2
 # the observations' thresholds
 NOT_RESPONDING_SHARE = 20
 LOST_SHARE = 30
@@ -115,26 +119,44 @@ def report_person(employee: str | None) -> str:
 
 @frappe.whitelist()
 def get_employee_report(
-    month: str | None = None, employee: str | None = None, fresh: int | str = 0
+    month: str | None = None,
+    employee: str | None = None,
+    fresh: int | str = 0,
+    brief: int | str = 0,
 ) -> dict:
     """One salesperson's month (`month` "2026-12", this month when not given): the
-    signed-in person's own, or `employee`'s for a manager."""
+    signed-in person's own, or `employee`'s for a manager. `brief`: see `kept_report`."""
     require_leads()
-    return build_employee(month_start(month), report_person(employee), fresh)
+    first, person = month_start(month), report_person(employee)
+    return kept_report(
+        {"kind": "employee", "month": str(first), "employee": person},
+        lambda brief: build_employee(first, person, fresh, brief),
+        fresh,
+        cint(brief),
+    )
 
 
 @frappe.whitelist()
-def get_head_report(month: str | None = None, fresh: int | str = 0) -> dict:
-    """The sales team's month for a Sales Head or Sales Manager."""
+def get_head_report(
+    month: str | None = None, fresh: int | str = 0, brief: int | str = 0
+) -> dict:
+    """The sales team's month for a Sales Head or Sales Manager. `brief`: see
+    `kept_report`."""
     require_leads()
     require_head()
-    return build_head(month_start(month), fresh)
+    first = month_start(month)
+    return kept_report(
+        {"kind": "head", "month": str(first)},
+        lambda brief: build_head(first, fresh, brief),
+        fresh,
+        cint(brief),
+    )
 
 
 @frappe.whitelist()
 def export_employee_pdf(month: str, employee: str | None = None):
     require_leads()
-    report = build_employee(month_start(month), report_person(employee), 0)
+    report = get_employee_report(month, employee)
     send_pdf(
         report,
         _("Sales report: {0}").format(report["employee_name"]),
@@ -144,13 +166,28 @@ def export_employee_pdf(month: str, employee: str | None = None):
 
 @frappe.whitelist()
 def export_head_pdf(month: str):
-    require_leads()
-    require_head()
-    report = build_head(month_start(month), 0)
+    report = get_head_report(month)
     send_pdf(report, _("Sales Head report"), f"sales-head-report-{report['month']}")
 
 
 # ---------------------------------------------------------------------- the reports --
+
+
+def kept_report(params: dict, build, fresh, brief) -> dict:
+    """The report, from the person's cache for `REPORT_TTL` once it was read without an
+    error. `brief` answers with the number cards and the stages only, in a few reads, for
+    the page to show while it asks for the rest; the whole report when it is kept."""
+    if brief:
+        kept = None if cint(fresh) else leads.cached("sales_report", params)
+        return kept or build(True)
+    return leads.cached_read(
+        "sales_report",
+        params,
+        REPORT_TTL,
+        fresh,
+        lambda: build(False),
+        keep=lambda report: not report["errors"],
+    )
 
 
 def month_bounds(first) -> dict:
@@ -193,12 +230,13 @@ def stages_read_on(bounds: dict, overview: dict) -> str | None:
     return str(said)[:10] if bounds["stages_asked"] and said else None
 
 
-def build_employee(first, employee: str, fresh) -> dict:
+def build_employee(first, employee: str, fresh, brief=False) -> dict:
     bounds = month_bounds(first)
     overview = read_overview(bounds, employee, fresh)
     report = {
         **bounds,
         "kind": "employee",
+        "brief": bool(brief),
         "stages_on": stages_read_on(bounds, overview),
         "months": offered_months(),
         "employee": employee,
@@ -215,38 +253,37 @@ def build_employee(first, employee: str, fresh) -> dict:
     if can_see_head_report():
         people, _empty = only_sales_team(overview.get("people") or [], keep=(employee,))
         report["people"] = people
-    report["errors"] = read_parts(
-        report,
-        [
-            ("previous", lambda: previous_totals(bounds, employee, fresh)),
-            (
-                "money",
-                lambda: sales_money(
-                    ("custom", bounds["first"], bounds["to_date"]), fresh, employee
-                ),
+    parts = [
+        ("previous", lambda: previous_totals(bounds, employee, fresh)),
+        (
+            "money",
+            lambda: sales_money(
+                ("custom", bounds["first"], bounds["to_date"]), fresh, employee
             ),
-            (
-                "targets",
-                lambda: people_targets(
-                    first,
-                    [{"user": employee, "full_name": report["employee_name"]}],
-                    fresh,
-                ),
+        ),
+        (
+            "targets",
+            lambda: people_targets(
+                first,
+                [{"user": employee, "full_name": report["employee_name"]}],
+                fresh,
             ),
-            ("tracker", lambda: tracker(bounds, employee)),
-        ],
-    )
-    report["observations"] = employee_observations(report, overview)
+        ),
+        ("tracker", lambda: tracker(bounds, employee)),
+    ]
+    report["errors"] = read_parts(report, parts[:BRIEF_PARTS] if brief else parts)
+    report["observations"] = [] if brief else employee_observations(report, overview)
     return report
 
 
-def build_head(first, fresh) -> dict:
+def build_head(first, fresh, brief=False) -> dict:
     bounds = month_bounds(first)
     overview = read_overview(bounds, None, fresh)
     by_owner, _empty = only_sales_team(overview.get("by_owner") or [])
     report = {
         **bounds,
         "kind": "head",
+        "brief": bool(brief),
         "stages_on": stages_read_on(bounds, overview),
         "months": offered_months(),
         "currency": overview.get("currency"),
@@ -260,27 +297,25 @@ def build_head(first, fresh) -> dict:
         "tracker": None,
     }
     when = ("custom", bounds["first"], bounds["to_date"])
-    report["errors"] = read_parts(
-        report,
-        [
-            ("previous", lambda: previous_totals(bounds, None, fresh)),
-            ("money", lambda: sales_money(when, fresh)),
-            (
-                "revenue",
-                lambda: invoiced_by_person(
-                    when, {"people": by_owner, "by_owner": by_owner}, fresh
-                ),
+    parts = [
+        ("previous", lambda: previous_totals(bounds, None, fresh)),
+        ("money", lambda: sales_money(when, fresh)),
+        (
+            "revenue",
+            lambda: invoiced_by_person(
+                when, {"people": by_owner, "by_owner": by_owner}, fresh
             ),
-            (
-                "overdue_owners",
-                lambda: overdue_by_owner(overview.get("by_owner") or [], bounds, fresh),
-            ),
-            ("targets", lambda: team_targets(first, fresh)),
-            ("tracker", lambda: tracker(bounds, None)),
-        ],
-    )
+        ),
+        (
+            "overdue_owners",
+            lambda: overdue_by_owner(overview, bounds, fresh),
+        ),
+        ("targets", lambda: team_targets(first, fresh)),
+        ("tracker", lambda: tracker(bounds, None)),
+    ]
+    report["errors"] = read_parts(report, parts[:BRIEF_PARTS] if brief else parts)
     report["team"] = team_rows(by_owner, report["revenue"], report["targets"])
-    report["observations"] = head_observations(report, overview)
+    report["observations"] = [] if brief else head_observations(report, overview)
     return report
 
 
@@ -327,60 +362,66 @@ def previous_totals(bounds: dict, owner: str | None, fresh) -> dict:
     }
 
 
-def overdue_by_owner(by_owner: list[dict], bounds: dict, fresh) -> list[dict]:
+def overdue_by_owner(overview: dict, bounds: dict, fresh) -> list[dict]:
     """The leads with a follow-up overdue now, per lead owner, most first; `user` None for
-    the leads nobody owns. Everyone with open leads is asked for, not only the sales team:
+    the leads nobody owns. Everyone with open leads is counted, not only the sales team:
     a lead left with someone else still needs its follow-up. Each count is the total of the
-    list its row opens. The overview counts overdue follow-ups for everyone at once, and
-    `get_sales_activity` by whom each is allocated to, so neither gives this."""
-
-    def leads_overdue(owner: str | None = None) -> int:
-        page = leads.list_leads(
-            metric="overdue",
-            owner=owner,
-            page_length=1,
-            period="custom",
-            from_date=bounds["first"],
-            to_date=bounds["to_date"],
+    list its row opens. The overview's `totals.overdue` counts follow-ups, not leads, and
+    `get_sales_activity` goes by whom each is allocated to, so neither gives this."""
+    owners = [row for row in overview.get("by_owner") or [] if cint(row.get("open"))]
+    total = (overview.get("totals") or {}).get("overdue_leads")
+    if total is None:
+        counts = leads.cached_read(
+            "overdue_by_owner",
+            {},
+            leads.READ_TTL,
+            fresh,
+            lambda: ask_overdue([None, *(row["user"] for row in owners)], bounds),
         )
-        return cint(page.get("total"))
-
-    def read() -> list[dict]:
-        total = leads_overdue()
-        rows = [
+        total = counts[None]
+    else:
+        counts = {row["user"]: cint(row.get("overdue")) for row in owners}
+    rows = [
+        {
+            "user": row["user"],
+            "full_name": row.get("full_name") or row["user"],
+            "open": cint(row["open"]),
+            "overdue": counts[row["user"]],
+        }
+        for row in owners
+        if counts.get(row["user"])
+    ]
+    rows.sort(key=lambda row: -row["overdue"])
+    unowned = cint(total) - sum(row["overdue"] for row in rows)
+    if unowned > 0:
+        rows.append(
             {
-                "user": row["user"],
-                "full_name": row.get("full_name") or row["user"],
-                "open": cint(row["open"]),
-                "overdue": leads_overdue(row["user"]),
+                "user": None,
+                "full_name": _("No owner"),
+                "open": None,
+                "overdue": unowned,
             }
-            for row in by_owner
-            if total and cint(row.get("open"))
-        ]
-        rows = sorted(
-            (row for row in rows if row["overdue"]), key=lambda row: -row["overdue"]
         )
-        unowned = total - sum(row["overdue"] for row in rows)
-        if unowned > 0:
-            rows.append(
-                {
-                    "user": None,
-                    "full_name": _("No owner"),
-                    "open": None,
-                    "overdue": unowned,
-                }
-            )
-        return rows
+    return rows
 
-    # overdue is now's, whichever month is picked: one answer for them all
-    return leads.cached_read(
-        "overdue_by_owner",
-        {},
-        leads.READ_TTL,
-        fresh,
-        read,
-        keep=lambda answer: answer is not None,
-    )
+
+def ask_overdue(owners: list[str | None], bounds: dict) -> dict:
+    """{owner: their leads overdue now} (None: everyone's), a read each: for a TBO Smart
+    whose overview doesn't count them."""
+    params = {
+        "metric": "overdue",
+        "view": "all",
+        "page_length": 1,
+        "period": "custom",
+        "from_date": bounds["first"],
+        "to_date": bounds["to_date"],
+    }
+    reads = [{**params, "owner": owner} for owner in owners]
+    # one that failed is asked again on its own, to say why
+    return {
+        read["owner"]: cint((page or call("list_leads", **read) or {}).get("total"))
+        for read, page in zip(reads, call_many("list_leads", reads))
+    }
 
 
 def stage_rows(pipeline: list[dict]) -> list[dict]:
@@ -448,8 +489,12 @@ def tracker(bounds: dict, owner: str | None) -> dict:
                 "remark": None,
             }
         )
-    for row in rows[:REMARKS]:
-        row["remark"] = latest_remark(row["name"])
+    # asked of the site itself: the leads came from a list it gave this person, so the hub's
+    # own page checks (a BD's own leads only) have nothing to add
+    asked = rows[:REMARKS]
+    answers = call_many("get_lead", [{"name": row["name"]} for row in asked])
+    for row, answer in zip(asked, answers):
+        row["remark"] = latest_remark(answer)
     return {
         "rows": rows,
         "meetings": cint(met.get("total")),
@@ -464,15 +509,10 @@ def proposal_went(row: dict) -> bool:
     return bool(quotation.get("tbo_sent_on") or proposal.get("sent_on"))
 
 
-def latest_remark(lead: str) -> str | None:
-    """The newest note on the lead, else what its newest meeting said; None when the ERP
-    site won't show it. Asked of the site itself: the lead came from a list it gave this
-    person, so the hub's own page checks (a BD's own leads only) have nothing to add."""
-    try:
-        timeline = (call("get_lead", name=lead) or {}).get("timeline") or []
-    except LeadsError:
-        frappe.clear_last_message()
-        return None
+def latest_remark(answer: dict | None) -> str | None:
+    """The newest note on a lead (`get_lead`'s answer), else what its newest meeting said;
+    None when the ERP site didn't show it."""
+    timeline = (answer or {}).get("timeline") or []
     for kind in ("note", "meeting"):
         item = next(
             (i for i in timeline if i.get("kind") == kind and i.get("text")), None
@@ -505,7 +545,14 @@ def sales_money(when: tuple, fresh, owner: str | None = None) -> dict | None:
     } | {
         "invoiced": None
         if totals.get("invoiced") is None
-        else flt(totals.get("invoiced"))
+        else flt(totals.get("invoiced")),
+        # the rows behind the totals, for the cards' details; `invoices` and `receipts` are
+        # None from a TBO Smart that doesn't list them
+        "splits": [
+            row for row in money.get("splits") or [] if flt(row.get("outstanding")) > 0
+        ],
+        "invoices": money.get("invoices"),
+        "receipts": money.get("receipts"),
     }
 
 
@@ -520,12 +567,13 @@ def people_targets(first, people: list[dict], fresh) -> list[dict]:
     them. The callers decide whose targets the signed-in person may see."""
     targets = targets_for(first, [p["user"] for p in people])
     elapsed = month_elapsed(first)
+    warm_figures(first, targets, fresh)
     rows = []
     for person in people:
         target = targets.get(person["user"])
         if not target:
             continue
-        progress = progress_for(person["user"], first, target["criteria"], fresh)
+        progress = progress_for(person["user"], first, target["criteria"])
         counted = progress.get("criteria") or {}
         criteria = []
         for criterion in target["criteria"]:

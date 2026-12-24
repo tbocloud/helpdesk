@@ -55,7 +55,7 @@
 
         <div
           v-if="load.loading && !answer"
-          class="h-96 animate-pulse rounded-xl bg-surface-gray-2"
+          class="h-96 animate-pulse rounded-xl bg-surface-gray-5"
           :aria-label="__('Loading')"
         />
         <div

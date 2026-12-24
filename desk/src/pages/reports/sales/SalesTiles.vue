@@ -29,15 +29,22 @@
       </p>
     </div>
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <StatTile v-for="tile in tiles" :key="tile.label" v-bind="tile" />
+      <StatTile
+        v-for="{ details, ...tile } in tiles"
+        :key="tile.label"
+        v-bind="tile"
+        :action="!!details"
+        @click="details && (opened = details())"
+      />
     </div>
+    <SalesCardDialog :details="opened" @close="opened = null" />
   </section>
 </template>
 
 <script setup lang="ts">
 import StatTile from "@/components/StatTile.vue";
 import { __ } from "@/translation";
-import { computed, useId } from "vue";
+import { computed, ref, useId } from "vue";
 import LucideAlarmClock from "~icons/lucide/alarm-clock";
 import LucideCalendarCheck from "~icons/lucide/calendar-check";
 import LucideFileText from "~icons/lucide/file-text";
@@ -47,15 +54,18 @@ import LucideTrendingUp from "~icons/lucide/trending-up";
 import LucideTrophy from "~icons/lucide/trophy";
 import LucideUsers from "~icons/lucide/users";
 import LucideXCircle from "~icons/lucide/circle-x";
+import SalesCardDialog from "./SalesCardDialog.vue";
 import {
   metricLink,
   moneyText,
   monthLabel,
   stageLink,
   stagesWhen,
+  type CardDetails,
   type Previous,
   type SalesMoney,
   type SalesReport,
+  type StageRow,
 } from "./salesReport";
 
 const props = defineProps<{
@@ -64,6 +74,30 @@ const props = defineProps<{
   owner?: string;
 }>();
 const headingId = useId();
+const opened = ref<CardDetails | null>(null);
+
+/** A past month's leads can't be listed (the Leads list is today's): their stages then. */
+function stagesThen(
+  title: string,
+  count: number,
+  keep: (row: StageRow) => boolean
+) {
+  if (!props.report.stages_on) return undefined;
+  return (): CardDetails => ({
+    title,
+    note: __(
+      "The leads by stage {0}. The leads themselves can only be listed as they stand today.",
+      stagesWhen(props.report)
+    ),
+    total: count.toLocaleString(),
+    rows: props.report.pipeline.filter(keep).map((row) => ({
+      key: row.stage,
+      title: row.stage,
+      value: row.count.toLocaleString(),
+    })),
+    empty: __("No leads."),
+  });
+}
 
 const ofAll = (count: number) => {
   const total = props.report.summary.total;
@@ -95,7 +129,7 @@ const tiles = computed(() => {
   const s = r.summary;
   const owner = props.owner;
   const when = stagesWhen(r);
-  // the Leads list is today's, so a past month's stage figures open nothing
+  // the Leads list is today's, so a past month's stage figures open their stages instead
   const now = !r.stages_on;
   const leads = { name: "Leads", query: { view: "all", owner } };
   return [
@@ -109,6 +143,7 @@ const tiles = computed(() => {
       hint: __("Every lead owned {0}, in any stage.", when),
       icon: LucideUsers,
       to: now ? leads : undefined,
+      details: stagesThen(__("Total leads"), s.total, () => true),
     },
     {
       label: __("Active pipeline"),
@@ -120,6 +155,9 @@ const tiles = computed(() => {
       ),
       icon: LucideTrendingUp,
       to: now ? metricLink(r, "open", owner) : undefined,
+      details: stagesThen(__("Active pipeline"), s.active, (row) =>
+        ["Open", "Ongoing"].includes(row.type)
+      ),
     },
     {
       label: __("Interested"),
@@ -131,6 +169,11 @@ const tiles = computed(() => {
       ),
       icon: LucideHeart,
       to: now ? stageLink("Positive / Interested", owner) : undefined,
+      details: stagesThen(
+        __("Interested"),
+        s.interested,
+        (row) => row.stage === "Positive / Interested"
+      ),
     },
     {
       label: __("Follow-ups overdue"),

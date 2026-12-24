@@ -28,7 +28,7 @@
       <div
         v-for="i in 4"
         :key="i"
-        class="h-28 animate-pulse rounded-xl bg-surface-gray-3"
+        class="h-28 animate-pulse rounded-xl bg-surface-gray-5"
       />
     </div>
     <div

@@ -341,7 +341,7 @@ def finance(first) -> tuple[list, list, dict]:
 
 
 def sales(first) -> tuple[list, list, dict]:
-    report = sales_report.get_head_report(month=str(first)[:7])
+    report = sales_report.get_head_report(month=str(first)[:7], brief=1)
     s, before, deals = report["summary"], report["previous"] or {}, report["money"]
     win_rate = pct(s["won"], s["won"] + s["lost_month"])
     n = slides.number

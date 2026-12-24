@@ -4,6 +4,7 @@
  */
 import type { Tone } from "@/components/tone";
 import { formatMoney } from "@/pages/content/boost";
+import type { MoneySplit } from "@/pages/leads/leads";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
 import type { RouteLocationRaw } from "vue-router";
@@ -74,6 +75,8 @@ export interface Observation {
 }
 
 interface Report {
+  /** only the number cards and the stages: the rest is still to be read */
+  brief: boolean;
   month: string;
   first: string;
   last: string;
@@ -140,6 +143,52 @@ export interface TeamRow {
   targets: { reached: number; counted: number } | null;
 }
 
+interface MoneyLead {
+  lead: string;
+  lead_name?: string | null;
+  company_name?: string | null;
+  owner_name?: string | null;
+}
+
+/** An invoice posted in the month, at the lead's share of it. */
+export interface InvoiceRow extends MoneyLead {
+  invoice: string;
+  date: string;
+  amount: number;
+}
+
+/** A receipt posted in the month, against an order or an invoice. */
+export interface ReceiptRow extends MoneyLead {
+  receipt: string;
+  date: string;
+  mode?: string | null;
+  document: string;
+  amount: number;
+}
+
+/** What a number card opens: the rows its number adds up. */
+export interface CardDetails {
+  title: string;
+  /** what the rows are, in a sentence */
+  note: string;
+  /** the card's own number, as it shows it */
+  total: string;
+  rows: DetailRow[];
+  /** shown when there are no rows */
+  empty: string;
+}
+
+export interface DetailRow {
+  key: string;
+  title: string;
+  sub?: string;
+  value: string;
+  /** under the value, e.g. a date */
+  when?: string;
+  overdue?: boolean;
+  to?: RouteLocationRaw;
+}
+
 export interface SalesMoney {
   proposals_sent: number;
   proposals_value: number;
@@ -150,6 +199,11 @@ export interface SalesMoney {
   advances: number;
   to_collect: number;
   overdue: number;
+  /** the payments `to_collect` adds up, soonest due first */
+  splits: MoneySplit[];
+  /** what `invoiced` and `advances` add up; null from an older TBO Smart */
+  invoices: InvoiceRow[] | null;
+  receipts: ReceiptRow[] | null;
 }
 
 /** The leads one person owns with a follow-up overdue now. */
@@ -211,6 +265,25 @@ export function leadLink(name: string): RouteLocationRaw {
 
 export function moneyText(amount: number | null | undefined, currency: string) {
   return amount == null ? "—" : formatMoney(amount, currency);
+}
+
+/** A money row as its card's details list it: the client, who sells to them, the document. */
+export function moneyRow(
+  row: MoneyLead,
+  key: string,
+  about: (string | null | undefined)[],
+  amount: number,
+  date: string | null,
+  currency: string
+): DetailRow {
+  return {
+    key: `${key}-${row.lead}`,
+    title: row.company_name || row.lead_name || row.lead,
+    sub: [row.owner_name, ...about].filter(Boolean).join(" · "),
+    value: moneyText(amount, currency),
+    when: date ? dayjs(date).format("D MMM YYYY") : __("On milestone"),
+    to: leadLink(row.lead),
+  };
 }
 
 export function shareText(share: number | null) {
