@@ -505,7 +505,14 @@ def sales_money(when: tuple, fresh, owner: str | None = None) -> dict | None:
     } | {
         "invoiced": None
         if totals.get("invoiced") is None
-        else flt(totals.get("invoiced"))
+        else flt(totals.get("invoiced")),
+        # the rows behind the totals, for the cards' details; `invoices` and `receipts` are
+        # None from a TBO Smart that doesn't list them
+        "splits": [
+            row for row in money.get("splits") or [] if flt(row.get("outstanding")) > 0
+        ],
+        "invoices": money.get("invoices"),
+        "receipts": money.get("receipts"),
     }
 
 
