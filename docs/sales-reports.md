@@ -39,7 +39,7 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   month's whole month beside them.
 - **Active pipeline** is the leads in an Open or Ongoing stage. The **Closed / lost** card's
   number is the month's lost (`lost_month`, the overview's `totals.lost`, against last month),
-  because its link opens the Leads list's `lost` metric for the month and the owner found 30 on
+  because the card lists the Leads list's `lost` metric for the month and the owner found 30 on
   the card but 2 in the list confusing (2026-12-15); under it, the leads in a Lost stage now
   (`lost`: Closed – Lost, Not Interested, Wrong Number, Small Business), which the Leads list
   cannot open in one list (its stage filter takes one stage).
@@ -50,9 +50,17 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   the stage today, so it can differ from a target's interested count, which is the month's; On
   Hold and leads won before this month are counted only in Total leads. The slides' cards use
   the same wording.
-- **Every number card opens its details** (2026-12-24, the owner asked for it). At a glance and
-  Proposals value open the Leads list. The Sales section's other cards open a panel
-  (`SalesCardDialog`) of what the number adds up, each line opening its lead: *Invoiced* the
+- **Every number card opens its details** (2026-12-24, the owner asked for it) in a panel from
+  the right (`SalesCardPanel`, on the shared `SlideOver`), never by leaving the report. On both
+  reports the At a glance cards list the leads they count: the client, the contact and number,
+  the *Lead owner* and who it is *Assigned to* (everyone with an open assignment or follow-up on
+  it: the row's `assigned_to`, TBO Smart hub leads API v1.53; left out while the ERP site is
+  older), the stage and the next follow-up, red with "Overdue"
+  once its day has passed (not on won or lost leads). The rows are the Leads list's own
+  (`helpdesk.api.leads.list_leads`, the same `metric` or stage the card counts, `leadsQuery`),
+  50 at a time with Load more; a row opens its lead and *Open in Leads* opens the whole list
+  there, to filter it. *Proposals value* lists the month's proposals with each lead's latest
+  quotation. The Sales section's other cards list what the number adds up: *Invoiced* the
   month's invoices, *Collected* its receipts (`invoices`, `receipts` of `get_proposal_money`,
   TBO Smart v1.51 or later; an older one: the panel asks for the update), *Still to collect*
   and *Overdue* the payment splits outstanding now. The ERP site sends at most 300 rows of
@@ -61,7 +69,7 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   that person's Sales report.
 - **Follow-ups overdue card** (2026-12-23, the owner asked for it on the page and in the
   slides): `summary.overdue`, the overview's `totals.overdue`, red with an alarm clock. It is
-  the count now, whichever month is picked, and opens the Leads list's `overdue` metric. The
+  the count now, whichever month is picked, and lists the Leads list's `overdue` metric. The
   eight cards stand four to a row: the leads now, then the month. In the slides it is on the
   cover and at a glance (`overdue_card`). Both sales reports share the cards.
 - **No "Active clients by stage" section** (removed 2026-12-21 at the owner's request): neither

@@ -4,7 +4,7 @@
  */
 import type { Tone } from "@/components/tone";
 import { formatMoney } from "@/pages/content/boost";
-import type { MoneySplit } from "@/pages/leads/leads";
+import type { LeadRow as ListedLead, MoneySplit } from "@/pages/leads/leads";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
 import type { RouteLocationRaw } from "vue-router";
@@ -166,22 +166,40 @@ export interface ReceiptRow extends MoneyLead {
   amount: number;
 }
 
-/** What a number card opens: the rows its number adds up. */
+/** The leads a number card counts, as the Leads page's own address asks for them. */
+export interface LeadsQuery {
+  metric?: string;
+  stage?: string;
+  owner?: string;
+  period?: string;
+  from?: string;
+  to?: string;
+  /** the won and lost stages, whose leads need no follow-up any more */
+  closed: string[];
+}
+
+/** What a number card opens: the rows its number adds up, or the leads it counts. */
 export interface CardDetails {
   title: string;
   /** what the rows are, in a sentence */
   note: string;
   /** the card's own number, as it shows it */
   total: string;
-  rows: DetailRow[];
+  rows?: DetailRow[];
+  /** read from the ERP site when the card opens, in place of `rows` */
+  leads?: LeadsQuery;
   /** shown when there are no rows */
   empty: string;
 }
 
 export interface DetailRow {
   key: string;
+  /** whose it is: their initials beside the row */
+  person?: string;
   title: string;
   sub?: string;
+  /** who has it, a line under `sub` */
+  who?: string;
   value: string;
   /** under the value, e.g. a date */
   when?: string;
@@ -247,6 +265,72 @@ export function metricLink(
   };
 }
 
+/** What a card's panel asks the Leads list for: one of the month's numbers, a stage, or
+ * every lead. */
+export function leadsQuery(
+  report: Report,
+  owner?: string,
+  only: { metric?: string; stage?: string } = {}
+): LeadsQuery {
+  return {
+    ...only,
+    ...(only.metric ? monthQuery(report) : {}),
+    owner,
+    closed: report.pipeline
+      .filter((row) => ["Won", "Lost"].includes(row.type))
+      .map((row) => row.stage),
+  };
+}
+
+/** The same leads on the Leads page. */
+export function leadsLink({ closed, ...query }: LeadsQuery): RouteLocationRaw {
+  return { name: "Leads", query: { view: "all", ...query } };
+}
+
+/** A lead as its card's panel lists it: the client, who has it, who to speak to, its stage
+ * and next follow-up. */
+export function leadDetail(row: ListedLead, query: LeadsQuery): DetailRow {
+  const title = row.company_name || row.lead_name || row.name;
+  const owner = row.owner_name || row.lead_owner || __("No owner");
+  const quote = query.metric === "quotations" ? row.latest_quotation : null;
+  const day =
+    row.next_follow_up && !query.closed.includes(row.tbo_stage ?? "")
+      ? dayjs(row.next_follow_up)
+      : null;
+  const overdue = !!day?.isBefore(dayjs(), "day");
+  const date = day?.format("D MMM YYYY");
+  return {
+    key: row.name,
+    // one salesperson's report needs no initials on every row
+    person: query.owner ? undefined : owner,
+    title,
+    sub: [
+      row.lead_name !== title ? row.lead_name : null,
+      row.mobile_no,
+      quote?.grand_total
+        ? __(
+            "latest quotation {0}",
+            formatMoney(quote.grand_total, quote.currency)
+          )
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    who: [
+      __("Lead owner: {0}", owner),
+      // an older TBO Smart doesn't say who has it
+      row.assigned_to &&
+        __("Assigned to: {0}", row.assigned_to.join(", ") || __("nobody")),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    value: row.tbo_stage ?? "",
+    when: date && (overdue ? date : __("Follow-up {0}", date)),
+    overdue,
+    to: leadLink(row.name),
+  };
+}
+
 /** When the stage figures stand: "on 30 Apr 2026" for a month that is over, else "today". */
 export function stagesWhen(report: Report) {
   return report.stages_on
@@ -278,6 +362,7 @@ export function moneyRow(
 ): DetailRow {
   return {
     key: `${key}-${row.lead}`,
+    person: row.owner_name || undefined,
     title: row.company_name || row.lead_name || row.lead,
     sub: [row.owner_name, ...about].filter(Boolean).join(" · "),
     value: moneyText(amount, currency),
