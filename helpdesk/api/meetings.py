@@ -336,6 +336,7 @@ def delete_meeting(meeting: str) -> dict:
             teams_meetings.cancel_event(doc, _("The meeting was deleted."))
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not deleted"))
+    doc.withdraw_approval_request(_("The meeting was deleted."))
     message = _("Meeting on {0} deleted: {1}").format(doc.when_label(), doc.subject)
     if doc.reference_doctype:
         doc.note_on_reference(message)
@@ -551,6 +552,9 @@ def update_team_meeting(
     doc.update({k: v for k, v in values.items() if k != "attendees"})
     doc.set("attendees", values["attendees"])
     ask = doc.require_approval(approver) if reroute else False
+    if reroute and not ask:
+        # no approval needed any more (or the approver scheduled it): their request goes
+        doc.withdraw_approval_request(_("This meeting no longer needs your approval."))
     if moved:
         doc.reset_reminders()
     if doc.external_id:

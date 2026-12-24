@@ -40,6 +40,7 @@
 		"column_break_approval",
 		"approval_by",
 		"approval_on",
+		"approval_event_id",
 		"details_section",
 		"parent_meeting",
 		"agenda",
@@ -324,11 +325,20 @@
 			"fieldtype": "Datetime",
 			"label": "Answered on",
 			"read_only": 1
+		},
+		{
+			"description": "The Outlook request sent to the approver, withdrawn once they answer or the meeting changes",
+			"fieldname": "approval_event_id",
+			"fieldtype": "Small Text",
+			"hidden": 1,
+			"label": "Approval request in Outlook",
+			"no_copy": 1,
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-23 12:00:00.000000",
+	"modified": "2026-12-24 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

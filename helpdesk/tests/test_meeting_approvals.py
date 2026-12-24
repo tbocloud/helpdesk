@@ -3,10 +3,12 @@ PDF (docs/meetings.md)."""
 
 import json
 from unittest.mock import patch
+from urllib.parse import quote
 
 import frappe
 from frappe.utils import add_to_date, now_datetime
 
+from helpdesk import teams_meetings
 from helpdesk.api import meetings
 from helpdesk.helpdesk.doctype.hd_meeting import hd_meeting
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import timing
@@ -19,6 +21,9 @@ from helpdesk.tests.test_meeting_board import BoardCase
 from helpdesk.tests.test_team_meetings import COLLEAGUE, ORGANISER, OTHER
 
 APPROVER = ("approver.team@team-meetings.example", "Deepa Nair")
+# the Outlook calls themselves, before a test mocks them
+REAL_CREATE = teams_meetings.create_approval_event
+REAL_CANCEL = teams_meetings.cancel_approval_event
 INTERNAL = "Internal meeting"
 
 
@@ -181,6 +186,148 @@ class TestTypeApprover(ApprovalCase):
         )
         self.assertEqual(self.approval(name), "Pending")
         self.assertTrue(self.mails("Approval needed"))
+
+
+class TestApprovalInOutlook(ApprovalCase):
+    """With Outlook connected, the branch's approver gets an Outlook meeting request
+    for the meeting's time, beside the note in TBO Support, and it is withdrawn once
+    it no longer stands."""
+
+    def setUp(self):
+        super().setUp()
+        make_meeting_type(INTERNAL, branches=[("ERP team", APPROVER[0])])
+        for name, value in (
+            (
+                "is_enabled",
+                patch.object(teams_meetings, "is_enabled", return_value=True),
+            ),
+            (
+                "create",
+                patch.object(
+                    teams_meetings, "create_approval_event", return_value="EVT-1"
+                ),
+            ),
+            ("cancel", patch.object(teams_meetings, "cancel_approval_event")),
+        ):
+            setattr(self, name, value.start())
+            self.addCleanup(value.stop)
+
+    def schedule_erp(self) -> str:
+        return self.schedule(meeting_type=INTERNAL, branch="ERP team")["name"]
+
+    def event_id(self, name: str) -> str | None:
+        return frappe.db.get_value("HD Meeting", name, "approval_event_id")
+
+    def test_the_approver_gets_an_outlook_request_and_a_note(self):
+        name = self.schedule_erp()
+        meeting = frappe.get_doc("HD Meeting", name)
+
+        self.create.assert_called_once()
+        doc, email, full_name, body = self.create.call_args.args
+        self.assertEqual((doc.name, email, full_name), (name, APPROVER[0], APPROVER[1]))
+        self.assertIn(meeting.when_label(), body)
+        self.assertIn("Open in TBO Support", body)
+        self.assertEqual(self.event_id(name), "EVT-1")
+        # the note in TBO Support, which opens the meeting to approve it
+        self.assertIn(
+            "asks you to approve", get_reminder_messages(APPROVER[0], name)[0]
+        )
+        # Outlook carries it: no second email
+        self.assertFalse(self.mails("Approval needed"))
+
+    def test_it_starts_only_once_the_approver_accepts_and_the_request_goes(self):
+        name = self.schedule_erp()
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+        with self.assertRaisesRegex(frappe.ValidationError, "approve"):
+            self.as_user(ORGANISER[0], meetings.start_meeting, name)
+
+        self.as_user(APPROVER[0], meetings.answer_approval, name, "Approved")
+
+        self.cancel.assert_called_once()
+        _doc, event_id, comment = self.cancel.call_args.args
+        self.assertEqual(event_id, "EVT-1")
+        self.assertIn("Approved by", comment)
+        self.assertIsNone(self.event_id(name))
+        self.as_user(ORGANISER[0], meetings.start_meeting, name)
+        self.assertEqual(
+            frappe.db.get_value("HD Meeting", name, "status"), "In Progress"
+        )
+
+    def test_a_rejection_withdraws_the_request(self):
+        name = self.schedule_erp()
+        self.as_user(
+            APPROVER[0],
+            meetings.answer_approval,
+            name,
+            "Rejected",
+            "Clashes with audit",
+        )
+        self.cancel.assert_called_once()
+        self.assertIn("Clashes with audit", self.cancel.call_args.args[2])
+        self.assertIsNone(self.event_id(name))
+
+    def test_a_move_replaces_the_request_and_a_delete_withdraws_it(self):
+        name = self.schedule_erp()
+        self.create.return_value = "EVT-2"
+        meeting = frappe.get_doc("HD Meeting", name)
+        self.as_user(
+            ORGANISER[0],
+            meetings.update_team_meeting,
+            meeting=name,
+            subject=meeting.subject,
+            starts_on=self.at("11:00"),
+            ends_on=self.at("11:30"),
+            attendees=json.dumps([COLLEAGUE[0]]),
+            meeting_type=INTERNAL,
+            agenda=meeting.agenda,
+            branch="ERP team",
+        )
+        self.assertEqual(self.cancel.call_args.args[1], "EVT-1")
+        self.assertEqual(self.create.call_count, 2)
+        self.assertEqual(self.event_id(name), "EVT-2")
+
+        self.as_user(ORGANISER[0], meetings.delete_meeting, name)
+        self.assertEqual(self.cancel.call_args.args[1], "EVT-2")
+
+    def test_the_outlook_request_is_for_the_meetings_time_from_the_organizer(self):
+        name = self.schedule(meeting_type=INTERNAL, branch="ERP team")["name"]
+        meeting = frappe.get_doc("HD Meeting", name)
+        with patch.object(
+            teams_meetings, "graph", return_value={"id": "EVT-9"}
+        ) as graph:
+            event_id = REAL_CREATE(meeting, APPROVER[0], APPROVER[1], "<p>body</p>")
+            REAL_CANCEL(meeting, event_id, "Approved")
+
+        (method, path, payload), (c_method, c_path, c_payload) = (
+            c.args for c in graph.call_args_list
+        )
+        mailbox = quote(teams_meetings.organizer_mailbox(ORGANISER[0]))
+        self.assertEqual((method, path), ("POST", f"/users/{mailbox}/events"))
+        self.assertEqual(payload["subject"], f"Approval needed: {meeting.subject}")
+        self.assertEqual(
+            payload["attendees"][0]["emailAddress"],
+            {"address": APPROVER[0], "name": APPROVER[1]},
+        )
+        self.assertEqual(payload["start"], teams_meetings.graph_time(meeting.starts_on))
+        self.assertEqual(payload["end"], teams_meetings.graph_time(meeting.ends_on))
+        self.assertEqual(
+            (payload["showAs"], payload["responseRequested"]), ("free", False)
+        )
+        self.assertEqual(event_id, "EVT-9")
+        self.assertEqual(
+            (c_method, c_path, c_payload),
+            ("POST", f"/users/{mailbox}/events/EVT-9/cancel", {"comment": "Approved"}),
+        )
+
+    def test_outlook_refusing_falls_back_to_the_email(self):
+        self.create.side_effect = teams_meetings.GraphError("Access denied", 403)
+        name = self.schedule_erp()
+
+        self.assertIsNone(self.event_id(name))
+        mail = self.mails("Approval needed")[0]
+        self.assertEqual(mail["recipients"], [APPROVER[0]])
+        self.assertTrue(get_reminder_messages(APPROVER[0], name))
 
 
 class TestBranches(ApprovalCase):

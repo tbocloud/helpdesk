@@ -236,6 +236,59 @@ def cancel_event(meeting, comment: str = ""):
     )
 
 
+# --- the approver's Outlook request (docs/meetings.md, "Approval by the type's approver") ---
+
+
+def approval_mailbox(meeting) -> str:
+    """Whose calendar the approval request is sent from: the meeting's organizer
+    mailbox as scheduling would pick it (a shared mailbox, or the person's own)."""
+    return organizer_mailbox(meeting.scheduled_by)
+
+
+def create_approval_event(
+    meeting, approver_email: str, approver_name: str, body: str
+) -> str:
+    """An Outlook meeting request to the approver for the meeting's time, "Approval
+    needed: …": Outlook puts it in their inbox and calendar, from the organizer's
+    mailbox. It asks for no reply (they answer in TBO Support) and keeps their time
+    free. Returns the event's ID, to withdraw it later."""
+    data = graph(
+        "POST",
+        f"/users/{quote(approval_mailbox(meeting))}/events",
+        {
+            "subject": _("Approval needed: {0}").format(meeting.subject),
+            "body": {"contentType": "HTML", "content": body},
+            "start": graph_time(meeting.starts_on),
+            "end": graph_time(meeting.ends_on),
+            "attendees": [
+                {
+                    "emailAddress": {
+                        "address": approver_email,
+                        "name": approver_name or approver_email,
+                    },
+                    "type": "required",
+                }
+            ],
+            "showAs": "free",
+            "responseRequested": False,
+            "allowNewTimeProposals": False,
+            "isReminderOn": True,
+            "reminderMinutesBeforeStart": 15,
+        },
+    )
+    return data.get("id") or ""
+
+
+def cancel_approval_event(meeting, event_id: str, comment: str = ""):
+    """Withdraws the approval request (answered, moved, cancelled or deleted);
+    Outlook tells the approver and takes it off their calendar."""
+    graph(
+        "POST",
+        f"/users/{quote(approval_mailbox(meeting))}/events/{quote(event_id, safe='')}/cancel",
+        {"comment": comment},
+    )
+
+
 def get_event(meeting) -> dict:
     """The meeting as Outlook has it now: subject, times, cancelled and the attendees' replies."""
     return graph(
