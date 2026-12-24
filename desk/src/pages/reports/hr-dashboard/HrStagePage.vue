@@ -98,7 +98,7 @@
 
         <div
           v-if="list.loading && !list.data"
-          class="h-64 animate-pulse rounded-xl bg-surface-gray-2"
+          class="h-64 animate-pulse rounded-xl bg-surface-gray-5"
           :aria-label="__('Loading')"
         />
         <div

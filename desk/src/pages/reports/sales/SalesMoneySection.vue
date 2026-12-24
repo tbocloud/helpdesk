@@ -32,6 +32,7 @@
     </div>
     <SalesCardDialog :details="opened" @close="opened = null" />
     <div
+      v-if="!report.brief"
       class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
       style="--accent: var(--cc-green)"
     >

@@ -22,7 +22,7 @@ from helpdesk.api.dm_report import (
     report_period,
 )
 from helpdesk.divisions import DIVISION, active_division, divisions_on
-from helpdesk.integrations.crm.leads import call_if_deployed
+from helpdesk.integrations.crm.leads import call_if_deployed, call_many
 from helpdesk.tasky.permissions import is_tasky_admin
 
 # the hub opens the page for these; the ERP site still decides who sees amounts
@@ -165,12 +165,21 @@ def build(period: tuple) -> dict:
         "unavailable": UNAVAILABLE,
         **scope(),
     }
-    current = fetch(first, last)
+    # both periods at once; one that failed is asked again on its own, to say why
+    current, previous = call_many(
+        "get_finance_report",
+        [
+            {"from_date": str(first), "to_date": str(last)},
+            {"from_date": str(previous_first), "to_date": str(previous_last)},
+        ],
+        api=FINANCE_API,
+    )
+    current = current or fetch(first, last)
     if current is None:
         return {**base, "available": False, "message": _(OLDER_ERP)}
     if custom:
         scale_budgets(current, first, last)
-    previous = fetch(previous_first, previous_last) or {}
+    previous = previous or fetch(previous_first, previous_last) or {}
     return {
         **base,
         **current,

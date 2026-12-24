@@ -50,7 +50,7 @@
           <div
             v-for="n in 3"
             :key="n"
-            class="h-40 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-40 animate-pulse rounded-xl bg-surface-gray-5"
             aria-busy="true"
             :aria-label="__('Loading')"
           />

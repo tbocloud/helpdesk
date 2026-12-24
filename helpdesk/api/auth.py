@@ -3,8 +3,8 @@ import frappe
 from helpdesk import chat_messages, company_knowledge
 from helpdesk.adoption import can_see_adoption
 from helpdesk.api import customer_chats
-from helpdesk.api.dm_report import can_see_report as can_see_dm_report
 from helpdesk.api.ceo_report import can_see_report as can_see_ceo_report
+from helpdesk.api.dm_report import can_see_report as can_see_dm_report
 from helpdesk.api.finance_report import can_see_report as can_see_finance_report
 from helpdesk.api.hr_report import can_see_report as can_see_hr_report
 from helpdesk.api.meetings import is_meetings_admin
