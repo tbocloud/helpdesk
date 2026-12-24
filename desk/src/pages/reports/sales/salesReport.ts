@@ -75,6 +75,8 @@ export interface Observation {
 }
 
 interface Report {
+  /** only the number cards and the stages: the rest is still to be read */
+  brief: boolean;
   month: string;
   first: string;
   last: string;

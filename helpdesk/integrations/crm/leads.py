@@ -7,6 +7,7 @@ here. The CRM site attributes writes to them and shows them only the leads they 
 (their companies' only, through its User Permissions on Company).
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 import frappe
@@ -18,6 +19,8 @@ from helpdesk.integrations.crm.client import CRMError
 API = "tbo_smart.api.hub_leads"
 # the TBO Smart APIs that take `erp_company` (with_company)
 COMPANY_APIS = (API, "tbo_smart.api.hub_reports")
+# reads sent at once by call_many: the hub and the ERP site share a worker pool, so few
+READS_AT_ONCE = 4
 MANAGER_ROLES = {"System Manager", "Agent Manager"}
 # what Frappe answers when a whitelisted method isn't there (an older TBO Smart)
 NOT_DEPLOYED_HINTS = (
@@ -182,6 +185,35 @@ def call_if_deployed(method: str, **params):
         # frappe.throw queued the message for a toast; nothing is wrong for the person
         frappe.clear_last_message()
         return None
+
+
+def call_many(method: str, reads: list[dict], api: str = API) -> list:
+    """`<api>.<method>` once per params in `reads`, `READS_AT_ONCE` at a time: the answers in
+    their order, None for one that failed. A read's `acting_user` is the signed-in person
+    unless it names one. For reports that ask the same thing about many people or leads; to
+    say why one failed, ask it again with `call`."""
+    if not reads:
+        return []
+    try:
+        client = crm_client()
+    except CRMError:
+        return [None] * len(reads)
+    # everything that needs the request (user, company) is worked out here: a thread has none
+    asked = []
+    for read in reads:
+        user = read.get("acting_user") or frappe.session.user
+        params = {key: value for key, value in read.items() if key != "acting_user"}
+        asked.append({"acting_user": user, **with_company(api, user, params)})
+
+    def ask(params: dict):
+        try:
+            return client.call(f"{api}.{method}", **params)
+        except Exception:
+            # CRMError's own message needs the request's language, so it can fail here too
+            return None
+
+    with ThreadPoolExecutor(max_workers=READS_AT_ONCE) as pool:
+        return list(pool.map(ask, asked))
 
 
 def download(method: str, api: str = API, **params) -> tuple[bytes, str]:

@@ -46,32 +46,32 @@
         </div>
 
         <div
-          v-if="report.error"
+          v-if="report.error.value"
           class="flex items-center justify-between gap-3 rounded-xl bg-danger-soft px-4 py-3.5 text-[13px] text-danger"
           role="alert"
         >
-          {{ errorText(report.error, __("Couldn't load the report.")) }}
-          <Button size="sm" :label="__('Retry')" @click="report.reload()" />
+          {{ errorText(report.error.value, __("Couldn't load the report.")) }}
+          <Button size="sm" :label="__('Retry')" @click="report.load()" />
         </div>
         <div
-          v-else-if="report.loading && !data"
+          v-if="report.loading.value && !data"
           class="grid grid-cols-2 gap-3 lg:grid-cols-4"
           aria-busy="true"
         >
           <div
             v-for="i in 8"
             :key="i"
-            class="h-28 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-28 animate-pulse rounded-xl bg-surface-gray-5"
           />
           <div
-            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3 lg:col-span-4"
+            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-5 lg:col-span-4"
           />
         </div>
         <div
           v-else-if="data"
           class="flex flex-col gap-8 transition-opacity"
-          :class="report.loading ? 'opacity-60' : ''"
-          :aria-busy="report.loading"
+          :class="report.loading.value ? 'opacity-60' : ''"
+          :aria-busy="report.loading.value || report.pending.value"
         >
           <SalesTiles v-if="shows('summary')" :report="data" />
           <SalesOverdueSection
@@ -87,27 +87,39 @@
             :report="data"
             :error="data.errors.money || data.errors.revenue"
           />
+          <div
+            v-if="report.pending.value"
+            class="flex flex-col gap-3"
+            role="status"
+            :aria-label="__('Loading the rest of the report')"
+          >
+            <div
+              v-for="i in 3"
+              :key="i"
+              class="h-40 animate-pulse rounded-xl bg-surface-gray-5"
+            />
+          </div>
           <SalesTargetsSection
-            v-if="shows('targets')"
+            v-if="!data.brief && shows('targets')"
             :people="data.targets"
             :currency="data.currency"
             :error="data.errors.targets"
           />
           <SalesTeamSection
-            v-if="shows('team')"
+            v-if="!data.brief && shows('team')"
             :team="data.team"
             :currency="data.currency"
             :month="data.month"
           />
           <SalesStagesSection v-if="shows('pipeline')" :report="data" />
           <SalesTrackerSection
-            v-if="shows('pipeline')"
+            v-if="!data.brief && shows('pipeline')"
             :tracker="data.tracker"
             :error="data.errors.tracker"
             show-owner
           />
           <SalesObservations
-            v-if="shows('summary')"
+            v-if="!data.brief && shows('summary')"
             :observations="data.observations"
           />
         </div>
@@ -121,7 +133,7 @@ import LayoutHeader from "@/components/LayoutHeader.vue";
 import ViewTabs from "@/components/ViewTabs.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { Button, createResource, dayjs, FormControl } from "frappe-ui";
+import { Button, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
@@ -134,6 +146,7 @@ import SalesTeamSection from "./sales/SalesTeamSection.vue";
 import SalesTiles from "./sales/SalesTiles.vue";
 import SalesTrackerSection from "./sales/SalesTrackerSection.vue";
 import { monthLabel, type HeadReport } from "./sales/salesReport";
+import { useSalesReport } from "./sales/useSalesReport";
 
 type Section = "all" | "summary" | "sales" | "targets" | "team" | "pipeline";
 const SECTIONS: Section[] = [
@@ -159,17 +172,16 @@ const section = ref<Section>(
     : "all"
 );
 
-const report = createResource({
-  url: "helpdesk.api.sales_report.get_head_report",
-  makeParams: () => ({ month: month.value }),
-  auto: true,
-});
-const data = computed(() => report.data as HeadReport | undefined);
+const report = useSalesReport<HeadReport>(
+  "helpdesk.api.sales_report.get_head_report",
+  () => ({ month: month.value })
+);
+const data = report.data;
 
 watch([month, section], () => {
   router.replace({ query: { month: month.value, section: section.value } });
 });
-watch(month, () => report.reload());
+watch(month, () => report.load());
 
 const monthOptions = computed(() =>
   (data.value?.months ?? [month.value]).map((m) => ({

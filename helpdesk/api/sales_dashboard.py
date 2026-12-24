@@ -348,13 +348,25 @@ def previous_totals(
 def invoiced_by_person(when: tuple, overview: dict, fresh) -> list[dict]:
     """Each salesperson's invoiced value in the period (their leads' invoices, TBO Smart
     `hub-leads-api.md` §2.8.1), most first, with the deals they won; only people with
-    something invoiced. The money is counted per lead owner, so each person of the sales
-    team is read on their own (cached a minute)."""
+    something invoiced. Added up from the ERP site's list of the period's invoices; one too
+    old to list them, or with more than it lists, is asked person by person (cached a minute).
+    """
+    everyone = leads.read_proposal_money(*when, None, fresh)
+    listed = everyone.get("invoices")
+    by_person = None
+    if listed is not None and cint(everyone.get("invoices_total")) <= len(listed):
+        by_person = {}
+        for row in listed:
+            owner = row.get("lead_owner")
+            by_person[owner] = by_person.get(owner, 0.0) + flt(row.get("amount"))
     won = {row["user"]: cint(row.get("won")) for row in overview["by_owner"]}
     rows = []
     for person in overview["people"]:
-        money = leads.read_proposal_money(*when, person["user"], fresh)
-        invoiced = flt((money.get("totals") or {}).get("invoiced"))
+        if by_person is None:
+            money = leads.read_proposal_money(*when, person["user"], fresh)
+            invoiced = flt((money.get("totals") or {}).get("invoiced"))
+        else:
+            invoiced = flt(by_person.get(person["user"]), 2)
         if invoiced <= 0:
             continue
         rows.append(

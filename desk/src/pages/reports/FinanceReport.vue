@@ -111,10 +111,10 @@
           <div
             v-for="i in 8"
             :key="i"
-            class="h-32 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-32 animate-pulse rounded-xl bg-surface-gray-5"
           />
           <div
-            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3 lg:col-span-4"
+            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-5 lg:col-span-4"
           />
         </div>
 

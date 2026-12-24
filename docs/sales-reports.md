@@ -93,6 +93,24 @@ A part the ERP site refuses (`list_leads`, `get_proposal_money`, a target's figu
 out with its message in `errors`, shown in its section; the rest still shows
 (`sales_dashboard.read_parts`).
 
+## Loading
+
+Every figure is a read of the ERP site, so the page loads in steps (2026-12-24, the owner found
+the reports slow and the page blank meanwhile):
+
+- **Two steps** (`useSalesReport`): first `brief=1`, the number cards, the money and Leads by
+  stage in three reads; then the whole report, with placeholders in the place of the rest.
+  The CEO report's Sales part asks for the brief one only.
+- **A few reads at once** (`call_many`, `READS_AT_ONCE` 4, because the hub and the ERP site share
+  a worker pool): the targets' figures (`warm_figures`), the tracker's remarks and the overdue
+  counts. A read that fails there is asked again on its own where the page says why.
+- **One answer instead of one per person**: what each salesperson invoiced is added up from the
+  money's `invoices` (TBO Smart v1.51), and the overdue leads per owner come with the overview
+  (`by_owner[].overdue`, `totals.overdue_leads`, v1.52). An older TBO Smart is asked per person.
+- **Kept 5 minutes** (`kept_report`, `REPORT_TTL`), per person, company and month, unless a part
+  failed: opening it again, or its slides, reads nothing. The person's own change to a lead or
+  to someone's targets drops it.
+
 ## Sales Head report: the rest
 
 - **Sales**: what was **invoiced** in the month (Sales Invoices posted on the leads, TBO
@@ -108,8 +126,7 @@ out with its message in `errors`, shown in its section; the rest still shows
   follow-ups; `SalesOverdueSection`, under the number cards, on the page only): the leads past
   their follow-up day now, per lead owner, most first, beside that person's open leads. A name
   opens the Leads list's `overdue` metric for them, and each count is that list's own total
-  (`overdue_by_owner`: `list_leads(metric="overdue", owner=…)`, one read per owner with open
-  leads, cached a minute for every month alike). It is not cut to the sales team, and leads
+  (`overdue_by_owner`; how it is read: *Loading*). It is not cut to the sales team, and leads
   nobody owns are the last row, "No owner", which opens nothing (the list has no such filter).
   A lead counts once here; the card counts follow-ups (TBO Smart's `overdue_follow_ups`), so
   the rows can add up to less than the card. The Scoreboard's `follow_ups_overdue` goes by whom
