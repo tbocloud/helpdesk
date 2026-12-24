@@ -168,6 +168,7 @@
             :won-count="totals.won"
             :previous="previousWon"
             :target="wonTarget"
+            :pace="targetPace"
             :money="data.money"
             :money-note="moneyNote"
             :podium="podium"
@@ -1195,9 +1196,64 @@ const moneyNote = computed(() => {
 });
 // the month's invoiced value target: the person's, or the sales team's summed (the people on
 // this page: targets set for anyone else, a test account, would inflate it)
+// the target of a period other than this month (a past month, last month, the quarter,
+// the year, picked dates): every month it touches, summed, for everyone or the one picked
+const targetDates = computed(() => {
+  if (period.value === "month" && month.value) {
+    const start = dayjs(`${month.value}-01`);
+    return {
+      from: start.format("YYYY-MM-DD"),
+      to: start.endOf("month").format("YYYY-MM-DD"),
+    };
+  }
+  const dates = periodDates.value;
+  return dates?.from && dates?.to ? dates : null;
+});
+const periodTarget = createResource<{
+  target: number | null;
+  from_date: string;
+  to_date: string;
+}>({ url: "helpdesk.api.sales_targets.get_period_target" });
+watch(
+  () => [auth.canAssignSalesTargets, targetDates.value, owner.value] as const,
+  ([may, dates, who]) => {
+    if (may && dates)
+      periodTarget.submit({
+        from_date: dates.from,
+        to_date: dates.to,
+        owner: who || null,
+      });
+    else periodTarget.reset();
+  },
+  { immediate: true, deep: true }
+);
+// how far through the target's months today is: one person's gauge reads behind or on pace
+const targetPace = computed(() => {
+  const window =
+    period.value === "month" && !month.value
+      ? {
+          from: dayjs().startOf("month"),
+          to: dayjs().endOf("month"),
+        }
+      : periodTarget.data && targetDates.value
+      ? {
+          from: dayjs(periodTarget.data.from_date),
+          to: dayjs(periodTarget.data.to_date),
+        }
+      : null;
+  if (!window) return null;
+  const days = window.to.diff(window.from, "day") + 1;
+  const gone = Math.min(
+    Math.max(dayjs().diff(window.from, "day") + 1, 0),
+    days
+  );
+  return Math.round((gone / days) * 100);
+});
 const wonTarget = computed(() => {
   const team = teamTargets.data;
-  if (period.value !== "month" || month.value || !team) return null;
+  if (period.value !== "month" || month.value)
+    return targetDates.value ? periodTarget.data?.target || null : null;
+  if (!team) return null;
   const shown = new Set(overview.value.people.map((p) => p.user));
   const sum = total(
     team.people

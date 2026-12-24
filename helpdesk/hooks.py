@@ -84,6 +84,10 @@ scheduler_events = {
         "30 10 * * *": [
             "helpdesk.helpdesk.doctype.hd_project_signoff.hd_project_signoff.send_signoff_reminders",
         ],
+        # each salesperson's target, achieved, pending and days left (docs/sales-targets.md)
+        "30 10 1,11,21 * *": [
+            "helpdesk.sales_motivation.send_motivation_mails",
+        ],
         "*/5 * * * *": [
             # the watcher's heartbeat: the Infrastructure people hear when it goes quiet (Phase 18)
             "helpdesk.monitor.watch_heartbeats",

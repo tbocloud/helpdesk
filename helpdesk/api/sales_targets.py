@@ -3,7 +3,7 @@ each Presales Executive or Sales User reads their own on Sales targets."""
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_months, cint, get_fullname, getdate, nowdate
+from frappe.utils import add_days, add_months, cint, flt, get_fullname, getdate, nowdate
 
 from helpdesk.api.leads import READ_TTL, cached_read
 from helpdesk.company_roles import require_record
@@ -29,6 +29,8 @@ from helpdesk.sales_targets import (
 
 TARGET = "HD Sales Target"
 MAX_PEOPLE = 200
+# a period's target sums at most two years of monthly targets
+MAX_TARGET_MONTHS = 24
 
 
 @frappe.whitelist()
@@ -52,6 +54,42 @@ def get_team(month: str) -> dict:
             for kind in VALUE_TYPES
         },
         "people": people,
+    }
+
+
+@frappe.whitelist()
+def get_period_target(from_date: str, to_date: str, owner: str | None = None) -> dict:
+    """Sales Heads and Division Admins: the revenue target of every month the period
+    touches (whole months: targets are monthly), summed over their people, or `owner`'s
+    alone; for the Team dashboard's Target, Achieved and Balance. `target` is None
+    without any."""
+    require_assigner()
+    first, last = month_start(from_date), month_start(to_date)
+    if last < first:
+        frappe.throw(_("The period ends before it starts."))
+    months = []
+    month = first
+    while month <= last and len(months) < MAX_TARGET_MONTHS:
+        months.append(month)
+        month = add_months(month, 1)
+    users = [p["user"] for p in target_people()]
+    if owner:
+        users = [u for u in users if u == owner]
+    total = 0.0
+    for start in months:
+        for target in targets_for(start, users).values():
+            total += sum(
+                flt(c["target"])
+                for c in target["criteria"]
+                if c["value_type"] == "Amount"
+                and c["measure"] == "invoiced"
+                and isinstance(c["target"], (int, float))
+            )
+    return {
+        "target": total or None,
+        "currency": currency(),
+        "from_date": str(months[0]),
+        "to_date": str(add_days(add_months(months[-1], 1), -1)),
     }
 
 
