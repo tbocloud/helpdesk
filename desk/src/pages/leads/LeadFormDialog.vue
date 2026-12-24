@@ -309,6 +309,7 @@ import {
   usableDepartments,
   canSetProduct,
   productsOf,
+  salespersonChoices,
   type LeadDepartment,
   type LeadForm,
   type LeadOptions,
@@ -664,11 +665,7 @@ const departmentPeople = computed(() => {
 });
 
 const ownerOptions = computed(() => {
-  const owners = (options.value?.owners ?? []).map((o) => ({
-    label: o.full_name || o.email,
-    value: o.email,
-    description: o.full_name ? o.email : undefined,
-  }));
+  const owners = salespersonChoices(options.value, form.lead_owner);
   if (!departmentPeople.value.size) return owners;
   const inDepartment = owners.filter((o) =>
     departmentPeople.value.has(o.value)

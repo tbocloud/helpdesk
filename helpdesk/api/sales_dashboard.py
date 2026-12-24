@@ -10,6 +10,7 @@ from frappe.utils import add_days, add_months, cint, flt, get_last_day, getdate,
 
 from helpdesk.api import call_batches, leads
 from helpdesk.content_team import manages_sales, only_sales_team
+from helpdesk.divisions import company_people
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, require_leads
 
 TEAM_PERIODS = (
@@ -138,6 +139,9 @@ def get_team_dashboard(
         if not owner:
             parts.append(("revenue", lambda: invoiced_by_person(when, overview, fresh)))
     page["errors"] = read_parts(page, parts)
+    # the picker offers the active company's people; cut only here, as the revenue above
+    # counts whoever invoiced in the company, a member of it or not
+    overview["people"] = company_people(overview["people"], keep=(owner,))
     return page
 
 

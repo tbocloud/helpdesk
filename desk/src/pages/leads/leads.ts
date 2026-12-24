@@ -29,7 +29,10 @@ export interface LeadOptions {
   stages: LeadStage[];
   sources: string[];
   segments: string[];
+  /** everyone with a sales role on the ERP site: only to name a lead's owner */
   owners: { email: string; full_name?: string }[];
+  /** the active company's sales team: who the owner pickers offer */
+  salespeople: { email: string; full_name?: string }[];
   territories: string[];
   industries: string[];
   /** the categories (absent from an older TBO Smart: the category pickers stay out) */
@@ -915,6 +918,22 @@ export function lastCall(
 export function ownerName(options: LeadOptions | undefined, email?: string) {
   if (!email) return "";
   return options?.owners.find((o) => o.email === email)?.full_name || email;
+}
+
+/** The active company's salespeople as picker options, with `current` too when someone else
+ * is already picked, so the picker still names them. */
+export function salespersonChoices(
+  options: LeadOptions | undefined,
+  current?: string
+) {
+  const people = [...(options?.salespeople ?? [])];
+  if (current && !people.some((p) => p.email === current))
+    people.push({ email: current, full_name: ownerName(options, current) });
+  return people.map((p) => ({
+    label: p.full_name || p.email,
+    value: p.email,
+    description: p.full_name ? p.email : undefined,
+  }));
 }
 
 /** Plain strings as picker options, with an empty "none" first when given. */

@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, formatdate, getdate, today
 
+from helpdesk.divisions import company_people
 from helpdesk.integrations.crm.leads import (
     LeadsError,
     LeadsUnavailableError,
@@ -149,6 +150,7 @@ def prepare(report: dict, owner: str | None = None) -> dict:
         () if set(frappe.get_roles()) & set(RECIPIENT_ROLES) else (frappe.session.user,)
     )
     report, team_empty = sales_team_only(report, (owner, *own))
+    report["people"] = company_people(report["people"], (owner, *own))
     targets = read_targets()
     days = week_days(report.get("date") or today())
     people = [with_pace(p, targets, days) for p in report.get("people") or []]

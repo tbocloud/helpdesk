@@ -38,7 +38,7 @@ from helpdesk.api.hr_report import (
 )
 from helpdesk.api.performance import visible_employees
 from helpdesk.chat_notifications import is_enabled as chat_is_on
-from helpdesk.divisions import crm_client
+from helpdesk.divisions import active_company, crm_client
 from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError, call
 from helpdesk.team_dashboard import logged_hours
@@ -78,6 +78,8 @@ def get_dashboard() -> dict:
     remember_salary_access(erp)
     records = employee_records(erp)
     staff = staff_rows(visible_employees(), records)
+    if active_company():
+        month.narrow(staff)
     rows = month.person_rows(staff, erp)
     on_leave = leave_today(staff, today, erp)
     logged = logged_today(today)

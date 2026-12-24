@@ -158,6 +158,17 @@ def division_members(divisions: list[str] | set[str]) -> set[str]:
     )
 
 
+def company_people(rows: list[dict], keep=()) -> list[dict]:
+    """`rows` (each with a `user`) cut to the people of the signed-in person's active
+    company, plus anyone in `keep`; all of them on "All companies" or with no companies.
+    The ERP site is one for every company, so its lists of people name everyone's."""
+    company = active_division()
+    if not company:
+        return rows
+    members = division_members([company])
+    return [r for r in rows if r.get("user") in members or r.get("user") in keep]
+
+
 def team_scope(user: str | None = None) -> set[str] | None:
     """Whose work the user's team views may hold, by division: None when divisions don't
     narrow them (no divisions, or a Super Admin on "All divisions"); else the members of

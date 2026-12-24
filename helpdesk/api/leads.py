@@ -27,7 +27,12 @@ from helpdesk import lead_export, lead_mirror_read, whatsapp_outreach
 from helpdesk.api import pending_calls
 from helpdesk.company_roles import require as require_company
 from helpdesk.content_team import is_sales_bd_role, only_sales_team
-from helpdesk.divisions import active_division, erp_time_zone, is_division_sales_user
+from helpdesk.divisions import (
+    active_division,
+    company_people,
+    erp_time_zone,
+    is_division_sales_user,
+)
 from helpdesk.integrations.crm.leads import (
     LeadsError,
     LeadsNotDeployedError,
@@ -37,6 +42,7 @@ from helpdesk.integrations.crm.leads import (
     download,
     require_leads,
 )
+from helpdesk.sales_team import salespeople
 
 VIEWS = ("all", "mine", "call_today", "follow_up", "called")
 # what the hub's copy of the leads can answer while the ERP site is away (docs/lead-mirror.md)
@@ -183,15 +189,20 @@ def clear_cached_reads() -> None:
 
 @frappe.whitelist()
 def get_options(fresh: int | str = 0) -> dict:
-    """Stages, sources, segments, owners, territories and industries for the pickers,
-    and whether the ERP site has the Daily report and can log a call made outside
-    MyOperator (`has_daily_report`, `can_log_call`: both came with the same TBO Smart).
+    """Stages, sources, segments, territories and industries for the pickers, `owners`
+    (everyone with a sales role on the ERP site, to name a lead's owner) and `salespeople`
+    (those of the active company's sales team, for the pickers), and whether the ERP site
+    has the Daily report and can log a call made outside MyOperator (`has_daily_report`,
+    `can_log_call`: both came with the same TBO Smart).
     """
     require_leads()
     options = read_options(fresh)
     deployed = report_deployed()
     return {
         **options,
+        "salespeople": salespeople(
+            [{**row, "user": row.get("email")} for row in options.get("owners") or []]
+        ),
         "can_log_call": deployed,
         "has_daily_report": deployed,
         # a BD gets Today's calls, My leads and Follow-up only
@@ -598,6 +609,8 @@ def read_lead_intake(fresh) -> dict:
     # each day's total is the sum of the rows shown so the numbers match the chips
     people, team_empty = only_sales_team(result.get("people") or [])
     team = {p.get("user") for p in people}
+    # listed with no new lead only in their own company; whoever took one there is counted
+    people = company_people(people)
     days = []
     for day in result.get("days") or []:
         rows = [r for r in day.get("by_owner") or [] if r.get("user") in team]
@@ -749,8 +762,13 @@ def get_overview_page(
     require_leads()
     refuse_team()
     check_period(period, from_date, to_date)
+    overview = read_overview(period, from_date, to_date, owner, fresh)
     page = {
-        "overview": read_overview(period, from_date, to_date, owner, fresh),
+        # `people` is the page's picker: the active company's salespeople
+        "overview": {
+            **overview,
+            "people": salespeople(overview.get("people") or [], keep=(owner,)),
+        },
         "money": None,
         "intake": None,
         "analysis": None,

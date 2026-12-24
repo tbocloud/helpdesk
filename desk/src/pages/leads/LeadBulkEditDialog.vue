@@ -180,6 +180,7 @@ import {
   CLOSED_LOST,
   CLOSED_WON,
   leadOptions,
+  salespersonChoices,
   PROPOSAL_SENT,
   stageLabel,
   type LeadOptions,
@@ -218,13 +219,7 @@ function clearable(values: string[] | undefined) {
     ...(values ?? []).map((v) => ({ label: v, value: v })),
   ];
 }
-const ownerOptions = computed(() =>
-  (options.value?.owners ?? []).map((o) => ({
-    label: o.full_name || o.email,
-    value: o.email,
-    description: o.full_name ? o.email : undefined,
-  }))
-);
+const ownerOptions = computed(() => salespersonChoices(options.value));
 // a lead or a stage is never emptied, so neither offers "Clear"
 const stageChoices = computed(() => [
   LEAVE(),

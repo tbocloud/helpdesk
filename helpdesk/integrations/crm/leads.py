@@ -18,7 +18,7 @@ from helpdesk.integrations.crm.client import CRMError
 
 API = "tbo_smart.api.hub_leads"
 # the TBO Smart APIs that take `erp_company` (with_company)
-COMPANY_APIS = (API, "tbo_smart.api.hub_reports")
+COMPANY_APIS = (API, "tbo_smart.api.hub_reports", "tbo_smart.api.hub_hr")
 # reads sent at once by call_many: the hub and the ERP site share a worker pool, so few
 READS_AT_ONCE = 4
 MANAGER_ROLES = {"System Manager", "Agent Manager"}
@@ -235,7 +235,7 @@ def download(method: str, api: str = API, **params) -> tuple[bytes, str]:
 
 def with_company(api: str, user: str, params: dict) -> dict:
     """`params` plus `erp_company`, the ERP Company of `user`'s active company, for TBO
-    Smart's lead and report APIs: they then answer for that company only (docs/companies.md).
+    Smart's lead, report and HR APIs: they then answer for that company only (docs/companies.md).
     Nothing is added on "All companies". A caller that names `erp_company` itself keeps it
     (None: no company, whatever is active). An older TBO Smart drops the argument (Frappe
     passes a method only what it takes)."""

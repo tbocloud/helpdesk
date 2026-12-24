@@ -4,20 +4,27 @@ India and KSA sees and may do, through the hub's own APIs."""
 from unittest.mock import patch
 
 import frappe
+from frappe.utils import nowdate
 
 from helpdesk import divisions
 from helpdesk.api import auth
 from helpdesk.api import company_roles as roles_api
 from helpdesk.api import divisions as divisions_api
-from helpdesk.api import proposals, work
+from helpdesk.api import hr_report
+from helpdesk.api import leads as leads_api
+from helpdesk.api import proposals, sales_dashboard, work
+from helpdesk.content_team import SALES_EMPLOYEE_ROLE
 from helpdesk.integrations.crm import leads
-from helpdesk.integrations.crm.client import CRMClient
+from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.test_utils import (
     FakeCRM,
     company_role_named,
+    enable_leads,
     give_company_role,
     make_assignment,
     make_division,
+    make_done_task,
+    make_hr_data,
     make_meeting,
     make_project,
     make_task,
@@ -249,6 +256,96 @@ class TestWhatTheAppIsTold(IsolationCase):
         self.assertFalse(user["can_manage_company_roles"])
 
 
+class TestHrShowsTheCompanysEmployees(IsolationCase):
+    def setUp(self):
+        super().setUp()
+        enable_leads()
+        for project, task, user in (
+            (self.p_india, "HR India", ANN),
+            (self.p_ksa, "HR KSA", BOB),
+        ):
+            make_done_task(project, task, user, nowdate(), due=nowdate())
+        frappe.set_user(DEV)
+
+    def report(self) -> dict:
+        return hr_report.get_report(nowdate()[:7])
+
+    def test_the_report_is_the_active_companys(self):
+        self.erp.lead_answers["get_hr_data"] = lambda erp_company=None, **_: (
+            make_hr_data(ANN if erp_company == "ERP IND" else BOB, "", 1000, 1000)
+        )
+        divisions.set_active_division("IND", DEV)
+        report = self.report()
+        self.assertEqual([p["user"] for p in report["people"]], [ANN])
+        self.assertEqual(report["summary"]["employees"], 1)
+        projects = {p["project"] for p in report["projects"]}
+        self.assertIn(self.p_india, projects)
+        self.assertNotIn(self.p_ksa, projects, "work of another company's people")
+        divisions.set_active_division("KSA", DEV)
+        self.assertEqual([p["user"] for p in self.report()["people"]], [BOB])
+
+    def test_without_the_erp_site_it_lists_the_companys_members(self):
+        self.erp.lead_answers["get_hr_data"] = CRMError("x", 500, "down")
+        divisions.set_active_division("IND", DEV)
+        people = {p["user"] for p in self.report()["people"]}
+        self.assertIn(ANN, people)
+        self.assertNotIn(BOB, people)
+        divisions.set_active_division(None, DEV)
+        self.assertTrue({ANN, BOB} <= {p["user"] for p in self.report()["people"]})
+
+
+class TestSalespersonPickers(IsolationCase):
+    """The ERP site's owners are every company's; the pickers offer the active one's sales
+    team only."""
+
+    def setUp(self):
+        super().setUp()
+        enable_leads()
+        # Mia is in India but not in sales
+        for user in (ANN, BOB):
+            frappe.get_doc("User", user).add_roles("Sales User", SALES_EMPLOYEE_ROLE)
+        self.everyone = [ANN, BOB, MIA]
+        self.erp.lead_answers["get_options"] = {
+            "stages": [],
+            "owners": [{"email": u, "full_name": u} for u in self.everyone],
+        }
+        frappe.set_user(DEV)
+
+    def test_the_owner_picker_follows_the_company(self):
+        def offered() -> list[str]:
+            return [p["email"] for p in leads_api.get_options(fresh=1)["salespeople"]]
+
+        divisions.set_active_division("IND", DEV)
+        self.assertEqual(offered(), [ANN])
+        divisions.set_active_division("KSA", DEV)
+        self.assertEqual(offered(), [BOB])
+        divisions.set_active_division(None, DEV)
+        self.assertEqual(offered(), [ANN, BOB])
+        owners = leads_api.get_options(fresh=1)["owners"]
+        self.assertEqual([o["email"] for o in owners], self.everyone)
+
+    def test_the_dashboard_offers_the_company_but_counts_all_its_revenue(self):
+        rows = [{"user": u, "full_name": u} for u in (ANN, BOB)]
+        self.erp.lead_answers.update(
+            get_overview={"totals": {}, "people": rows, "by_owner": []},
+            get_proposal_money={
+                "available": True,
+                "invoices": [
+                    {"lead_owner": ANN, "amount": 100},
+                    {"lead_owner": BOB, "amount": 40},
+                ],
+                "invoices_total": 2,
+            },
+        )
+        divisions.set_active_division("IND", DEV)
+        page = sales_dashboard.get_team_dashboard(period="month", fresh=1)
+        self.assertEqual([p["user"] for p in page["overview"]["people"]], [ANN])
+        self.assertEqual(
+            [(r["user"], r["invoiced"]) for r in page["revenue"]],
+            [(ANN, 100), (BOB, 40)],
+        )
+
+
 class TestTheERPSiteGetsTheCompany(IsolationCase):
     def test_each_persons_lead_calls_carry_their_company(self):
         self.assertEqual(
@@ -263,6 +360,12 @@ class TestTheERPSiteGetsTheCompany(IsolationCase):
         )
         divisions.set_active_division(None, DEV)
         self.assertEqual(leads.with_company(leads.API, DEV, {}), {})
+
+    def test_hr_calls_carry_the_company_too(self):
+        self.assertEqual(
+            leads.with_company("tbo_smart.api.hub_hr", ANN, {}),
+            {"erp_company": "ERP IND"},
+        )
 
     def test_someone_in_two_companies_switches_whose_leads_they_get(self):
         # they start in their first company and switch to the other; their projects
