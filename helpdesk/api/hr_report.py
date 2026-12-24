@@ -38,6 +38,7 @@ from helpdesk.api.dm_report import (
     report_period,
 )
 from helpdesk.api.performance import sees_everyone, visible_employees
+from helpdesk.divisions import active_company, company_people
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.team_dashboard import assignees, logged_hours, send_backs
 from helpdesk.work_calendar import counted_to, done_by, is_half_day, period_cutoff
@@ -426,7 +427,8 @@ def build(
     records = employee_records(erp)
     everyone = staff_rows(people, records)
     staff = pick_staff(everyone, department, employee)
-    if department or employee:
+    # in one company, its employees' work only: the hub's tasks and hours are everyone's
+    if department or employee or active_company():
         current.narrow(staff)
         previous.narrow(staff)
         if records is not None:
@@ -594,7 +596,9 @@ def staff_rows(people, records: list[dict] | None) -> dict[str, dict]:
     teams = teams_of(list(agents))
     out = {}
     if records is None:
-        for p in people:
+        # without the ERP site's Employee records, the active company is its hub members
+        members = {p["user"] for p in company_people([{"user": u} for u in agents])}
+        for p in (p for p in people if p.user_id in members):
             out[p.user_id] = {
                 "user": p.user_id,
                 "name": p.employee_name,
@@ -834,10 +838,11 @@ class HrMonth:
         return out
 
     def narrow(self, staff: dict):
-        """Keep only the tasks the filtered people have, and their projects. Hours stay
+        """Keep only the tasks and leave of the picked people, and their projects. Hours stay
         whole: a project's value is shared out over everyone's hours on it."""
         self.users = set(staff)
         self.tasks = [t for t in self.tasks if self.users & set(t["users"])]
+        self.leaves = {u: rows for u, rows in self.leaves.items() if u in self.users}
 
     def project_names(self) -> list[str]:
         projects = {t["project"] for t in self.tasks if t["project"]}

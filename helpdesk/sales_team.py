@@ -16,6 +16,13 @@ from helpdesk.content_team import (
     SALES_EMPLOYEE_ROLE,
     ensure_role,
 )
+from helpdesk.divisions import (
+    DIVISION,
+    DIVISION_SALES_USER,
+    MEMBER,
+    active_division,
+    company_people,
+)
 from helpdesk.sales_targets import NOT_PEOPLE, SALES_USER_ROLE, can_assign_targets
 
 # what a Sales Head gives and takes away, in the order the page shows them
@@ -65,6 +72,29 @@ def team_members() -> list[dict]:
     for member in members.values():
         member["roles"].sort(key=TEAM_ROLES.index)
     return sorted(members.values(), key=lambda m: m["full_name"].lower())
+
+
+def salespeople(rows: list[dict], keep=()) -> list[dict]:
+    """`rows` (each with a `user`) cut to who a salesperson picker offers: the sales team and
+    the Company Sales Users, of the active company only (every company's on "All
+    companies"), plus anyone in `keep` (already picked)."""
+    team = {member["user"] for member in team_members()}
+    company = active_division()
+    # their role is the company's, so they may hold no team role on the hub
+    team |= set(
+        frappe.get_all(
+            MEMBER,
+            filters={
+                "parenttype": DIVISION,
+                "role": DIVISION_SALES_USER,
+                **({"parent": company} if company else {}),
+            },
+            pluck="user",
+        )
+    )
+    return company_people(
+        [r for r in rows if r.get("user") in team or r.get("user") in keep], keep
+    )
 
 
 def candidates(members: list[dict]) -> list[dict]:

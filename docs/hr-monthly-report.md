@@ -28,7 +28,7 @@ Without them the page and the PDF say "Restricted" / "HR only", never 0.
 
 | Part | Source |
 | --- | --- |
-| Total employees and the people listed | the active Employee records: the ERP site's (`get_hr_data` sent without `users`, so all of them), else the hub's own Employee records (none today). Without either the headcount reads "—" with the reason and the people table falls back to the active agents, for their work. An Employee's hub work is found through its user; one without a hub account is listed with none. Last month's headcount: the same records that had joined by then |
+| Total employees and the people listed | the active Employee records: the ERP site's (`get_hr_data` sent without `users`, so all of the active company's, docs/companies.md), else the hub's own Employee records (none today). Without either the headcount reads "—" with the reason and the people table falls back to the active agents, for their work. An Employee's hub work is found through its user; one without a hub account is listed with none. Last month's headcount: the same records that had joined by then |
 | Team (team-wise timeliness) | the department, else the person's first enabled HD Team |
 | Tasks | Tasks with an assignee due in the month (or, with no due date, made in it), cancelled left out: the Digital report's rule for every department |
 | Hours | `team_dashboard.logged_hours` (a day never counts for more than the work day), so the report and the Scoreboard agree |

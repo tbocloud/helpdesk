@@ -288,7 +288,7 @@ the line between companies.
 - **A project's people**: its lead and members must be members of its company.
 - **Leads, quotations, call batches and the rest of the Leads page** (`integrations/crm/ leads.call` / `download`): always the CRM connection (`divisions.crm_client()`), called as the
   person, so the ERP site's User Permissions and lead rules decide. Calls to TBO Smart's
-  `hub_leads` and `hub_reports` also carry **`erp_company`**, the active company's ERP company
+  `hub_leads`, `hub_reports` and `hub_hr` also carry **`erp_company`**, the active company's ERP company
   (`leads.with_company`; none on "All companies"): TBO Smart then answers for that company only
   (lists, counts, overview, money, daily report, finance report) and a new lead gets it as its
   `company`. TBO Smart refuses a company the person can't read (403); an older TBO Smart drops
@@ -296,6 +296,18 @@ the line between companies.
   itself (None: no company). The Leads cache key carries
   the company. The lead mirror (docs/lead-mirror.md) has no company column, so it is a fallback
   only when there is no active company.
+- **HR shows the active company's employees** (owner, 2026-12-24): the HR dashboard, its steps and
+  lists, the recruitment, leave and monthly HR reports. The ERP site narrows them by
+  `erp_company` (an Employee's company), so this needs TBO Smart's hub-leads API v1.54; an
+  older one still sends every company's. The hub then counts only those employees' tasks and
+  leave (`HrMonth.narrow`); when the ERP site can't answer, the company is its hub members. The
+  daily work-anniversary notices still cover every company.
+- **Salesperson pickers offer the active company's salespeople** (owner, 2026-12-24;
+  `sales_team.salespeople`): those on Sales → Team, or with the Company Sales User role, who are
+  members of the company; every company's on "All companies". Someone already picked stays. The
+  sales dashboard, the sales reports, the daily report and the lead intake list cut their people
+  to the company's members too (`divisions.company_people`); totals still count every lead of
+  the company, whoever owns it.
 - **Company managers read their company** (owner, 2026-11-30): a Group Admin, Company Admin,
   Company Manager or Project Manager (`TEAM_ROLES`) reads every project and task of it and sees
   its people's work.
@@ -507,7 +519,7 @@ connection, registry, the setup or none), `set_currency`, `save_source`, `test_s
 - With v1.47 a lead of another company, or with none, doesn't open (403) inside a company.
   Still not filtered by company in TBO Smart: `get_options`, `get_my_calls`, the people lists of
   the overview and daily report and its per-person calls and follow-ups, the Business overview's
-  invoices, collections, outstanding and profit, duplicate checks, `get_hr_data` and
+  invoices, collections, outstanding and profit, duplicate checks and
   `get_project_finance` (the default company). Someone whose only role there can't read Company
   (e.g. only TBO Management) is refused a company-filtered call.
 - **Per-company money on Sales by company is still gone** (advances, to collect, overdue); TBO

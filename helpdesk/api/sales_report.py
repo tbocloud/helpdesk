@@ -31,6 +31,7 @@ from helpdesk.api.dm_report import month_label, month_start, offered_months
 from helpdesk.api.sales_dashboard import invoiced_by_person, read_parts
 from helpdesk.api.sales_targets import progress_for, targets_for, warm_figures
 from helpdesk.content_team import manages_sales, only_sales_team
+from helpdesk.divisions import company_people
 from helpdesk.integrations.crm.leads import (
     call,
     call_many,
@@ -252,7 +253,7 @@ def build_employee(first, employee: str, fresh, brief=False) -> dict:
     }
     if can_see_head_report():
         people, _empty = only_sales_team(overview.get("people") or [], keep=(employee,))
-        report["people"] = people
+        report["people"] = company_people(people, keep=(employee,))
     parts = [
         ("previous", lambda: previous_totals(bounds, employee, fresh)),
         (

@@ -27,6 +27,9 @@ Every enabled user holding one of the team roles (`TEAM_ROLES` in `helpdesk/sale
 | `Presales Executive` | Is given sales targets; no Today's calls. |
 | `Sales Employee` | The Sales department wall: the sales screens only, no tasks, projects or tickets (docs/departments.md). |
 
+The Leads page's salesperson filter and owner pickers offer these people, of the active company
+only (`salespeople`, docs/companies.md).
+
 Administrator and Guest are never listed. Sales Heads and Sales Managers are not team members
 unless they also hold a team role; a Sales Head can't give those manager roles here.
 

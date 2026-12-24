@@ -22,7 +22,8 @@ still open. Only the people below see the area.
 
 **The backend is the ERP site.** Everything HR does (recruitment, onboarding, attendance,
 leave, appraisals, grievances, claims, separations, payroll) is read from HRMS on
-the one ERP site, the CRM connection's, which holds every company (docs/companies.md). The hub adds only what it owns:
+the one ERP site, the CRM connection's, which holds every company; the pages show the active
+company's employees and records (docs/companies.md). The hub adds only what it owns:
 who logged time, its mirror of approved leave and its holiday calendar. HRMS is read, and
 HR's work done, through TBO Smart's HR API on that site (`tbo_smart.api.hub_hr`, its
 docs/hub-leads-api.md §2.39) as the signed-in person, so the ERP site's own roles and

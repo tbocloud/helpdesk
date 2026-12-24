@@ -1165,6 +1165,7 @@ import {
   leadOptions,
   METRIC_LABELS,
   ownerName,
+  salespersonChoices,
   stageIcon,
   scoreBand,
   stageLabel,
@@ -1851,10 +1852,7 @@ const departmentFilter = computed(() => {
 });
 const ownerOptions = computed(() => [
   { label: __("Anyone"), value: "" },
-  ...(options.value?.owners ?? []).map((o) => ({
-    label: o.full_name || o.email,
-    value: o.email,
-  })),
+  ...salespersonChoices(options.value, filters.owner),
 ]);
 
 // Follow-up has its own cards (when they are due), so the stage cards stay out there. Declared
