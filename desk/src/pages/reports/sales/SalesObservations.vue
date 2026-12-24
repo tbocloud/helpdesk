@@ -2,10 +2,10 @@
   <section class="flex flex-col gap-3" :aria-labelledby="headingId">
     <div class="flex flex-col gap-1">
       <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ __("Key observations") }}
+        {{ title }}
       </h2>
       <p class="text-p-sm text-ink-gray-6">
-        {{ __("What the month's numbers say.") }}
+        {{ note }}
       </p>
     </div>
     <ul class="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -26,7 +26,8 @@
           <span
             class="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-gray-6"
           >
-            {{ LABEL[item.tone ?? "note"] }}
+            {{ LABEL[item.tone ?? "note"]
+            }}<template v-if="item.source"> · {{ item.source }}</template>
           </span>
           <span class="text-p-sm text-ink-gray-8">{{ item.text }}</span>
         </span>
@@ -45,7 +46,13 @@ import LucideInfo from "~icons/lucide/info";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import type { Observation } from "./salesReport";
 
-defineProps<{ observations: Observation[] }>();
+withDefaults(
+  defineProps<{ observations: Observation[]; title?: string; note?: string }>(),
+  {
+    title: __("Key observations"),
+    note: __("What the month's numbers say."),
+  }
+);
 const headingId = useId();
 
 type Key = NonNullable<Observation["tone"]> | "note";

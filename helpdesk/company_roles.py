@@ -175,6 +175,7 @@ SECTIONS = (
     (
         "Reports",
         (
+            ("ceo-report", "CEO report"),
             ("divisions", "Companies"),
             ("business-overview", "Business overview"),
             ("lead-status", "Lead status"),

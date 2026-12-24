@@ -120,6 +120,7 @@ export function useNavigation() {
       (!item.customerReportOnly || authStore.canSeeCustomerReport) &&
       (!item.divisionOverviewOnly || authStore.canViewDivisionOverview) &&
       (!item.hrReportOnly || authStore.canSeeHrReport) &&
+      (!item.ceoReportOnly || authStore.canSeeCeoReport) &&
       (!item.financeReportOnly || authStore.canSeeFinanceReport) &&
       (!item.salesHeadReportOnly || authStore.canSeeSalesHeadReport) &&
       (!item.projectReportOnly || authStore.canSeeProjectReport) &&

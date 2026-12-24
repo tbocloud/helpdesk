@@ -37,7 +37,7 @@
   {% endfor %}
 </table>
 {% if slide.chart %}
-<div style="margin-top: 16px">{{ chart_card(slide.chart, 210 if slide.rows|length > 1 else 380) }}</div>
+<div style="margin-top: 16px">{{ chart_card(slide.chart, slide.chart.height or (210 if slide.rows|length > 1 else 380)) }}</div>
 {% endif %}
 {% endcall %}
 

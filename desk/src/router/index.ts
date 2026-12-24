@@ -613,6 +613,13 @@ const portalRoutes = [
     component: () => import("@/pages/work/CustomerReport.vue"),
     beforeEnter: () => useAuthStore().canSeeCustomerReport || { name: "Home" },
   },
+  // every department's month on one page (docs/ceo-report.md)
+  {
+    path: "/reports/ceo",
+    name: "CeoReport",
+    component: () => import("@/pages/reports/CeoReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeCeoReport || { name: "Home" },
+  },
   // the HR and Finance monthly reports (docs/hr-monthly-report.md, docs/finance-monthly-report.md)
   {
     path: "/reports/hr",
