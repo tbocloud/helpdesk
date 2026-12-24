@@ -457,6 +457,14 @@ export type LeaveDashboard = {
     people: number;
     last_month_days: number | null;
     by_department: { label: string; days: number; people: number }[];
+    /** who took it, the most days first; days are those inside the month */
+    per_person: {
+      key: string;
+      name: string;
+      department: string | null;
+      days: number;
+      leaves: EmployeeLeave["leaves"];
+    }[];
   };
   calendar: LeaveDay[];
   upcoming: UpcomingLeave[];

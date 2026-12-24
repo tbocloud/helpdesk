@@ -357,11 +357,15 @@ HR → Leave (`/hr/leave`, `hr-dashboard/HrLeaveDashboard.vue`; `hr_leave.get_le
 asked for on 2026-12-18 from the owner's mockup. Its hero says who is out today (of the
 headcount, with who is at work; the card opens the Attendance step's today card,
 `/hr/attendance?show=card`, asked for on 2026-12-19) with **Review N requests** (scrolls to the approvals) and
-Refresh; then six tiles: on leave today, taken this month (against last month), waiting
-approval (the oldest), the next 30 days, the average balance left and, where a leave type is
-named sick, its share of the year. Each tile links to `?show=<section>` and scrolls to the
-part that explains it (the calendar, Leave by department, the approvals, the next 30 days,
-Average balance left, Leave by type; asked for on 2026-12-18). Then:
+Refresh; then three tiles: on leave today, taken this month (against last month) and waiting
+approval (the oldest). Each opens a panel naming the people it counts (asked for on
+2026-12-23): who is out, with their leave type and the day they are back (`HrOutTodayList.vue`,
+the Today card's list too); who took leave this month, the most days first, with each leave's
+dates and type (`month.per_person`; a leave across months counts only its days in this one); and
+the applications waiting, with **Approve or reject**, which goes to the approvals below (both
+`HrLeavePeopleList.vue`). The next 30 days, average balance and sick leave share tiles were
+removed on 2026-12-23 at the owner's request; their sections stay. `?show=<section>` (`month`,
+`balances`, `requests`, `upcoming`), from the HR dashboard's Leave card, scrolls to a section. Then:
 
 - **Leave taken by month**, January to this month (days of approved leave, a leave across
   months shared out by its calendar days) and **Leave by type** this year (a ring and its
@@ -377,8 +381,8 @@ Average balance left, Leave by type; asked for on 2026-12-18). Then:
 - **Coming up: next 30 days**, a time line of approved leave per person in its type's colour.
 
 Each leave type keeps one `--cc-*` colour across the page, in the order of the year's most
-taken. The year's leave is `get_hr_data` from 1 January to today (the hub's mirror without the
-ERP site, with a notice); the leave ahead is HD Leave. Reasons are never passed on. **New**
+taken. The year's leave is `get_hr_data` from 1 January to today (the hub's mirror, of the listed
+employees only, without the ERP site, with a notice); the leave ahead is HD Leave. Reasons are never passed on. **New**
 creates Leave Application, Leave Allocation, Compensatory Leave Request or Leave Encashment.
 
 ## Employee leave

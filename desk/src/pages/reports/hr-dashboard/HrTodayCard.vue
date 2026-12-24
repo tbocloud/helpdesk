@@ -87,44 +87,7 @@
         >
           {{ __("On leave today") }}
         </h3>
-        <p
-          v-if="!status.people_on_leave.length"
-          class="flex items-center gap-2 text-p-sm text-ink-gray-6"
-        >
-          <LucideCircleCheck class="size-4 text-success" aria-hidden="true" />
-          {{ __("Everyone is in today.") }}
-        </p>
-        <ul
-          v-else
-          class="flex flex-col divide-y divide-outline-gray-1"
-          role="list"
-        >
-          <li
-            v-for="p in status.people_on_leave"
-            :key="p.user + p.from_date"
-            class="flex items-center gap-3 py-2.5"
-          >
-            <PersonAvatar :name="p.name" size="md" />
-            <span class="flex min-w-0 flex-1 flex-col">
-              <span class="truncate font-medium text-ink-gray-9">{{
-                p.name
-              }}</span>
-              <span class="truncate text-xs text-ink-gray-6">
-                {{ [p.department, p.leave_type].filter(Boolean).join(" · ") }}
-              </span>
-            </span>
-            <span class="flex shrink-0 flex-col items-end gap-0.5 text-xs">
-              <span
-                v-if="p.half_day"
-                class="rounded-full bg-info-soft px-2 py-0.5 font-medium text-info"
-                >{{ __("Half day") }}</span
-              >
-              <span class="text-ink-gray-6">{{
-                __("Back {0}", dayText(p.back_on))
-              }}</span>
-            </span>
-          </li>
-        </ul>
+        <HrOutTodayList :people="status.people_on_leave" />
       </div>
 
       <!-- who is present, who isn't, and who hasn't logged time: a name each -->
@@ -173,10 +136,10 @@ import { dayjs } from "frappe-ui";
 import { computed } from "vue";
 import LucideCalendarCheck from "~icons/lucide/calendar-check";
 import LucideChevronRight from "~icons/lucide/chevron-right";
-import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideSunMedium from "~icons/lucide/sun-medium";
 import HrCard from "./HrCard.vue";
-import { dayText, type Dashboard } from "./hrDashboard";
+import HrOutTodayList from "./HrOutTodayList.vue";
+import type { Dashboard } from "./hrDashboard";
 
 const props = defineProps<{
   status: Dashboard["today_status"];

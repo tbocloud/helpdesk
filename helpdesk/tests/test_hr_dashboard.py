@@ -362,6 +362,20 @@ class TestHrDashboard(FrappeTestCase):
             {r["label"]: r["people"] for r in board["month"]["by_department"]},
             {"Delivery": 1, "Sales": 1},
         )
+        worker, other = board["month"]["per_person"]
+        self.assertEqual((worker["key"], worker["days"]), (WORKER, 2))
+        self.assertEqual((other["key"], other["name"]), (OTHER, "Omid Other"))
+        self.assertEqual(
+            other["leaves"],
+            [
+                {
+                    "leave_type": "Sick Leave",
+                    "from_date": str(self.today),
+                    "to_date": str(self.today),
+                    "days": 1,
+                }
+            ],
+        )
         self.assertEqual([p["user"] for p in board["out_today"]], [OTHER])
         casual = next(
             t for t in board["balances"]["types"] if t["leave_type"] == "Casual Leave"
@@ -379,6 +393,39 @@ class TestHrDashboard(FrappeTestCase):
         board = self.leave_board()
         self.assertTrue(board["balances"]["types"])
         self.assertTrue(all(t["allocated"] is None for t in board["balances"]["types"]))
+
+    def test_a_month_names_who_took_leave_with_only_its_own_days(self):
+        def leave(key, first, last, days):
+            return {
+                "key": key,
+                "leave_type": "Casual Leave",
+                "from_date": date(2026, *first),
+                "to_date": date(2026, *last),
+                "days": days,
+                "department": "Sales",
+            }
+
+        month = hr_leave.month_summary(
+            [
+                leave("a", (11, 30), (12, 1), 2),
+                leave("a", (12, 10), (12, 10), 0.5),
+                leave("employee:HR-EMP-9", (12, 3), (12, 4), 2),
+                leave("b", (11, 2), (11, 2), 1),
+            ],
+            {"a": {"name": "Asha"}, "b": {"name": "Bilal"}},
+            date(2026, 1, 1),
+            date(2026, 12, 23),
+        )
+        self.assertEqual(
+            [(p["name"], p["days"]) for p in month["per_person"]],
+            [("HR-EMP-9", 2), ("Asha", 1.5)],
+        )
+        self.assertEqual(
+            [lv["days"] for lv in month["per_person"][1]["leaves"]], [1, 0.5]
+        )
+        self.assertEqual(
+            (month["days"], month["people"], month["last_month_days"]), (3.5, 2, 2)
+        )
 
     def test_leave_shows_only_the_employees_the_erp_lists(self):
         self.erp()
