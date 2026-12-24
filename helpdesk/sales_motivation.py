@@ -82,7 +82,7 @@ def send_one(target, start, days_left: int) -> bool:
     frappe.sendmail(
         recipients=[user],
         subject=subject,
-        message=frappe.render_template(
+        message=frappe.render_template(  # a fixed template of this app, not user input - nosemgrep
             TEMPLATE,
             {
                 "first_name": first_name,
