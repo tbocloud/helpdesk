@@ -255,6 +255,7 @@ def build_head(first, fresh) -> dict:
         "previous": None,
         "money": None,
         "revenue": None,
+        "overdue_owners": None,
         "targets": None,
         "tracker": None,
     }
@@ -269,6 +270,10 @@ def build_head(first, fresh) -> dict:
                 lambda: invoiced_by_person(
                     when, {"people": by_owner, "by_owner": by_owner}, fresh
                 ),
+            ),
+            (
+                "overdue_owners",
+                lambda: overdue_by_owner(overview.get("by_owner") or [], bounds, fresh),
             ),
             ("targets", lambda: team_targets(first, fresh)),
             ("tracker", lambda: tracker(bounds, None)),
@@ -320,6 +325,62 @@ def previous_totals(bounds: dict, owner: str | None, fresh) -> dict:
         "won": cint(totals.get("won")),
         "lost_month": cint(totals.get("lost")),
     }
+
+
+def overdue_by_owner(by_owner: list[dict], bounds: dict, fresh) -> list[dict]:
+    """The leads with a follow-up overdue now, per lead owner, most first; `user` None for
+    the leads nobody owns. Everyone with open leads is asked for, not only the sales team:
+    a lead left with someone else still needs its follow-up. Each count is the total of the
+    list its row opens. The overview counts overdue follow-ups for everyone at once, and
+    `get_sales_activity` by whom each is allocated to, so neither gives this."""
+
+    def leads_overdue(owner: str | None = None) -> int:
+        page = leads.list_leads(
+            metric="overdue",
+            owner=owner,
+            page_length=1,
+            period="custom",
+            from_date=bounds["first"],
+            to_date=bounds["to_date"],
+        )
+        return cint(page.get("total"))
+
+    def read() -> list[dict]:
+        total = leads_overdue()
+        rows = [
+            {
+                "user": row["user"],
+                "full_name": row.get("full_name") or row["user"],
+                "open": cint(row["open"]),
+                "overdue": leads_overdue(row["user"]),
+            }
+            for row in by_owner
+            if total and cint(row.get("open"))
+        ]
+        rows = sorted(
+            (row for row in rows if row["overdue"]), key=lambda row: -row["overdue"]
+        )
+        unowned = total - sum(row["overdue"] for row in rows)
+        if unowned > 0:
+            rows.append(
+                {
+                    "user": None,
+                    "full_name": _("No owner"),
+                    "open": None,
+                    "overdue": unowned,
+                }
+            )
+        return rows
+
+    # overdue is now's, whichever month is picked: one answer for them all
+    return leads.cached_read(
+        "overdue_by_owner",
+        {},
+        leads.READ_TTL,
+        fresh,
+        read,
+        keep=lambda answer: answer is not None,
+    )
 
 
 def stage_rows(pipeline: list[dict]) -> list[dict]:

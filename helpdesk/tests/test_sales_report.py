@@ -271,6 +271,38 @@ class TestSalesReport(FrappeTestCase):
         texts = [n["text"] for n in report["observations"]]
         self.assertTrue(any("Omar Other" in t for t in texts))
 
+    def test_the_head_report_says_who_has_the_overdue_follow_ups(self):
+        # the head isn't on the sales team but owns leads; two leads have no owner
+        overdue = {None: 12, SALES: 3, OTHER: 0, HEAD: 7}
+
+        def lists(metric=None, owner=None, **params):
+            if metric == "overdue":
+                return {"rows": [], "total": overdue[owner]}
+            return leads_by(metric)
+
+        self.crm.lead_answers["list_leads"] = lists
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]):
+            report = api.get_head_report(fresh=1)
+            self.assertEqual(report["errors"], {})
+            self.assertEqual(
+                [
+                    (r["user"], r["overdue"], r["open"])
+                    for r in report["overdue_owners"]
+                ],
+                [(HEAD, 7, 30), (SALES, 3, 30), (None, 2, None)],
+            )
+            # nothing overdue: nobody is asked for one by one
+            overdue[None] = 0
+            self.crm.lead_calls.clear()
+            self.assertEqual(api.get_head_report(fresh=1)["overdue_owners"], [])
+        asked = [
+            p.get("owner")
+            for n, _p, p in self.crm.lead_calls
+            if n == "list_leads" and p.get("metric") == "overdue"
+        ]
+        self.assertEqual(asked, [None])
+
     def test_a_salesperson_sees_their_own_targets(self):
         frappe.set_user(SALES)
         criteria = [

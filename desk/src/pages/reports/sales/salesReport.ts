@@ -152,12 +152,24 @@ export interface SalesMoney {
   overdue: number;
 }
 
+/** The leads one person owns with a follow-up overdue now. */
+export interface OverdueOwner {
+  /** null: the leads nobody owns */
+  user: string | null;
+  full_name: string;
+  /** all their open leads; null for the leads nobody owns */
+  open: number | null;
+  overdue: number;
+}
+
 export interface HeadReport extends Report {
   kind: "head";
   /** each salesperson with something invoiced this month, most first */
   revenue:
     | { user: string; full_name: string; won: number; invoiced: number }[]
     | null;
+  /** most overdue first; null when the ERP site didn't count them */
+  overdue_owners: OverdueOwner[] | null;
   targets: PersonTargets[] | null;
   team: TeamRow[];
 }
