@@ -41,6 +41,8 @@ PENDING = "Pending"
 APPROVED = "Approved"
 REJECTED = "Rejected"
 # times as people read them here: 3:30 PM, not 15:30
+# the approval request is the first mail the queue sends or tries again (default 1)
+APPROVAL_MAIL_PRIORITY = 10
 TIME = "h:mm a"
 DATE_TIME = "EEE d MMM yyyy, h:mm a"
 # how early the organizer may press Start
@@ -380,7 +382,10 @@ class HDMeeting(Document):
 
     def ask_approval(self):
         """A note in TBO Support (and on their phone) and an email to the approver,
-        with when the meeting is."""
+        with when the meeting is. Asked before the people are invited: the meeting
+        can't start without it, so its mail is the first of the request's mails to go
+        out (`send_email`), and the first the queue tries again if the mail server
+        refused it."""
         if not self.approver:
             return
         message = _(
@@ -403,6 +408,7 @@ class HDMeeting(Document):
             _("Approval needed: {0} on {1}").format(self.subject, self.when_label()),
             message,
             "Meeting approval request not emailed",
+            priority=APPROVAL_MAIL_PRIORITY,
         )
 
     def answer_approval(self, approved: bool, reason: str = ""):
@@ -612,11 +618,14 @@ class HDMeeting(Document):
         intro: str,
         error_title: str,
         extra_html: str = "",
+        priority: int = 1,
     ):
         """The meeting's details under `intro` (and `extra_html`, already escaped),
         sent as soon as the change is saved (`now`), not when the email queue next
         runs: the scheduler on Frappe Cloud runs every few minutes, which is too late
-        for an invitation or a reminder."""
+        for an invitation or a reminder. Mails made in one request go out in the order
+        they were made; one the mail server refuses (its per-second or daily limit) is
+        tried again by the queue, highest `priority` first."""
         recipients = [email for email in recipients if email]
         if not recipients:
             return
@@ -628,6 +637,7 @@ class HDMeeting(Document):
                 reference_doctype=self.doctype,
                 reference_name=self.name,
                 now=True,
+                send_priority=priority,
             )
         except frappe.OutgoingEmailError:
             # no outgoing email account yet; the in-app notification is still there

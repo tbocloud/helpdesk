@@ -456,9 +456,10 @@ def schedule_team_meeting(
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not created"))
         meeting.save(ignore_permissions=True)
-    _tell_invited(meeting, people, asked)
+    # the approver first: their mail goes out before the invitations
     if ask:
         meeting.ask_approval()
+    _tell_invited(meeting, people, asked)
     return {"name": meeting.name, "join_url": meeting.join_url}
 
 
@@ -558,6 +559,9 @@ def update_team_meeting(
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not changed"))
     doc.save(ignore_permissions=True)
+    # the approver first: their mail goes out before the people's
+    if ask:
+        doc.ask_approval()
 
     now = {a.email: a.role for a in doc.attendees}
     new_people = [
@@ -593,8 +597,6 @@ def update_team_meeting(
             text,
             emails=stayed,
         )
-    if ask:
-        doc.ask_approval()
     return _meeting_detail(doc)
 
 

@@ -8,6 +8,7 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from helpdesk.api import meetings
+from helpdesk.helpdesk.doctype.hd_meeting import hd_meeting
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import timing
 from helpdesk.test_utils import (
     get_reminder_messages,
@@ -205,6 +206,40 @@ class TestBranches(ApprovalCase):
         )
         self.assertTrue(get_reminder_messages(APPROVER[0], name))
         self.assertFalse(get_reminder_messages(OTHER[0], name))
+
+    def test_the_branch_approver_is_emailed_first_and_again_when_it_moves(self):
+        name = self.schedule(
+            meeting_type=INTERNAL, branch="DM department", people=(COLLEAGUE, OTHER)
+        )["name"]
+
+        sent = [c.kwargs for c in self.sendmail.call_args_list]
+        # the approval request is the first mail of the request, before the invitations
+        self.assertEqual(sent[0]["recipients"], [APPROVER[0]])
+        self.assertIn("Approval needed", sent[0]["subject"])
+        self.assertEqual(sent[0]["send_priority"], hd_meeting.APPROVAL_MAIL_PRIORITY)
+        self.assertGreater(len(sent), 1, "the people are invited too")
+        self.assertTrue(all(m.get("send_priority", 1) == 1 for m in sent[1:]))
+        # and the note in TBO Support
+        self.assertTrue(get_reminder_messages(APPROVER[0], name))
+
+        self.sendmail.reset_mock()
+        meeting = frappe.get_doc("HD Meeting", name)
+        self.as_user(
+            ORGANISER[0],
+            meetings.update_team_meeting,
+            meeting=name,
+            subject=meeting.subject,
+            starts_on=self.at("11:00"),
+            ends_on=self.at("11:30"),
+            attendees=json.dumps([COLLEAGUE[0], OTHER[0]]),
+            meeting_type=INTERNAL,
+            agenda=meeting.agenda,
+            branch="DM department",
+        )
+        sent = [c.kwargs for c in self.sendmail.call_args_list]
+        self.assertEqual(sent[0]["recipients"], [APPROVER[0]])
+        self.assertIn("Approval needed", sent[0]["subject"])
+        self.assertTrue(any("Meeting changed" in m["subject"] for m in sent[1:]))
 
     def test_a_branch_is_named_once(self):
         with self.assertRaisesRegex(frappe.ValidationError, "twice"):

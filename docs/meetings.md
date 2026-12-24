@@ -85,7 +85,20 @@ when none is needed), `approval_by`, `approval_on`.
 - **Asked** (`require_approval`, `ask_approval`): on scheduling, the approver gets a note in
   TBO Support (and on their phone) and an email, "… asks you to approve a meeting on Wed 23
   Dec 2026, 4:00 PM – 4:30 PM: …", the email with the meeting's details. An approver who
-  scheduled it themselves approves it at once. The people invited are told as usual.
+  scheduled it themselves approves it at once. The people invited are told as usual, after
+  the approver (see "The approver's email" below).
+- **The approver's email** (`send_email`, `APPROVAL_MAIL_PRIORITY`): every mail of a
+  request is queued and sent right after the save, in the order it was made. The approval
+  request used to be made last, after every invitation, so on a meeting with a few people it
+  was the mail that hit the mail server's limits: the live site sends through Resend
+  (smtp.resend.com), which refuses mail past its per-second rate and its daily quota ("550
+  You have reached your daily email sending quota", seen on live). A refused mail is tried
+  again three times by the queue (about every 4 minutes), with everything else queued, and
+  then left as Error, so the approver had the note in TBO Support and no email. Now the
+  approver is asked **before** the people are invited, so theirs is the first mail out, and
+  at priority 10 (the others 1), so a retry reaches it first. If the daily quota is used up,
+  no mail goes out at all until it resets: the plan's limit is then the fix, not the code
+  (Email Queue on the site shows "daily email sending quota" in the error).
 - **Seen**: the approver sees the meeting (`can_view_meeting`, `visible_meetings`, the
   permission query) among their own; its row reads **Approval needed** with **Approve or
   reject**, and the details show the approval panel. Everyone else sees **Awaiting approval ·
