@@ -271,6 +271,27 @@ class TestSalesReport(FrappeTestCase):
         texts = [n["text"] for n in report["observations"]]
         self.assertTrue(any("Omar Other" in t for t in texts))
 
+    def test_the_money_cards_carry_the_rows_behind_them(self):
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]):
+            # an older TBO Smart lists no invoices or receipts
+            cash = api.get_head_report(fresh=1)["money"]
+            self.assertEqual(cash["splits"], [])
+            self.assertEqual((cash["invoices"], cash["receipts"]), (None, None))
+            invoice = {"invoice": "SINV-1", "lead": "LD-1", "amount": 147000}
+            due = {"lead": "LD-1", "outstanding": 5000, "status": "Overdue"}
+            self.crm.lead_answers["get_proposal_money"] = {
+                "currency": "INR",
+                "totals": {"invoiced": 147000, "to_collect": 5000, "overdue": 5000},
+                "splits": [{**due, "outstanding": 0, "status": "Received"}, due],
+                "invoices": [invoice],
+                "receipts": [],
+            }
+            cash = api.get_head_report(fresh=1)["money"]
+        # a split already paid isn't still to collect
+        self.assertEqual(cash["splits"], [due])
+        self.assertEqual((cash["invoices"], cash["receipts"]), ([invoice], []))
+
     def test_the_head_report_says_who_has_the_overdue_follow_ups(self):
         # the head isn't on the sales team but owns leads; two leads have no owner
         overdue = {None: 12, SALES: 3, OTHER: 0, HEAD: 7}

@@ -31,7 +31,7 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   `stages_on` is the day the ERP site says it counted, null for today. The owner found the
   figures not changing with the month confusing (2026-12-15). An older TBO Smart drops the
   argument and counts them now: the page says so ("The ERP site can't count a past month's
-  stages yet"). On a past month the stage cards and rows link nowhere, because the Leads list
+  stages yet"). On a past month the stage cards open their stages and the rows link nowhere, because the Leads list
   is today's; the texts and the slides say "on 30 Apr 2026" or "today" (`stagesWhen`,
   `stages_when`).
 - **Activity is the month's**: meetings, proposals sent, won, lost and new leads are the overview's
@@ -50,6 +50,15 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   the stage today, so it can differ from a target's interested count, which is the month's; On
   Hold and leads won before this month are counted only in Total leads. The slides' cards use
   the same wording.
+- **Every number card opens its details** (2026-12-24, the owner asked for it). At a glance and
+  Proposals value open the Leads list. The Sales section's other cards open a panel
+  (`SalesCardDialog`) of what the number adds up, each line opening its lead: *Invoiced* the
+  month's invoices, *Collected* its receipts (`invoices`, `receipts` of `get_proposal_money`,
+  TBO Smart v1.51 or later; an older one: the panel asks for the update), *Still to collect*
+  and *Overdue* the payment splits outstanding now. The ERP site sends at most 300 rows of
+  each. On a past month Total leads, Active pipeline and Interested open their stages as they
+  stood then, since the Leads list is today's. A name under Invoiced by salesperson opens
+  that person's Sales report.
 - **Follow-ups overdue card** (2026-12-23, the owner asked for it on the page and in the
   slides): `summary.overdue`, the overview's `totals.overdue`, red with an alarm clock. It is
   the count now, whichever month is picked, and opens the Leads list's `overdue` metric. The
