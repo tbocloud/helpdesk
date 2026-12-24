@@ -106,6 +106,35 @@ class TestTypeApprover(ApprovalCase):
                 self.as_user(user, meetings.start_meeting, name)
         self.assertEqual(frappe.db.get_value("HD Meeting", name, "status"), "Scheduled")
 
+    def test_the_sidebar_and_the_approvals_card_list_what_waits_for_me(self):
+        from helpdesk.api import sidebar
+
+        first = self.schedule(meeting_type=INTERNAL)["name"]
+        self.day = frappe.utils.add_days(self.day, 1)
+        second = self.schedule(meeting_type=INTERNAL)["name"]
+        self.day = frappe.utils.add_days(self.day, 1)
+        self.schedule()  # no approver
+
+        counts = self.as_user(APPROVER[0], sidebar.get_nav_counts)
+        self.assertEqual(counts["meeting_approvals"], 2)
+        board = self.board(APPROVER[0], view="approvals", sort="date_desc")
+        self.assertEqual(board["counts"]["approvals"], 2)
+        # the latest first, as the page asks on every card
+        self.assertEqual([m["name"] for m in board["meetings"]], [second, first])
+        self.assertTrue(all(m["needs_my_approval"] for m in board["meetings"]))
+        # nothing waits for the organiser
+        self.assertEqual(
+            self.board(ORGANISER[0], view="approvals")["counts"]["approvals"], 0
+        )
+
+        self.as_user(APPROVER[0], meetings.answer_approval, first, "Approved")
+        counts = self.as_user(APPROVER[0], sidebar.get_nav_counts)
+        self.assertEqual(counts["meeting_approvals"], 1)
+        self.assertEqual(
+            [m["name"] for m in self.board(APPROVER[0], view="approvals")["meetings"]],
+            [second],
+        )
+
     def test_a_rejection_needs_a_reason_and_cancels_the_meeting(self):
         name = self.schedule(meeting_type=INTERNAL)["name"]
 

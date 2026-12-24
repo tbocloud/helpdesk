@@ -12,6 +12,8 @@ page shows those too.
 - **Cards** (`StatTile`, pressed narrows the list to its meetings; pressing the card that
   is on keeps it on: it used to fall back to every meeting, which read as Today showing the
   wrong meetings and its count flickering, 2026-12-23):
+  - **Approvals** (first, amber, only while some wait or it is on): meetings waiting for
+    my approval (`approvals`; "Approvals in the sidebar" below).
   - **All meetings**: every meeting, whatever its date or status (`all`).
   - **No MOM**: meetings held, running, or past their start time, not cancelled, that have
     no minutes yet (`no_mom`, `_without_minutes`). The card turns red while there are any,
@@ -32,8 +34,9 @@ page shows those too.
 - **Download all MOMs** (Meetings Admin): every MOM the list holds with the card and filters
   that are on, in one PDF, a meeting to a page ("Minutes of meeting" below).
 - **Filters**: search (subject or client), client (the clients of my meetings), type, from / to
-  date, and the order: date soonest or latest first, client, or type (meetings without one go
-  last). Previous, Completed, No MOM and All read latest first; Today and Upcoming soonest first. Project
+  date, and the order: date latest or soonest first, client, or type (meetings without one go
+  last). Every card reads latest first until the order is changed (the API's own default,
+  `get_meeting_board(sort=…)`, stays soonest first; the page asks for `date_desc`). Project
   leads, managers and Meetings Admins (`sees_every_meeting`) switch Mine / Team. On a phone the filters fold
   behind **Filters (n)**.
 - **Times** read on the 12-hour clock everywhere a meeting is shown or told about: 3:30 PM,
@@ -117,6 +120,12 @@ when none is needed), `approval_by`, `approval_on`.
   permission query) among their own; its row reads **Approval needed** with **Approve or
   reject**, and the details show the approval panel. Everyone else sees **Awaiting approval ·
   name** and, in the details, the approver and where it stands ("Approved by …, date").
+- **Approvals in the sidebar**: while meetings wait for my approval (Pending, still
+  Scheduled, `approvals_waiting`), the sidebar shows **Approvals** under Work → My work with
+  their count (`get_nav_counts` → `meeting_approvals`; the item is `onlyWithCount`, so it is
+  hidden at 0). It opens the Meetings page on the **Approvals** card (`?view=approvals`, the
+  board's `approvals` view), shown first among the cards while it has any; each row there has
+  **Approve or reject**. The count refreshes as I move between pages.
 - **Start waits** while it is Pending (`_can_start`, `HD Meeting.start`: "Waiting for … to
   approve the meeting").
 - **Answer** (`answer_approval(meeting, response, reason)`): the approver, or a Meetings Admin
