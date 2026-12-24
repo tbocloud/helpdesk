@@ -957,7 +957,9 @@ logged it all as one time log ending now, so yesterday's work landed on today.
   with **+ Add another day** and remove. Only the latest request's answer fills the rows, so a
   slow reply for a task closed a moment ago never fills another's. The response also has
   `yesterday` and `left` (`{date: hours still free}` for those days, today and yesterday); each
-  row shows "x h left today" and the dialog refuses more than that.
+  row shows "8 h left today" and the dialog refuses more than that. The time on each row is typed
+  as **hours and minutes**, either or both (`EstimateInput.vue`, as for an estimate), and sent in
+  hours: 45 min is 0.75. The dialog's own times read the same way ("1 h 30 min").
 - **Saving:** `complete_task(task, notes, days=[{date, hours}])` checks each day (a date, not in
   the future, not before the task was created, listed once, more than 0 hours, within the day's
   remaining capacity and, for hand-entered hours, today or yesterday: see "The work day" below)
