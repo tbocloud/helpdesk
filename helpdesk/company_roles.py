@@ -585,7 +585,8 @@ RECORDS = {
     "HD Project Status Update": (("project-status",), ("written_by",)),
     "HD Task Template": (("templates",), ()),
     "HD Employee Handover": (("handover",), ("employee", "default_owner")),
-    "HD Meeting": (("all-meetings",), ("scheduled_by",)),
+    # anyone schedules a meeting: a role's Create box doesn't hold it back
+    "HD Meeting": (("all-meetings",), ("scheduled_by",), ("edit", "delete")),
     "HD Meeting Type": (("meeting-types",), ()),
     "HD Chat Conversation": (("messages",), ("lead_owner", "_assign")),
     "HD Chat Message": (("messages",), ()),

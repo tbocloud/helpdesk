@@ -86,6 +86,20 @@ class TestTypeApprover(ApprovalCase):
         )
         self.as_user(ORGANISER[0], meetings.start_meeting, name)
 
+    def test_not_even_a_meetings_admin_starts_it_before_the_approval(self):
+        frappe.get_doc("User", OTHER[0]).add_roles(meetings.MEETINGS_ADMIN_ROLE)
+        name = self.schedule(meeting_type=INTERNAL)["name"]
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+
+        for user in (ORGANISER[0], OTHER[0]):
+            self.assertFalse(
+                self.as_user(user, meetings.get_meeting, name)["can_start"]
+            )
+            with self.assertRaisesRegex(frappe.ValidationError, "approve"):
+                self.as_user(user, meetings.start_meeting, name)
+        self.assertEqual(frappe.db.get_value("HD Meeting", name, "status"), "Scheduled")
+
     def test_a_rejection_needs_a_reason_and_cancels_the_meeting(self):
         name = self.schedule(meeting_type=INTERNAL)["name"]
 

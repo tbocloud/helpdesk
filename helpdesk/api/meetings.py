@@ -211,7 +211,6 @@ def _create_meeting(
                 "Teams meetings are not set up. Ask an admin to fill in HD Meeting Settings."
             )
         )
-    require_record("HD Meeting", "create")
     reference = _reference(reference_doctype, reference_name)
     minutes = cint(duration)
     if not MIN_DURATION <= minutes <= MAX_DURATION:
@@ -412,7 +411,6 @@ def schedule_team_meeting(
     none is written; any other needs an agenda. A type with branches needs the
     `branch`; the type's (or branch's) approver is asked to approve it, and it can't
     start until they do."""
-    require_record("HD Meeting", "create")
     values, people, asked = _team_meeting_values(
         subject,
         starts_on,
