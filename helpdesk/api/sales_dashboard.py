@@ -91,7 +91,8 @@ def get_team_dashboard(
     year, or custom from `from_date` to `to_date`; with month, `month`, "YYYY-MM", is the
     month picked: a past one whole), everyone's or one person's:
     `overview` (the Leads Overview's totals, pipeline, funnel, AI counts and each person's
-    leads), `people` (each salesperson's calls in the period), `week` (each one's calls per
+    leads), `sales_users` (whom the person picker offers: the ERP site's enabled Sales Users),
+    `people` (each salesperson's calls in the period), `week` (each one's calls per
     day since Monday), `handed_out` (today's call batches by slot), `previous` (the same
     days of the period before, with what was invoiced in them), `revenue` (each
     salesperson's invoiced value, everyone's view only) and `money` (invoiced, collected
@@ -115,6 +116,7 @@ def get_team_dashboard(
         "period": period,
         "month": month,
         "overview": overview,
+        "sales_users": None,
         "people": None,
         "week": None,
         "handed_out": None,
@@ -123,6 +125,7 @@ def get_team_dashboard(
         "money": None,
     }
     parts = [
+        ("sales_users", lambda: erp_sales_users(fresh)),
         ("people", lambda: team_calls(when, owner, fresh, **narrow)),
         ("week", lambda: week_calls(owner, fresh, **narrow)),
         ("handed_out", lambda: handed_out_today(narrow["department"])),
@@ -183,7 +186,7 @@ def own_follow_ups(user: str, fresh) -> dict:
 def team_overview(
     when: tuple, owner: str | None, fresh, department=None, source=None
 ) -> dict:
-    """The Overview's figures for the period, with the owner picker cut to the sales team."""
+    """The Overview's figures for the period, with its people cut to the sales team."""
     overview = leads.read_overview(
         *when, owner, fresh, source=source, department=department
     )
@@ -205,6 +208,13 @@ def team_overview(
         "currency": overview.get("currency"),
         "by_owner": by_owner,
     }
+
+
+def erp_sales_users(fresh) -> list[dict] | None:
+    """The ERP site's enabled Sales Users the signed-in person may see, with or without leads
+    and whatever their role on the hub. None while the ERP site is older than this."""
+    intake = leads.read_erp_intake(fresh)
+    return None if intake is None else intake.get("people") or []
 
 
 def past_month(month: str | None, day=None) -> str | None:

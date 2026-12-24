@@ -151,6 +151,8 @@ export interface TeamDashboard {
     currency?: string;
     by_owner: OwnerLeads[];
   };
+  /** the ERP site's enabled Sales Users, for the person picker; null when it can't say */
+  sales_users: { user: string; full_name: string }[] | null;
   people: TeamCalls[] | null;
   /** the same days of the period before */
   previous: {
