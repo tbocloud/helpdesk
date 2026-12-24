@@ -1363,7 +1363,7 @@ function followUpRange(value: string): [string | null, string | null] {
   return [null, null];
 }
 const CREATED_BY = [
-  { label: __("Owned or created"), value: "" },
+  { label: __("All my leads"), value: "" },
   { label: __("Created by me"), value: "me" },
 ];
 const HANDED_OVER = [

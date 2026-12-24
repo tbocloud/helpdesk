@@ -59,17 +59,21 @@ def visible(Copy, scope: dict):
     if scope.get("all"):
         return None
     team = scope.get("team") or []
-    Assignee = frappe.qb.DocType(ASSIGNEE)
-    assigned = (
-        frappe.qb.from_(Assignee)
-        .select(Assignee.parent)
-        .where((Assignee.parenttype == MIRROR) & Assignee.user.isin(team or [""]))
-    )
-    criterion = Copy.lead_owner.isin(team or [""]) | Copy.name.isin(assigned)
+    criterion = Copy.lead_owner.isin(team or [""]) | Copy.name.isin(assigned_to(team))
     departments = scope.get("departments") or []
     if departments:
         criterion = criterion | Copy.department.isin(departments)
     return criterion
+
+
+def assigned_to(users: list[str]):
+    """The names of the copied leads assigned to any of `users`."""
+    Assignee = frappe.qb.DocType(ASSIGNEE)
+    return (
+        frappe.qb.from_(Assignee)
+        .select(Assignee.parent)
+        .where((Assignee.parenttype == MIRROR) & Assignee.user.isin(users or [""]))
+    )
 
 
 def values_of(value) -> list[str]:
@@ -98,7 +102,9 @@ def list_copy(
     criterion = visible(Copy, scope)
     conditions = [] if criterion is None else [criterion]
     if mine:
-        conditions.append(Copy.lead_owner == user)
+        conditions.append(
+            (Copy.lead_owner == user) | Copy.name.isin(assigned_to([user]))
+        )
     for key, column in FILTER_COLUMNS.items():
         wanted = values_of(filters.get(key))
         if wanted:
@@ -154,6 +160,13 @@ def lead_copy(user: str, name: str) -> dict | None:
     detail = json.loads(found[0].payload or "{}")
     if not detail.get("lead"):
         return None
-    detail["lead"].update(READ_ONLY)
+    detail["lead"].update(
+        READ_ONLY,
+        assigned_to_me=bool(
+            frappe.db.exists(
+                ASSIGNEE, {"parenttype": MIRROR, "parent": name, "user": user}
+            )
+        ),
+    )
     detail.update(allowed_stages=[], from_copy=True, copied_at=str(found[0].synced_at))
     return detail

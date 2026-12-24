@@ -250,8 +250,8 @@ def list_leads(
     due_days = follow_up_days(due_from, due_to) if view in DUE_DAYS_VIEWS else {}
     mine = False
     if is_bd():
-        # another BD may be calling the same lead: every list of a BD is the leads they own or
-        # created, Follow-up included (the ERP site also shows a lead to whoever it is assigned to)
+        # another BD may be calling the same lead: every list of a BD is the leads they own,
+        # created or are assigned, Follow-up included (the ERP site picks them)
         view = "mine" if view == "all" else view
         mine, owner = True, None
     if period:
@@ -411,7 +411,7 @@ def list_from_copy(params: dict) -> dict | None:
 @frappe.whitelist()
 def get_follow_up_counts(owner: str | None = None, fresh: int | str = 0) -> dict:
     """The Follow-up view's cards: {overdue, today, tomorrow, week, later}, the leads whose
-    earliest open follow-up is due then (a BD's own or created; else `owner`'s, or all they
+    earliest open follow-up is due then (a BD's own, created or assigned; else `owner`'s, or all they
     see). `available` is false while the ERP site's TBO Smart is older than this."""
     require_leads()
     params = {"mine": 1} if is_bd() else {"owner": owner or None}
@@ -939,9 +939,13 @@ def get_lead(name: str) -> dict:
     )
     lead = detail.get("lead", {})
     user = frappe.session.user
-    if user not in (lead.get("lead_owner"), lead.get("created_by")) and is_bd():
-        # the ERP site opens a lead to whoever it is assigned to; a BD sees their own and the
-        # ones they created (read only: the ERP site lets them change only their own)
+    theirs = lead.get("assigned_to_me") or user in (
+        lead.get("lead_owner"),
+        lead.get("created_by"),
+    )
+    if not theirs and is_bd():
+        # the ERP site also opens a lead whose assignment to them is closed, or their team's;
+        # a BD opens what My leads lists (one they only created is read only there)
         frappe.throw(
             _("This lead is someone else's. You can open only your own leads."),
             frappe.PermissionError,

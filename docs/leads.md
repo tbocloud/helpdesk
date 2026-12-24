@@ -97,9 +97,9 @@ user exists there with a sales role, applies what they may see, and records writ
 - `latest_quotation` (`{name, tbo_quote_status, grand_total, currency, tbo_sent_on}`) and
   `latest_proposal` (`{name, document_type, status, view_count, sent_on}`) say where a lead
   stands with the client; an older TBO Smart leaves them out and the row shows only the stage.
-- `view` is `all`, `mine` (owned or created), `call_today`, `follow_up` or `called` (called at
+- `view` is `all`, `mine` (owned, created or assigned to them), `call_today`, `follow_up` or `called` (called at
   least once, last called first; `from_date` / `to_date` without a `metric` keep the leads last
-  called in those days). `mine` keeps any view to the leads the person owns or created, and
+  called in those days). `mine` keeps any view to the leads the person owns, created or is assigned (an open ToDo), and
   `created_by_me` to the ones they created (whoever owns them now; the ERP site lets them read,
   not change, those). A lead someone with a sales role added through the Lead Bank counts as
   created by them: it shows in their My leads and *Created by me*, read only (TBO Smart's
@@ -873,8 +873,8 @@ change. The view-only card says when it last updated.
 
 **Follow-up cards.** On *Follow-up*, five number cards (`FollowUpCards.vue`): **Overdue** (in red
 with its icon when there are any), **Due today**, **Tomorrow**, **Next 7 days** (2 to 7 days on)
-and **Later**, counting the leads whose earliest open follow-up is due then (a BD's own or
-created; else the Owner filter's, or everyone they see). Picking a card lists its leads (`due`
+and **Later**, counting the leads whose earliest open follow-up is due then (a BD's own,
+created or assigned; else the Owner filter's, or everyone they see). Picking a card lists its leads (`due`
 on `list_leads`, kept in the URL); picking it again goes back to the list as before, overdue
 and due today. `helpdesk.api.leads.get_follow_up_counts` (cached 60 seconds per person) reads TBO
 Smart's `get_follow_up_counts`; the cards stay out while an older TBO Smart can't count.
@@ -898,18 +898,20 @@ heads no department. Another BD may be calling the same lead, so a BD sees only 
 them.
 
 **Tabs.** *Today's calls* (the default; *Call today* in its place while their departments have no
-batches), *My leads* (what they own or created; renamed from *Mine* for everyone), *Follow-up*,
+batches), *My leads* (what they own, created or are assigned; renamed from *Mine* for everyone), *Follow-up*,
 *Called* and their own *Commission*. No Overview, Daily report, Business, All, Outreach or *Find prospects*, and no
 Owner filter. Managers and department heads keep everything.
 
-**Only their own leads, and the ones they created.** The ERP site also shows a lead to whoever it
-is assigned to (a follow-up given to them on someone else's lead). For a BD the hub sends `mine`
-on every `list_leads` (All becomes My leads; Follow-up, Call today and Called are their own or
-created leads only), and `get_lead` refuses a lead they neither own nor created (*This lead is
-someone else's*, PermissionError). A lead they created and handed on shows *Created by you* and
-opens read only.
+**Only their own leads, the ones they created and the ones assigned to them** (assigned added
+2026-12-24, the owner's decision). Assigned means an open assignment or follow-up of theirs on
+someone else's lead; when it is closed or cancelled the lead leaves their lists. For a BD the hub
+sends `mine` on every `list_leads` (All becomes My leads; Follow-up, Call today and Called are kept
+to the same leads), and `get_lead` refuses any other lead (*This lead is someone else's*,
+PermissionError), going by the lead's `assigned_to_me`. They can work a lead assigned to them, as
+the ERP site's rule allows; one they created and handed on shows *Created by you* and opens read
+only. This needs TBO Smart's hub leads API v1.50: an older one lists and opens no assigned leads.
 
-**On the list** (everyone): a **Created by** filter on My leads (*Owned or created* / *Created by
+**On the list** (everyone): a **Created by** filter on My leads (*All my leads* / *Created by
 me*); the **Called** tab with a **Last called** filter (Any time, Today, Yesterday, This week, This
 month); and on every row, next to the last call, how many calls the lead has had.
 
