@@ -60,7 +60,7 @@
             v-else-if="fillPercent"
             d="M 14 92 A 76 76 0 0 1 166 92"
             fill="none"
-            stroke="var(--accent)"
+            :stroke="fillColour"
             class="cc-arc"
             stroke-width="14"
             stroke-linecap="round"
@@ -130,7 +130,33 @@
           __("The ERP site doesn't count invoiced money yet, so it can't show.")
         }}
       </p>
-      <dl class="flex justify-between gap-3 text-xs">
+      <!-- one person against their target: how they stand on the period's pace -->
+      <p v-if="paceStatus" class="text-center">
+        <span
+          class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+          :style="{ color: paceStatus.colour, background: paceStatus.soft }"
+          >{{ paceStatus.label }}</span
+        >
+      </p>
+      <!-- with a target: what it is, what is achieved and what is still to reach -->
+      <dl v-if="target" class="grid grid-cols-3 gap-2 text-center text-xs">
+        <div
+          v-for="box in targetBoxes"
+          :key="box.label"
+          class="rounded-lg px-1 py-1.5"
+          :style="{ background: box.soft }"
+        >
+          <dt :style="{ color: box.colour }">{{ box.label }}</dt>
+          <dd
+            class="font-mono text-sm font-bold tabular-nums"
+            :style="{ color: box.colour }"
+            :title="fullAmount(box.value, currency)"
+          >
+            {{ shortAmount(box.value, currency) }}
+          </dd>
+        </div>
+      </dl>
+      <dl v-else class="flex justify-between gap-3 text-xs">
         <div class="flex flex-col">
           <dt class="text-ink-gray-6">
             {{ target ? __("Still to target") : __("Deals won") }}
@@ -390,6 +416,9 @@ const props = defineProps<{
   moneyLink: RouteLocationRaw;
   /** a salesperson's own dashboard: no podium, the gauge and the money cards share the row */
   personal?: boolean;
+  /** how far through the target's months today is (0-100): one person's gauge turns
+   *  amber when behind it, blue on it, green once the target is reached */
+  pace?: number | null;
 }>();
 const emit = defineEmits<{ open: [user: string] }>();
 
@@ -444,6 +473,42 @@ const segments = computed(() => {
     return seg;
   });
 });
+
+// Target, Achieved and Balance under the gauge
+const targetBoxes = computed(() =>
+  props.target
+    ? [
+        {
+          label: __("Target"),
+          value: props.target,
+          colour: "#1d4ed8",
+          soft: "#dbeafe",
+        },
+        {
+          label: __("Achieved"),
+          value: amount.value,
+          colour: "#15803d",
+          soft: "#dcfce7",
+        },
+        {
+          label: __("Balance"),
+          value: Math.max(props.target - amount.value, 0),
+          colour: "#b45309",
+          soft: "#fef3c7",
+        },
+      ]
+    : []
+);
+// one person (no split by salesperson) against a target: reached, on pace or behind
+const paceStatus = computed(() => {
+  if (!props.target || segments.value.length) return null;
+  if (targetPercent.value >= 100)
+    return { label: __("Target reached"), colour: "#15803d", soft: "#dcfce7" };
+  if (props.pace != null && targetPercent.value < props.pace)
+    return { label: __("Behind pace"), colour: "#b45309", soft: "#fef3c7" };
+  return { label: __("On pace"), colour: "#1d4ed8", soft: "#dbeafe" };
+});
+const fillColour = computed(() => paceStatus.value?.colour || "var(--accent)");
 
 // one colour for the whole: the target's share, else (a salesperson's own) all of the arc
 const fillPercent = computed(() =>

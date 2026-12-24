@@ -328,6 +328,27 @@ confirms it, it never counts towards the month overall, and `mark_kpi_done` / `c
 refuse it. Industry and Location start as information only; the head adds their own with the
 kind *Text, info only*. A number target is never information only.
 
+## Motivation mail (2026-12-24)
+
+On the 1st, 11th and 21st of each month at 10:30 (`helpdesk.sales_motivation.send_motivation_mails`,
+cron `30 10 1,11,21 * *` in the site's time zone), everyone with a revenue target that month (an
+Amount criterion counted from `invoiced`, else `won_value`) gets one mail: Monthly Target,
+Achieved, Pending Target and Days Left (today to the month's end, both counted), and an
+encouragement; once the target is reached, a congratulation instead. Achieved is counted as on
+the Sales targets page (`progress_for`, read as the person). Someone whose figures can't be read
+that day (the ERP site refused, an older site without invoiced money) gets no mail rather than a
+wrong one; a failure is written to the Error Log and the others still get theirs. Template:
+`helpdesk/templates/emails/sales_motivation.html`.
+
+## Team dashboard: Target, Achieved, Balance (2026-12-24)
+
+The Team dashboard's revenue gauge shows the target for any period now, not only this month:
+`get_period_target(from_date, to_date, owner?)` sums the invoiced-revenue targets of every month
+the period touches (whole months, at most 24), over the Sales Head's people or the salesperson
+picked. Under the gauge: Target, Achieved and Balance (never below 0). With one salesperson
+picked, the gauge's colour is their pace: green once reached, blue on the pace of the target's
+months, amber behind it.
+
 ## API (`helpdesk.api.sales_targets`)
 
 - `get_team(month)`: Sales Heads, and Company Admins for their company's people. Returns the
@@ -372,6 +393,10 @@ Employee who also has one of these roles can reach them.
 - No notification is sent when targets are assigned.
 
 ## Tests
+
+`helpdesk/tests/test_sales_motivation.py` (2026-12-24): the mail's target, achieved, pending and
+days left, the congratulation once reached, no mail without a revenue target or readable figures,
+and a period's target summed over its months for everyone or one person.
 
 `helpdesk/tests/test_sales_targets.py` (added 2026-11-18; the file the first version listed
 here was never committed): each measure's figure and the rates' sums, a person's progress read
