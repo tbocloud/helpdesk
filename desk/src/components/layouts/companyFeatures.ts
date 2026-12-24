@@ -15,6 +15,8 @@ export type CompanyPermissions = Record<string, FeaturePermission>;
 const SHARED: Record<string, string> = {
   board: "my-work",
   calendar: "my-work",
+  // the Meetings page on the meetings waiting for my approval
+  "meeting-approvals": "all-meetings",
   "lead-bank-add": "lead-bank",
   "team-targets": "sales-targets",
 };

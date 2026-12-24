@@ -37,7 +37,8 @@
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
         <!-- the cards: a count each, and pressing one narrows the list to it -->
         <div
-          class="grid grid-cols-3 gap-2 sm:gap-4 lg:grid-cols-6"
+          class="grid grid-cols-3 gap-2 sm:gap-4"
+          :class="cards.length > 6 ? 'lg:grid-cols-7' : 'lg:grid-cols-6'"
           role="group"
           :aria-label="__('Meeting summary')"
         >
@@ -52,10 +53,18 @@
             :icon="card.icon"
             :icon-tone="card.tone"
             :tint="
-              card.view === 'no_mom' && counts.no_mom ? 'danger' : undefined
+              card.view === 'no_mom' && counts.no_mom
+                ? 'danger'
+                : card.view === 'approvals' && counts.approvals
+                ? 'warning'
+                : undefined
             "
             :value-tone="
-              card.view === 'no_mom' && counts.no_mom ? 'danger' : 'neutral'
+              card.view === 'no_mom' && counts.no_mom
+                ? 'danger'
+                : card.view === 'approvals' && counts.approvals
+                ? 'warning'
+                : 'neutral'
             "
             :loading="!board.data"
             :pressed="view === card.view"
@@ -603,8 +612,16 @@ import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideSearch from "~icons/lucide/search";
 import LucideSlidersHorizontal from "~icons/lucide/sliders-horizontal";
 import LucideVideo from "~icons/lucide/video";
+import LucideShieldCheck from "~icons/lucide/shield-check";
 
-type View = "all" | "today" | "upcoming" | "previous" | "completed" | "no_mom";
+type View =
+  | "all"
+  | "today"
+  | "upcoming"
+  | "previous"
+  | "completed"
+  | "no_mom"
+  | "approvals";
 type Sort = "date_asc" | "date_desc" | "client" | "type";
 
 const MAX_FACES = 4;
@@ -619,7 +636,15 @@ const listId = `meetings-${useId()}`;
 const route = useRoute();
 const router = useRouter();
 
-const cards = [
+// waiting for my approval: first, while there are any (the sidebar's Approvals opens it)
+const approvalsCard = {
+  view: "approvals" as View,
+  label: __("Approvals"),
+  sub: __("Waiting for your approval"),
+  icon: LucideShieldCheck,
+  tone: "warning" as const,
+};
+const baseCards = [
   // every meeting, whatever its date or status
   {
     view: "all" as View,
@@ -666,7 +691,20 @@ const cards = [
   },
 ];
 
-const view = ref<View>("today");
+const VIEWS: View[] = [...baseCards.map((c) => c.view), "approvals"];
+const viewFromRoute = (): View | null => {
+  const asked = route.query.view as View | undefined;
+  return asked && VIEWS.includes(asked) ? asked : null;
+};
+const view = ref<View>(viewFromRoute() || "today");
+// ?view= picks the card (the sidebar's Approvals, a shared link)
+watch(
+  () => route.query.view,
+  () => {
+    const asked = viewFromRoute();
+    if (asked && asked !== view.value) view.value = asked;
+  }
+);
 const auth = useAuthStore();
 // a Meetings Admin sees every meeting: the page opens on the team's
 const scope = ref<"mine" | "team">(auth.isMeetingsAdmin ? "team" : "mine");
@@ -676,20 +714,17 @@ const filters = reactive({
   type: "",
   from: "",
   to: "",
-  sort: "date_asc" as Sort,
+  // the latest meetings first, on every card (Sort by changes it)
+  sort: "date_desc" as Sort,
 });
 
 /** pressing a card shows its meetings; pressing the one that is on keeps it on (it
- * used to fall back to every meeting, which read as Today showing the wrong ones) */
+ * used to fall back to every meeting, which read as Today showing the wrong ones).
+ * The card goes in the address, so the sidebar shows where you are. */
 function selectView(next: View) {
   view.value = next;
-  // what was held reads latest first; what is coming, soonest first
-  if (filters.sort.startsWith("date"))
-    filters.sort = ["completed", "previous", "no_mom", "all"].includes(
-      view.value
-    )
-      ? "date_desc"
-      : "date_asc";
+  if (route.query.view !== next)
+    router.replace({ query: { ...route.query, view: next } });
 }
 
 const { isMobileView } = useScreenSize();
@@ -773,12 +808,17 @@ async function loadMore() {
 }
 
 const counts = computed<Record<string, number>>(() => board.data?.counts ?? {});
+const cards = computed(() =>
+  counts.value.approvals || view.value === "approvals"
+    ? [approvalsCard, ...baseCards]
+    : baseCards
+);
 const typeCounts = computed<{ type: string; count: number }[]>(
   () => board.data?.type_counts ?? []
 );
 const viewLabel = computed(
   () =>
-    cards.find((c) => c.view === view.value)?.label ??
+    cards.value.find((c) => c.view === view.value)?.label ??
     (view.value === "cancelled" ? __("Cancelled") : __("All meetings"))
 );
 
@@ -906,6 +946,7 @@ const listLabel = computed(
       previous: __("Previous meetings"),
       completed: __("Completed meetings"),
       no_mom: __("Meetings without minutes"),
+      approvals: __("Waiting for your approval"),
     }[view.value])
 );
 const emptyTitle = computed(
@@ -917,10 +958,15 @@ const emptyTitle = computed(
       previous: __("No previous meetings"),
       completed: __("No completed meetings yet"),
       no_mom: __("Every meeting held has its minutes"),
+      approvals: __("Nothing waits for your approval"),
     }[view.value])
 );
 const emptyMessage = computed(() =>
-  view.value === "completed"
+  view.value === "approvals"
+    ? __(
+        "A meeting of a type or branch you approve shows here until you approve or reject it."
+      )
+    : view.value === "completed"
     ? __("A meeting shows here once it is started and stopped.")
     : view.value === "no_mom"
     ? __(
