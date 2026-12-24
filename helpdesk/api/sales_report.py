@@ -884,13 +884,7 @@ def cover_slide(report: dict, month: str) -> dict:
                 "chip": meetings_text,
                 "tone": meetings_tone,
             },
-            {
-                "icon": "alarm-clock",
-                "label": _("Follow-ups overdue"),
-                "value": slides.number(s["overdue"]),
-                "chip": _("Act now") if s["overdue"] else _("All clear"),
-                "tone": BAD if s["overdue"] else GOOD,
-            },
+            overdue_card(s),
         ],
         "key": [
             (_("Good"), GOOD),
@@ -898,6 +892,17 @@ def cover_slide(report: dict, month: str) -> dict:
             (_("Needs attention"), WATCH),
             (_("Act now"), BAD),
         ],
+    }
+
+
+def overdue_card(s: dict) -> dict:
+    """The follow-ups past their day now, on the cover and at a glance."""
+    return {
+        "icon": "alarm-clock",
+        "label": _("Follow-ups overdue"),
+        "value": slides.number(s["overdue"]),
+        "chip": _("Act now") if s["overdue"] else _("All clear"),
+        "tone": BAD if s["overdue"] else GOOD,
     }
 
 
@@ -959,6 +964,7 @@ def glance_slide(report: dict, month: str) -> dict:
                 "tone": BAD,
             },
         ],
+        "overdue": overdue_card(s),
         "standing": slides.donut(
             [
                 {"label": _("Active"), "value": s["active"], "tone": PLAIN},

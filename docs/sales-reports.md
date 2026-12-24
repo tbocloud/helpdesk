@@ -50,6 +50,11 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
   the stage today, so it can differ from a target's interested count, which is the month's; On
   Hold and leads won before this month are counted only in Total leads. The slides' cards use
   the same wording.
+- **Follow-ups overdue card** (2026-12-23, the owner asked for it on the page and in the
+  slides): `summary.overdue`, the overview's `totals.overdue`, red with an alarm clock. It is
+  the count now, whichever month is picked, and opens the Leads list's `overdue` metric. The
+  eight cards stand four to a row: the leads now, then the month. In the slides it is on the
+  cover and at a glance (`overdue_card`). Both sales reports share the cards.
 - **No "Active clients by stage" section** (removed 2026-12-21 at the owner's request): neither
   report, in the hub or the slides, lists the leads in each active stage. Leads by stage
   already counts them, and its rows open the Leads list for a stage.
@@ -162,7 +167,7 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - **Slides**, each worded and laid out by `sales_report.deck` (one function per slide):
   1. **Cover** (`cover_slide`).
   2. **<Month> at a glance** (`glance_slide`): won this month (`won_worth`, "invoiced, paid" under it,
-     and the clients won, from the tracker), Total leads, Interested, Active pipeline and Closed / lost cards, an
+     and the clients won, from the tracker), Total leads, Interested, Active pipeline, Closed / lost and Follow-ups overdue cards, an
      All leads ring (active, lost, won, on hold: the `On Hold` stage type, `summary.hold`),
      and the month's funnel (new leads → meetings → proposals → won), each step's share of
      the new leads and, between steps, how much of the step before carried on (green from
