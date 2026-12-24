@@ -30,7 +30,7 @@
         @click="details && (opened = details())"
       />
     </div>
-    <SalesCardDialog :details="opened" @close="opened = null" />
+    <SalesCardPanel :details="opened" @close="opened = null" />
     <div
       v-if="!report.brief"
       class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
@@ -92,9 +92,9 @@ import LucideCalendarClock from "~icons/lucide/calendar-clock";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideHandCoins from "~icons/lucide/hand-coins";
 import LucideTrophy from "~icons/lucide/trophy";
-import SalesCardDialog from "./SalesCardDialog.vue";
+import SalesCardPanel from "./SalesCardPanel.vue";
 import {
-  metricLink,
+  leadsQuery,
   moneyRow,
   moneyText,
   type CardDetails,
@@ -208,7 +208,15 @@ const tiles = computed(() => {
       value: money(cash.proposals_value),
       sub: __("{0} proposals sent", String(cash.proposals_sent)),
       icon: LucideFileText,
-      to: metricLink(r, "quotations"),
+      details: () => ({
+        title: __("Proposals value"),
+        note: __(
+          "The leads sent a proposal this month, each with its latest quotation."
+        ),
+        total: money(cash.proposals_value),
+        leads: leadsQuery(r, undefined, { metric: "quotations" }),
+        empty: __("No proposal was sent this month."),
+      }),
     },
     {
       label: __("Collected"),

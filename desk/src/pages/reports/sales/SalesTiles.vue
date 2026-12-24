@@ -7,7 +7,7 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Leads by stage {0}; follow-ups overdue now; meetings, proposals, wins and losses in {1}. Point at a card to see what it counts.",
+            "Leads by stage {0}; follow-ups overdue now; meetings, proposals, wins and losses in {1}. Point at a card to see what it counts, click it for the details.",
             stagesWhen(report),
             monthLabel(report.month)
           )
@@ -33,11 +33,11 @@
         v-for="{ details, ...tile } in tiles"
         :key="tile.label"
         v-bind="tile"
-        :action="!!details"
-        @click="details && (opened = details())"
+        action
+        @click="opened = details"
       />
     </div>
-    <SalesCardDialog :details="opened" @close="opened = null" />
+    <SalesCardPanel :details="opened" @close="opened = null" />
   </section>
 </template>
 
@@ -54,12 +54,11 @@ import LucideTrendingUp from "~icons/lucide/trending-up";
 import LucideTrophy from "~icons/lucide/trophy";
 import LucideUsers from "~icons/lucide/users";
 import LucideXCircle from "~icons/lucide/circle-x";
-import SalesCardDialog from "./SalesCardDialog.vue";
+import SalesCardPanel from "./SalesCardPanel.vue";
 import {
-  metricLink,
+  leadsQuery,
   moneyText,
   monthLabel,
-  stageLink,
   stagesWhen,
   type CardDetails,
   type Previous,
@@ -76,14 +75,32 @@ const props = defineProps<{
 const headingId = useId();
 const opened = ref<CardDetails | null>(null);
 
+const INTERESTED = "Positive / Interested";
+const NO_LEADS = __("No leads.");
+
+/** The leads a card counts, listed when it opens. */
+function leadsNow(
+  title: string,
+  count: number,
+  note: string,
+  only: { metric?: string; stage?: string } = {}
+): CardDetails {
+  return {
+    title,
+    note,
+    total: count.toLocaleString(),
+    leads: leadsQuery(props.report, props.owner, only),
+    empty: NO_LEADS,
+  };
+}
+
 /** A past month's leads can't be listed (the Leads list is today's): their stages then. */
 function stagesThen(
   title: string,
   count: number,
   keep: (row: StageRow) => boolean
-) {
-  if (!props.report.stages_on) return undefined;
-  return (): CardDetails => ({
+): CardDetails {
+  return {
     title,
     note: __(
       "The leads by stage {0}. The leads themselves can only be listed as they stand today.",
@@ -95,8 +112,8 @@ function stagesThen(
       title: row.stage,
       value: row.count.toLocaleString(),
     })),
-    empty: __("No leads."),
-  });
+    empty: NO_LEADS,
+  };
 }
 
 const ofAll = (count: number) => {
@@ -127,11 +144,10 @@ function change(key: keyof Previous) {
 const tiles = computed(() => {
   const r = props.report;
   const s = r.summary;
-  const owner = props.owner;
   const when = stagesWhen(r);
+  const month = monthLabel(r.month);
   // the Leads list is today's, so a past month's stage figures open their stages instead
   const now = !r.stages_on;
-  const leads = { name: "Leads", query: { view: "all", owner } };
   return [
     {
       label: __("Total leads"),
@@ -142,8 +158,13 @@ const tiles = computed(() => {
           : __("in the lead database"),
       hint: __("Every lead owned {0}, in any stage.", when),
       icon: LucideUsers,
-      to: now ? leads : undefined,
-      details: stagesThen(__("Total leads"), s.total, () => true),
+      details: now
+        ? leadsNow(
+            __("Total leads"),
+            s.total,
+            __("Every lead, in any stage, as it stands today.")
+          )
+        : stagesThen(__("Total leads"), s.total, () => true),
     },
     {
       label: __("Active pipeline"),
@@ -154,10 +175,16 @@ const tiles = computed(() => {
         when
       ),
       icon: LucideTrendingUp,
-      to: now ? metricLink(r, "open", owner) : undefined,
-      details: stagesThen(__("Active pipeline"), s.active, (row) =>
-        ["Open", "Ongoing"].includes(row.type)
-      ),
+      details: now
+        ? leadsNow(
+            __("Active pipeline"),
+            s.active,
+            __("The leads still being worked, today."),
+            { metric: "open" }
+          )
+        : stagesThen(__("Active pipeline"), s.active, (row) =>
+            ["Open", "Ongoing"].includes(row.type)
+          ),
     },
     {
       label: __("Interested"),
@@ -168,12 +195,18 @@ const tiles = computed(() => {
         when
       ),
       icon: LucideHeart,
-      to: now ? stageLink("Positive / Interested", owner) : undefined,
-      details: stagesThen(
-        __("Interested"),
-        s.interested,
-        (row) => row.stage === "Positive / Interested"
-      ),
+      details: now
+        ? leadsNow(
+            __("Interested"),
+            s.interested,
+            __("The leads in Positive / Interested today."),
+            { stage: INTERESTED }
+          )
+        : stagesThen(
+            __("Interested"),
+            s.interested,
+            (row) => row.stage === INTERESTED
+          ),
     },
     {
       label: __("Follow-ups overdue"),
@@ -184,7 +217,12 @@ const tiles = computed(() => {
       ),
       icon: LucideAlarmClock,
       iconTone: s.overdue ? ("danger" as const) : ("success" as const),
-      to: metricLink(r, "overdue", owner),
+      details: leadsNow(
+        __("Follow-ups overdue"),
+        s.overdue,
+        __("The leads past their follow-up day, now."),
+        { metric: "overdue" }
+      ),
     },
     {
       label: __("Meetings completed"),
@@ -193,7 +231,12 @@ const tiles = computed(() => {
         "Meetings held in the month: a minutes of meeting submitted, or a lead moved to First, Second or Third Meeting Completed."
       ),
       icon: LucideCalendarCheck,
-      to: metricLink(r, "meetings", owner),
+      details: leadsNow(
+        __("Meetings completed"),
+        s.meetings,
+        __("The leads met in {0}, as they stand today.", month),
+        { metric: "meetings" }
+      ),
       ...change("meetings"),
     },
     {
@@ -202,7 +245,12 @@ const tiles = computed(() => {
       sub: __("of {0} meetings", String(s.meetings)),
       hint: __("Leads sent a proposal in the month, each counted once."),
       icon: LucideFileText,
-      to: metricLink(r, "quotations", owner),
+      details: leadsNow(
+        __("Proposals sent"),
+        s.proposals,
+        __("The leads sent a proposal in {0}, as they stand today.", month),
+        { metric: "quotations" }
+      ),
       ...change("proposals"),
     },
     {
@@ -214,7 +262,9 @@ const tiles = computed(() => {
       ),
       icon: LucideTrophy,
       iconTone: "success" as const,
-      to: metricLink(r, "won", owner),
+      details: leadsNow(__("Won"), s.won, __("The leads won in {0}.", month), {
+        metric: "won",
+      }),
       ...change("won"),
     },
     {
@@ -227,7 +277,12 @@ const tiles = computed(() => {
       ),
       icon: LucideXCircle,
       iconTone: "danger" as const,
-      to: metricLink(r, "lost", owner),
+      details: leadsNow(
+        __("Closed / lost"),
+        s.lost_month,
+        __("The leads lost in {0}.", month),
+        { metric: "lost" }
+      ),
       ...change("lost_month"),
     },
   ];
