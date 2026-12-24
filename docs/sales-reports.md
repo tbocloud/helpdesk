@@ -95,6 +95,16 @@ out with its message in `errors`, shown in its section; the rest still shows
   paid**: the Won tile and the "Won this month" note, in both reports and their PDFs, give
   the month's `invoiced` (left out by an older TBO Smart) and `advances` (for the Sales Employee report, that person's leads: `sales_money(owner=…)`),
   never the won value (2026-12-21).
+- **Follow-ups overdue by lead owner** (2026-12-24, the owner asked who has the overdue
+  follow-ups; `SalesOverdueSection`, under the number cards, on the page only): the leads past
+  their follow-up day now, per lead owner, most first, beside that person's open leads. A name
+  opens the Leads list's `overdue` metric for them, and each count is that list's own total
+  (`overdue_by_owner`: `list_leads(metric="overdue", owner=…)`, one read per owner with open
+  leads, cached a minute for every month alike). It is not cut to the sales team, and leads
+  nobody owns are the last row, "No owner", which opens nothing (the list has no such filter).
+  A lead counts once here; the card counts follow-ups (TBO Smart's `overdue_follow_ups`), so
+  the rows can add up to less than the card. The Scoreboard's `follow_ups_overdue` goes by whom
+  a follow-up is allocated to, not the lead's owner. The section is left out when none is overdue.
 - **Team performance**: the overview's `by_owner` cut to the sales team (`only_sales_team`,
   the Sales Employee role), with what was invoiced on their leads and how many of their
   counted targets they reached; most invoiced first, then most won. A name opens that person's Sales report.

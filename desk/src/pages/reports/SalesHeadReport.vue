@@ -74,6 +74,14 @@
           :aria-busy="report.loading"
         >
           <SalesTiles v-if="shows('summary')" :report="data" />
+          <SalesOverdueSection
+            v-if="
+              shows('summary') &&
+              (data.overdue_owners?.length || data.errors.overdue_owners)
+            "
+            :report="data"
+            :error="data.errors.overdue_owners"
+          />
           <SalesMoneySection
             v-if="shows('sales')"
             :report="data"
@@ -119,6 +127,7 @@ import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
 import SalesMoneySection from "./sales/SalesMoneySection.vue";
 import SalesObservations from "./sales/SalesObservations.vue";
+import SalesOverdueSection from "./sales/SalesOverdueSection.vue";
 import SalesStagesSection from "./sales/SalesStagesSection.vue";
 import SalesTargetsSection from "./sales/SalesTargetsSection.vue";
 import SalesTeamSection from "./sales/SalesTeamSection.vue";
