@@ -9,12 +9,14 @@ from helpdesk import divisions
 from helpdesk.api import auth
 from helpdesk.api import company_roles as roles_api
 from helpdesk.api import divisions as divisions_api
-from helpdesk.api import proposals, work
+from helpdesk.api import proposals, sales_dashboard, work
+from helpdesk.content_team import SALES_EMPLOYEE_ROLE
 from helpdesk.integrations.crm import leads
 from helpdesk.integrations.crm.client import CRMClient
 from helpdesk.test_utils import (
     FakeCRM,
     company_role_named,
+    enable_leads,
     give_company_role,
     make_assignment,
     make_division,
@@ -247,6 +249,39 @@ class TestWhatTheAppIsTold(IsolationCase):
         )
         self.assertIn("projects", user["company_permissions"])
         self.assertFalse(user["can_manage_company_roles"])
+
+
+class TestTheSalesDashboardPicker(IsolationCase):
+    """The ERP site's Sales Users are every company's; the picker offers the active one's."""
+
+    def setUp(self):
+        super().setUp()
+        enable_leads()
+        for user in (ANN, BOB):
+            frappe.get_doc("User", user).add_roles(SALES_EMPLOYEE_ROLE)
+        self.rows = [{"user": u, "full_name": u} for u in (ANN, BOB)]
+        self.erp.lead_answers.update(
+            get_overview={"totals": {}, "people": self.rows, "by_owner": []},
+            get_lead_intake={"days": [], "people": self.rows},
+        )
+        frappe.set_user(DEV)
+
+    def offered(self, company: str | None, part: str = "sales_users", **params) -> list:
+        divisions.set_active_division(company, DEV)
+        page = sales_dashboard.get_team_dashboard(fresh=1, **params)
+        rows = page["overview"]["people"] if part == "overview" else page[part]
+        return [r["user"] for r in rows]
+
+    def test_it_follows_the_active_company(self):
+        self.assertEqual(self.offered("IND"), [ANN])
+        self.assertEqual(self.offered("KSA"), [BOB])
+        self.assertEqual(self.offered(None), [ANN, BOB])
+
+    def test_someone_already_picked_stays(self):
+        self.assertEqual(self.offered("IND", owner=BOB), [ANN, BOB])
+
+    def test_the_fallback_follows_it_too(self):
+        self.assertEqual(self.offered("IND", part="overview"), [ANN])
 
 
 class TestTheERPSiteGetsTheCompany(IsolationCase):

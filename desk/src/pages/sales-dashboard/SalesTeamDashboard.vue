@@ -974,7 +974,7 @@ const sourceOptions = computed(() =>
   choices(options.value?.sources, __("Any source"))
 );
 
-// every Sales User on the ERP site; the hub's sales team when it can't list them
+// the active company's Sales Users on the ERP site; its hub sales team when it can't list them
 const pickable = computed(
   () => data.value?.sales_users ?? data.value?.overview.people ?? []
 );

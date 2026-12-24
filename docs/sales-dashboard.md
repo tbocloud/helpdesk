@@ -148,7 +148,9 @@ outside the sales team).
 The **owner picker** ("Everyone · N people") lists every enabled user with the **Sales User** role
 on the ERP site whom the viewer may see (`sales_users`: the people of the ERP's
 `get_lead_intake`, read uncut by `read_erp_intake`), with or without leads and whatever their role
-on the hub. If the ERP site can't list them, it falls back to the sales team below.
+on the hub. Only members of the **active company** are offered (`divisions.company_people`; every
+company's on "All companies"), plus the person already picked. If the ERP site can't list them, it
+falls back to the sales team below, cut to the company the same way.
 
 The other people (the team table, the podium, the week) are cut to the **sales team** (enabled
 users with the Sales Employee role, `only_sales_team`), as the New leads strip is, plus a person
