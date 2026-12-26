@@ -452,18 +452,14 @@ class ChatwootEvent:
         # a lead answering our WhatsApp outreach is for sales, never for the support AI
         for_sales = whatsapp_outreach.on_incoming(self.settings, self.payload)
         details = self.payload.get("conversation") or {}
-        if for_sales and not chat_messages.enabled(self.settings):
+        if for_sales and not self.payload.get("starts_again"):
             return True
         conversation = ChatConversation.sync(
             self.settings, details, self.payload.get("sender")
         )
         if for_sales:
-            # a person answers it: never shown as with the AI
-            if (
-                conversation.row.status == "Pending"
-                and conversation.sender.can_answer_as_ai
-            ):
-                conversation.hand_off()
+            # it was open before this message was given to the AI (direct.customer_message)
+            conversation.hand_off()
             return True
         if mail_channel.is_mail(conversation.row):
             return self.on_mail(conversation)

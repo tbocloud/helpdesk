@@ -369,6 +369,20 @@ class TestIncoming(WhatsAppCase):
         # the BD has it: it isn't handed to the people who answer Messages
         self.assertNotEqual(self.row().status, "Open")
 
+    def test_a_leads_open_chat_stays_open(self):
+        self.crm.lead_answers["receive_whatsapp"] = {
+            "matched": True,
+            "lead": "CRM-LEAD-1",
+        }
+        self.lead_says()
+        frappe.db.set_value(CONVERSATION, self.row().name, "status", "Open")
+        # the next message would start with the AI, were it not a lead's
+        with patch("helpdesk.channels.direct.starts_again_with_ai", return_value=True):
+            self.lead_says("When can we talk?")
+        self.assertEqual(self.row().status, "Open")
+        self.last_ai.assert_not_called()
+        self.assertEqual(self.graph.sent(), [])
+
     def test_a_chat_from_someone_else_goes_to_a_person(self):
         self.crm.lead_answers["receive_whatsapp"] = {"matched": False}
         self.lead_says("Hi, I need help with my invoice")
