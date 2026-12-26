@@ -1266,8 +1266,12 @@ Suite or the Instagram app is kept, and the AI stops.
 (*Connection* Messenger) and one per Instagram account (*Connection* Instagram):
 - **Our Account on the Channel**: the **Page ID**, or the **Instagram account ID** (the professional account linked to
   the Page);
-- in Password fields: the **Page token** (a system user's token for the Page, which doesn't expire; the Instagram
-  account uses its Page's), the **App Secret** and a **Webhook Verify Token** you make up;
+- in Password fields: the **Page token** (the Instagram account uses its Page's), the **App Secret** and a **Webhook
+  Verify Token** you make up. Until App Review approves the app's messaging, the Page token must be made by a person
+  who is an admin of the Page: with Standard access, a system user's Page token can reply only to people with a role
+  on the app (Meta error 10, "Cannot message users who are not admins, developers or testers of the app"; found on
+  live 18 Dec 2026). A person's Page token loses data access after about 90 days: renew it before then. After App
+  Review, a system user's Page token never expires;
 - **Human Agent tag approved**: tick it only once Meta has approved the app's *Human Agent* permission (App Review,
   which needs Business Verification). Until then nothing goes out after the 24 hours;
 - **Webhook URL** (read-only): `https://<site>/api/method/helpdesk.api.meta_messages.messenger` for Messenger,
@@ -1334,13 +1338,13 @@ Suite or the Instagram app is kept, and the AI stops.
 | Code | In words |
 |---|---|
 | 10 / 2018278, 2534022 | More than 24 hours have passed since the customer last wrote (a person may reply for 7 days only once Meta approves the Human Agent tag) |
-| 200 / 2018028 | The app may message only people with a role on it until it is live and approved |
+| 200 / 2018028, or 10 with Meta's "not admins, developers or testers" | This token may message only people with a role on the Meta app until App Review approves messaging; until then, a Page token made by a Page admin |
 | 551, 1545041, 2018108 | This person isn't receiving messages from us right now |
 | 2018109 | The file is too big |
 | 2018008 | Meta couldn't fetch the file from TBO Support |
 | 613, 2018338 | Too many messages, or too many with the Human Agent tag: tried again, still refused |
 | 190 | Meta refused the Page token: add a new one |
-| 10, 200 (others) | The Page token needs pages_messaging (and Instagram messaging for Instagram) |
+| 10, 200 (others) | Meta's own words and the code, then: the Page token may lack pages_messaging (instagram_manage_messages for Instagram) |
 
 **The Messages screen:** in the 7 days the window badge is orange, "People only: N d left", and the reply box says
 "Only a person may reply now, until <time> (Meta's Human Agent tag); the AI doesn't." After them, or without the tag,
