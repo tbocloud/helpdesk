@@ -23,7 +23,9 @@ account.
 - **HR decides what shows** on the Job Opening itself (HR → Recruitment → Job Opening):
   "Publish on website" with status Open puts it on the site, and "Publish Salary Range" adds
   its salary. Closing it, unticking the box or passing "Closes On" takes it off. There is
-  nothing to set in the hub. A published opening's ⋯ menu has "View on the careers site".
+  nothing to set in the hub. A published opening's page in the hub shows its address
+  here as "Website link", in place of the ERP site's own Route, and its ⋯ menu has "View on the
+  careers site" (`hrRecord.ts` `careersUrl`; owner, 2026-12-26).
 - **Only public fields leave the hub** (`public_opening`): title, company, department (without
   the company's abbreviation), location, employment type, description (sanitized), salary when
   published, and the two dates. Never vacancies, staffing plans or applicants.

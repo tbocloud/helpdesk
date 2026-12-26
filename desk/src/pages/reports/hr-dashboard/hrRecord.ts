@@ -95,6 +95,22 @@ export function recordRoute(
   return { name: "HrRecord", params: { doctype, name }, query };
 }
 
+/**
+ * A Job Opening's page on the public careers site, or null while visitors can't see it: the
+ * rule of `published_openings` (docs/careers-site.md), over the record as last saved.
+ */
+export function careersUrl({ doctype, doc }: RecordAnswer): string | null {
+  const shown =
+    doctype === "Job Opening" &&
+    !doc.__islocal &&
+    doc.status === "Open" &&
+    !!Number(doc.publish) &&
+    (!doc.closes_on || !dayjs(doc.closes_on).isBefore(dayjs(), "day"));
+  return shown
+    ? `${window.location.origin}/careers/${encodeURIComponent(doc.name)}`
+    : null;
+}
+
 const compiled = new Map<string, Function>();
 
 /**
