@@ -165,12 +165,19 @@ hooks.py): other agents get no rows; managers always may read.
 - **Header:** *I'll answer* (the AI stops; the ticket is assigned to the person if nobody has it), *Move to Support*
   (asks first, then opens the ticket), and the ticket link.
 - **A chat without a ticket** (one that came before its Channels row was ticked, or while *A ticket for every
-  conversation* is off) has no ticket to close or give back, so its header has:
-  - **Close chat** (`close_chat`): closed in TBO Chat too; the customer's next message opens it again;
-  - **Back to the AI** (`give_back_to_ai`), on a chat with a person where the AI may answer (its inbox's *AI replies*,
-    the AI's first reply on, the AI set up, and, the chat's only AI being the receptionist, *Read each chat's
-    purpose* and *A ticket for every conversation* on): the AI answers the customer's next message, on the ticket it
-    opens, its reply count starting afresh. A chat with a ticket goes with its ticket.
+  conversation* is off) has no ticket to close, so its header has **Close chat** (`close_chat`): closed in TBO Chat
+  too; the next message opens it again. A chat with a ticket is closed on its ticket.
+- **Back to the AI** (`give_back_to_ai`), on a chat with a person where the AI may answer (its inbox's *AI replies*,
+  the AI's first reply on, the AI set up, and, the chat's only AI being the receptionist, *Read each chat's purpose*
+  and *A ticket for every conversation* on): the AI answers the next message, its reply count starting afresh.
+  - A chat without a ticket: on the ticket that message opens.
+  - A chat with its ticket (since 18 Dec 2026; a chat that came in while the AI was off stayed with a person until
+    its ticket closed): on that ticket, which keeps its team and people, so when the AI hands over they have the
+    chat again. Only while its purpose (the fallback's while the AI is unsure) answers by itself (*Automatic*) and
+    doesn't hand over *At once*: otherwise the AI would hand it straight back, and spam is closed. Never on a resolved
+    ticket (the next message would open another one), never mail (the AI only drafts there) and never a chat moved to
+    Support. Checked under the chat's and the ticket's row locks; TBO Chat is told last, so a refusal there changes
+    nothing. A note on the ticket says who gave it back.
 - **Reply box:**
   - a reply, or an internal note;
   - sending a reply takes the chat over from the AI;
