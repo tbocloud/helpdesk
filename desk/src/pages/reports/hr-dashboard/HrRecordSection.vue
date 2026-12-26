@@ -68,6 +68,12 @@
                   )
               "
             />
+            <HrCareersLink
+              v-else-if="
+                answer.doctype === 'Job Opening' && field.fieldname === 'route'
+              "
+              :answer="answer"
+            />
             <HrRecordField
               v-else
               :model-value="doc[field.fieldname]"
@@ -91,6 +97,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import LucideChevronRight from "~icons/lucide/chevron-right";
+import HrCareersLink from "./HrCareersLink.vue";
 import HrRecordField from "./HrRecordField.vue";
 import HrRecordTable from "./HrRecordTable.vue";
 import {
