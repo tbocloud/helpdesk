@@ -83,102 +83,113 @@
           <div v-else-if="!rows.length" class="p-4 text-p-sm text-ink-gray-5">
             {{ __("No conversations here.") }}
           </div>
-          <button
-            v-for="r in rows"
-            :key="r.name"
-            type="button"
-            class="flex w-full gap-3 border-b border-outline-gray-1 px-3 py-2.5 text-left hover:bg-surface-gray-2"
-            :class="{ 'bg-surface-gray-2': selected === r.name }"
-            @click="open(r.name)"
-          >
-            <Avatar :label="r.contact_name" size="lg" shape="circle" />
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
-                <span
-                  class="truncate text-base text-ink-gray-9"
-                  :class="{ 'font-semibold': r.unread }"
-                  >{{ r.contact_name }}</span
+          <template v-for="(r, i) in rows" :key="r.name">
+            <h2
+              v-if="r.group && r.group !== rows[i - 1]?.group"
+              class="sticky top-0 z-[1] border-b border-outline-gray-1 bg-surface-gray-1 px-3 py-1.5 text-xs font-semibold"
+              :class="r.group === 'soon' ? 'text-ink-red-4' : 'text-ink-gray-6'"
+            >
+              {{ groupLabel(r.group) }}
+            </h2>
+            <button
+              type="button"
+              class="flex w-full gap-3 border-b border-outline-gray-1 px-3 py-2.5 text-left hover:bg-surface-gray-2"
+              :class="{ 'bg-surface-gray-2': selected === r.name }"
+              @click="open(r.name)"
+            >
+              <Avatar :label="r.contact_name" size="lg" shape="circle" />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span
+                    class="truncate text-base text-ink-gray-9"
+                    :class="{ 'font-semibold': r.unread }"
+                    >{{ r.contact_name }}</span
+                  >
+                  <span
+                    v-if="r.unread"
+                    class="size-2 shrink-0 rounded-full bg-surface-blue-3"
+                    :aria-label="__('Unread')"
+                  />
+                  <span class="ml-auto shrink-0 text-xs text-ink-gray-5">{{
+                    r.last_message_at ? timeAgo(r.last_message_at) : ""
+                  }}</span>
+                </div>
+                <!-- a mail thread's subject (phase 44) -->
+                <div
+                  v-if="r.mail && r.subject"
+                  class="truncate text-p-sm font-medium text-ink-gray-8"
                 >
-                <span
-                  v-if="r.unread"
-                  class="size-2 shrink-0 rounded-full bg-surface-blue-3"
-                  :aria-label="__('Unread')"
-                />
-                <span class="ml-auto shrink-0 text-xs text-ink-gray-5">{{
-                  r.last_message_at ? timeAgo(r.last_message_at) : ""
-                }}</span>
+                  {{ r.subject }}
+                </div>
+                <div class="truncate text-p-sm text-ink-gray-6">
+                  {{ r.last_message || "—" }}
+                </div>
+                <div class="mt-1 flex flex-wrap items-center gap-1">
+                  <Badge :label="r.channel" theme="gray" size="sm">
+                    <template v-if="r.mail" #prefix>
+                      <LucideMail class="size-3" aria-hidden="true" />
+                    </template>
+                  </Badge>
+                  <Badge
+                    v-if="r.state === 'AI talking'"
+                    :label="__('AI talking')"
+                    theme="blue"
+                    size="sm"
+                  />
+                  <Badge
+                    v-if="r.window"
+                    :label="windowLabel(r.window)"
+                    :theme="
+                      r.window.open
+                        ? 'green'
+                        : r.window.people
+                        ? 'orange'
+                        : 'red'
+                    "
+                    size="sm"
+                  />
+                  <!-- waiting for a person's reply longer than the response target -->
+                  <Badge
+                    v-if="r.overdue"
+                    :label="__('Waiting {0}', waitedLabel(r.waiting_minutes))"
+                    theme="red"
+                    size="sm"
+                  />
+                  <Badge
+                    v-if="r.spam"
+                    :label="__('Spam')"
+                    theme="orange"
+                    size="sm"
+                  />
+                  <!-- phase 34: what the chat is about, as the AI read it or a person chose -->
+                  <Badge
+                    v-if="r.purpose"
+                    :label="r.purpose"
+                    theme="green"
+                    size="sm"
+                  />
+                  <Badge
+                    v-else-if="r.purpose_unsure"
+                    :label="__('AI unsure')"
+                    theme="orange"
+                    size="sm"
+                  />
+                  <Badge
+                    v-if="r.ai_draft"
+                    :label="__('AI draft')"
+                    theme="blue"
+                    size="sm"
+                  />
+                  <Badge
+                    v-if="r.ai_suggestion"
+                    :label="__('AI suggests: {0}', r.ai_suggestion)"
+                    theme="blue"
+                    size="sm"
+                  />
+                </div>
               </div>
-              <!-- a mail thread's subject (phase 44) -->
-              <div
-                v-if="r.mail && r.subject"
-                class="truncate text-p-sm font-medium text-ink-gray-8"
-              >
-                {{ r.subject }}
-              </div>
-              <div class="truncate text-p-sm text-ink-gray-6">
-                {{ r.last_message || "—" }}
-              </div>
-              <div class="mt-1 flex flex-wrap items-center gap-1">
-                <Badge :label="r.channel" theme="gray" size="sm">
-                  <template v-if="r.mail" #prefix>
-                    <LucideMail class="size-3" aria-hidden="true" />
-                  </template>
-                </Badge>
-                <Badge
-                  v-if="r.state === 'AI talking'"
-                  :label="__('AI talking')"
-                  theme="blue"
-                  size="sm"
-                />
-                <Badge
-                  v-if="r.window"
-                  :label="windowLabel(r.window)"
-                  :theme="
-                    r.window.open ? 'green' : r.window.people ? 'orange' : 'red'
-                  "
-                  size="sm"
-                />
-                <!-- waiting for a person's reply longer than the response target -->
-                <Badge
-                  v-if="r.overdue"
-                  :label="__('Waiting {0}', waitedLabel(r.waiting_minutes))"
-                  theme="red"
-                  size="sm"
-                />
-                <Badge
-                  v-if="r.spam"
-                  :label="__('Spam')"
-                  theme="orange"
-                  size="sm"
-                />
-                <!-- phase 34: what the chat is about, as the AI read it or a person chose -->
-                <Badge
-                  v-if="r.purpose"
-                  :label="r.purpose"
-                  theme="green"
-                  size="sm"
-                />
-                <Badge
-                  v-else-if="r.purpose_unsure"
-                  :label="__('AI unsure')"
-                  theme="orange"
-                  size="sm"
-                />
-                <Badge
-                  v-if="r.ai_draft"
-                  :label="__('AI draft')"
-                  theme="blue"
-                  size="sm"
-                />
-                <Badge
-                  v-if="r.ai_suggestion"
-                  :label="__('AI suggests: {0}', r.ai_suggestion)"
-                  theme="blue"
-                  size="sm"
-                />
-              </div>
-            </div>
-          </button>
+            </button>
+          </template>
           <div v-if="nextCursor" class="p-3">
             <Button
               :label="__('More')"
@@ -253,6 +264,8 @@ type Row = {
   window: ReplyWindow | null;
   waiting_minutes: number;
   overdue: boolean;
+  // "To answer": soon, waiting or over (the reply time)
+  group: "" | "soon" | "waiting" | "over";
   spam: boolean;
   purpose: string;
   purpose_unsure: boolean;
@@ -269,10 +282,10 @@ const router = useRouter();
 
 const views = computed(() => {
   const all = [
+    { value: "answer", label: __("To answer") },
     { value: "mine", label: __("Mine") },
     { value: "team", label: __("My teams") },
     { value: "unassigned", label: __("Unassigned") },
-    { value: "waiting", label: __("Waiting for us") },
     { value: "ai", label: __("AI talking") },
     { value: "spam", label: __("Spam") },
   ];
@@ -281,7 +294,10 @@ const views = computed(() => {
   return all;
 });
 
-const view = ref<string>((route.query.view as string) || "waiting");
+const asView = (value: unknown) =>
+  // an older link's "waiting" is "To answer" now
+  !value || value === "waiting" ? "answer" : String(value);
+const view = ref<string>(asView(route.query.view));
 const search = ref("");
 const selected = ref<string>((route.query.c as string) || "");
 const rows = ref<Row[]>([]);
@@ -355,6 +371,12 @@ function windowLabel(window: ReplyWindow) {
   if (!window.open) return __("Window closed");
   const hours = Math.max(dayjs(window.closes_at).diff(dayjs(), "hour"), 0);
   return hours < 1 ? __("Closes soon") : __("Closes in {0} h", String(hours));
+}
+
+function groupLabel(group: Row["group"]) {
+  if (group === "soon") return __("Reply before time runs out");
+  if (group === "over") return __("Reply time is over");
+  return __("Waiting for a reply");
 }
 
 function waitedLabel(minutes: number) {

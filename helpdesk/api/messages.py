@@ -15,7 +15,16 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime, get_fullname, now_datetime, strip_html
+from frappe.utils import (
+    add_to_date,
+    cint,
+    get_datetime,
+    get_fullname,
+    now_datetime,
+    strip_html,
+)
+from pypika.functions import Coalesce
+from pypika.terms import Case, Interval
 
 from helpdesk import (
     ai_receptionist,
@@ -33,10 +42,13 @@ from helpdesk.utils import (
     get_agents_team,
 )
 
-VIEWS = ("mine", "team", "unassigned", "waiting", "ai", "spam", "all")
+VIEWS = ("answer", "mine", "team", "unassigned", "waiting", "ai", "spam", "all")
 MAX_TEXT = 4096
 MAX_FILES = 10
 PAGE = 30
+# "To answer": what runs out soon comes first, what ran out comes last
+SOON, WAITING, OVER = "soon", "waiting", "over"
+SOON_HOURS = 4
 MESSAGES_SHOWN = 200
 # deliveries that failed this many days back show on the screen, for admins (phase 36.1)
 FAILED_SHOWN_DAYS = 7
@@ -112,8 +124,9 @@ def get_conversations(
     cursor: int | str | None = None,
     limit: int | str = PAGE,
 ) -> dict:
-    """The Messages list: newest message first. Every view but All and Spam leaves closed chats
-    out; every view but Spam leaves spam out."""
+    """The Messages list: newest message first; "answer" (To answer) the least time left to reply
+    first and the chats whose reply time is over last (`_least_time_first`). Every view but All
+    and Spam leaves closed chats out; every view but Spam leaves spam out."""
     _require_use()
     if view not in VIEWS:
         frappe.throw(_("Unknown view: {0}").format(view))
@@ -190,6 +203,8 @@ def get_conversations(
         query = query.where(chat.waiting_on == "Us")
     elif view == "ai":
         query = query.where(chat.status == "Pending")
+    elif view == "answer":
+        query = query.where((chat.waiting_on == "Us") & (chat.status == "Open"))
     search = (search or "").strip()
     if search:
         like = f"%{search}%"
@@ -202,6 +217,9 @@ def get_conversations(
             | ticket.subject.like(like)
             | (chat.hd_ticket == search)
         )
+    tagged = chat_messages.tagged_accounts()
+    if view == "answer":
+        query = _least_time_first(query, chat, tagged)
     rows = (
         query.orderby(chat.last_message_at, order=frappe.qb.desc)
         .limit(size + 1)
@@ -209,11 +227,41 @@ def get_conversations(
         .run(as_dict=True)
     )
     more = len(rows) > size
-    tagged = chat_messages.tagged_accounts()
     return {
         "data": [_row(r, tagged) for r in rows[:size]],
         "next_cursor": start + size if more else None,
     }
+
+
+def _least_time_first(query, chat, tagged: set[str]):
+    """`query` in the order to answer, with each row's `answer_group` (SOON, WAITING or OVER). A
+    chat without a limit (website, mail) is placed as if it had a day from the customer's first
+    unanswered message."""
+    now = now_datetime()
+    day = Interval(days=1)
+    closes = chat.window_closes_at
+    if tagged:
+        # a person may still reply for some days after the window (chat_messages.people_until)
+        closes = (
+            Case()
+            .when(
+                chat.messaging_account.isin(sorted(tagged))
+                & chat.connection.isin(chat_messages.PEOPLE_CONNECTIONS),
+                chat.window_closes_at + Interval(days=chat_messages.PEOPLE_DAYS - 1),
+            )
+            .else_(chat.window_closes_at)
+        )
+    limited = chat.channel.isin(chat_messages.WINDOW_CHANNELS)
+    over = limited & (chat.window_closes_at.isnull() | (closes <= now))
+    soon = limited & (closes <= add_to_date(now, hours=SOON_HOURS))
+    place = Coalesce(closes, chat.waiting_since + day, chat.last_message_at + day)
+    return (
+        query.select(
+            Case().when(over, OVER).when(soon, SOON).else_(WAITING).as_("answer_group")
+        ).orderby(Case().when(over, 2).when(soon, 0).else_(1))
+        # those past their time: the newest message first (the list's own order)
+        .orderby(Case().when(over, None).else_(place))
+    )
 
 
 def _row(r, tagged: set[str] | None = None) -> dict:
@@ -255,6 +303,7 @@ def _row(r, tagged: set[str] | None = None) -> dict:
         # waiting for a person's reply: minutes, and whether over the response target
         "waiting_minutes": waited,
         "overdue": overdue,
+        "group": r.get("answer_group") or "",
         "spam": bool(r.spam),
         # phase 34: the chat's purpose, "AI unsure", and an AI draft or suggestion waiting
         "purpose": _purpose_label(r.get("purpose")),

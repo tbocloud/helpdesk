@@ -68,6 +68,8 @@
 		"mail_redirect_uri",
 		"messages_replies_section",
 		"response_target_minutes",
+		"closing_notice_hours",
+		"late_person",
 		"column_break_messages_replies",
 		"reply_signature",
 		"customer_chats_section",
@@ -498,6 +500,21 @@
 			"description": "A chat with a person whose customer has waited longer than this for a person's reply shows as over the target in Messages and in the sidebar, e.g. 15. 0: no target."
 		},
 		{
+			"default": "0",
+			"fieldname": "closing_notice_hours",
+			"fieldtype": "Int",
+			"label": "Tell before the window closes (hours)",
+			"non_negative": 1,
+			"description": "A chat still waiting for a person's reply this long before WhatsApp, Instagram or Facebook stops free replies: its people and the person to tell when late are told, in office hours, e.g. 4. 0: nobody is told."
+		},
+		{
+			"fieldname": "late_person",
+			"fieldtype": "Link",
+			"options": "User",
+			"label": "Person to tell when a reply is late",
+			"description": "For every purpose without its own. Someone who may open the chats in Messages."
+		},
+		{
 			"fieldname": "column_break_messages_replies",
 			"fieldtype": "Column Break"
 		},
@@ -523,7 +540,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-17 18:00:00.000000",
+	"modified": "2026-12-26 11:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",
