@@ -1,0 +1,288 @@
+{
+	"actions": [],
+	"creation": "2026-12-26 16:00:00.000000",
+	"description": "Emails to HR about new applications, and to applicants and interviewers about interviews (docs/recruitment-emails.md).",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"applications_section",
+		"email_hr",
+		"hr_recipients",
+		"interviews_section",
+		"email_applicants",
+		"email_interviewers",
+		"which_interviews",
+		"rounds",
+		"on_scheduled",
+		"on_changed",
+		"reminder_hours",
+		"reply_to",
+		"sending_section",
+		"send_from",
+		"wording_section",
+		"applicant_subject",
+		"applicant_body",
+		"scheduled_subject",
+		"scheduled_body",
+		"moved_subject",
+		"moved_body",
+		"cancelled_subject",
+		"cancelled_body",
+		"reminder_subject",
+		"reminder_body",
+		"interviewer_scheduled_subject",
+		"interviewer_scheduled_body",
+		"interviewer_moved_subject",
+		"interviewer_moved_body",
+		"interviewer_cancelled_subject",
+		"interviewer_cancelled_body",
+		"interviewer_reminder_subject",
+		"interviewer_reminder_body",
+		"round_wording",
+		"bookkeeping_section",
+		"applicants_seen"
+	],
+	"fields": [
+		{
+			"fieldname": "applications_section",
+			"fieldtype": "Section Break",
+			"label": "New applications"
+		},
+		{
+			"fieldname": "email_hr",
+			"fieldtype": "Check",
+			"label": "Email HR about each new application",
+			"default": "0"
+		},
+		{
+			"fieldname": "hr_recipients",
+			"fieldtype": "Small Text",
+			"label": "Send to",
+			"depends_on": "email_hr"
+		},
+		{
+			"fieldname": "interviews_section",
+			"fieldtype": "Section Break",
+			"label": "Interviews"
+		},
+		{
+			"fieldname": "email_applicants",
+			"fieldtype": "Check",
+			"label": "Email applicants about their interviews",
+			"default": "0"
+		},
+		{
+			"fieldname": "email_interviewers",
+			"fieldtype": "Check",
+			"label": "Email interviewers about their interviews",
+			"default": "0"
+		},
+		{
+			"fieldname": "which_interviews",
+			"fieldtype": "Select",
+			"label": "Which interviews",
+			"options": "Every interview\nFirst interview only\nChosen rounds",
+			"default": "Every interview"
+		},
+		{
+			"fieldname": "rounds",
+			"fieldtype": "Small Text",
+			"label": "Rounds",
+			"description": "One Interview Type (Interview Round before HRMS 16) per line."
+		},
+		{
+			"fieldname": "on_scheduled",
+			"fieldtype": "Check",
+			"label": "When it is scheduled",
+			"default": "1"
+		},
+		{
+			"fieldname": "on_changed",
+			"fieldtype": "Check",
+			"label": "When it is moved or cancelled",
+			"default": "1"
+		},
+		{
+			"fieldname": "reminder_hours",
+			"fieldtype": "Int",
+			"label": "Reminder, hours before",
+			"default": "24",
+			"description": "0: no reminder."
+		},
+		{
+			"fieldname": "reply_to",
+			"fieldtype": "Data",
+			"label": "Replies go to",
+			"options": "Email"
+		},
+		{
+			"fieldname": "sending_section",
+			"fieldtype": "Section Break",
+			"label": "Sending"
+		},
+		{
+			"fieldname": "send_from",
+			"fieldtype": "Link",
+			"label": "Send from",
+			"options": "Email Account",
+			"description": "Empty: the default sending account."
+		},
+		{
+			"fieldname": "wording_section",
+			"fieldtype": "Section Break",
+			"label": "Wording",
+			"description": "Empty: the standard wording."
+		},
+		{
+			"fieldname": "applicant_subject",
+			"fieldtype": "Data",
+			"label": "New application: subject"
+		},
+		{
+			"fieldname": "applicant_body",
+			"fieldtype": "Text Editor",
+			"label": "New application: message"
+		},
+		{
+			"fieldname": "scheduled_subject",
+			"fieldtype": "Data",
+			"label": "Interview scheduled: subject"
+		},
+		{
+			"fieldname": "scheduled_body",
+			"fieldtype": "Text Editor",
+			"label": "Interview scheduled: message"
+		},
+		{
+			"fieldname": "moved_subject",
+			"fieldtype": "Data",
+			"label": "Interview moved: subject"
+		},
+		{
+			"fieldname": "moved_body",
+			"fieldtype": "Text Editor",
+			"label": "Interview moved: message"
+		},
+		{
+			"fieldname": "cancelled_subject",
+			"fieldtype": "Data",
+			"label": "Interview cancelled: subject"
+		},
+		{
+			"fieldname": "cancelled_body",
+			"fieldtype": "Text Editor",
+			"label": "Interview cancelled: message"
+		},
+		{
+			"fieldname": "reminder_subject",
+			"fieldtype": "Data",
+			"label": "Interview reminder: subject"
+		},
+		{
+			"fieldname": "reminder_body",
+			"fieldtype": "Text Editor",
+			"label": "Interview reminder: message"
+		},
+		{
+			"fieldname": "interviewer_scheduled_subject",
+			"fieldtype": "Data",
+			"label": "Interviewer, scheduled: subject"
+		},
+		{
+			"fieldname": "interviewer_scheduled_body",
+			"fieldtype": "Text Editor",
+			"label": "Interviewer, scheduled: message"
+		},
+		{
+			"fieldname": "interviewer_moved_subject",
+			"fieldtype": "Data",
+			"label": "Interviewer, moved: subject"
+		},
+		{
+			"fieldname": "interviewer_moved_body",
+			"fieldtype": "Text Editor",
+			"label": "Interviewer, moved: message"
+		},
+		{
+			"fieldname": "interviewer_cancelled_subject",
+			"fieldtype": "Data",
+			"label": "Interviewer, cancelled: subject"
+		},
+		{
+			"fieldname": "interviewer_cancelled_body",
+			"fieldtype": "Text Editor",
+			"label": "Interviewer, cancelled: message"
+		},
+		{
+			"fieldname": "interviewer_reminder_subject",
+			"fieldtype": "Data",
+			"label": "Interviewer, reminder: subject"
+		},
+		{
+			"fieldname": "interviewer_reminder_body",
+			"fieldtype": "Text Editor",
+			"label": "Interviewer, reminder: message"
+		},
+		{
+			"fieldname": "round_wording",
+			"fieldtype": "Table",
+			"label": "Wording by round",
+			"options": "HD Recruitment Round Email"
+		},
+		{
+			"fieldname": "bookkeeping_section",
+			"fieldtype": "Section Break",
+			"label": "Bookkeeping"
+		},
+		{
+			"fieldname": "applicants_seen",
+			"fieldtype": "Data",
+			"label": "Applications told up to",
+			"read_only": 1,
+			"description": "The ERP site's creation time of the last application HR was told of."
+		}
+	],
+	"issingle": 1,
+	"links": [],
+	"modified": "2026-12-26 16:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Recruitment Email Settings",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"print": 1,
+			"read": 1,
+			"role": "System Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"print": 1,
+			"read": 1,
+			"role": "Agent Manager",
+			"share": 1,
+			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"print": 1,
+			"read": 1,
+			"role": "HR Manager",
+			"share": 1,
+			"write": 1
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"track_changes": 1
+}

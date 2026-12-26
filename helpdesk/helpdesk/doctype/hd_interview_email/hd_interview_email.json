@@ -1,0 +1,83 @@
+{
+	"actions": [],
+	"autoname": "field:interview",
+	"creation": "2026-12-26 16:00:00.000000",
+	"description": "What the applicant and interviewers were last told about one interview on the ERP site, so nothing is emailed twice (docs/recruitment-emails.md).",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"interview",
+		"scheduled_at",
+		"cancelled",
+		"reminded",
+		"interviewers",
+		"seen_modified"
+	],
+	"fields": [
+		{
+			"fieldname": "interview",
+			"fieldtype": "Data",
+			"label": "Interview",
+			"reqd": 1,
+			"unique": 1,
+			"in_list_view": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "scheduled_at",
+			"fieldtype": "Datetime",
+			"label": "Scheduled at",
+			"in_list_view": 1,
+			"read_only": 1,
+			"description": "In the ERP site's time zone."
+		},
+		{
+			"fieldname": "cancelled",
+			"fieldtype": "Check",
+			"label": "Cancelled",
+			"in_list_view": 1,
+			"read_only": 1,
+			"default": "0"
+		},
+		{
+			"fieldname": "reminded",
+			"fieldtype": "Check",
+			"label": "Reminded",
+			"in_list_view": 1,
+			"read_only": 1,
+			"default": "0"
+		},
+		{
+			"fieldname": "interviewers",
+			"fieldtype": "Small Text",
+			"label": "Interviewers",
+			"read_only": 1,
+			"description": "Those already told of it."
+		},
+		{
+			"fieldname": "seen_modified",
+			"fieldtype": "Data",
+			"label": "Read as changed at",
+			"read_only": 1,
+			"description": "The ERP site's last change of the interview when it was read."
+		}
+	],
+	"in_create": 1,
+	"links": [],
+	"modified": "2026-12-26 16:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Interview Email",
+	"naming_rule": "By fieldname",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"read": 1,
+			"role": "System Manager",
+			"delete": 1
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}
