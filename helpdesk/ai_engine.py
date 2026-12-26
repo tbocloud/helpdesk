@@ -854,9 +854,7 @@ def check_job_rows(settings):
         for model in (row.get("model"), row.get("backup_model")):
             if model and not frappe.db.get_value(PRICING_DOCTYPE, model, "listed"):
                 frappe.throw(
-                    _(
-                        "Models per job: {0} isn't allowed for jobs. Tick it under AI models → Models first."
-                    ).format(model)
+                    _("Models per job: {0} isn't allowed for jobs.").format(model)
                 )
 
 
@@ -1506,7 +1504,7 @@ def alert_once(error: AIProviderError, fallback: AIProvider | None, since: str):
         )
     else:
         subject = _(
-            "AI provider {0} failing since {1}: {2}. No other provider is set up, so AI features are paused until it's fixed in Settings → AI providers."
+            "AI provider {0} failing since {1}: {2}. No other provider is set up, so AI features are paused until it's fixed."
         ).format(provider.label, since, reason)
     frappe.enqueue(
         "helpdesk.ai_engine.send_provider_alert",
@@ -1764,8 +1762,9 @@ def log_worker_usage(run: str, cost: dict | None, job: str, attempt: int = 1):
         )
         if frappe.db.exists("HDS AI Usage Log", {"stage_key": key}):
             continue
-        tokens_in, cached = int(stage.get("tokens_in") or 0), int(
-            stage.get("tokens_cached") or 0
+        tokens_in, cached = (
+            int(stage.get("tokens_in") or 0),
+            int(stage.get("tokens_cached") or 0),
         )
         frappe.get_doc(
             {
@@ -1855,10 +1854,10 @@ def call_haiku(
         if used_up:
             frappe.throw(
                 _(
-                    "{0} has used its monthly token limit, so this AI job waits until next month, or until a System Manager raises the limit in AI models."
+                    "{0} has used its monthly token limit, so this AI job waits until next month, or until its limit is raised."
                 ).format(used_up)
             )
-        frappe.throw(_("AI isn't set up. Add an API key in Settings → AI providers."))
+        frappe.throw(_("AI isn't connected. Ask an administrator."))
     from helpdesk import ai_gateway
 
     if providers[0].slot == ai_gateway.SLOT and not ai_gateway.alive():
@@ -1952,9 +1951,7 @@ def _emergency(system_prompt, user_message, ticket_name, job, images, models_of=
     ai_gateway.mark_down(emergency=bool(chain))
     if not chain:
         frappe.throw(
-            _(
-                "The TBO AI gateway is not answering, and no emergency key is set in Settings → AI providers."
-            )
+            _("The TBO AI gateway is not answering, and no emergency key is set.")
         )
     return _answer(
         chain, system_prompt, user_message, ticket_name, job, images, emergency=True

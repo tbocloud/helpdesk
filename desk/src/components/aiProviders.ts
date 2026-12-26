@@ -1,4 +1,4 @@
-/** The two provider sections of Settings → AI providers (helpdesk.ai_engine.SLOTS). */
+/** The emergency providers behind the TBO AI gateway (helpdesk.ai_engine.SLOTS). */
 export type ProviderSlot = "OpenAI" | "Anthropic-compatible";
 
 export interface ProviderState {

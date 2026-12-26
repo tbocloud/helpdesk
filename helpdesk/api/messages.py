@@ -1213,7 +1213,7 @@ def ai_draft(name: str) -> dict:
     _require_use()
     chat = _chat(name)
     if not is_ai_configured():
-        frappe.throw(_("AI isn't set up. Add an API key in Settings → AI providers."))
+        frappe.throw(_("AI isn't connected. Ask an administrator."))
     if not ai_receptionist.reserve_month_answer(chat.settings):
         frappe.throw(_("The AI receptionist reached its monthly cap."))
     text = ai_receptionist.make_draft(chat)

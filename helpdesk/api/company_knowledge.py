@@ -269,7 +269,7 @@ def ask(question: str, purpose: str | None = None) -> dict:
         frappe.throw(_("Unknown purpose {0}").format(purpose))
     question = (question or "").strip()[:MAX_QUESTION]
     if not ai_engine.get_providers(company_knowledge.reply_job()):
-        frappe.throw(_("AI isn't set up. Add an API key in Settings → AI providers."))
+        frappe.throw(_("AI isn't connected. Ask an administrator."))
     return company_knowledge.ask(question, purpose or None)
 
 

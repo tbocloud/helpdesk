@@ -208,7 +208,7 @@ parts D and E.
 5. **Leads** (only for the lead checks): Settings → CRM with Leads on, the demo ERP site connected, and on that ERP site
    Lead Sources named *WhatsApp*, *Instagram*, *Facebook* and *Website*. Each tester of the Sales team needs a sales
    account there.
-6. **AI models** → Inbox → *Purpose of a message*: it follows the sections until you choose a model.
+6. **HDS Hub Settings, `ai_jobs`** → Inbox → *Purpose of a message*: it follows the sections until you choose a model.
 
 ### Checks (the plan's *Done when*)
 
@@ -275,10 +275,10 @@ What each item does is in `docs/messages.md`, "Phase 35". Use the WhatsApp test 
 have one, a test Instagram account. Nothing here changes the live channels.
 
 ### Setup
-1. **AI models → Model list:** add a speech-to-text model on a provider (or the gateway), for example
+1. **HDS Hub Settings, `ai_jobs` → Model list:** add a speech-to-text model on a provider (or the gateway), for example
    `gpt-4o-transcribe` (priced per 1M tokens) or `whisper-1` (put its price in *Audio, $ per minute*), and tick
    *Allowed for jobs*.
-2. **AI models → Inbox:** choose it for **Voice notes** and press *Try* (it sends a second of silence; you should see
+2. **HDS Hub Settings, `ai_jobs` → Inbox:** choose it for **Voice notes** and press *Try* (it sends a second of silence; you should see
    "answered in … s"). For **Pictures and files**, keep the sections or choose a model that reads pictures.
 3. **Settings → TBO Chat → Voice notes, pictures and files:** tick **Voice notes**, **Pictures and files** and
    **Shared posts**. Optionally set **CV facts for** to an HR team.
@@ -310,7 +310,7 @@ have one, a test Instagram account. Nothing here changes the live channels.
 - Set **Longest voice note** to 1 and send a 2-minute note: the chat says it is longer than 1 minute; nothing is
   sent to the AI. Set it back to 5.
 - Untick **Voice notes** and send a note: it plays, with no text and no AI call. Tick it again.
-- **AI models → Inbox:** *Voice notes* and *Pictures and files* show their calls, errors and cost.
+- **HDS Hub Settings, `ai_jobs` → Inbox:** *Voice notes* and *Pictures and files* show their calls, errors and cost.
 
 ### 5. The clean-up (decision 8)
 - **Settings → TBO Chat:** tick **Delete customers' old files** (12 months). On demo-tbo nothing is that old: the

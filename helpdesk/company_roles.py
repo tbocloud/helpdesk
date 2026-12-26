@@ -126,7 +126,6 @@ SECTIONS = (
             ("tickets", "Tickets"),
             ("customer-chats", "Customer chats"),
             ("copilot-board", "Copilot board"),
-            ("ai-models", "AI models"),
             ("knowledge-base", "Knowledge base"),
             ("company-knowledge", "Company knowledge"),
         ),

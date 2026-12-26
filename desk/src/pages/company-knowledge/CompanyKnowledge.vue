@@ -75,7 +75,7 @@
         >
           {{
             __(
-              "Keywords only: choose an embedding model for Company knowledge → Search by meaning on AI models."
+              "Keywords only: the AI isn't answering, so search by meaning is off for now."
             )
           }}
         </p>

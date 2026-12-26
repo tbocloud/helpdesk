@@ -63,7 +63,7 @@ the endpoint refuses with "AI isn't set up…".
 ## AI call
 
 Reuses the hub's AI plumbing: `helpdesk.ai_engine.call_haiku` (the primary provider and its
-fallback from Settings → AI providers, the retry with a larger token budget, JSON parsing and
+fallback of its job, the retry with a larger token budget, JSON parsing and
 **HDS AI Usage Log** usage logging; see [ai-providers.md](ai-providers.md)).
 
 ### Prompt outline (`SYSTEM_PROMPT`)

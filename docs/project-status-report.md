@@ -163,4 +163,4 @@ The first-screen words are plain on purpose: the button is called what it does, 
 1. **Who writes updates**: make the coordinator (e.g. archana@) a **Project Coordinator** on each
    project (Project → team → role), or a project manager. Leads can already write theirs.
 2. **Recipients** of the Friday report in Settings → Tasks (or leave empty for the default).
-3. An AI key (Settings → AI providers) for the paste-or-record split.
+3. The AI gateway connection (docs/ai-models.md) for the paste-or-record split.

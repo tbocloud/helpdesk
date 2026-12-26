@@ -289,9 +289,7 @@ def get_ai_status() -> dict:
         return {"available": True, "reason": ""}
     return {
         "available": False,
-        "reason": _(
-            "AI isn't set up. An administrator adds an AI key in Settings → AI providers."
-        ),
+        "reason": _("AI isn't connected. Ask an administrator."),
     }
 
 

@@ -159,7 +159,7 @@ first, as before. What they leave goes through these steps; the first that match
 | 4 | A purpose with the routing *Team* | Messages ticket for that purpose's team; with none set, the front-desk team |
 | 5 | Unsure, the fallback purpose, spam under 90%, over 5 MB, or no answer from the AI | Support ticket, with an internal note saying why |
 
-- **The AI** reads the mail as it reads a chat (the `inbox_purpose` job of the AI models page, the
+- **The AI** reads the mail as it reads a chat (the `inbox_purpose` job of the `ai_jobs` table in HDS Hub Settings, the
   purposes of HD Inbox Purpose and their *sure enough* percentage), with rules for mail: an
   automatic notice somebody must act on (a failed payment, a domain or certificate about to
   expire) is support, not spam. It sees the sender, the subject, the attachments' names and the

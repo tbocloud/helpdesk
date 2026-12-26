@@ -11,10 +11,9 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_to_date, cint, now_datetime
+from frappe.utils import cint
 
-from helpdesk import ai_engine, ai_models
-from helpdesk.api import copilot_worker as worker_api
+from helpdesk import ai_engine
 from helpdesk.copilot import conversation
 from helpdesk.test_utils import (
     anthropic_answer,
@@ -24,12 +23,12 @@ from helpdesk.test_utils import (
     openai_http_response,
     patch_anthropic_sdk,
 )
+from helpdesk.tests import ai_setup
 from helpdesk.tests.test_ai_models import (
     DEEPSEEK,
     GATEWAY,
     GATEWAY_KEY,
     LOG,
-    REPORT,
     ModelsCase,
     add_model,
     add_provider,
@@ -45,7 +44,7 @@ EVAL_REQUEST = "HDS Model Eval Request"
 
 
 def switch_off(name=DEEPSEEK):
-    ai_models.save_provider(
+    ai_setup.save_provider(
         {
             "name": name,
             "style": "OpenAI-compatible",
@@ -65,7 +64,7 @@ class TestTheMonthlyLimit(ModelsCase):
         add_provider()
         add_model("deepseek-chat", DEEPSEEK)
         add_model("kimi-k2.6", "Anthropic-compatible")
-        ai_models.save_job(
+        ai_setup.save_job(
             "triage", {"model": "deepseek-chat", "backup_model": "kimi-k2.6"}
         )
 
@@ -81,14 +80,14 @@ class TestTheMonthlyLimit(ModelsCase):
 
         self.assertEqual(ai_engine.month_tokens("deepseek-chat"), 1100)
         # 1,000 tokens: used up only with the cached input counted
-        ai_models.save_model({"model": "deepseek-chat", "limit_m": 0.001})
+        ai_setup.save_model({"model": "deepseek-chat", "limit_m": 0.001})
         self.assertTrue(ai_engine.over_limit("deepseek-chat"))
         # a limit of 0 is no limit
-        ai_models.save_model({"model": "deepseek-chat", "limit_m": 0})
+        ai_setup.save_model({"model": "deepseek-chat", "limit_m": 0})
         self.assertFalse(ai_engine.over_limit("deepseek-chat"))
 
     def test_a_used_up_model_stops_the_job_even_when_its_provider_is_off(self):
-        ai_models.save_model({"model": "deepseek-chat", "limit_m": 0.001})
+        ai_setup.save_model({"model": "deepseek-chat", "limit_m": 0.001})
         log("deepseek-chat", input_tokens=900, output_tokens=200)
         fresh_month()
         switch_off()
@@ -104,7 +103,7 @@ class TestTheMonthlyLimit(ModelsCase):
         post.assert_not_called()
         sdk.return_value.messages.create.assert_not_called()
         # under its limit, the backup still answers while the provider is off
-        ai_models.save_model({"model": "deepseek-chat", "limit_m": 0})
+        ai_setup.save_model({"model": "deepseek-chat", "limit_m": 0})
         self.assertEqual(chain("triage"), [("Anthropic-compatible", "kimi-k2.6")])
         self.assertEqual(ai_engine.limit_reached("triage"), "")
 
@@ -135,7 +134,7 @@ class TestTheGatewayChain(ModelsCase):
         add_provider()
         add_model("deepseek-chat", DEEPSEEK)
         add_model("kimi-k2.6", "Anthropic-compatible")
-        ai_models.save_job(
+        ai_setup.save_job(
             "chat", {"model": "deepseek-chat", "backup_model": "kimi-k2.6"}
         )
 
@@ -229,136 +228,6 @@ class TestTheGatewayAddress(FrappeTestCase):
         ):
             with self.assertRaises(frappe.ValidationError, msg=url):
                 self.check(url)
-
-
-class TestTheTestSetRequests(ModelsCase):
-    def setUp(self):
-        super().setUp()
-        worker_api.ensure_role()
-
-    def ask(self, model, job="investigate", minutes_ago=0):
-        name = ai_models.request_eval(model, job)["requests"][0]["name"]
-        frappe.db.set_value(
-            EVAL_REQUEST,
-            name,
-            "creation",
-            add_to_date(now_datetime(), minutes=-minutes_ago),
-            update_modified=False,
-        )
-        return name
-
-    def test_each_request_goes_to_one_worker(self):
-        older = self.ask("glm-5", minutes_ago=10)
-        newer = self.ask("kimi-k2.6", minutes_ago=5)
-
-        with patch.object(frappe.db, "get_value", wraps=frappe.db.get_value) as read:
-            first = worker_api.claim_eval_request()
-        second = worker_api.claim_eval_request()
-
-        # a locking read that passes over a request another worker is claiming
-        self.assertTrue(
-            any(
-                c.kwargs.get("for_update") and c.kwargs.get("skip_locked")
-                for c in read.call_args_list
-            )
-        )
-        self.assertEqual((first.name, second.name), (older, newer))
-        self.assertIsNone(worker_api.claim_eval_request())
-        self.assertEqual(frappe.db.get_value(EVAL_REQUEST, older, "status"), "Running")
-
-    def test_a_report_answers_only_its_own_models_and_jobs_request(self):
-        fix = self.ask("glm-5", job="fix")
-
-        for model, job in (("kimi-k2.6", "fix"), ("glm-5", "investigate")):
-            with self.assertRaises(frappe.ValidationError, msg=(model, job)):
-                worker_api.report_eval(model, REPORT, job=job, request=fix)
-        self.assertFalse(frappe.db.exists("HDS Model Eval Run", {"model": "kimi-k2.6"}))
-        self.assertFalse(frappe.db.exists("HDS Model Eval Run", {"model": "glm-5"}))
-        # a report naming no request answers the model's request for its own job only
-        worker_api.report_eval("glm-5", REPORT, job="investigate")
-        self.assertEqual(frappe.db.get_value(EVAL_REQUEST, fix, "status"), "Queued")
-
-        run = worker_api.report_eval("glm-5", REPORT, job="fix", request=fix)
-
-        self.assertEqual(
-            frappe.db.get_value(EVAL_REQUEST, fix, ["status", "eval_run"]),
-            ("Done", run["eval_run"]),
-        )
-
-    def test_a_run_never_reported_is_given_up_and_a_late_report_still_answers_it(self):
-        stuck = self.ask("glm-5", minutes_ago=60 * 30)
-        fresh = self.ask("kimi-k2.6", minutes_ago=60)
-        for name in (stuck, fresh):
-            frappe.db.set_value(EVAL_REQUEST, name, "status", "Running")
-        frappe.db.set_value(
-            EVAL_REQUEST,
-            stuck,
-            "modified",
-            add_to_date(now_datetime(), hours=-(worker_api.EVAL_RUN_HOURS + 1)),
-            update_modified=False,
-        )
-
-        self.assertIsNone(worker_api.claim_eval_request())
-
-        status, error = frappe.db.get_value(EVAL_REQUEST, stuck, ["status", "error"])
-        self.assertEqual(status, "Failed")
-        self.assertIn(str(worker_api.EVAL_RUN_HOURS), error)
-        self.assertEqual(frappe.db.get_value(EVAL_REQUEST, fresh, "status"), "Running")
-        # the report comes after all: it answers the request it names
-        run = worker_api.report_eval("glm-5", REPORT, request=stuck)
-        self.assertEqual(
-            frappe.db.get_value(EVAL_REQUEST, stuck, ["status", "eval_run"]),
-            ("Done", run["eval_run"]),
-        )
-
-    def test_a_report_sent_again_stores_nothing_twice(self):
-        asked = self.ask("glm-5")
-        first = worker_api.report_eval("glm-5", REPORT, request=asked)
-        # its answer was lost on the way, and the worker sends it again
-        again = worker_api.report_eval("glm-5", REPORT, request=asked)
-
-        self.assertEqual(again, first)
-        self.assertEqual(frappe.db.count("HDS Model Eval Run", {"model": "glm-5"}), 1)
-
-    def test_a_request_a_managers_import_answered_still_takes_the_workers_run(self):
-        asked = self.ask("glm-5")
-        imported = ai_models.store_eval("glm-5", REPORT, source="Imported")
-        frappe.db.set_value(
-            EVAL_REQUEST, asked, {"status": "Done", "eval_run": imported}
-        )
-
-        with patch.object(frappe.db, "get_value", wraps=frappe.db.get_value) as read:
-            run = worker_api.report_eval("glm-5", REPORT, request=asked)
-
-        self.assertNotEqual(run["eval_run"], imported)
-        self.assertEqual(frappe.db.count("HDS Model Eval Run", {"model": "glm-5"}), 2)
-        # the request is read with a lock, and now names the worker's own run
-        self.assertTrue(any(c.kwargs.get("for_update") for c in read.call_args_list))
-        self.assertEqual(
-            frappe.db.get_value(EVAL_REQUEST, asked, "eval_run"), run["eval_run"]
-        )
-        # so a copy of the report sent again stores nothing more
-        self.assertEqual(worker_api.report_eval("glm-5", REPORT, request=asked), run)
-        self.assertEqual(frappe.db.count("HDS Model Eval Run", {"model": "glm-5"}), 2)
-
-    def test_a_report_that_came_in_meanwhile_is_never_given_up(self):
-        done = self.ask("glm-5", minutes_ago=60 * 30)
-        frappe.db.set_value(
-            EVAL_REQUEST,
-            done,
-            {
-                "status": "Done",
-                "modified": add_to_date(
-                    now_datetime(), hours=-(worker_api.EVAL_RUN_HOURS + 1)
-                ),
-            },
-            update_modified=False,
-        )
-        # it was still Running when the stale ones were listed, and Done by the update
-        with patch.object(frappe, "get_all", return_value=[done]):
-            worker_api.give_up_stale_eval_requests()
-
-        self.assertEqual(frappe.db.get_value(EVAL_REQUEST, done, "status"), "Done")
 
 
 class TestSafetyCuts(FrappeTestCase):

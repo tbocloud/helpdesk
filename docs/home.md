@@ -28,7 +28,7 @@ who is champion is on the **Scoreboard** (`/helpdesk/team-dashboard`, see
 | On leave today | People who can see the Overview | `calendar.on_leave_today` |
 | Follow-ups strip | Everyone with overdue, escalated or waiting work | `follow_ups` |
 | Stand-up card | Everyone whose stand-up for today is still a draft, while the stand-up is on ([standup.md](standup.md)) | `standup` |
-| AI provider banner | Admins, only while the primary AI provider fails: its reason, since when, which provider answers instead, and **Open AI providers** ([ai-providers.md](ai-providers.md#home)) | `systems.ai.providers` |
+| AI provider banner | Admins, only while the primary AI provider fails: its reason, since when, which provider answers instead, ([ai-providers.md](ai-providers.md#home)) | `systems.ai.providers` |
 | Your action plan | Everyone with open work | `get_action_plan` |
 | Your day | Everyone | `day` |
 | Your projects | Everyone on an open project | `day.projects` |
