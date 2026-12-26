@@ -16,7 +16,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
-from helpdesk import ai_engine, ai_models, company_knowledge
+from helpdesk import ai_engine, company_knowledge
 from helpdesk.api import company_knowledge as api
 from helpdesk.copilot import conversation
 from helpdesk.test_utils import (
@@ -855,19 +855,3 @@ class TestEmbeddingsCall(AIProviderCase):
         self.assertIn("knowledge_search", ai_engine.OWN_MODEL_JOBS)
         self.assertNotIn("knowledge_search", ai_engine.COMING_JOBS)
         self.assertEqual(ai_engine.job_chain("knowledge_search"), [])
-
-    def test_trying_the_job_embeds_a_word(self):
-        provider = make_ai_provider(model="text-embedding-3-small")
-        body = {"data": [{"index": 0, "embedding": [1.0]}], "usage": {}}
-        with patch.object(
-            ai_engine, "get_providers", return_value=[provider]
-        ), patch.object(
-            ai_engine,
-            "job_row",
-            return_value=frappe._dict(model="text-embedding-3-small"),
-        ), patch(
-            POST, return_value=openai_http_response(body=body)
-        ) as post:
-            result = ai_models.try_job("knowledge_search")
-        self.assertTrue(result["ok"])
-        self.assertTrue(post.call_args.args[0].endswith("/embeddings"))

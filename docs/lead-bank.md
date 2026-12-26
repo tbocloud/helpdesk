@@ -38,7 +38,7 @@ leads or any money except your own.
 
 1. **Turn on Leads** in Settings → CRM (the Lead Bank follows that switch) and make sure the CRM
    user sync has given everyone a user on the ERP site (**Sync users**).
-2. **AI key for reading photos.** Settings → AI providers needs a provider whose model **can read
+2. **AI key for reading photos.** The AI gateway must serve a model that **can read
    images**: OpenAI (for example `gpt-4o`, `gpt-4.1` or `gpt-4o-mini`) or Anthropic (any current
    Claude model). A text-only model (for example Kimi's K2) refuses the photo, and the
    collector then types the form. The Home page's AI banner tells

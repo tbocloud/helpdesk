@@ -109,7 +109,6 @@ export function useNavigation() {
       (!item.messagesOnly || authStore.canUseMessages) &&
       (!item.customerChatsOnly || authStore.canUseCustomerChats) &&
       (!item.companyKnowledgeOnly || authStore.canUseCompanyKnowledge) &&
-      (!item.managersOnly || authStore.isAdmin || authStore.isManager) &&
       (authStore.inContentTeam || !CONTENT_ROUTES.has(to)) &&
       (!authStore.isErpOnly || !ERP_EMPLOYEE_HIDDEN_ROUTES.has(to)) &&
       (!authStore.isDmEmployee || !DM_EMPLOYEE_HIDDEN_ROUTES.has(to)) &&

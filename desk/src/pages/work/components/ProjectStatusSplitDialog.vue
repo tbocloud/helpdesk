@@ -38,11 +38,7 @@
           class="mt-0.5 size-4 shrink-0"
           aria-hidden="true"
         />
-        {{
-          __(
-            "AI isn't set up. An administrator adds an AI key in Settings → AI providers."
-          )
-        }}
+        {{ __("AI isn't connected. Ask an administrator.") }}
       </p>
       <p
         v-if="errorMessage"

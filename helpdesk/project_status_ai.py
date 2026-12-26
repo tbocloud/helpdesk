@@ -151,11 +151,7 @@ def split_update(text: str, projects: list[dict]) -> list[dict]:
     if not projects:
         frappe.throw(_("You have no project to write updates for."))
     if not is_ai_configured():
-        frappe.throw(
-            _(
-                "AI isn't set up. An administrator adds an AI key in Settings → AI providers."
-            )
-        )
+        frappe.throw(_("AI isn't connected. Ask an administrator."))
     today = getdate(nowdate())
     request = {
         "TODAY": today.strftime("%Y-%m-%d (%A)"),

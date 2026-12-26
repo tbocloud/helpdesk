@@ -66,7 +66,7 @@ rows dropped, a deadline kept only when it is a real date.
   only once IT has done the steps below.
 - **Test connection** (same page) also says which of the two Microsoft permissions are still
   missing while the setting is on.
-- **AI models → TBO Support → Meeting minutes** (`minutes` job): the model that writes the
+- **HDS Hub Settings, `ai_jobs` → TBO Support → Meeting minutes** (`minutes` job): the model that writes the
   MOM. Pick a strong model that handles Malayalam well; without one the job uses TBO
   Support's usual providers. Usage is logged like every AI call.
 

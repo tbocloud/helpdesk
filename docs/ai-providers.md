@@ -1,4 +1,6 @@
-# AI providers and failover
+# AI calls and failover
+
+> Settings → AI providers was removed on 2026-12-26: every call goes through the TBO AI gateway ([ai-models.md](ai-models.md)). The two provider sections below are now only the emergency keys, used while the gateway is down. The parts about the page are history.
 
 Every cheap, always-on AI call in the hub goes through `helpdesk.ai_engine.call_haiku`:
 triage, the Home action plan, reply suggestions and drafts, KB drafts, AI task descriptions

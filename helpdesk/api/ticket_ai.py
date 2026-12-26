@@ -46,7 +46,7 @@ def draft_reply(ticket: str, instructions: str = "", current_draft: str = "") ->
             title="Draft reply with AI failed", message=frappe.get_traceback()
         )
         frappe.throw(
-            _("AI drafting is unavailable right now. Check Settings → AI providers.")
+            _("AI drafting is unavailable right now. Try again in a few minutes.")
         )
 
     response = result.get("response") or {}

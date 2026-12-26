@@ -65,13 +65,13 @@ settings header) and the scrolling content area.
   (File storage's document types, Content's alert recipients).
 - **`SecretField.vue`**: a saved secret shown masked with Replace and, when `removable`,
   Remove (Undo until saved); the value never comes back from the server. Chat & Teams,
-  GitHub, AI providers and TBO Chat. `secretEdit.ts` (`secretValue`) turns an edit into
+  GitHub and TBO Chat. `secretEdit.ts` (`secretValue`) turns an edit into
   what Save sends: a new value, `""` to remove it, or nothing.
 - **`SettingsAction.vue`**: a button that runs a POST action on the saved settings (`method`,
   `params`, `icon`) and shows its `{ok, message, details?}` result in success or danger with
   an icon, and `details` as a label/value list. Disabled with "Save your changes first"
   while the page is `unsaved`. Send a test and Send a test of each kind (Chat & Teams), Test
-  token and Request a merge bot run now (GitHub), Test connection (AI providers).
+  token and Request a merge bot run now (GitHub).
 - **`SettingsPreviewAction.vue`**: a one-off change with a dry run. **Preview** lists what
   would change (rows from a slot), and only then **Apply N changes** appears; the result
   replaces the list. Both wait while the page is unsaved. Ticket intake's Apply rules to
@@ -126,7 +126,6 @@ Telephony providers and pending invites.
 | Chat & Teams | System Managers and Agent Managers. Every HD Chat Settings field; the TBO Copilot bot's escalation and infrastructure channels, who the bot can't reach, Send a test of each kind; on Slack the bot token masked, with Send me a test and Send a test to the channel. See [Chat & Teams](#chat--teams) below. |
 | TBO Chat | System Managers. **WhatsApp outreach** (the WhatsApp account's inbox ID, default country code, send automatically after approval, the approved templates, read from Meta or typed by hand, with its own Save). See [whatsapp-outreach.md](whatsapp-outreach.md). Until phase 36.6b it also held Chatwoot's connection and staff sign-in ([chatwoot-sso.md](chatwoot-sso.md)). |
 | GitHub | System Managers and Agent Managers. Every HD GitHub Settings field: the webhook (Payload URL with Copy, events, secret), the task sync, the org merge bot with Test token and Request a merge bot run now, the last webhook delivery and setup help. Secrets masked as on Chat & Teams. See [github-sync.md](github-sync.md#the-settings-page). |
-| AI providers | System Managers and Agent Managers. Banner while the primary fails; primary provider and fallback switch; OpenAI and Anthropic-compatible sections with model, base URL, masked API key and Test connection. See [ai-providers.md](ai-providers.md#settings--ai-providers). |
 | Telephony | Default medium, then Twilio and Exotel as list rows that open their sub-pages. |
 | ERPNext | Enable switch, in-sync / sync-needed status (success or warning soft panel, with icon). |
 

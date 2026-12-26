@@ -62,10 +62,8 @@ import MetaLeadAdsSettings from "./Meta/MetaLeadAdsSettings.vue";
 import MetaSettings from "./Meta/MetaSettings.vue";
 import LucideMegaphone from "~icons/lucide/megaphone";
 import LucideShare2 from "~icons/lucide/share-2";
-import AIProviderSettings from "./AI/AIProviderSettings.vue";
 import SalesSettings from "./Sales/SalesSettings.vue";
 import LucideReceipt from "~icons/lucide/receipt";
-import LucideBot from "~icons/lucide/bot";
 import LucideGitPullRequest from "~icons/lucide/git-pull-request";
 
 import DivisionAgents from "./Divisions/DivisionAgents.vue";
@@ -361,13 +359,6 @@ export const tabs = computed(() => {
           condition: () => auth.isAdmin,
         },
         {
-          label: __("AI providers"),
-          icon: markRaw(LucideBot),
-          component: markRaw(AIProviderSettings),
-          // HDS Hub Settings through helpdesk.api.ai_settings, which checks the roles
-          condition: () => auth.isAdmin || auth.isManager,
-        },
-        {
           label: __("File storage"),
           icon: markRaw(LucideHardDrive),
           component: markRaw(FileStorageSettings),
@@ -440,7 +431,6 @@ type TabName =
   | "GitHub"
   | "Meta"
   | "Lead ads"
-  | "AI providers"
   | "Sign-off templates"
   | "File storage"
   | "Rates and proposals"

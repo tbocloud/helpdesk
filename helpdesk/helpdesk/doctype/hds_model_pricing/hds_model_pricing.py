@@ -21,11 +21,7 @@ class HDSModelPricing(Document):
             and account not in ai_engine.SLOTS
             and not frappe.db.exists(ai_engine.PROVIDER_DOCTYPE, account)
         ):
-            frappe.throw(
-                _(
-                    "{0} isn't a provider. Add it under AI models → Model settings first."
-                ).format(account)
-            )
+            frappe.throw(_("{0} isn't a provider.").format(account))
         self.ai_provider = account
         if self.listed and not account:
             frappe.throw(_("Choose the provider this model is called through."))

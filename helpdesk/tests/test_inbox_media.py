@@ -18,7 +18,7 @@ import frappe
 from frappe.cache_manager import clear_doctype_map
 from frappe.utils import add_days, add_months, add_to_date, now_datetime, nowdate
 
-from helpdesk import ai_engine, ai_models, chat_messages, chatwoot_bridge, inbox_media
+from helpdesk import ai_engine, chat_messages, chatwoot_bridge, inbox_media
 from helpdesk.api import messages as api
 from helpdesk.test_utils import (
     ai_chat_answer,
@@ -1102,21 +1102,6 @@ class TestTranscriptionCall(AIProviderCase):
         ), patch(POST, side_effect=[openai_http_response(500, {}), ok]):
             self.assertEqual(ai_engine.transcribe(b"x", "v.ogg")["model"], "stt-b")
 
-    def test_trying_the_job_sends_a_second_of_silence(self):
-        self.assertIn("Choose a model", ai_models.try_job("inbox_voice")["message"])
-        provider = make_ai_provider(model="gpt-4o-transcribe")
-        with patch.object(
-            ai_engine, "get_providers", return_value=[provider]
-        ), patch.object(
-            ai_engine, "job_row", return_value=frappe._dict(model="gpt-4o-transcribe")
-        ), patch(
-            POST, return_value=openai_http_response(body={"text": ""})
-        ) as post:
-            result = ai_models.try_job("inbox_voice")
-        self.assertTrue(result["ok"])
-        self.assertTrue(post.call_args.args[0].endswith("/audio/transcriptions"))
-        self.assertTrue(post.call_args.kwargs["files"]["file"][1].startswith(b"RIFF"))
-
     def test_another_jobs_models_answer_and_the_job_is_counted(self):
         provider = make_ai_provider()
         with patch.object(
@@ -1132,24 +1117,6 @@ class TestTranscriptionCall(AIProviderCase):
         providers.assert_called_once_with("inbox_reply")
         self.assertEqual(complete.call_args.kwargs["job"], "inbox_voice")
         self.assertEqual(result["response"], {"english": "Hi"})
-
-    def test_the_model_list_keeps_a_price_per_minute(self):
-        ai_models.save_model(
-            {
-                "model": "whisper-1-test",
-                "provider": "OpenAI",
-                "minute_price": 0.006,
-                "new": 1,
-            }
-        )
-        self.assertEqual(
-            frappe.db.get_value(
-                "HDS Model Pricing", "whisper-1-test", "audio_cost_per_minute"
-            ),
-            0.006,
-        )
-        listed = next(m for m in ai_models.catalog() if m["model"] == "whisper-1-test")
-        self.assertEqual(listed["minute_price"], 0.006)
 
 
 class TestCleanUp(MediaCase):

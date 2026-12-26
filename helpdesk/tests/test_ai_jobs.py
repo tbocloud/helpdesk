@@ -14,13 +14,11 @@ from frappe.tests.utils import FrappeTestCase
 from helpdesk import ai_engine
 from helpdesk.ai_engine import AIProviderError
 from helpdesk.test_utils import (
-    call_as_user,
     hold_commits,
     make_copilot_run,
     make_ticket,
     set_ai_providers,
 )
-from helpdesk.tests.test_ai_settings import API, MANAGER, SETTINGS, AISettingsCase
 
 
 def usage(tokens_in: int = 100, tokens_out: int = 20):
@@ -232,47 +230,3 @@ class TestTheWorkersShare(FrappeTestCase):
         text = json.dumps(models)
         self.assertNotIn("sk-", text)
         self.assertNotIn("api_key", text)
-
-
-class TestThePage(AISettingsCase):
-    def save(self, **values):
-        return call_as_user(MANAGER[0], API + "save_settings", values=values)
-
-    def test_one_row_per_job_with_a_model_and_shown_back(self):
-        self.save(
-            ai_jobs=[
-                {
-                    "job": "summary",
-                    "openai_model": "  gpt-6-luna-test ",
-                    "anthropic_model": "",
-                },
-                {"job": "triage", "openai_model": "", "anthropic_model": ""},
-                {"job": "not-a-job", "openai_model": "x"},
-            ]
-        )
-        result = call_as_user(MANAGER[0], API + "get_settings")
-        self.assertEqual(
-            result["settings"]["ai_jobs"],
-            [
-                {
-                    "job": "summary",
-                    "openai_model": "gpt-6-luna-test",
-                    "anthropic_model": "",
-                    "primary_section": "",
-                    "allow_fallback": "",
-                    "model": "",
-                    "backup_model": "",
-                }
-            ],
-        )
-        # priced 0 until someone enters the price, so cost reports list it
-        self.assertTrue(frappe.db.exists("HDS Model Pricing", "gpt-6-luna-test"))
-
-    def test_a_save_without_the_table_keeps_it_and_an_empty_one_clears_it(self):
-        self.save(ai_jobs=[{"job": "draft", "anthropic_model": "kimi-k2.7"}])
-        self.save(ai_failover=1)
-        self.assertEqual(
-            [row.job for row in frappe.get_doc(SETTINGS).ai_jobs], ["draft"]
-        )
-        self.save(ai_jobs=[])
-        self.assertEqual(frappe.get_doc(SETTINGS).ai_jobs, [])

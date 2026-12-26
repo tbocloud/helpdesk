@@ -400,11 +400,7 @@ def read_voice(doc, row, settings) -> tuple[str, str]:
         seconds=seconds,
     )
     if result is None:
-        raise ReadError(
-            _(
-                "Not turned into text: choose a speech-to-text model for Inbox → Voice notes on the AI models page."
-            )
-        )
+        raise ReadError(_("Not turned into text: no speech-to-text model is set."))
     text = str(result.get("text") or "").strip()[:MAX_KEPT_CHARS]
     language = language_code(result.get("language")) or guess_language(text)
     row.transcript = text

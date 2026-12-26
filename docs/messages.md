@@ -329,7 +329,7 @@ talks to the customer in the chat. Copilot is a different AI: it works on Suppor
 its short progress lines.
 
 **Its own AI job, `inbox_reply`.** The AI's first reply in TBO Chat used the customers' ERP chat's job, `chat`. Now
-it has its own job on the AI models page (Inbox → AI receptionist): its own model, backup, sections and fallback, and
+it has its own job in HDS Hub Settings, `ai_jobs` (Inbox → AI receptionist): its own model, backup, sections and fallback, and
 its own usage, cost and errors. The customers' ERP chats keep the job `chat`, unchanged. A site whose `chat` row
 chose models gets the same choices for `inbox_reply` at the migrate
 (`patches/v16_0_3/inbox_reply_from_chat`), so nothing changes until a System Manager picks other models.
@@ -540,7 +540,7 @@ TBO's own, current facts for the AI's replies, found by meaning. Plan: section 6
 **Search by meaning** (`helpdesk/company_knowledge.py`):
 - each published item, and each published knowledge base article, is split into passages of about a paragraph
   (HD Knowledge Passage);
-- each passage gets a vector from the AI job **`knowledge_search`** (AI models → Company knowledge → Search by
+- each passage gets a vector from the AI job **`knowledge_search`** (in `ai_jobs`: Company knowledge → Search by
   meaning; `ai_engine.embed`, OpenAI's embeddings API, also through the gateway). Usage, cost, speed and errors are
   logged as for any job;
 - the vectors are kept on the hub and compared in Python (fine for a few thousand passages). A customer's question
@@ -624,7 +624,7 @@ is chosen in code: the owner picks each team, and the team's members are its peo
 
 ### Reading the purpose (`inbox_purpose`)
 
-The AI job **`inbox_purpose`** (AI models → Inbox → Purpose of a message; it left "coming") reads a new ticket's first
+The AI job **`inbox_purpose`** (in `ai_jobs`: Inbox → Purpose of a message; it left "coming") reads a new ticket's first
 customer messages (`inbox_purposes.read_text`) and returns the purpose and how sure it is, the language, the name and
 company if given, and a short subject (it replaces the ticket's first line). Kept on the chat (Purpose, Sureness,
 Language, Name and Company given) and the ticket (**Purpose**, **Purpose the AI Read**).
@@ -782,7 +782,7 @@ why**, the **first reply** and the **first person's reply** (median minutes), **
 **AI misread** (of the chats the AI read, sure or unsure, those whose final purpose differs from its reading; an
 unsure guess no one replaced isn't counted), and the AI's drafts: sent as drafted, edited, not used
 (HD Chat Message *AI Draft*). WhatsApp replies this month are shown too. Support's reports stay as they are; the inbox
-jobs' cost, speed and errors are on the AI models page.
+jobs' cost, speed and errors are in HDS AI Usage Log.
 
 **Purpose accuracy before Automatic** (the bar: 90% on the inbox test set of 50 labelled past conversations, kept in
 the private design repo only): on the server,
@@ -815,14 +815,14 @@ line*, *Office opens* / *Office closes*, *Warn at WhatsApp replies a month* (800
 ## Phase 35: voice notes, pictures, files and shared posts (built)
 
 The AI, and staff, understand what customers send besides text. Plan: section 8; the owner took decisions 4
-(voice notes in English, Malayalam, Arabic and Hindi; the model chosen on the AI models page) and 8 (customers'
+(voice notes in English, Malayalam, Arabic and Hindi; the model chosen in HDS Hub Settings, `ai_jobs`) and 8 (customers'
 files and voice notes kept 12 months, then deleted; the text kept).
 
 **Switches:** HD Chatwoot Settings → *Voice notes, pictures and files* (shown with the Messages section on):
 **Voice notes**, **Pictures and files**, **Shared posts**, each off by default. Off, nothing is read and no AI is
 called; a switch turned off before a waiting file is read reads nothing.
 
-**The models** (AI models page → Inbox):
+**The models** (HDS Hub Settings, `ai_jobs`):
 - **Voice notes** (`inbox_voice`): a speech-to-text model of its own, never a section's chat model. Any model
   that speaks OpenAI's transcriptions API, straight or through the TBO AI gateway (`gpt-4o-transcribe`,
   `gpt-4o-mini-transcribe`, `whisper-1`, a Groq or Deepgram model the gateway serves…). Without one, voice notes
@@ -832,7 +832,7 @@ called; a switch turned off before a waiting file is read reads nothing.
   pictures (and PDFs, for scans).
 - The English of a voice note is written by the AI receptionist's models (`inbox_reply`), which speak the
   customers' languages, and counted as Voice notes (`call_haiku(models_of=…)`).
-- Each call is a usage row of its job: calls, errors, speed and cost show on the AI models page as for any job.
+- Each call is a usage row of its job: calls, errors, speed and cost show in HDS AI Usage Log as for any job.
 
 **Voice notes** (`inbox_media.read_voice`):
 - the copy job keeps the file, then a job reads it (`after_copy` → `read_message`);
