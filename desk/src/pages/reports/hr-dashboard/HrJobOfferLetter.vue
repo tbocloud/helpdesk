@@ -79,6 +79,15 @@
         <Button
           v-if="canSend"
           size="md"
+          :label="__('Mark accepted')"
+          :tooltip="
+            __('The applicant accepted by email, on a call or on a signed copy')
+          "
+          @click="acceptOpen = true"
+        />
+        <Button
+          v-if="canSend"
+          size="md"
           :variant="sent ? 'subtle' : 'solid'"
           :label="sent ? __('Send again') : __('Send email')"
           @click="sendOpen = true"
@@ -131,6 +140,7 @@
                     )
               }}
             </p>
+            <HrOfferAnswer :name="name" />
             <HrOfferEmails :name="name" />
             <section
               class="rounded-xl border border-outline-gray-2 bg-surface-base p-4 md:p-5"
@@ -204,6 +214,37 @@
       @sent="reload"
       @refused="reload"
     />
+    <Dialog v-model:open="acceptOpen" :title="__('Mark accepted')">
+      <p class="text-p-base text-ink-gray-7">
+        {{
+          isDraft
+            ? __(
+                "Mark this offer accepted without emailing it? It is submitted on the ERP site, and the applicant is marked accepted too."
+              )
+            : __(
+                "Mark this offer accepted? The applicant is marked accepted on the ERP site too."
+              )
+        }}
+      </p>
+      <p
+        v-if="accepting.error"
+        class="mt-4 rounded-lg bg-danger-soft px-3 py-2.5 text-p-sm text-danger"
+        role="alert"
+      >
+        {{ errorText(accepting.error, __("Couldn't change the job offer.")) }}
+      </p>
+      <template #actions>
+        <div class="flex justify-end gap-2">
+          <Button :label="__('Cancel')" @click="acceptOpen = false" />
+          <Button
+            variant="solid"
+            :label="__('Mark accepted')"
+            :loading="accepting.loading"
+            @click="accepting.submit().catch(() => {})"
+          />
+        </div>
+      </template>
+    </Dialog>
   </div>
 </template>
 
@@ -214,13 +255,21 @@ import { useScreenSize } from "@/composables/screen";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { useEventListener, watchDebounced } from "@vueuse/core";
-import { Badge, Button, createResource, FormControl, toast } from "frappe-ui";
+import {
+  Badge,
+  Button,
+  createResource,
+  Dialog,
+  FormControl,
+  toast,
+} from "frappe-ui";
 import { computed, ref } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideDownload from "~icons/lucide/download";
 import LucideSend from "~icons/lucide/send";
+import HrOfferAnswer from "./HrOfferAnswer.vue";
 import HrOfferEmails from "./HrOfferEmails.vue";
 import HrOfferEmployeeButton from "./HrOfferEmployeeButton.vue";
 import HrRecordForm from "./HrRecordForm.vue";
@@ -266,6 +315,18 @@ const marking = createResource({
   onError(e: unknown) {
     error.value = errorText(e, __("Couldn't change the job offer."));
   },
+});
+const acceptOpen = ref(false);
+const accepting = createResource({
+  url: "helpdesk.api.hr_offer_email.mark_accepted",
+  makeParams: () => ({ name: props.name }),
+  onSuccess() {
+    acceptOpen.value = false;
+    toast.success(__("{0} marked accepted", props.name));
+    reload();
+  },
+  // it may have been submitted before the rest was refused
+  onError: reload,
 });
 function reload() {
   load.reload();

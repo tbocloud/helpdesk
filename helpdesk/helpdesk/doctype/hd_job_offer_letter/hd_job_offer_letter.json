@@ -2,7 +2,7 @@
 	"actions": [],
 	"autoname": "field:job_offer",
 	"creation": "2026-12-27 12:00:00.000000",
-	"description": "The letter of a Job Offer on the ERP site: which one, whether it is ready to send, and the emails it went in (docs/hr-dashboard.md).",
+	"description": "The letter of a Job Offer on the ERP site: which one, whether it is ready to send, the emails it went in, and the applicant's link and answer (docs/hr-dashboard.md).",
 	"doctype": "DocType",
 	"engine": "InnoDB",
 	"field_order": [
@@ -10,7 +10,17 @@
 		"offer_created",
 		"letter",
 		"ready",
-		"emails"
+		"emails",
+		"link_section",
+		"link_token_hash",
+		"link_expires_on",
+		"link_sent_by",
+		"answer_section",
+		"answered_on",
+		"answered_by",
+		"details_sent_on",
+		"details_sent_to",
+		"details_received_on"
 	],
 	"fields": [
 		{
@@ -52,6 +62,72 @@
 			"label": "Emails",
 			"read_only": 1,
 			"options": "HD Job Offer Email"
+		},
+		{
+			"fieldname": "link_section",
+			"fieldtype": "Section Break",
+			"label": "Applicant's link"
+		},
+		{
+			"fieldname": "link_token_hash",
+			"fieldtype": "Data",
+			"label": "Link token hash",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"search_index": 1
+		},
+		{
+			"fieldname": "link_expires_on",
+			"fieldtype": "Datetime",
+			"label": "Link expires on",
+			"read_only": 1
+		},
+		{
+			"fieldname": "link_sent_by",
+			"fieldtype": "Link",
+			"label": "Link sent by",
+			"read_only": 1,
+			"options": "User",
+			"description": "The ERP site takes the applicant's answer and details on this person's behalf."
+		},
+		{
+			"fieldname": "answer_section",
+			"fieldtype": "Section Break",
+			"label": "Answer and personal details"
+		},
+		{
+			"fieldname": "answered_on",
+			"fieldtype": "Datetime",
+			"label": "Answered on",
+			"read_only": 1
+		},
+		{
+			"fieldname": "answered_by",
+			"fieldtype": "Link",
+			"label": "Marked accepted by",
+			"read_only": 1,
+			"options": "User",
+			"description": "Empty when the applicant answered on their page."
+		},
+		{
+			"fieldname": "details_sent_on",
+			"fieldtype": "Datetime",
+			"label": "Details link sent on",
+			"read_only": 1
+		},
+		{
+			"fieldname": "details_sent_to",
+			"fieldtype": "Data",
+			"label": "Details link sent to",
+			"read_only": 1
+		},
+		{
+			"fieldname": "details_received_on",
+			"fieldtype": "Datetime",
+			"label": "Details received on",
+			"read_only": 1,
+			"description": "The details themselves are on the ERP site only (TBO Joining Details)."
 		}
 	],
 	"in_create": 1,

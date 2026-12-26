@@ -396,8 +396,8 @@ Asked for on 2026-12-27 (`helpdesk/api/hr_offer_email.py`; buttons in `HrJobOffe
   same place, makes it editable again. Meanwhile `save_hr_doc` refuses a change from any hub page.
   The mark is the hub's (**HD Job Offer Letter**, one per offer): HRMS 16 puts a draft back to
   "Draft" whatever status it is given, and a submit can't be taken back. The ERP desk doesn't
-  know the mark. HRMS gives the last offer's number again once that offer is deleted, so the mark
-  and the emails are kept with when the offer was made (`offer_created`), and one made later
+  know the mark. HRMS gives the last offer's number again once that offer is deleted, so the mark,
+  the emails and the applicant's link are kept with when the offer was made (`offer_created`), and one made later
   under the same number starts afresh.
 - **Send email**, once it is ready, opens the email (`HrSendOfferDialog.vue`) with the
   applicant's address, a subject and a message to change; the letter goes as a PDF. Sending
@@ -409,10 +409,39 @@ Asked for on 2026-12-27 (`helpdesk/api/hr_offer_email.py`; buttons in `HrJobOffe
 - **Sent to the applicant** (`HrOfferEmails.vue`, on the letter page and the Job Offer's page):
   each email's address, time, sender and subject, and **View sent offer**, the PDF that went,
   read from the ERP site by those who may read it there.
+- **Mark accepted**, beside Send email once the offer is ready: HR's own word that the applicant
+  accepted by email, on a call or on a signed copy. An offer never emailed is submitted first.
 - The applicant's answer is the offer's **Status**, the one field that can change after it is
-  sent. **Accepted** shows **Create employee** (`HrOfferEmployeeButton.vue`): a new Employee
+  sent, by the applicant (below), Mark accepted or the form. **Accepted** shows **Create employee** (`HrOfferEmployeeButton.vue`): a new Employee
   filled from the offer by TBO Smart (`MAPPERS`, v1.57), then **Open employee** (found by its
   offer on HRMS 16, by its applicant before it).
+
+#### The applicant's page
+
+Asked for on 2026-12-27. The offer's email ends with a link to `/job-offer?token=…`
+(`helpdesk/www/job-offer.html`, `helpdesk/api/job_offer_portal.py`), which needs no login:
+
+- **The offer**: position, company, dates and the letter as it was last sent, then **Accept
+  offer** or **Decline** (asked once more). The offer's status on the ERP site becomes Accepted or
+  Rejected, and HRMS marks the applicant the same. It can't be answered after `offer_valid_till`.
+- **Personal details**, once it is accepted, however it was: name, gender, date of birth, contact,
+  addresses, emergency contact and, if they like, bank and tax. They go straight to **TBO Joining
+  Details** on the ERP site (TBO Smart v1.58, `save_joining_details`) and fill the Employee made
+  from the offer or its onboarding. The hub keeps only when they arrived, and the page never shows
+  them again, so someone else opening the link reads none of them.
+- **Offer accepted** (`HrOfferAnswer.vue`, on the letter page and the Job Offer's page): who
+  accepted it and when, whether the details arrived, **View details** (the ERP site's record; bank
+  name and account only for the salary roles), and **Send details link**, an email of its own for an
+  offer accepted without the page. Sending it again opens the form once more, and what is sent then
+  replaces it. Not once the employee is made.
+- **The link** is a random token; only its hash is kept (HD Job Offer Letter). It works for 30
+  days, 30 more from accepting, and a newer link replaces it. It stops with the offer it was sent
+  for, whose number HRMS can give to another once it is deleted. Calls are limited per link.
+- The ERP site needs a person to act as, and the applicant isn't one: their answer and details are
+  taken **on behalf of whoever sent the link** (`link_sent_by`), who needs their HR role there
+  still; else the applicant is asked to try later or reply, the reason is in the Error Log, and
+  sending the link again as someone else mends it. That person is emailed on each answer, without
+  any of the details. Before TBO Smart v1.58 everything but sending the details works.
 
 ### Stage lists
 

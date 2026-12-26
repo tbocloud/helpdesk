@@ -255,21 +255,24 @@ def call_many(method: str, reads: list[dict], api: str = API) -> list:
         return list(pool.map(ask, asked))
 
 
-def download(method: str, api: str = API, **params) -> tuple[bytes, str]:
-    """A file from `<api>.<method>` on the CRM site as the signed-in person: (bytes,
-    content type); failures as `call`'s."""
+def download(
+    method: str, api: str = API, acting_user: str | None = None, **params
+) -> tuple[bytes, str]:
+    """A file from `<api>.<method>` on the CRM site as the signed-in person (or `acting_user`):
+    (bytes, content type); failures as `call`'s."""
     try:
         client = crm_client()
     except CRMError:
         fail(LeadsUnavailableError(not_connected_message()))
+    user = acting_user or frappe.session.user
     try:
         return client.download(
             f"{api}.{method}",
-            acting_user=frappe.session.user,
-            **with_company(api, frappe.session.user, params),
+            acting_user=user,
+            **with_company(api, user, params),
         )
     except CRMError as e:
-        fail(friendly_error(e, client, api=api))
+        fail(friendly_error(e, client, acting_user, api=api))
 
 
 def with_company(api: str, user: str, params: dict) -> dict:

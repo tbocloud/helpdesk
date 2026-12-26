@@ -926,7 +926,7 @@ class TestHrDashboard(FrappeTestCase):
             send()
         mail = sendmail.call_args.kwargs
         self.assertEqual(mail["recipients"], ["asha@example.com"])
-        self.assertEqual(mail["message"], "Dear &lt;b&gt;<br>Asha")
+        self.assertIn("<p>Dear &lt;b&gt;<br>Asha</p>", mail["message"])
         self.assertIn(b"INCENTIVE", mail["attachments"][0]["fcontent"].upper())
         # submitted as it is sent, then awaiting the answer
         self.assertEqual(

@@ -1,6 +1,9 @@
 <template>
-  <!-- the email a job offer's letter goes in -->
-  <Dialog v-model:open="open" :title="__('Send job offer')">
+  <!-- the email a job offer's letter goes in, or the one that asks for personal details -->
+  <Dialog
+    v-model:open="open"
+    :title="details ? __('Send details link') : __('Send job offer')"
+  >
     <form
       :id="formId"
       class="flex flex-col gap-4"
@@ -29,8 +32,20 @@
         required
       />
       <p class="flex items-center gap-2 text-p-sm text-ink-gray-7">
-        <LucidePaperclip class="size-4 shrink-0" aria-hidden="true" />
-        {{ __("The offer letter goes with it as a PDF.") }}
+        <component
+          :is="details ? LucideLink : LucidePaperclip"
+          class="size-4 shrink-0"
+          aria-hidden="true"
+        />
+        {{
+          details
+            ? __(
+                "The link to the form is added under your message. It works for 30 days and replaces any sent before."
+              )
+            : __(
+                "The offer letter goes with it as a PDF, and a link to accept or decline is added under your message."
+              )
+        }}
       </p>
       <p
         v-if="submits"
@@ -47,7 +62,7 @@
         class="rounded-lg bg-danger-soft px-3 py-2.5 text-p-sm text-danger"
         role="alert"
       >
-        {{ errorText(sending.error, __("Couldn't send the job offer.")) }}
+        {{ errorText(sending.error, __("Couldn't send the email.")) }}
       </p>
     </form>
     <template #actions>
@@ -71,15 +86,18 @@ import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, Dialog, FormControl, toast } from "frappe-ui";
 import { computed, reactive, useId } from "vue";
+import LucideLink from "~icons/lucide/link";
 import LucidePaperclip from "~icons/lucide/paperclip";
-import type { OfferLetter } from "./hrOffer";
+import type { EmailDraft } from "./hrOffer";
 
 const props = defineProps<{
   name: string;
   /** what the email starts with */
-  draft: OfferLetter["draft"];
+  draft: EmailDraft;
   /** the offer is a draft still, which sending submits */
-  submits: boolean;
+  submits?: boolean;
+  /** send the link to fill in personal details, not the offer */
+  details?: boolean;
 }>();
 const emit = defineEmits<{ (e: "sent"): void; (e: "refused"): void }>();
 const open = defineModel<boolean>("open", { required: true });
@@ -91,9 +109,15 @@ const complete = computed(() =>
 );
 
 const sending = createResource({
-  url: "helpdesk.api.hr_offer_email.send_offer",
+  url: `helpdesk.api.hr_offer_email.${
+    props.details ? "send_details_link" : "send_offer"
+  }`,
   onSuccess() {
-    toast.success(__("Job offer sent to {0}", email.to));
+    toast.success(
+      props.details
+        ? __("Details link sent to {0}", email.to)
+        : __("Job offer sent to {0}", email.to)
+    );
     open.value = false;
     emit("sent");
   },
