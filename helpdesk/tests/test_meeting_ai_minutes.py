@@ -12,6 +12,7 @@ from helpdesk import meeting_ai_minutes, teams_meetings
 from helpdesk.api import meetings
 from helpdesk.test_utils import (
     enable_teams_meetings,
+    get_meeting_timesheets,
     get_reminder_messages,
     graph_response,
 )
@@ -235,6 +236,11 @@ class TestDraft(AIMinutesCase):
         # held in Teams but never started here: it took place
         self.assertEqual(meeting.status, "Completed")
         self.assertTrue(meeting.started_at)
+        # and its people's time is logged, as for a meeting stopped here
+        self.assertEqual(
+            {s.owner for s in get_meeting_timesheets(name)},
+            {ORGANISER[0], COLLEAGUE[0]},
+        )
         self.assertTrue(
             any(
                 "drafted the MOM" in m

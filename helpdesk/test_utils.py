@@ -1601,6 +1601,20 @@ def make_employee(user: str, employee_name: str | None = None):
     ).insert(ignore_permissions=True)
 
 
+def get_meeting_timesheets(meeting: str) -> list[dict]:
+    """The Timesheets with a time log for `meeting` (owner, employee, docstatus, and
+    that log's hours, from_time, description, task, project, custom_billable), by owner."""
+    return frappe.db.sql(
+        """select ts.name, ts.owner, ts.employee, ts.docstatus, log.hours,
+            log.from_time, log.description, log.task, log.project, log.custom_billable
+        from `tabTimesheet Detail` log join `tabTimesheet` ts on ts.name = log.parent
+        where log.parenttype = 'Timesheet' and log.meeting = %s
+        order by ts.owner""",
+        meeting,
+        as_dict=True,
+    )
+
+
 def get_task_timesheets(task: str) -> list[str]:
     """Names of the Timesheets that have a time log for `task`."""
     return frappe.get_all(
