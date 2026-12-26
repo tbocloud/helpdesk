@@ -5,7 +5,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_years, get_first_day, getdate, today
 
-from helpdesk.api import hr_actions, hr_dashboard, hr_leave
+from helpdesk.api import hr_actions, hr_dashboard, hr_hiring, hr_leave
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
 from helpdesk.integrations.crm.leads import LeadsNotDeployedError
 from helpdesk.team_dashboard import clear_cache
@@ -672,6 +672,188 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(params["acting_user"], HR)
         self.assertEqual(saved["erp_url"], self.crm.base)
         self.assertIn("tbo_smart.api.hub_hr.get_hr_doc", self.crm.lead_paths)
+
+    def test_an_applicants_interviews_and_open_offer(self):
+        asha = {"job_applicant": "asha@example.com", "docstatus": 0}
+        self.crm.hr_rows = {
+            "Interview": [
+                {
+                    **asha,
+                    "name": "INT-2",
+                    "interview_type": "HR round",
+                    "status": "Pending",
+                    "scheduled_on": "2026-12-30",
+                    "from_time": "9:30:00",
+                },
+                {
+                    **asha,
+                    "name": "INT-1",
+                    "interview_type": "Technical",
+                    "status": "Cleared",
+                    "scheduled_on": "2026-12-28",
+                    "from_time": "14:00:00",
+                },
+                {**asha, "name": "INT-OFF", "status": "Cancelled"},
+                {**asha, "name": "INT-BEN", "job_applicant": "ben@example.com"},
+            ],
+            "Job Offer": [
+                {**asha, "name": "OFF-NO", "status": "Rejected"},
+                {**asha, "name": "OFF-1", "status": "Awaiting Response"},
+            ],
+        }
+        answer = run_as_user(
+            HR, lambda: hr_hiring.get_applicant_hiring("asha@example.com")
+        )
+        self.assertEqual(
+            [(i["name"], i["round"], i["from_time"]) for i in answer["interviews"]],
+            [("INT-1", "Technical", "14:00"), ("INT-2", "HR round", "09:30")],
+        )
+        self.assertEqual(answer["offer"], "OFF-1")
+
+    def test_a_job_offer_is_filled_from_the_applicant_and_their_opening(self):
+        docs = {
+            # an older HRMS: its Job Offer has no department
+            "Job Offer": {
+                "doctype": "Job Offer",
+                "__islocal": 1,
+                "job_applicant": None,
+                "applicant_name": None,
+                "applicant_email": None,
+                "designation": None,
+                "company": "TBO KSA",
+                "offer_date": None,
+            },
+            "Job Applicant": {
+                "applicant_name": "Asha Rao",
+                "email_id": "asha@example.com",
+                "designation": "Web Designer",
+                "job_title": "HR-OPN-1",
+            },
+            "Job Opening": {"company": "TBO India", "department": "Design"},
+        }
+        self.crm.lead_answers["get_hr_doc"] = lambda doctype, **_kwargs: {
+            "doctype": doctype,
+            "doc": dict(docs[doctype]),
+        }
+        page = run_as_user(
+            HR,
+            lambda: hr_actions.get_hr_doc(
+                "Job Offer",
+                from_doctype="Job Applicant",
+                from_name="asha@example.com",
+            ),
+        )
+        offer = page["doc"]
+        self.assertEqual(offer["job_applicant"], "asha@example.com")
+        self.assertEqual(offer["applicant_name"], "Asha Rao")
+        self.assertEqual(offer["applicant_email"], "asha@example.com")
+        self.assertEqual(offer["designation"], "Web Designer")
+        self.assertEqual(offer["company"], "TBO India")
+        self.assertEqual(offer["offer_date"], today())
+        self.assertNotIn("department", offer)
+
+        # a sales offer starts at its letter's notice period, not HRMS's
+        docs["Job Offer"]["notice_number_of_days"] = 30
+        docs["Job Applicant"]["designation"] = "Sales Executive"
+        page = run_as_user(HR, lambda: hr_actions.new_job_offer("asha@example.com"))
+        self.assertEqual(page["doc"]["notice_number_of_days"], 90)
+
+        # TBO Smart maps no Job Offer from an applicant, so saving doesn't ask it to
+        self.crm.lead_answers["save_hr_doc"] = {"doctype": "Job Offer", "doc": {}}
+        run_as_user(
+            HR,
+            lambda: hr_actions.save_hr_doc(
+                offer, from_doctype="Job Applicant", from_name="asha@example.com"
+            ),
+        )
+        self.assertIsNone(self.crm.lead_calls[-1][2]["from_doctype"])
+
+    def test_the_offer_letter_shows_what_is_filled_and_runs_nothing(self):
+        doc = {
+            "name": "HR-OFF-1",
+            "applicant_name": "Asha <b>Rao</b>",
+            "designation": "Web Designer",
+            "company": "TBO India",
+            "offer_date": "2026-12-26",
+            "date_of_joining": "2027-01-04",
+            "notice_number_of_days": 60,
+            "offer_terms": [{"offer_term": "Laptop", "value": "Provided"}],
+            "terms": "<p>Keep it private.</p><script>alert(1)</script>",
+        }
+        answer = run_as_user(
+            HR, lambda: hr_hiring.preview_job_offer(frappe.as_json(doc))
+        )
+        self.assertEqual(answer["letter"], "standard")
+        html = answer["html"]
+        for text in ("Web Designer", "4 January 2027", "60 days", "Laptop"):
+            self.assertIn(text, html)
+        self.assertIn("Keep it private.", html)
+        self.assertIn("Asha &lt;b&gt;Rao", html)
+        self.assertNotIn("<script", html)
+        self.assertNotIn("Compensation", html)
+        self.assertNotIn("Probation period", html)
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, lambda: hr_hiring.preview_job_offer(doc))
+
+    def test_a_sales_offer_has_the_sales_letter(self):
+        doc = {
+            "applicant_name": "Asha <b>Rao</b>",
+            "designation": "Business Development Executive",
+            "company": "TBO India",
+            "offer_date": "2026-12-18",
+            "date_of_joining": "2026-12-21",
+            "ctc": 180000,
+            "probation_period_days": 90,
+            "notice_number_of_days": 60,
+            "terms": "<p>Travel is paid.</p><script>alert(1)</script>",
+        }
+
+        def preview(letter=None, **values):
+            return run_as_user(
+                HR, lambda: hr_hiring.preview_job_offer({**doc, **values}, letter)
+            )
+
+        answer = preview()
+        self.assertEqual(answer["letter"], "sales")
+        html = " ".join(answer["html"].split())
+        for text in (
+            "INR 15,000/- (Rupees Fifteen Thousand Only)",
+            "3 months",
+            "60 working days",
+            "Monday to Saturday",
+            "21 December 2026",
+            "Asha &lt;b&gt;Rao",
+            "Travel is paid.",
+            "13. Acceptance",
+        ):
+            self.assertIn(text, html)
+        self.assertNotIn("<script", html)
+        self.assertNotIn("salary details are provided", html)
+        # HRMS's own monthly gross, over a twelfth of a CTC that has the employer's share
+        self.assertIn(
+            "INR 1,50,000/- (Rupees One Lakh Fifty Thousand Only)",
+            preview(gross=150000)["html"],
+        )
+        self.assertIn(hr_hiring.BLANK, preview(ctc=0)["html"])
+        # the one picked on the page wins over the role's
+        self.assertNotIn("INCENTIVE", preview("standard")["html"].upper())
+        self.assertEqual(preview(designation="Web Designer")["letter"], "standard")
+        self.assertEqual(
+            preview(designation="Executive", department="Sales - TBO")["letter"],
+            "sales",
+        )
+
+    def test_the_offer_pdf_is_the_saved_offer(self):
+        self.crm.lead_answers["get_hr_doc"] = {
+            "doc": {"name": "HR-OFF-1", "applicant_name": "Asha Rao"}
+        }
+        with patch(
+            "helpdesk.api.hr_hiring.document_file",
+            side_effect=lambda html, title: (f"{title}.pdf", html.encode()),
+        ):
+            run_as_user(HR, lambda: hr_hiring.job_offer_pdf("HR-OFF-1"))
+        self.assertEqual(frappe.response.filename, "Job offer Asha Rao HR-OFF-1.pdf")
+        self.assertIn(b"Asha Rao", frappe.response.filecontent)
 
     def test_a_record_page_acts_fetches_and_attaches_through_tbo_smart(self):
         self.crm.lead_answers["act_on_hr_doc"] = {"doctype": "Attendance", "doc": {}}

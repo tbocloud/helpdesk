@@ -329,6 +329,61 @@ table's record ID opens it (the small icon beside it still opens the record on t
 - States: a skeleton while it loads, an error with Retry, the ERP site's refusal, a table with
   no rows yet.
 
+### Hiring from an applicant
+
+Asked for on 2026-12-26: the pages of a Job Applicant, an Interview and a Job Offer lead from
+one to the next with buttons in the header (`HrHiringActions.vue`, shown while nothing is
+unsaved). `hr_hiring.get_applicant_hiring` reads the applicant's interviews that aren't cancelled
+and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved with
+`save_hr_doc`, so HRMS's own checks apply.
+
+- **Schedule interview** (a Job Applicant not Accepted or Rejected, as on the desk;
+  `HrScheduleInterviewDialog.vue`, a `HrInterviewRound.vue` each): the round, date, from and to
+  times, **Online or offline** (online asks the meeting link, offline the place), interviewers
+  and notes. Online or offline, the link and the place are TBO Smart's own fields on the
+  Interview (HRMS has none); an ERP site on an older TBO Smart hasn't them and isn't asked. They
+  go in the interview emails. The round is an Interview Type (HRMS 16; an Interview Round
+  before it), and picking one shows what it is about (skills, expected rating, designation,
+  description) and fills in its interviewers. One round is needed; **Add round** gives up to
+  three in all, counting those the applicant has. With three or more, one more can still be
+  scheduled at a time. Said before HRMS would refuse it: a round for another designation, a
+  round the applicant already has, an end before the start. Rounds are saved one after another:
+  if one is refused, those before it are kept and it stays open with the reason.
+- **Open interview** once there is one; with several, a menu names each (round, date, status).
+- **Reschedule** (an Interview's page, while it is a Pending draft; `HrRescheduleDialog.vue`):
+  a new date and times, and link or place, saved on the interview. HRMS's own reschedule email isn't sent, as it
+  is only sent by its desk button; Settings → Recruitment emails sends **Interview moved**
+  ([recruitment-emails.md](recruitment-emails.md)).
+- **Create job offer** once an interview is **Cleared** (on it and on the applicant), or **Open
+  job offer** when there is one not rejected or cancelled. The new Job Offer's page opens filled
+  with the applicant's name, email and designation and their opening's company, department,
+  employment type and branch, dated today (`hr_actions.new_job_offer`: the hub fills it, as TBO
+  Smart maps only an onboarding to an Employee), and is saved from there.
+- **Generate job offer** (a saved Job Offer) opens `/hr/job-offer/<name>/letter`
+  (`HrJobOfferLetter.vue`), laid out as a lead's proposal pages: back and a breadcrumb in the
+  header, the offer's details on the left as titled cards one under another (the ERP form's
+  tabs, `HrRecordForm`'s `cards`), and its letter on the right, redrawn as they change. **Save
+  changes**, then **Download PDF**. The form's print settings (letter head, print format) are
+  left out here, as the letter uses the hub's letterhead; they are on the offer's own page.
+  There are two letters, **Sales** and **Standard**: the page starts on Sales for a designation
+  or department with "sales" or "business development" in it (`hr_actions.is_sales_role`), and
+  the **Letter** field picks the other. The pick isn't saved on the offer.
+  The Sales letter (`helpdesk/templates/hr/job_offer_letter_sales.html`, asked for on 2026-12-27)
+  is HR's own, on the hub's default Letter Head on every page. Its clauses are fixed, among them
+  the working hours, the leave and the incentive amounts. The offer fills the name, designation,
+  company, dates, monthly salary (HRMS's gross pay, else a twelfth of the CTC; in rupees unless
+  the offer has a currency), probation, notice, weekly off, further terms and the salary
+  break-up; a needed value still empty prints as a blank line. A new sales offer starts at 90
+  days' notice as the letter says, where HRMS starts at 30. It is signed for by whoever makes
+  the PDF, as HR Administrator, with room to sign by hand.
+  The Standard letter is one template (`helpdesk/templates/hr/job_offer_letter.html`, on the sign-off
+  letters' base with the hub's letterhead) for the preview (`hr_hiring.preview_job_offer`) and
+  the PDF (`job_offer_pdf`): the role, compensation with its break-up, probation, notice and
+  leave, the offer's terms, and a place for both to sign. What isn't filled in is left out, so
+  an HRMS without those fields gives a shorter letter; pay shows only to who may read it on the
+  ERP site. The opening and closing sentences are fixed; the offer's own wording goes in its
+  Terms and Conditions.
+
 ### Stage lists
 
 `/hr/<step>/<stage>` (route `HrStage:<step>:<stage>`, e.g. `/hr/recruitment/job-opening`;
@@ -473,6 +528,8 @@ the person, an older TBO Smart, the cache and Refresh, the roles; HR's work thro
 Smart as the person, a decision forgetting the parts, a stage list with the ERP address,
 lists' filters and new records made from another passed through, a record page's workflow
 action, desk buttons, fetched values and files passed through, and HR's work only for HR;
+an applicant's interviews and open offer, a job offer filled from the applicant, the offer
+letter (only what is filled in, nothing run) and its PDF;
 the Leave dashboard with and without allocations, and leave only for the employees the ERP
 lists; and each journey step: onboarding, employees without birth dates, attendance,
 engagement without birth years or grievance subjects, expenses,

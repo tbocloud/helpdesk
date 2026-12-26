@@ -661,6 +661,15 @@ const portalRoutes = [
     }),
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
+  // a job offer's letter: its form beside the live letter (docs/hr-dashboard.md)
+  {
+    path: "/hr/job-offer/:name/letter",
+    name: "HrJobOfferLetter",
+    component: () =>
+      import("@/pages/reports/hr-dashboard/HrJobOfferLetter.vue"),
+    props: true,
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   // every employee's leave balances and leave (docs/hr-dashboard.md)
   {
     path: "/reports/hr-leave",

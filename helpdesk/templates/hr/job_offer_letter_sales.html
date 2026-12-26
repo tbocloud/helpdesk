@@ -1,0 +1,523 @@
+{#- the job offer letter for sales people (helpdesk.api.hr_hiring.sales_letter),
+worded as HR's own offer letter: the clauses are fixed, the offer fills the rest
+-#}
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ title|e }}</title>
+    <style>
+      /* wkhtmltopdf's WebKit is old: tables, no flex or grid */
+      @page {
+        size: A4;
+      }
+      body {
+        font-family: Tahoma, "DejaVu Sans", Arial, sans-serif;
+        color: #000;
+        font-size: 11.5px;
+        line-height: 1.5;
+        margin: 0;
+      }
+      h1 {
+        font-size: 18px;
+        text-align: center;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 12px;
+        text-transform: uppercase;
+        margin: 16px 0 0;
+      }
+      h3 {
+        font-size: 12px;
+        margin: 0;
+      }
+      /* a heading never ends a page apart from its text: wkhtmltopdf ignores
+         page-break-after, so each carries room it can't be split from, then gives it back */
+      h2,
+      h3 {
+        page-break-inside: avoid;
+      }
+      h2::after,
+      h3::after {
+        content: "";
+        display: block;
+        height: 50px;
+        margin-bottom: -50px;
+      }
+      p {
+        margin: 0;
+      }
+      ul {
+        margin: 0;
+        padding-left: 36px;
+      }
+      li,
+      tr {
+        page-break-inside: avoid;
+      }
+      .dear {
+        font-size: 13px;
+        font-weight: bold;
+        margin: 16px 0;
+      }
+      .together {
+        page-break-inside: avoid;
+      }
+      .sign {
+        height: 52px;
+      }
+      .rule {
+        border-top: 1.5px solid #9a9a9a;
+        margin: 14px 0;
+      }
+      .line {
+        display: inline-block;
+        width: 220px;
+        height: 14px;
+        border-bottom: 1px solid #000;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 6px;
+      }
+      th,
+      td {
+        border: 1px solid #9a9a9a;
+        padding: 4px 8px;
+        text-align: left;
+        vertical-align: top;
+      }
+      .amount {
+        text-align: right;
+      }
+      /* the Letter Head around every page of the PDF: Frappe's get_pdf takes both out and
+         hands them to wkhtmltopdf; the margins leave room for them */
+      .print-format {
+        margin-top: 34mm;
+        margin-bottom: 36mm;
+      }
+      /* not in the header's and footer's own small pages, which start with 15mm of padding */
+      body > .print-format {
+        margin: -15mm 0 0;
+      }
+      .print-format img,
+      #header-html img,
+      #footer-html img {
+        width: 100%;
+        height: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="header-html">
+      {% if brand.letter_head %}{{ brand.letter_head }}{% else %}<strong
+        >{{ company|e }}</strong
+      >{% endif %}
+    </div>
+
+    <h1>OFFER LETTER</h1>
+    <p><strong>Employee Name:</strong> {{ applicant|e }}</p>
+    <p><strong>Designation:</strong> {{ position|e }}</p>
+    <p><strong>Offer Date:</strong> {{ offer_date|e }}</p>
+    <p><strong>Date of Joining:</strong> {{ joining|e }}</p>
+
+    <p class="dear">Dear {{ applicant|e }},</p>
+    <p>
+      With reference to your application and subsequent discussions, we are
+      pleased to appoint you as <strong>{{ position|e }}</strong> with
+      <strong>{{ company|e }}</strong>, effective from your Date of Joining,
+      subject to the following terms and conditions.
+    </p>
+
+    <h2>1. Compensation</h2>
+    <p>
+      Your consolidated monthly salary will be <strong>{{ salary|e }}</strong>,
+      payable on or before the 10th of every month, subject to applicable
+      deductions and Company policies.
+    </p>
+    {% if components %}
+    <p>Your salary details are provided at the end of this letter.</p>
+    {% endif %}
+
+    <h2>2. Probation</h2>
+    <p>
+      You will be on probation for <strong>{{ probation|e }}</strong> from your
+      Date of Joining. Your performance, conduct, sales achievements and
+      suitability will be evaluated before confirmation. The Company reserves
+      the right to extend probation based on performance.
+    </p>
+
+    <h2>3. Working hours &amp; reporting</h2>
+    <p><strong>Working Days:</strong> {{ working_days|e }}</p>
+    <p>
+      <strong>Working Hours:</strong> 10:00 AM to 6:00 PM, including a one-hour
+      lunch break.
+    </p>
+    <p>
+      You must maintain punctuality, regular attendance and update daily
+      activities, customer follow-ups, sales pipeline and performance reports
+      through the Company's designated CRM/reporting system.
+    </p>
+
+    <h2>4. Role &amp; responsibilities – {{ position|e }}</h2>
+    <p>Your primary responsibilities include:</p>
+    <h3>A. Lead Generation &amp; Customer Identification</h3>
+    <ul>
+      <li>
+        Generate leads through online research, calls, references, networking
+        and other channels.
+      </li>
+      <li>
+        Identify potential customers and understand their business requirements.
+      </li>
+      <li>
+        Qualify prospects based on their business needs, budget and purchase
+        requirements.
+      </li>
+    </ul>
+    <h3>B. Customer Engagement &amp; Follow-up</h3>
+    <ul>
+      <li>
+        Conduct timely customer follow-ups and convert prospects into paying
+        clients.
+      </li>
+      <li>
+        Maintain regular communication with prospective customers through calls,
+        emails, WhatsApp and meetings.
+      </li>
+      <li>
+        Understand customer challenges and identify suitable Company solutions.
+      </li>
+    </ul>
+    <h3>C. Product Demonstration &amp; Solution Presentation</h3>
+    <ul>
+      <li>
+        Demonstrate Company software products and explain their features and
+        business benefits.
+      </li>
+      <li>
+        Conduct product presentations and explain relevant modules,
+        functionalities and workflows.
+      </li>
+      <li>
+        Understand customer requirements and map them to suitable ERP/software
+        solutions.
+      </li>
+      <li>
+        Coordinate with the technical team for detailed technical or functional
+        queries.
+      </li>
+      <li>
+        Arrange technical discussions and demonstrations whenever required.
+      </li>
+      <li>
+        Gather customer feedback and communicate specific requirements to the
+        concerned teams.
+      </li>
+      <li>
+        Explain product capabilities, implementation scope and subscription
+        plans accurately.
+      </li>
+    </ul>
+    <h3>D. Proposal &amp; Commercial Coordination</h3>
+    <ul>
+      <li>
+        Prepare proposals, quotations and sales presentations as per approved
+        pricing.
+      </li>
+      <li>
+        Coordinate with technical and functional teams to understand customer
+        requirements and prepare suitable solution proposals.
+      </li>
+      <li>
+        Handle customer objections and negotiations within authorised limits.
+      </li>
+      <li>Follow up on submitted proposals and quotations until closure.</li>
+      <li>
+        Ensure that all technical and commercial commitments are approved before
+        communicating them to customers.
+      </li>
+    </ul>
+    <h3>E. Sales Conversion &amp; Payment Follow-up</h3>
+    <ul>
+      <li>
+        Support the sales process and convert prospects into paying clients.
+      </li>
+      <li>Ensure timely customer follow-ups and payment collection.</li>
+      <li>Achieve assigned sales and collection targets.</li>
+      <li>
+        Identify opportunities for additional modules, users, customisation and
+        other business solutions.
+      </li>
+    </ul>
+    <h3>F. CRM &amp; Sales Pipeline Management</h3>
+    <ul>
+      <li>Maintain and regularly update the CRM and sales pipeline.</li>
+      <li>
+        Record customer details, requirements, discussions, demonstrations,
+        quotations and follow-up status.
+      </li>
+      <li>
+        Maintain accurate records of active, converted and lost opportunities.
+      </li>
+    </ul>
+    <h3>G. Client Handover &amp; Team Coordination</h3>
+    <ul>
+      <li>
+        Coordinate customer handover to the implementation/technical team after
+        conversion.
+      </li>
+      <li>
+        Ensure proper communication of customer requirements, agreed scope,
+        proposals and commitments.
+      </li>
+      <li>
+        Coordinate with marketing, technical and management teams to ensure
+        smooth customer onboarding.
+      </li>
+    </ul>
+    <h3>H. Reporting &amp; Performance Management</h3>
+    <ul>
+      <li>Submit daily, weekly and monthly sales reports.</li>
+      <li>
+        Track lead generation, follow-ups, demonstrations, conversions and
+        collections.
+      </li>
+      <li>
+        Participate in sales reviews, product training and management meetings.
+      </li>
+      <li>
+        Provide feedback on customer requirements, market trends and product
+        improvement opportunities.
+      </li>
+    </ul>
+    <p>
+      You may also be assigned other reasonable business development, pre-sales
+      and promotional responsibilities based on Company requirements.
+    </p>
+
+    <h2>5. Performance-based incentive structure</h2>
+    <ul>
+      <li>
+        Upon achieving a monthly collection of ₹3,00,000, the employee's monthly
+        salary will be revised to ₹20,000.
+      </li>
+      <li>
+        Upon achieving a monthly collection of ₹5,00,000 or above, the employee
+        will be eligible for an incentive of
+        <strong>3% of the total eligible monthly collection</strong>.
+      </li>
+      <li>
+        The incentive will be calculated based on the actual amount received and
+        credited to the company's account.
+      </li>
+      <li>
+        Incentives will be calculated and disbursed after verification of the
+        monthly collection records by the management.
+      </li>
+      <li>
+        Any refunds, cancelled transactions, or reversed payments will be
+        excluded from the eligible collection amount.
+      </li>
+      <li>
+        The incentive structure will be subject to the company's HR and
+        financial policies.
+      </li>
+    </ul>
+
+    <h2>6. Performance &amp; video participation</h2>
+    <p>
+      Your performance will be evaluated based on lead generation, customer
+      follow-ups, conversion rate, collection targets, product demonstrations,
+      CRM updates, reporting discipline and overall contribution to business
+      growth.
+    </p>
+    <p>
+      You may also be required to participate in Company promotional videos,
+      software demonstrations, social media reels, advertisements,
+      presentations, webinars and other marketing activities.
+    </p>
+    <p>
+      Content created as part of your official duties shall be treated as
+      Company work assets, subject to applicable law and required permissions.
+    </p>
+
+    <h2>7. Customer commitments &amp; sales ethics</h2>
+    <p>
+      You must provide accurate and verified information to customers at all
+      times.
+    </p>
+    <p>The following are strictly prohibited:</p>
+    <ul>
+      <li>Providing false information or making fake promises to customers.</li>
+      <li>
+        Making unauthorised commitments regarding software features,
+        customisation, pricing or delivery timelines.
+      </li>
+      <li>Offering unapproved discounts or commercial terms.</li>
+      <li>
+        Misrepresenting Company products or services to secure conversions.
+      </li>
+      <li>Manipulating CRM records or sales reports.</li>
+      <li>Collecting payments through personal or unauthorised accounts.</li>
+    </ul>
+    <p>
+      All technical, functional and delivery commitments must be verified with
+      the concerned team before being communicated to customers.
+    </p>
+
+    <h2>8. Company policies &amp; financial accountability</h2>
+    <p>
+      You must strictly follow Company policies, employee guidelines, reporting
+      procedures and management instructions.
+    </p>
+    <p>
+      Any serious misconduct, fraud, deliberate misrepresentation, fake customer
+      commitments, misuse of Company information or violation of Company
+      policies may result in disciplinary action, including termination with or
+      without notice, wherever legally permissible and subject to applicable
+      procedures.
+    </p>
+    <p>
+      If deliberate misconduct, fraud or proven unauthorised commitments cause
+      financial loss to the Company, the Company reserves the right to
+      investigate and seek recovery of actual, established and legally
+      recoverable losses.
+    </p>
+    <p>
+      Any salary or incentive deductions shall be subject to applicable law,
+      supporting evidence and prescribed procedures. No arbitrary deductions
+      shall be made.
+    </p>
+
+    <h2>9. Confidentiality &amp; company assets</h2>
+    <p>
+      All customer leads, databases, CRM records, proposals, quotations,
+      pricing, business contacts and internal information are Company property.
+    </p>
+    <p>
+      You must maintain strict confidentiality and shall not share, misuse,
+      transfer or retain Company or client information for personal or
+      unauthorised purposes.
+    </p>
+    <p>
+      All Company records, assets, credentials and pending work must be handed
+      over upon request or separation from employment.
+    </p>
+
+    <h2>10. Leave</h2>
+    <p>After confirmation:</p>
+    <ul>
+      <li>1 Casual Leave per month.</li>
+      <li>1 Sick Leave per month.</li>
+      <li>
+        All leave requires prior approval and must be updated through the
+        Company's leave management system.
+      </li>
+      <li>Emergency leave must be reported to HR/HOD at the earliest.</li>
+      <li>
+        Unapproved or excess leave may be treated as Loss of Pay, subject to
+        applicable law.
+      </li>
+      <li>
+        Continuous leave exceeding 3 working days requires prior approval,
+        except genuine emergencies.
+      </li>
+    </ul>
+    <p>
+      During the first month of probation, leave will ordinarily not be
+      permitted except for genuine emergencies, subject to applicable law.
+    </p>
+
+    <h2>11. Notice period &amp; termination</h2>
+    <p>
+      After confirmation, either party may terminate employment by providing
+      <strong
+        >{{ notice|e }} working days' written notice or applicable pay in
+        lieu</strong
+      >, subject to applicable law.
+    </p>
+    <p>
+      In cases of serious misconduct, fraud, deliberate misrepresentation or
+      major policy violations, the Company may initiate disciplinary action,
+      including termination without notice wherever legally permissible and
+      after following applicable procedures.
+    </p>
+
+    {% set extra = offer_terms or terms %} {% if extra %}
+    <h2>12. Additional terms</h2>
+    {% for term, value in offer_terms %}
+    <p style="white-space: pre-line">
+      <strong>{{ term|e }}:</strong> {{ value|e }}
+    </p>
+    {% endfor %} {{ terms }} {% endif %}
+
+    <div class="together">
+      <h2>{{ 13 if extra else 12 }}. Acceptance</h2>
+      <p>
+        Please sign and return a copy of this letter as confirmation of your
+        acceptance of the above terms and conditions.{% if valid_till %} This
+        offer is valid till {{ valid_till|e }}.{% endif %}
+      </p>
+      <p>
+        We welcome you to the <strong>TBO Team Back Office family</strong> and
+        look forward to your contribution towards customer engagement, solution
+        presentation, business development and the growth of our software
+        solutions.
+      </p>
+      <p style="margin-top: 24px">Warm Regards,</p>
+      <div class="sign"></div>
+      <p><strong>{{ signatory|e }}</strong></p>
+      <p>HR Administrator</p>
+      <p>{{ company|e }}</p>
+    </div>
+
+    <div class="together">
+      <div class="rule"></div>
+      <p>EMPLOYEE ACKNOWLEDGEMENT</p>
+      <p style="margin: 12px 0">
+        I, <strong>{{ applicant|e }}</strong>, confirm that I have read,
+        understood and accepted the terms and conditions of this Offer Letter
+        and agree to comply with the Company's policies, sales targets,
+        incentive structure, reporting procedures and confidentiality
+        requirements.
+      </p>
+      <p><strong>Employee Name:</strong> {{ applicant|e }}</p>
+      <p><strong>Signature:</strong> <span class="line"></span></p>
+      <p><strong>Date:</strong> <span class="line"></span></p>
+      <p style="margin-top: 14px; text-transform: uppercase">
+        For {{ company|e }}
+      </p>
+      {% for label in ("Authorised Signatory", "Designation", "Signature",
+      "Date") %}
+      <p><strong>{{ label }}:</strong> <span class="line"></span></p>
+      {% endfor %}
+      <div class="rule"></div>
+    </div>
+
+    {% if components %}
+    <div class="together">
+      <h2>Salary details</h2>
+      <table>
+        <tr>
+          <th>Component</th>
+          <th class="amount">Monthly</th>
+          <th class="amount">Yearly</th>
+        </tr>
+        {% for row in components %} {% set weight = "font-weight: bold" if
+        row.total else "" %}
+        <tr>
+          <td style="{{ weight }}">{{ row.name|e }}</td>
+          <td class="amount" style="{{ weight }}">{{ row.per_cycle|e }}</td>
+          <td class="amount" style="{{ weight }}">{{ row.yearly|e }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+    {% endif %} {% if brand.letter_head_footer %}
+    <div id="footer-html">{{ brand.letter_head_footer }}</div>
+    {% endif %}
+  </body>
+</html>

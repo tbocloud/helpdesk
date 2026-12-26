@@ -1,0 +1,106 @@
+{#- a job offer's letter (helpdesk.api.hr_hiring.offer_letter): the page's live
+preview and its PDF -#} {% extends "helpdesk/templates/signoff/letter_base.html"
+%} {% block doc_type %}{{ _("Job offer") }}{% endblock %} {% block body %}
+<table style="width: 100%; margin-bottom: 18px">
+  <tr>
+    <td style="vertical-align: top">
+      {{ _("To") }}<br />
+      <strong>{{ applicant|e }}</strong>
+      {% if doc.applicant_email %}<br />{{ doc.applicant_email|e }}{% endif %}
+    </td>
+    <td style="vertical-align: top; text-align: right">
+      {{ offer_date|e }}{% if doc.name and not doc.__islocal %}<br />{{
+      doc.name|e }}{% endif %}
+    </td>
+  </tr>
+</table>
+
+<h1>{{ heading|e }}</h1>
+{% for sentence in opening %}
+<p>{{ sentence|e }}</p>
+{% endfor %} {% if facts %}
+<h2>{{ _("Your role") }}</h2>
+<table class="facts">
+  {% for label, value in facts %}
+  <tr>
+    <th>{{ label|e }}</th>
+    <td>{{ value|e }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %} {% if ctc or components %}
+<h2>{{ _("Compensation") }}</h2>
+{% if ctc %}
+<p>{{ ctc|e }}</p>
+{% endif %} {% if components %}
+<table class="list">
+  <thead>
+    <tr>
+      <th>{{ _("Component") }}</th>
+      <th style="text-align: right">{{ _("Per pay cycle") }}</th>
+      <th style="text-align: right">{{ _("Yearly") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in components %} {% set weight = "font-weight: 600" if row.total
+    else "" %}
+    <tr>
+      <td style="{{ weight }}">{{ row.name|e }}</td>
+      <td style="text-align: right; {{ weight }}">{{ row.per_cycle|e }}</td>
+      <td style="text-align: right; {{ weight }}">{{ row.yearly|e }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %} {% endif %} {% if policies or leaves %}
+<h2>{{ _("Working with us") }}</h2>
+<table class="facts">
+  {% for label, value in policies + leaves %}
+  <tr>
+    <th>{{ label|e }}</th>
+    <td>{{ value|e }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %} {% if offer_terms %}
+<h2>{{ _("Terms of the offer") }}</h2>
+<table class="list">
+  <tbody>
+    {% for term, value in offer_terms %}
+    <tr>
+      <td style="width: 32%; font-weight: 600">{{ term|e }}</td>
+      <td style="white-space: pre-line">{{ value|e }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %} {% if terms %}
+<h2>{{ _("Terms and conditions") }}</h2>
+{{ terms }} {% endif %}
+
+<p style="margin-top: 18px">{{ closing|e }}</p>
+<table class="signatures">
+  <tr>
+    {% for who, name in [(_("For {0}").format(company), ""), (_("Accepted by"),
+    doc.applicant_name or "")] %}
+    <td>
+      <div class="sig-head">{{ who|e }}</div>
+      <table class="facts">
+        <tr>
+          <th>{{ _("Name") }}</th>
+          <td>{{ name|e }}</td>
+        </tr>
+        <tr>
+          <th style="padding: 14px 16px 14px 0">{{ _("Signature") }}</th>
+          <td></td>
+        </tr>
+        <tr>
+          <th>{{ _("Date") }}</th>
+          <td></td>
+        </tr>
+      </table>
+    </td>
+    {% endfor %}
+  </tr>
+</table>
+{% endblock %}

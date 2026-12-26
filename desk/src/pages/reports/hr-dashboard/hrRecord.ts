@@ -95,6 +95,45 @@ export function recordRoute(
   return { name: "HrRecord", params: { doctype, name }, query };
 }
 
+/** The records from an application to a job offer, whose pages lead to each other. */
+export const HIRING_DOCTYPES = new Set([
+  "Job Applicant",
+  "Interview",
+  "Job Offer",
+]);
+
+/** An applicant's interview, as get_applicant_hiring gives it. */
+export type ApplicantInterview = {
+  name: string;
+  round: string;
+  status: string;
+  scheduled_on: string;
+  from_time: string | null;
+};
+
+/** When an interview is: what scheduling asks and rescheduling changes. */
+export const INTERVIEW_TIMES = ["scheduled_on", "from_time", "to_time"];
+
+/**
+ * How it is held: online with a link, or offline at a place. TBO Smart's own fields on the
+ * Interview; an ERP site on an older TBO Smart hasn't them, and nothing asks for them.
+ */
+export const INTERVIEW_PLACE = [
+  "tbo_interview_mode",
+  "tbo_meeting_link",
+  "tbo_interview_place",
+];
+
+/** Why an interview's times can't stand, or "" when they can (or aren't both set). */
+export function timesProblem(from: unknown, to: unknown) {
+  const minutes = (time: unknown) => {
+    const [hours, mins] = String(time).split(":").map(Number);
+    return hours * 60 + mins;
+  };
+  if (isEmpty(from) || isEmpty(to) || minutes(to) > minutes(from)) return "";
+  return __("The interview must end after it starts.");
+}
+
 const compiled = new Map<string, Function>();
 
 /**

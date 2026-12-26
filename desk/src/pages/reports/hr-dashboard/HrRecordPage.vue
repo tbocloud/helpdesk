@@ -29,6 +29,16 @@
             </template>
           </Button>
         </Dropdown>
+        <HrHiringActions
+          v-if="hiring"
+          :key="doc.name"
+          :doctype="doctype"
+          :doc="doc"
+          :fields="fields"
+          :editable="editable"
+          :error="error"
+          :save="saveValues"
+        />
         <Button
           v-if="primary"
           size="md"
@@ -129,8 +139,9 @@ import { onBeforeRouteLeave, useRouter } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideEllipsis from "~icons/lucide/ellipsis";
+import HrHiringActions from "./HrHiringActions.vue";
 import HrRecordForm from "./HrRecordForm.vue";
-import { recordRoute, stateOf } from "./hrRecord";
+import { HIRING_DOCTYPES, recordRoute, stateOf } from "./hrRecord";
 import { HR_STEP_KEYS, hrListsOf, hrStageRoute } from "./hrStepRoutes";
 import { useHrRecord } from "./useHrRecord";
 
@@ -154,7 +165,10 @@ const {
   run,
   isNew,
   changed,
+  editable,
+  fields,
   save,
+  saveValues,
   act,
 } = useHrRecord(() => ({
   doctype: props.doctype,
@@ -177,13 +191,6 @@ watch(
 
 const docstatus = computed(() => Number(doc.value.docstatus ?? 0));
 const permissions = computed(() => answer.value?.permissions);
-const editable = computed(
-  () =>
-    !!permissions.value &&
-    ((docstatus.value === 0 && permissions.value.save) ||
-      (docstatus.value === 1 && permissions.value.update))
-);
-
 const title = computed(() => {
   if (isNew.value) return __("New {0}", props.doctype);
   const field = answer.value?.title_field;
@@ -234,6 +241,15 @@ async function saveAs(action: "Save" | "Submit" | "Update") {
   toast.success(done[action]);
   if (wasNew) router.replace(recordRoute(props.doctype, saved.doc.name));
 }
+
+// an applicant's interviews and job offer, and each of those records' next step
+const hiring = computed(
+  () =>
+    HIRING_DOCTYPES.has(props.doctype) &&
+    !!answer.value &&
+    !isNew.value &&
+    !changed.value
+);
 
 // the workflow's actions, and the desk form's buttons (a payroll entry's Get Employees)
 const flowActions = computed(() => [
