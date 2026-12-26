@@ -1045,14 +1045,24 @@ const followUpOf = ref<{
   name: string;
   subject: string;
   client: string | null;
+  project?: string | null;
+  project_name?: string | null;
 } | null>(null);
 
 const editing = ref<MeetingDetail | null>(null);
 
-function scheduleNew(parent: MeetingRow | null) {
+function scheduleNew(parent: MeetingRow | MeetingDetail | null) {
   editing.value = null;
+  // from a meeting's details: the follow-up takes its project too
+  const detail = parent && "project" in parent ? parent : null;
   followUpOf.value = parent
-    ? { name: parent.name, subject: parent.subject, client: parent.client }
+    ? {
+        name: parent.name,
+        subject: parent.subject,
+        client: parent.client,
+        project: detail?.project ?? null,
+        project_name: detail?.project_name ?? null,
+      }
     : null;
   showSchedule.value = true;
 }

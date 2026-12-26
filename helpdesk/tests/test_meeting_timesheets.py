@@ -7,7 +7,7 @@ import frappe
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from helpdesk.api import meetings
-from helpdesk.test_utils import get_meeting_timesheets, make_employee
+from helpdesk.test_utils import get_meeting_timesheets, make_employee, make_project
 from helpdesk.tests.test_meeting_board import BoardCase
 from helpdesk.tests.test_team_meetings import COLLEAGUE, ORGANISER, OTHER
 
@@ -89,7 +89,8 @@ class TestMeetingTimesheets(BoardCase):
         frappe.db.set_value(
             "HD Meeting",
             name,
-            {"reference_doctype": "Task", "reference_name": task.name},
+            # a task's meeting with no project of its own: the task's is used
+            {"reference_doctype": "Task", "reference_name": task.name, "project": None},
         )
         for sheet in get_meeting_timesheets(name):
             frappe.get_doc("Timesheet", sheet.name).cancel()
@@ -121,3 +122,82 @@ class TestMeetingTimesheets(BoardCase):
         self.as_user(ORGANISER[0], meetings.stop_meeting, name)
 
         self.assertEqual(get_meeting_timesheets(name), [])
+
+
+class TestMeetingProject(BoardCase):
+    """Every team meeting is for a project: its timesheets and the tasks from its
+    minutes go there, instead of reading as "No project"."""
+
+    def test_a_meeting_needs_a_project(self):
+        with self.assertRaisesRegex(frappe.ValidationError, "Pick the project"):
+            self.schedule(project=None)
+
+    def test_a_closed_project_is_refused(self):
+        frappe.db.set_value("Project", self.meeting_project, "status", "Completed")
+
+        with self.assertRaisesRegex(frappe.ValidationError, "open project"):
+            self.schedule()
+
+    def test_a_project_the_organiser_cant_see_is_refused(self):
+        hidden = make_project("Someone else's project").name
+
+        with self.assertRaisesRegex(frappe.ValidationError, "not found"):
+            self.schedule(project=hidden)
+
+        offered = {
+            p.name for p in self.as_user(ORGANISER[0], meetings.get_meeting_projects)
+        }
+        self.assertIn(self.meeting_project, offered)
+        self.assertNotIn(hidden, offered)
+
+    def test_its_timesheets_and_minutes_take_the_project(self):
+        name = self.schedule()["name"]
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-5), add_to_date(now, minutes=25))
+        self.as_user(ORGANISER[0], meetings.start_meeting, name)
+
+        minutes = self.as_user(ORGANISER[0], meetings.get_minutes, name)
+        self.assertEqual(minutes["default_project"], self.meeting_project)
+        detail = self.as_user(ORGANISER[0], meetings.get_meeting, name)
+        self.assertEqual(detail["project_name"], "Team meetings")
+
+        self.as_user(ORGANISER[0], meetings.stop_meeting, name)
+        frappe.db.set_value(
+            "HD Meeting", name, "started_at", add_to_date(now, minutes=-35)
+        )
+        for sheet in get_meeting_timesheets(name):
+            frappe.get_doc("Timesheet", sheet.name).cancel()
+        frappe.get_doc("HD Meeting", name).log_timesheets()
+
+        live = [s for s in get_meeting_timesheets(name) if s.docstatus == 1]
+        self.assertTrue(live)
+        self.assertEqual({s.project for s in live}, {self.meeting_project})
+
+    def test_editing_keeps_the_project_unless_another_is_picked(self):
+        name = self.schedule()["name"]
+        other = make_project(
+            "Second project", members=[(ORGANISER[0], "Developer")]
+        ).name
+        values = {
+            "meeting": name,
+            "subject": "Sales review",
+            "starts_on": self.at("10:00"),
+            "ends_on": self.at("10:30"),
+            "attendees": json.dumps([COLLEAGUE[0]]),
+            "meeting_type": "Weekly review",
+            "agenda": "Go through the numbers",
+        }
+
+        self.as_user(ORGANISER[0], meetings.update_team_meeting, **values)
+        self.assertEqual(
+            frappe.db.get_value("HD Meeting", name, "project"), self.meeting_project
+        )
+        self.as_user(
+            ORGANISER[0], meetings.update_team_meeting, project=other, **values
+        )
+        self.assertEqual(frappe.db.get_value("HD Meeting", name, "project"), other)
+
+        # scheduled before projects were asked for: an edit must pick one
+        frappe.db.set_value("HD Meeting", name, "project", None)
+        with self.assertRaisesRegex(frappe.ValidationError, "Pick the project"):
+            self.as_user(ORGANISER[0], meetings.update_team_meeting, **values)

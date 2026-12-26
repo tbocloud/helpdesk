@@ -153,8 +153,10 @@ def _refusal(error: Exception) -> str:
 
 
 def task_project(meeting) -> str | None:
-    """The project the minutes' action items start in (each picks its own): that of the
-    task a meeting is about; none for any other meeting."""
+    """The project the minutes' action items start in (each picks its own): the
+    meeting's own, else that of the task it is about; none for any other meeting."""
+    if meeting.get("project"):
+        return meeting.project
     if meeting.reference_doctype == "Task" and meeting.reference_name:
         return frappe.db.get_value("Task", meeting.reference_name, "project")
     return None

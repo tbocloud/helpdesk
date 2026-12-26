@@ -236,6 +236,8 @@ class TestWhatARoleDoes(CompanyRolesCase):
             "HD Agent", "guest.meeting@company-roles.example", "is_active", 1
         )
         make_meeting_type("Roles check")
+        # a meeting is for a project its organiser is in
+        project = make_project("Roles check project", members=[(ANN, "Developer")]).name
         day = frappe.utils.add_days(frappe.utils.nowdate(), 2)
         frappe.set_user(ANN)
         try:
@@ -246,6 +248,7 @@ class TestWhatARoleDoes(CompanyRolesCase):
                 attendees='["guest.meeting@company-roles.example"]',
                 meeting_type="Roles check",
                 agenda="Christmas celebration",
+                project=project,
             )["name"]
         finally:
             frappe.set_user("Administrator")

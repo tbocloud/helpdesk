@@ -230,6 +230,10 @@ def _create_meeting(
             "ends_on": add_to_date(start, minutes=minutes),
             "reference_doctype": reference.doctype,
             "reference_name": str(reference.name),
+            # a task's meeting is for the task's project; a ticket has none
+            "project": reference.get("project")
+            if reference.doctype == "Task"
+            else None,
             "organizer": teams_meetings.organizer_mailbox(),
             "scheduled_by": frappe.session.user,
             "agenda": (agenda or "").strip(),
@@ -404,6 +408,7 @@ def schedule_team_meeting(
     parent_meeting: str | None = None,
     meeting_link: str | None = None,
     branch: str | None = None,
+    project: str | None = None,
 ) -> dict:
     """An internal meeting, about no ticket or task, with active employees who are
     free then: `attendees` are assigned to it, `requested` are asked and accept or
@@ -415,7 +420,8 @@ def schedule_team_meeting(
     follows up `parent_meeting` takes that meeting's action items as its agenda when
     none is written; any other needs an agenda. A type with branches needs the
     `branch`; the type's (or branch's) approver is asked to approve it, and it can't
-    start until they do."""
+    start until they do. Every team meeting is for a `project`, which its timesheets
+    and the tasks from its minutes take."""
     values, people, asked = _team_meeting_values(
         subject,
         starts_on,
@@ -428,6 +434,7 @@ def schedule_team_meeting(
         customer,
         lead,
         parent_meeting,
+        project,
     )
     _not_in_the_past(values["starts_on"])
     branch, approver = _approval_route(meeting_type, branch)
@@ -485,12 +492,15 @@ def update_team_meeting(
     parent_meeting: str | None = None,
     meeting_link: str | None = None,
     branch: str | None = None,
+    project: str | None = None,
 ) -> dict:
     """The organizer changes a team meeting that hasn't started, as it was scheduled
     (schedule_team_meeting). People added are invited, people removed are told, and
     the others hear of a new time or new details; a Teams meeting is changed in
     Outlook, which sends the attendees the update, and keeps its Teams link. A new
-    time, type or branch asks the approver again (the new one, if it changed)."""
+    time, type or branch asks the approver again (the new one, if it changed). Without
+    a `project` it keeps its own; one scheduled before projects were asked for must
+    pick one."""
     doc = _changeable(meeting)
     require_record(doc, "edit")
     if doc.status != SCHEDULED:
@@ -509,7 +519,9 @@ def update_team_meeting(
         customer,
         lead,
         parent_meeting,
+        project or doc.project,
         exclude=doc.name,
+        own_project=doc.project,
     )
     branch, approver = _approval_route(meeting_type, branch)
     values["branch"] = branch
@@ -533,6 +545,7 @@ def update_team_meeting(
             "lead",
             "join_url",
             "branch",
+            "project",
         )
         if key in values
     )
@@ -620,10 +633,13 @@ def _team_meeting_values(
     customer,
     lead,
     parent_meeting,
+    project,
     exclude: str | None = None,
+    own_project: str | None = None,
 ) -> tuple[dict, list[dict], list[str]]:
     """A team meeting's fields, checked: (values, the people invited, the users only
-    requested). `exclude` is the meeting being changed, which keeps no one busy."""
+    requested). `exclude` is the meeting being changed, which keeps no one busy, and
+    `own_project` its project, kept even once that project has closed."""
     # any time, a past one too (a meeting already held, to record with its minutes)
     start, end = _meeting_times(starts_on, ends_on)
     subject = (subject or "").strip()
@@ -643,6 +659,7 @@ def _team_meeting_values(
         frappe.throw(_("Customer {0} was not found.").format(customer))
     if lead and not customer and not _can_see_lead(lead):
         frappe.throw(_("Lead {0} was not found.").format(lead))
+    _check_meeting_project(project, own_project)
     assigned = _user_list(attendees)
     asked = [u for u in _user_list(requested) if u not in assigned]
     people = _invited_employees(assigned + asked, start, end, exclude)
@@ -656,6 +673,7 @@ def _team_meeting_values(
         "lead": None if customer else lead or None,
         "client": None if customer or lead else (client or "").strip() or None,
         "parent_meeting": parent_meeting or None,
+        "project": project,
         "attendees": [
             {
                 "email": (p.email or "").lower(),
@@ -666,6 +684,57 @@ def _team_meeting_values(
         ],
     }
     return values, people, asked
+
+
+def _check_meeting_project(project: str | None, own_project: str | None = None):
+    """A team meeting is for a project the organizer can see, and an open one, so its
+    timesheets and the tasks from its minutes have a project (none reads as "No
+    project"). A meeting being changed keeps its own project even once it closed."""
+    if not project:
+        frappe.throw(
+            _("Pick the project the meeting is for: its timesheets and tasks go there.")
+        )
+    if not may_use_project(project):
+        frappe.throw(_("Project {0} was not found.").format(project))
+    if project != own_project and frappe.db.get_value(
+        "Project", project, "status"
+    ) not in (None, "", "Open"):
+        frappe.throw(_("Pick an open project: {0} is closed.").format(project))
+
+
+def may_use_project(project: str, user: str | None = None) -> bool:
+    """A meeting (and its action items) can be for a project the user can see, or one
+    they are a member of: someone whose role leaves Projects out still meets about
+    the projects they work on."""
+    user = user or frappe.session.user
+    if not frappe.db.exists("Project", project):
+        return False
+    return frappe.has_permission("Project", "read", doc=project, user=user) or bool(
+        frappe.db.exists(
+            "Project User", {"parenttype": "Project", "parent": project, "user": user}
+        )
+    )
+
+
+@frappe.whitelist()
+@agent_only
+def get_meeting_projects() -> list[dict]:
+    """The projects a meeting and its action items can be for (`may_use_project`):
+    those the user can see and those they are a member of, by name."""
+    fields = ["name", "project_name", "customer", "status"]
+    rows = frappe.get_list("Project", fields=fields, limit_page_length=0)
+    seen = {row.name for row in rows}
+    member_of = frappe.get_all(
+        "Project User",
+        filters={"parenttype": "Project", "user": frappe.session.user},
+        pluck="parent",
+    )
+    extra = [name for name in member_of if name not in seen]
+    if extra:
+        rows += frappe.get_all(
+            "Project", filters={"name": ("in", extra)}, fields=fields
+        )
+    return sorted(rows, key=lambda row: (row.project_name or row.name).lower())
 
 
 def _approval_route(meeting_type: str, branch: str | None):
@@ -1608,6 +1677,9 @@ def _meeting_detail(doc) -> dict:
         "status": doc.status,
         "client": doc.client,
         "customer": doc.customer,
+        "project": doc.project,
+        "project_name": doc.project
+        and frappe.db.get_value("Project", doc.project, "project_name"),
         "lead": doc.lead,
         # starting a meeting with a lead opens its discovery checklist while something is
         # left, as that meeting's round (docs/lead-checklists.md)
@@ -2095,9 +2167,7 @@ def _check_action_projects(items):
     for i, item in enumerate(items, start=1):
         if not item.project:
             frappe.throw(_("Pick the project of action item {0}.").format(i))
-        if not frappe.db.exists("Project", item.project) or not frappe.has_permission(
-            "Project", "read", doc=item.project
-        ):
+        if not may_use_project(item.project):
             frappe.throw(
                 _("Action item {0}: project {1} was not found.").format(i, item.project)
             )

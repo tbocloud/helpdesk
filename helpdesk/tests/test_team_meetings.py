@@ -11,6 +11,7 @@ from helpdesk.api import calendar, meetings
 from helpdesk.test_utils import (
     get_reminder_messages,
     make_meeting,
+    make_project,
     make_tasky_user,
     make_ticket,
 )
@@ -43,6 +44,11 @@ class TeamMeetingCase(FrappeTestCase):
                 }
             ).insert(ignore_permissions=True)
         self.day = add_days(nowdate(), 2)
+        # every team meeting is for a project its people can see
+        self.meeting_project = make_project(
+            "Team meetings",
+            members=[(p[0], "Developer") for p in (ORGANISER, COLLEAGUE, OTHER)],
+        ).name
 
     def at(self, hhmm: str) -> str:
         return f"{self.day} {hhmm}:00"
@@ -58,6 +64,7 @@ class TeamMeetingCase(FrappeTestCase):
                     "attendees": json.dumps([p[0] for p in people]),
                     "meeting_type": MEETING_TYPE,
                     "agenda": "Go through the numbers",
+                    "project": self.meeting_project,
                     **values,
                 }
             )

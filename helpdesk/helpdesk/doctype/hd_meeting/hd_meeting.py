@@ -502,9 +502,9 @@ class HDMeeting(Document):
         return names
 
     def log_timesheet(self, user: str, minutes: int) -> str:
-        """`user`'s Timesheet for the meeting: one time log of `minutes`, on the task
-        it is about (and its project), not billable (a meeting doesn't use up a
-        customer's support hours)."""
+        """`user`'s Timesheet for the meeting: one time log of `minutes`, on the
+        meeting's project (else that of the task it is about) and its task, not
+        billable (a meeting doesn't use up a customer's support hours)."""
         task = self.reference_name if self.reference_doctype == "Task" else None
         sheet = frappe.get_doc(
             {
@@ -516,8 +516,8 @@ class HDMeeting(Document):
                     {
                         "meeting": self.name,
                         "task": task,
-                        "project": task
-                        and frappe.db.get_value("Task", task, "project"),
+                        "project": self.project
+                        or (task and frappe.db.get_value("Task", task, "project")),
                         "from_time": self.started_at,
                         "hours": round(minutes / 60, 2),
                         "description": self.timesheet_description(),

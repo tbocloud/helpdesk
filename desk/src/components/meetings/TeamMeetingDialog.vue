@@ -107,6 +107,34 @@
         {{ __("Set the start and end times: both start at now.") }}
       </p>
 
+      <!-- every team meeting is for a project: its timesheets and the tasks from
+           its minutes go there, instead of reading as "No project" -->
+      <div class="flex flex-col gap-1">
+        <Combobox
+          v-model="form.project"
+          :label="__('Project')"
+          :options="projectOptions"
+          :placeholder="__('Pick a project')"
+          :loading="projects.loading"
+          :empty-text="__('No matching project')"
+          required
+        />
+        <p
+          v-if="projects.error && !projects.data"
+          role="alert"
+          class="text-xs text-danger"
+        >
+          {{ __("Couldn't load the projects.") }}
+        </p>
+        <p v-else class="text-xs text-ink-gray-5">
+          {{
+            __(
+              "The meeting's timesheets and its MOM's tasks go to this project."
+            )
+          }}
+        </p>
+      </div>
+
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div class="flex flex-col gap-1.5">
           <span :id="`${formId}-client`" class="text-xs text-ink-gray-5">
@@ -373,6 +401,7 @@ import { watchDebounced } from "@vueuse/core";
 import {
   Avatar,
   Button,
+  Combobox,
   Dialog,
   FormControl,
   TextInput,
@@ -411,8 +440,14 @@ interface Option {
 }
 
 const props = defineProps<{
-  /** the meeting this one follows up (Schedule follow-up), with its client */
-  parent?: { name: string; subject: string; client?: string | null } | null;
+  /** the meeting this one follows up (Schedule follow-up), with its client and project */
+  parent?: {
+    name: string;
+    subject: string;
+    client?: string | null;
+    project?: string | null;
+    project_name?: string | null;
+  } | null;
   /** a meeting to change instead of a new one */
   meeting?: MeetingDetail | null;
 }>();
@@ -451,6 +486,8 @@ const form = reactive({
   requested: [] as string[],
   client: null as Option | null,
   parent: null as Option | null,
+  /** the project the meeting is for (required) */
+  project: null as string | null,
 });
 const search = ref("");
 
@@ -458,6 +495,42 @@ const ROLE_CHOICES = [
   { requested: false, label: __("Assign") },
   { requested: true, label: __("Request") },
 ];
+
+// --- the project: the projects the organizer can see; the server checks it again ---
+
+interface ProjectRow {
+  name: string;
+  project_name?: string;
+  customer?: string;
+  status?: string;
+}
+
+const projects = createResource({
+  url: "helpdesk.api.meetings.get_meeting_projects",
+  onError() {},
+});
+
+/** the meeting's own project (to show it while the list loads, or once it closed) */
+const ownProject = ref<{ value: string; label: string } | null>(null);
+
+/** Open projects, and the meeting's own even when it has closed since. */
+const projectOptions = computed(() => {
+  const rows = (projects.data ?? []) as ProjectRow[];
+  const options = rows
+    .filter(
+      (p) =>
+        (p.status || "Open") === "Open" || p.name === ownProject.value?.value
+    )
+    .map((p) => ({
+      label: p.project_name || p.name,
+      value: p.name,
+      description: p.customer || p.name,
+    }));
+  const own = ownProject.value;
+  if (own && !options.some((o) => o.value === own.value))
+    options.unshift({ ...own, description: own.value });
+  return options;
+});
 
 // --- the client: a customer, a lead, or a name typed in ---
 
@@ -839,6 +912,7 @@ const canSubmit = computed(
     !!form.subject.trim() &&
     !!form.meetingType &&
     (!branchOptions.value.length || !!form.branch) &&
+    !!form.project &&
     !!form.agenda.trim() &&
     timeIsValid.value &&
     !inPast.value &&
@@ -868,6 +942,14 @@ function reset() {
   form.parent = props.parent
     ? { label: props.parent.subject, value: props.parent.name }
     : null;
+  // a follow-up is for the same project as the meeting it follows
+  form.project = props.parent?.project || null;
+  ownProject.value = props.parent?.project
+    ? {
+        value: props.parent.project,
+        label: props.parent.project_name || props.parent.project,
+      }
+    : null;
   clientQuery.value = parentQuery.value = "";
   search.value = "";
   pendingPeople = [];
@@ -877,6 +959,7 @@ function reset() {
   if (props.meeting) fillFrom(props.meeting);
   clients.fetch();
   parents.fetch();
+  projects.fetch();
   // a type's branches or approver may have changed since the page opened
   meetingTypes.fetch();
 }
@@ -908,6 +991,10 @@ function fillFrom(m: MeetingDetail) {
   form.parent = m.parent
     ? { label: m.parent.subject, value: m.parent.name }
     : null;
+  form.project = m.project || null;
+  ownProject.value = m.project
+    ? { value: m.project, label: m.project_name || m.project }
+    : null;
   pendingPeople = m.attendees.map((a) => ({
     email: a.email.toLowerCase(),
     role: a.role,
@@ -934,6 +1021,7 @@ function submit() {
     requested: JSON.stringify(requested),
     agenda: form.agenda.trim(),
     parent_meeting: form.parent?.value || null,
+    project: form.project,
     meeting_link: showMeetingLink.value ? form.meetingLink.trim() : "",
     ...clientParams(),
   };

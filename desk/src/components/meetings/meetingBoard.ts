@@ -83,6 +83,9 @@ export interface MeetingLink {
 
 export interface MeetingDetail extends MeetingRow {
   agenda: string | null;
+  /** the project its timesheets and the tasks from its minutes go to */
+  project: string | null;
+  project_name: string | null;
   customer: string | null;
   lead: string | null;
   /** which meeting with its lead this is, 1 for the first (docs/lead-checklists.md) */
