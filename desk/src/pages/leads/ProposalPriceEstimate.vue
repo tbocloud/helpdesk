@@ -2,6 +2,14 @@
   <!-- the price before the proposal exists: each module's price by app, the customisations and
        the total; the quotation made on Generate has the final figures (docs/proposals.md) -->
   <div class="flex flex-col gap-4">
+    <ProposalCurrencyField
+      v-if="currencies?.length"
+      :currency="currency"
+      :rate="scoping.exchange_rate || 1"
+      :home="homeCurrency"
+      :currencies="currencies"
+      @change="emit('currency', $event)"
+    />
     <div class="flex flex-col gap-1.5">
       <TabButtons
         class="self-start"
@@ -156,13 +164,16 @@ import { money } from "@/components/invoicing/invoices";
 import { __ } from "@/translation";
 import { TabButtons } from "frappe-ui";
 import { computed } from "vue";
+import ProposalCurrencyField from "./ProposalCurrencyField.vue";
 import ProposalPriceRow from "./ProposalPriceRow.vue";
 import {
   listPrice,
   priceGroups,
   type CatalogueModule,
+  type CurrencyChange,
   type PriceBasis,
   type PriceGroup,
+  type ProposalCurrency,
   type Scoping,
   useTaxName,
 } from "./proposals";
@@ -170,13 +181,17 @@ import {
 const props = defineProps<{
   /** its modules, customisations and branches, and the price basis with its prices */
   scoping: Scoping;
+  /** its list prices in the proposal's currency */
   catalogue: CatalogueModule[];
   /** by Module, the prices typed, by module name; a module not in it takes its list price */
   prices: Record<string, number>;
   /** what the modules other than the mobile app and the website are grouped as */
   mainLabel: string;
-  currency: string;
-  /** the ERP site's branch rate, for branches without a price of their own */
+  /** the ERP company's currency, for a proposal without one of its own */
+  homeCurrency: string;
+  /** what it can be priced in; none hides the choice */
+  currencies?: ProposalCurrency[];
+  /** the ERP site's branch rate in the proposal's currency, for branches without their own */
   branchRate?: number | null;
 }>();
 const taxName = useTaxName();
@@ -184,9 +199,14 @@ const taxName = useTaxName();
 const emit = defineEmits<{
   (e: "update:scoping", value: Scoping): void;
   (e: "update:prices", value: Record<string, number>): void;
+  /** another currency was picked: the page converts everything it holds */
+  (e: "currency", value: CurrencyChange): void;
 }>();
 
-const fmt = (amount: number) => money(amount, props.currency, true);
+const currency = computed(() => props.scoping.currency || props.homeCurrency);
+// a converted price is rarely a whole number
+const fmt = (amount: number) =>
+  money(amount, currency.value, currency.value === props.homeCurrency);
 
 const basisOptions = [
   { label: __("Module"), value: "Module" },

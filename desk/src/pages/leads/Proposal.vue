@@ -400,7 +400,7 @@
                   :catalogue="options?.catalogue || []"
                   :solution-type="proposal.solution_type"
                   :hosting="options?.hosting || []"
-                  :branch-rate="options?.branch_rate"
+                  :branch-rate="branchRate"
                   :disabled="!editable"
                 />
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -487,8 +487,10 @@
                   v-model:prices="modulePrices"
                   :catalogue="priceCatalogue"
                   :main-label="mainAppLabel(proposal.solution_type)"
-                  :currency="options?.currency || 'INR'"
-                  :branch-rate="options?.branch_rate"
+                  :home-currency="options?.currency || 'INR'"
+                  :currencies="options?.currencies"
+                  :branch-rate="branchRate"
+                  @currency="setCurrency"
                 />
               </fieldset>
             </section>
@@ -800,18 +802,22 @@ import ProposalScopingForm from "./ProposalScopingForm.vue";
 import ProposalTimelineField from "./ProposalTimelineField.vue";
 import ProposalTracking from "./ProposalTracking.vue";
 import {
+  convertModules,
   documentType,
   emptyProfile,
   emptyScoping,
   estimatePages,
   fillEmailTemplate,
+  inCurrency,
   mainAppLabel,
   loadProposalOptions,
   proposalOptions,
   proposalTone,
   warnDropped,
+  withCurrency,
   type CatalogueModule,
   type ClientProfile,
+  type CurrencyChange,
   type Proposal,
   type ProposalModule,
   type ProposalOptions,
@@ -852,6 +858,14 @@ const priceOptions = [
   { label: __("Without price"), value: "without" },
 ];
 
+function setCurrency(to: CurrencyChange) {
+  form.scoping = withCurrency(form.scoping, to);
+  form.modules = convertModules(form.modules, to.factor);
+}
+const branchRate = computed(() =>
+  inCurrency(options.value?.branch_rate || 0, form.scoping)
+);
+
 /** The catalogue with each module's price as the proposal has it (an Item's rate, say). */
 const priceCatalogue = computed(
   () =>
@@ -859,8 +873,12 @@ const priceCatalogue = computed(
       ...options.value?.catalogue?.find((c) => c.module_name === m.module_name),
       module_name: m.module_name,
       default_price: m.rate_overridden
-        ? options.value?.catalogue?.find((c) => c.module_name === m.module_name)
-            ?.default_price || 0
+        ? inCurrency(
+            options.value?.catalogue?.find(
+              (c) => c.module_name === m.module_name
+            )?.default_price || 0,
+            form.scoping
+          )
         : m.rate || 0,
     })) as CatalogueModule[]
 );

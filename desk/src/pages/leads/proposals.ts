@@ -298,7 +298,7 @@ export const QUESTIONS = [
   "source_code",
   "architecture",
 ] as const;
-export type Question = (typeof QUESTIONS)[number];
+export type Question = typeof QUESTIONS[number];
 
 export const QUESTION_LABELS: Record<Question, string> = {
   modules: __("Modules"),
@@ -359,6 +359,70 @@ export interface Scoping {
   app_prices: Partial<Record<PriceGroup, number>>;
   /** by Custom, the one price for all the modules; null is their prices added up */
   custom_price: number | null;
+  /** what every price here and on the modules is in; null: the ERP company's currency */
+  currency?: string | null;
+  /** the company currency one unit is worth, fixed by the ERP site when it is picked */
+  exchange_rate?: number | null;
+}
+
+/** A currency proposals can be priced in (enabled in ERPNext). */
+export interface ProposalCurrency {
+  name: string;
+  symbol?: string | null;
+}
+
+export interface CurrencyChange {
+  currency: string;
+  rate: number;
+  /** turns an amount in the currency before into one in this */
+  factor: number;
+}
+
+function times(amount: number, factor: number) {
+  return Math.round(amount * factor * 100) / 100;
+}
+
+/** A company-currency amount (a list price, the branch rate) in the proposal's currency. */
+export function inCurrency(amount: number, scoping: Scoping) {
+  const rate = scoping.exchange_rate || 1;
+  return rate === 1 ? amount : times(amount, 1 / rate);
+}
+
+export function convertPrices<K extends string>(
+  prices: Partial<Record<K, number>>,
+  factor: number
+) {
+  return Object.fromEntries(
+    Object.entries<number | undefined>(prices).map(([key, price]) => [
+      key,
+      times(price || 0, factor),
+    ])
+  ) as Record<K, number>;
+}
+
+/** The scoping in another currency, with the prices typed in it converted. */
+export function withCurrency(scoping: Scoping, to: CurrencyChange): Scoping {
+  const price = (amount?: number | null) =>
+    amount ? times(amount, to.factor) : amount ?? null;
+  return {
+    ...scoping,
+    currency: to.currency,
+    exchange_rate: to.rate,
+    custom_price: price(scoping.custom_price),
+    app_prices: convertPrices(scoping.app_prices, to.factor),
+    branch_rate: price(scoping.branch_rate),
+    customisations: scoping.customisations.map((c) => ({
+      ...c,
+      price: price(c.price),
+    })),
+  };
+}
+
+export function convertModules(
+  modules: ProposalModule[],
+  factor: number
+): ProposalModule[] {
+  return modules.map((m) => ({ ...m, rate: times(m.rate || 0, factor) }));
 }
 
 export interface PaymentMilestone {
@@ -458,6 +522,8 @@ export function emptyScoping(): Scoping {
     price_basis: "Module",
     app_prices: {},
     custom_price: null,
+    currency: null,
+    exchange_rate: null,
   };
 }
 
@@ -718,6 +784,8 @@ export interface ProposalOptions {
   catalogue?: CatalogueModule[];
   /** the ERP site's default currency (older sites don't send it: INR) */
   currency?: string | null;
+  /** what a proposal can be priced in; a site before foreign currencies sends none */
+  currencies?: ProposalCurrency[];
   /** TBO Smart Settings' branch rate (0 or missing: not set) */
   branch_rate?: number | null;
   images?: LibraryImage[];
@@ -746,7 +814,7 @@ export const EMAIL_PLACEHOLDERS = [
   "title",
   "my_name",
 ] as const;
-export type EmailPlaceholder = (typeof EMAIL_PLACEHOLDERS)[number];
+export type EmailPlaceholder = typeof EMAIL_PLACEHOLDERS[number];
 
 /** `{client}` and the rest replaced; anything else in braces stays as typed. */
 export function fillEmailTemplate(
