@@ -460,8 +460,7 @@ Sales Manager or Project Manager (`overview_divisions`); each sees only those co
   open leads, open projects, pending and overdue tasks.
 - **Sales by company** (`DivisionSales.vue`, `division_sales`): **invoiced** revenue
   (2026-12-26: what was invoiced on its salespeople's leads, `leads.invoiced_by_owner`, never
-  the won value typed on the lead) against their revenue targets (invoiced value, else an older
-  won value target), new leads, calls, contacted and follow-ups overdue, and the top
+  the won value typed on the lead) against their invoiced value targets, new leads, calls, contacted and follow-ups overdue, and the top
   salespeople across companies. The ERP site's sales activity (`get_sales_activity`) is read once
   for the whole site (cached per period) and split by who is a member of which company. Amounts
   are in each company's currency; totals in the reporting currency at each company's rate.

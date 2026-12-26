@@ -64,7 +64,7 @@ counts.
 - The employee is enabled and has Presales Executive or Sales User, or is a Company Sales User.
 - At least one criterion, and no name twice (case-insensitive).
 - Every criterion has a target. Numbers can't be below 0, and a percent can't be over 100.
-- A measure fits its value type (`MEASURES`): won value and money collected count towards an
+- A measure fits its value type (`MEASURES`): invoiced value and money collected count towards an
   Amount, the counts towards a Number, the rates towards a Percent. A Text target has none.
 - Assigning to several people checks everyone first and saves nobody's if one can't be given
   targets.
@@ -277,9 +277,8 @@ decrypt), so the reason shows once, on the card, and not as toasts too.
 
 | Measure | Counts (ERP figure) | Formula shown |
 | --- | --- | --- |
-| `won_value` Won value | `totals.won_value`: leads that reached Closed – Won, each at the **won amount** entered when it moved there (required since 2026-11-23, [leads.md](leads.md) *Won amount*), else (leads won before) its latest quotation total, else the deal's amount, else its Sales Orders' total | — |
 | `collected` Money collected | `get_proposal_money` `totals.advances`: payments received against the leads' Sales Orders and their invoices (made from an order or by hand; an advance pulled into an invoice counts once), by posting date (tbocloud/tbo_smart#207) | — |
-| `invoiced` Invoiced value (2026-12-21) | `get_proposal_money` `totals.invoiced`: Sales Invoices (submitted, returns left out) made from the leads' Sales Orders, or made by hand to a lead's deal or to the customer made from the lead (From Lead, 2026-12-21), by posting date, each at its total in the company currency; the lead page's Billing card shows the same invoices per lead ([leads.md](leads.md) *Billing*). An older TBO Smart doesn't send it: nothing to count yet | — |
+| `invoiced` Invoiced value (2026-12-21; since 2026-12-26 in place of the old *Won value* measure, the amount typed at Closed – Won: saved targets that counted it were moved here, past months too, by the patch `won_value_targets_count_invoiced`, except in a target that already counted invoiced value, where the won value row is no longer counted) | `get_proposal_money` `totals.invoiced`: Sales Invoices (submitted, returns left out) made from the leads' Sales Orders, or made by hand to a lead's deal or to the customer made from the lead (From Lead, 2026-12-21), by posting date, each at its total in the company currency; the lead page's Billing card shows the same invoices per lead ([leads.md](leads.md) *Billing*). An older TBO Smart doesn't send it: nothing to count yet | — |
 | `meetings` Meetings held | `totals.meetings`: a MOM submitted, or a lead reaching First / Second / Third Meeting Completed | — |
 | `proposals` Proposals sent | `totals.quotations_sent`: leads a proposal went to, each once | — |
 | `won` Leads won | `totals.won` | — |
@@ -332,7 +331,7 @@ kind *Text, info only*. A number target is never information only.
 
 On the 1st, 11th and 21st of each month at 10:30 (`helpdesk.sales_motivation.send_motivation_mails`,
 cron `30 10 1,11,21 * *` in the site's time zone), everyone with a revenue target that month (an
-Amount criterion counted from `invoiced`, else `won_value`) gets one mail: Monthly Target,
+Amount criterion counted from `invoiced`) gets one mail: Monthly Target,
 Achieved, Pending Target and Days Left (today to the month's end, both counted), and an
 encouragement; once the target is reached, a congratulation instead. Achieved is counted as on
 the Sales targets page (`progress_for`, read as the person). Someone whose figures can't be read

@@ -1165,12 +1165,13 @@ ACTIVITY_SUMS = (
 
 def division_sales(from_date: str | None, to_date: str | None, fresh=0) -> dict:
     """Per company the person may see: what was invoiced on its salespeople's leads
-    (`won_value`, never the won value typed on the lead) against their revenue targets of the period's months and the team's activity (new leads, calls, contacted,
+    (`won_value`, never the won value typed on the lead) against their invoiced value
+    targets of the period's months, and the team's activity (new leads, calls, contacted,
     follow-ups overdue), from the ERP site's salespeople who are the company's members; and
     the best salespeople across the companies. Amounts are in each company's currency, and
     `reporting_*` in the reporting currency at its rate. A site that can't answer is named,
-    never shown as zero. The site's proposal money can't be split by company, so it isn't
-    shown here (docs/companies.md, "Known limits")."""
+    never shown as zero. The site's other proposal money can't be split by company, so it
+    isn't shown here (docs/companies.md, "Known limits")."""
     start, end = period(from_date, to_date)
     meta = divisions_meta(scope(None))
     names = [d.name for d in meta]
@@ -1245,8 +1246,8 @@ def members_of(divisions: list[str]) -> dict[str, set[str]]:
 
 
 def won_targets(divisions: list[str], start, end) -> dict[str, float]:
-    """{company: the revenue targets of its members for the months from `start` to `end`,
-    summed}: each person's invoiced value, else (older targets) their won value. A person in two companies counts in both."""
+    """{company: the invoiced value targets of its members for the months from `start` to
+    `end`, summed}. A person in two companies counts in both."""
     from helpdesk.sales_targets import criteria_of
 
     members = defaultdict(set)
@@ -1263,10 +1264,11 @@ def won_targets(divisions: list[str], start, end) -> dict[str, float]:
         pluck="name",
     ):
         target = frappe.get_doc(TARGET, name)
-        amounts = defaultdict(float)
-        for c in criteria_of(target):
-            amounts[c.get("measure")] += flt(c.get("target"))
-        won = amounts["invoiced"] or amounts["won_value"]
+        won = sum(
+            flt(c.get("target"))
+            for c in criteria_of(target)
+            if c.get("measure") == "invoiced"
+        )
         for division in members[target.employee]:
             out[division] += won
     return dict(out)

@@ -587,11 +587,11 @@ class TestDivisionSalesMoney(DivisionCase):
         card = overview_api.get_division_dashboard("IND", day, day)["card"]
         self.assertIsNone(card["invoiced"])
 
-    def test_targets_are_the_invoiced_ones_else_older_won_value_ones(self):
+    def test_targets_are_the_invoiced_value_ones(self):
         month = self.today.replace(day=1)
         for user, measures in (
-            (ANN, {"invoiced": 900, "won_value": 400}),
-            (CARA, {"won_value": 100}),
+            (ANN, {"invoiced": 900, "collected": 400}),
+            (CARA, {"invoiced": 100}),
         ):
             doc = frappe.new_doc("HD Sales Target")
             doc.update({"employee": user, "month": month})
