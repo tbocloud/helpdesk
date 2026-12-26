@@ -569,6 +569,10 @@ The worker gets the summary and the instructions as `run_context.ticket_chat` (`
 Whatever they say about a ticket in their own chat is copied into the ticket's chat (`thread.mirror`).
 
 **The TBO Copilot panel** (Phase 6) also shows the person's Teams chat with the bot, each message marked "in Teams". What is typed in the panel is not sent to Teams.
+It opens beside the page, not over it: the button in the rail or Ctrl/Cmd+I opens and closes it, its left edge
+sets its width, and both are kept for each person. Where the page would get narrower than 640 px it opens over the
+page. With a ticket open, a message that names no ticket is about that ticket (`send(ticket=…)`, checked with the
+person's own permission); the line above the message box says so and can be closed.
 
 **Questions about a ticket's fix** (testing fixes 6): an answer draws on the run's record (`assistant.run_record`),
 which for an infrastructure run also holds its action (`_run_action`): what was asked, who decided and when, when it

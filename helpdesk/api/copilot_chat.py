@@ -36,8 +36,11 @@ def history(limit: int = 40) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @agent_only
-def send(message: str = "", files: list | str | None = None) -> dict:
-    """A message (and files already uploaded to the person's chat); the chat after Copilot's answer."""
+def send(
+    message: str = "", files: list | str | None = None, ticket: str | None = None
+) -> dict:
+    """A message (and files already uploaded to the person's chat); the chat after Copilot's answer.
+    `ticket` is the one open beside the panel: a message that names none is about it."""
     user = frappe.session.user
     chat = assistant.chat_for(user, CHANNEL)
     names = [
@@ -49,7 +52,7 @@ def send(message: str = "", files: list | str | None = None) -> dict:
         == (assistant.CHAT, chat.name)
     ]
     assistant.receive(
-        user, CHANNEL, message or "", names
+        user, CHANNEL, message or "", names, on_page=ticket
     )  # the replies are kept in the chat
     return history()
 

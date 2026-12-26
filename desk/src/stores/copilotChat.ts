@@ -1,6 +1,8 @@
+import { useAuthStore } from "@/stores/auth";
+import { useStorage } from "@vueuse/core";
 import { createResource, toast } from "frappe-ui";
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { globalStore } from "./globalStore";
 
 export interface CopilotCard {
@@ -36,10 +38,25 @@ export interface CopilotMessage {
   via?: string;
 }
 
+export const PANEL_DEFAULT_WIDTH = 400;
+export const PANEL_MIN_WIDTH = 340;
+export const PANEL_MAX_WIDTH = 720;
+
 /** The Copilot panel: the staff assistant's chat on the web (helpdesk.api.copilot_chat). */
 export const useCopilotChatStore = defineStore("copilotChat", () => {
   const { $socket } = globalStore();
-  const visible = ref(false);
+  // open or closed, and how wide: each person's own, kept over a reload. The keys follow the
+  // signed-in person, like the menu's (stores/sidebar.ts).
+  const auth = useAuthStore();
+  const who = computed(() => auth.userId || "guest");
+  const visible = useStorage(
+    computed(() => `copilot_panel_open:${who.value}`),
+    false
+  );
+  const width = useStorage(
+    computed(() => `copilot_panel_width:${who.value}`),
+    PANEL_DEFAULT_WIDTH
+  );
   const chat = ref("");
   const messages = ref<CopilotMessage[]>([]);
   const busy = ref(false);
@@ -66,10 +83,12 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     }
   }
 
-  function send(message: string, files: string[]) {
+  /** `ticket`: the one open on the page, for a message that names none */
+  function send(message: string, files: string[], ticket = "") {
     return call("helpdesk.api.copilot_chat.send", {
       message,
       files: JSON.stringify(files),
+      ticket,
     });
   }
 
@@ -89,7 +108,6 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
 
   function toggle() {
     visible.value = !visible.value;
-    if (visible.value) history.reload();
   }
 
   // a card sent from the hub (a fix to approve, news, the digest) shows at once
@@ -97,5 +115,5 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     if (visible.value) history.reload();
   });
 
-  return { visible, chat, messages, busy, toggle, send, press, history };
+  return { visible, width, chat, messages, busy, toggle, send, press, history };
 });

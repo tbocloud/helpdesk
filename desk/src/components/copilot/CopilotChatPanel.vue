@@ -1,28 +1,66 @@
 <template>
   <aside
     v-if="store.visible"
-    class="fixed right-0 top-0 z-20 flex h-screen w-full max-w-[380px] flex-col border-l border-outline-gray-2 bg-surface-base shadow-xl"
+    class="flex h-screen flex-col border-l border-outline-gray-2 bg-surface-base"
+    :class="docked ? 'relative shrink-0' : 'fixed right-0 top-0 z-20 shadow-xl'"
+    :style="{ width: `${width}px` }"
     :aria-label="__('TBO Copilot')"
+    @keydown="closeOnShortcut"
   >
+    <!-- the edge between the page and the panel: drag it, or the arrow keys; a double click resets it -->
+    <div
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      :aria-label="__('Panel width')"
+      :aria-valuenow="width"
+      :aria-valuemin="PANEL_MIN_WIDTH"
+      :aria-valuemax="maxWidth"
+      class="absolute inset-y-0 -left-1 z-10 w-2 cursor-ew-resize touch-none bg-brand transition-opacity hover:opacity-50 focus-visible:opacity-70 focus-visible:outline-none"
+      :class="resizing ? 'opacity-70' : 'opacity-0'"
+      @pointerdown="startResize"
+      @dblclick="store.width = PANEL_DEFAULT_WIDTH"
+      @keydown.left.prevent="setWidth(width + 20)"
+      @keydown.right.prevent="setWidth(width - 20)"
+    />
     <header
       class="flex items-center justify-between border-b border-outline-gray-2 px-4 py-2.5"
     >
       <span class="text-lg-medium text-ink-gray-9">{{
         __("TBO Copilot")
       }}</span>
-      <Button variant="ghost" :aria-label="__('Close')" @click="store.toggle()">
-        <template #icon><LucideX class="size-4" /></template>
+      <Button
+        variant="ghost"
+        :tooltip="__('Close ({0})', `${metaIcon} I`)"
+        :aria-label="__('Close')"
+        @click="store.toggle()"
+      >
+        <template #icon><LucidePanelRightClose class="size-4" /></template>
       </Button>
     </header>
 
     <div ref="scroller" class="flex-1 space-y-3 overflow-y-auto px-4 py-3">
-      <p v-if="!store.messages.length" class="text-p-sm text-ink-gray-6">
-        {{
-          __(
-            "Ask about a ticket or task, approve a fix waiting for you, ask for a change, or report new work for a customer with a screenshot. Nothing happens until you press Yes."
-          )
-        }}
-      </p>
+      <div v-if="!store.messages.length" class="space-y-3">
+        <p class="text-p-sm text-ink-gray-6">
+          {{
+            __(
+              "Ask about a ticket or task, approve a fix waiting for you, ask for a change, or report new work for a customer with a screenshot. Nothing happens until you press Yes."
+            )
+          }}
+        </p>
+        <div class="flex flex-col items-start gap-1.5">
+          <Button
+            v-for="question in starters"
+            :key="question"
+            variant="outline"
+            size="sm"
+            :disabled="store.busy"
+            @click="store.send(question, [], pageTicket)"
+          >
+            {{ question }}
+          </Button>
+        </div>
+      </div>
       <div
         v-for="m in store.messages"
         :key="m.name"
@@ -48,6 +86,22 @@
     </div>
 
     <footer class="border-t border-outline-gray-2 p-3">
+      <!-- what "this ticket" means: the ticket open on the page -->
+      <div
+        v-if="pageTicket"
+        class="mb-2 flex w-fit max-w-full items-center gap-1 rounded bg-surface-gray-2 py-0.5 pl-2 pr-0.5 text-sm text-ink-gray-7"
+      >
+        <LucideTicket class="size-3.5 shrink-0" aria-hidden="true" />
+        <span class="truncate">{{ __("About ticket #{0}", pageTicket) }}</span>
+        <button
+          type="button"
+          class="grid size-5 shrink-0 place-items-center rounded hover:bg-surface-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+          :aria-label="__('Do not ask about this ticket')"
+          @click="ignoredTicket = pageTicket"
+        >
+          <LucideX class="size-3" aria-hidden="true" />
+        </button>
+      </div>
       <div v-if="files.length" class="mb-2 flex flex-wrap gap-1">
         <span
           v-for="f in files"
@@ -104,17 +158,114 @@
 
 <script setup lang="ts">
 import CopilotCard from "@/components/copilot/CopilotCard.vue";
-import { useCopilotChatStore } from "@/stores/copilotChat";
+import { useDevice } from "@/composables";
+import { useScreenSize } from "@/composables/screen";
+import { useShortcut } from "@/composables/shortcuts";
+import {
+  PANEL_DEFAULT_WIDTH,
+  PANEL_MAX_WIDTH,
+  PANEL_MIN_WIDTH,
+  useCopilotChatStore,
+} from "@/stores/copilotChat";
+import { useSidebarStore } from "@/stores/sidebar";
 import { __ } from "@/translation";
 import { Button, FileUploader, toast } from "frappe-ui";
-import { nextTick, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
+import LucidePanelRightClose from "~icons/lucide/panel-right-close";
 import LucidePaperclip from "~icons/lucide/paperclip";
+import LucideTicket from "~icons/lucide/ticket";
 import LucideX from "~icons/lucide/x";
 
 const store = useCopilotChatStore();
 const draft = ref("");
 const files = ref<{ name: string; file_name: string }[]>([]);
 const scroller = ref<HTMLElement | null>(null);
+const sidebar = useSidebarStore();
+const route = useRoute();
+const { size } = useScreenSize();
+const { metaIcon, isMac } = useDevice();
+
+// --- beside the page, not over it -----------------------------------------------------------------
+// the page keeps at least this much room; on a narrower window the panel opens over it
+const PAGE_MIN_WIDTH = 640;
+const resizing = ref(false);
+
+const maxWidth = computed(() =>
+  Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, size.width - 80))
+);
+const clamp = (value: number) =>
+  Math.round(Math.min(Math.max(value, PANEL_MIN_WIDTH), maxWidth.value));
+// the saved width is kept as it is; a small window only shows less of it
+const width = computed(() => clamp(store.width));
+const menuWidth = computed(
+  () =>
+    parseFloat(sidebar.width) *
+    parseFloat(getComputedStyle(document.documentElement).fontSize)
+);
+const docked = computed(
+  () => size.width - menuWidth.value - width.value >= PAGE_MIN_WIDTH
+);
+
+function setWidth(value: number) {
+  store.width = clamp(value);
+}
+
+function startResize(event: PointerEvent) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const edge = event.currentTarget as HTMLElement;
+  const from = event.clientX;
+  const start = width.value;
+  resizing.value = true;
+  edge.setPointerCapture(event.pointerId);
+  const move = (e: PointerEvent) => setWidth(start + from - e.clientX);
+  edge.addEventListener("pointermove", move);
+  edge.addEventListener(
+    "lostpointercapture",
+    () => {
+      edge.removeEventListener("pointermove", move);
+      resizing.value = false;
+    },
+    { once: true }
+  );
+}
+
+// what floats at the bottom right (the call box) moves left of the docked panel
+const root = document.documentElement;
+watch(
+  () => (store.visible && docked.value ? width.value : 0),
+  (px) => root.style.setProperty("--copilot-dock", `${px}px`),
+  { immediate: true }
+);
+onUnmounted(() => root.style.removeProperty("--copilot-dock"));
+
+useShortcut({ key: "i", meta: true }, () => store.toggle());
+// shortcuts rest while someone types, so the panel's own message box closes it here
+function closeOnShortcut(event: KeyboardEvent) {
+  const meta = isMac ? event.metaKey : event.ctrlKey;
+  if (!meta || event.shiftKey || event.altKey || event.defaultPrevented) return;
+  if (event.key.toLowerCase() !== "i") return;
+  event.preventDefault();
+  event.stopPropagation();
+  store.toggle();
+}
+
+// --- the ticket open on the page ------------------------------------------------------------------
+const ignoredTicket = ref("");
+const openTicket = computed(() =>
+  route.name === "TicketAgent" ? String(route.params.ticketId || "") : ""
+);
+const pageTicket = computed(() =>
+  openTicket.value === ignoredTicket.value ? "" : openTicket.value
+);
+watch(openTicket, () => (ignoredTicket.value = ""));
+
+const starters = computed(() => [
+  ...(pageTicket.value ? [__("What was done on this ticket?")] : []),
+  __("What is waiting for my decision?"),
+  __("What should I work on today?"),
+]);
 
 // the upload's own refusal (too big, not allowed) instead of a spinner that ends in nothing
 function uploadFailed(error: unknown) {
@@ -130,14 +281,23 @@ async function send() {
   const names = files.value.map((f) => f.name);
   draft.value = "";
   files.value = [];
-  await store.send(text, names);
+  await store.send(text, names, pageTicket.value);
 }
 
+async function toNewest() {
+  await nextTick();
+  scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
+}
+
+watch(() => store.messages.length, toNewest);
+// opened by a press, or already open when the page loads
 watch(
-  () => store.messages.length,
-  async () => {
-    await nextTick();
-    scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
-  }
+  () => store.visible,
+  (visible) => {
+    if (!visible) return;
+    store.history.reload();
+    toNewest();
+  },
+  { immediate: true }
 );
 </script>
