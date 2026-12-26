@@ -8,7 +8,7 @@ import json
 import frappe
 from frappe import _
 
-from helpdesk.copilot import assistant
+from helpdesk.copilot import assistant, today
 from helpdesk.utils import agent_only
 
 CHANNEL = "Web"
@@ -54,6 +54,21 @@ def send(
     assistant.receive(
         user, CHANNEL, message or "", names, on_page=ticket
     )  # the replies are kept in the chat
+    return history()
+
+
+@frappe.whitelist()
+@agent_only
+def get_today() -> list[dict]:
+    """The Today card at the top of the panel: what needs the person now (copilot/today.py)."""
+    return today.items()
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def show_decision(kind: str, name: str) -> dict:
+    """The Today card's button on a decision: its own card, with Approve and Reject, in the chat."""
+    today.show(frappe.session.user, CHANNEL, kind, name)
     return history()
 
 

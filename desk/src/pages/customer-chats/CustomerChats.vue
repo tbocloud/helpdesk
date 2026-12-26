@@ -218,6 +218,16 @@ watch([view, selected], () => {
   });
 });
 watch([view, search], refreshList);
+// a link to a view or a chat, while this page is open (Copilot's Today card)
+watch(
+  () => route.query,
+  (query) => {
+    // the address of the page being opened next is not this one's
+    if (route.name !== "CustomerChats") return;
+    if (query.view) view.value = String(query.view);
+    if (query.c) selected.value = String(query.c);
+  }
+);
 
 const { $socket } = globalStore();
 const refreshSoon = useDebounceFn(refreshList, 700);

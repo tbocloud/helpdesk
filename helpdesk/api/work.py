@@ -423,6 +423,48 @@ def get_my_work(user: str | None = None) -> dict:
     }
 
 
+def get_due_now(user: str) -> dict:
+    """What of `user`'s own open work is late, or due today, by My Work's rules but without its
+    details (Copilot's Today card): {overdue_tasks, tasks_today, overdue_tickets}, oldest first."""
+    today = getdate(nowdate())
+    tasks = frappe.get_list(
+        "Task",
+        filters={
+            "name": assigned_to_filter("Task", user),
+            "status": OPEN_TASK_FILTER,
+        },
+        fields=TASK_FIELDS,
+        order_by="exp_end_date asc",
+        limit_page_length=LIST_LIMIT,
+    )
+    overdue = [t for t in tasks if is_task_overdue(t, t.exp_end_date, today)]
+    late = {t.name for t in overdue}
+    tickets = frappe.get_list(
+        "HD Ticket",
+        filters={
+            "name": assigned_to_filter("HD Ticket", user, finished=False),
+            # paused tickets aren't overdue (_ticket_item)
+            "status_category": "Open",
+            "resolution_by": ("<", now_datetime()),
+        },
+        fields=["name", "subject"],
+        order_by="resolution_by asc",
+        limit_page_length=LIST_LIMIT,
+    )
+    return {
+        "overdue_tasks": overdue,
+        "tasks_today": [
+            t
+            for t in tasks
+            if t.name not in late
+            and t.status not in (ON_HOLD, PENDING_REVIEW)
+            and t.exp_end_date
+            and getdate(t.exp_end_date) == today
+        ],
+        "overdue_tickets": tickets,
+    }
+
+
 def _work_owner(user: str | None) -> str:
     """Whose work My Work shows: the viewer's own, or a team member's for leads and
     managers (anyone's for admins); anyone else asking for another person is refused."""

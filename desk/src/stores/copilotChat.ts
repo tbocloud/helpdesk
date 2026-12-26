@@ -38,6 +38,24 @@ export interface CopilotMessage {
   via?: string;
 }
 
+/** What a line or a button of the Today card opens: a page, or a decision's card in the chat. */
+export interface TodayTarget {
+  to?: string;
+  show?: { kind: string; name: string };
+}
+
+/** One thing that needs the person now (helpdesk/copilot/today.py). */
+export interface TodayItem {
+  key: string;
+  level: "urgent" | "today" | "info";
+  title: string;
+  detail?: string;
+  count: number;
+  lines: (TodayTarget & { text: string })[];
+  more: number;
+  action: TodayTarget & { label: string };
+}
+
 export const PANEL_DEFAULT_WIDTH = 400;
 export const PANEL_MIN_WIDTH = 340;
 export const PANEL_MAX_WIDTH = 720;
@@ -71,6 +89,12 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     onSuccess: apply,
   });
 
+  const today = createResource({
+    url: "helpdesk.api.copilot_chat.get_today",
+    // the chat works without the card; the server logs what failed
+    onError: () => {},
+  });
+
   async function call(url: string, params: Record<string, unknown>) {
     busy.value = true;
     try {
@@ -80,6 +104,8 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
       toast.error(error?.messages?.[0] || "TBO Copilot could not answer");
     } finally {
       busy.value = false;
+      // a decision or a new ticket changes what is waiting
+      today.reload();
     }
   }
 
@@ -106,14 +132,32 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     });
   }
 
+  function showDecision(decision: { kind: string; name: string }) {
+    return call("helpdesk.api.copilot_chat.show_decision", decision);
+  }
+
   function toggle() {
     visible.value = !visible.value;
   }
 
   // a card sent from the hub (a fix to approve, news, the digest) shows at once
   $socket.on("helpdesk:copilot-chat", () => {
-    if (visible.value) history.reload();
+    if (!visible.value) return;
+    history.reload();
+    today.reload();
   });
 
-  return { visible, width, chat, messages, busy, toggle, send, press, history };
+  return {
+    visible,
+    width,
+    chat,
+    messages,
+    busy,
+    toggle,
+    send,
+    press,
+    showDecision,
+    history,
+    today,
+  };
 });

@@ -699,6 +699,14 @@ watch(activeTab, (tab) => {
     query: { ...route.query, tab: tab === "all" ? undefined : tab },
   });
 });
+// a link to a tab, while this page is open (Copilot's Today card)
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (route.name === "MyWork" && TAB_KEYS.includes(tab as Tab))
+      activeTab.value = tab as Tab;
+  }
+);
 
 // tasks opened since the list loaded; the server stops marking them on the next load
 const opened = ref(new Set<string>());
