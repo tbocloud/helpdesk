@@ -1,0 +1,991 @@
+{% extends "helpdesk/templates/portal_base.html" %} {% block robots %}{{ robots
+}}{% endblock %} {% block title %}{{ page_title|e }} · {{ brand_name|e }}{%
+endblock %} {% block head %}
+<meta
+  name="description"
+  content="{{ _('Open jobs at Team Back Office. Read about a job and apply online.') }}"
+/>
+<link
+  href="https://fonts.googleapis.com/css2?family=Marcellus&family=Outfit:wght@400;500;600;700&display=swap"
+  rel="stylesheet"
+/>
+{% if opening %}
+<script type="application/ld+json">
+  {{ job_posting }}
+</script>
+{% endif %} {% endblock %} {% block style %}
+<style>
+  /* teambackoffice.com's look, not the hub's: this page is reached from that website
+     (docs/careers-site.md). Set on body, so it wins over the portal's light and dark. */
+  html[lang] {
+    color-scheme: dark;
+    scroll-behavior: smooth;
+  }
+  body {
+    --brand: #fb991c;
+    --on-brand: #000;
+    --brand-ink: #fb991c;
+    --highlight: #fff;
+    --danger: #ff8f80;
+    --surface: #16171b;
+    --line: rgb(255 255 255 / 0.16);
+    --ink-9: #fff;
+    --ink-8: #fff;
+    --ink-6: #b2b6b8;
+    --display: "Marcellus", serif;
+    background: radial-gradient(
+        60vw 60vh at 108% 55%,
+        rgb(251 153 28 / 0.4),
+        transparent 70%
+      )
+      fixed #000;
+    color: var(--ink-6);
+    font-family: "Outfit", sans-serif;
+    font-size: 16px;
+    line-height: 1.7;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+  a:hover {
+    color: var(--brand);
+  }
+  h1,
+  h2,
+  h3 {
+    margin: 0;
+    font-family: var(--display);
+    font-weight: 400;
+    text-transform: uppercase;
+    color: #fff;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  /* the website's two guide lines, down the whole page */
+  .frame {
+    width: min(1292px, 100% - 24px);
+    margin: 0 auto;
+    border: solid var(--line);
+    border-width: 0 1px;
+  }
+  .pad {
+    padding-inline: clamp(16px, 3vw, 40px);
+  }
+
+  .site-head {
+    border-bottom: 1px solid var(--line);
+  }
+  .site-head .frame {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    min-height: 100px;
+  }
+  .logo {
+    margin-inline: 12px auto;
+  }
+  .logo img {
+    display: block;
+    width: 172px;
+    height: auto;
+  }
+  .site-nav {
+    display: flex;
+    gap: 30px;
+    margin-right: auto;
+  }
+  .site-nav a,
+  .menu nav a {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: #fff;
+  }
+  .site-nav a {
+    padding: 12px 0;
+  }
+  .site-nav a:hover,
+  .site-nav a[aria-current="page"],
+  .menu a[aria-current="page"] {
+    color: var(--brand);
+  }
+  .cta {
+    display: inline-flex;
+    align-items: center;
+    min-height: 50px;
+    padding: 0 32px;
+    background: var(--brand);
+    color: #000;
+    font-weight: 500;
+    text-transform: uppercase;
+  }
+  .cta:hover {
+    background: #fff;
+    color: #000;
+  }
+  .menu {
+    display: none;
+  }
+
+  .crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    text-transform: uppercase;
+  }
+  .crumbs li + li::before {
+    content: "|";
+    margin-right: 12px;
+  }
+  .crumbs [aria-current] {
+    color: #fff;
+  }
+  .label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--brand);
+  }
+  .label::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--brand);
+  }
+
+  /* the list */
+  .hero {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 24px;
+    padding-block: clamp(40px, 7vw, 88px) 32px;
+  }
+  .hero h1 {
+    margin-top: 16px;
+    font-size: clamp(38px, 6.4vw, 80px);
+    line-height: 1.1;
+    letter-spacing: -0.035em;
+  }
+  .hero .lead {
+    margin: 16px 0 0;
+    font-size: 18px;
+  }
+  .circles {
+    display: flex;
+    flex-shrink: 0;
+  }
+  .circles i {
+    width: 84px;
+    height: 84px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+  }
+  .circles i + i {
+    margin-left: -32px;
+    border-color: var(--brand);
+    background: var(--brand);
+  }
+  .photo {
+    display: block;
+    width: 100%;
+    height: clamp(180px, 30vw, 380px);
+    object-fit: cover;
+    object-position: 50% 45%;
+    filter: grayscale(1);
+  }
+  .list {
+    padding-block: 56px 96px;
+  }
+  .list .label {
+    margin-bottom: 24px;
+  }
+  .jobs {
+    display: grid;
+    gap: 20px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .job {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: clamp(24px, 3vw, 40px);
+    border: 1px solid transparent;
+    background: var(--surface);
+  }
+  .job:hover {
+    border-color: var(--brand);
+    color: inherit;
+  }
+  .job h3 {
+    font-size: clamp(24px, 2.6vw, 32px);
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 24px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .facts li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .facts .icon {
+    color: var(--brand);
+  }
+  .go {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: #fff;
+    color: #000;
+  }
+  .go .icon {
+    width: 24px;
+    height: 24px;
+  }
+  .job:hover .go {
+    background: var(--brand);
+  }
+
+  /* one job, and the short notices */
+  .title {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-block: clamp(48px, 7vw, 96px);
+    border-bottom: 1px solid var(--line);
+    text-align: center;
+  }
+  .title h1 {
+    margin-bottom: 16px;
+    font-size: clamp(36px, 5vw, 60px);
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+  }
+  .title .crumbs,
+  .title .facts {
+    justify-content: center;
+  }
+  .title .facts {
+    margin-top: 24px;
+    color: #fff;
+  }
+  .title p {
+    margin: 0;
+  }
+  .title .cta {
+    margin-top: 28px;
+  }
+  .columns > * {
+    min-width: 0;
+    padding-block: 48px;
+  }
+  .columns h2 {
+    font-size: 32px;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+  .description {
+    margin-top: 16px;
+    max-width: 66ch;
+    font-size: 17px;
+    line-height: 1.75;
+    overflow-wrap: anywhere;
+  }
+  .description :is(h1, h2, h3, h4) {
+    margin: 32px 0 8px;
+    font-size: 22px;
+    letter-spacing: 0;
+  }
+  .description :is(ul, ol) {
+    padding-left: 20px;
+  }
+  .description li {
+    margin-bottom: 6px;
+  }
+  .description li::marker {
+    color: var(--brand);
+  }
+  .description a {
+    color: var(--brand);
+    text-decoration: underline;
+  }
+  .description img {
+    max-width: 100%;
+    height: auto;
+  }
+  .dates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px 48px;
+    margin: 40px 0 0;
+    padding-top: 24px;
+    border-top: 1px solid var(--line);
+  }
+  .dates dd {
+    margin: 0;
+    color: #fff;
+  }
+
+  /* the form, as on the website's contact page */
+  #apply {
+    background: var(--surface);
+  }
+  .field {
+    margin-top: 28px;
+  }
+  .field label {
+    display: block;
+    font-family: var(--display);
+    font-size: 20px;
+    line-height: 1.3;
+    text-transform: uppercase;
+    color: #fff;
+  }
+  .optional {
+    font-family: "Outfit", sans-serif;
+    font-size: 14px;
+    text-transform: none;
+    color: var(--ink-6);
+  }
+  .field .input {
+    height: 52px;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid rgb(255 255 255 / 0.45);
+    border-radius: 0;
+    background: none;
+    color: #fff;
+    font-size: 17px;
+  }
+  .field textarea.input {
+    height: auto;
+    min-height: 120px;
+    padding: 12px 0;
+  }
+  .field .input:focus {
+    border-color: var(--brand);
+    outline: 0;
+    box-shadow: 0 1px 0 var(--brand);
+  }
+  .field .input[aria-invalid="true"],
+  .drop:has([aria-invalid="true"]) {
+    border-color: var(--danger);
+  }
+  .drop {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 84px;
+    margin-top: 12px;
+    padding: 12px 20px;
+    border: 1px dashed rgb(255 255 255 / 0.45);
+    line-height: 1.4;
+  }
+  .drop:hover,
+  .drop.over,
+  .drop.chosen {
+    border-color: var(--brand);
+  }
+  .drop.chosen {
+    border-style: solid;
+  }
+  .drop:focus-within {
+    outline: 2px solid var(--highlight);
+    outline-offset: 2px;
+  }
+  /* covers the box, so a click or a dropped file anywhere on it is the input's own */
+  .drop input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .drop .icon {
+    width: 28px;
+    height: 28px;
+    color: var(--brand);
+  }
+  .drop b {
+    display: block;
+    font-weight: 500;
+    color: #fff;
+    overflow-wrap: anywhere;
+  }
+  .drop small {
+    font-size: 14px;
+  }
+  .msg {
+    font-size: 15px;
+  }
+  .trap {
+    position: absolute;
+    left: -9999px;
+  }
+  .send-row {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    margin-top: 28px;
+  }
+  .send-row .msg {
+    flex: 1;
+    margin: 0;
+  }
+  #send {
+    flex-shrink: 0;
+    width: 136px;
+    height: 136px;
+    margin-left: auto;
+    border: 0;
+    border-radius: 50%;
+    background: var(--brand);
+    color: #000;
+    font-family: var(--display);
+    font-size: 22px;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+  #send:hover {
+    background: #fff;
+  }
+  #send:disabled {
+    background: #fff;
+    font-size: 18px;
+    cursor: progress;
+  }
+  .sent .icon {
+    width: 56px;
+    height: 56px;
+    margin-bottom: 20px;
+    color: var(--brand);
+  }
+  .sent p {
+    margin: 12px 0 28px;
+    font-size: 17px;
+  }
+
+  .site-foot {
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .foot-links {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 32px;
+    padding-block: 56px;
+  }
+  .foot-links h2 {
+    margin-bottom: 12px;
+    font-size: 15px;
+    letter-spacing: 0.06em;
+    color: var(--ink-6);
+  }
+  .foot-links ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: #fff;
+  }
+  .foot-links li a {
+    display: inline-block;
+    padding: 5px 0;
+  }
+  .legal {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px 32px;
+    padding-block: 24px;
+    border-top: 1px solid var(--line);
+    font-size: 15px;
+  }
+  .legal span + span a + a {
+    margin-left: 24px;
+  }
+
+  @media (min-width: 960px) {
+    .columns {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: start;
+    }
+    /* the form is already in view beside the job */
+    .title .to-form {
+      display: none;
+    }
+  }
+  @media (max-width: 1199.98px) {
+    .site-nav,
+    .site-head .cta {
+      display: none;
+    }
+    .site-head .frame {
+      min-height: 88px;
+    }
+    .logo img {
+      width: 140px;
+    }
+    .menu {
+      display: block;
+      margin-right: 12px;
+    }
+    .menu summary {
+      display: grid;
+      place-items: center;
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      background: var(--brand);
+      color: #000;
+      cursor: pointer;
+      list-style: none;
+    }
+    .menu summary::-webkit-details-marker {
+      display: none;
+    }
+    .menu summary .icon {
+      width: 24px;
+      height: 24px;
+    }
+    .site-head {
+      position: relative;
+      z-index: 1;
+    }
+    .menu nav {
+      position: absolute;
+      inset: 100% 0 auto;
+      display: grid;
+      padding: 12px 28px 28px;
+      border-block: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .menu nav a {
+      padding: 12px 0;
+    }
+  }
+  @media (max-width: 639.98px) {
+    .circles {
+      display: none;
+    }
+    .go {
+      width: 48px;
+      height: 48px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html[lang] {
+      scroll-behavior: auto;
+    }
+  }
+</style>
+{% endblock %} {% block content %} {% macro icon(name) %}<svg
+  class="icon"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+>
+  {{ { "pin": '
+  <path
+    d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0"
+  />
+  <circle cx="12" cy="10" r="3" />
+  ', "clock": '
+  <circle cx="12" cy="12" r="10" />
+  <path d="M12 6v6l4 2" />
+  ', "money": '
+  <rect width="20" height="12" x="2" y="6" rx="2" />
+  <circle cx="12" cy="12" r="2" />
+  <path d="M6 12h.01M18 12h.01" />
+  ', "team": '
+  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+  <circle cx="9" cy="7" r="4" />
+  <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+  ', "calendar": '
+  <path d="M8 2v4M16 2v4" />
+  <rect width="18" height="18" x="3" y="4" rx="2" />
+  <path d="M3 10h18" />
+  ', "upload": '
+  <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+  <path d="M14 2v4a2 2 0 0 0 2 2h4M12 12v6M15 15l-3-3-3 3" />
+  ', "check": '
+  <circle cx="12" cy="12" r="10" />
+  <path d="m9 12 2 2 4-4" />
+  ', "menu": '
+  <rect width="7" height="7" x="3" y="3" rx="1" />
+  <rect width="7" height="7" x="14" y="3" rx="1" />
+  <rect width="7" height="7" x="14" y="14" rx="1" />
+  <rect width="7" height="7" x="3" y="14" rx="1" />
+  ', "right": '
+  <path d="M5 12h14M12 5l7 7-7 7" />
+  ' }[name] }}</svg
+>{% endmacro %} {% set site = "https://teambackoffice.com" %} {% set nav =
+[(_("Home"), site ~ "/"), (_("About"), site ~ "/about.html"), (_("Services"),
+site ~ "/service.html"), (_("ERPNext"), site ~ "/erpnext.html"),
+(_("Portfolio"), site ~ "/project.html"), (_("Blogs"), site ~ "/blog.html"),
+(_("Careers"), "/careers"), (_("Contact"), site ~ "/contact.html")] %} {% macro
+nav_links() %}{% for label, href in nav %}
+<a
+  href="{{ href }}"
+  aria-current="{{ 'page' if href == '/careers' else 'false' }}"
+  >{{ label }}</a
+>
+{% endfor %}{% endmacro %} {% macro facts(job) %}
+<ul class="facts">
+  {% for name, value in [("team", job.department), ("pin", job.location),
+  ("clock", job.employment_type), ("money", job.salary)] if value %}
+  <li>{{ icon(name) }} {{ value|e }}</li>
+  {% endfor %} {% if job.closes %}
+  <li>{{ icon("calendar") }} {{ _("Apply by {0}").format(job.closes)|e }}</li>
+  {% endif %}
+</ul>
+{% endmacro %}
+<header class="site-head">
+  <div class="frame">
+    <a class="logo" href="{{ site }}/"
+      ><img
+        src="/assets/helpdesk/careers/logo.png"
+        width="191"
+        height="80"
+        alt="Team Back Office International"
+    /></a>
+    <nav class="site-nav" aria-label="{{ _('Website') }}">
+      {{ nav_links() }}
+    </nav>
+    <a class="cta" href="{{ site }}/get-a-proposal.html"
+      >{{ _("Get proposal") }}</a
+    >
+    <details class="menu">
+      <summary aria-label="{{ _('Menu') }}">{{ icon("menu") }}</summary>
+      <nav aria-label="{{ _('Website') }}">{{ nav_links() }}</nav>
+    </details>
+  </div>
+</header>
+
+<main class="frame">
+  {% if state == "list" %}
+  <div class="hero pad">
+    <div>
+      <ul class="crumbs">
+        <li><a href="{{ site }}/">{{ _("Home") }}</a></li>
+        <li aria-current="page">{{ _("Careers") }}</li>
+      </ul>
+      <h1>{{ _("Find your next job with us") }}</h1>
+      {% if openings %}
+      <p class="lead">
+        {{ _("Pick a job to read about it and apply. No account needed.") }}
+      </p>
+      {% endif %}
+    </div>
+    <div class="circles" aria-hidden="true"><i></i><i></i></div>
+  </div>
+  <img
+    class="photo"
+    src="/assets/helpdesk/careers/team.webp"
+    width="1500"
+    height="720"
+    alt="{{ _('Our team at work around an office table') }}"
+  />
+  <section class="list">
+    <h2 class="label pad">{{ _("Open jobs") }}</h2>
+    {% if openings %}
+    <ul class="jobs">
+      {% for job in openings %}
+      <li>
+        <a class="job" href="/careers/{{ job.name|urlencode }}">
+          <div class="grow">
+            <h3>{{ job.title|e }}</h3>
+            {{ facts(job) }}
+          </div>
+          <span class="go">{{ icon("right") }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="pad">
+      {{ _("There are no open jobs right now. Check back later.") }}
+    </p>
+    {% endif %}
+  </section>
+
+  {% elif state == "opening" %}
+  <div class="title pad">
+    <h1>{{ opening.title|e }}</h1>
+    <ul class="crumbs">
+      <li><a href="{{ site }}/">{{ _("Home") }}</a></li>
+      <li><a href="/careers">{{ _("Careers") }}</a></li>
+      <li aria-current="page">{{ opening.title|e }}</li>
+    </ul>
+    {{ facts(opening) }}
+    <a class="cta to-form" href="#apply">{{ _("Apply for this job") }}</a>
+  </div>
+  <div class="columns">
+    <article class="pad">
+      <h2>{{ _("About the job") }}</h2>
+      {% if opening.description %}
+      <!-- cleaned by careers.public_opening -->
+      <div class="description">{{ opening.description }}</div>
+      {% else %}
+      <p>{{ _("No description has been added yet.") }}</p>
+      {% endif %}
+      <dl class="dates">
+        {% for label, value in [(_("Company"), opening.company), (_("Posted"),
+        opening.posted)] if value %}
+        <div>
+          <dt>{{ label }}</dt>
+          <dd>{{ value|e }}</dd>
+        </div>
+        {% endfor %}
+      </dl>
+    </article>
+
+    <section class="pad" id="apply" aria-labelledby="apply-title">
+      <form id="form" novalidate>
+        <h2 id="apply-title">{{ _("Apply for this job") }}</h2>
+        <div class="field">
+          <label for="applicant_name">{{ _("Full name") }}</label>
+          <input
+            class="input"
+            id="applicant_name"
+            autocomplete="name"
+            maxlength="140"
+            required
+          />
+        </div>
+        <div class="field">
+          <label for="email">{{ _("Email") }}</label>
+          <input
+            class="input"
+            id="email"
+            type="email"
+            autocomplete="email"
+            required
+          />
+        </div>
+        <div class="field">
+          <label for="phone"
+            >{{ _("Phone") }}
+            <span class="optional">{{ _("(optional)") }}</span></label
+          >
+          <input class="input" id="phone" type="tel" autocomplete="tel" />
+        </div>
+        <div class="field">
+          <label for="resume">{{ _("CV") }}</label>
+          <div class="drop" id="drop">
+            {{ icon("upload") }}
+            <span class="grow">
+              <b id="resume-name">{{ _("Choose a file or drop it here") }}</b>
+              <small id="resume-hint">{{ _("PDF or Word, up to 5 MB") }}</small>
+            </span>
+            <input
+              id="resume"
+              type="file"
+              accept=".pdf,.doc,.docx"
+              aria-describedby="resume-name resume-hint"
+              required
+            />
+          </div>
+        </div>
+        <div class="field">
+          <label for="cover_letter"
+            >{{ _("Cover letter") }}
+            <span class="optional">{{ _("(optional)") }}</span></label
+          >
+          <textarea class="input" id="cover_letter" maxlength="5000"></textarea>
+        </div>
+        <div class="trap" aria-hidden="true">
+          <label for="website">Website</label>
+          <input id="website" tabindex="-1" autocomplete="off" />
+        </div>
+        <div class="send-row">
+          <p class="msg err" id="error" role="alert"></p>
+          <button
+            id="send"
+            type="submit"
+            aria-label="{{ _('Send application') }}"
+          >
+            {{ _("Send") }}
+          </button>
+        </div>
+      </form>
+      <div class="sent" id="sent" hidden>
+        {{ icon("check") }}
+        <h2 id="sent-title" tabindex="-1">{{ _("Application sent") }}</h2>
+        <p id="sent-text"></p>
+        <a class="cta" href="/careers">{{ _("See other jobs") }}</a>
+      </div>
+    </section>
+  </div>
+
+  {% elif state == "closed" %}
+  <div class="title pad">
+    <h1>{{ _("This job is no longer open") }}</h1>
+    <p>{{ _("It may have been filled or closed.") }}</p>
+    <a class="cta" href="/careers">{{ _("See open jobs") }}</a>
+  </div>
+  {% else %}
+  <div class="title pad">
+    <h1>{{ _("We can't show our jobs right now") }}</h1>
+    <p>{{ _("Try again in a minute.") }}</p>
+    <a class="cta" href="">{{ _("Try again") }}</a>
+  </div>
+  {% endif %}
+</main>
+
+<footer class="site-foot">
+  <div class="frame">
+    <div class="foot-links pad">
+      {% for heading, links in [ (_("Company"), [(_("About"), site ~
+      "/about.html"), (_("Portfolio"), site ~ "/project.html"), (_("Blogs"),
+      site ~ "/blog.html"), (_("Contact"), site ~ "/contact.html")]),
+      (_("Services"), [(_("ERPNext"), site ~ "/erpnext.html"), (_("Digital
+      marketing"), site ~ "/digital-marketing.html"), (_("Web development"),
+      site ~ "/web-development.html"), (_("App development"), site ~
+      "/app-development.html"), (_("Accounting services"), site ~
+      "/accounting-service.html")]), (_("Social media"), [("Instagram",
+      "https://www.instagram.com/team.backoffice/"), ("LinkedIn",
+      "https://www.linkedin.com/company/81356413/"), ("Facebook",
+      "https://www.facebook.com/teambackofficeinternational")]) ] %}
+      <div>
+        <h2>{{ heading }}</h2>
+        <ul>
+          {% for label, href in links %}
+          <li><a href="{{ href }}">{{ label }}</a></li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="legal pad">
+      <span
+        >© {{ frappe.utils.nowdate()[:4] }} TBO Team Back Office International
+        LLP</span
+      >
+      <span
+        ><a href="{{ site }}/terms-condition.html"
+          >{{ _("Terms and conditions") }}</a
+        >
+        <a href="{{ site }}/privacy-policy.html"
+          >{{ _("Privacy policy") }}</a
+        ></span
+      >
+    </div>
+  </div>
+</footer>
+{% endblock %} {% block script %} {% if state == "opening" %}
+<script id="page-data" type="application/json">
+  {{ page_data }}
+</script>
+<script>
+  (function () {
+    const DATA = JSON.parse(document.getElementById("page-data").textContent);
+    const call = portalKit.api("/api/method/helpdesk.api.careers.", DATA.csrf_token);
+    const field = (id) => document.getElementById(id);
+    const send = field("send");
+    const sendLabel = send.textContent;
+
+    // beside its field when it is about one, else under the button
+    function fail(message, id) {
+      if (!id) {
+        field("error").textContent = message;
+        return;
+      }
+      const note = document.createElement("p");
+      note.className = "msg err";
+      note.setAttribute("role", "alert");
+      note.textContent = message;
+      field(id).closest(".field").append(note);
+      field(id).setAttribute("aria-invalid", "true");
+      field(id).focus();
+    }
+
+    function clearErrors(root) {
+      root.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
+      root.querySelectorAll(".field .msg").forEach((el) => el.remove());
+    }
+
+    const drop = field("drop");
+    const emptyName = field("resume-name").textContent;
+    const emptyHint = field("resume-hint").textContent;
+    field("resume").addEventListener("change", () => {
+      const file = field("resume").files[0];
+      clearErrors(drop.parentElement);
+      drop.classList.toggle("chosen", !!file);
+      field("resume-name").textContent = file ? file.name : emptyName;
+      field("resume-hint").textContent = file ? {{ _("Choose another file to replace it")|tojson }} : emptyHint;
+    });
+    for (const [name, over] of [["dragover", true], ["dragleave", false], ["drop", false]])
+      drop.addEventListener(name, () => drop.classList.toggle("over", over));
+
+    function base64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1] || "");
+        reader.onerror = () => reject(new Error({{ _("Couldn't read your CV. Choose it again.")|tojson }}));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    field("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (send.disabled) return;
+      field("error").textContent = "";
+      clearErrors(event.target);
+      const file = field("resume").files[0];
+      if (!field("applicant_name").value.trim()) return fail({{ _("Enter your name.")|tojson }}, "applicant_name");
+      if (!field("email").value.trim() || !field("email").checkValidity())
+        return fail({{ _("Enter a valid email address.")|tojson }}, "email");
+      if (!file) return fail({{ _("Attach your CV.")|tojson }}, "resume");
+      if (file.size > DATA.max_bytes) return fail({{ _("Your CV can be at most 5 MB.")|tojson }}, "resume");
+
+      send.disabled = true;
+      send.textContent = {{ _("Sending…")|tojson }};
+      try {
+        const args = { opening: DATA.opening, resume_name: file.name, resume_base64: await base64(file) };
+        for (const id of ["applicant_name", "email", "phone", "cover_letter", "website"]) args[id] = field(id).value;
+        const answer = await call("apply", args);
+        field("sent-text").textContent = answer.resume_saved
+          ? {{ _("Thank you. We have received your application.")|tojson }}
+          : {{ _("We have received your application, but your CV didn't come through. Keep it ready, as we may ask you for it.")|tojson }};
+        event.target.hidden = true;
+        field("sent").hidden = false;
+        field("apply").setAttribute("aria-labelledby", "sent-title");
+        field("sent-title").focus();
+      } catch (error) {
+        send.disabled = false;
+        send.textContent = sendLabel;
+        fail(error.message);
+      }
+    });
+  })();
+</script>
+{% endif %} {% endblock %}

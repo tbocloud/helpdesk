@@ -299,6 +299,15 @@ async function amend() {
   if (amendment) router.replace(recordRoute(props.doctype, "new"));
 }
 
+// what the public careers site shows (docs/careers-site.md)
+const onCareersSite = computed(
+  () =>
+    props.doctype === "Job Opening" &&
+    !changed.value &&
+    doc.value.status === "Open" &&
+    !!Number(doc.value.publish)
+);
+
 const moreActions = computed(() => {
   const can = permissions.value;
   if (!can || isNew.value) return [];
@@ -307,6 +316,15 @@ const moreActions = computed(() => {
     can.cancel && {
       label: __("Cancel"),
       onClick: () => (confirming.value = "cancel"),
+    },
+    onCareersSite.value && {
+      label: __("View on the careers site"),
+      onClick: () =>
+        window.open(
+          `/careers/${encodeURIComponent(doc.value.name)}`,
+          "_blank",
+          "noopener"
+        ),
     },
     answer.value?.erp_url && {
       label: __("Open on the ERP site"),

@@ -23,6 +23,7 @@ from frappe.utils import (
 )
 
 from helpdesk.api import hr_steps
+from helpdesk.api.careers import forget_openings
 from helpdesk.api.hr_report import (
     HrMonth,
     employee_records,
@@ -109,7 +110,9 @@ def refresh():
 
 
 def forget_parts():
-    """The signed-in person's ERP parts; others' are read again within CACHE_SECONDS."""
+    """The signed-in person's ERP parts; others' are read again within CACHE_SECONDS. The
+    public careers site reads its job openings again too."""
+    forget_openings()
     for part in (*PARTS, "salaries"):
         frappe.cache.delete_value(cache_key(part))
 
