@@ -312,12 +312,17 @@ def as_user(user: str):
 
 
 def receive(
-    user: str, channel: str, text: str, files: list[str] | None = None
+    user: str,
+    channel: str,
+    text: str,
+    files: list[str] | None = None,
+    on_page: str | None = None,
 ) -> list[dict]:
     """A person's message: read what they want and answer, or propose an action to confirm.
 
     `files` are File names the channel already saved (private, attached to the incoming message's
-    chat); they go to a ticket only when the person confirms new work."""
+    chat); they go to a ticket only when the person confirms new work. `on_page` is the ticket open
+    beside the panel."""
     from helpdesk.copilot import colleague, person_memory, suspicious
 
     check_rate(user)
@@ -362,9 +367,10 @@ def receive(
         and not intent.get("ticket")
         and not intent.get("task")
     ):
-        # a reply without a ticket number: the ticket they were just on (Phase 11), else the one
-        # ticket they talked about today (Phase 41; with two, Copilot asks which)
-        guessed = thread.current(user)
+        # a reply without a ticket number: the ticket open on their page, else the one they were
+        # just on (Phase 11), else the one ticket they talked about today (Phase 41; with two,
+        # Copilot asks which)
+        guessed = _ticket_on_page(user, on_page) or thread.current(user)
         if not guessed:
             talked = person_memory.latest(user, "ticket", hours=24)
             if len(talked) == 1 and ticket_name(talked[0]["ref"]):
@@ -834,6 +840,15 @@ def ticket_name(value) -> str | None:
         if frappe.db.exists("HD Ticket", candidate):
             return candidate
     return None
+
+
+def _ticket_on_page(user: str, value) -> str | None:
+    """The ticket the person has open beside the panel, when it is one they may read."""
+    ticket = ticket_name(value)
+    if not ticket:
+        return None
+    with as_user(user):
+        return ticket if frappe.has_permission("HD Ticket", "read", ticket) else None
 
 
 def resolve(user: str, intent: dict, kind: str):

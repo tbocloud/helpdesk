@@ -6,7 +6,7 @@
     v-if="box.open && box.minimised"
     ref="pill"
     type="button"
-    class="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-40 flex min-h-12 max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-full border border-outline-gray-2 bg-surface-base px-4 py-2 text-sm text-ink-gray-9 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight sm:bottom-4 sm:right-4"
+    class="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-40 flex min-h-12 max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-full border border-outline-gray-2 bg-surface-base px-4 py-2 text-sm text-ink-gray-9 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight sm:bottom-4 sm:right-[calc(1rem+var(--copilot-dock,0px))]"
     :aria-label="__('Open the call box: {0}', status.title)"
     @click="expand"
   >
@@ -31,7 +31,7 @@
     tabindex="-1"
     :aria-labelledby="titleId"
     :style="panelStyle"
-    class="fixed inset-x-0 bottom-0 z-40 flex max-h-[90dvh] flex-col rounded-t-2xl border border-outline-gray-2 bg-surface-base pb-[env(safe-area-inset-bottom)] shadow-lg focus-visible:outline-none sm:inset-x-auto sm:bottom-4 sm:right-4 sm:max-h-[calc(100dvh-2rem)] sm:w-96 sm:rounded-xl sm:pb-0"
+    class="fixed inset-x-0 bottom-0 z-40 flex max-h-[90dvh] flex-col rounded-t-2xl border border-outline-gray-2 bg-surface-base pb-[env(safe-area-inset-bottom)] shadow-lg focus-visible:outline-none sm:inset-x-auto sm:bottom-4 sm:right-[calc(1rem+var(--copilot-dock,0px))] sm:max-h-[calc(100dvh-2rem)] sm:w-96 sm:rounded-xl sm:pb-0"
     @keydown.esc.stop="collapse"
   >
     <!-- status in plain words and the timer; on a computer this is also the handle to move the box -->

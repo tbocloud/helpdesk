@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-full min-h-0">
+  <div ref="chatRoot" class="flex h-full min-h-0">
     <div class="flex min-w-0 flex-1 flex-col">
       <!-- header -->
       <div
@@ -225,7 +225,8 @@
     <!-- what the AI gathered, where the user was, the ticket -->
     <aside
       v-if="data"
-      class="hidden w-72 shrink-0 overflow-y-auto border-l border-outline-gray-2 px-4 py-3 lg:block"
+      class="hidden w-72 shrink-0 overflow-y-auto border-l border-outline-gray-2 px-4 py-3"
+      :class="!noInfo && 'lg:block'"
       :aria-label="__('About this chat')"
     >
       <div class="mb-4">
@@ -313,6 +314,7 @@
 </template>
 
 <script setup lang="ts">
+import { useChatInfo } from "@/composables/chatInfo";
 import { globalStore } from "@/stores/globalStore";
 import { __ } from "@/translation";
 import { dateFormat, errorText } from "@/utils";
@@ -372,6 +374,7 @@ type Data = {
   can_send_files: boolean;
 };
 
+const { chatRoot, noInfo } = useChatInfo();
 const props = defineProps<{ name: string }>();
 const emit = defineEmits<{ (e: "back"): void; (e: "changed"): void }>();
 const router = useRouter();

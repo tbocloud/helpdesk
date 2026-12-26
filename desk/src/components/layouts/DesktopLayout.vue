@@ -12,7 +12,7 @@
     </main>
     <Notifications />
     <!-- the staff assistant's panel (Phase 6): the same chat as the TBO Copilot bot in Teams -->
-    <CopilotChatPanel v-if="!isCustomerPortal" />
+    <CopilotChatPanel v-if="!isCustomerPortal && authStore.isAgent" />
     <PendingCalls v-if="authStore.canUseLeads" />
     <CallBox v-if="authStore.canUseLeads" />
   </div>

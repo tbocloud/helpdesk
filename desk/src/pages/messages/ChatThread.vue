@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-full min-h-0">
+  <div ref="chatRoot" class="flex h-full min-h-0">
     <div class="flex min-w-0 flex-1 flex-col">
       <!-- header -->
       <div
@@ -91,7 +91,7 @@
           <!-- the side column, with the lead, shows on wide screens only -->
           <Button
             v-if="purpose?.can_create_lead && !purpose?.lead"
-            class="lg:hidden"
+            :class="!noInfo && 'lg:hidden'"
             :label="__('Create lead')"
             :loading="busy === 'lead'"
             @click="createLead"
@@ -140,7 +140,11 @@
         <span v-if="purpose.mode" class="text-ink-gray-5">
           · {{ __("AI: {0}", modeLabel(purpose.mode)) }}
         </span>
-        <span v-if="purpose.lead" class="text-ink-gray-5 lg:hidden">
+        <span
+          v-if="purpose.lead"
+          class="text-ink-gray-5"
+          :class="!noInfo && 'lg:hidden'"
+        >
           · {{ __("ERP lead {0}", purpose.lead) }}
         </span>
         <Button
@@ -362,7 +366,8 @@
     <!-- context -->
     <aside
       v-if="data"
-      class="hidden w-72 shrink-0 overflow-y-auto border-l border-outline-gray-2 px-4 py-3 lg:block"
+      class="hidden w-72 shrink-0 overflow-y-auto border-l border-outline-gray-2 px-4 py-3"
+      :class="!noInfo && 'lg:block'"
       :aria-label="__('About this chat')"
     >
       <div class="mb-4">
@@ -573,6 +578,7 @@
 </template>
 
 <script setup lang="ts">
+import { useChatInfo } from "@/composables/chatInfo";
 import ChannelChat from "@/components/channel-chat/ChannelChat.vue";
 import ChatComposer from "@/components/channel-chat/ChatComposer.vue";
 import type { ChatMessage } from "@/components/channel-chat/types";
@@ -663,6 +669,7 @@ type Purpose = {
   choices: { name: string; label: string }[];
 };
 
+const { chatRoot, noInfo } = useChatInfo();
 const props = defineProps<{ name: string }>();
 const emit = defineEmits<{ (e: "back"): void; (e: "changed"): void }>();
 const router = useRouter();

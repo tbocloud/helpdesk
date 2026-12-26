@@ -383,6 +383,29 @@ class TestNewWork(AssistantCase):
 
 
 class TestTheWebPanel(AssistantCase):
+    def test_a_question_without_a_number_is_about_the_ticket_on_the_page(self):
+        run, _approval = self.pending_fix()
+        other, _approval = self.pending_fix()
+        frappe.set_user(self.dev)
+        self.intents["what was done?"] = {
+            "intent": "question",
+            "question": "what was done?",
+        }
+        with patch.object(
+            assistant, "answer", return_value=assistant.text_card("done")
+        ) as answer:
+            for on_page in (run, other):
+                copilot_chat.send("what was done?", ticket=on_page.ticket)
+                self.assertEqual(answer.call_args.args[1].name, on_page.name)
+
+    def test_the_ticket_on_the_page_counts_only_when_the_person_may_read_it(self):
+        run, _approval = self.pending_fix()
+        self.assertEqual(assistant._ticket_on_page(self.dev, run.ticket), run.ticket)
+        self.assertIsNone(assistant._ticket_on_page(self.dev, "9999999"))
+        self.assertIsNone(assistant._ticket_on_page(self.dev, ""))
+        with patch.object(frappe, "has_permission", return_value=False):
+            self.assertIsNone(assistant._ticket_on_page(self.dev, run.ticket))
+
     def test_send_press_and_history(self):
         _run, approval = self.pending_fix()
         frappe.set_user(self.dev)
