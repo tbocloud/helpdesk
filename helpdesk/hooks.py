@@ -272,6 +272,8 @@ website_route_rules = [
         "from_route": "/helpdesk/<path:app_path>",
         "to_route": "helpdesk",
     },
+    # one job of the public careers site (docs/careers-site.md)
+    {"from_route": "/careers/<opening>", "to_route": "careers"},
 ]
 
 user_invitation = {

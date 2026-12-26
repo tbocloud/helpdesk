@@ -8846,3 +8846,57 @@ def frappe_16_controller_check(doc, ptype, user=None, debug=False) -> bool:
         frappe.call(method, doc=doc, ptype=ptype, user=user)
         for method in reversed(methods)
     )
+
+
+def make_careers_crm():
+    """An ERP site with one published Job Opening for the careers site (helpdesk.api.careers):
+    `get_list` and `call` are mocks that record their calls, and a method in
+    `failing_methods` raises CRMError."""
+    from unittest.mock import MagicMock
+
+    from helpdesk.integrations.crm.client import CRMError
+
+    crm = FakeCRM()
+    crm.hr_rows["Job Opening"] = [
+        {
+            "name": "HR-OPN-CAREERS",
+            "job_title": "Graphic designer",
+            "company": "TBO India",
+            "department": "DIGITAL MARKETING - IND",
+            "employment_type": "Full-time",
+            "location": "Kozhikode",
+            "description": "<p>Design posters</p><script>alert(1)</script>",
+            "posted_on": "2026-12-19 10:34:09",
+            "closes_on": None,
+            "currency": "INR",
+            "lower_range": 20000,
+            "upper_range": 30000,
+            "salary_per": "Month",
+            "publish_salary_range": 0,
+        }
+    ]
+    crm.failing_methods = set()
+
+    def answer(method, post=False, **params):
+        if method in crm.failing_methods:
+            raise CRMError("refused")
+        return {"name": "applicant"}
+
+    crm.get_list = MagicMock(side_effect=crm.get_list)
+    crm.get_doc = MagicMock(return_value={"name": "Website Listing"})
+    crm.call = MagicMock(side_effect=answer)
+    return crm
+
+
+def render_careers(opening: str | None = None) -> str:
+    """The careers site's HTML as a visitor gets it: its list, or one opening's page."""
+    from helpdesk.www.careers import get_context
+
+    def visit():
+        # set here: switching the user empties form_dict
+        frappe.local.form_dict = frappe._dict(opening=opening)
+        return frappe.render_template(
+            "helpdesk/www/careers.html", get_context(frappe._dict())
+        )
+
+    return run_as_user("Guest", visit)
