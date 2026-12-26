@@ -5,22 +5,27 @@ preview and its PDF -#} {% extends "helpdesk/templates/signoff/letter_base.html"
   <tr>
     <td style="vertical-align: top">
       {{ _("To") }}<br />
-      <strong>{{ applicant|e }}</strong>
-      {% if doc.applicant_email %}<br />{{ doc.applicant_email|e }}{% endif %}
+      <strong data-field="applicant_name">{{ applicant|e }}</strong>
+      {% if doc.applicant_email %}<br /><span data-field="applicant_email"
+        >{{ doc.applicant_email|e }}</span
+      >{% endif %}
     </td>
     <td style="vertical-align: top; text-align: right">
-      {{ offer_date|e }}{% if doc.name and not doc.__islocal %}<br />{{
-      doc.name|e }}{% endif %}
+      <span data-field="offer_date">{{ offer_date|e }}</span>{% if doc.name and
+      not doc.__islocal %}<br />{{ doc.name|e }}{% endif %}
     </td>
   </tr>
 </table>
 
-<h1>{{ heading|e }}</h1>
+<h1 data-field="designation">{{ heading|e }}</h1>
 {% for sentence in opening %}
-<p>{{ sentence|e }}</p>
+<p data-field="{{ 'company' if loop.index == 2 else '' }}">{{ sentence|e }}</p>
 {% endfor %} {% if facts %}
 <h2>{{ _("Your role") }}</h2>
-<table class="facts">
+<table
+  class="facts"
+  data-field="department grade employment_type branch date_of_joining"
+>
   {% for label, value in facts %}
   <tr>
     <th>{{ label|e }}</th>
@@ -31,9 +36,9 @@ preview and its PDF -#} {% extends "helpdesk/templates/signoff/letter_base.html"
 {% endif %} {% if ctc or components %}
 <h2>{{ _("Compensation") }}</h2>
 {% if ctc %}
-<p>{{ ctc|e }}</p>
+<p data-field="ctc salary_structure currency base variable">{{ ctc|e }}</p>
 {% endif %} {% if components %}
-<table class="list">
+<table class="list" data-field="ctc_breakup">
   <thead>
     <tr>
       <th>{{ _("Component") }}</th>
@@ -54,7 +59,10 @@ preview and its PDF -#} {% extends "helpdesk/templates/signoff/letter_base.html"
 </table>
 {% endif %} {% endif %} {% if policies or leaves %}
 <h2>{{ _("Working with us") }}</h2>
-<table class="facts">
+<table
+  class="facts"
+  data-field="probation_period_days notice_period_during_probation notice_number_of_days working_hours weekly_off_days total_public_holidays leave_policy leave_allocations"
+>
   {% for label, value in policies + leaves %}
   <tr>
     <th>{{ label|e }}</th>
@@ -64,7 +72,7 @@ preview and its PDF -#} {% extends "helpdesk/templates/signoff/letter_base.html"
 </table>
 {% endif %} {% if offer_terms %}
 <h2>{{ _("Terms of the offer") }}</h2>
-<table class="list">
+<table class="list" data-field="offer_terms job_offer_term_template">
   <tbody>
     {% for term, value in offer_terms %}
     <tr>
@@ -75,10 +83,10 @@ preview and its PDF -#} {% extends "helpdesk/templates/signoff/letter_base.html"
   </tbody>
 </table>
 {% endif %} {% if terms %}
-<h2>{{ _("Terms and conditions") }}</h2>
+<h2 data-field="terms select_terms">{{ _("Terms and conditions") }}</h2>
 {{ terms }} {% endif %}
 
-<p style="margin-top: 18px">{{ closing|e }}</p>
+<p style="margin-top: 18px" data-field="offer_valid_till">{{ closing|e }}</p>
 <table class="signatures">
   <tr>
     {% for who, name in [(_("For {0}").format(company), ""), (_("Accepted by"),

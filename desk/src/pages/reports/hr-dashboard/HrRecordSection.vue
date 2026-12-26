@@ -43,6 +43,7 @@
           <template v-if="isShown(field, doc)">
             <HrRecordTable
               v-if="isTable(field)"
+              :data-field="field.fieldname"
               :label="field.label ?? field.fieldname"
               :rows="doc[field.fieldname] ?? []"
               :fields="answer.children[field.options ?? ''] ?? []"
@@ -73,6 +74,7 @@
             />
             <HrRecordField
               v-else
+              :data-field="field.fieldname"
               :model-value="doc[field.fieldname]"
               :field="field"
               :doc="doc"

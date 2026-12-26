@@ -58,6 +58,7 @@
       router.push({ name: 'HrJobOfferLetter', params: { name: doc.name } })
     "
   />
+  <HrOfferEmployeeButton v-if="doctype === 'Job Offer'" :doc="doc" />
 
   <HrScheduleInterviewDialog
     v-if="scheduling"
@@ -82,6 +83,7 @@ import { Button, createResource, dayjs, Dropdown } from "frappe-ui";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import LucideChevronDown from "~icons/lucide/chevron-down";
+import HrOfferEmployeeButton from "./HrOfferEmployeeButton.vue";
 import HrRescheduleDialog from "./HrRescheduleDialog.vue";
 import HrScheduleInterviewDialog from "./HrScheduleInterviewDialog.vue";
 import {

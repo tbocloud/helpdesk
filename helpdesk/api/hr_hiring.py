@@ -97,12 +97,15 @@ def preview_job_offer(doc: dict | str, letter: str | None = None) -> dict:
 def job_offer_pdf(name: str, letter: str | None = None) -> None:
     """The saved offer's letter as a PDF."""
     doc = read_hr_doc("Job Offer", name)["doc"]
-    title = _("Job offer {0} {1}").format(doc.get("applicant_name") or "", name)
-    filename, content = document_file(
-        offer_letter(doc, letter or letter_for(doc)), title
-    )
+    filename, content = offer_file(doc, letter or letter_for(doc))
     kind = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     send_file(content, kind, filename, filename)
+
+
+def offer_file(doc: dict, letter: str) -> tuple[str, bytes]:
+    """(file name, content) of the offer's letter."""
+    title = _("Job offer {0} {1}").format(doc.get("applicant_name") or "", doc["name"])
+    return document_file(offer_letter(doc, letter), title)
 
 
 def letter_for(doc: dict) -> str:
@@ -176,13 +179,11 @@ def standard_letter(doc: dict) -> str:
     joining = date_text(doc.get("date_of_joining"))
     valid_till = date_text(doc.get("offer_valid_till"))
     ctc = money(doc.get("ctc"), doc.get("currency"))
-    opening = [
-        _("Dear {0},").format(applicant),
-        _(
-            "Thank you for your interest in joining us. We are pleased to offer you the "
-            "position of {0} at {1}."
-        ).format(position or "…", company),
-    ]
+    pleased = _(
+        "Thank you for your interest in joining us. We are pleased to offer you the "
+        "position of {0} at {1}."
+    ).format(position or "…", company)
+    opening = [_("Dear {0},").format(applicant), pleased]
     if joining:
         opening.append(_("We would like you to join us on {0}.").format(joining))
     closing = _("To accept this offer, please sign below and return a copy to us.")

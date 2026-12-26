@@ -118,21 +118,29 @@ worded as HR's own offer letter: the clauses are fixed, the offer fills the rest
     </div>
 
     <h1>OFFER LETTER</h1>
-    <p><strong>Employee Name:</strong> {{ applicant|e }}</p>
-    <p><strong>Designation:</strong> {{ position|e }}</p>
-    <p><strong>Offer Date:</strong> {{ offer_date|e }}</p>
-    <p><strong>Date of Joining:</strong> {{ joining|e }}</p>
+    <p data-field="applicant_name">
+      <strong>Employee Name:</strong> {{ applicant|e }}
+    </p>
+    <p data-field="designation">
+      <strong>Designation:</strong> {{ position|e }}
+    </p>
+    <p data-field="offer_date">
+      <strong>Offer Date:</strong> {{ offer_date|e }}
+    </p>
+    <p data-field="date_of_joining">
+      <strong>Date of Joining:</strong> {{ joining|e }}
+    </p>
 
     <p class="dear">Dear {{ applicant|e }},</p>
     <p>
       With reference to your application and subsequent discussions, we are
       pleased to appoint you as <strong>{{ position|e }}</strong> with
-      <strong>{{ company|e }}</strong>, effective from your Date of Joining,
-      subject to the following terms and conditions.
+      <strong data-field="company">{{ company|e }}</strong>, effective from your
+      Date of Joining, subject to the following terms and conditions.
     </p>
 
     <h2>1. Compensation</h2>
-    <p>
+    <p data-field="ctc salary_structure currency base variable">
       Your consolidated monthly salary will be <strong>{{ salary|e }}</strong>,
       payable on or before the 10th of every month, subject to applicable
       deductions and Company policies.
@@ -142,7 +150,7 @@ worded as HR's own offer letter: the clauses are fixed, the offer fills the rest
     {% endif %}
 
     <h2>2. Probation</h2>
-    <p>
+    <p data-field="probation_period_days">
       You will be on probation for <strong>{{ probation|e }}</strong> from your
       Date of Joining. Your performance, conduct, sales achievements and
       suitability will be evaluated before confirmation. The Company reserves
@@ -150,8 +158,10 @@ worded as HR's own offer letter: the clauses are fixed, the offer fills the rest
     </p>
 
     <h2>3. Working hours &amp; reporting</h2>
-    <p><strong>Working Days:</strong> {{ working_days|e }}</p>
-    <p>
+    <p data-field="weekly_off_days">
+      <strong>Working Days:</strong> {{ working_days|e }}
+    </p>
+    <p data-field="working_hours">
       <strong>Working Hours:</strong> 10:00 AM to 6:00 PM, including a one-hour
       lunch break.
     </p>
@@ -409,7 +419,7 @@ worded as HR's own offer letter: the clauses are fixed, the offer fills the rest
 
     <h2>10. Leave</h2>
     <p>After confirmation:</p>
-    <ul>
+    <ul data-field="leave_policy leave_allocations">
       <li>1 Casual Leave per month.</li>
       <li>1 Sick Leave per month.</li>
       <li>
@@ -432,7 +442,7 @@ worded as HR's own offer letter: the clauses are fixed, the offer fills the rest
     </p>
 
     <h2>11. Notice period &amp; termination</h2>
-    <p>
+    <p data-field="notice_number_of_days">
       After confirmation, either party may terminate employment by providing
       <strong
         >{{ notice|e }} working days' written notice or applicable pay in
@@ -447,7 +457,9 @@ worded as HR's own offer letter: the clauses are fixed, the offer fills the rest
     </p>
 
     {% set extra = offer_terms or terms %} {% if extra %}
-    <h2>12. Additional terms</h2>
+    <h2 data-field="offer_terms job_offer_term_template terms select_terms">
+      12. Additional terms
+    </h2>
     {% for term, value in offer_terms %}
     <p style="white-space: pre-line">
       <strong>{{ term|e }}:</strong> {{ value|e }}
@@ -456,7 +468,7 @@ worded as HR's own offer letter: the clauses are fixed, the offer fills the rest
 
     <div class="together">
       <h2>{{ 13 if extra else 12 }}. Acceptance</h2>
-      <p>
+      <p data-field="offer_valid_till">
         Please sign and return a copy of this letter as confirmation of your
         acceptance of the above terms and conditions.{% if valid_till %} This
         offer is valid till {{ valid_till|e }}.{% endif %}
@@ -500,7 +512,7 @@ worded as HR's own offer letter: the clauses are fixed, the offer fills the rest
     {% if components %}
     <div class="together">
       <h2>Salary details</h2>
-      <table>
+      <table data-field="ctc_breakup">
         <tr>
           <th>Component</th>
           <th class="amount">Monthly</th>

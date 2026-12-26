@@ -351,8 +351,9 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   if one is refused, those before it are kept and it stays open with the reason.
 - **Open interview** once there is one; with several, a menu names each (round, date, status).
 - **Reschedule** (an Interview's page, while it is a Pending draft; `HrRescheduleDialog.vue`):
-  a new date and times, and link or place, saved on the interview. HRMS's own reschedule email isn't sent, as it
-  is only sent by its desk button; Settings → Recruitment emails sends **Interview moved**
+  a new date and times, and link or place, saved on the interview (TBO Smart v1.57: HRMS refuses
+  new times in a plain save). HRMS's own reschedule email isn't sent, as it is only sent by its
+  desk button; Settings → Recruitment emails sends **Interview moved**
   ([recruitment-emails.md](recruitment-emails.md)).
 - **Create job offer** once an interview is **Cleared** (on it and on the applicant), or **Open
   job offer** when there is one not rejected or cancelled. The new Job Offer's page opens filled
@@ -365,6 +366,9 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   tabs, `HrRecordForm`'s `cards`), and its letter on the right, redrawn as they change. **Save
   changes**, then **Download PDF**. The form's print settings (letter head, print format) are
   left out here, as the letter uses the hub's letterhead; they are on the offer's own page.
+  Going to a field scrolls the letter to the part it fills, level with the field and tinted, and
+  a redraw keeps it there; the letters' templates name those fields in `data-field`. A field the
+  letter doesn't show leaves it still.
   There are two letters, **Sales** and **Standard**: the page starts on Sales for a designation
   or department with "sales" or "business development" in it (`hr_actions.is_sales_role`), and
   the **Letter** field picks the other. The pick isn't saved on the offer.
@@ -383,6 +387,32 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   an HRMS without those fields gives a shorter letter; pay shows only to who may read it on the
   ERP site. The opening and closing sentences are fixed; the offer's own wording goes in its
   Terms and Conditions.
+
+#### Sending the offer
+
+Asked for on 2026-12-27 (`helpdesk/api/hr_offer_email.py`; buttons in `HrJobOfferLetter.vue`):
+
+- **Mark ready** makes a draft offer read-only and keeps the letter picked; **Reopen**, in the
+  same place, makes it editable again. Meanwhile `save_hr_doc` refuses a change from any hub page.
+  The mark is the hub's (**HD Job Offer Letter**, one per offer): HRMS 16 puts a draft back to
+  "Draft" whatever status it is given, and a submit can't be taken back. The ERP desk doesn't
+  know the mark. HRMS gives the last offer's number again once that offer is deleted, so the mark
+  and the emails are kept with when the offer was made (`offer_created`), and one made later
+  under the same number starts afresh.
+- **Send email**, once it is ready, opens the email (`HrSendOfferDialog.vue`) with the
+  applicant's address, a subject and a message to change; the letter goes as a PDF. Sending
+  submits a draft offer on the ERP site, attaches the PDF to it there, and sets it to
+  "Awaiting Response". The email is only queued once the ERP site took all of that; if it
+  refuses a later step, the offer can be submitted already but nothing is sent, and sending
+  again carries on from there. It is sent from the account in Settings → Recruitment emails, and
+  replies go to that page's address, else to whoever sent it. **Send again** until it is answered.
+- **Sent to the applicant** (`HrOfferEmails.vue`, on the letter page and the Job Offer's page):
+  each email's address, time, sender and subject, and **View sent offer**, the PDF that went,
+  read from the ERP site by those who may read it there.
+- The applicant's answer is the offer's **Status**, the one field that can change after it is
+  sent. **Accepted** shows **Create employee** (`HrOfferEmployeeButton.vue`): a new Employee
+  filled from the offer by TBO Smart (`MAPPERS`, v1.57), then **Open employee** (found by its
+  offer on HRMS 16, by its applicant before it).
 
 ### Stage lists
 

@@ -41,15 +41,31 @@
           size="lg"
         />
         <Button
-          v-if="editable && changed"
+          v-if="open && changed"
           size="md"
           :label="__('Save changes')"
           :loading="saving.loading"
           @click="saveChanges"
         />
+        <!-- read-only while it is ready; a sent offer is submitted and stays so -->
+        <Button
+          v-if="kept.data && editable && isDraft"
+          size="md"
+          :variant="kept.data.ready ? 'subtle' : 'solid'"
+          :label="kept.data.ready ? __('Reopen') : __('Mark ready')"
+          :tooltip="
+            kept.data.ready
+              ? __('Change it again; mark it ready before sending')
+              : changed
+              ? __('Save your changes first')
+              : __('Lock it so it can be sent')
+          "
+          :disabled="changed"
+          :loading="marking.loading"
+          @click="marking.submit()"
+        />
         <Button
           size="md"
-          variant="solid"
           :label="__('Download PDF')"
           :disabled="changed"
           :tooltip="changed ? __('Save your changes first') : undefined"
@@ -60,6 +76,18 @@
             <LucideDownload class="size-4" aria-hidden="true" />
           </template>
         </Button>
+        <Button
+          v-if="canSend"
+          size="md"
+          :variant="sent ? 'subtle' : 'solid'"
+          :label="sent ? __('Send again') : __('Send email')"
+          @click="sendOpen = true"
+        >
+          <template #prefix>
+            <LucideSend class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
+        <HrOfferEmployeeButton v-if="!changed" :doc="doc" />
       </template>
     </LayoutHeader>
 
@@ -92,19 +120,25 @@
               {{ error }}
             </p>
             <p
-              v-if="!editable"
+              v-if="!open"
               class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3 text-p-sm text-ink-gray-7"
             >
               {{
-                __("This offer can't be changed; its letter can be downloaded.")
+                kept.data?.ready && editable
+                  ? __("Ready to send. Reopen it to change anything.")
+                  : __(
+                      "This offer can't be changed; its letter can be downloaded."
+                    )
               }}
             </p>
+            <HrOfferEmails :name="name" />
             <section
               class="rounded-xl border border-outline-gray-2 bg-surface-base p-4 md:p-5"
               :aria-label="__('Letter')"
             >
               <FormControl
-                :model-value="picked || letter.data?.letter"
+                :model-value="chosen || letter.data?.letter"
+                :disabled="!open || !isDraft"
                 type="select"
                 :label="__('Letter')"
                 :options="LETTERS"
@@ -116,7 +150,15 @@
                 @update:model-value="picked = $event"
               />
             </section>
-            <HrRecordForm :answer="form" :doc="doc" :locked="!editable" cards />
+            <!-- a click too: Safari doesn't focus a button that is clicked -->
+            <HrRecordForm
+              :answer="form"
+              :doc="doc"
+              :locked="!open"
+              cards
+              @focusin="follow"
+              @click="follow"
+            />
           </div>
           <section
             class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base xl:sticky xl:top-0"
@@ -136,20 +178,32 @@
               aria-busy="true"
               :aria-label="__('Loading')"
             />
-            <!-- a sandbox runs nothing and keeps the app's styles out; paper is white in dark too.
+            <!-- a sandbox runs nothing (same origin only lets this page scroll it) and keeps the
+                 app's styles out; paper is white in dark too.
                  A new frame each time: a changed srcdoc would add to the history Back goes through -->
             <iframe
               v-if="letter.data"
+              ref="frame"
               :key="page"
               :title="__('Job offer letter')"
-              sandbox=""
+              sandbox="allow-same-origin"
               :srcdoc="page"
               class="h-[80vh] w-full bg-white"
+              @load="drawn"
             />
           </section>
         </div>
       </div>
     </div>
+    <HrSendOfferDialog
+      v-if="sendOpen"
+      v-model:open="sendOpen"
+      :name="name"
+      :draft="kept.data.draft"
+      :submits="isDraft"
+      @sent="reload"
+      @refused="reload"
+    />
   </div>
 </template>
 
@@ -166,7 +220,12 @@ import { onBeforeRouteLeave } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideDownload from "~icons/lucide/download";
+import LucideSend from "~icons/lucide/send";
+import HrOfferEmails from "./HrOfferEmails.vue";
+import HrOfferEmployeeButton from "./HrOfferEmployeeButton.vue";
 import HrRecordForm from "./HrRecordForm.vue";
+import HrSendOfferDialog from "./HrSendOfferDialog.vue";
+import { offerLetter } from "./hrOffer";
 import { recordRoute, stateOf } from "./hrRecord";
 import { useHrRecord } from "./useHrRecord";
 
@@ -180,9 +239,51 @@ const { answer, doc, error, load, saving, changed, editable, save } =
   useHrRecord(() => ({ doctype: "Job Offer", name: props.name }));
 load.fetch();
 
-const state = computed(() =>
-  answer.value ? stateOf(answer.value, doc.value) : null
+const kept = offerLetter(props.name);
+const isDraft = computed(() => Number(doc.value.docstatus ?? 0) === 0);
+/** it can be changed: not while it is ready to send; once sent, only its status */
+const open = computed(
+  () => editable.value && !(isDraft.value && kept.data?.ready)
 );
+const sent = computed(() => !!kept.data?.emails.length);
+const sendOpen = ref(false);
+const canSend = computed(
+  () =>
+    !!kept.data &&
+    editable.value &&
+    !changed.value &&
+    (!isDraft.value || kept.data.ready) &&
+    !["Accepted", "Rejected", "Cancelled"].includes(doc.value.status)
+);
+const marking = createResource({
+  url: "helpdesk.api.hr_offer_email.set_offer_ready",
+  makeParams: () => ({
+    name: props.name,
+    ready: !kept.data.ready,
+    letter: letter.data?.letter,
+  }),
+  onSuccess: () => kept.reload(),
+  onError(e: unknown) {
+    error.value = errorText(e, __("Couldn't change the job offer."));
+  },
+});
+function reload() {
+  load.reload();
+  kept.reload();
+}
+
+const state = computed(() => {
+  if (!answer.value) return null;
+  if (isDraft.value && kept.data?.ready)
+    return { label: __("Ready to send"), theme: "blue" as const };
+  // submitted, the answer says more than "Submitted"
+  if (Number(doc.value.docstatus) === 1 && doc.value.status)
+    return {
+      label: __(doc.value.status),
+      theme: ANSWER_THEMES[doc.value.status] ?? ("blue" as const),
+    };
+  return stateOf(answer.value, doc.value);
+});
 
 /**
  * The offer's form without its print settings and what follows them (HRMS ends the form with
@@ -203,17 +304,23 @@ const form = computed(
     }
 );
 
+const ANSWER_THEMES: Record<string, "green" | "red"> = {
+  Accepted: "green",
+  Rejected: "red",
+  Cancelled: "red",
+};
 const LETTERS = [
   { label: __("Standard"), value: "standard" },
   { label: __("Sales"), value: "sales" },
 ];
-/** the letter picked by hand; until then the hub picks the one for the role */
+/** the letter picked by hand, else the one it was marked ready with; the hub picks by role */
 const picked = ref("");
+const chosen = computed(() => picked.value || kept.data?.letter || "");
 const letter = createResource({
   url: "helpdesk.api.hr_hiring.preview_job_offer",
   makeParams: () => ({
     doc: JSON.stringify(doc.value),
-    letter: picked.value || undefined,
+    letter: chosen.value || undefined,
   }),
 });
 function draw() {
@@ -223,7 +330,7 @@ function draw() {
   letter.fetch().catch(() => {});
 }
 watchDebounced(
-  () => !!answer.value && JSON.stringify(doc.value) + picked.value,
+  () => !!answer.value && JSON.stringify(doc.value) + chosen.value,
   (values) => values && draw(),
   { debounce: 500 }
 );
@@ -231,9 +338,56 @@ watchDebounced(
 const page = computed(() =>
   String(letter.data.html).replace(
     "</head>",
-    "<style>body{padding:32px 28px;overflow-wrap:anywhere}</style></head>"
+    "<style>body{padding:32px 28px;overflow-wrap:anywhere}.editing{background:#fff3c4}</style></head>"
   )
 );
+
+const frame = ref<HTMLIFrameElement | null>(null);
+/** the field being edited, and how far down the letter's frame it sits */
+let editing = { field: "", level: 0 };
+// where the letter was scrolled to, as each drawing is a new frame
+let scrolled = 0;
+
+/** Bring the part of the letter that a field fills level with the field. */
+function follow(event: Event) {
+  const box = (event.target as HTMLElement).closest<HTMLElement>(
+    "[data-field]"
+  );
+  if (!box || !frame.value) return;
+  const { top, height } = frame.value.getBoundingClientRect();
+  const level = box.getBoundingClientRect().top - top;
+  editing = {
+    field: box.dataset.field!,
+    level: Math.min(Math.max(level, 40), height / 2),
+  };
+  showEditing(
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "auto"
+      : "smooth"
+  );
+}
+
+/** The letter's templates name in data-field the offer fields each part comes from. */
+function showEditing(behavior: ScrollBehavior) {
+  const view = frame.value?.contentWindow;
+  if (!view || !editing.field) return;
+  view.document.querySelector(".editing")?.classList.remove("editing");
+  // a field the letter doesn't show leaves it where it is
+  const part = view.document.querySelector(`[data-field~="${editing.field}"]`);
+  if (!part) return;
+  part.classList.add("editing");
+  view.scrollTo({
+    top: view.scrollY + part.getBoundingClientRect().top - editing.level,
+    behavior,
+  });
+}
+
+function drawn() {
+  const view = frame.value!.contentWindow!;
+  view.scrollTo(0, scrolled);
+  view.addEventListener("scroll", () => (scrolled = view.scrollY));
+  showEditing("auto");
+}
 
 async function saveChanges() {
   const saved = await save(
@@ -256,10 +410,10 @@ function download() {
 onBeforeRouteLeave(
   () =>
     !changed.value ||
-    !editable.value ||
+    !open.value ||
     window.confirm(__("Leave without saving your changes?"))
 );
 useEventListener(window, "beforeunload", (event: BeforeUnloadEvent) => {
-  if (changed.value && editable.value) event.preventDefault();
+  if (changed.value && open.value) event.preventDefault();
 });
 </script>

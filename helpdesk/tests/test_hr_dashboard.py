@@ -5,9 +5,9 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_years, get_first_day, getdate, today
 
-from helpdesk.api import hr_actions, hr_dashboard, hr_hiring, hr_leave
+from helpdesk.api import hr_actions, hr_dashboard, hr_hiring, hr_leave, hr_offer_email
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
-from helpdesk.integrations.crm.leads import LeadsNotDeployedError
+from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     FakeCRM,
@@ -829,6 +829,9 @@ class TestHrDashboard(FrappeTestCase):
             self.assertIn(text, html)
         self.assertNotIn("<script", html)
         self.assertNotIn("salary details are provided", html)
+        # the page scrolls the letter to the part a field fills
+        for field in ("applicant_name", "date_of_joining", "probation_period_days"):
+            self.assertIn(f'data-field="{field}"', html)
         # HRMS's own monthly gross, over a twelfth of a CTC that has the employer's share
         self.assertIn(
             "INR 1,50,000/- (Rupees One Lakh Fifty Thousand Only)",
@@ -854,6 +857,112 @@ class TestHrDashboard(FrappeTestCase):
             run_as_user(HR, lambda: hr_hiring.job_offer_pdf("HR-OFF-1"))
         self.assertEqual(frappe.response.filename, "Job offer Asha Rao HR-OFF-1.pdf")
         self.assertIn(b"Asha Rao", frappe.response.filecontent)
+
+    def test_an_offer_is_marked_ready_sent_and_answered(self):
+        name = "HR-OFF-SEND"
+        offer = {
+            "doctype": "Job Offer",
+            "name": name,
+            "docstatus": 0,
+            "status": "Draft",
+            "applicant_name": "Asha Rao",
+            "applicant_email": "asha@example.com",
+            "designation": "Sales Executive",
+            "company": "TBO India",
+        }
+
+        def answer():
+            return {"doc": dict(offer), "permissions": {"save": not offer["docstatus"]}}
+
+        def save(doc, action, **_kwargs):
+            offer.update(doc)
+            if action == "Submit":
+                offer.update(docstatus=1, status="Ready to Send")
+            return answer()
+
+        self.crm.lead_answers.update(
+            get_hr_doc=lambda **_kwargs: answer(),
+            save_hr_doc=save,
+            attach_hr_file={"file_url": "/private/files/offer.pdf"},
+            get_hr_rows={"rows": [{"name": "EMP-1", "job_offer": name}]},
+        )
+
+        def kept():
+            return run_as_user(HR, lambda: hr_offer_email.get_offer_letter(name))
+
+        def send(to="asha@example.com", subject="Job offer"):
+            run_as_user(
+                HR,
+                lambda: hr_offer_email.send_offer(name, to, subject, "Dear <b>\nAsha"),
+            )
+
+        for patcher in (
+            patch("helpdesk.api.hr_offer_email.check_can_send"),
+            patch(
+                "helpdesk.api.hr_hiring.document_file",
+                side_effect=lambda html, title: (f"{title}.pdf", html.encode()),
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        with patch("frappe.sendmail") as sendmail:
+            # not before it is ready
+            self.assertRaises(frappe.ValidationError, send)
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, True, "sales"))
+            self.assertTrue(kept()["ready"])
+            # ready, it can't be changed, until it is reopened
+            with self.assertRaises(frappe.ValidationError):
+                run_as_user(HR, lambda: hr_actions.save_hr_doc(dict(offer)))
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, False))
+            run_as_user(HR, lambda: hr_actions.save_hr_doc(dict(offer)))
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, True))
+            self.assertRaises(
+                frappe.InvalidEmailAddressError, lambda: send(to="not an address")
+            )
+            sendmail.assert_not_called()
+            self.assertEqual(offer["docstatus"], 0)
+
+            send()
+        mail = sendmail.call_args.kwargs
+        self.assertEqual(mail["recipients"], ["asha@example.com"])
+        self.assertEqual(mail["message"], "Dear &lt;b&gt;<br>Asha")
+        self.assertIn(b"INCENTIVE", mail["attachments"][0]["fcontent"].upper())
+        # submitted as it is sent, then awaiting the answer
+        self.assertEqual(
+            (offer["docstatus"], offer["status"]), (1, "Awaiting Response")
+        )
+        letter = kept()
+        self.assertEqual(
+            [(e["sent_to"], e["file_url"]) for e in letter["emails"]],
+            [("asha@example.com", "/private/files/offer.pdf")],
+        )
+        self.assertIsNone(letter["employee"])
+        # a sent offer can't be reopened
+        with self.assertRaises(frappe.ValidationError):
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, False))
+
+        offer["status"] = "Accepted"
+        self.assertEqual(kept()["employee"], "EMP-1")
+        # an older HRMS links the employee to the applicant only
+        offer["job_applicant"] = "asha@example.com"
+        self.crm.lead_answers["get_hr_rows"] = {
+            "rows": [
+                {"name": "EMP-0", "job_applicant": None},
+                {"name": "EMP-2", "job_applicant": "asha@example.com"},
+            ]
+        }
+        self.assertEqual(kept()["employee"], "EMP-2")
+        self.assertRaises(frappe.ValidationError, send)
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, lambda: hr_offer_email.get_offer_letter(name))
+
+        # HRMS gives a deleted offer's number to the next one, which starts afresh
+        offer.update(docstatus=0, status="Draft", creation="2026-12-28 10:00:00")
+        self.assertEqual(
+            (kept()["ready"], kept()["letter"], kept()["emails"]), (False, None, [])
+        )
+        run_as_user(HR, lambda: hr_actions.save_hr_doc(dict(offer)))
 
     def test_a_record_page_acts_fetches_and_attaches_through_tbo_smart(self):
         self.crm.lead_answers["act_on_hr_doc"] = {"doctype": "Attendance", "doc": {}}
@@ -931,6 +1040,19 @@ class TestHrDashboard(FrappeTestCase):
             run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
         self.assertIn("for the HR pages", str(raised.exception))
         self.assertNotIn("Leads", str(raised.exception))
+
+    def test_hr_without_an_erp_account_is_told_the_role_to_ask_for(self):
+        def refused(**_kwargs):
+            raise CRMPermissionError("no", 403, f"{HR} is not an enabled user here.")
+
+        self.crm.lead_answers["get_hr_list"] = refused
+        with self.assertRaisesRegex(LeadsError, "HR User role"):
+            run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
+
+        # nor is a missing record a lead
+        self.crm.lead_answers["get_hr_doc"] = CRMError("no", 404, "not found")
+        with self.assertRaisesRegex(LeadsError, "That record"):
+            run_as_user(HR, lambda: hr_actions.get_hr_doc("Job Offer", "HR-OFF-0"))
 
     def test_lists_filter_and_forms_map_through_tbo_smart(self):
         self.crm.lead_answers["get_hr_list"] = {"doctype": "Employee", "rows": []}

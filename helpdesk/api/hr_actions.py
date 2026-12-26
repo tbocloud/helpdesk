@@ -7,14 +7,20 @@ the ERP site's roles, permissions, workflows and validations decide; the hub kee
 but forgets the person's cached HR parts after a change."""
 
 import frappe
-from frappe.utils import today
+from frappe import _
+from frappe.utils import cstr, today
 
-from helpdesk.api.hr_dashboard import HR_API, forget_parts, not_deployed_message
+from helpdesk.api.hr_dashboard import forget_parts, not_deployed_message
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
 from helpdesk.company_roles import require_action
 from helpdesk.divisions import crm_client
-from helpdesk.integrations.crm.leads import LeadsNotDeployedError, call, download
+from helpdesk.integrations.crm.leads import (
+    HR_API,
+    LeadsNotDeployedError,
+    call,
+    download,
+)
 
 
 def hr_call(method: str, post: bool = False, **params):
@@ -150,6 +156,21 @@ def is_sales_role(offer: dict) -> bool:
     return "sales" in role or "business development" in role
 
 
+def check_offer_open(offer: dict):
+    """A job offer marked ready to send stays as it is until it is reopened. A mark left by a
+    deleted offer that had this number doesn't count (hr_offer_email.kept_letter)."""
+    kept = offer.get("name") and frappe.db.get_value(
+        "HD Job Offer Letter", offer["name"], ["ready", "offer_created"], as_dict=True
+    )
+    created = cstr(offer.get("creation"))
+    if kept and kept.ready and created in ("", kept.offer_created):
+        frappe.throw(
+            _(
+                "This job offer is marked ready to send. Reopen it on its letter page to change it."
+            )
+        )
+
+
 @frappe.whitelist(methods=["POST"])
 def save_hr_doc(
     doc: dict | str,
@@ -161,6 +182,8 @@ def save_hr_doc(
     fields allowed on submit); get_hr_doc's answer for it after."""
     doc = frappe.parse_json(doc) if isinstance(doc, str) else doc
     require_action("hr-steps", "edit" if doc.get("name") else "create")
+    if doc.get("doctype") == "Job Offer" and action == "Save":
+        check_offer_open(doc)
     if offers_applicant(doc.get("doctype"), from_doctype):
         # already filled as the page opened
         from_doctype = from_name = None

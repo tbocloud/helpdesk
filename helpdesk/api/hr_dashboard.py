@@ -41,7 +41,12 @@ from helpdesk.api.performance import visible_employees
 from helpdesk.chat_notifications import is_enabled as chat_is_on
 from helpdesk.divisions import active_company, crm_client
 from helpdesk.integrations.crm.client import CRMClient, CRMError
-from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError, call
+from helpdesk.integrations.crm.leads import (
+    HR_API,
+    LeadsError,
+    LeadsNotDeployedError,
+    call,
+)
 from helpdesk.team_dashboard import logged_hours
 from helpdesk.work_calendar import is_half_day
 from helpdesk.work_hours import max_hours
@@ -61,8 +66,6 @@ LEVELS = ("Excellent", "Good", "Average", "Needs improvement")
 OPEN_GOAL_DONE = ("Completed", "Archived", "Closed")
 # pay periods on the payroll card's chart
 PAY_PERIODS = 6
-# TBO Smart's HR API on the ERP site (its docs/hub-leads-api.md §2.39)
-HR_API = "tbo_smart.api.hub_hr"
 
 
 # --- the dashboard ------------------------------------------------------------------

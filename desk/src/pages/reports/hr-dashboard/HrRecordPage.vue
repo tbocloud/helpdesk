@@ -95,6 +95,11 @@
               )
             }}
           </p>
+          <HrOfferEmails
+            v-if="doctype === 'Job Offer' && !isNew"
+            :key="doc.name"
+            :name="doc.name"
+          />
           <HrRecordForm :answer="answer" :doc="doc" :locked="!editable" />
           <p class="text-xs leading-relaxed text-ink-gray-6">
             {{
@@ -140,6 +145,7 @@ import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideEllipsis from "~icons/lucide/ellipsis";
 import HrHiringActions from "./HrHiringActions.vue";
+import HrOfferEmails from "./HrOfferEmails.vue";
 import HrRecordForm from "./HrRecordForm.vue";
 import { HIRING_DOCTYPES, recordRoute, stateOf } from "./hrRecord";
 import { HR_STEP_KEYS, hrListsOf, hrStageRoute } from "./hrStepRoutes";
