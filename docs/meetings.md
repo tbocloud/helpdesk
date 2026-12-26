@@ -250,7 +250,9 @@ What its details offer follows its status (`can_delete` and `can_cancel` on each
   deleted", and the staff of its ticket or task get a note. A completed or cancelled one goes
   quietly: nobody is emailed. Either way a meeting about a ticket or task gets a note there,
   its minutes of meeting (HD Meeting Minutes) are deleted with it, and the tasks given from
-  their action items stay (their "Open the meeting" link then opens nothing). The notes about
+  their action items stay (their "Open the meeting" link then opens nothing). Its Timesheets
+  are cancelled (drafts deleted) and their logs no longer point at it (a link, even from a
+  cancelled Timesheet, would stop the delete); their title still names it. The notes about
   the meeting itself (invitations, reminders) are removed, as they would open nothing, and a
   follow-up of it keeps its agenda but no longer follows it. Agent Managers cancel but don't
   delete.
@@ -295,6 +297,20 @@ Only whoever scheduled it, an Agent Manager / System Manager or a Meetings Admin
   **extra time** is what it ran beyond its planned length (end − start as scheduled), shown in
   red ("12 min extra"); a meeting started late but held for its length took none. The details
   show when it was held and its planned length; the MOM prints it (below).
+- **Timesheets** (`HDMeeting.log_timesheets`, on Stop, and when a meeting held in Teams but
+  never started here is completed from its transcript, `meeting_ai_minutes.draft_one`): each
+  person in the meeting gets a submitted Timesheet, "Meeting: <subject>", with one time log
+  from `started_at` for the time it ran to `completed_at`, so its extra time is in. The people
+  are the TBO staff attending (assigned, and requested who accepted; not clients, not the
+  requested who declined) and whoever scheduled it (`staff_users(attending_only=True)`). The
+  log carries `meeting` (Timesheet Detail, a link), the task and project when the meeting is
+  about a task, the description "Meeting, 3:00 PM – 3:45 PM: 45 min (planned 30 min, 15 min
+  extra)", and is **not billable** (a meeting doesn't use up a customer's support hours).
+  The Timesheet's employee is the person's Employee, if they have one (logged without one
+  otherwise), and its owner is them, as reports and permissions take it. Each person once:
+  one already logged for the meeting is skipped. A meeting stopped within a minute logs
+  nothing. One person's Timesheet failing is logged ("Meeting timesheet not created for …")
+  and doesn't stop the meeting or the others; one that won't submit stays a draft.
 
 ## A lead's discovery checklist
 
@@ -463,5 +479,6 @@ busy and free, minutes and the PDF, who views the minutes and the Meetings Admin
 organizer's reminders, the board, action items as tasks in their project);
 `test_meeting_approvals.py` (a type's approver and branches, asking, approving, rejecting,
 answering as admin, asking again on a new time, the types page, time taken and extra time,
-every MOM in one PDF); `test_team_meetings.py` and `test_teams_meetings.py` for scheduling
+every MOM in one PDF); `test_meeting_timesheets.py` (who is logged, the hours with extra
+time, once each, on a task, cancelled on delete); `test_team_meetings.py` and `test_teams_meetings.py` for scheduling
 and Teams.

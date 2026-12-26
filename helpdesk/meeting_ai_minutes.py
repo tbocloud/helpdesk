@@ -160,6 +160,9 @@ def draft_one(name: str):
             completed_at=_teams_time(found[-1].get("endDateTime")) or meeting.ends_on,
         )
     frappe.db.set_value("HD Meeting", name, values, update_modified=False)
+    if values.get("status") == COMPLETED:
+        # completed from its transcript: its people's time is logged as if stopped here
+        frappe.get_doc("HD Meeting", name).log_timesheets()
     _tell_organizer(meeting)
 
 

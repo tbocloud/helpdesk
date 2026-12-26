@@ -366,6 +366,8 @@ def delete_meeting(meeting: str) -> dict:
     # its minutes go with it; the tasks given from their action items stay
     for minutes in frappe.get_all(MINUTES, filters={"meeting": doc.name}, pluck="name"):
         frappe.delete_doc(MINUTES, minutes, ignore_permissions=True, force=True)
+    # its timesheets would keep hours for a meeting that is gone (and block the delete)
+    doc.cancel_timesheets()
     frappe.delete_doc("HD Meeting", doc.name, ignore_permissions=True)
     return {"name": doc.name, "deleted": True, "told": live}
 
@@ -1672,6 +1674,7 @@ def stop_meeting(meeting: str) -> dict:
     doc = _changeable(meeting)
     doc.complete()
     doc.save(ignore_permissions=True)
+    doc.log_timesheets()
     return _meeting_detail(doc)
 
 

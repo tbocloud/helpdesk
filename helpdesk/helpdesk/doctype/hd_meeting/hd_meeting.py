@@ -473,6 +473,128 @@ class HDMeeting(Document):
                 _("Rejected by {0}: {1}").format(get_fullname(me), reason)
             )
 
+    # --- timesheets ---
+
+    def log_timesheets(self) -> list[str]:
+        """Once it is completed, a submitted Timesheet for each person in it (the TBO
+        staff attending, and whoever scheduled it) from its start to its stop, so extra
+        time is in. Once per person: someone already logged for it is skipped. One
+        person's failing is logged and leaves the others' (and the meeting) alone."""
+        if self.status != COMPLETED or not (self.started_at and self.completed_at):
+            return []
+        minutes = _minutes(self.started_at, self.completed_at)
+        if not minutes:
+            return []
+        logged = set(self.timesheet_owners())
+        names = []
+        for user in self.staff_users(attending_only=True):
+            if user in logged:
+                continue
+            frappe.db.savepoint("meeting_timesheet")
+            try:
+                names.append(self.log_timesheet(user, minutes))
+            except Exception:
+                frappe.db.rollback(save_point="meeting_timesheet")
+                frappe.log_error(
+                    title=f"Meeting timesheet not created for {user} ({self.name})",
+                    message=frappe.get_traceback(),
+                )
+        return names
+
+    def log_timesheet(self, user: str, minutes: int) -> str:
+        """`user`'s Timesheet for the meeting: one time log of `minutes`, on the task
+        it is about (and its project), not billable (a meeting doesn't use up a
+        customer's support hours)."""
+        task = self.reference_name if self.reference_doctype == "Task" else None
+        sheet = frappe.get_doc(
+            {
+                "doctype": "Timesheet",
+                # a Data field of 140
+                "title": _("Meeting: {0}").format(self.subject)[:140],
+                "employee": frappe.db.get_value("Employee", {"user_id": user}, "name"),
+                "time_logs": [
+                    {
+                        "meeting": self.name,
+                        "task": task,
+                        "project": task
+                        and frappe.db.get_value("Task", task, "project"),
+                        "from_time": self.started_at,
+                        "hours": round(minutes / 60, 2),
+                        "description": self.timesheet_description(),
+                        "custom_billable": 0,
+                    }
+                ],
+            }
+        )
+        # the meeting's own record of who was in it; their Timesheet role doesn't matter
+        sheet.flags.ignore_permissions = True
+        sheet.insert()
+        # reports and permissions take a timesheet's owner as whose time it is
+        sheet.db_set("owner", user, update_modified=False)
+        frappe.db.savepoint("meeting_timesheet_submit")
+        try:
+            sheet.submit()
+        except Exception:
+            # the draft keeps the time; say why it wasn't submitted
+            frappe.db.rollback(save_point="meeting_timesheet_submit")
+            frappe.log_error(
+                title=f"Timesheet submit failed for {sheet.name}",
+                message=frappe.get_traceback(),
+            )
+        return sheet.name
+
+    def timesheet_description(self) -> str:
+        """ "Meeting, 3:00 PM – 3:45 PM: 45 min (planned 30 min, 15 min extra)"."""
+        times = timing(self)
+        held = _("Meeting, {0} – {1}: {2} min").format(
+            format_datetime(self.started_at, TIME),
+            format_datetime(self.completed_at, TIME),
+            times["actual_minutes"],
+        )
+        if times["extra_minutes"]:
+            return _("{0} (planned {1} min, {2} min extra)").format(
+                held, times["planned_minutes"], times["extra_minutes"]
+            )
+        return held
+
+    def timesheets(self) -> list[dict]:
+        """The Timesheets not cancelled that log time for this meeting."""
+        Log = frappe.qb.DocType("Timesheet Detail")
+        Sheet = frappe.qb.DocType("Timesheet")
+        return (
+            frappe.qb.from_(Log)
+            .join(Sheet)
+            .on(Sheet.name == Log.parent)
+            .select(Sheet.name, Sheet.owner, Sheet.docstatus)
+            .distinct()
+            .where(Log.parenttype == "Timesheet")
+            .where(Log.meeting == self.name)
+            .where(Sheet.docstatus < 2)
+            .run(as_dict=True)
+        )
+
+    def timesheet_owners(self) -> list[str]:
+        return [sheet.owner for sheet in self.timesheets()]
+
+    def cancel_timesheets(self):
+        """A deleted meeting's Timesheets go with it: submitted ones are cancelled,
+        drafts deleted. Their logs then stop pointing at it (a link, even from a
+        cancelled one, stops the delete); their title and description still name it."""
+        for row in self.timesheets():
+            sheet = frappe.get_doc("Timesheet", row.name)
+            sheet.flags.ignore_permissions = True
+            if sheet.docstatus == 1:
+                sheet.cancel()
+            else:
+                sheet.delete(ignore_permissions=True)
+        frappe.db.set_value(
+            "Timesheet Detail",
+            {"parenttype": "Timesheet", "meeting": self.name},
+            "meeting",
+            None,
+            update_modified=False,
+        )
+
     # --- notes and reminders ---
 
     def note_on_reference(self, text: str):
