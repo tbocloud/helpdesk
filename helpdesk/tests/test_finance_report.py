@@ -102,7 +102,7 @@ class TestFinanceReport(FrappeTestCase):
             [card["key"] for card in data["review"]],
             ["revenue", "receivables", "spending", "cash"],
         )
-        rate = review["revenue"]["rows"]["Collected of the month's invoicing"]
+        rate = review["revenue"]["rows"]["Collected of the period's invoicing"]
         self.assertEqual((rate["value"], rate["tone"]), ("50%", "danger"))
         self.assertIn("Only 50%", review["revenue"]["note"])
         very_late = review["receivables"]["rows"]["Owed for more than 90 days"]
@@ -184,3 +184,42 @@ class TestFinanceReport(FrappeTestCase):
         with patch.object(report, "active_division", return_value=None):
             data = report.get_report("2026-11")
         self.assertEqual((data["division"], data["all_divisions"]), (None, True))
+
+    def test_a_custom_range_is_set_against_as_many_days_before(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        data = report.get_report(from_date="2026-11-01", to_date="2026-11-15")
+        calls = [
+            (p["from_date"], p["to_date"])
+            for name, _post, p in self.crm.lead_calls
+            if name == "get_finance_report"
+        ]
+        self.assertEqual(
+            calls, [("2026-11-01", "2026-11-15"), ("2026-10-17", "2026-10-31")]
+        )
+        self.assertTrue(data["custom"])
+        self.assertEqual(
+            (data["label"], data["previous_label"]),
+            ("1 Nov – 15 Nov 2026", "17 Oct – 31 Oct 2026"),
+        )
+        # the ERP's budget is a month's: the range gets its share by days
+        [travel] = data["expenses"]["by_category"]
+        self.assertEqual(travel["budget"], round(900 * 15 / (365.25 / 12), 2))
+
+    def test_a_custom_range_must_be_whole_and_in_order(self):
+        for dates in (
+            {"from_date": "2026-11-01"},
+            {"from_date": "2026-11-15", "to_date": "2026-11-01"},
+            {"from_date": "2025-01-01", "to_date": "2026-11-01"},
+        ):
+            with self.assertRaises(frappe.ValidationError):
+                report.get_report(**dates)
+
+    def test_the_pdf_follows_a_custom_range(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        with patch.object(report.slides, "send_deck") as send:
+            report.export_pdf(from_date="2026-11-01", to_date="2026-11-15")
+        deck, title, filename = send.call_args.args
+        self.assertEqual(filename, "finance-report-2026-11-01-to-2026-11-15")
+        html = render_deck(deck, title)
+        self.assertIn("1 Nov – 15 Nov 2026", html)
+        self.assertIn("in the previous period", html)

@@ -64,6 +64,9 @@ class TestWhoSeesWhat(LeadCopyCase):
             (False, [], True),
         )
         self.assertTrue(detail["copied_at"])
+        self.assertFalse(detail["lead"]["assigned_to_me"])
+        given = lead_mirror_read.lead_copy(BOB, "L-3")
+        self.assertTrue(given["lead"]["assigned_to_me"])
         self.assertIsNone(lead_mirror_read.lead_copy(BOB, "L-1"))
         self.assertIsNone(lead_mirror_read.lead_copy(ANN, "L-404"))
 
@@ -75,6 +78,8 @@ class TestTheListFromTheCopy(LeadCopyCase):
         self.assertEqual(self.listed(ANN, owner=[BOB, HEAD]), ["L-2"])
         self.assertEqual(self.listed(ANN, department='["Growth"]'), ["L-4"])
         self.assertEqual(self.listed(ANN, mine=True), ["L-1", "L-3", "L-4"])
+        # the ones assigned to them are theirs too
+        self.assertEqual(self.listed(BOB, mine=True), ["L-2", "L-3"])
         page = lead_mirror_read.list_copy(ANN, start=1, page_length=2)
         self.assertEqual((page["total"], len(page["rows"])), (4, 2))
         self.assertTrue(page["from_copy"])

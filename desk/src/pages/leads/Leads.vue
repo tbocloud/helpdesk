@@ -12,6 +12,16 @@
             <LucideRefreshCw class="size-[18px]" aria-hidden="true" />
           </template>
         </Button>
+        <!-- each day's follow-ups and meetings -->
+        <Button
+          size="md"
+          :label="__('Calendar')"
+          :route="{ name: 'LeadsCalendar' }"
+        >
+          <template #prefix>
+            <LucideCalendarDays class="size-[18px]" aria-hidden="true" />
+          </template>
+        </Button>
         <Button
           v-if="options?.can_find_prospects && !isBd"
           size="md"
@@ -271,6 +281,25 @@
                 :aria-label="__('Created')"
                 :options="CREATED"
               />
+              <!-- a day on the calendar: the leads created that day -->
+              <label
+                class="relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded border border-outline-gray-2 bg-surface-white px-2.5 text-base text-ink-gray-8 focus-within:ring-2 focus-within:ring-outline-gray-4 hover:bg-surface-gray-2"
+                :title="__('Leads created on a day')"
+              >
+                <LucideCalendarDays
+                  class="size-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{{ createdDayLabel }}</span>
+                <input
+                  type="date"
+                  class="absolute inset-0 cursor-pointer opacity-0"
+                  :value="createdDay"
+                  :max="today"
+                  :aria-label="__('Leads created on')"
+                  @change="pickCreatedDay(($event.target as HTMLInputElement).value)"
+                />
+              </label>
               <LeadCategoryFilters
                 ref="productPanel"
                 v-model="categories"
@@ -474,9 +503,10 @@
               <button
                 type="button"
                 :class="BULK_BUTTON"
-                @click="showSet = true"
+                @click="showBulkEdit = true"
               >
-                {{ __("Set category") }}
+                <LucidePencil class="size-4" aria-hidden="true" />
+                {{ __("Bulk edit") }}
               </button>
               <button
                 type="button"
@@ -1050,10 +1080,10 @@
       @sent="clearSelection"
       @email-added="emailAdded"
     />
-    <LeadSetCategoryDialog
-      v-model:open="showSet"
+    <LeadBulkEditDialog
+      v-model:open="showBulkEdit"
       :leads="[...selected]"
-      @saved="categorised"
+      @saved="bulkEdited"
     />
   </div>
 </template>
@@ -1085,6 +1115,7 @@ import {
 } from "frappe-ui";
 import { computed, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import LucideCalendarDays from "~icons/lucide/calendar-days";
 import LucideCalendarRange from "~icons/lucide/calendar-range";
 import LucideChevronLeft from "~icons/lucide/chevron-left";
 import LucideChevronRight from "~icons/lucide/chevron-right";
@@ -1101,6 +1132,7 @@ import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideListChecks from "~icons/lucide/list-checks";
 import LucideMail from "~icons/lucide/mail";
 import LucideMerge from "~icons/lucide/merge";
+import LucidePencil from "~icons/lucide/pencil";
 import LucideSearch from "~icons/lucide/search";
 import LucideSlidersHorizontal from "~icons/lucide/sliders-horizontal";
 import LucideSearchX from "~icons/lucide/search-x";
@@ -1109,7 +1141,7 @@ import LucideX from "~icons/lucide/x";
 import LeadCategoryFilters from "./LeadCategoryFilters.vue";
 import LeadEmailDialog from "./LeadEmailDialog.vue";
 import LeadFormDialog from "./LeadFormDialog.vue";
-import LeadSetCategoryDialog from "./LeadSetCategoryDialog.vue";
+import LeadBulkEditDialog from "./LeadBulkEditDialog.vue";
 import MergeLeadsDialog from "./MergeLeadsDialog.vue";
 import FollowUpCards from "./FollowUpCards.vue";
 import LeadIntakeStrip from "./LeadIntakeStrip.vue";
@@ -1133,6 +1165,7 @@ import {
   leadOptions,
   METRIC_LABELS,
   ownerName,
+  salespersonChoices,
   stageIcon,
   scoreBand,
   stageLabel,
@@ -1169,7 +1202,7 @@ const TABS: { value: LeadTab; label: string }[] = [
   ...LEAD_VIEWS,
 ];
 // what a BD may open; Commission is their own, the ERP site shows them nobody else's
-// the team's figures, closed to a Division Sales User (docs/divisions.md)
+// the team's figures, closed to a Division Sales User (docs/companies.md)
 const TEAM_TABS: LeadTab[] = ["overview", "business"];
 const BD_TABS: LeadTab[] = [
   "today",
@@ -1331,7 +1364,7 @@ function followUpRange(value: string): [string | null, string | null] {
   return [null, null];
 }
 const CREATED_BY = [
-  { label: __("Owned or created"), value: "" },
+  { label: __("All my leads"), value: "" },
   { label: __("Created by me"), value: "me" },
 ];
 const HANDED_OVER = [
@@ -1402,8 +1435,8 @@ const emptyCategories = (): LeadCategories => ({
   last_reply_class: [],
 });
 
-// managers pick many leads and set their category at once; a Division Admin is a Sales
-// Manager on their division's ERP site, which checks it again
+// managers pick many leads and edit them at once; a Division Admin is a Sales
+// Manager on the ERP site, which checks it again
 const canCategorise = computed(
   () =>
     (authStore.isManager || authStore.isActiveDivisionAdmin) &&
@@ -1413,7 +1446,7 @@ const canCategorise = computed(
 // and a lead picked on another page isn't in `data` any more
 const pickedRows = ref(new Map<string, LeadRow>());
 const selected = computed(() => new Set(pickedRows.value.keys()));
-const showSet = ref(false);
+const showBulkEdit = ref(false);
 const showMerge = ref(false);
 const showMail = ref(false);
 function clearSelection() {
@@ -1485,7 +1518,7 @@ function emailAdded(name: string, email: string) {
   }
   leads.reload();
 }
-function categorised() {
+function bulkEdited() {
   leads.reload();
   reloadCategories();
   leadOptions.reload();
@@ -1633,6 +1666,25 @@ const created = computed({
     });
   },
 });
+// the calendar button: one day's created leads (the Created filter's custom period, from = to)
+const today = dayjs().format("YYYY-MM-DD");
+const createdDay = computed(() =>
+  created.value === "custom" && extra.from && extra.from === extra.to
+    ? extra.from
+    : ""
+);
+const createdDayLabel = computed(() =>
+  createdDay.value
+    ? dayjs(createdDay.value).format("D MMM YYYY")
+    : __("Pick a day")
+);
+function pickCreatedDay(day: string) {
+  if (!day) {
+    if (createdDay.value) created.value = "";
+    return;
+  }
+  Object.assign(extra, { metric: "new", period: "custom", from: day, to: day });
+}
 // a custom period waits for both dates before the list asks for it
 const waitingForDates = computed(
   () =>
@@ -1800,10 +1852,7 @@ const departmentFilter = computed(() => {
 });
 const ownerOptions = computed(() => [
   { label: __("Anyone"), value: "" },
-  ...(options.value?.owners ?? []).map((o) => ({
-    label: o.full_name || o.email,
-    value: o.email,
-  })),
+  ...salespersonChoices(options.value, filters.owner),
 ]);
 
 // Follow-up has its own cards (when they are due), so the stage cards stay out there. Declared

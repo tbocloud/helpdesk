@@ -30,6 +30,7 @@ from helpdesk import inbox_purposes
 from helpdesk.automation import automation_user
 from helpdesk.consts import ALERT_TICKET_TYPE
 from helpdesk.content_team import sees_no_tickets
+from helpdesk.divisions import can_see_division, company_or_own, record_company
 from helpdesk.helpdesk.doctype.hd_customer.hd_customer import (
     add_customer_contact,
     customer_for_email,
@@ -103,6 +104,7 @@ class HDTicket(Document):
     def before_insert(self):
         self.apply_intake_rules()
         self.generate_key()
+        self.set_company()
 
     def before_validate(self):
         self.check_update_perms()
@@ -123,6 +125,12 @@ class HDTicket(Document):
     def validate(self):
         self.validate_feedback()
         self.check_customer_closes()
+
+    def set_company(self):
+        """An agent's ticket takes their company; one a customer raises gets a company when
+        it is assigned (divisions.follow_assignee)."""
+        if not self.division:
+            self.division = record_company(people=[frappe.session.user])
 
     def customer_confirms_on_their_site(self) -> bool:
         """A ticket the customer follows in their own ERP (raised there or in its chat): it is
@@ -1891,7 +1899,17 @@ def has_permission(doc, user=None):
         return True
     if not is_agent(user) or sees_no_tickets(user):
         return False
+    # another company's ticket only when it is given to them (docs/companies.md)
+    if not can_see_division(doc.get("division"), user) and not _is_assigned(doc, user):
+        return False
     return _agent_has_permission(doc, user)
+
+
+def _is_assigned(doc, user: str) -> bool:
+    try:
+        return user in json.loads(doc.get("_assign") or "[]")
+    except (ValueError, TypeError):
+        return False
 
 
 def _is_customer_manager(customer: str, user: str) -> bool:
@@ -1950,8 +1968,24 @@ def permission_query(user: str | None = None):
         query = _customer_query(user)
     else:
         # without the tickets of a purpose only another team sees (phase 34)
-        query = inbox_purposes.ticket_condition(user, _agent_query(user))
+        query = inbox_purposes.ticket_condition(
+            user, _in_company(user, _agent_query(user))
+        )
     return _without_others_alerts(user, query)
+
+
+def _in_company(user: str, query: str | None) -> str | None:
+    """An agent's tickets narrowed to their companies' and those with none; the tickets
+    given to them, and those they own or raised, stay (docs/companies.md)."""
+    company = company_or_own(
+        "`tabHD Ticket`.`division`",
+        f"{inbox_purposes.assigned_sql(user, '`tabHD Ticket`.`name`')} "
+        f"or {inbox_purposes.own_sql(user)}",
+        user,
+    )
+    if not company:
+        return query
+    return f"({query}) and {company}" if query else company
 
 
 def _sees_every_alert(user: str) -> bool:

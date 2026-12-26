@@ -12,6 +12,7 @@ from datetime import date, datetime, time, timedelta
 
 import frappe
 from frappe.utils import flt, get_datetime, get_time, getdate
+from frappe.utils.caching import request_cache
 
 DEFAULT_START = time(10, 0)
 DEFAULT_END = time(18, 0)
@@ -34,18 +35,27 @@ Window = tuple[datetime, datetime]
 
 def is_working_day(day) -> bool:
     """Not the weekly off, a Saturday off or a holiday on the hub's calendar."""
-    from helpdesk.recurrence import working_day_checker
+    from helpdesk.task_estimates import is_working_day as worked_weekday
+    from helpdesk.work_calendar import _saturday_rule, holidays_of_year
 
     day = getdate(day)
-    return working_day_checker(day, day)(day)
+    # the year's holidays are read once a request: reports ask about every day of a month
+    return day not in holidays_of_year(day.year) and worked_weekday(
+        day, _saturday_rule()
+    )
+
+
+@request_cache
+def default_sla() -> str | None:
+    return frappe.db.get_value(
+        "HD Service Level Agreement", {"default_sla": 1, "enabled": 1}
+    )
 
 
 def day_hours(day) -> tuple[time, time] | None:
     """The day's start and end: the default SLA's for that weekday (None when it lists
     none), 10:00 to 18:00 without a default SLA."""
-    name = frappe.db.get_value(
-        "HD Service Level Agreement", {"default_sla": 1, "enabled": 1}
-    )
+    name = default_sla()
     if not name:
         return DEFAULT_START, DEFAULT_END
     rows = frappe.get_cached_doc("HD Service Level Agreement", name).get_working_hours()

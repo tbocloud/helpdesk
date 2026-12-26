@@ -7,7 +7,7 @@
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Leads by stage {0}; meetings, proposals, wins and losses in {1}. Point at a card to see what it counts.",
+            "Leads by stage {0}; follow-ups overdue now; meetings, proposals, wins and losses in {1}. Point at a card to see what it counts, click it for the details.",
             stagesWhen(report),
             monthLabel(report.month)
           )
@@ -28,18 +28,24 @@
         }}
       </p>
     </div>
-    <div
-      class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7"
-    >
-      <StatTile v-for="tile in tiles" :key="tile.label" v-bind="tile" />
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <StatTile
+        v-for="{ details, ...tile } in tiles"
+        :key="tile.label"
+        v-bind="tile"
+        action
+        @click="opened = details"
+      />
     </div>
+    <SalesCardPanel :details="opened" @close="opened = null" />
   </section>
 </template>
 
 <script setup lang="ts">
 import StatTile from "@/components/StatTile.vue";
 import { __ } from "@/translation";
-import { computed, useId } from "vue";
+import { computed, ref, useId } from "vue";
+import LucideAlarmClock from "~icons/lucide/alarm-clock";
 import LucideCalendarCheck from "~icons/lucide/calendar-check";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideHeart from "~icons/lucide/heart";
@@ -48,14 +54,17 @@ import LucideTrendingUp from "~icons/lucide/trending-up";
 import LucideTrophy from "~icons/lucide/trophy";
 import LucideUsers from "~icons/lucide/users";
 import LucideXCircle from "~icons/lucide/circle-x";
+import SalesCardPanel from "./SalesCardPanel.vue";
 import {
-  metricLink,
+  leadsQuery,
   moneyText,
   monthLabel,
-  stageLink,
   stagesWhen,
+  type CardDetails,
   type Previous,
+  type SalesMoney,
   type SalesReport,
+  type StageRow,
 } from "./salesReport";
 
 const props = defineProps<{
@@ -64,6 +73,48 @@ const props = defineProps<{
   owner?: string;
 }>();
 const headingId = useId();
+const opened = ref<CardDetails | null>(null);
+
+const INTERESTED = "Positive / Interested";
+const NO_LEADS = __("No leads.");
+
+/** The leads a card counts, listed when it opens. */
+function leadsNow(
+  title: string,
+  count: number,
+  note: string,
+  only: { metric?: string; stage?: string } = {}
+): CardDetails {
+  return {
+    title,
+    note,
+    total: count.toLocaleString(),
+    leads: leadsQuery(props.report, props.owner, only),
+    empty: NO_LEADS,
+  };
+}
+
+/** A past month's leads can't be listed (the Leads list is today's): their stages then. */
+function stagesThen(
+  title: string,
+  count: number,
+  keep: (row: StageRow) => boolean
+): CardDetails {
+  return {
+    title,
+    note: __(
+      "The leads by stage {0}. The leads themselves can only be listed as they stand today.",
+      stagesWhen(props.report)
+    ),
+    total: count.toLocaleString(),
+    rows: props.report.pipeline.filter(keep).map((row) => ({
+      key: row.stage,
+      title: row.stage,
+      value: row.count.toLocaleString(),
+    })),
+    empty: NO_LEADS,
+  };
+}
 
 const ofAll = (count: number) => {
   const total = props.report.summary.total;
@@ -71,6 +122,14 @@ const ofAll = (count: number) => {
     ? __("{0}% of all leads", String(Math.round((count * 100) / total)))
     : __("no leads yet");
 };
+
+/** "₹1,47,000 invoiced · ₹50,000 paid"; an older ERP site sends no invoiced figure. */
+function wonMoney(money: SalesMoney, currency: string) {
+  const paid = __("{0} paid", moneyText(money.advances, currency));
+  return money.invoiced == null
+    ? paid
+    : `${__("{0} invoiced", moneyText(money.invoiced, currency))} · ${paid}`;
+}
 
 /** "5 last month", with the arrow StatTile draws from the sign. */
 function change(key: keyof Previous) {
@@ -85,11 +144,10 @@ function change(key: keyof Previous) {
 const tiles = computed(() => {
   const r = props.report;
   const s = r.summary;
-  const owner = props.owner;
   const when = stagesWhen(r);
-  // the Leads list is today's, so a past month's stage figures open nothing
+  const month = monthLabel(r.month);
+  // the Leads list is today's, so a past month's stage figures open their stages instead
   const now = !r.stages_on;
-  const leads = { name: "Leads", query: { view: "all", owner } };
   return [
     {
       label: __("Total leads"),
@@ -100,7 +158,13 @@ const tiles = computed(() => {
           : __("in the lead database"),
       hint: __("Every lead owned {0}, in any stage.", when),
       icon: LucideUsers,
-      to: now ? leads : undefined,
+      details: now
+        ? leadsNow(
+            __("Total leads"),
+            s.total,
+            __("Every lead, in any stage, as it stands today.")
+          )
+        : stagesThen(__("Total leads"), s.total, () => true),
     },
     {
       label: __("Active pipeline"),
@@ -111,7 +175,16 @@ const tiles = computed(() => {
         when
       ),
       icon: LucideTrendingUp,
-      to: now ? metricLink(r, "open", owner) : undefined,
+      details: now
+        ? leadsNow(
+            __("Active pipeline"),
+            s.active,
+            __("The leads still being worked, today."),
+            { metric: "open" }
+          )
+        : stagesThen(__("Active pipeline"), s.active, (row) =>
+            ["Open", "Ongoing"].includes(row.type)
+          ),
     },
     {
       label: __("Interested"),
@@ -122,7 +195,34 @@ const tiles = computed(() => {
         when
       ),
       icon: LucideHeart,
-      to: now ? stageLink("Positive / Interested", owner) : undefined,
+      details: now
+        ? leadsNow(
+            __("Interested"),
+            s.interested,
+            __("The leads in Positive / Interested today."),
+            { stage: INTERESTED }
+          )
+        : stagesThen(
+            __("Interested"),
+            s.interested,
+            (row) => row.stage === INTERESTED
+          ),
+    },
+    {
+      label: __("Follow-ups overdue"),
+      value: s.overdue.toLocaleString(),
+      sub: s.overdue ? __("past their day, now") : __("all caught up"),
+      hint: __(
+        "Leads whose next follow-up day has passed, as of now, whichever month is picked."
+      ),
+      icon: LucideAlarmClock,
+      iconTone: s.overdue ? ("danger" as const) : ("success" as const),
+      details: leadsNow(
+        __("Follow-ups overdue"),
+        s.overdue,
+        __("The leads past their follow-up day, now."),
+        { metric: "overdue" }
+      ),
     },
     {
       label: __("Meetings completed"),
@@ -131,7 +231,12 @@ const tiles = computed(() => {
         "Meetings held in the month: a minutes of meeting submitted, or a lead moved to First, Second or Third Meeting Completed."
       ),
       icon: LucideCalendarCheck,
-      to: metricLink(r, "meetings", owner),
+      details: leadsNow(
+        __("Meetings completed"),
+        s.meetings,
+        __("The leads met in {0}, as they stand today.", month),
+        { metric: "meetings" }
+      ),
       ...change("meetings"),
     },
     {
@@ -140,19 +245,26 @@ const tiles = computed(() => {
       sub: __("of {0} meetings", String(s.meetings)),
       hint: __("Leads sent a proposal in the month, each counted once."),
       icon: LucideFileText,
-      to: metricLink(r, "quotations", owner),
+      details: leadsNow(
+        __("Proposals sent"),
+        s.proposals,
+        __("The leads sent a proposal in {0}, as they stand today.", month),
+        { metric: "quotations" }
+      ),
       ...change("proposals"),
     },
     {
       label: __("Won"),
       value: s.won.toLocaleString(),
-      sub: moneyText(s.won_value, r.currency),
+      sub: r.money ? wonMoney(r.money, r.currency) : undefined,
       hint: __(
-        "Leads that reached Closed – Won in the month, with their won amount."
+        "Leads that reached Closed – Won in the month. Below: what was invoiced and what was paid this month, never the won value typed at Closed – Won."
       ),
       icon: LucideTrophy,
       iconTone: "success" as const,
-      to: metricLink(r, "won", owner),
+      details: leadsNow(__("Won"), s.won, __("The leads won in {0}.", month), {
+        metric: "won",
+      }),
       ...change("won"),
     },
     {
@@ -165,7 +277,12 @@ const tiles = computed(() => {
       ),
       icon: LucideXCircle,
       iconTone: "danger" as const,
-      to: metricLink(r, "lost", owner),
+      details: leadsNow(
+        __("Closed / lost"),
+        s.lost_month,
+        __("The leads lost in {0}.", month),
+        { metric: "lost" }
+      ),
       ...change("lost_month"),
     },
   ];

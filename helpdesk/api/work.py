@@ -1047,7 +1047,7 @@ def create_task_from_ticket(
 def _team_members(user: str, projects: list[str] | None) -> set[str]:
     """Whose workload the viewer sees: every active agent for admins, else their projects'
     people and, for a division's managers, its members; narrowed to the active division
-    (docs/divisions.md, `divisions.team_scope`). The Digital Marketing Head sees only the
+    (docs/companies.md, `divisions.team_scope`). The Digital Marketing Head sees only the
     Digital team, even with an admin role or ERP projects of their own."""
     from helpdesk.divisions import team_scope
 

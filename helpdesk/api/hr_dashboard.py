@@ -37,7 +37,8 @@ from helpdesk.api.hr_report import (
     usable,
 )
 from helpdesk.api.performance import visible_employees
-from helpdesk.divisions import NoDivisionSiteError, crm_client
+from helpdesk.chat_notifications import is_enabled as chat_is_on
+from helpdesk.divisions import active_company, crm_client
 from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError, call
 from helpdesk.team_dashboard import logged_hours
@@ -50,6 +51,9 @@ UPCOMING_DAYS = 30
 # how long an ERP part is kept before it is read again (Refresh reads it at once)
 CACHE_SECONDS = 300
 NOTICE_PREFIX = "work-anniversary"
+SOON_PREFIX = "work-anniversary-soon"
+# HR Managers hear of an anniversary this many days ahead
+SOON_DAYS = 7
 DASHBOARD_LINK = "/reports/hr-dashboard"
 LEVELS = ("Excellent", "Good", "Average", "Needs improvement")
 # a goal in one of these is no longer being worked on
@@ -74,9 +78,12 @@ def get_dashboard() -> dict:
     remember_salary_access(erp)
     records = employee_records(erp)
     staff = staff_rows(visible_employees(), records)
+    if active_company():
+        month.narrow(staff)
     rows = month.person_rows(staff, erp)
     on_leave = leave_today(staff, today, erp)
     logged = logged_today(today)
+    signed_in = signed_in_today(today)
     return {
         "today": str(today),
         "working_day": bool(max_hours(today)),
@@ -84,7 +91,7 @@ def get_dashboard() -> dict:
         "erp": {**erp_status(erp), "employees_from": employees_source(erp, records)},
         "currency": (erp or {}).get("currency"),
         "headcount": headcount(records, today) if records is not None else len(staff),
-        "today_status": today_status(staff, on_leave, logged, today),
+        "today_status": today_status(staff, on_leave, logged, signed_in, today),
         "week_hours": week_hours(staff, today),
         "leave": leave_overview(staff, month, erp, today),
         "departments": department_rows(rows, staff, on_leave, logged),
@@ -103,7 +110,7 @@ def refresh():
 
 def forget_parts():
     """The signed-in person's ERP parts; others' are read again within CACHE_SECONDS."""
-    for part in PARTS:
+    for part in (*PARTS, "salaries"):
         frappe.cache.delete_value(cache_key(part))
 
 
@@ -133,8 +140,9 @@ def leave_today(staff: dict, today, erp: dict | None) -> list[dict]:
         if key and key not in mirrored and covers:
             rows.append(frappe._dict(leave, user=key))
     out = []
-    for leave in rows:
-        person = staff.get(leave.user) or {}
+    # only the people listed: the ERP site's Employee permissions decide who they are
+    for leave in (leave for leave in rows if leave.user in staff):
+        person = staff[leave.user]
         out.append(
             {
                 "user": leave.user,
@@ -169,6 +177,18 @@ def logged_today(today) -> dict[str, float]:
     return {user: round(h, 1) for user, h in hours.items() if h}
 
 
+def signed_in_today(today) -> set[str]:
+    """Users seen on the hub today: Frappe sets User.last_active at sign-in and at least
+    every ten minutes while a session is in use, so someone who stayed signed in from an
+    earlier day counts too."""
+    rows = frappe.qb.get_query(
+        "User",
+        fields=["name"],
+        filters={"enabled": 1, "last_active": (">=", today)},
+    ).run(as_dict=True)
+    return {row.name for row in rows}
+
+
 def week_hours(staff: dict, today) -> float:
     """Hours the listed people logged from Monday to today (the Scoreboard's hours)."""
     monday = add_days(today, -today.weekday())
@@ -177,14 +197,23 @@ def week_hours(staff: dict, today) -> float:
     )
 
 
-def today_status(staff: dict, on_leave: list[dict], logged: dict, today) -> dict:
-    """Today's ring: on leave all day, on a half day, logged time, not logged yet."""
+def today_status(
+    staff: dict, on_leave: list[dict], logged: dict, signed_in: set[str], today
+) -> dict:
+    """Today's ring: on leave all day, on a half day, logged time, not logged yet; and who
+    is present: everyone listed who signed in to the hub today and isn't on leave all day.
+    Not present is everyone else who isn't on leave, an employee without a hub account
+    included (`has_account` false), since they can't sign in."""
     away = {r["user"] for r in on_leave if not r["half_day"]}
     half = {r["user"] for r in on_leave if r["half_day"]}
     listed = set(staff)
     logged_in = {u for u in logged if u in listed and u not in away}
     others = listed - away - half - logged_in
+    present = (listed & signed_in) - away
     return {
+        "present": len(present),
+        "present_people": people_list(staff, present, half),
+        "not_present_people": people_list(staff, listed - present - away - half),
         "on_leave": len(away),
         "half_day": len(half),
         "logged": len(logged_in),
@@ -203,6 +232,26 @@ def today_status(staff: dict, on_leave: list[dict], logged: dict, today) -> dict
             key=lambda p: p["name"],
         ),
     }
+
+
+def people_list(
+    staff: dict, users: set[str], half: set[str] = frozenset()
+) -> list[dict]:
+    """`users` by name, each with their department, whether they are on a half day, and
+    whether they have a hub account (a staff key of `employee:<id>` has none)."""
+    return sorted(
+        (
+            {
+                "user": u,
+                "name": staff[u]["name"],
+                "department": staff[u]["department"] or staff[u]["team"],
+                "half_day": u in half,
+                "has_account": not u.startswith("employee:"),
+            }
+            for u in users
+        ),
+        key=lambda p: p["name"],
+    )
 
 
 def leave_overview(staff: dict, month: HrMonth, erp: dict | None, today) -> dict:
@@ -260,8 +309,9 @@ def upcoming_leave(staff: dict, today) -> list[dict]:
         order_by="from_date asc, employee_name asc",
     )
     out = []
-    for leave in rows:
-        person = staff.get(leave.user) or {}
+    # only the people listed: the ERP site's Employee permissions decide who they are
+    for leave in (leave for leave in rows if leave.user in staff):
+        person = staff[leave.user]
         days = sum(
             1
             for i in range(date_diff(leave.to_date, leave.from_date) + 1)
@@ -433,8 +483,9 @@ def anniversaries(records: list[dict] | None, today) -> dict:
     }
 
 
-def hr_users() -> list[str]:
-    """Enabled users with HR Manager or HR User: the people told about anniversaries."""
+def hr_users(roles: tuple = HR_ROLES) -> list[str]:
+    """Enabled users with any of `roles` (HR Manager or HR User): the people told about
+    anniversaries."""
     has_role = frappe.qb.DocType("Has Role")
     user = frappe.qb.DocType("User")
     return sorted(
@@ -445,7 +496,7 @@ def hr_users() -> list[str]:
             .select(has_role.parent)
             .where(
                 (has_role.parenttype == "User")
-                & has_role.role.isin(HR_ROLES)
+                & has_role.role.isin(roles)
                 & (user.enabled == 1)
             )
             .run(pluck=True)
@@ -455,11 +506,14 @@ def hr_users() -> list[str]:
 
 def notify_work_anniversaries():
     """Daily: each HR person gets a notice (the bell, and their phone with push on) for
-    every employee whose work anniversary is today. Joining dates are the ERP site's
-    Employee records, read through the CRM connection as the leave sync reads them."""
+    every employee whose work anniversary is today, and each HR Manager one SOON_DAYS
+    ahead (asked for on 2026-12-18), so there is time to plan. Joining dates are the ERP
+    site's Employee records, read through the CRM connection as the leave sync reads
+    them."""
     if not frappe.db.get_single_value("HD CRM Settings", "enabled"):
         return
     recipients = hr_users()
+    managers = hr_users(("HR Manager",))
     if not recipients:
         return
     try:
@@ -479,31 +533,53 @@ def notify_work_anniversaries():
         frappe.log_error(f"Work anniversaries: {e}", "HR dashboard")
         return
     today = getdate(nowdate())
-    for row in anniversary_rows(employees, today, 0):
-        for user in recipients:
-            send_notice(user, row, today)
+    for row in anniversary_rows(employees, today, SOON_DAYS):
+        if row["in_days"] == 0:
+            for user in recipients:
+                send_notice(user, row, NOTICE_PREFIX)
+        else:
+            # within the week: a day the job missed still gets its notice, once
+            for user in managers:
+                send_notice(user, row, SOON_PREFIX)
 
 
-def send_notice(user: str, row: dict, today):
-    key = f"{NOTICE_PREFIX}:{row['employee']}:{today.year}"
+def send_notice(user: str, row: dict, prefix: str):
+    """One notice a year per person and anniversary: today's (NOTICE_PREFIX) or the week
+    ahead's (SOON_PREFIX), in the bell and on the phone, and by email."""
+    key = f"{prefix}:{row['employee']}:{getdate(row['date']).year}"
     if frappe.db.exists("HD Notification", {"user_to": user, "dedupe_key": key}):
         return
     where = f" ({row['department']})" if row.get("department") else ""
+    years = _("1 year") if row["years"] == 1 else _("{0} years").format(row["years"])
+    joined = frappe.format(row["date_of_joining"], "Date")
+    if prefix == NOTICE_PREFIX:
+        message = _("{0}{1} completes {2} at work today: joined {3}.").format(
+            row["name"], where, years, joined
+        )
+    else:
+        message = _("{0}{1} completes {2} at work in {3}, on {4}: joined {5}.").format(
+            row["name"],
+            where,
+            years,
+            _("1 day") if row["in_days"] == 1 else _("{0} days").format(row["in_days"]),
+            getdate(row["date"]).strftime("%a %d %b"),
+            joined,
+        )
     # the Employee is the ERP site's, so its name isn't checked against the hub's
-    new_notification(
+    notice = new_notification(
         user,
         "Employee",
         row["employee"],
-        _("{0}{1} completes {2} at work today: joined {3}.").format(
-            row["name"],
-            where,
-            _("1 year") if row["years"] == 1 else _("{0} years").format(row["years"]),
-            frappe.format(row["date_of_joining"], "Date"),
-        ),
+        message,
         DASHBOARD_LINK,
         dedupe_key=key,
         ignore_links=True,
     )
+    # by email too (asked for on 2026-12-18): a notice goes by chat when chat is on and
+    # by email only otherwise, so with chat on it is emailed here as well; the person's
+    # own "email notifications" setting still decides
+    if notice and chat_is_on():
+        notice.send_reminder_email()
 
 
 def ensure_roles():
@@ -556,16 +632,24 @@ def get_part(part: str) -> dict:
         answer = READERS[part](HrSite(), getdate(nowdate()))
         # the step pages open each record on the ERP site
         answer["erp_url"] = crm_client().base
-    except LeadsNotDeployedError:
-        frappe.clear_last_message()
-        return {"error": _("The ERP site needs the latest TBO Smart for the HR pages.")}
-    except LeadsError as e:
-        frappe.clear_last_message()
-        return {"error": str(e)}
-    except (NoDivisionSiteError, CRMError) as e:
-        return {"error": str(e)}
+    except ERP_ERRORS as e:
+        return {"error": erp_error(e)}
     frappe.cache.set_value(key, answer, expires_in_sec=CACHE_SECONDS)
     return answer
+
+
+# what reading HRMS on the ERP site can raise when it can't be read
+ERP_ERRORS = (LeadsError, CRMError)
+
+
+def erp_error(e: Exception) -> str:
+    """What an HR page says for one of ERP_ERRORS. `call` has already shown a Leads error
+    as a message, which the page's own wording replaces."""
+    if isinstance(e, LeadsError):
+        frappe.clear_last_message()
+    if isinstance(e, LeadsNotDeployedError):
+        return not_deployed_message()
+    return str(e)
 
 
 def cache_key(part: str, user: str | None = None) -> str:
@@ -580,14 +664,22 @@ def cache_key(part: str, user: str | None = None) -> str:
 
 def remember_salary_access(erp: dict | None) -> bool:
     """The ERP site's word on whether the person may see salaries, kept for the payroll
-    part (which reads as the API user) so it needn't ask again."""
-    allowed = bool((usable(erp).get("access") or {}).get("salaries"))
-    frappe.cache.set_value(salary_key(), allowed, expires_in_sec=CACHE_SECONDS * 2)
+    part (which reads as the API user) so it needn't ask again. Only an answer is kept: an
+    ERP site that failed or is too old to say would otherwise hide payroll until it expires."""
+    answer = usable(erp)
+    allowed = bool((answer.get("access") or {}).get("salaries"))
+    if answer:
+        frappe.cache.set_value(salary_key(), allowed, expires_in_sec=CACHE_SECONDS * 2)
     return allowed
 
 
 def salary_key() -> str:
-    return f"hr_dashboard:salaries:{frappe.session.user}"
+    """Per division, like the parts: a person may see salaries on one ERP site only."""
+    return salary_key_of(frappe.session.user)
+
+
+def salary_key_of(user: str) -> str:
+    return cache_key("salaries", user)
 
 
 def salary_access() -> bool:
@@ -1105,3 +1197,9 @@ READERS = {
     "leave_requests": leave_requests,
     **hr_steps.READERS,
 }
+
+
+def not_deployed_message() -> str:
+    """What an HR page says when the ERP site's TBO Smart lacks the hub HR call it made,
+    instead of the Leads wording `call` gives."""
+    return _("The ERP site needs the latest TBO Smart for the HR pages.")

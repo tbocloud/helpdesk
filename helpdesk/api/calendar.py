@@ -11,9 +11,13 @@ from frappe import _
 from frappe.utils import add_days, get_datetime, getdate
 
 from helpdesk.api.content_board import user_full_names
-from helpdesk.api.meetings import can_change_meeting, visible_meetings
+from helpdesk.api.meetings import (
+    can_cancel_meeting,
+    is_meetings_admin,
+    visible_meetings,
+)
 from helpdesk.api.work import OPEN_TASK_FILTER, can_see_overview
-from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import CANCELLED, SCHEDULED
+from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import CANCELLED
 from helpdesk.utils import agent_only, assigned_to_filter
 from helpdesk.work_calendar import holidays_between, leave_between, leave_today
 
@@ -31,21 +35,27 @@ def get_calendar(start: str, end: str, team: int | str = 0) -> dict:
     if (end_day - start_day).days > MAX_RANGE_DAYS:
         frappe.throw(_("Pick a range of at most {0} days.").format(MAX_RANGE_DAYS))
     team = bool(frappe.utils.cint(team))
-    if team and not can_see_overview():
+    overview = can_see_overview()
+    # a Meetings Admin's team view is every meeting, with their own tasks and leave
+    meetings_admin = is_meetings_admin()
+    if team and not (overview or meetings_admin):
         frappe.throw(
-            _("Only project leads and managers can see the team's calendar."),
+            _(
+                "Only project leads, managers and Meetings Admins can see the team's calendar."
+            ),
             frappe.PermissionError,
         )
     user = frappe.session.user
+    everyone = team and overview
     return {
         "meetings": _meetings(start_day, end_day, None if team else user),
-        "tasks": _tasks(start_day, end_day, None if team else user),
+        "tasks": _tasks(start_day, end_day, None if everyone else user),
         "holidays": [
             {**row, "date": str(row["date"])}
             for row in holidays_between(start_day, end_day, weekly_off=False)
         ],
-        "leave": _leave(start_day, end_day, None if team else user),
-        "can_see_team": can_see_overview(),
+        "leave": _leave(start_day, end_day, None if everyone else user),
+        "can_see_team": overview or meetings_admin,
     }
 
 
@@ -111,7 +121,7 @@ def _meetings(start_day, end_day, user: str | None) -> list[dict]:
             "starts_on": str(get_datetime(row.starts_on)),
             "ends_on": str(get_datetime(row.ends_on)),
             "attendees": people.get(row.name, []),
-            "can_cancel": row.status == SCHEDULED and can_change_meeting(row),
+            "can_cancel": can_cancel_meeting(row),
         }
         for row in rows
     ]

@@ -36,6 +36,7 @@ import ProfilePage from "./Profile/ProfilePage.vue";
 import Preferences from "./Preferences/Preferences.vue";
 import ContentSettings from "./Content/ContentSettings.vue";
 import TaskSettings from "./Tasks/TaskSettings.vue";
+import LucideFileSignature from "~icons/lucide/file-signature";
 import LucideListChecks from "~icons/lucide/list-checks";
 import FollowUpSettings from "./FollowUps/FollowUpSettings.vue";
 import StandupSettings from "./Standup/StandupSettings.vue";
@@ -50,6 +51,7 @@ import LucideCalendarDays from "~icons/lucide/calendar-days";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import Departments from "./Departments/Departments.vue";
 import SignoffTemplates from "./Signoff/SignoffTemplates.vue";
+import AmcAgreementTemplates from "./Amc/AmcAgreementTemplates.vue";
 import LucideClipboardCheck from "~icons/lucide/clipboard-check";
 import ChatSettings from "./Chat/ChatSettings.vue";
 import TboChatSettings from "./Chat/TboChatSettings.vue";
@@ -71,6 +73,7 @@ import DivisionInvite from "./Divisions/DivisionInvite.vue";
 import DivisionLeadSetup from "./Divisions/DivisionLeadSetup.vue";
 import Divisions from "./Divisions/Divisions.vue";
 import AuditLog from "./Divisions/AuditLog.vue";
+import CompanyRoles from "./Divisions/CompanyRoles.vue";
 import LucideGlobe from "~icons/lucide/globe";
 import LucideScrollText from "~icons/lucide/scroll-text";
 
@@ -112,18 +115,18 @@ export const tabs = computed(() => {
         },
       ],
     },
-    // the divisions (docs/divisions.md): Super Admins run every one, a division's own
+    // the divisions (docs/companies.md): Super Admins run every one, a division's own
     // admins theirs; helpdesk.api.divisions checks the roles itself
     {
       label: __("Central administration"),
       condition: () => auth.canManageDivisions,
       items: [
         {
-          label: __("Divisions"),
+          label: __("Companies"),
           icon: markRaw(LucideGlobe),
           component: markRaw(Divisions),
         },
-        // a division's own admins: its people and invites only (docs/divisions.md)
+        // a division's own admins: its people and invites only (docs/companies.md)
         {
           label: __("Agents"),
           icon: markRaw(LucideUser),
@@ -136,7 +139,7 @@ export const tabs = computed(() => {
           component: markRaw(DivisionInvite),
           condition: () => !auth.isAdmin && !auth.isManager,
         },
-        // lead departments and Lead Bank referral on the admin's own division's ERP site;
+        // lead departments and Lead Bank referral on the ERP site, for the admin's company;
         // admins and managers have them in Settings → CRM
         {
           label: __("Lead setup"),
@@ -144,6 +147,14 @@ export const tabs = computed(() => {
           component: markRaw(DivisionLeadSetup),
           condition: () =>
             !auth.isAdmin && !auth.isManager && auth.isActiveDivisionAdmin,
+        },
+        // each company's roles and what they open (docs/companies.md); Super Admins and
+        // Company Super Admins
+        {
+          label: __("Roles & permissions"),
+          icon: markRaw(LucideShieldCheck),
+          component: markRaw(CompanyRoles),
+          condition: () => auth.canManageCompanyRoles,
         },
         {
           label: __("Audit log"),
@@ -257,6 +268,13 @@ export const tabs = computed(() => {
           component: markRaw(SignoffTemplates),
           // System Managers only (TBO's Sign-off requirements, Roles)
           condition: () => auth.isAdmin,
+        },
+        {
+          label: __("AMC agreements"),
+          icon: markRaw(LucideFileSignature),
+          component: markRaw(AmcAgreementTemplates),
+          // the doctype is writable by System Managers and Agent Managers
+          condition: () => auth.isAdmin || auth.isManager,
         },
         {
           label: __("Tasks"),

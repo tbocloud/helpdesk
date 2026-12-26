@@ -1,0 +1,71 @@
+{
+	"actions": [],
+	"creation": "2026-12-21 23:40:00.000000",
+	"doctype": "DocType",
+	"editable_grid": 1,
+	"engine": "InnoDB",
+	"field_order": [
+		"feature",
+		"can_open",
+		"can_create",
+		"can_edit",
+		"can_delete",
+		"scope"
+	],
+	"fields": [
+		{
+			"fieldname": "feature",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Feature",
+			"reqd": 1
+		},
+		{
+			"default": "0",
+			"fieldname": "can_open",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Open"
+		},
+		{
+			"default": "0",
+			"fieldname": "can_create",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Create"
+		},
+		{
+			"default": "0",
+			"fieldname": "can_edit",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Edit"
+		},
+		{
+			"default": "0",
+			"fieldname": "can_delete",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Delete"
+		},
+		{
+			"fieldname": "scope",
+			"fieldtype": "Select",
+			"in_list_view": 1,
+			"label": "Whose records",
+			"options": "\nown\ncompany"
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"istable": 1,
+	"links": [],
+	"modified": "2026-12-21 23:40:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Company Role Permission",
+	"owner": "Administrator",
+	"permissions": [],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}

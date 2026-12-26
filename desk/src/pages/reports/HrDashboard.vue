@@ -24,7 +24,7 @@
         />
         <div
           v-else-if="!dashboard.error"
-          class="h-56 animate-pulse rounded-xl bg-surface-gray-3"
+          class="h-56 animate-pulse rounded-xl bg-surface-gray-5"
           aria-busy="true"
           :aria-label="__('Loading')"
         />
@@ -143,7 +143,7 @@ const dateLine = computed(() => {
   const day = dayjs(dash.value?.today).format("dddd, D MMMM YYYY");
   if (!auth.divisions.length) return day;
   const division = auth.divisions.find((d) => d.name === auth.activeDivision);
-  return `${day} · ${division?.division_name ?? __("All divisions")}`;
+  return `${day} · ${division?.division_name ?? __("All companies")}`;
 });
 
 const waiting = computed(
@@ -244,8 +244,11 @@ const tiles = computed(() => {
         : __("A day off"),
       icon: LucideCheck,
       iconTone: "success" as const,
-      hint: __("Everyone listed who isn't on leave all day today."),
-      to: { name: hrStepRoute("attendance") },
+      hint: __(
+        "Everyone listed who signed in to the hub today and isn't on leave all day."
+      ),
+      // the Today card, with who is present and who isn't
+      to: { name: hrStepRoute("attendance"), query: { show: "card:presence" } },
     },
     {
       label: __("On leave today"),

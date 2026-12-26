@@ -8,7 +8,9 @@
 		"full_name",
 		"role",
 		"is_internal",
-		"response"
+		"response",
+		"answered_by_admin",
+		"can_view_minutes"
 	],
 	"fields": [
 		{
@@ -49,11 +51,26 @@
 			"read_only": 1,
 			"in_list_view": 1,
 			"description": "From Outlook (updated every 15 minutes), or a requested person's answer in TBO Support."
+		},
+		{
+			"fieldname": "answered_by_admin",
+			"fieldtype": "Check",
+			"label": "Answered by Meetings Admin",
+			"default": "0",
+			"read_only": 1,
+			"description": "A Meetings Admin approved or rejected the request for this person (docs/meetings.md)."
+		},
+		{
+			"fieldname": "can_view_minutes",
+			"fieldtype": "Check",
+			"label": "Can View MOM",
+			"default": "0",
+			"description": "The organizer lets this person view the minutes of meeting; the people in the meeting see them anyway (docs/meetings.md)."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-28 18:00:00.000000",
+	"modified": "2026-12-21 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

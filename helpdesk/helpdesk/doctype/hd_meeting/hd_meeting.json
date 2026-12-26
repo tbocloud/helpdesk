@@ -6,6 +6,7 @@
 	"field_order": [
 		"subject",
 		"meeting_type",
+		"branch",
 		"starts_on",
 		"ends_on",
 		"status",
@@ -14,6 +15,7 @@
 		"column_break_when",
 		"reference_doctype",
 		"reference_name",
+		"division",
 		"customer",
 		"lead",
 		"client",
@@ -24,10 +26,21 @@
 		"join_url",
 		"column_break_teams",
 		"external_id",
+		"online_meeting_id",
+		"ai_minutes_status",
+		"ai_minutes_note",
+		"ai_minutes_draft",
 		"reminder_sent",
 		"organizer_reminder_sent",
 		"start_reminder_sent",
 		"overrun_reminder_sent",
+		"approval_section",
+		"approver",
+		"approval_status",
+		"column_break_approval",
+		"approval_by",
+		"approval_on",
+		"approval_event_id",
 		"details_section",
 		"parent_meeting",
 		"agenda",
@@ -102,6 +115,15 @@
 			"fieldtype": "Dynamic Link",
 			"label": "Reference",
 			"options": "reference_doctype",
+			"search_index": 1
+		},
+		{
+			"description": "Its project's company, else the company of the person it is given to (docs/companies.md).",
+			"fieldname": "division",
+			"fieldtype": "Link",
+			"label": "Company",
+			"options": "HD Division",
+			"read_only": 1,
 			"search_index": 1
 		},
 		{
@@ -229,11 +251,94 @@
 			"label": "Cancel Reason",
 			"read_only": 1,
 			"depends_on": "eval:doc.status=='Cancelled'"
+		},
+		{
+			"fieldname": "online_meeting_id",
+			"fieldtype": "Small Text",
+			"label": "Teams Meeting ID",
+			"read_only": 1,
+			"description": "The Teams online meeting behind the Outlook event, set to record and transcribe automatically (docs/meeting-ai-minutes.md)."
+		},
+		{
+			"fieldname": "ai_minutes_status",
+			"fieldtype": "Select",
+			"label": "AI MOM",
+			"options": "\nReady\nFailed",
+			"read_only": 1,
+			"description": "Empty while it waits for the transcript; Ready once the AI draft is there; Failed when it gave up (the note says why)."
+		},
+		{
+			"fieldname": "ai_minutes_note",
+			"fieldtype": "Small Text",
+			"label": "AI MOM Note",
+			"read_only": 1
+		},
+		{
+			"fieldname": "ai_minutes_draft",
+			"fieldtype": "Long Text",
+			"label": "AI MOM Draft",
+			"read_only": 1,
+			"hidden": 1,
+			"description": "The AI's draft (JSON), until the minutes are saved; the transcript itself is never kept."
+		},
+		{
+			"fieldname": "branch",
+			"fieldtype": "Data",
+			"label": "Branch",
+			"read_only": 1,
+			"description": "The branch of its type, whose approver approves it."
+		},
+		{
+			"fieldname": "approval_section",
+			"fieldtype": "Section Break",
+			"label": "Approval",
+			"collapsible": 1
+		},
+		{
+			"fieldname": "approver",
+			"fieldtype": "Link",
+			"label": "Approver",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "approval_status",
+			"fieldtype": "Select",
+			"label": "Approval",
+			"options": "\nPending\nApproved\nRejected",
+			"read_only": 1,
+			"description": "Pending: it can't start until the approver approves. Rejected meetings are cancelled."
+		},
+		{
+			"fieldname": "column_break_approval",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "approval_by",
+			"fieldtype": "Link",
+			"label": "Answered by",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "approval_on",
+			"fieldtype": "Datetime",
+			"label": "Answered on",
+			"read_only": 1
+		},
+		{
+			"description": "The Outlook request sent to the approver, withdrawn once they answer or the meeting changes",
+			"fieldname": "approval_event_id",
+			"fieldtype": "Small Text",
+			"hidden": 1,
+			"label": "Approval request in Outlook",
+			"no_copy": 1,
+			"read_only": 1
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-28 18:00:00.000000",
+	"modified": "2026-12-24 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

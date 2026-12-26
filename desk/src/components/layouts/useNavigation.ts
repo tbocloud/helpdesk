@@ -1,4 +1,5 @@
 import { currentView, useView } from "@/composables/useView";
+import { featureOpen } from "./companyFeatures";
 import {
   CONTENT_ROUTES,
   CONTENT_TEAM_ROUTES,
@@ -63,7 +64,7 @@ export function useNavigation() {
       )
   );
   const canViewBusiness = computed(() => !!leadOptions.data?.can_view_business);
-  // the team's figures: not for a BD, nor a Division Sales User (docs/divisions.md)
+  // the team's figures: not for a BD, nor a Division Sales User (docs/companies.md)
   const seesTeam = computed(
     () => !isBd.value && !authStore.isDivisionSalesUser
   );
@@ -97,6 +98,11 @@ export function useNavigation() {
   function isItemVisible(item: NavItem) {
     const to = item.to;
     if (isCustomerPortal.value) return true;
+    if (
+      item.onlyWithCount &&
+      !(item.countKey && Number(navCounts.data?.[item.countKey]) > 0)
+    )
+      return false;
     return (
       (!item.leadTab || isLeadTabVisible(item.leadTab)) &&
       (!item.ticketWorkersOnly || authStore.canWorkTickets) &&
@@ -119,6 +125,7 @@ export function useNavigation() {
       (!item.customerReportOnly || authStore.canSeeCustomerReport) &&
       (!item.divisionOverviewOnly || authStore.canViewDivisionOverview) &&
       (!item.hrReportOnly || authStore.canSeeHrReport) &&
+      (!item.ceoReportOnly || authStore.canSeeCeoReport) &&
       (!item.financeReportOnly || authStore.canSeeFinanceReport) &&
       (!item.salesHeadReportOnly || authStore.canSeeSalesHeadReport) &&
       (!item.projectReportOnly || authStore.canSeeProjectReport) &&
@@ -129,6 +136,7 @@ export function useNavigation() {
       (!item.dmReportOnly || authStore.canSeeDmReport) &&
       (!item.salesManagersOnly || seesTeam.value) &&
       (!item.ownDashboardOnly || authStore.hasOwnSalesDashboard) &&
+      featureOpen(authStore.companyPermissions, item.id) &&
       (!authStore.isContentTeam || CONTENT_TEAM_ROUTES.has(to))
     );
   }
@@ -195,6 +203,9 @@ export function useNavigation() {
   function isOnItem(item: NavItem, name: string, view?: string) {
     if (item.also?.includes(name)) return true;
     if (item.to !== name) return false;
+    // a page's own view (Meetings → Approvals) is its item's; the page's plain item
+    // keeps the rest
+    if (!item.leadTab && item.query?.view) return view === item.query.view;
     if (!item.leadTab) return true;
     const tab = view || defaultLeadTab();
     return item.leadTab === "all"

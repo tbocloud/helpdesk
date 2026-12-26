@@ -1,5 +1,6 @@
 """The HR department's monthly report (docs/hr-monthly-report.md): every active agent's
-tasks, time, leave and cost for one month against the month before, with a PDF.
+tasks, time, leave and cost for one month (or a custom date range) against the period
+before, with a PDF.
 
 The hub's own records give the tasks, timesheets, leave (HD Leave, mirrored from the ERP
 site) and the working days. The ERP site gives what only it keeps (TBO Smart's
@@ -15,7 +16,6 @@ from frappe import _
 from frappe.query_builder.functions import Date, Sum
 from frappe.utils import (
     add_days,
-    add_months,
     cint,
     date_diff,
     flt,
@@ -28,14 +28,17 @@ from frappe.utils import (
 
 from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import (
+    DAYS_IN_A_MONTH,
     average,
-    month_label,
-    month_start,
     offered_months,
     pct,
+    period_label,
+    previous_period,
     rating,
+    report_period,
 )
 from helpdesk.api.performance import sees_everyone, visible_employees
+from helpdesk.divisions import active_company, company_people
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.team_dashboard import assignees, logged_hours, send_backs
 from helpdesk.work_calendar import counted_to, done_by, is_half_day, period_cutoff
@@ -66,19 +69,47 @@ def require_access():
 
 
 @frappe.whitelist()
-def get_report(month: str | None = None) -> dict:
-    """The month's report (`month` is "2026-12"; this month when not given)."""
+def get_report(
+    month: str | None = None,
+    department: str | None = None,
+    employee: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> dict:
+    """The month's report (`month` is "2026-12"; this month when not given), or the
+    days from `from_date` to `to_date` when both are given; for one department and/or
+    one person when given."""
     require_access()
-    return build(month_start(month))
+    return build(report_period(month, from_date, to_date), department, employee)
 
 
 @frappe.whitelist()
-def export_pdf(month: str):
+def export_pdf(
+    month: str | None = None,
+    department: str | None = None,
+    employee: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+):
+    """The same report as a PDF, with the same period and filters, so it matches the
+    page."""
     require_access()
-    report = build(month_start(month))
-    slides.send_deck(
-        hr_deck(report), _("HR monthly report"), f"hr-report-{report['month']}"
-    )
+    report = build(report_period(month, from_date, to_date), department, employee)
+    slides.send_deck(hr_deck(report), _("HR monthly report"), pdf_filename(report))
+
+
+def pdf_filename(report: dict) -> str:
+    parts = [
+        "hr-report",
+        f"{report['first']}-to-{report['last']}"
+        if report["custom"]
+        else report["month"],
+    ]
+    scope = report["filters"]
+    for picked in (scope["department"], scope["employee_name"]):
+        if picked:
+            parts.append(frappe.scrub(picked).replace("_", "-"))
+    return "-".join(parts)
 
 
 def tidy(value: float) -> float | int:
@@ -92,15 +123,15 @@ def pct_text(value) -> str:
 
 
 def hr_deck(report: dict) -> "slides.Deck":
-    """The month as slides (helpdesk/report_slides.py), every word written here."""
+    """The period as slides (helpdesk/report_slides.py), every word written here."""
     s, before = report["summary"], report["previous"]
-    month = month_label(report["first"])
-    last = month_label(f"{report['previous_month']}-01")
+    month, last = report["label"], report["previous_label"]
     deck = slides.Deck(f"{_('HR monthly report')} · {month}", month)
+    earlier = _("in the previous period") if report["custom"] else _("last month")
 
     def was(key, text=str):
         value = before.get(key)
-        return _("{0} last month").format(text(value)) if value is not None else ""
+        return f"{text(value)} {earlier}" if value is not None else ""
 
     def level_tone(level):
         return slides.RATING_TONES.get(level)
@@ -108,7 +139,17 @@ def hr_deck(report: dict) -> "slides.Deck":
     deck.cover(
         _("HR monthly report"),
         month,
-        _("People, tasks, timesheets and leave, compared with {0}.").format(last),
+        " ".join(
+            filter(
+                None,
+                [
+                    scope_text(report["filters"]),
+                    _("People, tasks, timesheets and leave, compared with {0}.").format(
+                        last
+                    ),
+                ],
+            )
+        ),
         [
             (_("People"), len(report["people"])),
             (_("Tasks completed"), s["completed"]),
@@ -120,7 +161,7 @@ def hr_deck(report: dict) -> "slides.Deck":
     undated = max(s["completed"] - s["on_time"] - s["late"], 0)
     deck.tiles(
         _("At a glance"),
-        _("This month, with last month under each figure."),
+        _("{0}, with {1} under each figure.").format(month, last),
         [
             {
                 "label": _("Tasks assigned"),
@@ -140,7 +181,7 @@ def hr_deck(report: dict) -> "slides.Deck":
             {
                 "label": _("Overdue"),
                 "value": s["overdue"],
-                "sub": _("not done by their due date, as the month ended"),
+                "sub": _("not done by their due date, as the period ended"),
                 "tone": "danger" if s["overdue"] else None,
             },
             {
@@ -167,13 +208,13 @@ def hr_deck(report: dict) -> "slides.Deck":
         ],
     )
     deck.charts(
-        _("How the month's tasks ended"),
-        _("The month's tasks, and the team's figures against last month."),
+        _("How the tasks ended"),
+        _("The tasks due, and the team's figures against {0}.").format(last),
         {
-            "title": _("This month's tasks"),
+            "title": _("The tasks due"),
             "kind": "donut",
             "center": _("tasks"),
-            "empty": _("No task this month."),
+            "empty": _("No task in this period."),
             "data": slides.ring(
                 [
                     (_("Done on time"), s["on_time"], slides.TONE_COLORS["success"]),
@@ -218,7 +259,7 @@ def hr_deck(report: dict) -> "slides.Deck":
         {
             "title": _("Performance score"),
             "kind": "bars",
-            "empty": _("Nobody had work this month."),
+            "empty": _("Nobody had work in this period."),
             "data": slides.bar_chart(
                 [
                     (
@@ -235,7 +276,7 @@ def hr_deck(report: dict) -> "slides.Deck":
         {
             "title": _("Hours logged"),
             "kind": "bars",
-            "empty": _("No timesheet this month."),
+            "empty": _("No timesheet in this period."),
             "data": slides.bar_chart(
                 [
                     (p["name"], flt(p["hours"]), _("{0} h").format(tidy(p["hours"])))
@@ -276,7 +317,7 @@ def hr_deck(report: dict) -> "slides.Deck":
             }
             for p in sorted(report["people"], key=lambda p: -(p["score"] or -1))
         ],
-        _("Nobody had work this month."),
+        _("Nobody had work in this period."),
     )
     projects = sorted(
         report["timeliness"]["by_project"], key=lambda r: -r["completed"]
@@ -287,7 +328,7 @@ def hr_deck(report: dict) -> "slides.Deck":
         {
             "title": _("On time, by project"),
             "kind": "bars",
-            "empty": _("No task was completed this month."),
+            "empty": _("No task was completed in this period."),
             "data": slides.bar_chart(
                 [
                     (
@@ -308,7 +349,7 @@ def hr_deck(report: dict) -> "slides.Deck":
         {
             "title": _("Leave taken (days)"),
             "kind": "bars",
-            "empty": _("Nobody took leave this month."),
+            "empty": _("Nobody took leave in this period."),
             "data": slides.bar_chart(
                 [
                     (r["name"], flt(r["days"]), _("{0} days").format(tidy(r["days"])))
@@ -319,39 +360,11 @@ def hr_deck(report: dict) -> "slides.Deck":
             ),
         },
     )
-    deck.table(
-        _("Projects"),
-        _("Hours on each project this month against its estimate."),
-        [
-            {"key": "name", "label": _("Project"), "width": "34%"},
-            {"key": "status", "label": _("Status")},
-            {"key": "estimated", "label": _("Estimated h"), "num": True},
-            {"key": "actual", "label": _("Actual h"), "num": True},
-            {"key": "month", "label": _("This month h"), "num": True},
-            {"key": "people", "label": _("People"), "num": True},
-        ],
-        [
-            {
-                "name": r["project_name"] or r["project"],
-                "status": _(r["status"]) if r["status"] else "—",
-                "estimated": tidy(r["estimated_hours"] or 0),
-                "actual": tidy(r["actual_hours"] or 0),
-                "month": tidy(r["month_hours"] or 0),
-                "people": len(r["employees"] or []),
-                "_tone_actual": slides.TONE_COLORS["danger"]
-                if r["estimated_hours"]
-                and flt(r["actual_hours"]) > flt(r["estimated_hours"])
-                else None,
-            }
-            for r in sorted(report["projects"], key=lambda r: -flt(r["month_hours"]))
-        ],
-        _("No project had hours this month."),
-    )
     highlights = report["highlights"]
     top_label, support_label = _("Top performer"), _("Needs support")
     deck.table(
         _("Highlights"),
-        _("Who did best this month, and who needs support."),
+        _("Who did best in this period, and who needs support."),
         [
             {"key": "name", "label": _("Employee"), "width": "20%"},
             {"key": "group", "label": ""},
@@ -374,7 +387,7 @@ def hr_deck(report: dict) -> "slides.Deck":
             }
             for p in highlights["top"] + highlights["support"]
         ],
-        _("Nobody had work this month."),
+        _("Nobody had work in this period."),
     )
     deck.review(
         _("Monthly HR review"),
@@ -385,31 +398,76 @@ def hr_deck(report: dict) -> "slides.Deck":
     return deck
 
 
+def scope_text(filters: dict) -> str:
+    """Who the report covers when it is filtered, for the PDF's cover."""
+    picked = [
+        _("Department: {0}").format(filters["department"])
+        if filters["department"]
+        else None,
+        _("Employee: {0}").format(filters["employee_name"])
+        if filters["employee_name"]
+        else None,
+    ]
+    return " · ".join(p for p in picked if p) + "." if any(picked) else ""
+
+
 # ---------------------------------------------------------------------- the report --
 
 
-def build(first) -> dict:
-    first = getdate(first)
-    last = get_last_day(first)
-    previous_first = get_first_day(add_months(first, -1))
+def build(
+    period: tuple, department: str | None = None, employee: str | None = None
+) -> dict:
+    """The report for `period` (report_period's first day, last day and custom)."""
+    first, last, custom = period
+    previous_first, previous_last = previous_period(first, last, custom)
     people = visible_employees()
-    current = HrMonth(first, last)
-    previous = HrMonth(previous_first, get_last_day(previous_first))
+    current = HrMonth(first, last, custom)
+    previous = HrMonth(previous_first, previous_last, custom)
     erp = erp_data(first, last, current.project_names())
     records = employee_records(erp)
-    staff = staff_rows(people, records)
+    everyone = staff_rows(people, records)
+    staff = pick_staff(everyone, department, employee)
+    # in one company, its employees' work only: the hub's tasks and hours are everyone's
+    if department or employee or active_company():
+        current.narrow(staff)
+        previous.narrow(staff)
+        if records is not None:
+            records = [e for e in records if staff_key(e) in staff]
     rows = current.person_rows(staff, erp)
     summary = current.summary(rows)
     before = previous.summary(previous.person_rows(staff, None))
     summary["employees"] = headcount(records, last)
-    before["employees"] = headcount(records, get_last_day(previous_first))
+    before["employees"] = headcount(records, previous_last)
     projects = current.project_rows(erp, rows)
     return {
         "month": first.strftime("%Y-%m"),
-        "previous_month": previous_first.strftime("%Y-%m"),
+        "custom": custom,
         "first": str(first),
         "last": str(last),
+        "label": period_label(first, last, custom),
+        "previous_label": period_label(previous_first, previous_last, custom),
         "months": offered_months(),
+        "filters": {
+            "department": department or None,
+            "employee": employee or None,
+            "employee_name": everyone[employee]["name"]
+            if employee in everyone
+            else None,
+            "departments": sorted(
+                {p["department"] for p in everyone.values() if p["department"]}
+            ),
+            "employees": sorted(
+                (
+                    {
+                        "value": key,
+                        "label": p["name"],
+                        "department": p["department"],
+                    }
+                    for key, p in everyone.items()
+                ),
+                key=lambda e: e["label"].lower(),
+            ),
+        },
         "currency": (erp or {}).get("currency"),
         "erp": {**erp_status(erp), "employees_from": employees_source(erp, records)},
         "summary": summary,
@@ -512,6 +570,24 @@ def headcount(records: list[dict] | None, last) -> int | None:
     )
 
 
+def staff_key(record: dict) -> str:
+    """An Employee record's key in staff_rows: its user, or the Employee for someone
+    without a hub account."""
+    return record.get("user") or f"employee:{record['employee']}"
+
+
+def pick_staff(
+    staff: dict[str, dict], department: str | None, employee: str | None
+) -> dict[str, dict]:
+    """The people the report's filters keep: one department and/or one person."""
+    return {
+        key: person
+        for key, person in staff.items()
+        if (not department or person["department"] == department)
+        and (not employee or key == employee)
+    }
+
+
 def staff_rows(people, records: list[dict] | None) -> dict[str, dict]:
     """The people the report lists: one per active Employee record when there are any
     (their hub work found through the Employee's user), else every active agent. `team`
@@ -520,7 +596,9 @@ def staff_rows(people, records: list[dict] | None) -> dict[str, dict]:
     teams = teams_of(list(agents))
     out = {}
     if records is None:
-        for p in people:
+        # without the ERP site's Employee records, the active company is its hub members
+        members = {p["user"] for p in company_people([{"user": u} for u in agents])}
+        for p in (p for p in people if p.user_id in members):
             out[p.user_id] = {
                 "user": p.user_id,
                 "name": p.employee_name,
@@ -534,7 +612,7 @@ def staff_rows(people, records: list[dict] | None) -> dict[str, dict]:
     for e in records:
         agent = agents.get(e.get("user"))
         # someone without a hub account is still listed, with no hub work
-        key = e.get("user") or f"employee:{e['employee']}"
+        key = staff_key(e)
         out[key] = {
             "user": key,
             "name": e.get("employee_name") or (agent.employee_name if agent else key),
@@ -570,10 +648,15 @@ def teams_of(users: list[str]) -> dict[str, str]:
 
 
 class HrMonth:
-    """A month's tasks, time and leave on the hub, and what they add up to."""
+    """A month's (or a custom range's) tasks, time and leave on the hub, and what they
+    add up to."""
 
-    def __init__(self, first, last):
+    def __init__(self, first, last, custom: bool = False):
         self.first, self.last = first, last
+        # a project's value for a month, scaled to a custom range's days
+        self.months = (date_diff(last, first) + 1) / DAYS_IN_A_MONTH if custom else 1
+        # the people a filtered report keeps (narrow); None is everyone
+        self.users: set[str] | None = None
         today = getdate(nowdate())
         # a month in progress counts the working days up to today only
         self.until = min(last, today)
@@ -754,10 +837,18 @@ class HrMonth:
             )
         return out
 
+    def narrow(self, staff: dict):
+        """Keep only the tasks and leave of the picked people, and their projects. Hours stay
+        whole: a project's value is shared out over everyone's hours on it."""
+        self.users = set(staff)
+        self.tasks = [t for t in self.tasks if self.users & set(t["users"])]
+        self.leaves = {u: rows for u, rows in self.leaves.items() if u in self.users}
+
     def project_names(self) -> list[str]:
         projects = {t["project"] for t in self.tasks if t["project"]}
-        for hours in self.hours.values():
-            projects |= {p for p in hours["by_project"] if p}
+        for user, hours in self.hours.items():
+            if self.users is None or user in self.users:
+                projects |= {p for p in hours["by_project"] if p}
         return sorted(projects)
 
     # --- people -------------------------------------------------------------------
@@ -775,9 +866,11 @@ class HrMonth:
     def person_rows(self, staff: dict, erp: dict | None) -> list[dict]:
         """One row per active agent (items 13–26, 57–63)."""
         salaries = usable(erp).get("salaries") or {}
+        # a salary is monthly: its hour cost comes from the whole calendar month
+        month_first = getdate(get_first_day(self.first))
         full_month_hours = sum(
-            max_hours(add_days(self.first, i))
-            for i in range(date_diff(self.last, self.first) + 1)
+            max_hours(add_days(month_first, i))
+            for i in range(date_diff(get_last_day(month_first), month_first) + 1)
         )
         rows = []
         for user, person in staff.items():
@@ -905,7 +998,11 @@ class HrMonth:
             lambda: {"completed": 0, "on_time": 0, "late": 0, "overdue": 0}
         )
         for t in self.tasks:
-            names = {key(t, team.get(u, _("No team"))) for u in t["users"]}
+            names = {
+                key(t, team.get(u, _("No team")))
+                for u in t["users"]
+                if self.users is None or u in self.users
+            }
             for name in names:
                 if not name:
                     continue
@@ -1033,13 +1130,29 @@ class HrMonth:
         for name in names:
             p = info.get(name) or frappe._dict(name=name)
             erp_project = amounts.get(name) or {}
-            month_hours = {
+            everyones_hours = {
                 user: hours["by_project"].get(name, 0)
                 for user, hours in self.hours.items()
                 if hours["by_project"].get(name)
             }
+            # a filtered report: the picked people's hours, set against their share of
+            # what the project earned
+            month_hours = {
+                user: h
+                for user, h in everyones_hours.items()
+                if self.users is None or user in self.users
+            }
+            share = (
+                sum(month_hours.values()) / sum(everyones_hours.values())
+                if everyones_hours
+                else 1
+            )
             employees = {
-                u for t in self.tasks if t["project"] == name for u in t["users"]
+                u
+                for t in self.tasks
+                if t["project"] == name
+                for u in t["users"]
+                if self.users is None or u in self.users
             }
             employees |= set(month_hours)
             cost = None
@@ -1061,12 +1174,15 @@ class HrMonth:
             value = month_value(
                 amount, billing, p.expected_start_date, p.expected_end_date
             )
+            if value is not None:
+                value = round(value * self.months, 2)
+            earned = round(value * share, 2) if value is not None else None
             margin = (
-                round(value - cost, 2)
-                if value is not None and cost is not None
+                round(earned - cost, 2)
+                if earned is not None and cost is not None
                 else None
             )
-            ratio = pct(cost, value) if value and cost is not None else None
+            ratio = pct(cost, earned) if earned and cost is not None else None
             rows.append(
                 {
                     "project": name,
@@ -1087,8 +1203,8 @@ class HrMonth:
                     "costs": costs if sees_salaries else None,
                     "cost": cost,
                     "margin": margin,
-                    "margin_pct": pct(margin, value)
-                    if margin is not None and value
+                    "margin_pct": pct(margin, earned)
+                    if margin is not None and earned
                     else None,
                     "cost_ratio": ratio,
                     "status_label": affordability(ratio),
@@ -1296,7 +1412,7 @@ def review(summary, before, rows, projects, erp) -> list[dict]:
         ],
         "note": None
         if s["score"] is not None
-        else _("No tasks or timesheets this month to rate yet."),
+        else _("No tasks or timesheets in this period to rate yet."),
     }
     attendance = {
         "key": "attendance",
@@ -1348,7 +1464,7 @@ def review(summary, before, rows, projects, erp) -> list[dict]:
     elif not status.get("salaries"):
         cost_note = _("Project costs need salary access on the ERP site.")
     else:
-        cost_note = _("No project has both an amount and logged hours this month.")
+        cost_note = _("No project has both an amount and logged hours in this period.")
     cost = {
         "key": "cost",
         "title": _("Project cost efficiency"),

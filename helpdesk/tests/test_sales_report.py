@@ -58,17 +58,15 @@ def owner_row(user, name, meetings, proposals, won):
     }
 
 
-def leads_by(stage=None, metric=None, **params):
-    """The ERP site's lists: an active stage's clients, or the leads behind a metric."""
+def leads_by(metric=None, **params):
+    """The ERP site's lists: the leads behind a metric."""
     if metric == "meetings":
         rows = [
             make_lead_row("LD-1", "Kesera Interiors", "Proposal Sent"),
             make_lead_row("LD-2", "Unicorn Coach Works", "First Meeting Completed"),
         ]
-    elif metric == "quotations":
-        rows = [make_lead_row("LD-1", "Kesera Interiors", "Proposal Sent")]
     else:
-        rows = [make_lead_row(f"LD-{stage}", f"{stage} client", stage, contact="Asha")]
+        rows = [make_lead_row("LD-1", "Kesera Interiors", "Proposal Sent")]
     return {"rows": rows, "total": len(rows)}
 
 
@@ -102,7 +100,11 @@ class TestSalesReport(FrappeTestCase):
                 },
                 "get_proposal_money": {
                     "currency": "INR",
-                    "totals": {"proposals_value": 640000, "advances": 150000},
+                    "totals": {
+                        "proposals_value": 640000,
+                        "advances": 150000,
+                        "invoiced": 147000,
+                    },
                 },
             }
         )
@@ -132,8 +134,16 @@ class TestSalesReport(FrappeTestCase):
         for name, _post, params in self.crm.lead_calls:
             if name == "get_overview":
                 self.assertEqual(params.get("owner"), SALES)
-            if name == "list_leads":
+            if name in ("list_leads", "get_proposal_money"):
                 self.assertTrue(params.get("owner") == SALES or params.get("mine"))
+        # a won deal is worth what was invoiced (147000) and paid (150000), never the won
+        # value typed (185000)
+        self.assertEqual(report["money"]["advances"], 150000)
+        won = report["observations"][0]["text"]
+        self.assertIn("147,000", won)
+        self.assertIn("paid", won)
+        self.assertIn("150,000", won)
+        self.assertNotIn("185,000", won)
         # a salesperson gets no people to pick from
         self.assertEqual(report["people"], [])
 
@@ -157,28 +167,8 @@ class TestSalesReport(FrappeTestCase):
         }
         report = api.get_employee_report(month=month, fresh=1)
         self.assertEqual(report["stages_on"], last)
-        # the active clients are today's lists, counted from them
-        self.assertTrue(all(g["count"] == len(g["rows"]) for g in report["clients"]))
         # this month's stages are today's: nothing to ask
         self.assertIsNone(api.get_employee_report(fresh=1)["stages_asked"])
-
-    def test_active_clients_come_by_stage_furthest_on_first(self):
-        frappe.set_user(SALES)
-        report = api.get_employee_report(fresh=1)
-        self.assertEqual(
-            [(g["stage"], g["count"]) for g in report["clients"]],
-            [
-                ("Proposal Sent", 1),
-                ("First Meeting Completed", 2),
-                ("Positive / Interested", 4),
-                ("Follow-up Required", 12),
-            ],
-        )
-        first = report["clients"][0]["rows"][0]
-        self.assertEqual(
-            (first["organization"], first["contact"]),
-            ("Proposal Sent client", "Asha"),
-        )
 
     def test_the_tracker_marks_meetings_proposals_and_remarks(self):
         frappe.set_user(SALES)
@@ -216,11 +206,21 @@ class TestSalesReport(FrappeTestCase):
         )
         frappe.set_user(SALES)
         report = api.get_employee_report(fresh=1)
-        self.assertIsNone(report["clients"])
-        self.assertIn("clients", report["errors"])
+        self.assertIsNone(report["tracker"])
+        self.assertIn("tracker", report["errors"])
         self.assertEqual(report["summary"]["total"], 73)
 
     def test_the_head_report_ranks_the_team_with_targets_and_sales(self):
+        # the revenue is what was invoiced on each person's leads, not the won value
+        invoiced = {SALES: 147000, None: 147000}
+        self.crm.lead_answers["get_proposal_money"] = lambda **p: {
+            "currency": "INR",
+            "totals": {
+                "proposals_value": 640000,
+                "advances": 150000,
+                "invoiced": invoiced.get(p.get("owner"), 0),
+            },
+        }
         frappe.set_user(HEAD)
         criteria = [
             {
@@ -252,9 +252,14 @@ class TestSalesReport(FrappeTestCase):
         ):
             report = api.get_head_report(fresh=1)
         self.assertEqual(report["errors"], {})
-        # only the sales team, most won first
+        # only the sales team, most invoiced first
         self.assertEqual([r["user"] for r in report["team"]], [SALES, OTHER])
-        self.assertEqual(report["team"][0]["won_value"], 185000)
+        self.assertEqual([r["invoiced"] for r in report["team"]], [147000, 0.0])
+        self.assertEqual(report["money"]["invoiced"], 147000)
+        self.assertEqual(
+            report["revenue"],
+            [{"user": SALES, "full_name": "Sia Sales", "won": 1, "invoiced": 147000}],
+        )
         self.assertEqual(report["team"][0]["targets"], {"reached": 0, "counted": 1})
         (person,) = report["targets"]
         # information-only targets are left out; 30% at half the month is behind
@@ -265,6 +270,118 @@ class TestSalesReport(FrappeTestCase):
         self.assertEqual(report["money"]["proposals_value"], 640000)
         texts = [n["text"] for n in report["observations"]]
         self.assertTrue(any("Omar Other" in t for t in texts))
+
+    def test_the_money_cards_carry_the_rows_behind_them(self):
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]):
+            # an older TBO Smart lists no invoices or receipts
+            cash = api.get_head_report(fresh=1)["money"]
+            self.assertEqual(cash["splits"], [])
+            self.assertEqual((cash["invoices"], cash["receipts"]), (None, None))
+            invoice = {"invoice": "SINV-1", "lead": "LD-1", "amount": 147000}
+            due = {"lead": "LD-1", "outstanding": 5000, "status": "Overdue"}
+            self.crm.lead_answers["get_proposal_money"] = {
+                "currency": "INR",
+                "totals": {"invoiced": 147000, "to_collect": 5000, "overdue": 5000},
+                "splits": [{**due, "outstanding": 0, "status": "Received"}, due],
+                "invoices": [invoice],
+                "receipts": [],
+            }
+            cash = api.get_head_report(fresh=1)["money"]
+        # a split already paid isn't still to collect
+        self.assertEqual(cash["splits"], [due])
+        self.assertEqual((cash["invoices"], cash["receipts"]), ([invoice], []))
+
+    def calls_of(self, name):
+        return [p for n, _p, p in self.crm.lead_calls if n == name]
+
+    def test_a_brief_report_reads_the_cards_only_and_a_whole_one_is_kept(self):
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]):
+            brief = api.get_head_report(fresh=1, brief=1)
+            self.assertTrue(brief["brief"])
+            self.assertEqual(brief["summary"]["total"], 73)
+            self.assertEqual(brief["money"]["invoiced"], 147000)
+            self.assertEqual((brief["tracker"], brief["observations"]), (None, []))
+            # the month, the one before and the money: no list, lead or person
+            self.assertEqual(len(self.crm.lead_calls), 3)
+            whole = api.get_head_report(fresh=1)
+            self.assertFalse(whole["brief"])
+            # opened again, first step or whole: nothing is read
+            self.crm.lead_calls.clear()
+            self.assertEqual(api.get_head_report(brief=1), whole)
+            self.assertEqual(api.get_head_report(), whole)
+            self.assertEqual(self.crm.lead_calls, [])
+
+    def test_a_report_with_a_refused_part_is_not_kept(self):
+        frappe.set_user(HEAD)
+        works = self.crm.lead_answers["list_leads"]
+        self.crm.lead_answers["list_leads"] = LeadsUnavailableError("Updating.")
+        with patch.object(api, "team_targets", return_value=[]):
+            self.assertIn("tracker", api.get_head_report(fresh=1)["errors"])
+            self.crm.lead_answers["list_leads"] = works
+            self.assertEqual(api.get_head_report()["errors"], {})
+
+    def test_the_erp_sites_own_counts_save_a_read_per_person(self):
+        overview = self.crm.lead_answers["get_overview"]
+        owners = [
+            {**row, "overdue": count}
+            for row, count in zip(overview["by_owner"], (3, 0, 7))
+        ]
+        self.crm.lead_answers["get_overview"] = {
+            **overview,
+            "totals": {**overview["totals"], "overdue_leads": 12},
+            "by_owner": owners,
+        }
+        self.crm.lead_answers["get_proposal_money"] = {
+            "currency": "INR",
+            "totals": {"invoiced": 150000},
+            "invoices": [
+                {"invoice": "A", "lead": "LD-1", "lead_owner": SALES, "amount": 100000},
+                {"invoice": "B", "lead": "LD-2", "lead_owner": SALES, "amount": 47000},
+                {"invoice": "C", "lead": "LD-3", "lead_owner": HEAD, "amount": 3000},
+            ],
+            "invoices_total": 3,
+        }
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]):
+            report = api.get_head_report(fresh=1)
+        self.assertEqual(
+            [(r["user"], r["overdue"]) for r in report["overdue_owners"]],
+            [(HEAD, 7), (SALES, 3), (None, 2)],
+        )
+        self.assertEqual(
+            [(r["user"], r["invoiced"]) for r in report["revenue"]], [(SALES, 147000)]
+        )
+        # for everyone only (twice: a fresh report skips the cache), never per person
+        self.assertEqual(
+            [p["owner"] for p in self.calls_of("get_proposal_money")], [None, None]
+        )
+        self.assertNotIn("overdue", [p["metric"] for p in self.calls_of("list_leads")])
+
+    def test_the_head_report_says_who_has_the_overdue_follow_ups(self):
+        # the head isn't on the sales team but owns leads; two leads have no owner
+        overdue = {None: 12, SALES: 3, OTHER: 0, HEAD: 7}
+
+        def lists(metric=None, owner=None, **params):
+            if metric == "overdue":
+                return {"rows": [], "total": overdue[owner]}
+            return leads_by(metric)
+
+        self.crm.lead_answers["list_leads"] = lists
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]):
+            report = api.get_head_report(fresh=1)
+            self.assertEqual(report["errors"], {})
+            self.assertEqual(
+                [
+                    (r["user"], r["overdue"], r["open"])
+                    for r in report["overdue_owners"]
+                ],
+                [(HEAD, 7, 30), (SALES, 3, 30), (None, 2, None)],
+            )
+            overdue.update(dict.fromkeys(overdue, 0))
+            self.assertEqual(api.get_head_report(fresh=1)["overdue_owners"], [])
 
     def test_a_salesperson_sees_their_own_targets(self):
         frappe.set_user(SALES)
@@ -303,9 +420,11 @@ class TestSalesReport(FrappeTestCase):
             [("Client Meeting", 15, 3, 20)],
         )
         deck = api.deck(report, "Sales report")
-        ((card,),) = deck["target_pages"]
-        self.assertEqual(card["assigned"], "Set by Hana Head")
-        self.assertIn("No targets were set", deck["targets_empty"])
+        (page,) = deck["targets"]["pages"]
+        (person,) = page["people"]
+        self.assertEqual(page["assigned"], "Set by Hana Head")
+        self.assertEqual(person["cells"]["Client Meeting"]["text"], "3 / 15")
+        self.assertIn("No targets were set", deck["targets"]["empty"])
 
     def test_a_salesperson_cannot_open_the_head_report(self):
         frappe.set_user(SALES)
@@ -321,25 +440,69 @@ class TestSalesReport(FrappeTestCase):
                 api.build_head(first, 1),
             ):
                 deck = api.deck(report, "Sales report")
-                ring = deck["stage_donut"]
-                self.assertEqual(ring["total"], 73)
-                self.assertTrue(all(s["path"] for s in ring["segments"]))
-                self.assertEqual(deck["tiles"][0]["value"], 73)
+                # a stage's bar is coloured by what it says about the lead, not by the
+                # ERP site: fresh, moving towards a deal or stuck; lost stages apart
+                stages = deck["stages"]
+                tones = {b["label"]: b["tone"] for b in stages["working"]}
+                self.assertEqual(tones["New Lead"], api.PLAIN)
+                self.assertEqual(tones["Proposal Sent"], api.GOOD)
+                self.assertEqual(tones["Not Responding"], api.WATCH)
+                self.assertNotIn("Closed – Won", tones)
+                self.assertEqual(
+                    {b["label"]: b["tone"] for b in stages["lost"]},
+                    {"Not Interested": api.BAD, "Wrong Number": api.BAD},
+                )
+                self.assertEqual(deck["glance"]["cards"][0]["value"], "73")
+                self.assertEqual(deck["glance"]["overdue"]["value"], "4")
+                self.assertEqual(deck["glance"]["overdue"]["tone"], api.BAD)
+                # the tracker's leads by where they got to
+                (page,) = deck["board"]["pages"]
+                self.assertEqual(
+                    [c["name"] for c in page["met"]], ["Unicorn Coach Works"]
+                )
+                self.assertEqual(
+                    [c["name"] for c in page["sent"]], ["Kesera Interiors"]
+                )
                 html = frappe.render_template(
                     "helpdesk/templates/sales_report_pdf.html",
                     {
                         "title": "Sales report",
-                        "report": report,
                         "deck": deck,
-                        "yes": "Yes",
-                        "no": "No",
+                        "brand": {"name": "TBO", "logo": None},
                         "generated_by": "Hana Head",
                         "generated_on": nowdate(),
                         "auto_print": False,
                     },
                 )
                 self.assertIn("Leads by stage", html)
+                # on the cover and at a glance
+                self.assertEqual(html.count("Follow-ups overdue"), 2)
                 self.assertIn("Kesera Interiors", html)
+                self.assertEqual("Team performance" in html, report["kind"] == "head")
+                self.assertNotIn("Thank you", html)
+                # the letterhead's header on the cover only, its footer on the last slide
+                lettered = frappe.render_template(
+                    "helpdesk/templates/sales_report_pdf.html",
+                    {
+                        "title": "Sales report",
+                        "deck": deck,
+                        "brand": {
+                            "name": "TBO",
+                            "logo": None,
+                            "letter_head": "<p>LH-TOP</p>",
+                            "letter_head_footer": "<p>LH-FOOT</p>",
+                        },
+                        "generated_by": "Hana Head",
+                        "generated_on": nowdate(),
+                        "auto_print": False,
+                    },
+                )
+                self.assertEqual(lettered.count("LH-TOP"), 1)
+                self.assertEqual(lettered.count("LH-FOOT"), 1)
+                self.assertLess(lettered.index("LH-TOP"), lettered.index("at a glance"))
+                self.assertGreater(
+                    lettered.index("LH-FOOT"), lettered.index("Key observations")
+                )
 
     def test_every_target_is_on_the_slides(self):
         frappe.set_user(HEAD)
@@ -362,16 +525,16 @@ class TestSalesReport(FrappeTestCase):
         }
         with patch.object(api, "team_targets", return_value=[person]):
             deck = api.deck(api.build_head(get_first_day(nowdate()), 1), "Sales")
-        (page,) = deck["target_pages"]
-        first, rest = page
-        # more targets than fit one card go on in a second, which says so
+        first, rest = deck["targets"]["pages"]
+        # more targets than fit one slide go on in a second, which says so
         self.assertEqual(len(first["rows"]), api.TARGET_ROWS)
-        self.assertEqual(rest["full_name"], "Sam Sales (continued)")
+        self.assertEqual((first["continued"], rest["continued"]), (False, True))
         self.assertEqual(
-            [r["label"] for card in page for r in card["rows"]],
+            [r["label"] for page in (first, rest) for r in page["rows"]],
             [f"Target {i}" for i in range(1, 13)],
         )
-        self.assertEqual((first["reached"], rest["reached"]), ("1 reached", ""))
+        self.assertEqual(first["people"][0]["reached"], "1 reached")
+        self.assertEqual(rest["rows"][-1]["cells"][0]["tone"], api.GOOD)
 
 
 class TestReportSlides(FrappeTestCase):
@@ -392,6 +555,12 @@ class TestReportSlides(FrappeTestCase):
     def test_one_part_draws_a_whole_ring(self):
         ring = slides.donut([{"label": "A", "value": 5, "color": "#000"}])
         self.assertTrue(ring["segments"][0]["path"].startswith("M "))
+
+    def test_big_amounts_are_shortened(self):
+        self.assertEqual(slides.short_money(645000, "INR"), "₹6.45L")
+        self.assertEqual(slides.short_money(400000, "INR"), "₹4L")
+        self.assertEqual(slides.short_money(12500000, "INR"), "₹1.25Cr")
+        self.assertEqual(slides.short_money(800, "INR"), slides.whole(800, "INR"))
 
     def test_rows_are_split_into_slides(self):
         self.assertEqual(slides.pages(list(range(5)), 2), [[0, 1], [2, 3], [4]])

@@ -4,7 +4,7 @@
       :title="__('HR monthly report')"
       :subtitle="
         __(
-          'Every agent\'s tasks, time, leave and cost for one month against the month before.'
+          'Every agent\'s tasks, time, leave and cost for a month or a date range, against the period before.'
         )
       "
     >
@@ -12,7 +12,11 @@
         <Button
           size="md"
           :label="__('Download PDF')"
-          :tooltip="__('Download this month\'s report as a PDF')"
+          :tooltip="
+            filtered
+              ? __('Download the report as filtered here, as a PDF')
+              : __('Download this report as a PDF')
+          "
           :disabled="!data"
           @click="downloadPdf"
         >
@@ -31,10 +35,56 @@
               v-model="month"
               type="select"
               size="md"
-              :aria-label="__('Reporting month')"
+              :aria-label="__('Reporting period')"
               :options="monthOptions"
             />
           </div>
+          <template v-if="month === CUSTOM">
+            <div class="w-40">
+              <FormControl
+                v-model="customFrom"
+                type="date"
+                size="md"
+                :aria-label="__('From')"
+              />
+            </div>
+            <div class="w-40">
+              <FormControl
+                v-model="customTo"
+                type="date"
+                size="md"
+                :aria-label="__('To')"
+              />
+            </div>
+            <p v-if="!rangeReady" class="text-sm text-danger" role="alert">
+              {{ __("Pick a start date and an end date on or after it.") }}
+            </p>
+          </template>
+          <div class="w-48">
+            <FormControl
+              v-model="department"
+              type="select"
+              size="md"
+              :aria-label="__('Department')"
+              :options="departmentOptions"
+            />
+          </div>
+          <div class="w-56">
+            <FormControl
+              v-model="employee"
+              type="select"
+              size="md"
+              :aria-label="__('Employee')"
+              :options="employeeOptions"
+            />
+          </div>
+          <Button
+            v-if="filtered"
+            size="md"
+            variant="ghost"
+            :label="__('Clear filters')"
+            @click="clearFilters"
+          />
           <div class="max-w-full overflow-x-auto">
             <ViewTabs
               v-model="section"
@@ -43,7 +93,11 @@
             />
           </div>
           <p v-if="data" class="text-sm text-ink-gray-6">
-            {{ __("Compared with {0}", monthLabel(data.previous_month)) }}
+            {{
+              data.custom
+                ? __("{0}, compared with {1}", data.label, data.previous_label)
+                : __("Compared with {0}", data.previous_label)
+            }}
           </p>
         </div>
 
@@ -64,10 +118,10 @@
           <div
             v-for="i in 8"
             :key="i"
-            class="h-32 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-32 animate-pulse rounded-xl bg-surface-gray-5"
           />
           <div
-            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3 lg:col-span-4"
+            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-5 lg:col-span-4"
           />
         </div>
 
@@ -110,25 +164,19 @@
             :summary="data.summary"
             :timeliness="data.timeliness"
             @drill="openOverview"
-          />
-          <HrProjectsSection
-            v-if="shows('projects')"
-            :projects="data.projects"
-            :people="data.people"
-            :erp="data.erp"
-            :currency="data.currency"
-            @drill="openProject"
+            @review="openReview"
           />
           <HrMetricsSection
             v-if="shows('metrics')"
             :report="data"
             @drill="openPerson"
+            @review="openReview"
           />
           <HrReviewSection
             v-if="shows('review')"
             :review="data.review"
-            :month="data.month"
-            :previous-month="data.previous_month"
+            :label="data.label"
+            :previous-label="data.previous_label"
             @drill="openReview"
           />
         </div>
@@ -184,7 +232,6 @@ import HrOverviewSection, {
   type OverviewDrill,
 } from "./hr/HrOverviewSection.vue";
 import HrPeopleSection from "./hr/HrPeopleSection.vue";
-import HrProjectsSection from "./hr/HrProjectsSection.vue";
 import HrReviewSection from "./hr/HrReviewSection.vue";
 import HrTimelinessSection from "./hr/HrTimelinessSection.vue";
 import {
@@ -201,6 +248,7 @@ import {
   type Person,
   type ProjectRow,
   type ReviewDrill,
+  customPeriod,
 } from "./hr/hrReport";
 
 const SECTIONS = [
@@ -209,7 +257,6 @@ const SECTIONS = [
   "people",
   "leave",
   "timeliness",
-  "projects",
   "metrics",
   "review",
 ] as const;
@@ -218,10 +265,30 @@ type Section = typeof SECTIONS[number];
 const route = useRoute();
 const router = useRouter();
 
+// the month picker's value for a custom date range
+const CUSTOM = "custom";
+const isDate = (value: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(value));
+
 const month = ref(
-  /^\d{4}-\d{2}$/.test(String(route.query.month))
+  /^\d{4}-\d{2}$/.test(String(route.query.month)) ||
+    route.query.month === CUSTOM
     ? String(route.query.month)
     : dayjs().format("YYYY-MM")
+);
+const customFrom = ref(
+  isDate(route.query.from)
+    ? String(route.query.from)
+    : dayjs().startOf("month").format("YYYY-MM-DD")
+);
+const customTo = ref(
+  isDate(route.query.to) ? String(route.query.to) : dayjs().format("YYYY-MM-DD")
+);
+/** Both ends of a custom range are dates, the end not before the start. */
+const rangeReady = computed(
+  () =>
+    isDate(customFrom.value) &&
+    isDate(customTo.value) &&
+    customFrom.value <= customTo.value
 );
 const section = ref<Section>(
   SECTIONS.includes(route.query.section as Section)
@@ -229,24 +296,82 @@ const section = ref<Section>(
     : "all"
 );
 
+// "" is everyone: a select can't hold null
+const department = ref(String(route.query.department ?? ""));
+const employee = ref(String(route.query.employee ?? ""));
+const filtered = computed(() => Boolean(department.value || employee.value));
+
+/** The period and filters the page and the PDF share, so the download matches the
+ * screen. */
+function filterParams() {
+  return {
+    ...(month.value === CUSTOM
+      ? { from_date: customFrom.value, to_date: customTo.value }
+      : { month: month.value }),
+    ...(department.value ? { department: department.value } : {}),
+    ...(employee.value ? { employee: employee.value } : {}),
+  };
+}
+
 const report = createResource({
   url: "helpdesk.api.hr_report.get_report",
-  makeParams: () => ({ month: month.value }),
+  makeParams: filterParams,
   auto: true,
 });
 const data = computed(() => report.data as HrReport | undefined);
+watch(data, (d) => (customPeriod.value = Boolean(d?.custom)));
 
-watch([month, section], () => {
-  router.replace({ query: { month: month.value, section: section.value } });
+watch([month, customFrom, customTo, section, department, employee], () => {
+  router.replace({
+    query: {
+      month: month.value,
+      ...(month.value === CUSTOM
+        ? { from: customFrom.value, to: customTo.value }
+        : {}),
+      ...(department.value ? { department: department.value } : {}),
+      ...(employee.value ? { employee: employee.value } : {}),
+      section: section.value,
+    },
+  });
 });
-watch(month, () => report.reload());
+watch([month, customFrom, customTo, department, employee], () => {
+  if (month.value !== CUSTOM || rangeReady.value) report.reload();
+});
 
-const monthOptions = computed(() =>
-  (data.value?.months ?? [month.value]).map((m) => ({
-    label: monthLabel(m),
-    value: m,
-  }))
-);
+// a person outside the picked department would leave the report empty
+watch(department, (picked) => {
+  const person = data.value?.filters.employees.find(
+    (e) => e.value === employee.value
+  );
+  if (picked && person && person.department !== picked) employee.value = "";
+});
+
+function clearFilters() {
+  department.value = "";
+  employee.value = "";
+}
+
+const departmentOptions = computed(() => [
+  { label: __("All departments"), value: "" },
+  ...(data.value?.filters.departments ?? []).map((d) => ({
+    label: d,
+    value: d,
+  })),
+]);
+
+const employeeOptions = computed(() => [
+  { label: __("All employees"), value: "" },
+  ...(data.value?.filters.employees ?? [])
+    .filter((e) => !department.value || e.department === department.value)
+    .map(({ label, value }) => ({ label, value })),
+]);
+
+const monthOptions = computed(() => [
+  ...(data.value?.months ?? (month.value === CUSTOM ? [] : [month.value])).map(
+    (m) => ({ label: monthLabel(m), value: m })
+  ),
+  { label: __("Custom dates"), value: CUSTOM },
+]);
 
 const sectionOptions = computed(() => [
   { value: "all", label: __("All sections") },
@@ -262,11 +387,6 @@ const sectionOptions = computed(() => [
     count: data.value?.leaves.length ?? null,
   },
   { value: "timeliness", label: __("Timeliness") },
-  {
-    value: "projects",
-    label: __("Projects"),
-    count: data.value?.projects.length ?? null,
-  },
   { value: "metrics", label: __("Metrics") },
   { value: "review", label: __("Review") },
 ]);
@@ -313,7 +433,12 @@ function metric(
     value: text(now),
     tag: options.tag,
     rule,
-    previous: previousLine(now, before, (v) => text(v)),
+    previous: previousLine(
+      now,
+      before,
+      (v) => text(v),
+      data.value?.custom ? data.value.previous_label : undefined
+    ),
   };
 }
 
@@ -354,7 +479,7 @@ function openOverview(what: OverviewDrill) {
       metric: metric(
         s.assigned,
         p.assigned,
-        __("Tasks due this month that someone was given."),
+        __("Tasks due in this period that someone was given."),
         { tag: __("tasks") }
       ),
       listTitle: __("Tasks with a result"),
@@ -365,7 +490,7 @@ function openOverview(what: OverviewDrill) {
       metric: metric(
         s.completed,
         p.completed,
-        __("Tasks due this month that are marked done."),
+        __("Tasks due in this period that are marked done."),
         { tag: __("done, {0} on time", String(s.on_time)) }
       ),
       listTitle: __("Done on time"),
@@ -388,7 +513,7 @@ function openOverview(what: OverviewDrill) {
         s.overdue,
         p.overdue,
         __(
-          "Tasks not done and past their due date as the month ended (today while it runs)."
+          "Tasks not done and past their due date as the period ended (today while it runs)."
         ),
         { tag: __("tasks") }
       ),
@@ -401,7 +526,7 @@ function openOverview(what: OverviewDrill) {
         s.timely_pct,
         p.timely_pct,
         __(
-          "Of the tasks finished this month, how many were finished by their due date."
+          "Of the tasks finished in this period, how many were finished by their due date."
         ),
         {
           percent: true,
@@ -416,7 +541,7 @@ function openOverview(what: OverviewDrill) {
       metric: metric(
         s.hours,
         p.hours,
-        __("Time logged in timesheets this month."),
+        __("Time logged in timesheets in this period."),
         { tag: __("hours") }
       ),
       listTitle: __("Hours per person"),
@@ -478,7 +603,7 @@ function openOverview(what: OverviewDrill) {
       ),
     }),
   };
-  show({ subtitle: monthLabel(d.month), ...views[what]() });
+  show({ subtitle: d.label, ...views[what]() });
 }
 
 /** A review row: the same panel as its tile where there is one, else its own list. */
@@ -528,7 +653,7 @@ function openReview(what: ReviewDrill) {
         rated.length,
         __("people"),
         __(
-          "People who had tasks due or logged time this month, so they could be given a mark."
+          "People who had tasks due or logged time in this period, so they could be given a mark."
         )
       ),
       listTitle: __("Each person's mark"),
@@ -541,7 +666,7 @@ function openReview(what: ReviewDrill) {
         metric: count(
           good.length,
           __("of {0} people", String(rated.length)),
-          __("People whose mark this month is 75 or more out of 100.")
+          __("People whose mark in this period is 75 or more out of 100.")
         ),
         listTitle: __("The people"),
         rows: marks(good),
@@ -552,7 +677,7 @@ function openReview(what: ReviewDrill) {
       metric: metric(
         s.completed,
         p.completed,
-        __("Tasks due this month that are marked done, on time or late."),
+        __("Tasks due in this period that are marked done, on time or late."),
         {
           tag: __("{0} on time, {1} late", String(s.on_time), String(s.late)),
         }
@@ -583,7 +708,7 @@ function openReview(what: ReviewDrill) {
       metric: count(
         d.projects.length,
         __("projects"),
-        __("Projects someone logged time on this month.")
+        __("Projects someone logged time on in this period.")
       ),
       listTitle: __("The projects"),
       rows: projectRows(d.projects),
@@ -608,7 +733,7 @@ function openReview(what: ReviewDrill) {
         __("projects"),
         noCosts ??
           __(
-            "The team's time cost 70% or less of what the project earned this month."
+            "The team's time cost 70% or less of what the project earned in this period."
           )
       ),
       listTitle: __("The projects"),
@@ -621,7 +746,7 @@ function openReview(what: ReviewDrill) {
         __("projects"),
         noCosts ??
           __(
-            "The team's time cost between 70% and 100% of what the project earned this month."
+            "The team's time cost between 70% and 100% of what the project earned in this period."
           )
       ),
       listTitle: __("The projects"),
@@ -633,7 +758,9 @@ function openReview(what: ReviewDrill) {
         byStatus("loss").length,
         __("projects"),
         noCosts ??
-          __("The team's time cost more than the project earned this month.")
+          __(
+            "The team's time cost more than the project earned in this period."
+          )
       ),
       listTitle: __("The projects"),
       rows: projectRows(byStatus("loss")),
@@ -644,7 +771,7 @@ function openReview(what: ReviewDrill) {
         s.utilization_pct,
         p.utilization_pct,
         __(
-          "Hours logged against the hours each person could work this month, leave taken off."
+          "Hours logged against the hours each person could work in this period, leave taken off."
         ),
         { percent: true }
       ),
@@ -658,6 +785,23 @@ function openReview(what: ReviewDrill) {
             String(x.hours),
             String(x.available_hours)
           )
+      ),
+    }),
+    compliance: () => ({
+      title: __("Timesheet compliance"),
+      metric: metric(
+        s.compliance_pct,
+        p.compliance_pct,
+        __("Working days with a timesheet, out of each person's working days."),
+        { percent: true }
+      ),
+      listTitle: __("Per person"),
+      rows: personRows(
+        [...d.people]
+          .filter((x) => x.compliance_pct != null)
+          .sort((a, b) => (a.compliance_pct ?? 0) - (b.compliance_pct ?? 0)),
+        (x) => pctText(x.compliance_pct),
+        (x) => ((x.compliance_pct ?? 0) < 50 ? "warning" : "neutral")
       ),
     }),
     overtime: () => ({
@@ -697,7 +841,7 @@ function openReview(what: ReviewDrill) {
       };
     },
   };
-  show({ subtitle: monthLabel(d.month), ...views[what]() });
+  show({ subtitle: d.label, ...views[what]() });
 }
 
 function projectRows(projects: ProjectRow[]): DrillRow[] {
@@ -707,7 +851,7 @@ function projectRows(projects: ProjectRow[]): DrillRow[] {
     return {
       key: x.project,
       title: x.project_name,
-      meta: [x.customer, __("{0} h this month", String(x.month_hours))]
+      meta: [x.customer, __("{0} h in this period", String(x.month_hours))]
         .filter(Boolean)
         .join(" · "),
       value:
@@ -746,7 +890,7 @@ function openPerson(user: string) {
     title: p.name,
     subtitle: [
       [p.department || p.team, p.designation].filter(Boolean).join(" · "),
-      monthLabel(d.month),
+      d.label,
     ]
       .filter(Boolean)
       .join(" · "),
@@ -769,63 +913,8 @@ function openPerson(user: string) {
   });
 }
 
-function openProject(name: string) {
-  const d = data.value;
-  const p = d?.projects.find((x) => x.project === name);
-  if (!d || !p) return;
-  const tasks = [
-    ...d.timeliness.overdue,
-    ...d.timeliness.late,
-    ...d.timeliness.on_time,
-  ].filter((t) => t.project === p.project_name);
-  const restricted = !d.erp.salaries;
-  const hidden = __("HR only");
-  show({
-    title: p.project_name,
-    subtitle: [p.customer, monthLabel(d.month)].filter(Boolean).join(" · "),
-    metric: {
-      value: restricted
-        ? numberText(p.month_hours)
-        : moneyText(p.cost, d.currency),
-      tag: restricted
-        ? __("hours this month")
-        : p.status_label
-        ? __("cost this month · {0}", AFFORDABILITY[p.status_label].label)
-        : __("cost this month"),
-      rule: restricted
-        ? __("Hours the team logged on this project this month.")
-        : __(
-            "What the team's time on this project cost this month, from their salaries."
-          ),
-      facts: [
-        [__("Project amount"), moneyText(p.amount, d.currency)],
-        [__("Billing"), p.billing_type || "—"],
-        [__("Hours planned"), numberText(p.estimated_hours)],
-        [__("Hours logged by the month's end"), numberText(p.actual_hours)],
-        [__("Earned this month"), moneyText(p.month_value, d.currency)],
-        [
-          __("Profit this month"),
-          restricted ? hidden : moneyText(p.margin, d.currency),
-        ],
-        [__("Team"), p.employees.join(", ") || "—"],
-      ].map(([label, value]) => ({ label, value })),
-    },
-    listTitle: p.costs?.length ? __("Cost per person and tasks") : __("Tasks"),
-    rows: [
-      ...(p.costs ?? []).map((c) => ({
-        key: `cost-${c.name}`,
-        title: c.name,
-        meta: __("{0} h this month", String(c.hours)),
-        value: moneyText(c.cost, d.currency),
-        tone: "neutral" as Tone,
-      })),
-      ...taskRows(tasks),
-    ],
-  });
-}
-
 function downloadPdf() {
-  const params = new URLSearchParams({ month: month.value });
+  const params = new URLSearchParams(filterParams());
   window.open(
     `/api/method/helpdesk.api.hr_report.export_pdf?${params}`,
     "_blank"

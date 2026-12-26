@@ -50,7 +50,7 @@
           <div
             v-for="n in 3"
             :key="n"
-            class="h-40 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-40 animate-pulse rounded-xl bg-surface-gray-5"
             aria-busy="true"
             :aria-label="__('Loading')"
           />
@@ -129,15 +129,98 @@
             </div>
           </section>
 
-          <!-- the day's calls and the open leads -->
+          <!-- invoiced revenue against their own target, and the month's money, as on the Team
+               dashboard; every card opens the leads behind it -->
+          <RevenueHero
+            v-if="month"
+            personal
+            :currency="currency"
+            :period-label="
+              pickedMonth ? monthTitle(pickedMonth) : __('This month')
+            "
+            :period-word="
+              pickedMonth
+                ? __('in {0}', monthTitle(pickedMonth))
+                : __('this month')
+            "
+            :revenue="data.money?.invoiced ?? null"
+            :won-count="month.totals.won ?? 0"
+            :previous="previousWon"
+            :target="wonTarget"
+            :money="data.money ?? null"
+            :money-note="errors.money || ''"
+            :podium="[]"
+            :shows-podium="false"
+            :won-link="wonLeadsLink"
+            :money-link="wonLeadsLink"
+          >
+            <!-- the follow-ups due: today's, the overdue and the week's -->
+            <template #side>
+              <CcCard
+                v-if="followUps?.counts?.available !== false"
+                class="w-full"
+                accent="orange"
+                :icon="LucideAlarmClock"
+                :title="__('Follow-ups')"
+                :to="{
+                  name: 'Leads',
+                  query: { view: 'follow_up', due: 'today' },
+                }"
+              >
+                <p class="flex items-baseline gap-2">
+                  <span
+                    class="cc-ink cc-glow font-mono text-[40px] font-bold leading-none tabular-nums"
+                    >{{ followUps?.counts?.today ?? 0 }}</span
+                  >
+                  <span class="text-sm text-ink-gray-7">{{
+                    __("due today")
+                  }}</span>
+                </p>
+                <div class="relative z-[1] flex flex-wrap gap-2">
+                  <RouterLink
+                    v-if="followUps?.counts?.overdue"
+                    :to="{
+                      name: 'Leads',
+                      query: { view: 'follow_up', due: 'overdue' },
+                    }"
+                    class="rounded-full bg-surface-red-2 px-2.5 py-1 text-xs font-semibold text-ink-red-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                    >{{
+                      __("{0} overdue", String(followUps.counts.overdue))
+                    }}</RouterLink
+                  >
+                  <RouterLink
+                    v-if="followUps?.counts?.week"
+                    :to="{
+                      name: 'Leads',
+                      query: { view: 'follow_up', due: 'week' },
+                    }"
+                    class="rounded-full bg-surface-blue-2 px-2.5 py-1 text-xs font-semibold text-ink-blue-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                    >{{
+                      __("{0} this week", String(followUps.counts.week))
+                    }}</RouterLink
+                  >
+                </div>
+                <RouterLink
+                  :to="{ name: 'LeadsCalendar' }"
+                  class="relative z-[1] mt-auto inline-flex items-center gap-1 self-start rounded text-sm font-medium text-ink-gray-8 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                >
+                  <LucideCalendarDays class="size-4" aria-hidden="true" />
+                  {{ __("Open my calendar") }}
+                </RouterLink>
+              </CcCard>
+            </template>
+          </RevenueHero>
+
+          <!-- the day's calls and the open leads, each card opening the leads behind it -->
           <div
-            class="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4"
+            class="grid grid-cols-2 gap-4 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]"
           >
             <template v-if="calls?.enabled">
-              <StatTile
+              <CcStat
+                accent="blue"
+                :icon="LucidePhone"
                 :label="__('Calls today')"
                 :value="today.called"
-                :icon="LucidePhone"
                 :sub="
                   __(
                     '{0} still to call · goal {1}',
@@ -145,40 +228,31 @@
                     String(goal)
                   )
                 "
-              >
-                <Sparkline
-                  v-if="week"
-                  :values="mySeries.called"
-                  color="--brand"
-                />
-              </StatTile>
-              <StatTile
+                :to="{ name: 'Leads', query: { view: 'today' } }"
+              />
+              <CcStat
+                accent="green"
+                :icon="LucideCheck"
                 :label="__('Contacted')"
                 :value="today.connected"
-                :icon="LucideCheck"
-                icon-tone="success"
                 :sub="__('People you actually spoke to')"
-              >
-                <Sparkline
-                  v-if="week"
-                  :values="mySeries.contacted"
-                  color="--success"
-                />
-              </StatTile>
-              <StatTile
+                :to="{ name: 'Leads', query: { view: 'called' } }"
+              />
+              <CcStat
+                accent="violet"
+                :icon="LucidePercent"
                 :label="__('Contact rate')"
                 :value="`${percent(today.connected, today.called)}%`"
-                :icon="LucidePercent"
                 :sub="__('Contacted ÷ called, today')"
-              >
-                <Sparkline v-if="week" :values="rateSeries" color="--violet" />
-              </StatTile>
+                :to="{ name: 'Leads', query: { view: 'called' } }"
+              />
             </template>
-            <StatTile
+            <CcStat
               v-if="month"
+              accent="cyan"
+              :icon="LucideTrendingUp"
               :label="pickedMonth ? __('Open leads (now)') : __('Open leads')"
               :value="month.totals.open"
-              :icon="LucideTrendingUp"
               :sub="
                 pickedMonth
                   ? __(
@@ -194,46 +268,18 @@
             />
             <!-- Won leads: the person's own leads won this month (moved to a won stage in the
                  month, whenever they came in); the card opens that same list -->
-            <StatTile
+            <CcStat
               v-if="wonLeads.data"
+              accent="amber"
+              :icon="LucideTrophy"
               :label="__('Won leads')"
               :value="wonLeads.data.total"
-              :icon="LucideTrophy"
-              icon-tone="success"
               :sub="
                 pickedMonth
                   ? __('Your leads won in {0}', monthTitle(pickedMonth))
                   : __('Your leads won this month')
               "
-              :to="{
-                name: 'Leads',
-                query: monthRange
-                  ? {
-                      view: 'mine',
-                      metric: 'won',
-                      period: 'custom',
-                      from: monthRange.from,
-                      to: monthRange.to,
-                    }
-                  : { view: 'mine', metric: 'won', period: 'month' },
-              }"
-            />
-            <!-- Follow-ups today: the person's leads whose follow-up is due today; opens that list -->
-            <StatTile
-              v-if="followUps?.counts?.available !== false"
-              :label="__('Follow-ups today')"
-              :value="followUps?.counts?.today ?? 0"
-              :icon="LucideAlarmClock"
-              icon-tone="warning"
-              :sub="
-                followUps?.counts?.overdue
-                  ? __('{0} overdue as well', String(followUps.counts.overdue))
-                  : __('Leads to follow up today')
-              "
-              :to="{
-                name: 'Leads',
-                query: { view: 'follow_up', due: 'today' },
-              }"
+              :to="wonLeadsLink"
             />
           </div>
           <p
@@ -253,7 +299,8 @@
             <!-- Today's calls: how far through the day's plan -->
             <section
               v-if="calls?.enabled"
-              class="flex min-w-0 flex-col gap-4 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+              class="cc-card flex min-w-0 flex-col gap-4 p-4"
+              :style="accentStyle('blue')"
               :aria-labelledby="ids.calls"
             >
               <header class="flex items-center justify-between gap-3">
@@ -311,7 +358,8 @@
             <!-- My pipeline: the person's open leads by stage -->
             <section
               v-if="month"
-              class="flex min-w-0 flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+              class="cc-card flex min-w-0 flex-col gap-3 p-4"
+              :style="accentStyle('violet')"
               :aria-labelledby="ids.pipeline"
             >
               <header class="flex items-start justify-between gap-3">
@@ -380,15 +428,21 @@
             <!-- Calls this week: called and contacted each day since Monday -->
             <section
               v-if="week"
-              class="flex min-w-0 flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+              class="cc-card flex min-w-0 flex-col gap-3 p-4"
+              :style="accentStyle('cyan')"
               :aria-labelledby="ids.week"
             >
-              <h2
-                :id="ids.week"
-                class="text-base font-semibold text-ink-gray-9"
-              >
-                {{ __("Calls this week") }}
-              </h2>
+              <header class="flex items-center justify-between gap-3">
+                <h2
+                  :id="ids.week"
+                  class="text-base font-semibold text-ink-gray-9"
+                >
+                  {{ __("Calls this week") }}
+                </h2>
+                <CardLink :to="{ name: 'Leads', query: { view: 'called' } }">
+                  {{ __("Called leads") }}
+                </CardLink>
+              </header>
               <WeekLineChart
                 :days="week.days"
                 :series="[
@@ -420,20 +474,26 @@
             <!-- How today's calls ended: where the called leads stand now -->
             <section
               v-if="calls?.enabled"
-              class="flex min-w-0 flex-col gap-4 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+              class="cc-card flex min-w-0 flex-col gap-4 p-4"
+              :style="accentStyle('green')"
               :aria-labelledby="ids.ended"
             >
-              <div class="flex flex-col gap-0.5">
-                <h2
-                  :id="ids.ended"
-                  class="text-base font-semibold text-ink-gray-9"
-                >
-                  {{ __("How today's calls ended") }}
-                </h2>
-                <p class="text-xs tabular-nums text-ink-gray-6">
-                  {{ __("All {0} calls made today", String(today.called)) }}
-                </p>
-              </div>
+              <header class="flex items-start justify-between gap-3">
+                <div class="flex flex-col gap-0.5">
+                  <h2
+                    :id="ids.ended"
+                    class="text-base font-semibold text-ink-gray-9"
+                  >
+                    {{ __("How today's calls ended") }}
+                  </h2>
+                  <p class="text-xs tabular-nums text-ink-gray-6">
+                    {{ __("All {0} calls made today", String(today.called)) }}
+                  </p>
+                </div>
+                <CardLink :to="{ name: 'Leads', query: { view: 'called' } }">
+                  {{ __("Details") }}
+                </CardLink>
+              </header>
               <p
                 v-if="!endings.length"
                 class="py-6 text-center text-sm text-ink-gray-6"
@@ -475,7 +535,8 @@
             <!-- Up next to call: the queue, pending first, then the overdue -->
             <section
               v-if="calls?.enabled"
-              class="flex min-w-0 flex-col rounded-xl border border-outline-gray-2 bg-surface-base"
+              class="flex min-w-0 flex-col cc-card"
+              :style="accentStyle('orange')"
               :aria-labelledby="ids.next"
             >
               <header
@@ -552,7 +613,8 @@
             <!-- Follow-ups: the first ones due, with the AI's next step when it has one -->
             <section
               v-if="followUps"
-              class="flex min-w-0 flex-col rounded-xl border border-outline-gray-2 bg-surface-base lg:col-span-2"
+              class="flex min-w-0 flex-col cc-card lg:col-span-2"
+              :style="accentStyle('amber')"
               :aria-labelledby="ids.followUps"
             >
               <header
@@ -654,7 +716,6 @@
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import PersonAvatar from "@/components/PersonAvatar.vue";
-import StatTile from "@/components/StatTile.vue";
 import TaskyState from "@/components/TaskyState.vue";
 import {
   stageColors,
@@ -675,6 +736,7 @@ import { Button, FormControl, createResource, dayjs } from "frappe-ui";
 import { computed, ref, useId, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideAlarmClock from "~icons/lucide/alarm-clock";
+import LucideCalendarDays from "~icons/lucide/calendar-days";
 import LucideCheck from "~icons/lucide/check";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideClock from "~icons/lucide/clock";
@@ -686,9 +748,14 @@ import LucideTrendingUp from "~icons/lucide/trending-up";
 import LucideTrophy from "~icons/lucide/trophy";
 import CardLink from "./CardLink.vue";
 import DonutChart, { type DonutPart } from "./DonutChart.vue";
+import CcCard from "./CcCard.vue";
+import CcStat from "./CcStat.vue";
 import MyTargetsCard from "./MyTargetsCard.vue";
+import RevenueHero from "./RevenueHero.vue";
+import { rangeText } from "@/pages/leads/business/businessFormat";
 import PartError from "./PartError.vue";
 import {
+  accentStyle,
   cssColor,
   greeting,
   openStages,
@@ -697,7 +764,6 @@ import {
   useLiveRead,
   type MyDashboard,
 } from "./salesDashboard";
-import Sparkline from "./Sparkline.vue";
 import WeekLineChart from "./WeekLineChart.vue";
 
 const NEXT_ROWS = 3;
@@ -881,6 +947,51 @@ const wonLeads = createResource<{ total: number }>({
   }),
   auto: true,
   onError() {},
+});
+// the Won leads list of the month: what the revenue cards and the Won leads tile open
+const wonLeadsLink = computed(() => ({
+  name: "Leads",
+  query: monthRange.value
+    ? {
+        view: "mine",
+        metric: "won",
+        period: "custom",
+        from: monthRange.value.from,
+        to: monthRange.value.to,
+      }
+    : { view: "mine", metric: "won", period: "month" },
+}));
+// their own invoiced value target for the month, when a Sales Head set one
+const myTargets = createResource<{
+  currency?: string;
+  target?: {
+    criteria?: { measure?: string | null; target?: number | string | null }[];
+  } | null;
+}>({
+  url: "helpdesk.api.sales_targets.get_my_targets",
+  makeParams: () => ({ month: pickedMonth.value || monthValue() }),
+  auto: auth.hasSalesTargets,
+  onError() {},
+});
+watch(pickedMonth, () => auth.hasSalesTargets && myTargets.reload());
+const wonTarget = computed(() => {
+  const found = (myTargets.data?.target?.criteria ?? []).find(
+    (c) => c.measure === "invoiced" && Number(c.target) > 0
+  );
+  return found ? Number(found.target) : null;
+});
+const currency = computed(
+  () => data.value?.money?.currency || myTargets.data?.currency || ""
+);
+const previousWon = computed(() => {
+  const before = data.value?.previous;
+  return before
+    ? {
+        value: before.invoiced ?? null,
+        won: before.totals.won ?? 0,
+        range: before.from_date ? rangeText(before) : undefined,
+      }
+    : null;
 });
 const pipelineTotal = computed(() =>
   total(pipeline.value.map((row) => row.count))

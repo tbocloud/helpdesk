@@ -10,6 +10,7 @@ class HDWorkSettings(Document):
     def validate(self):
         self.validate_max_task_days()
         self.validate_hand_entry_days()
+        self.validate_amc_reminders()
 
     def on_update(self):
         self.sync_saturdays_off()
@@ -36,3 +37,10 @@ class HDWorkSettings(Document):
             frappe.throw(
                 _("Days hours can be typed in must be between 1 and 60 working days.")
             )
+
+    def validate_amc_reminders(self):
+        from helpdesk.amc import cc_addresses, reminder_days
+
+        if self.amc_expiry_reminders and not reminder_days(self.amc_reminder_days):
+            frappe.throw(_("Set the days before expiry to send the AMC reminders on."))
+        cc_addresses(self.amc_reminder_cc)

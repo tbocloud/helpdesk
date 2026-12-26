@@ -7,8 +7,6 @@ from frappe.utils import add_days, getdate, nowdate
 from helpdesk import lead_export
 from helpdesk.api import leads as leads_api
 from helpdesk.api.auth import get_user
-from helpdesk.divisions import DIVISION_SALES_USER
-from helpdesk.helpdesk.doctype.hd_crm_source.hd_crm_source import HDCRMSource
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsUnavailableError
 from helpdesk.test_utils import (
@@ -19,8 +17,6 @@ from helpdesk.test_utils import (
     lead_department,
     lead_intake,
     lead_product,
-    make_crm_source,
-    make_division,
     make_sales_employee,
     make_team,
 )
@@ -734,28 +730,6 @@ class TestLeads(FrappeTestCase):
             leads_api.get_lead("CRM-LEAD-0001")
         self.assertIn("Sign in with your own account", str(caught.exception))
         self.assertNotIn("remove it", str(caught.exception))
-
-    def test_a_division_secret_this_site_cant_decrypt_says_where_to_fix_it(self):
-        source = make_crm_source("Leads Test ERP")
-        make_division(
-            "LTD",
-            "Leads Test",
-            members=[(BDE, DIVISION_SALES_USER)],
-            crm_source=source.name,
-        )
-
-        def undecryptable(*args, **kwargs):
-            frappe.msgprint("Failed to decrypt key<br><br>Encryption key is invalid!")
-            return None
-
-        self.as_bde()
-        frappe.local.message_log = []
-        with patch.object(HDCRMSource, "get_password", undecryptable):
-            with self.assertRaises(LeadsUnavailableError) as caught:
-                leads_api.get_options()
-        self.assertIn("Leads Test division", str(caught.exception))
-        self.assertIn("Settings → Divisions", str(caught.exception))
-        self.assertNotIn("decrypt", str(frappe.local.message_log))
 
     def test_no_connection_says_so(self):
         self.as_bde()

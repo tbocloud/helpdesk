@@ -2,12 +2,12 @@
   <section class="flex flex-col gap-3" :aria-labelledby="headingId">
     <div class="flex flex-col gap-1">
       <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ __("3. Project financial overview") }}
+        {{ __("3. Payment & collection overview") }}
       </h2>
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "From the ERP site: the project's quotation, and the invoices made from its proposal."
+            "From the ERP site: the project's quotation, and the invoices made from its proposal. Pending is what is still to collect against the quotation: invoiced and unpaid, and not invoiced yet."
           )
         }}
       </p>
@@ -31,7 +31,7 @@
     </p>
 
     <template v-else>
-      <dl class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <dl class="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
         <div
           v-for="fact in totals"
           :key="fact.label"
@@ -55,16 +55,13 @@
           >
             <tr>
               <th scope="col" class="h-11 px-3 pl-4">{{ __("Project") }}</th>
-              <th scope="col" class="px-3 text-right">{{ __("Amount") }}</th>
+              <th scope="col" class="px-3 text-right">
+                {{ __("Quotation") }}
+              </th>
               <th scope="col" class="px-3 text-right">
                 {{ __("Received") }}
               </th>
-              <th scope="col" class="px-3 text-right">
-                {{ __("Outstanding") }}
-              </th>
-              <th scope="col" class="px-3 text-right">
-                {{ __("Still to invoice") }}
-              </th>
+              <th scope="col" class="px-3 text-right">{{ __("Pending") }}</th>
               <th scope="col" class="px-3">{{ __("Payment status") }}</th>
               <th scope="col" class="px-3 pr-4">{{ __("Next due") }}</th>
             </tr>
@@ -91,14 +88,14 @@
               <td class="px-3 text-right font-mono tabular-nums">
                 {{ money(p.received) }}
               </td>
-              <td
-                class="px-3 text-right font-mono tabular-nums"
-                :class="p.overdue_amount ? 'text-danger' : ''"
-              >
-                {{ money(p.outstanding) }}
-              </td>
               <td class="px-3 text-right font-mono tabular-nums">
-                {{ money(p.to_invoice) }}
+                {{ money(p.pending_amount) }}
+                <div
+                  v-if="p.overdue_amount"
+                  class="text-xs font-medium text-danger"
+                >
+                  {{ __("{0} overdue", money(p.overdue_amount)) }}
+                </div>
               </td>
               <td class="px-3">
                 <span
@@ -160,10 +157,16 @@ const totals = computed(() => {
       : null;
   };
   const overdue = sum("overdue_amount");
+  const s = props.report.summary;
   return [
-    { label: __("Project amounts"), value: money(sum("amount")) },
-    { label: __("Received"), value: money(sum("received")) },
-    { label: __("Outstanding"), value: money(sum("outstanding")) },
+    { label: __("Fully paid projects"), value: String(s.fully_paid) },
+    {
+      label: __("Pending payment projects"),
+      value: String(s.pending_payments),
+    },
+    { label: __("Quotation total"), value: money(sum("amount")) },
+    { label: __("Total amount received"), value: money(sum("received")) },
+    { label: __("Total pending amount"), value: money(sum("pending_amount")) },
     {
       label: __("Overdue"),
       value: money(overdue),

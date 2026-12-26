@@ -40,7 +40,7 @@
 			"fieldtype": "Select",
 			"in_list_view": 1,
 			"label": "Counts From",
-			"options": "\nwon_value\ncollected\nmeetings\nproposals\nwon\ncontacted\nnew_leads\npositive\nfollow_up_required\nmeeting_rate\nwin_rate"
+			"options": "\nwon_value\ncollected\ninvoiced\nmeetings\nproposals\nwon\ncontacted\nnew_leads\npositive\nfollow_up_required\nmeeting_rate\nwin_rate"
 		},
 		{
 			"depends_on": "eval:doc.value_type != 'Text'",

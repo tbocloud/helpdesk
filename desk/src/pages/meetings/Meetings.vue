@@ -38,6 +38,7 @@
         <!-- the cards: a count each, and pressing one narrows the list to it -->
         <div
           class="grid grid-cols-3 gap-2 sm:gap-4"
+          :class="cards.length > 6 ? 'lg:grid-cols-7' : 'lg:grid-cols-6'"
           role="group"
           :aria-label="__('Meeting summary')"
         >
@@ -51,10 +52,24 @@
             :compact="isMobileView"
             :icon="card.icon"
             :icon-tone="card.tone"
+            :tint="
+              card.view === 'no_mom' && counts.no_mom
+                ? 'danger'
+                : card.view === 'approvals' && counts.approvals
+                ? 'warning'
+                : undefined
+            "
+            :value-tone="
+              card.view === 'no_mom' && counts.no_mom
+                ? 'danger'
+                : card.view === 'approvals' && counts.approvals
+                ? 'warning'
+                : 'neutral'
+            "
             :loading="!board.data"
             :pressed="view === card.view"
             :aria-controls="listId"
-            @click="toggleView(card.view)"
+            @click="selectView(card.view)"
           />
         </div>
 
@@ -178,6 +193,15 @@
                 :label="__('Clear filters')"
                 @click="clearFilters"
               />
+              <!-- a Meetings Admin takes every MOM listed here, as filtered, in one PDF -->
+              <Button
+                v-if="auth.isMeetingsAdmin"
+                class="sm:ml-auto"
+                :label="__('Download all MOMs')"
+                :icon-left="LucideDownload"
+                :loading="downloadingAll"
+                @click="downloadAll"
+              />
             </div>
           </div>
 
@@ -267,11 +291,12 @@
                     <div
                       class="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-start md:gap-4"
                     >
+                      <!-- every meeting says its date, not only its time -->
                       <p
-                        class="shrink-0 pt-1 font-mono text-sm tabular-nums text-ink-gray-7 md:w-28"
+                        class="shrink-0 pt-1 font-mono text-sm tabular-nums text-ink-gray-7 md:w-44"
                       >
-                        <span v-if="!byDay" class="block text-ink-gray-5">
-                          {{ dayjs(m.starts_on).format("D MMM") }}
+                        <span class="block text-ink-gray-5">
+                          {{ dayjs(m.starts_on).format("ddd, D MMM YYYY") }}
                         </span>
                         {{ timeRange(m) }}
                       </p>
@@ -294,7 +319,10 @@
                             v-if="m.meeting_type"
                             class="rounded px-1.5 text-2xs text-ink-gray-7 ring-1 ring-inset ring-outline-gray-3"
                           >
-                            {{ m.meeting_type }}
+                            {{ m.meeting_type
+                            }}<template v-if="m.branch">
+                              · {{ m.branch }}</template
+                            >
                           </span>
                           <span v-if="m.client" class="flex items-center gap-1">
                             <LucideBuilding2
@@ -333,17 +361,52 @@
                           {{ __("{0} people", String(m.attendees.length)) }}
                         </span>
                       </span>
+                      <MeetingTimeTaken :meeting="m" />
+                      <span
+                        v-if="
+                          m.approval_status === 'Pending' &&
+                          !m.needs_my_approval &&
+                          m.status === 'Scheduled'
+                        "
+                        class="rounded px-1.5 py-0.5 text-2xs font-medium"
+                        :class="BADGE_CLASSES.warning"
+                        :title="
+                          __('Waiting for {0} to approve it', m.approver_name)
+                        "
+                      >
+                        {{ __("Awaiting approval · {0}", m.approver_name) }}
+                      </span>
+                      <span
+                        v-if="m.needs_minutes"
+                        class="rounded px-1.5 py-0.5 text-2xs font-medium"
+                        :class="BADGE_CLASSES.danger"
+                      >
+                        {{ __("No MOM") }}
+                      </span>
+                      <span
+                        v-else-if="m.waiting_for.length && !needsMyReply(m)"
+                        class="rounded px-1.5 py-0.5 text-2xs font-medium"
+                        :class="BADGE_CLASSES.warning"
+                        :title="__('Waiting for {0}', m.waiting_for.join(', '))"
+                      >
+                        {{
+                          __(
+                            "Awaiting approval ({0})",
+                            String(m.waiting_for.length)
+                          )
+                        }}
+                      </span>
                       <span
                         class="rounded px-1.5 py-0.5 text-2xs font-medium"
                         :class="
-                          needsMyReply(m)
+                          needsMyAnswer(m)
                             ? BADGE_CLASSES.warning
                             : BADGE_CLASSES[statusBadge(m.status).tone]
                         "
                       >
                         {{
-                          needsMyReply(m)
-                            ? __("Reply needed")
+                          needsMyAnswer(m)
+                            ? __("Approval needed")
                             : statusBadge(m.status).label
                         }}
                       </span>
@@ -371,7 +434,7 @@
                       />
                       <Button
                         v-else-if="
-                          m.status === 'In Progress' && m.can_see_minutes
+                          m.status === 'In Progress' && m.can_write_minutes
                         "
                         size="sm"
                         variant="solid"
@@ -379,6 +442,15 @@
                           m.has_minutes ? __('Edit MOM') : __('Create MOM')
                         "
                         :icon-left="LucideNotebookPen"
+                        @click="writeMinutes(m)"
+                      />
+                      <!-- the AI's MOM from the Teams transcript waits for its writer -->
+                      <Button
+                        v-else-if="m.ai_minutes_ready && m.can_write_minutes"
+                        size="sm"
+                        variant="solid"
+                        :label="__('Review AI MOM')"
+                        :icon-left="LucideSparkles"
                         @click="writeMinutes(m)"
                       />
                       <template v-else-if="m.has_minutes && m.can_see_minutes">
@@ -401,9 +473,9 @@
                         </Button>
                       </template>
                       <Button
-                        v-else-if="needsMyReply(m)"
+                        v-else-if="needsMyAnswer(m)"
                         size="sm"
-                        :label="__('Reply')"
+                        :label="__('Approve or reject')"
                         @click="openMeeting(m.name)"
                       />
                       <Button
@@ -439,6 +511,7 @@
       @changed="reload"
       @minutes="writeMinutes"
       @cancel="(m) => (cancelling = m)"
+      @delete="(m) => (deleting = m)"
       @edit="openEdit"
       @follow-up="scheduleNew"
       @checklist="(m) => (checklistFor = m)"
@@ -470,6 +543,7 @@
       v-model:meeting="cancelling"
       @cancelled="onCancelled"
     />
+    <DeleteMeetingDialog v-model:meeting="deleting" @deleted="onDeleted" />
   </div>
 </template>
 
@@ -480,7 +554,10 @@ import StatTile from "@/components/StatTile.vue";
 import TaskyState from "@/components/TaskyState.vue";
 import { useScreenSize } from "@/composables/screen";
 import CancelMeetingDialog from "@/components/meetings/CancelMeetingDialog.vue";
+import DeleteMeetingDialog from "@/components/meetings/DeleteMeetingDialog.vue";
+import { useAuthStore } from "@/stores/auth";
 import MeetingDetailDialog from "@/components/meetings/MeetingDetailDialog.vue";
+import MeetingTimeTaken from "@/components/meetings/MeetingTimeTaken.vue";
 import MinutesDialog from "@/components/meetings/MinutesDialog.vue";
 import LeadChecklistDialog from "@/pages/leads/LeadChecklistDialog.vue";
 import TeamMeetingDialog from "@/components/meetings/TeamMeetingDialog.vue";
@@ -491,6 +568,7 @@ import {
   download,
   meetingAction,
   minutesUrl,
+  needsMyAnswer,
   needsMyReply,
   statusBadge,
   timeRange,
@@ -515,14 +593,18 @@ import { computed, reactive, ref, useId, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideCalendarCheck from "~icons/lucide/calendar-check";
+import LucideCalendarDays from "~icons/lucide/calendar-days";
 import LucideCalendarClock from "~icons/lucide/calendar-clock";
 import LucideCalendarRange from "~icons/lucide/calendar-range";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideDownload from "~icons/lucide/download";
 import LucideFileText from "~icons/lucide/file-text";
+import LucideFileWarning from "~icons/lucide/file-warning";
+import LucideHistory from "~icons/lucide/history";
 import LucideNotebookPen from "~icons/lucide/notebook-pen";
 import LucideShapes from "~icons/lucide/shapes";
+import LucideSparkles from "~icons/lucide/sparkles";
 import LucidePencil from "~icons/lucide/pencil";
 import LucidePlay from "~icons/lucide/play";
 import LucidePlus from "~icons/lucide/plus";
@@ -530,8 +612,16 @@ import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideSearch from "~icons/lucide/search";
 import LucideSlidersHorizontal from "~icons/lucide/sliders-horizontal";
 import LucideVideo from "~icons/lucide/video";
+import LucideShieldCheck from "~icons/lucide/shield-check";
 
-type View = "all" | "today" | "upcoming" | "completed";
+type View =
+  | "all"
+  | "today"
+  | "upcoming"
+  | "previous"
+  | "completed"
+  | "no_mom"
+  | "approvals";
 type Sort = "date_asc" | "date_desc" | "client" | "type";
 
 const MAX_FACES = 4;
@@ -546,7 +636,31 @@ const listId = `meetings-${useId()}`;
 const route = useRoute();
 const router = useRouter();
 
-const cards = [
+// waiting for my approval: first, while there are any (the sidebar's Approvals opens it)
+const approvalsCard = {
+  view: "approvals" as View,
+  label: __("Approvals"),
+  sub: __("Waiting for your approval"),
+  icon: LucideShieldCheck,
+  tone: "warning" as const,
+};
+const baseCards = [
+  // every meeting, whatever its date or status
+  {
+    view: "all" as View,
+    label: __("All meetings"),
+    sub: __("Every meeting"),
+    icon: LucideCalendarDays,
+    tone: "neutral" as const,
+  },
+  // held, or past their start, with no minutes yet: red while there are any
+  {
+    view: "no_mom" as View,
+    label: __("No MOM"),
+    sub: __("Minutes not written yet"),
+    icon: LucideFileWarning,
+    tone: "danger" as const,
+  },
   {
     view: "today" as View,
     label: __("Today"),
@@ -562,6 +676,13 @@ const cards = [
     tone: "brand" as const,
   },
   {
+    view: "previous" as View,
+    label: __("Previous"),
+    sub: __("Before today"),
+    icon: LucideHistory,
+    tone: "neutral" as const,
+  },
+  {
     view: "completed" as View,
     label: __("Completed"),
     sub: __("Held, with their minutes"),
@@ -570,25 +691,40 @@ const cards = [
   },
 ];
 
-const view = ref<View>("today");
-const scope = ref<"mine" | "team">("mine");
+const VIEWS: View[] = [...baseCards.map((c) => c.view), "approvals"];
+const viewFromRoute = (): View | null => {
+  const asked = route.query.view as View | undefined;
+  return asked && VIEWS.includes(asked) ? asked : null;
+};
+const view = ref<View>(viewFromRoute() || "today");
+// ?view= picks the card (the sidebar's Approvals, a shared link)
+watch(
+  () => route.query.view,
+  () => {
+    const asked = viewFromRoute();
+    if (asked && asked !== view.value) view.value = asked;
+  }
+);
+const auth = useAuthStore();
+// a Meetings Admin sees every meeting: the page opens on the team's
+const scope = ref<"mine" | "team">(auth.isMeetingsAdmin ? "team" : "mine");
 const filters = reactive({
   search: "",
   client: "",
   type: "",
   from: "",
   to: "",
-  sort: "date_asc" as Sort,
+  // the latest meetings first, on every card (Sort by changes it)
+  sort: "date_desc" as Sort,
 });
 
-/** pressing the card that is on shows every meeting again */
-function toggleView(next: View) {
-  view.value = view.value === next ? "all" : next;
-  // what was held reads latest first; what is coming, soonest first
-  if (filters.sort.startsWith("date"))
-    filters.sort = ["completed", "all"].includes(view.value)
-      ? "date_desc"
-      : "date_asc";
+/** pressing a card shows its meetings; pressing the one that is on keeps it on (it
+ * used to fall back to every meeting, which read as Today showing the wrong ones).
+ * The card goes in the address, so the sidebar shows where you are. */
+function selectView(next: View) {
+  view.value = next;
+  if (route.query.view !== next)
+    router.replace({ query: { ...route.query, view: next } });
 }
 
 const { isMobileView } = useScreenSize();
@@ -641,7 +777,9 @@ const board = createResource({
   onError() {},
 });
 
+// an older answer must not land over a newer one (a quick card or filter change)
 function reload() {
+  board.abort();
   board.reload();
 }
 
@@ -670,14 +808,63 @@ async function loadMore() {
 }
 
 const counts = computed<Record<string, number>>(() => board.data?.counts ?? {});
+const cards = computed(() =>
+  counts.value.approvals || view.value === "approvals"
+    ? [approvalsCard, ...baseCards]
+    : baseCards
+);
 const typeCounts = computed<{ type: string; count: number }[]>(
   () => board.data?.type_counts ?? []
 );
 const viewLabel = computed(
   () =>
-    cards.find((c) => c.view === view.value)?.label ??
+    cards.value.find((c) => c.view === view.value)?.label ??
     (view.value === "cancelled" ? __("Cancelled") : __("All meetings"))
 );
+
+// --- every MOM listed, as filtered, in one PDF (Meetings Admin) ---
+
+const downloadingAll = ref(false);
+
+async function downloadAll() {
+  downloadingAll.value = true;
+  try {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params()))
+      if (key !== "start" && value !== null) query.set(key, String(value));
+    const res = await fetch(
+      `/api/method/helpdesk.api.meetings.download_all_minutes?${query}`
+    );
+    if (!res.ok)
+      throw new Error(serverMessage(await res.json().catch(() => null)));
+    const file = /filename="?([^";]+)"?/.exec(
+      res.headers.get("Content-Disposition") || ""
+    )?.[1];
+    const url = URL.createObjectURL(await res.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file || "MOMs.pdf";
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    toast.error(errorText(err, __("Couldn't download the MOMs.")));
+  } finally {
+    downloadingAll.value = false;
+  }
+}
+
+/** the message Frappe sent with a refused request */
+function serverMessage(body: { _server_messages?: string } | null) {
+  try {
+    const messages: string[] = JSON.parse(body?._server_messages || "[]");
+    return messages
+      .map((m) => JSON.parse(m).message as string)
+      .join(" ")
+      .replace(/<[^>]+>/g, "");
+  } catch {
+    return "";
+  }
+}
 
 /** pressing the type that is on shows every type again */
 function toggleType(type: string) {
@@ -756,7 +943,10 @@ const listLabel = computed(
       all: __("All meetings"),
       today: __("Today's meetings"),
       upcoming: __("Upcoming meetings"),
+      previous: __("Previous meetings"),
       completed: __("Completed meetings"),
+      no_mom: __("Meetings without minutes"),
+      approvals: __("Waiting for your approval"),
     }[view.value])
 );
 const emptyTitle = computed(
@@ -765,12 +955,23 @@ const emptyTitle = computed(
       all: __("No meetings yet"),
       today: __("No meetings today"),
       upcoming: __("No upcoming meetings"),
+      previous: __("No previous meetings"),
       completed: __("No completed meetings yet"),
+      no_mom: __("Every meeting held has its minutes"),
+      approvals: __("Nothing waits for your approval"),
     }[view.value])
 );
 const emptyMessage = computed(() =>
-  view.value === "completed"
+  view.value === "approvals"
+    ? __(
+        "A meeting of a type or branch you approve shows here until you approve or reject it."
+      )
+    : view.value === "completed"
     ? __("A meeting shows here once it is started and stopped.")
+    : view.value === "no_mom"
+    ? __(
+        "A meeting shows here, in red, from its start until its minutes are written."
+      )
     : __("Schedule one, and the people in it are told straight away.")
 );
 
@@ -828,6 +1029,13 @@ const checklistFor = ref<MeetingDetail | null>(null);
 function onCancelled() {
   reload();
   detailDialog.value?.reload();
+}
+
+const deleting = ref<MeetingRow | null>(null);
+
+function onDeleted() {
+  openName.value = null;
+  reload();
 }
 
 // --- scheduling, and following up a meeting ---

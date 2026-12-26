@@ -366,6 +366,7 @@ import { useScreenSize } from "@/composables/screen";
 import { overdueCutoff } from "@/composables/workDays";
 import TaskyState from "@/components/TaskyState.vue";
 import CancelMeetingDialog from "@/components/meetings/CancelMeetingDialog.vue";
+import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import {
   Button,
@@ -533,7 +534,11 @@ const calendarConfig = computed(() => ({
 
 const router = useRouter();
 const { isMobileView } = useScreenSize();
-const scope = ref<"mine" | "team">("mine");
+// a Meetings Admin sees every meeting: the calendar opens on the team's, as the
+// Meetings page does
+const scope = ref<"mine" | "team">(
+  useAuthStore().isMeetingsAdmin ? "team" : "mine"
+);
 // the week the calendar opens on, until it reports its own range
 const range = ref(weekRange(dayjs()));
 
@@ -810,9 +815,9 @@ function detail(event: Record<string, any>) {
     const isTicket = m.reference_doctype === "HD Ticket";
     return {
       title: m.subject,
-      when: `${dayjs(m.starts_on).format("ddd D MMM, HH:mm")}–${dayjs(
+      when: `${dayjs(m.starts_on).format("ddd D MMM YYYY, h:mm A")} – ${dayjs(
         m.ends_on
-      ).format("HH:mm")}`,
+      ).format("h:mm A")}`,
       context: [
         m.meeting_type,
         isTicket

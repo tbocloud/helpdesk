@@ -34,19 +34,13 @@ export const STATE: Record<State, { label: string; tone: Tone }> = {
   cancelled: { label: __("Cancelled"), tone: "neutral" },
 };
 
-export type PaymentStatus =
-  | "paid"
-  | "partly_paid"
-  | "unpaid"
-  | "overdue"
-  | "not_invoiced";
+/** Against the quotation (helpdesk.api.project_report.payment_figures). */
+export type PaymentStatus = "paid" | "partly_paid" | "pending";
 
 export const PAYMENT: Record<PaymentStatus, { label: string; tone: Tone }> = {
-  paid: { label: __("Paid"), tone: "success" },
-  partly_paid: { label: __("Partly paid"), tone: "neutral" },
-  unpaid: { label: __("Unpaid"), tone: "neutral" },
-  overdue: { label: __("Overdue"), tone: "danger" },
-  not_invoiced: { label: __("Not invoiced yet"), tone: "neutral" },
+  paid: { label: __("Fully paid"), tone: "success" },
+  partly_paid: { label: __("Partially paid"), tone: "warning" },
+  pending: { label: __("Pending"), tone: "neutral" },
 };
 
 /** What an insight row opens (helpdesk.api.project_report.insights). */
@@ -100,6 +94,8 @@ export interface ProjectRow {
   outstanding: number | null;
   overdue_amount: number | null;
   to_invoice: number | null;
+  /** still to collect against the quotation: invoiced and unpaid, and not invoiced yet */
+  pending_amount: number | null;
   next_due: string | null;
   payment_status: PaymentStatus | null;
   invoices: {
@@ -111,7 +107,26 @@ export interface ProjectRow {
     status: string;
   }[];
   attention: string[];
+  amc_status: AmcStatus | null;
+  /** its AMC contract that ends last, cancelled ones left out */
+  amc: {
+    contract: string;
+    contract_name: string;
+    start: string | null;
+    end: string | null;
+    /** below 0 once it has ended */
+    days_left: number | null;
+    /** Active, and today is in its dates */
+    running: boolean;
+    value: number | null;
+    /** the value of all its AMC contracts, renewals included */
+    revenue: number;
+    currency: string | null;
+    contracts: number;
+  } | null;
 }
+
+export type AmcStatus = "Under AMC" | "AMC Expired";
 
 /** The HR report's person row, with the estimates this report adds. */
 export interface TeamRow extends Person {
@@ -131,6 +146,7 @@ export interface Filters {
   customer: string | null;
   member: string | null;
   manager: string | null;
+  department: string | null;
 }
 
 export interface ProjectReport {
@@ -142,6 +158,7 @@ export interface ProjectReport {
     customers: string[];
     managers: Option[];
     members: Option[];
+    departments: string[];
   };
   currency: string | null;
   erp: { available: boolean; reason: string | null; expenses: string };
@@ -151,7 +168,13 @@ export interface ProjectReport {
     overdue_tasks: number;
     overdue_payments: number;
     pending_payments: number;
+    fully_paid: number;
     attention: number;
+    under_amc: number;
+    active_amc: number;
+    amc_expired: number;
+    /** a total per currency, the largest first */
+    amc_revenue: { currency: string | null; amount: number }[];
     open_completion_pct: number | null;
   };
   projects: ProjectRow[];
@@ -193,4 +216,53 @@ export function rangeText(from: string, to: string) {
   return from === to
     ? dateText(from)
     : __("{0} to {1}", dateText(from), dateText(to));
+}
+
+/** What an AMC overview tile opens. */
+export type AmcDrill =
+  | "under_amc"
+  | "active_amc"
+  | "amc_expired"
+  | "amc_revenue";
+
+export function amcRevenueText(
+  revenue: { currency: string | null; amount: number }[]
+) {
+  return revenue.map((r) => moneyText(r.amount, r.currency)).join(" + ") || "—";
+}
+
+/** Where a project's AMC stands: its badge, and when it ends or ended. */
+export function amcState(p: ProjectRow): {
+  label: string;
+  tone: Tone;
+  note: string;
+} {
+  const amc = p.amc;
+  const days = amc?.days_left ?? null;
+  if (p.amc_status === "AMC Expired")
+    return {
+      label: __("Expired"),
+      tone: "danger",
+      note:
+        days != null && days < 0
+          ? __("ended {0}, {1} days ago", dateText(amc?.end), String(-days))
+          : "",
+    };
+  if (amc?.running && days != null)
+    return {
+      label: __("Active"),
+      tone: days <= 7 ? "warning" : "success",
+      note:
+        days === 0
+          ? __("ends today")
+          : __("ends {0}, in {1} days", dateText(amc.end), String(days)),
+    };
+  return {
+    label: __("Under AMC"),
+    tone: "neutral",
+    note:
+      amc?.start && dayjs(amc.start).isAfter(dayjs(), "day")
+        ? __("starts {0}", dateText(amc.start))
+        : __("no AMC contract running"),
+  };
 }

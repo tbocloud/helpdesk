@@ -30,6 +30,10 @@ TIMEOUT = 20
 TOKEN_CACHE_KEY = "helpdesk:graph_token:{0}"
 TOKEN_EARLY_REFRESH_SECONDS = 120
 REQUIRED_ROLE = "Calendars.ReadWrite"
+# recording automatically and reading the transcript, for the AI MOM (docs/meeting-ai-minutes.md)
+ONLINE_MEETINGS_ROLE = "OnlineMeetings.ReadWrite.All"
+TRANSCRIPT_ROLE = "OnlineMeetingTranscript.Read.All"
+AI_MINUTES_ROLES = (ONLINE_MEETINGS_ROLE, TRANSCRIPT_ROLE)
 
 
 class GraphError(Exception):
@@ -150,6 +154,10 @@ def access_denied_hint(token: str, required_role: str = REQUIRED_ROLE) -> str:
         return _(
             "The Microsoft app has no {0} application permission with admin consent yet. Add it in Entra (API permissions > Microsoft Graph > Application permissions), grant admin consent, wait a few minutes and test again."
         ).format(required_role)
+    if required_role in AI_MINUTES_ROLES:
+        return _(
+            "The app has {0}, so a Teams application access policy is keeping it out of this organizer's meetings. Grant the policy to the organizer (Grant-CsApplicationAccessPolicy) and wait up to 30 minutes."
+        ).format(required_role)
     if required_role != REQUIRED_ROLE:
         return ""
     return _(
@@ -228,6 +236,59 @@ def cancel_event(meeting, comment: str = ""):
     )
 
 
+# --- the approver's Outlook request (docs/meetings.md, "Approval by the type's approver") ---
+
+
+def approval_mailbox(meeting) -> str:
+    """Whose calendar the approval request is sent from: the meeting's organizer
+    mailbox as scheduling would pick it (a shared mailbox, or the person's own)."""
+    return organizer_mailbox(meeting.scheduled_by)
+
+
+def create_approval_event(
+    meeting, approver_email: str, approver_name: str, body: str
+) -> str:
+    """An Outlook meeting request to the approver for the meeting's time, "Approval
+    needed: …": Outlook puts it in their inbox and calendar, from the organizer's
+    mailbox. It asks for no reply (they answer in TBO Support) and keeps their time
+    free. Returns the event's ID, to withdraw it later."""
+    data = graph(
+        "POST",
+        f"/users/{quote(approval_mailbox(meeting))}/events",
+        {
+            "subject": _("Approval needed: {0}").format(meeting.subject),
+            "body": {"contentType": "HTML", "content": body},
+            "start": graph_time(meeting.starts_on),
+            "end": graph_time(meeting.ends_on),
+            "attendees": [
+                {
+                    "emailAddress": {
+                        "address": approver_email,
+                        "name": approver_name or approver_email,
+                    },
+                    "type": "required",
+                }
+            ],
+            "showAs": "free",
+            "responseRequested": False,
+            "allowNewTimeProposals": False,
+            "isReminderOn": True,
+            "reminderMinutesBeforeStart": 15,
+        },
+    )
+    return data.get("id") or ""
+
+
+def cancel_approval_event(meeting, event_id: str, comment: str = ""):
+    """Withdraws the approval request (answered, moved, cancelled or deleted);
+    Outlook tells the approver and takes it off their calendar."""
+    graph(
+        "POST",
+        f"/users/{quote(approval_mailbox(meeting))}/events/{quote(event_id, safe='')}/cancel",
+        {"comment": comment},
+    )
+
+
 def get_event(meeting) -> dict:
     """The meeting as Outlook has it now: subject, times, cancelled and the attendees' replies."""
     return graph(
@@ -235,6 +296,77 @@ def get_event(meeting) -> dict:
         f"/users/{quote(meeting.organizer)}/events/{quote(meeting.external_id, safe='')}"
         "?$select=subject,start,end,isCancelled,attendees",
     )
+
+
+def record_automatically(meeting) -> str:
+    """Finds the Teams meeting behind the event by its join link and sets it to record
+    and transcribe on its own, so nobody has to press Record; returns its ID."""
+    path = f"/users/{quote(meeting.organizer)}/onlineMeetings"
+    found = graph(
+        "GET",
+        f"{path}?$filter=JoinWebUrl%20eq%20'{quote(meeting.join_url, safe='')}'",
+        required_role=ONLINE_MEETINGS_ROLE,
+    ).get("value")
+    if not found:
+        raise GraphError(_("Teams didn't find the meeting behind its join link."))
+    online_id = found[0]["id"]
+    graph(
+        "PATCH",
+        f"{path}/{quote(online_id, safe='')}",
+        {"recordAutomatically": True, "allowTranscription": True},
+        required_role=ONLINE_MEETINGS_ROLE,
+    )
+    return online_id
+
+
+def transcripts(meeting) -> list[dict]:
+    """The meeting's transcripts (one per time it was held), oldest first: [{id,
+    createdDateTime, endDateTime, text}], the text as WebVTT."""
+    path = (
+        f"/users/{quote(meeting.organizer)}/onlineMeetings/"
+        f"{quote(meeting.online_meeting_id, safe='')}/transcripts"
+    )
+    rows = graph_list(path, TRANSCRIPT_ROLE)
+    rows.sort(key=lambda r: r.get("createdDateTime") or "")
+    return [
+        {
+            "id": row["id"],
+            "createdDateTime": row.get("createdDateTime"),
+            "endDateTime": row.get("endDateTime"),
+            "text": graph_text(
+                f"{path}/{quote(row['id'], safe='')}/content?$format=text/vtt",
+                TRANSCRIPT_ROLE,
+            ),
+        }
+        for row in rows
+    ]
+
+
+def graph_text(path: str, required_role: str) -> str:
+    """A Graph call that answers with text, not JSON (a transcript's WebVTT)."""
+    token = access_token()
+    response = requests.get(
+        GRAPH + path,
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=TIMEOUT * 3,
+    )
+    if response.status_code >= 300:
+        error = _json(response).get("error") or {}
+        message = _("Microsoft Teams refused the request: {0}").format(
+            error.get("message") or error.get("code") or response.status_code
+        )
+        hint = response.status_code == 403 and access_denied_hint(token, required_role)
+        if hint:
+            message += " " + hint
+        raise GraphError(message, response.status_code, error.get("code") or "")
+    response.encoding = "utf-8"
+    return response.text
+
+
+def missing_ai_minutes_roles() -> list[str]:
+    """The AI MOM's permissions the app's sign-in doesn't carry yet."""
+    roles = token_roles(access_token())
+    return [role for role in AI_MINUTES_ROLES if role not in roles]
 
 
 def check_connection(mailbox: str) -> dict:

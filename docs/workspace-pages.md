@@ -207,7 +207,7 @@ task details, Edit task and the project dashboard show the task controls on it. 
 counts only on the project where the person holds it.
 
 **The Digital Marketing Head has the same powers in every Digital and content calendar
-project** of their divisions without being on its team (2026-12-17: the head follows the
+project** of their companies without being on its team (2026-12-17: the head follows the
 whole team's tasks and gives them out). `is_project_coordinator` and
 `get_coordinated_projects` include them. One power more than a coordinator's: they may give
 a task to someone outside the team, which adds that person to it (`can_bring_in_people`,
@@ -220,7 +220,7 @@ member's My Work. It is apart from `can_see_overview` on purpose: that one also 
 everyone's meetings, the team's timesheets and the tickets' SLA. The Team page lists only
 the DM Employees and DM Coordinators (and the head), never anyone else: not the rest of a
 Digital project's team, and not ERP people, even when the head also holds an admin role
-(Agent Manager, System Manager), leads or manages other projects, or manages a division
+(Agent Manager, System Manager), leads or manages other projects, or manages a company
 (2026-12-18). Picking a project shows that project's DM people. `_team_members` narrows it, so
 Capacity and opening a team member's My Work follow the same list (an admin head may still
 open anyone's My Work by link).
@@ -957,7 +957,9 @@ logged it all as one time log ending now, so yesterday's work landed on today.
   with **+ Add another day** and remove. Only the latest request's answer fills the rows, so a
   slow reply for a task closed a moment ago never fills another's. The response also has
   `yesterday` and `left` (`{date: hours still free}` for those days, today and yesterday); each
-  row shows "x h left today" and the dialog refuses more than that.
+  row shows "8 h left today" and the dialog refuses more than that. The time on each row is typed
+  as **hours and minutes**, either or both (`EstimateInput.vue`, as for an estimate), and sent in
+  hours: 45 min is 0.75. The dialog's own times read the same way ("1 h 30 min").
 - **Saving:** `complete_task(task, notes, days=[{date, hours}])` checks each day (a date, not in
   the future, not before the task was created, listed once, more than 0 hours, within the day's
   remaining capacity and, for hand-entered hours, today or yesterday: see "The work day" below)
@@ -1005,10 +1007,11 @@ dialog and the reports (`helpdesk/work_hours.py`):
   resume." A run missed at the close (the scheduler down overnight) still stops it at that close
   once it runs, even inside the next window, so a timer never carries on into the next days and
   they aren't counted as worked; a timer still in the window it started in keeps running.
-- **One timer per person:** the task records whose timer runs (`custom_timer_user`). Starting a
-  timer (Start, moving a task to In progress, resuming from hold) pauses the person's other
-  running timer first and saves its session. Start is refused outside a window; moving a task to
-  In progress then leaves its timer paused.
+- **Several timers per person:** the task records whose timer runs (`custom_timer_user`). Starting
+  a timer (Start, moving a task to In progress, resuming from hold) leaves the person's other
+  running timers alone, so several tasks can be in progress with their clocks running at once
+  (owner's request, 2026-12-19; it used to pause the other timer). Start is refused outside a
+  window; moving a task to In progress then leaves its timer paused.
 - **Daily cap:** per person per day, timesheet hours plus not-yet-logged sessions can't pass
   `max_hours(day)`. `complete_task` checks every day's hours against what is left (the task's own
   sessions are replaced by the dialog's rows, so they don't count against it). Typed-in hours

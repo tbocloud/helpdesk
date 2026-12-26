@@ -52,10 +52,6 @@ def color(index: int) -> str:
     return PALETTE[index % len(PALETTE)]
 
 
-def stage_color(name: str | None, index: int) -> str:
-    return STAGE_COLORS.get(name or "", color(index))
-
-
 def donut(parts: list[dict]) -> dict:
     """A ring of `parts` ({label, value, color}): each part's slice as an SVG path
     (`path`) and its share, starting at the top and going clockwise. Parts of 0 get no
@@ -152,7 +148,9 @@ class Deck:
     against last), `notes`, `heat` (a weekday by time-of-day grid).
 
     `large` sets the type at presentation size (the Client report, which is shown to
-    the client), with fewer table rows to a slide to make room."""
+    the client), with fewer table rows to a slide to make room. `section` changes the
+    running head and foot for the slides added after it, for a deck that carries
+    another report's slides (the Digital Marketing report's client pages)."""
 
     TABLE_ROWS = 11
     LARGE_TABLE_ROWS = 8
@@ -164,7 +162,21 @@ class Deck:
         self.slides: list[dict] = []
 
     def add(self, kind: str, title: str = "", note: str | None = None, **parts):
-        self.slides.append({"kind": kind, "title": title, "note": note, **parts})
+        self.slides.append(
+            {
+                "kind": kind,
+                "title": title,
+                "note": note,
+                "eyebrow": self.eyebrow,
+                "foot": self.foot,
+                **parts,
+            }
+        )
+        return self
+
+    def section(self, eyebrow: str, foot: str):
+        self.eyebrow = eyebrow
+        self.foot = foot
         return self
 
     def cover(self, kicker: str, title: str, lede: str, hero: list[tuple]):
@@ -181,8 +193,8 @@ class Deck:
     ):
         """`tiles`: {label, value, sub?, tone?, chip?, split?}, `per_row` to a row;
         `chip` a change beside the value ({text, tone}), `split` the value's parts under
-        it ({label, value, color, chip?}); `chart` an optional {title, kind, data} card
-        under them."""
+        it ({label, value, color, chip?}); `chart` an optional {title, kind, data,
+        height?} card under them."""
         for i, tile in enumerate(tiles):
             tile.setdefault("sub", "")
             tile["accent"] = TONE_COLORS[tile["tone"]] if tile.get("tone") else color(i)
@@ -290,6 +302,35 @@ def whole(amount, currency) -> str:
     from frappe.utils import fmt_money
 
     return fmt_money(flt(amount), 0, currency)
+
+
+def number(value) -> str:
+    """A count with the site's thousands separators (3,361; 1,00,000 in India)."""
+    from frappe.utils import fmt_money
+
+    return fmt_money(flt(value), 0)
+
+
+def short_money(amount, currency) -> str:
+    """An amount in a few characters, for a big figure: ₹6.45L or ₹1.2Cr in rupees,
+    $12.5K or $3.4M otherwise; under a thousand in full."""
+    import frappe
+
+    amount = flt(amount)
+    units = (
+        ((1e7, "Cr"), (1e5, "L"), (1e3, "K"))
+        if currency == "INR"
+        else ((1e9, "B"), (1e6, "M"), (1e3, "K"))
+    )
+    size, suffix = next(((s, u) for s, u in units if abs(amount) >= s), (1, ""))
+    if not suffix:
+        return whole(amount, currency)
+    symbol = (
+        frappe.db.get_value("Currency", currency, "symbol", cache=True) or currency
+        if currency
+        else ""
+    )
+    return f"{symbol}{amount / size:.2f}".rstrip("0").rstrip(".") + suffix
 
 
 def ring(parts: list[tuple], text=None) -> dict:

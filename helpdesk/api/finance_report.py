@@ -11,19 +11,18 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import (
-    add_months,
-    flt,
-    fmt_money,
-    formatdate,
-    get_first_day,
-    get_last_day,
-)
+from frappe.utils import date_diff, flt, fmt_money, formatdate
 
 from helpdesk import report_slides as slides
-from helpdesk.api.dm_report import month_label, month_start, offered_months
+from helpdesk.api.dm_report import (
+    DAYS_IN_A_MONTH,
+    offered_months,
+    period_label,
+    previous_period,
+    report_period,
+)
 from helpdesk.divisions import DIVISION, active_division, divisions_on
-from helpdesk.integrations.crm.leads import call_if_deployed
+from helpdesk.integrations.crm.leads import call_if_deployed, call_many
 from helpdesk.tasky.permissions import is_tasky_admin
 
 # the hub opens the page for these; the ERP site still decides who sees amounts
@@ -101,23 +100,38 @@ def require_access():
 
 
 @frappe.whitelist()
-def get_report(month: str | None = None) -> dict:
-    """The month's report (`month` is "2026-12"; this month when not given).
-    `available` is false, with a `message`, on an older ERP site."""
+def get_report(
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> dict:
+    """The month's report (`month` is "2026-12"; this month when not given), or the
+    days from `from_date` to `to_date` when both are given. `available` is false, with
+    a `message`, on an older ERP site."""
     require_access()
-    return build(month_start(month))
+    return build(report_period(month, from_date, to_date))
 
 
 @frappe.whitelist()
-def export_pdf(month: str):
+def export_pdf(
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+):
+    """The same report as a PDF, for the same period, so it matches the page."""
     require_access()
-    report = build(month_start(month))
+    report = build(report_period(month, from_date, to_date))
     if not report["available"]:
         frappe.throw(report["message"])
+    period = (
+        f"{report['first']}-to-{report['last']}"
+        if report["custom"]
+        else report["month"]
+    )
     slides.send_deck(
         finance_deck(report),
         _("Finance monthly report"),
-        f"finance-report-{report['month']}",
+        f"finance-report-{period}",
     )
 
 
@@ -125,7 +139,8 @@ def export_pdf(month: str):
 
 
 def fetch(first, last) -> dict | None:
-    """The ERP site's figures for one month, or None when its TBO Smart is older."""
+    """The ERP site's figures for a month or a range, or None when its TBO Smart is
+    older."""
     return call_if_deployed(
         "get_finance_report",
         api=FINANCE_API,
@@ -135,22 +150,36 @@ def fetch(first, last) -> dict | None:
     )
 
 
-def build(first) -> dict:
-    last = get_last_day(first)
-    previous_first = get_first_day(add_months(first, -1))
+def build(period: tuple) -> dict:
+    """The report for `period` (report_period's first day, last day and custom)."""
+    first, last, custom = period
+    previous_first, previous_last = previous_period(first, last, custom)
     base = {
         "month": str(first)[:7],
+        "custom": custom,
         "first": str(first),
         "last": str(last),
-        "previous_month": str(previous_first)[:7],
+        "label": period_label(first, last, custom),
+        "previous_label": period_label(previous_first, previous_last, custom),
         "months": offered_months(),
         "unavailable": UNAVAILABLE,
         **scope(),
     }
-    current = fetch(first, last)
+    # both periods at once; one that failed is asked again on its own, to say why
+    current, previous = call_many(
+        "get_finance_report",
+        [
+            {"from_date": str(first), "to_date": str(last)},
+            {"from_date": str(previous_first), "to_date": str(previous_last)},
+        ],
+        api=FINANCE_API,
+    )
+    current = current or fetch(first, last)
     if current is None:
         return {**base, "available": False, "message": _(OLDER_ERP)}
-    previous = fetch(previous_first, get_last_day(previous_first)) or {}
+    if custom:
+        scale_budgets(current, first, last)
+    previous = previous or fetch(previous_first, previous_last) or {}
     return {
         **base,
         **current,
@@ -162,11 +191,20 @@ def build(first) -> dict:
     }
 
 
+def scale_budgets(data: dict, first, last):
+    """The ERP site sends each category's budget for a month (a twelfth of the year's):
+    a custom range gets its share of it, by days."""
+    share = (date_diff(last, first) + 1) / DAYS_IN_A_MONTH
+    for category in (data.get("expenses") or {}).get("by_category") or []:
+        if category.get("budget") is not None:
+            category["budget"] = round(flt(category["budget"]) * share, 2)
+
+
 def scope() -> dict:
-    """Whose ERP site the figures are from: the active division's (`division`, its name),
-    else the CRM connection's; `all_divisions` when the person is on "All divisions", whose
-    figures are that one site's, not every division's added up (each division keeps its
-    own books, in its own currency)."""
+    """Which company the page is shown in: the active one's name (`division`), and
+    `all_divisions` on "All companies". The ERP site reports the person's own default
+    company there (`company` in the report), not every company added up: each keeps its
+    own books, in its own currency (docs/companies.md)."""
     division = active_division()
     return {
         "division": frappe.db.get_value(DIVISION, division, "division_name")
@@ -278,7 +316,7 @@ def review(data: dict, before: dict) -> list[dict]:
             row("collected", _("Collected"), s["collected"], before.get("collected")),
             row(
                 "collected",
-                _("Collected of the month's invoicing"),
+                _("Collected of the period's invoicing"),
                 collected_pct,
                 pct(before.get("collected"), before.get("invoiced")),
                 percent,
@@ -286,7 +324,7 @@ def review(data: dict, before: dict) -> list[dict]:
             ),
             row(None, _("Advances received"), s["advances"], before.get("advances")),
         ],
-        "note": _("Only {0}% of the month's invoicing was collected.").format(
+        "note": _("Only {0}% of the period's invoicing was collected.").format(
             collected_pct
         )
         if low_collection
@@ -367,7 +405,7 @@ def review(data: dict, before: dict) -> list[dict]:
                 "payables", _("Supplier bills waiting"), len(data["payables"]), text=str
             ),
         ],
-        "note": _("Next month: pay {0} across {1} suppliers.").format(
+        "note": _("To pay next: {0} across {1} suppliers.").format(
             m(sum(suppliers.values())), len(suppliers)
         )
         if suppliers
@@ -420,13 +458,13 @@ def bucket_labels() -> dict:
 
 
 def finance_deck(report: dict) -> "slides.Deck":
-    """The month as slides (helpdesk/report_slides.py), every word written here."""
+    """The period as slides (helpdesk/report_slides.py), every word written here."""
     s, before, currency = report["summary"], report["previous"], report["currency"]
     m = lambda amount: money(amount, currency)  # noqa: E731
     w = lambda amount: slides.whole(amount, currency)  # noqa: E731
     day = lambda value: formatdate(value) if value else "—"  # noqa: E731
-    month = month_label(report["first"])
-    last = month_label(f"{report['previous_month']}-01")
+    month, last = report["label"], report["previous_label"]
+    custom = report["custom"]
     title = " · ".join(filter(None, (_("Finance monthly report"), report["company"])))
     deck = slides.Deck(
         f"{title} · {month}",
@@ -435,8 +473,17 @@ def finance_deck(report: dict) -> "slides.Deck":
 
     def was(key, as_money=True):
         if key not in before:
-            return _("No figures last month")
-        return _("{0} last month").format(w(before[key]) if as_money else before[key])
+            return (
+                _("No figures for the previous period")
+                if custom
+                else _("No figures last month")
+            )
+        value = w(before[key]) if as_money else before[key]
+        return (
+            _("{0} in the previous period").format(value)
+            if custom
+            else _("{0} last month").format(value)
+        )
 
     deck.cover(
         title,
@@ -454,7 +501,7 @@ def finance_deck(report: dict) -> "slides.Deck":
     net = flt(s["net_cash_flow"])
     deck.tiles(
         _("Monthly financial summary"),
-        _("This month, with last month under each figure."),
+        _("{0}, with {1} under each figure.").format(month, last),
         [
             {
                 "label": _("Quotation value"),
@@ -484,7 +531,7 @@ def finance_deck(report: dict) -> "slides.Deck":
             {
                 "label": _("Expected collections"),
                 "value": w(s["expected_collections"]),
-                "sub": _("due this month"),
+                "sub": _("due in this period"),
             },
             {"label": _("Expenses"), "value": w(s["expenses"]), "sub": was("expenses")},
             {"label": _("Payroll"), "value": w(s["payroll"]), "sub": was("payroll")},
@@ -502,7 +549,7 @@ def finance_deck(report: dict) -> "slides.Deck":
             {
                 "label": _("Cash and bank"),
                 "value": w(s["closing_balance"]),
-                "sub": _("{0} at the start of the month").format(
+                "sub": _("{0} at the start of the period").format(
                     w(s["opening_balance"])
                 ),
             },
@@ -580,7 +627,7 @@ def finance_deck(report: dict) -> "slides.Deck":
     )
     deck.table(
         _("Expected collections"),
-        _("Invoices falling due this month."),
+        _("Invoices falling due in this period."),
         [
             {"key": "customer", "label": _("Client"), "width": "34%"},
             {"key": "invoice", "label": _("Invoice"), "muted": True},
@@ -596,19 +643,19 @@ def finance_deck(report: dict) -> "slides.Deck":
             }
             for r in report["forecast"]
         ],
-        _("No invoice falls due this month."),
+        _("No invoice falls due in this period."),
     )
 
     q, inv = report["quotation_counts"], report["invoice_counts"]
     tone = slides.TONE_COLORS
     deck.charts(
         _("Quotations and invoices"),
-        _("This month's quotations and invoices by where they stand."),
+        _("The period's quotations and invoices by where they stand."),
         {
             "title": _("Quotations · {0}").format(w(q["all"]["amount"])),
             "kind": "donut",
             "center": _("quotations"),
-            "empty": _("No quotation this month."),
+            "empty": _("No quotation in this period."),
             "data": slides.ring(
                 [
                     (_("Accepted"), q["accepted"]["count"], tone["success"]),
@@ -621,7 +668,7 @@ def finance_deck(report: dict) -> "slides.Deck":
             "title": _("Invoices · {0}").format(w(inv["all"]["amount"])),
             "kind": "donut",
             "center": _("invoices"),
-            "empty": _("No invoice this month."),
+            "empty": _("No invoice in this period."),
             "data": slides.ring(
                 [
                     (_("Paid"), inv["paid"]["count"], tone["success"]),
@@ -635,7 +682,7 @@ def finance_deck(report: dict) -> "slides.Deck":
     invoice_tones = {"paid": "success", "partly_paid": "warning", "unpaid": "danger"}
     deck.table(
         _("Invoices raised"),
-        _("Every invoice of the month, and what is still unpaid on it."),
+        _("Every invoice of the period, and what is still unpaid on it."),
         [
             {"key": "name", "label": _("Invoice"), "width": "18%"},
             {"key": "customer", "label": _("Client"), "width": "26%"},
@@ -658,7 +705,7 @@ def finance_deck(report: dict) -> "slides.Deck":
             }
             for r in report["invoices"]
         ],
-        _("No invoice this month."),
+        _("No invoice in this period."),
     )
 
     payroll, expenses = report["payroll"], report["expenses"]
@@ -674,7 +721,7 @@ def finance_deck(report: dict) -> "slides.Deck":
         {
             "title": _("Gross payroll by department"),
             "kind": "bars",
-            "empty": _("No salary slip this month."),
+            "empty": _("No salary slip in this period."),
             "data": slides.bar_chart(
                 [
                     (
@@ -691,7 +738,7 @@ def finance_deck(report: dict) -> "slides.Deck":
         {
             "title": _("Expenses by category"),
             "kind": "bars",
-            "empty": _("No expense this month."),
+            "empty": _("No expense in this period."),
             "data": slides.bar_chart(
                 [
                     expense_bar(e, w)
@@ -721,7 +768,7 @@ def finance_deck(report: dict) -> "slides.Deck":
                 }
                 for p in payroll["rows"]
             ],
-            _("No salary slip this month."),
+            _("No salary slip in this period."),
         )
     deck.table(
         _("Payables"),

@@ -2,7 +2,7 @@
   <div class="flex h-full flex-col">
     <LayoutHeader
       :title="__('Lead status')"
-      :subtitle="__('Every lead status, division by division.')"
+      :subtitle="__('Every lead status, company by company.')"
     >
       <template #right-header>
         <Button
@@ -62,7 +62,7 @@
           :message="
             noAccess
               ? __(
-                  'It is for Super Admins and the managers of a division. Ask a Super Admin if you need it.'
+                  'It is for Super Admins and the managers of a company. Ask a Super Admin if you need it.'
                 )
               : errorText(leads.error, __('Try again in a minute.'))
           "
@@ -128,7 +128,7 @@
             <span>
               {{
                 __(
-                  "{0}: no ERP site yet, so no leads. A Super Admin sets it in Settings → Divisions.",
+                  "{0}: no ERP company yet, so no leads. A Super Admin picks it in Settings → Companies.",
                   noSite.join(", ")
                 )
               }}
@@ -177,7 +177,7 @@
                 id="lead-status-table"
                 class="text-base font-semibold text-ink-gray-9"
               >
-                {{ __("Status by division") }}
+                {{ __("Status by company") }}
               </h2>
               <p class="text-p-xs text-ink-gray-6">
                 {{ __("Pick a status to see only its leads.") }}
@@ -434,17 +434,17 @@ const scopeText = computed(() => {
   const names = data.value.divisions.map((d) => d.division_name);
   return names.length > 1
     ? __("Consolidated: {0}", names.join(", "))
-    : __("{0} division only", names[0] || "");
+    : __("{0} company only", names[0] || "");
 });
 
-// the lead copy is as fresh as the divisions' last sync with their ERP sites
+// the lead copy is as fresh as its last sync with the ERP site
 const syncText = computed(() => {
   const times = data.value.divisions
     .map((d) => d.last_synced_on)
     .filter(Boolean) as string[];
   if (!times.length) return "";
   const oldest = times.reduce((a, b) => (a < b ? a : b));
-  return __("Leads synced from the ERP sites {0}", dayjs(oldest).fromNow());
+  return __("Leads synced from the ERP site {0}", dayjs(oldest).fromNow());
 });
 
 const noSite = computed(() =>

@@ -9,10 +9,9 @@ going to the ERP site or the Frappe HR app.
 
 ## Why it works this way
 
-- **The claims stay on the division's ERP site.** Expense Claim is HRMS's, on the ERP site
-  (india.teambackoffice.com for India), where Accounts pays it. The hub keeps no copy: like
-  Leads, every read and write goes to the ERP site of the person's active division
-  (`divisions.crm_client`, docs/divisions.md) through TBO Smart's
+- **The claims stay on the ERP site.** Expense Claim is HRMS's, on the one ERP site that holds
+  every company (docs/companies.md), where Accounts pays it. The hub keeps no copy: like
+  Leads, every read and write goes to the CRM connection (`divisions.crm_client`) through TBO Smart's
   `tbo_smart.api.hub_expenses` (its `docs/hub-leads-api.md` §2.35), with `acting_user` the
   person signed in here. The ERP site runs the call as them, so its own roles, approvers,
   workflow and User Permissions decide everything.

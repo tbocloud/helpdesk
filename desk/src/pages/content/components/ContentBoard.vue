@@ -464,7 +464,7 @@
                   <p
                     class="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
                   >
-                    <!-- named like the Sub copy box below, so the copy reads as the post's copy -->
+                    <!-- labelled like the Sub copy line below, so the copy reads as the post's copy -->
                     <span
                       class="shrink-0 text-sm text-ink-gray-5"
                       aria-hidden="true"
@@ -489,6 +489,24 @@
                     >
                       <PostTypeIcon :post-type="post.format" class="size-4" />
                       {{ post.format }}
+                    </span>
+                  </p>
+                  <!-- the sub copy sits under the copy it belongs to; the box below holds the
+                       concept (owner's request, 2026-12-22) -->
+                  <p class="mt-1 flex min-w-0 items-baseline gap-x-2">
+                    <span class="shrink-0 text-sm text-ink-gray-5"
+                      >{{ __("Sub copy") }}:</span
+                    >
+                    <span
+                      class="line-clamp-2 min-w-0 whitespace-pre-line text-sm leading-snug"
+                      :class="
+                        captionOf(post)
+                          ? 'text-ink-gray-8'
+                          : 'italic text-ink-gray-5'
+                      "
+                      :title="captionOf(post)"
+                    >
+                      {{ captionOf(post) || __("Not written yet") }}
                     </span>
                   </p>
                   <SpecialDayBadge
@@ -596,16 +614,16 @@
               <div
                 class="min-w-0 rounded-xl border border-outline-gray-2 bg-surface-base px-3 py-2"
               >
-                <p class="text-[12px] text-ink-gray-6">{{ __("Sub copy") }}</p>
+                <p class="text-[12px] text-ink-gray-6">{{ __("Concept") }}</p>
                 <p
                   class="mt-0.5 line-clamp-2 whitespace-pre-line text-sm leading-snug"
                   :class="
-                    captionOf(post)
+                    post.concept?.trim()
                       ? 'text-ink-gray-9'
                       : 'italic text-ink-gray-5'
                   "
                 >
-                  {{ captionOf(post) || __("Not written yet") }}
+                  {{ post.concept?.trim() || __("No concept yet") }}
                 </p>
               </div>
               <div

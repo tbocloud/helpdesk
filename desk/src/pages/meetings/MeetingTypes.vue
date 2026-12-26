@@ -21,12 +21,12 @@
       <p class="mb-3 max-w-2xl text-p-sm text-ink-gray-6">
         {{
           __(
-            "Types group meetings on the Meeting calendar. Picking a type when scheduling sets the meeting's usual length."
+            "Types group meetings on the Meeting calendar. Picking a type when scheduling sets the meeting's usual length. A type with an approver, or branches each with their approver, waits for that approval before the meeting can start."
           )
         }}
       </p>
 
-      <div v-if="types.loading && !types.data" aria-hidden="true">
+      <div v-if="!types.data && !types.error" aria-hidden="true">
         <div
           v-for="i in 3"
           :key="i"
@@ -35,7 +35,19 @@
       </div>
 
       <TaskyState
-        v-else-if="!types.data?.length"
+        v-else-if="types.error"
+        error
+        :icon="LucideCircleAlert"
+        :title="__('Couldn\'t load the meeting types')"
+        :message="
+          errorText(types.error, __('Check your connection and try again.'))
+        "
+      >
+        <Button :label="__('Retry')" @click="types.reload()" />
+      </TaskyState>
+
+      <TaskyState
+        v-else-if="!typeList.length"
         :icon="LucideShapes"
         :title="__('No meeting types yet')"
         :message="
@@ -51,7 +63,7 @@
         class="max-w-2xl overflow-hidden rounded-lg border border-outline-gray-2 bg-surface-base"
       >
         <li
-          v-for="type in types.data"
+          v-for="type in typeList"
           :key="type.name"
           class="flex items-center gap-3 border-b border-outline-gray-1 px-4 py-3 last:border-b-0"
         >
@@ -72,6 +84,21 @@
               <template v-if="type.description">
                 · {{ type.description }}
               </template>
+            </span>
+            <span
+              v-if="type.branches.length || type.approver"
+              class="truncate text-p-xs text-ink-gray-6"
+            >
+              {{
+                type.branches.length
+                  ? __(
+                      "Branches: {0}",
+                      type.branches
+                        .map((b) => `${b.branch} (${b.approver_name})`)
+                        .join(", ")
+                    )
+                  : __("Approved by {0}", type.approver_name || "")
+              }}
             </span>
           </div>
           <Button
@@ -96,7 +123,7 @@
     <Dialog
       v-model:open="showForm"
       :title="editing ? __('Edit meeting type') : __('New meeting type')"
-      size="md"
+      size="lg"
     >
       <form
         :id="formId"
@@ -125,6 +152,72 @@
           :label="__('Description (optional)')"
           :rows="2"
         />
+        <FormControl
+          v-model="form.approver"
+          type="select"
+          :label="
+            form.branches.length
+              ? __('Approver (when a branch has none)')
+              : __('Approver (optional)')
+          "
+          :options="approverOptions"
+          :description="
+            __(
+              'Asked to approve each meeting of this type, in TBO Support and by email. The meeting can start once approved.'
+            )
+          "
+        />
+
+        <!-- departments under the type, each approving its own meetings -->
+        <fieldset class="flex flex-col gap-2">
+          <legend class="mb-1 text-xs text-ink-gray-5">
+            {{ __("Branches (optional)") }}
+          </legend>
+          <p v-if="!form.branches.length" class="text-p-xs text-ink-gray-5">
+            {{
+              __(
+                "E.g. Internal meeting: DM department, ERP department. Scheduling a meeting of this type then asks for the branch, and its approver approves."
+              )
+            }}
+          </p>
+          <div
+            v-for="(row, i) in form.branches"
+            :key="i"
+            class="grid grid-cols-[1fr_1fr_auto] items-end gap-2"
+          >
+            <TextInput
+              v-model="row.branch"
+              :label="i === 0 ? __('Branch') : undefined"
+              :aria-label="__('Branch {0}', String(i + 1))"
+              :placeholder="__('e.g. DM department')"
+              maxlength="140"
+            />
+            <FormControl
+              v-model="row.approver"
+              type="select"
+              :label="i === 0 ? __('Approver') : undefined"
+              :aria-label="__('Approver of branch {0}', String(i + 1))"
+              :options="branchApproverOptions"
+            />
+            <Button
+              variant="ghost"
+              :aria-label="__('Remove branch {0}', row.branch || String(i + 1))"
+              @click="form.branches.splice(i, 1)"
+            >
+              <template #icon>
+                <LucideX class="size-4" aria-hidden="true" />
+              </template>
+            </Button>
+          </div>
+          <Button
+            class="self-start"
+            variant="subtle"
+            :label="__('Add branch')"
+            :icon-left="LucidePlus"
+            @click="form.branches.push({ branch: '', approver: '' })"
+          />
+        </fieldset>
+
         <label class="flex items-center gap-2 text-sm text-ink-gray-8">
           <input
             v-model="form.disabled"
@@ -146,7 +239,7 @@
             :form="formId"
             :label="__('Save')"
             :loading="saving"
-            :disabled="!form.name.trim() || !form.duration"
+            :disabled="!form.name.trim() || !form.duration || !branchesComplete"
           />
         </div>
       </template>
@@ -196,39 +289,60 @@
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import TaskyState from "@/components/TaskyState.vue";
-import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import {
   Button,
   Dialog,
+  FormControl,
   TextInput,
   Textarea,
-  createListResource,
+  call,
+  createResource,
   toast,
 } from "frappe-ui";
 import { computed, reactive, ref, useId } from "vue";
+import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucidePlus from "~icons/lucide/plus";
 import LucideShapes from "~icons/lucide/shapes";
+import LucideX from "~icons/lucide/x";
+
+interface Branch {
+  branch: string;
+  approver: string;
+  approver_name?: string;
+}
 
 interface MeetingType {
   name: string;
   default_duration: number;
   description: string | null;
   disabled: 0 | 1;
+  approver: string | null;
+  approver_name: string | null;
+  branches: Branch[];
 }
 
-const auth = useAuthStore();
-// the roles that may write HD Meeting Type
-const canEdit = computed(() => auth.isManager || auth.isAdmin);
-
-const types = createListResource({
-  doctype: "HD Meeting Type",
-  fields: ["name", "default_duration", "description", "disabled"],
-  orderBy: "disabled asc, name asc",
-  pageLength: 200,
+const types = createResource({
+  url: "helpdesk.api.meetings.get_meeting_types",
   auto: true,
+  onError() {},
 });
+const typeList = computed<MeetingType[]>(() => types.data?.types ?? []);
+// the roles that may write HD Meeting Type (Agent Managers, System Managers)
+const canEdit = computed<boolean>(() => !!types.data?.can_edit);
+
+const people = computed<{ user: string; full_name: string }[]>(
+  () => types.data?.people ?? []
+);
+const approverOptions = computed(() => [
+  { label: __("No approval needed"), value: "" },
+  ...people.value.map((p) => ({ label: p.full_name, value: p.user })),
+]);
+const branchApproverOptions = computed(() => [
+  { label: __("Pick the approver"), value: "" },
+  ...people.value.map((p) => ({ label: p.full_name, value: p.user })),
+]);
 
 const formId = `meeting-type-${useId()}`;
 const showForm = ref(false);
@@ -238,9 +352,16 @@ const form = reactive({
   duration: "30",
   description: "",
   disabled: false,
+  approver: "",
+  branches: [] as Branch[],
 });
 const saving = ref(false);
 const error = ref("");
+
+/** every branch named, with its approver */
+const branchesComplete = computed(() =>
+  form.branches.every((b) => b.branch.trim() && b.approver)
+);
 
 function edit(type: MeetingType | null) {
   editing.value = type;
@@ -248,6 +369,11 @@ function edit(type: MeetingType | null) {
   form.duration = String(type?.default_duration ?? 30);
   form.description = type?.description ?? "";
   form.disabled = !!type?.disabled;
+  form.approver = type?.approver ?? "";
+  form.branches = (type?.branches ?? []).map((b) => ({
+    branch: b.branch,
+    approver: b.approver,
+  }));
   error.value = "";
   showForm.value = true;
 }
@@ -268,7 +394,10 @@ async function remove() {
   removing.value = true;
   deleteError.value = "";
   try {
-    await types.delete.submit(deleting.value.name);
+    await call("frappe.client.delete", {
+      doctype: "HD Meeting Type",
+      name: deleting.value.name,
+    });
     toast.success(__("Meeting type {0} deleted.", deleting.value.name));
     showDelete.value = false;
     types.reload();
@@ -279,12 +408,28 @@ async function remove() {
   }
 }
 
+function valuesOf(type: MeetingType, disabled: boolean) {
+  return {
+    default_duration: type.default_duration,
+    description: type.description ?? "",
+    disabled: disabled ? 1 : 0,
+    approver: type.approver ?? "",
+    branches: type.branches.map((b) => ({
+      branch: b.branch,
+      approver: b.approver,
+    })),
+  };
+}
+
 /** a type in use can't go, but it can stop being offered */
 async function turnOff() {
   if (!deleting.value) return;
   saving.value = true;
   try {
-    await types.setValue.submit({ name: deleting.value.name, disabled: 1 });
+    await call("helpdesk.api.meetings.save_meeting_type", {
+      name: deleting.value.name,
+      values: valuesOf(deleting.value, true),
+    });
     toast.success(__("{0} is turned off.", deleting.value.name));
     showDelete.value = false;
     types.reload();
@@ -296,19 +441,24 @@ async function turnOff() {
 }
 
 async function save() {
-  const values = {
-    default_duration: Number(form.duration),
-    description: form.description.trim(),
-    disabled: form.disabled ? 1 : 0,
-  };
+  if (!branchesComplete.value) return;
   saving.value = true;
   error.value = "";
   try {
-    if (editing.value) {
-      await types.setValue.submit({ name: editing.value.name, ...values });
-    } else {
-      await types.insert.submit({ meeting_type: form.name.trim(), ...values });
-    }
+    await call("helpdesk.api.meetings.save_meeting_type", {
+      name: editing.value?.name ?? null,
+      values: {
+        meeting_type: form.name.trim(),
+        default_duration: Number(form.duration),
+        description: form.description.trim(),
+        disabled: form.disabled ? 1 : 0,
+        approver: form.approver,
+        branches: form.branches.map((b) => ({
+          branch: b.branch.trim(),
+          approver: b.approver,
+        })),
+      },
+    });
     toast.success(__("Meeting type saved."));
     showForm.value = false;
     types.reload();

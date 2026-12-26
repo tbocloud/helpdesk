@@ -12,6 +12,7 @@ export interface DivisionAgent {
   user_image: string | null;
   is_active: boolean;
   role: string;
+  role_name: string;
 }
 
 export interface DivisionInvite {

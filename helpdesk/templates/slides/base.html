@@ -176,6 +176,8 @@
         font-size: 46px;
         font-weight: 800;
         line-height: 1.1;
+        /* an amount such as "₹ 11,17,000" stays on one line, so the cards stay level */
+        white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
       .cover .hero .label {
@@ -194,28 +196,8 @@
         font-size: 13px;
         opacity: 0.85;
       }
-      /* the company letterhead (the site's default Letter Head): small in the corner of
-         every slide, whole across the cover */
-      .lh-corner {
-        position: absolute;
-        top: 28px;
-        right: 52px;
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 6px 10px;
-      }
-      .lh-corner div {
-        text-align: left !important;
-      }
-      .lh-corner img {
-        display: block;
-        height: 46px !important;
-        width: auto !important;
-      }
-      .lh-corner + .head {
-        margin-right: 440px;
-      }
+      /* the company letterhead (the site's default Letter Head): its header and footer
+         across the cover, and on no other slide */
       .cover.lettered {
         background: #ffffff;
         color: #0f172a;
@@ -267,6 +249,24 @@
         color: #475569;
         opacity: 1;
       }
+      /* a cover with no numbers: the title alone, larger, in the middle of the page */
+      .cover.title-only .cover-body {
+        padding-top: 150px;
+      }
+      .cover.title-only h1 {
+        font-size: 72px;
+        margin: 14px 0 16px;
+      }
+      .cover.title-only .lede {
+        font-size: 24px;
+      }
+      .cover.lettered.title-only .cover-body {
+        padding-top: 70px;
+      }
+      .cover.lettered.title-only .mark {
+        display: block;
+        margin-bottom: 22px;
+      }
       .cover.lettered .side {
         left: 0;
         right: 0;
@@ -294,6 +294,12 @@
         border-radius: 3px;
         margin-right: 8px;
         vertical-align: -1px;
+      }
+      /* a chart's colour key, beside its heading */
+      .key {
+        margin-left: 18px;
+        font-size: 13px;
+        color: #475569;
       }
       .bars td {
         padding: 5px 0;
@@ -641,6 +647,8 @@
         font-size: 15px;
       }
     </style>
+    {# a deck's own look, on top of the shared one #}
+    {% block style %}{% endblock %}
   </head>
   <body{% if deck is defined and deck.large %} class="large"{% endif %}>
     {% block slides %}{% endblock %}

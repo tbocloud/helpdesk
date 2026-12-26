@@ -47,15 +47,34 @@
           :style="accentStyle('blue')"
         >
           <div class="flex flex-wrap items-center gap-3">
-            <TabButtons
-              :model-value="period"
-              size="md"
+            <FormControl
+              type="select"
+              class="sm:w-40"
               :aria-label="__('Period')"
+              :model-value="period"
               :options="PERIODS"
-              @update:model-value="
-                setQuery({ period: $event, month: undefined })
-              "
+              @update:model-value="pickPeriod"
             />
+            <!-- dates picked by hand: at most a year -->
+            <template v-if="period === 'custom'">
+              <FormControl
+                type="date"
+                class="sm:w-40"
+                :aria-label="__('From')"
+                :model-value="fromDate"
+                :max="toDate || today"
+                @update:model-value="setQuery({ from: $event || undefined })"
+              />
+              <FormControl
+                type="date"
+                class="sm:w-40"
+                :aria-label="__('To')"
+                :model-value="toDate"
+                :min="fromDate"
+                :max="today"
+                @update:model-value="setQuery({ to: $event || undefined })"
+              />
+            </template>
             <template v-if="period === 'month'">
               <FormControl
                 type="select"
@@ -134,7 +153,7 @@
           <div
             v-for="n in 3"
             :key="n"
-            class="h-40 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-40 animate-pulse rounded-xl bg-surface-gray-5"
             aria-busy="true"
             :aria-label="__('Loading')"
           />
@@ -145,11 +164,11 @@
             :currency="currency"
             :period-label="periodLabel"
             :period-word="periodWord.word"
-            :won-value="totals.won_value ?? 0"
+            :revenue="invoiced"
             :won-count="totals.won"
-            :unpriced="totals.won_unpriced ?? 0"
             :previous="previousWon"
             :target="wonTarget"
+            :pace="targetPace"
             :money="data.money"
             :money-note="moneyNote"
             :podium="podium"
@@ -167,7 +186,7 @@
                 accent="orange"
                 :icon="LucideHourglass"
                 :title="__('Forecasted revenue')"
-                :to="wonLink"
+                :to="moneyLink"
               >
                 <template v-if="wonTarget" #actions>
                   <span
@@ -304,8 +323,11 @@
               <PeriodCompare
                 v-if="data.previous"
                 class="h-full"
-                :now="totals"
-                :before="data.previous.totals"
+                :now="{ ...totals, invoiced }"
+                :before="{
+                  ...data.previous.totals,
+                  invoiced: data.previous.invoiced ?? null,
+                }"
                 :period-label="periodLabel"
                 :range="rangeText(data.previous)"
                 :whole="!!month"
@@ -423,6 +445,15 @@
               />
             </CcCard>
           </div>
+
+          <!-- each salesperson's invoiced revenue against their month's target -->
+          <PersonTargetGauges
+            v-if="hasTargets && !owner"
+            :people="personTargets"
+            :currency="currency"
+            :note="personTargetsNote"
+            @open="openWon"
+          />
 
           <TeamLeaderboard
             :title="__('Sales executive performance & target leaderboard')"
@@ -625,13 +656,7 @@ import {
 import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import {
-  Button,
-  createResource,
-  dayjs,
-  FormControl,
-  TabButtons,
-} from "frappe-ui";
+import { Button, createResource, dayjs, FormControl } from "frappe-ui";
 import { computed, type Component, useId, watch } from "vue";
 import {
   RouterLink,
@@ -666,6 +691,9 @@ import CcCard from "./CcCard.vue";
 import CcStat from "./CcStat.vue";
 import PartError from "./PartError.vue";
 import PeriodCompare from "./PeriodCompare.vue";
+import PersonTargetGauges, {
+  type PersonTarget,
+} from "./PersonTargetGauges.vue";
 import RevenueHero, { type PodiumPerson } from "./RevenueHero.vue";
 import StageBars from "./StageBars.vue";
 import {
@@ -693,8 +721,14 @@ loadLeadOptions();
 const PERIODS = [
   { label: __("Today"), value: "today" },
   { label: __("This week"), value: "week" },
+  { label: __("Last week"), value: "last_week" },
   { label: __("Month"), value: "month" },
+  { label: __("Last month"), value: "last_month" },
+  { label: __("This quarter"), value: "quarter" },
+  { label: __("This year"), value: "year" },
+  { label: __("Pick dates…"), value: "custom" },
 ];
+const today = dayjs().format("YYYY-MM-DD");
 // the years to pick a month from: this one and the four before it
 const YEARS_BACK = 4;
 
@@ -736,6 +770,61 @@ function pickMonth(year: string, mm: string) {
   const value = `${year}-${mm}` > thisMonth ? thisMonth : `${year}-${mm}`;
   setQuery({ month: value === thisMonth ? undefined : value });
 }
+// dates picked by hand (Pick dates): both, in order, before the page reads them
+const fromDate = computed(() => String(route.query.from || ""));
+const toDate = computed(() => String(route.query.to || ""));
+const datesReady = computed(
+  () =>
+    period.value !== "custom" ||
+    (!!fromDate.value && !!toDate.value && fromDate.value <= toDate.value)
+);
+function pickPeriod(value: string) {
+  const custom = value === "custom";
+  setQuery({
+    period: value,
+    month: undefined,
+    // the last 7 days to start from
+    from: custom
+      ? fromDate.value || dayjs().subtract(6, "day").format("YYYY-MM-DD")
+      : undefined,
+    to: custom ? toDate.value || today : undefined,
+  });
+}
+// the first and last day of the periods the ERP site doesn't name, for labels and links
+const periodDates = computed(() => {
+  const now = dayjs();
+  const monday = now.subtract((now.day() + 6) % 7, "day");
+  const format = (d: ReturnType<typeof dayjs>) => d.format("YYYY-MM-DD");
+  switch (period.value) {
+    case "last_week":
+      return {
+        from: format(monday.subtract(7, "day")),
+        to: format(monday.subtract(1, "day")),
+      };
+    case "last_month": {
+      const start = now.subtract(1, "month").startOf("month");
+      return { from: format(start), to: format(start.endOf("month")) };
+    }
+    case "quarter":
+      return {
+        from: format(
+          now.month(Math.floor(now.month() / 3) * 3).startOf("month")
+        ),
+        to: today,
+      };
+    case "year":
+      return { from: format(now.startOf("year")), to: today };
+    case "custom":
+      return { from: fromDate.value, to: toDate.value };
+    default:
+      return null;
+  }
+});
+function datesText(from: string, to: string) {
+  return from === to
+    ? dayjs(from).format("D MMM YYYY")
+    : `${dayjs(from).format("D MMM")} – ${dayjs(to).format("D MMM YYYY")}`;
+}
 const owner = computed(() => String(route.query.owner || ""));
 const department = computed(() => String(route.query.department || ""));
 const source = computed(() => String(route.query.source || ""));
@@ -746,6 +835,8 @@ function params() {
   return {
     period: period.value,
     month: month.value || null,
+    from_date: period.value === "custom" ? fromDate.value : null,
+    to_date: period.value === "custom" ? toDate.value : null,
     owner: owner.value || null,
     department: department.value || null,
     source: source.value || null,
@@ -755,10 +846,11 @@ function params() {
 const dash = createResource<TeamDashboard>({
   url: "helpdesk.api.sales_dashboard.get_team_dashboard",
   makeParams: params,
-  auto: true,
+  auto: datesReady.value,
 });
 // a new filter drops the read on its way: only the latest answer is wanted
-watch([period, month, owner, department, source], () => {
+watch([period, month, owner, department, source, fromDate, toDate], () => {
+  if (!datesReady.value) return;
   dash.abort();
   dash.reload();
 });
@@ -783,6 +875,24 @@ const canAssign = computed(
 );
 
 const periodWord = computed(() => {
+  const dates = periodDates.value;
+  if (dates && dates.from && dates.to) {
+    const name =
+      period.value === "custom"
+        ? datesText(dates.from, dates.to)
+        : PERIODS.find((p) => p.value === period.value)!.label.toLowerCase();
+    const range =
+      period.value === "custom"
+        ? name
+        : `${name} (${datesText(dates.from, dates.to)})`;
+    return {
+      came: __("came in {0}", range),
+      team: __("Your team, {0}", range),
+      calls: __("Calls, {0}", range),
+      sent: __("sent {0}", range),
+      word: period.value === "custom" ? __("in {0}", range) : range,
+    };
+  }
   if (month.value) {
     const name = monthName(month.value);
     return {
@@ -815,7 +925,7 @@ const periodWord = computed(() => {
       sent: __("sent this month"),
       word: __("this month"),
     },
-  }[period.value];
+  }[period.value as "today" | "week" | "month"];
 });
 // the Leads list opens with the same department, source, period and person; today's state
 // needs no period
@@ -829,6 +939,8 @@ const ownerQuery = computed(() => ({
 }));
 // the Leads pages' month is only the running one: a past month opens on its dates
 const leadsPeriod = computed(() => {
+  const dates = periodDates.value;
+  if (dates) return { period: "custom", from: dates.from, to: dates.to };
   if (!month.value) return { period: period.value };
   const start = dayjs(`${month.value}-01`);
   return {
@@ -863,15 +975,16 @@ const sourceOptions = computed(() =>
   choices(options.value?.sources, __("Any source"))
 );
 
+// the active company's Sales Users on the ERP site; its hub sales team when it can't list them
+const pickable = computed(
+  () => data.value?.sales_users ?? data.value?.overview.people ?? []
+);
 const ownerOptions = computed(() => [
   {
-    label: __(
-      "Everyone · {0} people",
-      String(data.value?.overview.people.length ?? 0)
-    ),
+    label: __("Everyone · {0} people", String(pickable.value.length)),
     value: "",
   },
-  ...(data.value?.overview.people ?? []).map((p) => ({
+  ...pickable.value.map((p) => ({
     label: p.full_name,
     value: p.user,
   })),
@@ -1016,6 +1129,34 @@ const targets = computed(() => {
   return byUser;
 });
 const targetOf = (user: string) => targets.value[user];
+// each salesperson's invoiced value this month against their invoiced value target (the
+// running month only: the targets read are this month's)
+const personTargets = computed<PersonTarget[]>(() => {
+  const team = teamTargets.data;
+  if (!team || period.value !== "month" || month.value) return [];
+  const earned = new Map((data.value?.revenue ?? []).map((r) => [r.user, r]));
+  return team.people.flatMap((p) => {
+    const target = (p.target?.criteria ?? []).find(
+      (c) => c.measure === "invoiced" && Number(c.target) > 0
+    );
+    if (!target) return [];
+    return [
+      {
+        user: p.user,
+        full_name: p.full_name || earned.get(p.user)?.full_name || p.user,
+        invoiced: earned.get(p.user)?.invoiced ?? 0,
+        target: Number(target.target),
+      },
+    ];
+  });
+});
+const personTargetsNote = computed(() => {
+  if (period.value !== "month" || month.value)
+    return __("Targets are monthly: pick Month (this month) to see each one.");
+  if (!personTargets.value.length)
+    return __("No invoiced revenue targets set for this month yet.");
+  return "";
+});
 
 // the money: the ERP site's currency, whichever part says it
 const currency = computed(
@@ -1030,38 +1171,102 @@ const periodLabel = computed(() =>
     ? monthName(month.value)
     : period.value === "month"
     ? __("This month")
+    : period.value === "custom" && fromDate.value && toDate.value
+    ? datesText(fromDate.value, toDate.value)
     : PERIODS.find((p) => p.value === period.value)!.label
 );
+// revenue is what was invoiced, never the won value typed on the lead; null: not counted
+// (a department or source picked, or an older TBO Smart)
+const invoiced = computed(() => data.value?.money?.invoiced ?? null);
 const previousWon = computed(() => {
   const before = data.value?.previous;
   return before
-    ? { value: before.totals.won_value ?? 0, won: before.totals.won ?? 0 }
+    ? {
+        value: before.invoiced ?? null,
+        won: before.totals.won ?? 0,
+        range: rangeText(before),
+      }
     : null;
 });
 const moneyNote = computed(() => {
   if (department.value || source.value)
     return __(
-      "Collections aren't counted by department or source, so they're left out while one is picked."
+      "Invoices and collections aren't counted by department or source, so they're left out while one is picked."
     );
   return errors.value.money || "";
 });
-// the month's won value target: the person's, or the sales team's summed (the people on
+// the month's invoiced value target: the person's, or the sales team's summed (the people on
 // this page: targets set for anyone else, a test account, would inflate it)
+// the target of a period other than this month (a past month, last month, the quarter,
+// the year, picked dates): every month it touches, summed, for everyone or the one picked
+const targetDates = computed(() => {
+  if (period.value === "month" && month.value) {
+    const start = dayjs(`${month.value}-01`);
+    return {
+      from: start.format("YYYY-MM-DD"),
+      to: start.endOf("month").format("YYYY-MM-DD"),
+    };
+  }
+  const dates = periodDates.value;
+  return dates?.from && dates?.to ? dates : null;
+});
+const periodTarget = createResource<{
+  target: number | null;
+  from_date: string;
+  to_date: string;
+}>({ url: "helpdesk.api.sales_targets.get_period_target" });
+watch(
+  () => [auth.canAssignSalesTargets, targetDates.value, owner.value] as const,
+  ([may, dates, who]) => {
+    if (may && dates)
+      periodTarget.submit({
+        from_date: dates.from,
+        to_date: dates.to,
+        owner: who || null,
+      });
+    else periodTarget.reset();
+  },
+  { immediate: true, deep: true }
+);
+// how far through the target's months today is: one person's gauge reads behind or on pace
+const targetPace = computed(() => {
+  const window =
+    period.value === "month" && !month.value
+      ? {
+          from: dayjs().startOf("month"),
+          to: dayjs().endOf("month"),
+        }
+      : periodTarget.data && targetDates.value
+      ? {
+          from: dayjs(periodTarget.data.from_date),
+          to: dayjs(periodTarget.data.to_date),
+        }
+      : null;
+  if (!window) return null;
+  const days = window.to.diff(window.from, "day") + 1;
+  const gone = Math.min(
+    Math.max(dayjs().diff(window.from, "day") + 1, 0),
+    days
+  );
+  return Math.round((gone / days) * 100);
+});
 const wonTarget = computed(() => {
   const team = teamTargets.data;
-  if (period.value !== "month" || month.value || !team) return null;
+  if (period.value !== "month" || month.value)
+    return targetDates.value ? periodTarget.data?.target || null : null;
+  if (!team) return null;
   const shown = new Set(overview.value.people.map((p) => p.user));
   const sum = total(
     team.people
       .filter((p) => (owner.value ? p.user === owner.value : shown.has(p.user)))
       .flatMap((p) => p.target?.criteria ?? [])
-      .filter((c) => c.measure === "won_value" && typeof c.target === "number")
+      .filter((c) => c.measure === "invoiced" && typeof c.target === "number")
       .map((c) => c.target as number)
   );
   return sum || null;
 });
 
-// people level on won value and deals share a place (1, 2, 2, 4)
+// people level on invoiced value and deals share a place (1, 2, 2, 4)
 function rankBy<T>(rows: T[], key: (row: T) => string) {
   return rows.map((row, index) => {
     let rank = index + 1;
@@ -1071,8 +1276,8 @@ function rankBy<T>(rows: T[], key: (row: T) => string) {
 }
 const podium = computed<PodiumPerson[]>(() =>
   rankBy(
-    (data.value?.revenue ?? []).filter((r) => r.won > 0),
-    (r) => `${r.won_value}:${r.won}`
+    (data.value?.revenue ?? []).filter((r) => r.invoiced > 0),
+    (r) => `${r.invoiced}:${r.won}`
   ).map(({ row, rank }) => ({ ...row, rank }))
 );
 const wonLink = computed(() => metricLink("won", periodQuery.value));
@@ -1095,7 +1300,8 @@ const forecast = computed(() => {
   if (period.value !== "month" || month.value) return null;
   const pace = monthPace(monthValue());
   if (pace.state !== "running") return null;
-  return forecastOf(totals.value.won_value ?? 0, wonTarget.value, pace);
+  if (invoiced.value == null) return null;
+  return forecastOf(invoiced.value, wonTarget.value, pace);
 });
 
 // the number cards, in the mockup's colours: each figure keeps its colour and its icon
@@ -1159,9 +1365,10 @@ const stats = computed(() => {
       value: t.won,
       icon: LucideTrophy,
       accent: "green",
-      sub: t.won_unpriced
-        ? __("{0} of them without an amount", String(t.won_unpriced))
-        : __("worth {0}", shortAmount(t.won_value ?? 0, c)),
+      // a won deal is worth what was paid, never the won value typed at Closed - Won
+      sub: money
+        ? __("{0} paid", shortAmount(money.advances, c))
+        : periodWord.value.word,
       to: metricLink("won", periodQuery.value),
     },
     {
@@ -1184,12 +1391,11 @@ const stats = computed(() => {
       icon: LucideTarget,
       accent: "blue",
       sub:
-        (t.won_value ?? 0) >= wonTarget.value
+        invoiced.value == null
+          ? __("invoiced not counted")
+          : invoiced.value >= wonTarget.value
           ? __("reached")
-          : __(
-              "{0} to go",
-              shortAmount(wonTarget.value - (t.won_value ?? 0), c)
-            ),
+          : __("{0} to go", shortAmount(wonTarget.value - invoiced.value, c)),
       to: { name: "TeamTargets" },
     });
   if (money)
@@ -1233,11 +1439,11 @@ const stats = computed(() => {
   return list;
 });
 
-// the leaderboard: each salesperson's calls, their leads' progress and what they won
+// the leaderboard: each salesperson's calls, their leads' progress and what was invoiced
 const leaderRows = computed<LeaderRow[] | null>(() => {
   if (!people.value) return null;
   const leads = new Map(overview.value.by_owner.map((r) => [r.user, r]));
-  const won = new Map((data.value?.revenue ?? []).map((r) => [r.user, r]));
+  const earned = new Map((data.value?.revenue ?? []).map((r) => [r.user, r]));
   // everyone with calls or with leads: someone who only held meetings has no call row
   const calls = new Map(people.value.map((p) => [p.user, p]));
   const noCalls = { given: 0, called: 0, contacted: 0, calls: 0, missed: 0 };
@@ -1255,10 +1461,13 @@ const leaderRows = computed<LeaderRow[] | null>(() => {
   const rows = everyone.map((p) => {
     const own = leads.get(p.user);
     const deals = own?.won ?? null;
-    // one person picked: the overview is theirs alone; else only winners were read
-    const wonValue = owner.value
-      ? totals.value.won_value ?? null
-      : won.get(p.user)?.won_value ?? (deals === 0 ? 0 : null);
+    // one person picked: the money is theirs alone; else only people with something
+    // invoiced are listed, so the rest have 0 (null when it wasn't counted at all)
+    const invoicedValue = owner.value
+      ? invoiced.value
+      : data.value?.revenue
+      ? earned.get(p.user)?.invoiced ?? 0
+      : null;
     return {
       user: p.user,
       full_name: p.full_name,
@@ -1273,20 +1482,20 @@ const leaderRows = computed<LeaderRow[] | null>(() => {
       meetings: own?.meetings_held ?? null,
       proposals: own?.quotations_sent ?? null,
       won: deals,
-      wonValue,
+      invoiced: invoicedValue,
       target: targetOf(p.user),
     };
   });
   rows.sort(
     (a, b) =>
-      (b.wonValue ?? -1) - (a.wonValue ?? -1) ||
+      (b.invoiced ?? -1) - (a.invoiced ?? -1) ||
       (b.won ?? -1) - (a.won ?? -1) ||
       b.contacted - a.contacted ||
       b.called - a.called
   );
   return rankBy(
     rows,
-    (r) => `${r.wonValue}:${r.won}:${r.contacted}:${r.called}`
+    (r) => `${r.invoiced}:${r.won}:${r.contacted}:${r.called}`
   ).map(({ row, rank }) => ({ ...row, rank }));
 });
 </script>

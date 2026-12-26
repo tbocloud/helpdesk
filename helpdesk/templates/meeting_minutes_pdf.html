@@ -209,6 +209,13 @@
       }
       /* printed from the browser (no wkhtmltopdf): the footer is pinned to the foot of
          every page, and the frame's repeating tfoot keeps the text clear of it */
+      .new-page {
+        page-break-before: always;
+      }
+      .late {
+        color: #b91c1c;
+        font-weight: 600;
+      }
       .frame,
       .frame > tbody > tr > td,
       .frame > tfoot > tr > td {
@@ -241,6 +248,9 @@
           <td>
     {% endif %}
 
+    {% for m in meetings %}
+    <!-- each meeting's minutes on pages of their own ("Download all MOMs") -->
+    <div class="meeting{% if not loop.first %} new-page{% endif %}">
     {% if brand.letter_head %}
     <!-- the site's default Letter Head, as Frappe prints it -->
     <div class="letterhead-html">{{ brand.letter_head }}</div>
@@ -261,23 +271,23 @@
 
     <div class="sheet">
       <h1>{{ title|e }}</h1>
-      <p class="subtitle">{{ subject|e }}</p>
+      <p class="subtitle">{{ m.subject|e }}</p>
 
       <table class="facts">
-        {% if client %}
+        {% if m.client %}
         <tr>
           <th>{{ _("Client") }}:</th>
-          <td class="strong">{{ client|e }}</td>
+          <td class="strong">{{ m.client|e }}</td>
         </tr>
         {% endif %}
         <tr>
           <th>{{ _("Meeting") }}:</th>
-          <td>{{ subject|e }}</td>
+          <td>{{ m.subject|e }}</td>
         </tr>
-        {% if meeting_type %}
+        {% if m.meeting_type %}
         <tr>
           <th>{{ _("Type") }}:</th>
-          <td>{{ meeting_type|e }}</td>
+          <td>{{ m.meeting_type|e }}{% if m.branch %} · {{ m.branch|e }}{% endif %}</td>
         </tr>
         {% endif %}
         <tr>
@@ -286,12 +296,24 @@
         </tr>
         <tr>
           <th>{{ _("Date") }}:</th>
-          <td>{{ date|e }}</td>
+          <td>{{ m.date|e }}</td>
         </tr>
         <tr>
-          <th>{{ _("Time") }}:</th>
-          <td>{{ time|e }}</td>
+          <th>{{ _("Scheduled") }}:</th>
+          <td>{{ m.time|e }}</td>
         </tr>
+        {% if m.held %}
+        <tr>
+          <th>{{ _("Held") }}:</th>
+          <td>{{ m.held|e }}{% if m.took %} ({{ m.took|e }}){% endif %}</td>
+        </tr>
+        {% endif %}
+        {% if m.extra %}
+        <tr>
+          <th>{{ _("Extra time") }}:</th>
+          <td class="late">{{ _("{0} over the planned time").format(m.extra)|e }}</td>
+        </tr>
+        {% endif %}
       </table>
 
       <h2>1. {{ _("Attendees") }}</h2>
@@ -301,7 +323,7 @@
           <th style="width: 30%">{{ _("Name") }}</th>
           <th>{{ _("Designation") }}</th>
         </tr>
-        {% for person in attendees %}
+        {% for person in m.attendees %}
         <tr>
           <td class="no">{{ loop.index }}</td>
           <td class="name">{{ person.full_name|e }}</td>
@@ -313,16 +335,16 @@
       </table>
 
       <h2>2. {{ _("Agenda") }}</h2>
-      <p class="text">{{ agenda|e }}</p>
+      <p class="text">{{ m.agenda|e }}</p>
 
       <h2>3. {{ _("Discussion Points") }}</h2>
-      {% if discussion_points %}
+      {% if m.discussion_points %}
       <table class="grid">
         <tr>
           <th style="width: 64%">{{ _("Discussion") }}</th>
           <th>{{ _("Outcome") }}</th>
         </tr>
-        {% for point in discussion_points %}
+        {% for point in m.discussion_points %}
         <tr>
           <td><p class="text">{{ point.discussion|e }}</p></td>
           <td><p class="text">{{ (point.outcome or "")|e }}</p></td>
@@ -334,14 +356,14 @@
       {% endif %}
 
       <h2>4. {{ _("Action Items") }}</h2>
-      {% if action_groups %}
+      {% if m.action_groups %}
       <table class="grid">
         <tr>
           <th style="width: 52%">{{ _("Action") }}</th>
           <th>{{ _("Responsible") }}</th>
           <th style="width: 22%">{{ _("Deadline") }}</th>
         </tr>
-        {% for group in action_groups %}
+        {% for group in m.action_groups %}
         <tr>
           <td>
             <ul>
@@ -362,7 +384,7 @@
       <p class="next">
         <b>{{ _("Next meeting") }}:</b>
         <span class="muted"
-          >{{ (next_meeting or _("Date and time to be confirmed"))|e }}</span
+          >{{ (m.next_meeting or _("Date and time to be confirmed"))|e }}</span
         >
       </p>
       <p class="closing">
@@ -370,6 +392,8 @@
         within 2 working days.") }}
       </p>
     </div>
+    </div>
+    {% endfor %}
 
     {% if auto_print %}
           </td>

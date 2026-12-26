@@ -13,6 +13,7 @@ from frappe.utils import (
     escape_html,
     format_datetime,
     get_datetime,
+    get_fullname,
     now_datetime,
     validate_email_address,
 )
@@ -21,6 +22,7 @@ from frappe.utils.scheduler import get_scheduler_tick
 from helpdesk import teams_meetings
 from helpdesk.automation import acting_user, credit
 from helpdesk.chat_notifications import helpdesk_url
+from helpdesk.divisions import company_or_own, record_company
 from helpdesk.work_reminders import helpdesk_path, notify_users
 
 REFERENCE_DOCTYPES = ("HD Ticket", "Task")
@@ -34,6 +36,15 @@ REQUESTED = "Requested"
 ACCEPTED = "Accepted"
 DECLINED = "Declined"
 NO_REPLY = "No reply"
+# a meeting whose type (or branch) has an approver waits for them before it starts
+PENDING = "Pending"
+APPROVED = "Approved"
+REJECTED = "Rejected"
+# times as people read them here: 3:30 PM, not 15:30
+# the approval request is the first mail the queue sends or tries again (default 1)
+APPROVAL_MAIL_PRIORITY = 10
+TIME = "h:mm a"
+DATE_TIME = "EEE d MMM yyyy, h:mm a"
 # how early the organizer may press Start
 START_EARLY = 15
 TEAMS = "Microsoft Teams"
@@ -62,6 +73,7 @@ class HDMeeting(Document):
         self.clean_attendees()
         self.set_customer()
         self.set_client()
+        self.set_company()
 
     def validate_reference(self):
         """A meeting is about a ticket or a task, or is an internal one about neither."""
@@ -69,6 +81,15 @@ class HDMeeting(Document):
             return
         if self.reference_doctype not in REFERENCE_DOCTYPES or not self.reference_name:
             frappe.throw(_("Meetings can be scheduled from tickets and tasks only."))
+
+    def set_company(self):
+        """The company of the ticket or task it is about, else of whoever scheduled it."""
+        about = self.reference_name and frappe.db.get_value(
+            self.reference_doctype, self.reference_name, "division"
+        )
+        self.division = about or record_company(
+            people=[self.scheduled_by or self.owner or frappe.session.user]
+        )
 
     def validate_times(self):
         if get_datetime(self.ends_on) <= get_datetime(self.starts_on):
@@ -145,11 +166,24 @@ class HDMeeting(Document):
         """The organizer starts the meeting; the caller saves."""
         if self.status != SCHEDULED:
             frappe.throw(_("Only a scheduled meeting can be started."))
+        waiting = self.unanswered_requests()
+        if waiting:
+            frappe.throw(
+                _(
+                    "Waiting for {0} to approve or reject the meeting. A Meetings Admin can answer for them."
+                ).format(", ".join(a.full_name or a.email for a in waiting))
+            )
+        if self.approval_status == PENDING:
+            frappe.throw(
+                _(
+                    "Waiting for {0} to approve the meeting. A Meetings Admin can answer for them."
+                ).format(get_fullname(self.approver))
+            )
         now = now_datetime()
         if now < add_to_date(get_datetime(self.starts_on), minutes=-START_EARLY):
             frappe.throw(
                 _("The meeting can be started from {0} minutes before {1}.").format(
-                    START_EARLY, format_datetime(self.starts_on, "HH:mm")
+                    START_EARLY, format_datetime(self.starts_on, TIME)
                 )
             )
         self.status = IN_PROGRESS
@@ -163,52 +197,73 @@ class HDMeeting(Document):
         self.status = COMPLETED
         self.completed_at = now_datetime()
 
-    def respond(self, email: str, response: str):
-        """A requested person accepts or declines; the caller saves. Accepting makes
-        them busy then, so they must still be free."""
+    def respond(self, email: str, response: str, by_admin: bool = False):
+        """A requested person approves (Accepted) or rejects (Declined) the meeting, or
+        a Meetings Admin does it for them (`by_admin`); the caller saves. Approving
+        makes them busy then, so they must still be free."""
         if self.status != SCHEDULED:
             frappe.throw(_("This meeting is no longer waiting for replies."))
         if response not in (ACCEPTED, DECLINED):
-            frappe.throw(_("Accept or decline the meeting."))
+            frappe.throw(_("Approve or reject the meeting."))
         row = next(
             (a for a in self.attendees if a.email == email and a.role == REQUESTED),
             None,
         )
         if not row:
-            frappe.throw(_("You were not requested to attend this meeting."))
+            frappe.throw(
+                _("{0} was not requested to attend this meeting.").format(email)
+                if by_admin
+                else _("You were not requested to attend this meeting.")
+            )
         if response == ACCEPTED:
             other = people_in_meetings(self.starts_on, self.ends_on, self.name).get(
                 email
             )
             if other:
                 frappe.throw(
-                    _(
+                    (
+                        _(
+                            "{0} is in another meeting then, or within {1} minutes of it: {2}"
+                        ).format(row.full_name or email, MEETING_GAP, other.subject)
+                    )
+                    if by_admin
+                    else _(
                         "You are in another meeting then, or within {0} minutes of it: {1}"
                     ).format(MEETING_GAP, other.subject)
                 )
         row.response = response
+        row.answered_by_admin = int(by_admin)
+
+    def unanswered_requests(self) -> list:
+        """The requested people who have neither approved nor rejected yet: the meeting
+        can't start until they do, or a Meetings Admin does for them."""
+        return [a for a in self.attendees if is_unanswered(a)]
 
     def attending(self) -> list:
         """The people in the meeting: everyone assigned, and the requested who accepted."""
-        return [
-            a for a in self.attendees if a.role != REQUESTED or a.response == ACCEPTED
-        ]
+        return [a for a in self.attendees if is_attending(a)]
 
     # --- Teams ---
 
     def schedule_in_teams(self):
         """Creates the Outlook event with its Teams link; the caller saves."""
+        from helpdesk import meeting_ai_minutes
+
         created = teams_meetings.create_event(self)
         self.provider = TEAMS
         self.external_id = created["external_id"]
         self.join_url = created["join_url"]
+        # records and transcribes on its own, for the AI MOM (docs/meeting-ai-minutes.md)
+        meeting_ai_minutes.prepare_recording(self)
 
     def cancel_in_teams(self, reason: str = ""):
-        """Cancels the Outlook event (attendees are told) and marks this meeting; the caller saves."""
+        """Cancels the Outlook event (attendees are told), withdraws the approver's
+        request, and marks this meeting; the caller saves."""
         if self.status == CANCELLED:
             return
         if self.external_id:
             teams_meetings.cancel_event(self, reason)
+        self.withdraw_approval_request(reason)
         self.status = CANCELLED
         self.cancel_reason = reason
 
@@ -249,9 +304,7 @@ class HDMeeting(Document):
                 self.reset_reminders()
                 changes.append(_("moved to {0}").format(self.when_label()))
             else:
-                changes.append(
-                    _("now ends at {0}").format(format_datetime(end, "HH:mm"))
-                )
+                changes.append(_("now ends at {0}").format(format_datetime(end, TIME)))
         replies_changed = self.take_replies(event.get("attendees") or [])
         return changes, bool(changes) or replies_changed
 
@@ -278,6 +331,8 @@ class HDMeeting(Document):
             # requested person accepting there) is not sent to Outlook
             if reply and reply != NO_REPLY and reply != row.response:
                 row.response = reply
+                # their own answer, given in Outlook
+                row.answered_by_admin = 0
                 changed = True
             kept.append(row)
         self.attendees = kept
@@ -305,6 +360,118 @@ class HDMeeting(Document):
             )
         subject = frappe.db.get_value("Task", self.reference_name, "subject")
         return _("TBO Support task {0}: {1}").format(self.reference_name, subject)
+
+    # --- approval by its type's (or branch's) approver ---
+
+    def require_approval(self, approver: str | None) -> bool:
+        """Whose approval the meeting needs (`approval_route` of its type): pending with
+        them, approved at once when they scheduled it themselves, none without an
+        approver. Returns whether they are to be asked (`ask_approval`, once saved).
+        The caller saves."""
+        self.approver = approver or None
+        self.approval_by = None
+        self.approval_on = None
+        if not approver:
+            self.approval_status = ""
+            return False
+        if approver == self.scheduled_by:
+            self.approval_status = APPROVED
+            self.approval_by = approver
+            self.approval_on = now_datetime()
+            return False
+        self.approval_status = PENDING
+        return True
+
+    def ask_approval(self):
+        """Asks the approver, with when the meeting is: a note in TBO Support (and on
+        their phone) that opens the meeting, where they approve or reject it, and an
+        Outlook meeting request for the meeting's time (`send_approval_request`), or,
+        when Outlook isn't connected or refuses, an email. Asked before the people are
+        invited: the meeting can't start without it, so its mail is the first of the
+        request's mails to go out (`send_email`), and the first the queue tries again
+        if the mail server refused it."""
+        if not self.approver:
+            return
+        message = _(
+            "{0} asks you to approve a meeting on {1}: {2}. Approve or reject it in TBO Support."
+        ).format(
+            get_fullname(self.scheduled_by) if self.scheduled_by else _("Someone"),
+            self.when_label(),
+            self.subject,
+        )
+        notify_users(
+            [self.approver],
+            self.doctype,
+            self.name,
+            message,
+            chat_or_email=False,
+            once=False,
+        )
+        if self.send_approval_request(message):
+            return
+        self.send_email(
+            [frappe.db.get_value("User", self.approver, "email")],
+            _("Approval needed: {0} on {1}").format(self.subject, self.when_label()),
+            message,
+            "Meeting approval request not emailed",
+            priority=APPROVAL_MAIL_PRIORITY,
+        )
+
+    def send_approval_request(self, message: str) -> bool:
+        """The approver's Outlook meeting request for the meeting's time ("Approval
+        needed: …", `teams_meetings.create_approval_event`), in place of one sent
+        before. False when Outlook isn't connected or refused it (logged), for the
+        caller to email instead."""
+        self.withdraw_approval_request(
+            _("The meeting changed; this request is replaced by a new one.")
+        )
+        if not teams_meetings.is_enabled():
+            return False
+        try:
+            event_id = teams_meetings.create_approval_event(
+                self,
+                frappe.db.get_value("User", self.approver, "email") or self.approver,
+                get_fullname(self.approver),
+                self.email_body(message),
+            )
+        except teams_meetings.GraphError:
+            self.log_error("Meeting approval request not sent to Outlook")
+            return False
+        self.db_set("approval_event_id", event_id or None, update_modified=False)
+        return True
+
+    def withdraw_approval_request(self, comment: str = ""):
+        """Takes the approver's Outlook request back (answered, moved to someone or
+        some time else, cancelled, deleted); Outlook tells them and clears it from
+        their calendar. A failure is logged and never stops the change."""
+        event_id = self.get("approval_event_id")
+        if not event_id:
+            return
+        self.db_set("approval_event_id", None, update_modified=False)
+        try:
+            teams_meetings.cancel_approval_event(self, event_id, comment)
+        except teams_meetings.GraphError:
+            self.log_error("Meeting approval request not withdrawn in Outlook")
+
+    def answer_approval(self, approved: bool, reason: str = ""):
+        """The approver (or a Meetings Admin for them) approves the meeting, or rejects
+        it, which cancels it (in Outlook too) with the reason. Their Outlook request is
+        withdrawn either way. The caller saves."""
+        if self.status != SCHEDULED or self.approval_status != PENDING:
+            frappe.throw(_("This meeting isn't waiting for approval."))
+        me = frappe.session.user
+        self.approval_status = APPROVED if approved else REJECTED
+        self.approval_by = me
+        self.approval_on = now_datetime()
+        self.withdraw_approval_request(
+            _("Approved by {0} in TBO Support.").format(get_fullname(me))
+            if approved
+            else _("Rejected by {0}: {1}").format(get_fullname(me), reason)
+        )
+        if not approved:
+            self.cancel_in_teams(
+                _("Rejected by {0}: {1}").format(get_fullname(me), reason)
+            )
 
     # --- notes and reminders ---
 
@@ -334,7 +501,11 @@ class HDMeeting(Document):
             )
 
     def when_label(self) -> str:
-        return format_datetime(self.starts_on, "d MMM, HH:mm")
+        """Its date and time, start to end: "Wed 23 Dec 2026, 3:00 PM – 3:30 PM"."""
+        return "{0} – {1}".format(
+            format_datetime(self.starts_on, DATE_TIME),
+            format_datetime(self.ends_on, TIME),
+        )
 
     def staff_users(self, attending_only: bool = False) -> list[str]:
         """The TBO staff invited, and whoever scheduled it; `attending_only` leaves out
@@ -360,7 +531,7 @@ class HDMeeting(Document):
         """Reminds the TBO staff in the meeting (the organizer has their own): a note in
         TBO Support and on their phones, and an email with the meeting's details and
         its Teams link, sent at once. The caller saves."""
-        at = format_datetime(self.starts_on, "HH:mm")
+        at = format_datetime(self.starts_on, TIME)
         message = _("Meeting at {0}: {1}").format(at, self.subject)
         if self.join_url:
             message += " " + _("Join: {0}").format(self.join_url)
@@ -390,10 +561,10 @@ class HDMeeting(Document):
         """The caller saves."""
         self.email_organizer(
             _("Reminder: {0} at {1}").format(
-                self.subject, format_datetime(self.starts_on, "HH:mm")
+                self.subject, format_datetime(self.starts_on, TIME)
             ),
             _("Your meeting starts at {0}.").format(
-                format_datetime(self.starts_on, "HH:mm")
+                format_datetime(self.starts_on, TIME)
             ),
         )
         self.organizer_reminder_sent = 1
@@ -411,7 +582,7 @@ class HDMeeting(Document):
 
     def remind_organizer_overrun(self):
         """The meeting passed its end without being stopped; the caller saves."""
-        end = format_datetime(self.ends_on, "HH:mm")
+        end = format_datetime(self.ends_on, TIME)
         if self.status == IN_PROGRESS:
             subject = _("Still running: {0}").format(self.subject)
             intro = _(
@@ -495,11 +666,14 @@ class HDMeeting(Document):
         intro: str,
         error_title: str,
         extra_html: str = "",
+        priority: int = 1,
     ):
         """The meeting's details under `intro` (and `extra_html`, already escaped),
         sent as soon as the change is saved (`now`), not when the email queue next
         runs: the scheduler on Frappe Cloud runs every few minutes, which is too late
-        for an invitation or a reminder."""
+        for an invitation or a reminder. Mails made in one request go out in the order
+        they were made; one the mail server refuses (its per-second or daily limit) is
+        tried again by the queue, highest `priority` first."""
         recipients = [email for email in recipients if email]
         if not recipients:
             return
@@ -511,6 +685,7 @@ class HDMeeting(Document):
                 reference_doctype=self.doctype,
                 reference_name=self.name,
                 now=True,
+                send_priority=priority,
             )
         except frappe.OutgoingEmailError:
             # no outgoing email account yet; the in-app notification is still there
@@ -518,14 +693,10 @@ class HDMeeting(Document):
 
     def email_body(self, intro: str, extra_html: str = "") -> str:
         rows = [
-            (
-                _("When"),
-                "{0} – {1}".format(
-                    format_datetime(self.starts_on, "EEE d MMM yyyy, HH:mm"),
-                    format_datetime(self.ends_on, "HH:mm"),
-                ),
-            ),
+            (_("When"), self.when_label()),
             (_("Type"), self.meeting_type),
+            (_("Branch"), self.branch),
+            (_("Approver"), self.approver and get_fullname(self.approver)),
             (_("Client"), self.client),
             (_("People"), ", ".join(a.full_name or a.email for a in self.attendees)),
             (_("Agenda"), self.agenda),
@@ -561,6 +732,42 @@ class HDMeeting(Document):
         return bool(
             user and frappe.db.exists("HD Agent", {"user": user, "is_active": 1})
         )
+
+
+def is_unanswered(row) -> bool:
+    """A requested person who has neither approved (Accepted) nor rejected (Declined)
+    yet; `row` is an attendee row or a dict of one."""
+    return row.get("role") == REQUESTED and row.get("response") not in (
+        ACCEPTED,
+        DECLINED,
+    )
+
+
+def is_attending(row) -> bool:
+    """In the meeting: assigned to it, or requested and approved."""
+    return (row.get("role") or ASSIGNED) != REQUESTED or row.get("response") == ACCEPTED
+
+
+def timing(meeting) -> dict:
+    """How long a meeting was planned for, how long it has run (to now while it is in
+    progress; None before it starts or once cancelled), and the extra minutes beyond
+    its planned length, shown in red. A meeting started late but held for its length
+    took no extra time."""
+    planned = _minutes(meeting.starts_on, meeting.ends_on)
+    ran = None
+    if meeting.started_at and meeting.status == IN_PROGRESS:
+        ran = _minutes(meeting.started_at, now_datetime())
+    elif meeting.started_at and meeting.completed_at and meeting.status == COMPLETED:
+        ran = _minutes(meeting.started_at, meeting.completed_at)
+    return {
+        "planned_minutes": planned,
+        "actual_minutes": ran,
+        "extra_minutes": max(ran - planned, 0) if ran is not None else 0,
+    }
+
+
+def _minutes(start, end) -> int:
+    return max(int((get_datetime(end) - get_datetime(start)).total_seconds() // 60), 0)
 
 
 def people_in_meetings(starts_on, ends_on, exclude: str | None = None) -> dict:
@@ -762,15 +969,19 @@ def permission_query(user: str | None = None) -> str | None:
     from helpdesk.tasky.permissions import task_query
 
     user = user or frappe.session.user
-    if sees_every_meeting(user):
-        return None
     email = (frappe.db.get_value("User", user, "email") or "").lower()
     meeting = "`tabHD Meeting`"
-    conditions = [
+    theirs = [
         f"{meeting}.`scheduled_by` = {frappe.db.escape(user)}",
+        f"{meeting}.`approver` = {frappe.db.escape(user)}",
         f"{meeting}.`name` in (select `parent` from `tabHD Meeting Attendee` "
         f"where `parenttype` = 'HD Meeting' and `email` = {frappe.db.escape(email)})",
     ]
+    # another company's meetings only for the people in them (docs/companies.md)
+    company = company_or_own(f"{meeting}.`division`", " or ".join(theirs), user)
+    if sees_every_meeting(user):
+        return company
+    conditions = list(theirs)
     for doctype, readable in (
         ("HD Ticket", ticket_query(user)),
         ("Task", task_query(user)),
@@ -780,4 +991,5 @@ def permission_query(user: str | None = None) -> str | None:
             f"({meeting}.`reference_doctype` = {frappe.db.escape(doctype)} "
             f"and {meeting}.`reference_name` in (select `name` from `tab{doctype}`{where}))"
         )
-    return "(" + " or ".join(conditions) + ")"
+    visible = "(" + " or ".join(conditions) + ")"
+    return f"{visible} and {company}" if company else visible

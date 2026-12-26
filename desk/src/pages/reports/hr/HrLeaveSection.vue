@@ -13,7 +13,7 @@
       v-if="!rows.length"
       class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-14 text-center text-p-sm text-ink-gray-6"
     >
-      {{ __("No leave or attendance this month.") }}
+      {{ __("No leave or attendance in this period.") }}
     </p>
 
     <ul v-else class="grid grid-cols-1 gap-3 lg:grid-cols-2">

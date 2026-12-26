@@ -3,13 +3,15 @@ each Presales Executive or Sales User reads their own on Sales targets."""
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_months, cint, get_fullname, getdate, nowdate
+from frappe.utils import add_days, add_months, cint, flt, get_fullname, getdate, nowdate
 
-from helpdesk.api.leads import READ_TTL, cached_read
+from helpdesk.api.leads import READ_TTL, cached, cached_read, clear_cached_reads
+from helpdesk.company_roles import require_record
 from helpdesk.divisions import DIVISION, active_division, is_division_sales_user
-from helpdesk.integrations.crm.leads import LeadsError, call, leads_on
+from helpdesk.integrations.crm.leads import LeadsError, call, call_many, leads_on
 from helpdesk.sales_targets import (
     MEASURES,
+    MONEY_MEASURES,
     VALUE_TYPES,
     SalesTargetsForbiddenError,
     asked_heads,
@@ -27,6 +29,8 @@ from helpdesk.sales_targets import (
 
 TARGET = "HD Sales Target"
 MAX_PEOPLE = 200
+# a period's target sums at most two years of monthly targets
+MAX_TARGET_MONTHS = 24
 
 
 @frappe.whitelist()
@@ -53,8 +57,44 @@ def get_team(month: str) -> dict:
     }
 
 
+@frappe.whitelist()
+def get_period_target(from_date: str, to_date: str, owner: str | None = None) -> dict:
+    """Sales Heads and Division Admins: the revenue target of every month the period
+    touches (whole months: targets are monthly), summed over their people, or `owner`'s
+    alone; for the Team dashboard's Target, Achieved and Balance. `target` is None
+    without any."""
+    require_assigner()
+    first, last = month_start(from_date), month_start(to_date)
+    if last < first:
+        frappe.throw(_("The period ends before it starts."))
+    months = []
+    month = first
+    while month <= last and len(months) < MAX_TARGET_MONTHS:
+        months.append(month)
+        month = add_months(month, 1)
+    users = [p["user"] for p in target_people()]
+    if owner:
+        users = [u for u in users if u == owner]
+    total = 0.0
+    for start in months:
+        for target in targets_for(start, users).values():
+            total += sum(
+                flt(c["target"])
+                for c in target["criteria"]
+                if c["value_type"] == "Amount"
+                and c["measure"] == "invoiced"
+                and isinstance(c["target"], (int, float))
+            )
+    return {
+        "target": total or None,
+        "currency": currency(),
+        "from_date": str(months[0]),
+        "to_date": str(add_days(add_months(months[-1], 1), -1)),
+    }
+
+
 @frappe.whitelist(methods=["POST"])
-def assign_targets(month: str, employees, criteria) -> dict:
+def assign_targets(month: str, employees: str | list, criteria: str | list) -> dict:
     """Sales Heads and Division Admins: gives every one of `employees` these criteria for
     the month, replacing what they had for it. All or none: one invalid row saves nobody's."""
     require_assigner()
@@ -71,11 +111,13 @@ def assign_targets(month: str, employees, criteria) -> dict:
     if refused:
         frappe.throw(
             _(
-                "{0} can't be given targets by you: they need the Presales Executive or Sales User role, an enabled account and, for a Division Admin, to be in your division."
+                "{0} can't be given targets by you: they need the Presales Executive or Sales User role, an enabled account and, for a Company Admin, to be in your company."
             ).format(", ".join(frappe.bold(get_fullname(e)) for e in refused))
         )
+    require_record(TARGET, "create")
     for employee in employees:
         save_target(employee, start, criteria)
+    clear_cached_reads()
     return {"month": start.strftime("%Y-%m"), "assigned": len(employees)}
 
 
@@ -86,8 +128,10 @@ def remove_targets(month: str, employee: str) -> dict:
     require_target_person(employee)
     start = month_start(month)
     target = target_doc(employee, start)
+    require_record(target, "delete")
     # a Division Admin holds no write permission on targets; require_target_person checked
     frappe.delete_doc(TARGET, target.name, ignore_permissions=True)
+    clear_cached_reads()
     return {"month": start.strftime("%Y-%m"), "removed": employee}
 
 
@@ -176,9 +220,11 @@ def mark_kpi_done(
             SalesTargetsForbiddenError,
         )
     target = target_doc(user, month_start(month))
+    require_record(target, "edit")
     target.mark_kpi(criterion, bool(cint(done)), note)
     # the person has no write permission on targets; what they may change was checked above
     target.save(ignore_permissions=True)
+    clear_cached_reads()
     return targets_for(target.month, [user])[user]
 
 
@@ -190,9 +236,11 @@ def confirm_kpi(
     reopen a confirmed one."""
     require_target_person(employee)
     target = target_doc(employee, month_start(month))
+    require_record(target, "edit")
     target.confirm_kpi(criterion, bool(cint(confirmed)), frappe.session.user)
     # a Division Admin holds no write permission on targets; require_target_person checked
     target.save(ignore_permissions=True)
+    clear_cached_reads()
     return targets_for(target.month, [employee])[employee]
 
 
@@ -252,7 +300,7 @@ def progress_for(employee: str, start, criteria: list[dict], fresh=0) -> dict:
         money = (
             read_figures("get_proposal_money", employee, when, fresh).get("totals")
             or {}
-            if "collected" in measures
+            if measures & MONEY_MEASURES
             else {}
         )
     except LeadsError as e:
@@ -267,19 +315,44 @@ def progress_for(employee: str, start, criteria: list[dict], fresh=0) -> dict:
     return result
 
 
+def warm_figures(start, targets: dict[str, dict], fresh=0) -> None:
+    """Reads what `progress_for` needs for everyone in `targets` ({person: their targets})
+    a few at a time into its cache, instead of one person after another. One that fails is
+    left for `progress_for`, which says why."""
+    today = getdate(nowdate())
+    if start > today or not leads_on():
+        return
+    to_date = min(add_days(add_months(start, 1), -1), today)
+    when = {"from_date": str(start), "to_date": str(to_date)}
+    people = {"get_overview": [], "get_proposal_money": []}
+    for employee, target in targets.items():
+        measures = {c["measure"] for c in target["criteria"] if c.get("measure")}
+        if measures:
+            people["get_overview"].append(employee)
+        if measures & MONEY_MEASURES:
+            people["get_proposal_money"].append(employee)
+    for method, employees in people.items():
+        reads = [{"period": "custom", **when, "owner": e} for e in employees]
+        if not cint(fresh):
+            reads = [r for r in reads if cached(f"targets:{method}", r) is None]
+        answers = call_many(method, [{**r, "acting_user": r["owner"]} for r in reads])
+        for params, answer in zip(reads, answers):
+            if answer:
+                cached_read(
+                    f"targets:{method}", params, READ_TTL, 1, lambda found=answer: found
+                )
+
+
 def read_figures(method: str, employee: str, when: dict, fresh) -> dict:
     """One of the ERP site's overview reads for one person's own leads, read as that
     person so their own scope applies, and cached a minute like the Leads Overview."""
     params = {"period": "custom", **when, "owner": employee}
-    # the site of the division the page shows, not the employee's own last pick
-    division = active_division()
     return cached_read(
         f"targets:{method}",
         params,
         READ_TTL,
         fresh,
-        lambda: call(method, acting_user=employee, site_division=division, **params)
-        or {},
+        lambda: call(method, acting_user=employee, **params) or {},
     )
 
 
@@ -346,9 +419,8 @@ def save_target(employee: str, start, criteria: list[dict]):
 
 
 def currency() -> str:
-    """A division's own currency for a Division Admin's or Division Sales User's targets
-    (their division's ERP site is the one counted), else the CRM dashboards' reporting
-    currency, else the site's, else INR."""
+    """A company's own currency for a Division Admin's or Division Sales User's targets,
+    else the reporting currency, else the site's, else INR."""
     division = targets_division() or (
         active_division() if is_division_sales_user() else None
     )

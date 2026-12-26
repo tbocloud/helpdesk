@@ -198,7 +198,7 @@ const tiles = computed(() => {
     {
       label: __("Tasks assigned"),
       value: numberText(s.assigned),
-      sub: __("due this month"),
+      sub: __("due in this period"),
       icon: LucideClipboardList,
       drill: "assigned" as OverviewDrill,
       ...change(s.assigned, p.assigned),
@@ -224,7 +224,7 @@ const tiles = computed(() => {
     {
       label: __("Overdue"),
       value: numberText(s.overdue),
-      sub: __("not done by their due date, as the month ended"),
+      sub: __("not done by their due date, as the period ended"),
       icon: LucideHourglass,
       iconTone: (s.overdue ? "danger" : "neutral") as Tone,
       drill: "overdue" as OverviewDrill,
@@ -242,7 +242,7 @@ const tiles = computed(() => {
     {
       label: __("Timesheet hours"),
       value: numberText(s.hours),
-      sub: __("logged this month"),
+      sub: __("logged in this period"),
       icon: LucideTimer,
       iconTone: "info" as Tone,
       drill: "hours" as OverviewDrill,

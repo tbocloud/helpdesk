@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, nowdate
+from frappe.utils import add_days, add_to_date, get_datetime, now_datetime, nowdate
 
 from helpdesk.api import calendar, meetings
 from helpdesk.test_utils import (
@@ -87,11 +87,11 @@ class TestScheduling(TeamMeetingCase):
         self.assertEqual(meeting.organizer, ORGANISER[0])
         self.assertEqual([a.email for a in meeting.attendees], [COLLEAGUE[0]])
 
-    def test_a_meeting_can_be_at_any_time_a_past_one_too(self):
+    def test_a_meeting_can_be_on_any_later_day(self):
         for day, start, end in (
-            (add_days(nowdate(), -3), "09:00", "09:30"),
-            (nowdate(), "00:00", "00:30"),
+            (add_days(nowdate(), 1), "00:00", "00:30"),
             (add_days(nowdate(), 1), "22:30", "23:30"),
+            (add_days(nowdate(), 30), "09:00", "09:30"),
         ):
             self.day = day
             name = self.schedule(start=start, end=end)["name"]
@@ -99,6 +99,66 @@ class TestScheduling(TeamMeetingCase):
                 str(frappe.db.get_value("HD Meeting", name, "starts_on")),
                 f"{day} {start}:00",
             )
+
+    def test_a_past_date_or_an_hour_already_gone_is_refused(self):
+        an_hour_ago = add_to_date(now_datetime(), hours=-1)
+        for start in (
+            f"{add_days(nowdate(), -3)} 09:00:00",
+            f"{add_days(nowdate(), -1)} 23:30:00",
+            str(an_hour_ago),
+        ):
+            with self.assertRaisesRegex(frappe.ValidationError, "in the past"):
+                self.schedule(
+                    starts_on=start,
+                    ends_on=str(add_to_date(get_datetime(start), minutes=30)),
+                )
+        self.assertFalse(frappe.db.exists("HD Meeting", {"scheduled_by": ORGANISER[0]}))
+
+    def test_a_start_a_few_minutes_back_is_let_through(self):
+        # the form opens on the current minute and takes a moment to fill in
+        start = add_to_date(now_datetime(), minutes=-(meetings.PAST_GRACE - 5))
+        name = self.schedule(
+            starts_on=str(start), ends_on=str(add_to_date(start, minutes=30))
+        )["name"]
+        self.assertTrue(frappe.db.exists("HD Meeting", name))
+
+    def test_a_meeting_late_to_start_can_change_its_details_but_not_move_back(self):
+        name = self.schedule()["name"]
+        late = add_to_date(now_datetime(), hours=-1).replace(second=0, microsecond=0)
+        frappe.db.set_value(
+            "HD Meeting",
+            name,
+            {"starts_on": late, "ends_on": add_to_date(late, minutes=90)},
+        )
+
+        def edit(starts_on, ends_on, subject="Sales review"):
+            frappe.set_user(ORGANISER[0])
+            try:
+                return meetings.update_team_meeting(
+                    meeting=name,
+                    subject=subject,
+                    starts_on=str(starts_on),
+                    ends_on=str(ends_on),
+                    attendees=json.dumps([COLLEAGUE[0]]),
+                    meeting_type=MEETING_TYPE,
+                    agenda="Go through the numbers",
+                )
+            finally:
+                frappe.set_user("Administrator")
+
+        # same start: a new subject and a later end are fine
+        edit(late, add_to_date(late, hours=2), subject="Sales review, part 2")
+        self.assertEqual(
+            frappe.db.get_value("HD Meeting", name, "subject"), "Sales review, part 2"
+        )
+        # moved to another time already gone: refused
+        earlier = add_to_date(late, minutes=-30)
+        with self.assertRaisesRegex(frappe.ValidationError, "in the past"):
+            edit(earlier, add_to_date(earlier, minutes=30))
+        # moved to later today or on: fine
+        later = add_to_date(now_datetime(), hours=2).replace(second=0, microsecond=0)
+        edit(later, add_to_date(later, minutes=30))
+        self.assertEqual(frappe.db.get_value("HD Meeting", name, "starts_on"), later)
 
     def test_the_people_invited_are_notified_but_not_the_organiser(self):
         name = self.schedule()["name"]

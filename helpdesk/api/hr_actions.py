@@ -1,62 +1,70 @@
 """HR's work from the hub's HR pages (docs/hr-dashboard.md, "Doing HR's work"): each record
-type's own list, a form for a new record built from the ERP doctype's own fields, its Link
-searches, creating the record and approving, rejecting or submitting one. Each goes to TBO Smart's hub_hr API on the ERP
-site as the signed-in person, so the ERP site's roles, workflows and validations decide;
-the hub keeps nothing but forgets the person's cached HR parts after a change."""
+type's own list with its filters, any record's own page laid out as the ERP desk's form
+(every field the person may read) to create, change, submit, cancel, amend or delete it and
+run its workflow, its Link searches, fetched values and files, and approving or rejecting
+from a list. Each goes to TBO Smart's hub_hr API on the ERP site as the signed-in person, so
+the ERP site's roles, permissions, workflows and validations decide; the hub keeps nothing
+but forgets the person's cached HR parts after a change."""
 
 import frappe
 
-from helpdesk.api.hr_dashboard import HR_API, forget_parts
+from helpdesk.api.hr_dashboard import HR_API, forget_parts, not_deployed_message
 from helpdesk.api.hr_report import require_access
+from helpdesk.api.leads import send_file
+from helpdesk.company_roles import require_action
 from helpdesk.divisions import crm_client
-from helpdesk.integrations.crm.leads import call
+from helpdesk.integrations.crm.leads import LeadsNotDeployedError, call, download
 
 
 def hr_call(method: str, post: bool = False, **params):
     require_access()
-    return call(method, post=post, api=HR_API, **params)
+    try:
+        return call(method, post=post, api=HR_API, **params)
+    except LeadsNotDeployedError:
+        not_deployed()
+
+
+def not_deployed():
+    # call's message speaks of Leads; this is an HR page
+    frappe.clear_last_message()
+    frappe.throw(not_deployed_message(), exc=LeadsNotDeployedError)
 
 
 @frappe.whitelist()
-def get_hr_list(doctype: str) -> dict:
+def get_hr_list(
+    doctype: str, filters: dict | str | None = None, search: str | None = None
+) -> dict:
     """A record type's own list (TBO Smart's get_hr_list): {doctype, columns, rows, actions,
-    can_create, erp_url}; erp_url opens each record on the ERP site."""
-    answer = hr_call("get_hr_list", doctype=doctype)
+    submittable, can_create, erp_url}, narrowed by `filters` ({column: value}) and `search`;
+    erp_url opens each record on the ERP site."""
+    answer = hr_call(
+        "get_hr_list",
+        doctype=doctype,
+        filters=as_json(filters),
+        search=search or "",
+    )
     answer["erp_url"] = crm_client().base
     return answer
 
 
 @frappe.whitelist()
-def get_hr_form(doctype: str) -> dict:
-    """{doctype, submittable, fields} for a new `doctype` (TBO Smart's get_hr_form)."""
-    return hr_call("get_hr_form", doctype=doctype)
-
-
-@frappe.whitelist()
-def search_hr_link(doctype: str, txt: str = "") -> list[dict]:
-    """[{value, label}] for a Link field of a form."""
-    return hr_call("search_hr_link", doctype=doctype, txt=txt or "")
-
-
-@frappe.whitelist(methods=["POST"])
-def create_hr_record(doctype: str, values: dict | str, submit: int = 0) -> dict:
-    """Create the record on the ERP site (and submit it when asked): {doctype, name, docstatus}."""
-    answer = hr_call(
-        "create_hr_record",
-        post=True,
-        doctype=doctype,
-        values=frappe.parse_json(values) if isinstance(values, str) else values,
-        submit=frappe.utils.cint(submit),
+def search_hr_link(
+    doctype: str, txt: str = "", filters: dict | str | None = None
+) -> list[dict]:
+    """[{value, label}] for a Link field of a form or a list's filter; `filters` narrow them
+    to those that fit the form (an applicant's own job offers)."""
+    return hr_call(
+        "search_hr_link", doctype=doctype, txt=txt or "", filters=as_json(filters)
     )
-    forget_parts()
-    return answer
 
 
 @frappe.whitelist(methods=["POST"])
 def act_on_hr_record(
     doctype: str, name: str, action: str, reason: str | None = None
 ) -> dict:
-    """approve, reject (with a reason) or submit a record: {doctype, name, docstatus}."""
+    """approve, reject (with a reason) or submit a record, or `complete` a submitted
+    onboarding: {doctype, name, docstatus}."""
+    require_action("hr-steps", "edit")
     answer = hr_call(
         "act_on_hr_record",
         post=True,
@@ -67,3 +75,141 @@ def act_on_hr_record(
     )
     forget_parts()
     return answer
+
+
+@frappe.whitelist()
+def get_hr_doc(
+    doctype: str,
+    name: str | None = None,
+    from_doctype: str | None = None,
+    from_name: str | None = None,
+) -> dict:
+    """A record for its page, or a new one without `name` (made from `from_doctype`
+    `from_name` when given, an Employee from its onboarding): {doctype, doc, tabs, children,
+    submittable, named_by_hand, title_field, permissions, workflow, erp_url}, the desk form's
+    layout with every field the person may read (TBO Smart's get_hr_doc)."""
+    answer = hr_call(
+        "get_hr_doc",
+        doctype=doctype,
+        name=name or "",
+        from_doctype=from_doctype or "",
+        from_name=from_name or "",
+    )
+    return with_erp_url(answer)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_hr_doc(
+    doc: dict | str,
+    action: str = "Save",
+    from_doctype: str | None = None,
+    from_name: str | None = None,
+) -> dict:
+    """Save the record from its page: `action` Save, Submit or Update (a submitted record's
+    fields allowed on submit); get_hr_doc's answer for it after."""
+    doc = frappe.parse_json(doc) if isinstance(doc, str) else doc
+    require_action("hr-steps", "edit" if doc.get("name") else "create")
+    answer = hr_call(
+        "save_hr_doc",
+        post=True,
+        doc=doc,
+        action=action,
+        from_doctype=from_doctype or None,
+        from_name=from_name or None,
+    )
+    forget_parts()
+    return with_erp_url(answer)
+
+
+@frappe.whitelist(methods=["POST"])
+def act_on_hr_doc(
+    doctype: str, name: str, action: str, workflow_action: str | None = None
+) -> dict:
+    """cancel, delete or amend a record, or apply one of its `workflow_action`s:
+    get_hr_doc's answer after (amend: the new amendment, not saved yet)."""
+    require_action("hr-steps", "delete" if action == "delete" else "edit")
+    answer = hr_call(
+        "act_on_hr_doc",
+        post=True,
+        doctype=doctype,
+        name=name,
+        action=action,
+        workflow_action=workflow_action or None,
+    )
+    forget_parts()
+    return with_erp_url(answer)
+
+
+@frappe.whitelist(methods=["POST"])
+def run_hr_doc_method(doctype: str, name: str, doc_method: str) -> dict:
+    """Press one of the desk form's buttons the record offers (its `methods`: a payroll
+    entry's Get Employees, Create and Submit Salary Slips, and the like): get_hr_doc's
+    answer after, with `message` what HRMS said."""
+    require_action("hr-steps", "edit")
+    answer = hr_call(
+        "run_hr_doc_method",
+        post=True,
+        doctype=doctype,
+        name=name,
+        doc_method=doc_method,
+    )
+    forget_parts()
+    return with_erp_url(answer)
+
+
+@frappe.whitelist()
+def get_hr_link_values(doctype: str, name: str, fields: list | str) -> dict:
+    """{field: value} of a linked record, for the fields a record fetches from it."""
+    return hr_call(
+        "get_hr_link_values",
+        doctype=doctype,
+        name=name,
+        fields=fields if isinstance(fields, str) else frappe.as_json(fields),
+    )
+
+
+@frappe.whitelist(methods=["POST"])
+def attach_hr_file(
+    doctype: str,
+    filename: str,
+    content_base64: str,
+    name: str | None = None,
+    fieldname: str | None = None,
+) -> dict:
+    """Upload a private file for a record's Attach field to the ERP site: {file_url,
+    file_name}."""
+    return hr_call(
+        "attach_hr_file",
+        post=True,
+        doctype=doctype,
+        filename=filename,
+        content_base64=content_base64,
+        name=name or None,
+        fieldname=fieldname or None,
+    )
+
+
+@frappe.whitelist()
+def hr_file(file_url: str, filename: str | None = None) -> None:
+    """A record's file, streamed from the ERP site, which serves it only to people who may
+    read it there. `filename` is only the name the browser saves it as."""
+    require_access()
+    try:
+        content, content_type = download("get_hr_file", api=HR_API, file_url=file_url)
+    except LeadsNotDeployedError:
+        not_deployed()
+    send_file(content, content_type, filename, file_url.rsplit("/", 1)[-1])
+
+
+def with_erp_url(answer: dict) -> dict:
+    """The answer with the ERP site's address, to open the record there."""
+    if isinstance(answer, dict):
+        answer["erp_url"] = crm_client().base
+    return answer
+
+
+def as_json(value: dict | str | None) -> str:
+    """A GET parameter for TBO Smart: JSON text, "{}" for none."""
+    if isinstance(value, str):
+        return value or "{}"
+    return frappe.as_json(value or {})

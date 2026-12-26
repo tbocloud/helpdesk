@@ -1,5 +1,7 @@
-"""Divisions: the countries TeamBackOffice works in (India, KSA, UAE, ...), each with its
-own ERP site, people and records (docs/divisions.md).
+"""Companies: the countries TeamBackOffice works in (India, KSA, UAE, ...), each a Company
+on the one ERP site (Settings → CRM), with its own people and records (docs/companies.md).
+The code keeps the name "division" (`HD Division`, `division` fields, the app's API):
+a division is a company.
 
 - Super Admins (System Managers and Agent Managers, the hub's existing full-access roles)
   see every division.
@@ -7,15 +9,15 @@ own ERP site, people and records (docs/divisions.md).
   role per division.
 - A record with a division (a Project, and a Task through its project) is seen only by
   that division's members; a record with none stays as visible as it always was.
+- ERP data (leads, customers, quotations, HR) is split by the ERP site's Company: each
+  division names its `erp_company`, and its members get a User Permission for it there.
 - Until the first division is made, nothing changes for anyone.
 """
-
-from urllib.parse import urlparse
 
 import frappe
 from frappe import _
 
-from helpdesk.integrations.crm.client import CRMClient, CRMError
+from helpdesk.integrations.crm.client import CRMClient
 
 DIVISION = "HD Division"
 MEMBER = "HD Division Member"
@@ -42,8 +44,8 @@ ROLES = (
 )
 # may change the division's profile, members, teams and departments
 MANAGE_ROLES = {GROUP_ADMIN, DIVISION_ADMIN}
-# the role each is given on the division's ERP site, whose lead rules then apply: a Sales
-# Manager sees every lead there, a Sales User the leads they own, were given or created
+# the role each is given on the ERP site, whose lead rules then apply: a Sales Manager sees
+# every lead of their company there, a Sales User the leads they own, were given or created
 ERP_SALES_ROLES = {DIVISION_ADMIN: "Sales Manager", DIVISION_SALES_USER: "Sales User"}
 # may open the division's overview and reports
 OVERVIEW_ROLES = {
@@ -100,8 +102,8 @@ def active_divisions() -> list[dict]:
             "division_name",
             "country",
             "currency",
-            "workspace_url",
-            "crm_source",
+            "erp_company",
+            "exchange_rate",
         ],
         order_by="division_name asc",
     )
@@ -127,27 +129,14 @@ def can_manage_division(division: str, user: str | None = None) -> bool:
 
 
 def overview_divisions(user: str | None = None) -> list[str]:
-    """The divisions whose overview and reports the user may open. A division whose ERP
-    site decides access (its source's *Access follows this site's roles*) opens to the
-    managers there and to the people who run the division; any other, to its members with
-    an overview role."""
-    from helpdesk.crm_dashboard.erp_roles import MANAGER, access_levels
-
+    """The divisions whose overview and reports the user may open: every one for a Super
+    Admin, else those where they hold an overview role."""
     user = user or frappe.session.user
     divisions = active_divisions()
     if is_super_admin(user):
         return [d.name for d in divisions]
     mine = memberships(user)
-    levels = access_levels(user, [d.crm_source for d in divisions if d.crm_source])
-    allowed = []
-    for d in divisions:
-        role = mine.get(d.name)
-        if d.crm_source in levels:
-            if role in MANAGE_ROLES or levels[d.crm_source] == MANAGER:
-                allowed.append(d.name)
-        elif role in OVERVIEW_ROLES:
-            allowed.append(d.name)
-    return allowed
+    return [d.name for d in divisions if mine.get(d.name) in OVERVIEW_ROLES]
 
 
 def team_divisions(user: str | None = None) -> list[str]:
@@ -169,6 +158,17 @@ def division_members(divisions: list[str] | set[str]) -> set[str]:
     )
 
 
+def company_people(rows: list[dict], keep=()) -> list[dict]:
+    """`rows` (each with a `user`) cut to the people of the signed-in person's active
+    company, plus anyone in `keep`; all of them on "All companies" or with no companies.
+    The ERP site is one for every company, so its lists of people name everyone's."""
+    company = active_division()
+    if not company:
+        return rows
+    members = division_members([company])
+    return [r for r in rows if r.get("user") in members or r.get("user") in keep]
+
+
 def team_scope(user: str | None = None) -> set[str] | None:
     """Whose work the user's team views may hold, by division: None when divisions don't
     narrow them (no divisions, or a Super Admin on "All divisions"); else the members of
@@ -187,9 +187,9 @@ def team_scope(user: str | None = None) -> set[str] | None:
 
 def mobile_divisions(user: str | None = None) -> dict:
     """The TBO Smart app's division payload (docs/tbo-smart-api.md, Divisions): every
-    division the user is in (all for a Super Admin), each with its ERP site's URL (the
-    app's HR and CRM site while it is active), currency, time zone and language; the
-    active one; and whether they may switch. Never an ERP key or secret."""
+    company the user is in (all for a Super Admin), each with the ERP site's URL (the app's
+    HR and CRM site; one site for every company), its ERP company, currency, time zone and
+    language; the active one; and whether they may switch. Never an ERP key or secret."""
     user = user or frappe.session.user
     super_admin = is_super_admin(user)
     mine = memberships(user)
@@ -204,10 +204,11 @@ def mobile_divisions(user: str | None = None) -> dict:
             "currency",
             "time_zone",
             "language",
-            "crm_source",
+            "erp_company",
         ],
         order_by="division_name asc",
     )
+    url = erp_url()
     out = []
     for d in rows:
         if not (super_admin or d.name in mine):
@@ -221,7 +222,8 @@ def mobile_divisions(user: str | None = None) -> dict:
                 "currency": d.currency,
                 "time_zone": d.time_zone,
                 "language": d.language,
-                "erp_url": erp_url(d.crm_source),
+                "erp_url": url,
+                "erp_company": d.erp_company,
                 "role": role,
                 "can_switch": d.name in switchable,
                 "manages": super_admin or role in OVERVIEW_ROLES,
@@ -235,22 +237,10 @@ def mobile_divisions(user: str | None = None) -> dict:
     }
 
 
-def erp_url(source: str | None) -> str | None:
-    """The public URL of an ERP site (an HD CRM Source), or of the CRM connection when the
-    source reuses it; None when there is none."""
-    if not source:
-        return None
-    row = frappe.db.get_value(
-        "HD CRM Source",
-        source,
-        ["site_url", "use_crm_connection", "enabled"],
-        as_dict=True,
-    )
-    if not row or not row.enabled:
-        return None
-    url = row.site_url
-    if row.use_crm_connection:
-        url = frappe.db.get_single_value("HD CRM Settings", "site_url")
+def erp_url() -> str | None:
+    """The public URL of the ERP site (the CRM connection in Settings → CRM); None when
+    there is none."""
+    url = frappe.db.get_single_value("HD CRM Settings", "site_url")
     return (url or "").strip().rstrip("/") or None
 
 
@@ -284,46 +274,30 @@ def division_condition(column: str, user: str | None = None) -> str | None:
 # ---------- the active division ----------
 
 
-def request_division() -> str | None:
-    """The division whose workspace URL this request came in on, if any."""
-    request = getattr(frappe.local, "request", None)
-    host = (getattr(request, "host", None) or "").split(":")[0].lower()
-    if not host:
-        return None
-    for division in active_divisions():
-        if urlparse(division.workspace_url or "").hostname == host:
-            return division.name
-    return None
-
-
 def switchable_divisions(user: str | None = None) -> list[str]:
     """The divisions the user may switch to: every active one for a Super Admin; for
-    anyone else, the ones they manage (an overview role). Employees and sales users work
-    in their own division and don't switch."""
+    anyone else, every one they are in (owner, 2026-12-22: an Employee in two companies
+    switches too, so each company's leads and reports reach them)."""
     if is_super_admin(user):
         return user_divisions(user)
-    return [d for d, role in memberships(user).items() if role in OVERVIEW_ROLES]
+    return list(memberships(user))
 
 
 def can_switch_division(user: str | None = None) -> bool:
-    """A Super Admin (with divisions), or a manager of more than one division."""
+    """A Super Admin (with divisions), or anyone in more than one division."""
     if is_super_admin(user):
         return divisions_on()
     return len(switchable_divisions(user)) > 1
 
 
 def active_division(user: str | None = None) -> str | None:
-    """The division the user is working in: the one whose URL they came in on, else the
-    one they picked last (a Super Admin, or a manager among the divisions they manage),
-    else (not a Super Admin) their first. None means every division (a Super Admin's
-    default) or that there are no divisions."""
+    """The division the user is working in: the one they picked last (a Super Admin, or
+    anyone among the divisions they are in), else (not a Super Admin) their first. None
+    means every division (a Super Admin's default) or that there are no divisions."""
     user = user or frappe.session.user
     if user == "Guest" or not divisions_on():
         return None
     mine = user_divisions(user)
-    by_host = request_division()
-    if by_host in mine:
-        return by_host
     picked = frappe.defaults.get_user_default(ACTIVE_DEFAULT, user)
     if is_super_admin(user):
         return picked if picked in mine else None
@@ -338,70 +312,41 @@ def set_active_division(division: str | None, user: str | None = None):
     if not super_admin and not can_switch_division(user):
         frappe.throw(
             _(
-                "Only Super Admins and managers of several divisions switch; you work in your own. Ask a Super Admin to move you."
+                "Only Super Admins and people in several companies switch; you work in your own. Ask a Super Admin to move you."
             ),
             frappe.PermissionError,
         )
     if not division and not super_admin:
         frappe.throw(
-            _("Only Super Admins see all divisions at once. Pick one of yours."),
+            _("Only Super Admins see all companies at once. Pick one of yours."),
             frappe.PermissionError,
         )
     if division and division not in switchable_divisions(user):
         frappe.throw(
-            _("You can't switch to the {0} division.").format(division),
+            _("You can't switch to the {0} company.").format(division),
             frappe.PermissionError,
         )
     frappe.defaults.set_user_default(ACTIVE_DEFAULT, division or "", user)
 
 
-# ---------- the division's ERP site ----------
+# ---------- the division's company on the ERP site ----------
 
 
-def division_source(division: str | None):
-    """The HD CRM Source of the division's ERP site, or None."""
-    name = division and frappe.db.get_value(DIVISION, division, "crm_source")
-    return frappe.get_doc("HD CRM Source", name) if name else None
+def division_company(division: str | None) -> str | None:
+    """The ERP site's Company the division is, or None (no division: every company)."""
+    return (division and frappe.db.get_value(DIVISION, division, "erp_company")) or None
 
 
-def on_crm_connection(user: str | None = None) -> bool:
-    """Whether the user works on the CRM connection (Settings → CRM): no active division,
-    or their division's site is the one the CRM connection reads."""
-    division = active_division(user)
-    if not division:
-        return True
-    source = division_source(division)
-    return bool(source and source.use_crm_connection)
-
-
-def leads_site(user: str | None = None) -> str:
-    """Which ERP site the user's leads come from: the HD CRM Source of their active
-    division, or "" for the CRM connection (no division, or a division reading it). Each
-    site numbers its leads on its own, so a lead's name means a lead only with its site."""
-    division = active_division(user)
-    source = division_source(division) if division else None
-    return "" if not source or source.use_crm_connection else source.name
+def active_company(user: str | None = None) -> str | None:
+    """The ERP Company of the user's active division; None on "All companies" or with no
+    divisions."""
+    return division_company(active_division(user))
 
 
 def erp_time_zone(user: str | None = None) -> str:
-    """The time zone the user's ERP site keeps its times in: their active division's,
-    else the hub's own."""
-    division = active_division(user)
-    zone = division and frappe.db.get_value(DIVISION, division, "time_zone")
-    return zone or frappe.utils.get_system_timezone()
-
-
-class NoDivisionSiteError(CRMError):
-    """The person's active division has no ERP site, so it has no leads to show."""
-
-
-def division_without_site(user: str | None = None) -> str | None:
-    """The user's active division when it has no ERP site yet: its leads would be another
-    division's, so the Leads page stays closed there."""
-    division = active_division(user)
-    if division and not frappe.db.get_value(DIVISION, division, "crm_source"):
-        return division
-    return None
+    """The time zone the ERP site keeps its times in. Every company is on the one site, so
+    it is one clock: the hub's own, as with the CRM connection before divisions."""
+    return frappe.utils.get_system_timezone()
 
 
 def leads_role(user: str | None = None) -> str | None:
@@ -441,42 +386,16 @@ def scoreboard_people(user: str | None = None) -> set[str] | None:
     )
 
 
-def leads_closed_by_site(user: str | None = None) -> str | None:
-    """The source whose site gives the user no sales role, when their active division's
-    access follows its site's roles; None when the Leads page is open to them. What they
-    may do there is the site's own decision: it acts as them."""
-    from helpdesk.crm_dashboard.erp_roles import access_levels
-
-    user = user or frappe.session.user
-    division = active_division(user)
-    source = division and frappe.db.get_value(DIVISION, division, "crm_source")
-    if not source:
-        return None
-    return source if access_levels(user, [source]).get(source) == "" else None
-
-
 def crm_client(user: str | None = None) -> CRMClient:
-    """A client for the ERP site of the user's active division: leads, customers and
-    quotations are made and read there, so another division's never reach them. A
-    division without a site gets none: the CRM connection holds another division's leads.
-    """
-    return division_client(active_division(user))
+    """A client for the ERP site, where every company's leads, customers and quotations
+    are. Calls act as the person, and the site's User Permissions on Company keep each
+    company's records to its people."""
+    return CRMClient.from_settings()
 
 
 def division_client(division: str | None) -> CRMClient:
-    """A client for `division`'s ERP site; the CRM connection for no division."""
-    if not division:
-        return CRMClient.from_settings()
-    source = division_source(division)
-    if not source:
-        raise NoDivisionSiteError(no_site_message(division))
-    return source.client()
-
-
-def no_site_message(division: str) -> str:
-    return _(
-        "The {0} division has no ERP site yet, so it has no leads here. A Super Admin sets it in Settings → Divisions."
-    ).format(frappe.db.get_value(DIVISION, division, "division_name") or division)
+    """A client for `division`'s ERP site: the one CRM connection for every company."""
+    return CRMClient.from_settings()
 
 
 # ---------- checks used by the records' controllers ----------
@@ -491,7 +410,7 @@ def check_division_for(division: str | None, users: list[str]):
     ]
     if outsiders:
         frappe.throw(
-            _("{0} isn't a member of the {1} division. Add them to it first.").format(
+            _("{0} isn't a member of the {1} company. Add them to it first.").format(
                 ", ".join(frappe.utils.get_fullname(u) for u in outsiders),
                 frappe.db.get_value(DIVISION, division, "division_name") or division,
             )
@@ -504,9 +423,85 @@ def check_assignment_division(project: str | None, user: str):
         check_division_for(frappe.db.get_value("Project", project, "division"), [user])
 
 
+# ---------- a record's company (owner, 2026-12-22) ----------
+
+# the records that take the company of the person they are given to, when no project gives one
+FOLLOW_ASSIGNEE = ("Task", "HD Ticket")
+
+
+def person_company(person: str | None, maker: str | None = None) -> str | None:
+    """The company a record given to `person` takes: the maker's active company when
+    `person` is in it too, else `person`'s first; None when they are in no company."""
+    mine = list(memberships(person)) if person else []
+    if not mine:
+        return None
+    active = active_division(maker or frappe.session.user)
+    return active if active in mine else mine[0]
+
+
+def project_company(*projects: str | None) -> str | None:
+    """The company of the first of `projects` that has one."""
+    for project in projects:
+        company = project and frappe.db.get_value("Project", project, "division")
+        if company:
+            return company
+    return None
+
+
+def record_company(projects=(), people=(), maker: str | None = None) -> str | None:
+    """A record's company: its project's when that has one, else that of the first of
+    `people` (the person it is given to, then its maker) who is in a company."""
+    if not divisions_on():
+        return None
+    company = project_company(*projects)
+    if company:
+        return company
+    for person in people:
+        company = person_company(person, maker)
+        if company:
+            return company
+    return None
+
+
+def company_or_own(column: str, own: str, user: str | None = None) -> str | None:
+    """SQL for a permission query: the record has no company or one of the user's, or it
+    is their own (`own`, SQL); None when the user isn't narrowed."""
+    company = division_condition(column, user)
+    return f"({company} or {own})" if company else None
+
+
+def follow_assignee(todo, method=None):
+    """ToDo after insert: a task or ticket no project gives a company to takes the company
+    of the person it is given to, unless they are in its company already."""
+    if (
+        todo.reference_type not in FOLLOW_ASSIGNEE
+        or todo.status != "Open"
+        or not todo.allocated_to
+        or not divisions_on()
+    ):
+        return
+    fields = ["division", "project"] if todo.reference_type == "Task" else ["division"]
+    row = frappe.db.get_value(
+        todo.reference_type, todo.reference_name, fields, as_dict=True
+    )
+    if not row or project_company(row.get("project")):
+        return
+    if row.division and can_see_division(row.division, todo.allocated_to):
+        return
+    company = person_company(todo.allocated_to)
+    if company and company != row.division:
+        frappe.db.set_value(
+            todo.reference_type,
+            todo.reference_name,
+            "division",
+            company,
+            update_modified=False,
+        )
+
+
 def log_activity(subject: str, division: str | None = None):
     """An audit entry (Settings → Audit log) for something done to or with a division's
-    data that leaves no Version behind: switching division, exporting a report."""
+    data that leaves no Version behind: switching company, exporting a report."""
     frappe.get_doc(
         {
             "doctype": "Activity Log",
@@ -539,7 +534,7 @@ def division_info(user: str | None = None) -> dict:
                 "division_name": d.division_name,
                 "country": d.country,
                 "currency": d.currency,
-                "workspace_url": d.workspace_url,
+                "erp_company": d.erp_company,
                 "role": mine.get(d.name),
                 "can_switch": d.name in switchable,
             }

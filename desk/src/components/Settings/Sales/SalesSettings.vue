@@ -274,7 +274,6 @@ import {
   type ProposalOptions,
   type ProposalTemplate,
 } from "@/pages/leads/proposals";
-import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import {
@@ -315,22 +314,11 @@ interface RateCard {
   can_edit: boolean;
 }
 
-const auth = useAuthStore();
-// each division has its own ERP site, so its own templates, libraries and rates
-const activeDivisionName = computed(
-  () =>
-    auth.divisions.find((d) => d.name === auth.activeDivision)?.division_name
-);
 const description = computed(() => {
   const what = __(
     "Each lead segment's price list and discount band, the templates new proposals start from, their letter head and the email they go out with."
   );
-  return activeDivisionName.value
-    ? `${what} ${__(
-        "They live on the {0} division's ERP site, so each division has its own.",
-        [activeDivisionName.value]
-      )}`
-    : `${what} ${__("They live on the ERP site.")}`;
+  return `${what} ${__("They live on the ERP site, shared by every company.")}`;
 });
 
 const rows = ref<CardRow[]>([]);

@@ -29,32 +29,131 @@ export const hrStepRoute = (step: HrStepKey) => `HrStep:${step}`;
  */
 export const HR_STAGES: Record<HrStepKey, string[]> = {
   recruitment: [
+    "Staffing Plan",
     "Job Requisition",
     "Job Opening",
     "Job Applicant",
+    "Employee Referral",
     "Interview",
+    "Interview Feedback",
     "Job Offer",
+    "Appointment Letter",
   ],
   onboarding: ["Employee Onboarding", "Employee"],
-  employees: ["Employee"],
+  employees: [
+    "Employee",
+    "Employee Promotion",
+    "Employee Transfer",
+    "Employee Skill Map",
+  ],
   attendance: [
     "Attendance",
+    "Employee Checkin",
     "Attendance Request",
     "Shift Request",
     "Shift Assignment",
+    "Shift Schedule",
+    "Shift Schedule Assignment",
   ],
   leave: [
     "Leave Application",
     "Leave Allocation",
+    "Leave Policy Assignment",
     "Compensatory Leave Request",
+    "Leave Encashment",
+    "Leave Policy",
+    "Holiday List",
   ],
   timesheets: [],
-  performance: ["Appraisal", "Goal", "Employee Performance Feedback"],
-  engagement: ["Employee Grievance"],
-  expenses: ["Expense Claim", "Employee Advance", "Travel Request"],
-  separation: ["Employee Separation", "Full and Final Statement"],
-  payroll: ["Additional Salary", "Salary Structure Assignment"],
+  performance: [
+    "Appraisal Cycle",
+    "Appraisal",
+    "Goal",
+    "Employee Performance Feedback",
+  ],
+  engagement: [
+    "Employee Grievance",
+    "Training Program",
+    "Training Event",
+    "Training Feedback",
+    "Training Result",
+  ],
+  expenses: [
+    "Expense Claim",
+    "Employee Advance",
+    "Travel Request",
+    "Vehicle Log",
+  ],
+  separation: [
+    "Employee Separation",
+    "Exit Interview",
+    "Full and Final Statement",
+    "Gratuity",
+  ],
+  payroll: [
+    "Payroll Entry",
+    "Salary Slip",
+    "Salary Structure",
+    "Salary Structure Assignment",
+    "Additional Salary",
+    "Employee Incentive",
+    "Retention Bonus",
+    "Employee Benefit Application",
+    "Employee Benefit Claim",
+    "Employee Tax Exemption Declaration",
+    "Employee Tax Exemption Proof Submission",
+    "Employee Other Income",
+    "Salary Withholding",
+  ],
 };
+
+/**
+ * Each step's setup: the types, templates and rules its records rest on. Each has a list
+ * page like a stage's, reached from the step page's Setup card rather than the sidebar,
+ * which keeps to the day-to-day work.
+ */
+export const HR_SETUP: Record<HrStepKey, string[]> = {
+  recruitment: [
+    "Interview Type",
+    "Interview Round",
+    "Job Applicant Source",
+    "Offer Term",
+    "Job Offer Term Template",
+    "Appointment Letter Template",
+  ],
+  onboarding: ["Employee Onboarding Template"],
+  employees: [
+    "Department",
+    "Designation",
+    "Branch",
+    "Employee Grade",
+    "Employment Type",
+    "Employee Group",
+    "Skill",
+    "Identification Document Type",
+    "Employee Health Insurance",
+  ],
+  attendance: ["Shift Type", "Shift Location"],
+  leave: ["Leave Type", "Leave Period", "Leave Block List"],
+  timesheets: [],
+  performance: ["Appraisal Template", "KRA", "Employee Feedback Criteria"],
+  engagement: ["Grievance Type"],
+  expenses: ["Expense Claim Type", "Purpose of Travel", "Vehicle Service Item"],
+  separation: ["Employee Separation Template", "Gratuity Rule"],
+  payroll: [
+    "Salary Component",
+    "Payroll Period",
+    "Income Tax Slab",
+    "Employee Tax Exemption Category",
+    "Employee Tax Exemption Sub Category",
+  ],
+};
+
+/** Every list page a step has: its stages, then its setup. */
+export const hrListsOf = (step: HrStepKey) => [
+  ...HR_STAGES[step],
+  ...HR_SETUP[step],
+];
 
 /** A stage's path segment: "Job Opening" → "job-opening". */
 export const stageSlug = (doctype: string) =>

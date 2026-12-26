@@ -10,9 +10,23 @@ from frappe.utils import add_days, add_months, cint, flt, get_last_day, getdate,
 
 from helpdesk.api import call_batches, leads
 from helpdesk.content_team import manages_sales, only_sales_team
+from helpdesk.divisions import company_people
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, require_leads
 
-TEAM_PERIODS = ("today", "week", "month")
+TEAM_PERIODS = (
+    "today",
+    "week",
+    "month",
+    "last_week",
+    "last_month",
+    "quarter",
+    "year",
+    "custom",
+)
+# the periods the ERP site doesn't name: read as a custom range of their dates
+RANGE_PERIODS = ("last_week", "last_month", "quarter", "year", "custom")
+# the longest range picked by hand: a year
+MAX_RANGE_DAYS = 366
 # a day that has ended no longer changes, so its calls are kept for an hour
 CLOSED_DAY_TTL = 3600
 FOLLOW_UP_ROWS = 3
@@ -22,7 +36,9 @@ FOLLOW_UP_ROWS = 3
 def get_my_dashboard(fresh: int | str = 0, month: str | None = None) -> dict:
     """The signed-in person's own figures: `calls` (Today's calls, never cached), `month`
     (their own leads this month: totals, pipeline, the AI's plan), `week` (called and
-    contacted each day since Monday) and `follow_ups` (counts and the first few due). Each
+    contacted each day since Monday), `follow_ups` (counts and the first few due), `previous`
+    (their own totals for the same days of the month before) and `money` (what their won
+    deals have paid and what is still to collect). Each
     part is optional: one that fails is null with its message in `errors`. `month` ("YYYY-MM",
     a month before this one) reads `month` for that month instead; the rest stay today's."""
     require_leads()
@@ -35,7 +51,14 @@ def get_my_dashboard(fresh: int | str = 0, month: str | None = None) -> dict:
             frappe.PermissionError,
         )
     user = frappe.session.user
-    page = {"calls": None, "month": None, "week": None, "follow_ups": None}
+    page = {
+        "calls": None,
+        "month": None,
+        "week": None,
+        "follow_ups": None,
+        "previous": None,
+        "money": None,
+    }
     page["errors"] = read_parts(
         page,
         (
@@ -43,6 +66,11 @@ def get_my_dashboard(fresh: int | str = 0, month: str | None = None) -> dict:
             ("month", lambda: own_month(user, fresh, month)),
             ("week", lambda: week_calls(user, fresh, own=True)),
             ("follow_ups", lambda: own_follow_ups(user, fresh)),
+            (
+                "previous",
+                lambda: previous_totals("month", month, user, fresh, with_money=True),
+            ),
+            ("money", lambda: team_money(team_when("month", month), user, fresh)),
         ),
     )
     page["picked_month"] = month
@@ -57,24 +85,32 @@ def get_team_dashboard(
     department: str | None = None,
     source: str | None = None,
     month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
 ) -> dict:
-    """The team's figures for `period` (today, week or month; with `month`, "YYYY-MM", the
+    """The team's figures for `period` (today, week, month, last_week, last_month, quarter,
+    year, or custom from `from_date` to `to_date`; with month, `month`, "YYYY-MM", is the
     month picked: a past one whole), everyone's or one person's:
     `overview` (the Leads Overview's totals, pipeline, funnel, AI counts and each person's
-    leads), `people` (each salesperson's calls in the period), `week` (each one's calls per
+    leads), `sales_users` (whom the person picker offers: the active company's
+    enabled Sales Users on the ERP site),
+    `people` (each salesperson's calls in the period), `week` (each one's calls per
     day since Monday), `handed_out` (today's call batches by slot), `previous` (the same
-    days of the period before), `revenue` (each salesperson's won value, everyone's view
-    only) and `money` (collected and still to collect). `department` and `source` keep
-    every figure to the leads of that lead department and lead source; the batches handed
-    out follow the department only (they aren't counted per lead), and the money isn't read
-    at all (the ERP site doesn't count it per department or source). The overview is
+    days of the period before, with what was invoiced in them), `revenue` (each
+    salesperson's invoiced value, everyone's view only) and `money` (invoiced, collected
+    and still to collect). Revenue is what was invoiced, never the won value (the owner,
+    2026-12-21). `department` and `source` keep every figure to the leads of that lead
+    department and lead source; the batches handed out follow the department only (they
+    aren't counted per lead), and the money and revenue aren't read at all (the ERP site
+    doesn't count money per department or source). The overview is
     required; the rest are optional, with their messages in `errors`. Not for BDs."""
     require_leads()
     leads.refuse_team()
     if period not in TEAM_PERIODS:
-        frappe.throw(_("Pick today, this week or a month."))
+        frappe.throw(_("Pick a period."))
     month = past_month(month) if period == "month" else None
-    when = team_when(period, month)
+    dates = (from_date, to_date) if period == "custom" else (None, None)
+    when = team_when(period, month, *dates)
     owner = owner or None
     narrow = {"department": department or None, "source": source or None}
     overview = team_overview(when, owner, fresh, **narrow)
@@ -82,6 +118,7 @@ def get_team_dashboard(
         "period": period,
         "month": month,
         "overview": overview,
+        "sales_users": None,
         "people": None,
         "week": None,
         "handed_out": None,
@@ -90,18 +127,25 @@ def get_team_dashboard(
         "money": None,
     }
     parts = [
+        ("sales_users", lambda: erp_sales_users(owner, fresh)),
         ("people", lambda: team_calls(when, owner, fresh, **narrow)),
         ("week", lambda: week_calls(owner, fresh, **narrow)),
         ("handed_out", lambda: handed_out_today(narrow["department"])),
-        ("previous", lambda: previous_totals(period, month, owner, fresh, **narrow)),
+        (
+            "previous",
+            lambda: previous_totals(
+                period, month, owner, fresh, *dates, **narrow, with_money=True
+            ),
+        ),
     ]
-    if not owner:
-        parts.append(
-            ("revenue", lambda: won_by_person(when, overview, fresh, **narrow))
-        )
     if not any(narrow.values()):
         parts.append(("money", lambda: team_money(when, owner, fresh)))
+        if not owner:
+            parts.append(("revenue", lambda: invoiced_by_person(when, overview, fresh)))
     page["errors"] = read_parts(page, parts)
+    # the picker offers the active company's people; cut only here, as the revenue above
+    # counts whoever invoiced in the company, a member of it or not
+    overview["people"] = company_people(overview["people"], keep=(owner,))
     return page
 
 
@@ -147,7 +191,7 @@ def own_follow_ups(user: str, fresh) -> dict:
 def team_overview(
     when: tuple, owner: str | None, fresh, department=None, source=None
 ) -> dict:
-    """The Overview's figures for the period, with the owner picker cut to the sales team."""
+    """The Overview's figures for the period, with its people cut to the sales team."""
     overview = leads.read_overview(
         *when, owner, fresh, source=source, department=department
     )
@@ -171,6 +215,16 @@ def team_overview(
     }
 
 
+def erp_sales_users(owner: str | None, fresh) -> list[dict] | None:
+    """The ERP site's enabled Sales Users the signed-in person may see, of the active company
+    (every company's on "All companies"), with or without leads and whatever their role on the
+    hub; `owner`, already picked, stays. None while the ERP site is older than this."""
+    intake = leads.read_erp_intake(fresh)
+    if intake is None:
+        return None
+    return company_people(intake.get("people") or [], keep=(owner,))
+
+
 def past_month(month: str | None, day=None) -> str | None:
     """`month` ("YYYY-MM") when it is a month before this one; None for this month or none
     picked (the running month, read as the ERP site's own month period)."""
@@ -186,24 +240,78 @@ def past_month(month: str | None, day=None) -> str | None:
     return None if start == this_month else f"{start:%Y-%m}"
 
 
-def team_when(period: str, month: str | None = None) -> tuple:
-    """(period, from_date, to_date) as the Leads reads take it: a past month is a custom
-    range of its 1st to its last day (the ERP site's month is only the running one); the
-    rest go as they are."""
-    if not month:
-        return period, None, None
-    start = getdate(f"{month}-01")
-    return "custom", str(start), str(get_last_day(start))
+def team_when(
+    period: str,
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> tuple:
+    """(period, from_date, to_date) as the Leads reads take it: a past month, and the
+    periods the ERP site doesn't name (last week, last month, the quarter, the year, dates
+    picked), are a custom range of their days; the rest go as they are."""
+    if month:
+        start = getdate(f"{month}-01")
+        return "custom", str(start), str(get_last_day(start))
+    if period in RANGE_PERIODS:
+        start, end = period_range(period, from_date, to_date)
+        return "custom", str(start), str(end)
+    return period, None, None
 
 
-def previous_bounds(period: str, day=None, month: str | None = None) -> tuple:
+def period_range(period: str, from_date=None, to_date=None, day=None) -> tuple:
+    """The first and last day of a period the ERP site doesn't name: last week (Monday to
+    Sunday), last month (whole), this quarter and this year (to today), or the dates picked
+    (at most MAX_RANGE_DAYS)."""
+    day = getdate(day or today())
+    if period == "last_week":
+        start = add_days(day, -day.weekday() - 7)
+        return start, add_days(start, 6)
+    if period == "last_month":
+        start = add_months(day.replace(day=1), -1)
+        return start, getdate(get_last_day(start))
+    if period == "quarter":
+        return day.replace(month=(day.month - 1) // 3 * 3 + 1, day=1), day
+    if period == "year":
+        return day.replace(month=1, day=1), day
+    if not (from_date and to_date):
+        frappe.throw(_("Pick a from and a to date."))
+    start, end = getdate(from_date), getdate(to_date)
+    if end < start:
+        frappe.throw(_("The to date comes before the from date."))
+    if (end - start).days >= MAX_RANGE_DAYS:
+        frappe.throw(_("Pick at most a year."))
+    return start, end
+
+
+def previous_bounds(
+    period: str,
+    day=None,
+    month: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> tuple:
     """The same stretch of the period before, so a running period is compared like for
     like: yesterday for today, last week's Monday to the same weekday, last month's 1st to
     the same date (its last day when that month is shorter). A past month has ended, so it
-    is compared with the whole month before it."""
+    is compared with the whole month before it. Last week and last month are compared with
+    the week and month before them, the quarter and the year with the same days of the
+    quarter and year before, dates picked with as many days just before them."""
     if month:
         start = add_months(getdate(f"{month}-01"), -1)
         return start, getdate(get_last_day(start))
+    if period in RANGE_PERIODS:
+        start, end = period_range(period, from_date, to_date, day)
+        if period == "last_week":
+            return add_days(start, -7), add_days(end, -7)
+        if period == "last_month":
+            before = add_months(start, -1)
+            return before, getdate(get_last_day(before))
+        if period == "quarter":
+            return add_months(start, -3), add_months(end, -3)
+        if period == "year":
+            return add_months(start, -12), add_months(end, -12)
+        days = (end - start).days + 1
+        return add_days(start, -days), add_days(start, -1)
     day = getdate(day or today())
     if period == "today":
         start = add_days(day, -1)
@@ -220,11 +328,19 @@ def previous_totals(
     month: str | None,
     owner: str | None,
     fresh,
+    from_date: str | None = None,
+    to_date: str | None = None,
     department=None,
     source=None,
+    with_money: bool = False,
 ) -> dict:
-    """The Overview's totals for the same days of the period before (`previous_bounds`)."""
-    start, end = previous_bounds(period, month=month)
+    """The Overview's totals for the same days of the period before (`previous_bounds`),
+    and with `with_money` (never while a department or source narrows the page: money
+    isn't counted that way) what was invoiced in them; `invoiced` is None otherwise, or
+    while the ERP site is older than the figure."""
+    start, end = previous_bounds(
+        period, month=month, from_date=from_date, to_date=to_date
+    )
     overview = leads.read_overview(
         "custom",
         str(start),
@@ -234,44 +350,58 @@ def previous_totals(
         source=source,
         department=department,
     )
+    invoiced = None
+    if with_money and not (department or source):
+        money = leads.read_proposal_money("custom", str(start), str(end), owner, fresh)
+        figure = (money.get("totals") or {}).get("invoiced")
+        invoiced = None if figure is None else flt(figure)
     return {
         "from_date": str(start),
         "to_date": str(end),
         "totals": overview.get("totals") or {},
+        "invoiced": invoiced,
     }
 
 
-def won_by_person(
-    when: tuple, overview: dict, fresh, department=None, source=None
-) -> list[dict]:
-    """Each salesperson's won value in the period, most first. The Overview counts won
-    leads per person but their value only for everyone together, so each person who won
-    something is read on their own; nobody else is asked."""
+def invoiced_by_person(when: tuple, overview: dict, fresh) -> list[dict]:
+    """Each salesperson's invoiced value in the period (their leads' invoices, TBO Smart
+    `hub-leads-api.md` §2.8.1), most first, with the deals they won; only people with
+    something invoiced. Added up from the ERP site's list of the period's invoices; one too
+    old to list them, or with more than it lists, is asked person by person (cached a minute).
+    """
+    everyone = leads.read_proposal_money(*when, None, fresh)
+    listed = everyone.get("invoices")
+    by_person = None
+    if listed is not None and cint(everyone.get("invoices_total")) <= len(listed):
+        by_person = {}
+        for row in listed:
+            owner = row.get("lead_owner")
+            by_person[owner] = by_person.get(owner, 0.0) + flt(row.get("amount"))
+    won = {row["user"]: cint(row.get("won")) for row in overview["by_owner"]}
     rows = []
-    for person in overview["by_owner"]:
-        if not cint(person.get("won")):
+    for person in overview["people"]:
+        if by_person is None:
+            money = leads.read_proposal_money(*when, person["user"], fresh)
+            invoiced = flt((money.get("totals") or {}).get("invoiced"))
+        else:
+            invoiced = flt(by_person.get(person["user"]), 2)
+        if invoiced <= 0:
             continue
-        own = leads.read_overview(
-            *when,
-            person["user"],
-            fresh,
-            source=source,
-            department=department,
-        )
         rows.append(
             {
                 "user": person["user"],
                 "full_name": person.get("full_name") or person["user"],
-                "won": cint(person.get("won")),
-                "won_value": flt((own.get("totals") or {}).get("won_value")),
+                "won": won.get(person["user"], 0),
+                "invoiced": invoiced,
             }
         )
-    return sorted(rows, key=lambda r: (-r["won_value"], -r["won"]))
+    return sorted(rows, key=lambda r: (-r["invoiced"], -r["won"]))
 
 
 def team_money(when: tuple, owner: str | None, fresh) -> dict | None:
-    """What the period's won deals have paid and what is still to collect, as the Overview's
-    "Proposals & money" counts it. None while the ERP site is older than this."""
+    """What was invoiced in the period, what the won deals have paid and what is still to
+    collect, as the Overview's "Proposals & money" counts it. None while the ERP site is
+    older than this; `invoiced` None while it is older than that figure."""
     money = leads.read_proposal_money(*when, owner, fresh)
     if not money.get("available"):
         return None
@@ -282,6 +412,9 @@ def team_money(when: tuple, owner: str | None, fresh) -> dict | None:
             key: flt(totals.get(key))
             for key in ("proposals_value", "advances", "to_collect", "overdue")
         },
+        "invoiced": None
+        if totals.get("invoiced") is None
+        else flt(totals.get("invoiced")),
     }
 
 

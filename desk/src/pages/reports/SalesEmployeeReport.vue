@@ -4,7 +4,7 @@
       :title="__('Sales Employee report')"
       :subtitle="
         __(
-          'One salesperson\'s month: leads by stage, active clients, meetings and proposals, from the ERP site.'
+          'One salesperson\'s month: leads by stage, meetings and proposals, from the ERP site.'
         )
       "
     >
@@ -51,35 +51,48 @@
         </div>
 
         <div
-          v-if="report.error"
+          v-if="report.error.value"
           class="flex items-center justify-between gap-3 rounded-xl bg-danger-soft px-4 py-3.5 text-[13px] text-danger"
           role="alert"
         >
-          {{ errorText(report.error, __("Couldn't load the report.")) }}
-          <Button size="sm" :label="__('Retry')" @click="report.reload()" />
+          {{ errorText(report.error.value, __("Couldn't load the report.")) }}
+          <Button size="sm" :label="__('Retry')" @click="report.load()" />
         </div>
         <div
-          v-else-if="report.loading && !data"
+          v-if="report.loading.value && !data"
           class="grid grid-cols-2 gap-3 lg:grid-cols-4"
           aria-busy="true"
         >
           <div
             v-for="i in 8"
             :key="i"
-            class="h-28 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-28 animate-pulse rounded-xl bg-surface-gray-5"
           />
           <div
-            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3 lg:col-span-4"
+            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-5 lg:col-span-4"
           />
         </div>
         <div
           v-else-if="data"
           class="flex flex-col gap-8 transition-opacity"
-          :class="report.loading ? 'opacity-60' : ''"
-          :aria-busy="report.loading"
+          :class="report.loading.value ? 'opacity-60' : ''"
+          :aria-busy="report.loading.value || report.pending.value"
         >
           <SalesTiles :report="data" :owner="data.employee" />
+          <div
+            v-if="report.pending.value"
+            class="flex flex-col gap-3"
+            role="status"
+            :aria-label="__('Loading the rest of the report')"
+          >
+            <div
+              v-for="i in 3"
+              :key="i"
+              class="h-40 animate-pulse rounded-xl bg-surface-gray-5"
+            />
+          </div>
           <SalesTargetsSection
+            v-if="!data.brief"
             :people="data.targets"
             :currency="data.currency"
             :error="data.errors.targets"
@@ -94,18 +107,15 @@
             "
           />
           <SalesStagesSection :report="data" :owner="data.employee" />
-          <SalesClientsSection
-            :groups="data.clients ?? []"
-            :pipeline="data.pipeline"
-            :error="data.errors.clients"
-            :today="!!data.stages_on"
-            :owner="data.employee"
-          />
           <SalesTrackerSection
+            v-if="!data.brief"
             :tracker="data.tracker"
             :error="data.errors.tracker"
           />
-          <SalesObservations :observations="data.observations" />
+          <SalesObservations
+            v-if="!data.brief"
+            :observations="data.observations"
+          />
         </div>
       </div>
     </div>
@@ -116,17 +126,17 @@
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { Button, createResource, dayjs, FormControl } from "frappe-ui";
+import { Button, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
-import SalesClientsSection from "./sales/SalesClientsSection.vue";
 import SalesObservations from "./sales/SalesObservations.vue";
 import SalesStagesSection from "./sales/SalesStagesSection.vue";
 import SalesTargetsSection from "./sales/SalesTargetsSection.vue";
 import SalesTiles from "./sales/SalesTiles.vue";
 import SalesTrackerSection from "./sales/SalesTrackerSection.vue";
 import { monthLabel, type EmployeeReport } from "./sales/salesReport";
+import { useSalesReport } from "./sales/useSalesReport";
 
 const route = useRoute();
 const router = useRouter();
@@ -140,21 +150,17 @@ const employee = ref(
   typeof route.query.employee === "string" ? route.query.employee : ""
 );
 
-const report = createResource({
-  url: "helpdesk.api.sales_report.get_employee_report",
-  makeParams: () => ({
-    month: month.value,
-    employee: employee.value || undefined,
-  }),
-  auto: true,
-});
-const data = computed(() => report.data as EmployeeReport | undefined);
+const report = useSalesReport<EmployeeReport>(
+  "helpdesk.api.sales_report.get_employee_report",
+  () => ({ month: month.value, employee: employee.value || undefined })
+);
+const data = report.data;
 
 watch([month, employee], () => {
   router.replace({
     query: { month: month.value, employee: employee.value || undefined },
   });
-  report.reload();
+  report.load();
 });
 
 const monthOptions = computed(() =>

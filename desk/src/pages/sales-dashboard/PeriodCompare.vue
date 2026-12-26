@@ -36,10 +36,12 @@
         >
           <th scope="row" class="py-2.5 text-left font-normal text-ink-gray-7">
             <RouterLink
+              v-if="row.metric"
               :to="link(row.metric)"
               class="after:absolute after:inset-0 after:rounded focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-highlight"
               >{{ row.label }}</RouterLink
             >
+            <template v-else>{{ row.label }}</template>
           </th>
           <td
             class="py-2.5 text-right font-mono font-semibold tabular-nums text-ink-gray-9"
@@ -87,7 +89,8 @@ type Figures = {
   meetings: number;
   quotations_sent: number;
   won: number;
-  won_value: number;
+  /** Sales Invoices posted in the days; null: not counted, so the row is left out */
+  invoiced: number | null;
 };
 
 const props = defineProps<{
@@ -114,7 +117,8 @@ const CHANGE_LOOK: Record<string, { accent?: Accent; icon: unknown }> = {
 const FIGURES: {
   key: keyof Figures;
   label: string;
-  metric: string;
+  /** the Leads list behind it; none for the invoiced money */
+  metric: string | null;
   money?: boolean;
 }[] = [
   { key: "new", label: __("New leads"), metric: "new" },
@@ -122,7 +126,7 @@ const FIGURES: {
   { key: "meetings", label: __("Meetings held"), metric: "meetings" },
   { key: "quotations_sent", label: __("Proposals sent"), metric: "quotations" },
   { key: "won", label: __("Won"), metric: "won" },
-  { key: "won_value", label: __("Won value"), metric: "won", money: true },
+  { key: "invoiced", label: __("Invoiced"), metric: null, money: true },
 ];
 
 function changeOf(now: number, before: number) {
@@ -134,7 +138,11 @@ function changeOf(now: number, before: number) {
 }
 
 const rows = computed(() =>
-  FIGURES.map((figure) => {
+  FIGURES.filter(
+    (figure) =>
+      figure.key !== "invoiced" ||
+      (props.now.invoiced != null && props.before.invoiced != null)
+  ).map((figure) => {
     const now = props.now[figure.key] ?? 0;
     const before = props.before[figure.key] ?? 0;
     const show = (value: number) =>

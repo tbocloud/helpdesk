@@ -1,6 +1,8 @@
 <template>
-  <!-- the records behind a step: each opens on the ERP site, and a waiting one has the
-       table's actions (approve, reject, submit), done there as the signed-in person -->
+  <!-- the records behind a step: each opens on its own page here (and on the ERP site from
+       its icon), and a waiting one has the table's actions (approve, reject, submit), done there as the signed-in person; a
+       submitted one what it offers after (`done_actions`: an onboarding's Create employee
+       and Mark completed) -->
   <section
     class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
     :style="{ '--accent': `var(--cc-${accent})` }"
@@ -36,7 +38,7 @@
             >
               {{ column.label }}
             </th>
-            <th v-if="table.actions?.length" scope="col" class="pr-4">
+            <th v-if="hasActions" scope="col" class="pr-4">
               <span class="sr-only">{{ __("Actions") }}</span>
             </th>
           </tr>
@@ -58,32 +60,64 @@
                 c === 0 ? 'font-medium text-ink-gray-9' : 'text-ink-gray-7',
               ]"
             >
-              <a
-                v-if="c === 0 && link(row)"
-                :href="link(row)!"
-                target="_blank"
-                rel="noopener"
-                class="inline-flex items-center gap-1 rounded hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-                :title="__('Open on the ERP site')"
+              <span
+                v-if="c === 0 && table.doctype && row[idKey]"
+                class="inline-flex items-center gap-1.5"
               >
-                {{ cell(row, column) }}
-                <LucideExternalLink
-                  class="size-3 shrink-0 text-ink-gray-5"
-                  aria-hidden="true"
-                />
-                <span class="sr-only">{{ __("(opens on the ERP site)") }}</span>
-              </a>
+                <RouterLink
+                  :to="recordRoute(table.doctype, row[idKey])"
+                  class="rounded hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                >
+                  {{ cell(row, column) }}
+                </RouterLink>
+                <a
+                  v-if="link(row)"
+                  :href="link(row)!"
+                  target="_blank"
+                  rel="noopener"
+                  class="rounded p-0.5 text-ink-gray-5 hover:text-brand-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                  :title="__('Open on the ERP site')"
+                >
+                  <LucideExternalLink class="size-3" aria-hidden="true" />
+                  <span class="sr-only">{{
+                    __("Open {0} on the ERP site", row[idKey])
+                  }}</span>
+                </a>
+              </span>
               <template v-else>{{ cell(row, column) }}</template>
             </td>
-            <td v-if="table.actions?.length && table.doctype" class="pr-4">
+            <td v-if="hasActions && table.doctype" class="pr-4">
               <!-- only a record still in draft waits on a decision -->
               <HrRecordActions
-                v-if="row.docstatus == null || Number(row.docstatus) === 0"
+                v-if="
+                  table.actions?.length &&
+                  (row.docstatus == null || Number(row.docstatus) === 0)
+                "
                 :doctype="table.doctype"
                 :name="row[idKey]"
                 :actions="table.actions"
                 @done="emit('changed')"
               />
+              <div
+                v-else-if="row.done_actions?.length"
+                class="flex items-center justify-end gap-1.5"
+              >
+                <Button
+                  v-if="row.done_actions.includes('create_employee')"
+                  size="sm"
+                  variant="subtle"
+                  :label="__('Create employee')"
+                  :aria-label="__('Create the employee of {0}', row[idKey])"
+                  @click="emit('create', 'Employee', row[idKey])"
+                />
+                <HrRecordActions
+                  v-if="row.done_actions.includes('complete')"
+                  :doctype="table.doctype"
+                  :name="row[idKey]"
+                  :actions="['complete']"
+                  @done="emit('changed')"
+                />
+              </div>
             </td>
           </tr>
         </tbody>
@@ -107,6 +141,7 @@ import { Button, dayjs } from "frappe-ui";
 import { computed, ref, useId } from "vue";
 import LucideExternalLink from "~icons/lucide/external-link";
 import HrRecordActions from "./HrRecordActions.vue";
+import { recordRoute } from "./hrRecord";
 import { moneyText } from "./hrDashboard";
 import type { Accent, Column, Table } from "./hrSteps";
 
@@ -119,11 +154,20 @@ const props = defineProps<{
   /** the ERP site, to open each record there */
   erpUrl?: string | null;
 }>();
-const emit = defineEmits<{ (e: "changed"): void }>();
+const emit = defineEmits<{
+  (e: "changed"): void;
+  /** make a `doctype` from the row `name` (an Employee from its onboarding) */
+  (e: "create", doctype: string, name: string): void;
+}>();
 
 const headingId = `hr-records-${useId()}`;
 const shown = ref(PAGE);
 const idKey = computed(() => props.table.id ?? "name");
+const hasActions = computed(
+  () =>
+    !!props.table.actions?.length ||
+    props.rows.some((row) => row.done_actions?.length)
+);
 
 function link(row: Record<string, any>) {
   const name = row[idKey.value];

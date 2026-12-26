@@ -25,6 +25,7 @@ from helpdesk import (
     inbox_purposes,
 )
 from helpdesk.channels import email as mail_channel
+from helpdesk.company_roles import require_record
 from helpdesk.utils import (
     add_assignment,
     agent_only,
@@ -42,7 +43,6 @@ FAILED_SHOWN_DAYS = 7
 STATES = {"Pending": "AI talking", "Open": "With a person", "Resolved": "Closed"}
 # a purpose that hands over at once (inbox_purposes.HAND_OVER_WHEN; ai_receptionist.answer)
 HANDS_OVER_AT_ONCE = "At once"
-GIVE_BACK_SAVEPOINT = "give_back_to_ai"
 MESSAGE_FIELDS = [
     "name",
     "hd_ticket",
@@ -77,8 +77,9 @@ def _settings():
     return frappe.get_cached_doc(chat_messages.SETTINGS)
 
 
-def _chat(name: str):
-    """The bridge's ChatConversation for a Messages conversation the user may work."""
+def _chat(name: str, action: str | None = None):
+    """The bridge's ChatConversation for a Messages conversation the user may work; with
+    `action`, one the company role lets them do on it."""
     from helpdesk.chatwoot_bridge import ChatConversation
 
     if not name or not frappe.db.exists(chat_messages.CONVERSATION, name):
@@ -95,6 +96,8 @@ def _chat(name: str):
         frappe.throw(
             _("This conversation is for another team only."), frappe.PermissionError
         )
+    if action:
+        require_record(row, action)
     return ChatConversation(row, settings)
 
 
@@ -273,7 +276,7 @@ def _window(
     """The 24-hour reply window of WhatsApp, Instagram and Facebook; None for other channels.
     `people`: closed, but a person may still reply until `people_until` (Messenger and Instagram
     straight from Meta, with the Human Agent tag; chat_messages.people_until). `direct`: TBO
-    Support carries the chat (no Chatwoot)."""
+    Support carries the chat (not one Chatwoot carried, kept as history)."""
     if (channel or "") not in chat_messages.WINDOW_CHANNELS:
         return None
     now = now_datetime()
@@ -715,7 +718,7 @@ def send_message(
     WhatsApp, Instagram and Facebook refuse a free-form reply once their 24-hour window has
     closed."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     text = (text or "").strip()
     uploads = _uploads(files)
     if not text and not uploads:
@@ -751,11 +754,11 @@ def send_message(
     if posted is None:
         frappe.throw(
             chat.sender.last_error
-            or _("TBO Chat didn't take the message. Try again in a moment.")
+            or _("The channel didn't take the message. Try again in a moment.")
         )
     # Suggest mode's measure: the reply beside the AI's draft (sent as drafted, edited, not used)
     draft_use = None if private else ai_receptionist.draft_use(chat, typed)
-    # what Chatwoot answers is the message; what we sent fills in anything it leaves out
+    # what the sender answers is the message; what we sent fills in anything it leaves out
     message = {
         "content": text,
         "private": private,
@@ -936,7 +939,7 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
     from helpdesk import whatsapp_outreach
 
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     if chat.row.channel != "Channel::Whatsapp":
         frappe.throw(_("Templates are for WhatsApp chats."))
     chosen = whatsapp_outreach.find_template(template, chat.settings)
@@ -963,7 +966,7 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
     if not posted:
         frappe.throw(
             chat.sender.last_error
-            or _("TBO Chat didn't take the template. Try again in a moment.")
+            or _("The channel didn't take the template. Try again in a moment.")
         )
     kept = chat_messages.keep(
         chat,
@@ -980,23 +983,16 @@ def send_template(name: str, template: str, values: list | str | None = None) ->
 def take_over(name: str) -> dict:
     """ "I'll answer": the AI stops on this chat, and its ticket is the person's."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     _take_over(chat)
     return {"state": STATES["Open"]}
 
 
 def _take_over(chat):
     if chat.row.status == "Pending":
-        # as the bridge's user, not the bot: a person has the chat now. Only once TBO Chat took
-        # it: else the chat stays with the AI, and the person tries again. A chat straight from
-        # Meta or the website has no one to tell: our own row is its status
-        if (
-            not channels.is_direct(chat.row)
-            and chat.sender.set_status(chat, "open") is None
-        ):
-            frappe.throw(
-                _("TBO Chat didn't hand the chat over. Try again in a moment.")
-            )
+        # a person has the chat now: the channel is told (a direct one needs nothing), and our
+        # own row is its status
+        chat.sender.set_status(chat, "open")
         chat.set_values({"status": "Open"})
     ticket = chat.row.hd_ticket
     if ticket and not _assignees(ticket):
@@ -1085,15 +1081,11 @@ def close_chat(name: str) -> dict:
     """ "Close chat": a chat without a ticket closed. The customer's next message opens it
     again."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     _no_ticket(chat)
     if chat.row.status != "Resolved":
-        # a chat straight from Meta or the website has no one to tell: our row is its status
-        if (
-            not channels.is_direct(chat.row)
-            and chat.sender.set_status(chat, "resolved") is None
-        ):
-            frappe.throw(_("TBO Chat didn't close the chat. Try again in a moment."))
+        # the channel is told (a direct one needs nothing), and our own row is its status
+        chat.sender.set_status(chat, "resolved")
         chat.set_values({"status": "Resolved"})
     return {"state": STATES["Resolved"]}
 
@@ -1105,7 +1097,7 @@ def give_back_to_ai(name: str) -> dict:
     message. A chat with its ticket keeps the ticket and its people: the AI answers on it, and
     when it hands over, the ticket's people have the chat again."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     # checked under the chat's and its ticket's row locks: a person or the AI taking the chat, a
     # move to Support or the ticket resolved at the same time goes first, or waits
     chat.lock()
@@ -1130,7 +1122,7 @@ def give_back_to_ai(name: str) -> dict:
                 "purpose's AI isn't Automatic or hands over at once."
             )
         )
-    frappe.db.savepoint(GIVE_BACK_SAVEPOINT)
+    chat.sender.set_status(chat, "pending")
     # a fresh count: else an AI that handed over after its replies would hand over again at once
     chat.set_values({"status": "Pending", "ai_reply_count": 0})
     if chat.row.hd_ticket:
@@ -1150,14 +1142,6 @@ def give_back_to_ai(name: str) -> dict:
                 "commented_by": frappe.session.user,
             }
         ).insert(ignore_permissions=True)
-    # TBO Chat last: when it refuses, nothing here changed; once it has the chat back, nothing
-    # after it can fail. A chat straight from Meta or the website has no one to tell
-    if (
-        not channels.is_direct(chat.row)
-        and chat.sender.set_status(chat, "pending") is None
-    ):
-        frappe.db.rollback(save_point=GIVE_BACK_SAVEPOINT)
-        frappe.throw(_("TBO Chat didn't give the chat back. Try again in a moment."))
     return {"state": STATES["Pending"]}
 
 
@@ -1173,7 +1157,7 @@ def _assignees(ticket) -> list[str]:
 def assign(name: str, user: str | None = None, team: str | None = None) -> dict:
     """The chat's ticket to a person, a team, or both."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     ticket = chat.row.hd_ticket
     if not ticket:
         frappe.throw(_("This chat has no ticket yet."))
@@ -1268,10 +1252,10 @@ def _writable_ticket(ticket: str):
 @frappe.whitelist(methods=["POST"])
 @agent_only
 def mark_spam(name: str) -> dict:
-    """ "Mark as spam": the ticket closes and the chat closes in TBO Chat. The contact's new messages
+    """ "Mark as spam": the ticket closes and the chat closes. The contact's new messages
     are still kept, but open no ticket and get no AI reply until a person clears the mark."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     marked = chat_messages.mark_spam(chat, frappe.session.user)
     return {"conversations": marked}
 
@@ -1281,19 +1265,8 @@ def mark_spam(name: str) -> dict:
 def clear_spam(name: str) -> dict:
     """ "Not spam": the contact's next message opens a new ticket and the AI answers again."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     return {"conversations": chat_messages.clear_spam(chat)}
-
-
-@frappe.whitelist(methods=["POST"])
-def load_inboxes() -> dict:
-    """HD Chatwoot Settings → Channels → Load inboxes: the account's inboxes from TBO Chat."""
-    # not frappe.only_for: Frappe v15 skips it in tests, so the rule would go untested
-    if "System Manager" not in frappe.get_roles():
-        frappe.throw(
-            _("Only System Managers can load the inboxes."), frappe.PermissionError
-        )
-    return chat_messages.load_inboxes()
 
 
 # --- phase 34: purposes and the AI receptionist's tools (docs/messages.md, Phase 34) ---------------
@@ -1328,7 +1301,7 @@ def set_purpose(name: str, purpose: str) -> dict:
     """A person changes the chat's purpose: it goes to that purpose's team and person, and spam
     or Move to Support happen at once."""
     _require_use()
-    chat = _chat(name)
+    chat = _chat(name, "edit")
     _require_purposes(chat)
     _require_ticket_write(chat)
     return inbox_purposes.set_purpose(chat, purpose, frappe.session.user)
@@ -1434,7 +1407,7 @@ def get_report(from_date: str | None = None, to_date: str | None = None) -> dict
 @frappe.whitelist()
 @agent_only
 def get_failed_events() -> dict:
-    """For those who may read HD Chatwoot Event (admins): how many TBO Chat deliveries were not
+    """For those who may read HD Chatwoot Event (admins): how many chat deliveries were not
     processed in the last days, among them those whose job was lost three times (phase 36.1), so
     a person looks at them. Zero for everyone else."""
     from frappe.utils import add_days

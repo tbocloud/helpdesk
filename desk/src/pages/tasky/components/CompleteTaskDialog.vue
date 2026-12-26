@@ -20,7 +20,7 @@
         :aria-invalid="shownHoursError ? true : undefined"
       >
         <legend class="mb-1.5 text-xs text-ink-gray-5">
-          {{ __("Hours worked") }} <span class="text-danger">*</span>
+          {{ __("Time worked") }} <span class="text-danger">*</span>
         </legend>
         <div
           v-if="daysLoading && !rows.length"
@@ -32,25 +32,20 @@
           :key="row.key"
           class="flex flex-col gap-1"
         >
-          <div class="flex items-start gap-2">
+          <div class="flex flex-wrap items-start gap-2">
             <TextInput
               v-model="row.date"
               type="date"
-              class="min-w-0 flex-1"
+              class="min-w-32 flex-1"
               :max="today"
               :min="earliest"
               :aria-label="__('Day {0}', String(index + 1))"
             />
-            <TextInput
+            <EstimateInput
               v-model="row.hours"
-              type="number"
-              inputmode="decimal"
-              step="0.25"
-              min="0.25"
-              :max="leftFor(row.date) ?? MAX_HOURS"
-              class="w-24 shrink-0"
-              :placeholder="__('Hours')"
-              :aria-label="__('Hours on day {0}', String(index + 1))"
+              class="w-44 shrink-0"
+              :label="__('Time worked on day {0}', String(index + 1))"
+              hide-label
             />
             <Button
               v-if="rows.length > 1"
@@ -66,7 +61,7 @@
           </div>
           <p class="text-p-xs tabular-nums text-ink-gray-5">
             <template v-if="timerOn(row.date)">
-              {{ __("From the timer: {0} h", String(timerOn(row.date))) }} ·
+              {{ __("From the timer: {0}", timeLabel(timerOn(row.date))) }} ·
             </template>
             {{ leftLabel(row) }}
           </p>
@@ -85,7 +80,7 @@
             v-if="rows.length > 1"
             class="text-sm tabular-nums text-ink-gray-7"
           >
-            {{ __("Total {0} h", String(totalHours)) }}
+            {{ __("Total {0}", timeLabel(totalHours)) }}
           </span>
         </div>
         <p
@@ -130,9 +125,9 @@
           <span>
             {{
               __(
-                "{0} h over the {1} h estimate. The hours within it are logged now; the {0} h extra go to the project manager with your explanation, and the task goes to review.",
-                String(overBy),
-                String(estimate)
+                "{0} over the {1} estimate. The hours within it are logged now; the extra {0} go to the project manager with your explanation, and the task goes to review.",
+                timeLabel(overBy),
+                timeLabel(estimate)
               )
             }}
           </span>
@@ -215,7 +210,8 @@ import LucideHourglass from "~icons/lucide/hourglass";
 import LucidePlus from "~icons/lucide/plus";
 import LucideTimer from "~icons/lucide/timer";
 import LucideX from "~icons/lucide/x";
-import { PENDING_REVIEW } from "../taskMeta";
+import { PENDING_REVIEW, formatEstimate } from "../taskMeta";
+import EstimateInput from "./EstimateInput.vue";
 import TaskAttachments from "./TaskAttachments.vue";
 
 /** A day's cap: MAX_HOURS_PER_COMPLETION in helpdesk/tasky/api.py. */
@@ -271,7 +267,8 @@ const emit = defineEmits<{
 interface DayRow {
   key: number;
   date: string;
-  hours: string;
+  /** typed as hours and minutes, kept in hours; 0 while empty */
+  hours: number;
 }
 
 interface CompletionDay {
@@ -303,7 +300,7 @@ const earliest = computed(() =>
 );
 let nextKey = 0;
 
-function addRow(date = "", hours = "") {
+function addRow(date = "", hours = 0) {
   rows.value.push({ key: nextKey++, date, hours });
 }
 
@@ -357,12 +354,12 @@ function fillRows(data: CompletionDay[]) {
       Math.round(d.hours * 4) / 4,
       leftFor(d.date) ?? MAX_HOURS
     );
-    if (hours > 0) addRow(d.date, String(hours));
+    if (hours > 0) addRow(d.date, hours);
   }
   const tracked = data.reduce((n, d) => n + d.hours, 0);
   if (!rows.value.length && tracked > 0) {
     const last = data[data.length - 1];
-    addRow(last.date, String(roundToQuarter(tracked)));
+    addRow(last.date, roundToQuarter(tracked));
   }
   if (!rows.value.length) fallbackRow();
 }
@@ -372,7 +369,7 @@ function fallbackRow() {
   rows.value = [];
   const tracked = roundToQuarter(props.trackedHours ?? timerHours(props.task));
   timerByDay.value = tracked ? { [today.value]: tracked } : {};
-  addRow(today.value, tracked ? String(tracked) : "");
+  addRow(today.value, tracked);
 }
 
 const completeTask = createResource({
@@ -433,24 +430,21 @@ function leftFor(date: string): number | undefined {
   return date in left.value ? left.value[date] : undefined;
 }
 
+// "1 h 30 min", as the time is typed; "0 h" for none
+function timeLabel(hours: number) {
+  return hours >= 0.01 ? formatEstimate(hours) : __("{0} h", "0");
+}
+
 function leftLabel(row: DayRow) {
   const free = leftFor(row.date);
   if (free === undefined) return "";
-  const hours = String(Math.round(free * 100) / 100);
   return row.date === today.value
-    ? __("{0} h left today", hours)
-    : __("{0} h left this day", hours);
+    ? __("{0} left today", timeLabel(free))
+    : __("{0} left this day", timeLabel(free));
 }
 
-const rowHours = (row: DayRow) =>
-  String(row.hours ?? "").trim() === "" ? NaN : Number(row.hours);
-
 const totalHours = computed(
-  () =>
-    Math.round(
-      rows.value.reduce((n, r) => n + (rowHours(r) > 0 ? rowHours(r) : 0), 0) *
-        100
-    ) / 100
+  () => Math.round(rows.value.reduce((n, r) => n + r.hours, 0) * 100) / 100
 );
 
 const hoursError = computed(() => {
@@ -471,10 +465,11 @@ const hoursError = computed(() => {
         row.date
       );
     seen.add(row.date);
-    const h = rowHours(row);
-    if (String(row.hours ?? "").trim() === "")
-      return __("Enter the hours for each day, or remove the day.");
-    if (!(h > 0)) return __("Hours must be more than 0.");
+    const h = row.hours;
+    if (!(h > 0))
+      return rows.value.length > 1
+        ? __("Enter the hours or minutes for each day, or remove the day.")
+        : __("Enter the hours or minutes you worked.");
     if (h > MAX_HOURS)
       return __("A day has at most {0} hours.", String(MAX_HOURS));
     // typed-in hours are for today and the last few working days; older days only take
@@ -486,10 +481,10 @@ const hoursError = computed(() => {
     )
       return timerOn(row.date)
         ? __(
-            "{0} is too long ago to enter more hours by hand: the timer recorded {1} h on it, so you can log at most {2} h. Hours can be typed in from {3} to today.",
+            "{0} is too long ago to enter more hours by hand: the timer recorded {1} on it, so you can log at most {2}. Hours can be typed in from {3} to today.",
             row.date,
-            String(timerOn(row.date)),
-            String(timerAllowance(timerOn(row.date))),
+            timeLabel(timerOn(row.date)),
+            timeLabel(timerAllowance(timerOn(row.date))),
             oldest.value
           )
         : __(
@@ -500,9 +495,9 @@ const hoursError = computed(() => {
     const free = leftFor(row.date);
     if (free !== undefined && h > free + 0.01)
       return __(
-        "{0}: you can log at most {1} h more; a working day has a limit.",
+        "{0}: you can log at most {1} more; a working day has a limit.",
         row.date,
-        String(Math.round(free * 100) / 100)
+        timeLabel(free)
       );
   }
   return "";
@@ -529,9 +524,9 @@ const extraError = computed(() => {
   if (!(overBy.value > 0)) return "";
   if (props.partial)
     return __(
-      "That goes {0} h over the {1} h estimate. Log the hours within it, or complete the task to send the extra hours to the project manager.",
-      String(overBy.value),
-      String(estimate.value)
+      "That goes {0} over the {1} estimate. Log the hours within it, or complete the task to send the extra hours to the project manager.",
+      timeLabel(overBy.value),
+      timeLabel(estimate.value)
     );
   return extraReason.value.trim()
     ? ""
@@ -671,7 +666,7 @@ function submit() {
   notesTouched.value = true;
   extraTouched.value = true;
   if (!props.task || !isValid.value || saving.value) return;
-  const days = rows.value.map((r) => ({ date: r.date, hours: rowHours(r) }));
+  const days = rows.value.map((r) => ({ date: r.date, hours: r.hours }));
   if (props.partial) {
     logPartialWork.submit({
       task: props.task.name,

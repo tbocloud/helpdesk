@@ -76,10 +76,34 @@ export interface MyDashboard {
     rows: LeadRow[];
     total: number;
   } | null;
+  /** their own totals for the same days of the month before, with what was invoiced then */
+  previous?: {
+    from_date?: string;
+    to_date?: string;
+    totals: LeadTotals;
+    invoiced?: number | null;
+  } | null;
+  /** what was invoiced on their leads, what their won deals have paid and still owe; null
+   * when the ERP site didn't count it */
+  money?: {
+    currency?: string;
+    advances: number;
+    to_collect: number;
+    /** null from a TBO Smart older than the invoiced figure */
+    invoiced?: number | null;
+  } | null;
   errors: Record<string, string>;
 }
 
-export type TeamPeriod = "today" | "week" | "month";
+export type TeamPeriod =
+  | "today"
+  | "week"
+  | "month"
+  | "last_week"
+  | "last_month"
+  | "quarter"
+  | "year"
+  | "custom";
 
 export interface TeamCalls {
   user: string;
@@ -127,12 +151,20 @@ export interface TeamDashboard {
     currency?: string;
     by_owner: OwnerLeads[];
   };
+  /** the active company's Sales Users on the ERP site, for the person picker; null when it can't say */
+  sales_users: { user: string; full_name: string }[] | null;
   people: TeamCalls[] | null;
   /** the same days of the period before */
-  previous: { from_date: string; to_date: string; totals: LeadTotals } | null;
-  /** each salesperson who won something, most won value first; null for one person */
+  previous: {
+    from_date: string;
+    to_date: string;
+    totals: LeadTotals;
+    /** invoiced in those days; null when not counted (a department or source picked, an older TBO Smart) */
+    invoiced?: number | null;
+  } | null;
+  /** each salesperson with something invoiced, most first; null for one person or a department or source */
   revenue:
-    | { user: string; full_name: string; won: number; won_value: number }[]
+    | { user: string; full_name: string; won: number; invoiced: number }[]
     | null;
   /** null with a department or source picked: the ERP site doesn't count it that way */
   money: {
@@ -141,6 +173,8 @@ export interface TeamDashboard {
     advances: number;
     to_collect: number;
     overdue: number;
+    /** Sales Invoices posted in the period on the leads (TBO Smart hub-leads-api.md §2.8.1); null from an older TBO Smart */
+    invoiced: number | null;
   } | null;
   week: WeekCalls | null;
   handed_out:

@@ -22,6 +22,7 @@ export type ValueType = "Amount" | "Number" | "Percent" | "Text";
 export type Measure =
   | "won_value"
   | "collected"
+  | "invoiced"
   | "meetings"
   | "proposals"
   | "won"
@@ -206,6 +207,13 @@ export const MEASURE_LOOK: Record<
     label: __("Money collected"),
     counts: __(
       "Payments received from customers against the leads' Sales Orders, by the day they were posted."
+    ),
+    metric: null,
+  },
+  invoiced: {
+    label: __("Invoiced value"),
+    counts: __(
+      "Sales Invoices made from the leads' Sales Orders, by the day they were posted: each invoice's total, returns left out."
     ),
     metric: null,
   },

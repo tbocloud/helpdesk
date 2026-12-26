@@ -1,4 +1,4 @@
-"""The division overview page and the division reports (docs/divisions.md)."""
+"""The division overview page and the division reports (docs/companies.md)."""
 
 import frappe
 from frappe import _
@@ -49,6 +49,15 @@ def get_division_cards(
 
 
 @frappe.whitelist()
+def get_division_sales(
+    from_date: str | None = None,
+    to_date: str | None = None,
+    fresh: int | str = 0,
+) -> dict:
+    return overview_data.division_sales(from_date, to_date, fresh)
+
+
+@frappe.whitelist()
 def get_division_dashboard(
     division: str, from_date: str | None = None, to_date: str | None = None
 ) -> dict:
@@ -91,7 +100,7 @@ def export_report(
     scope = (
         frappe.db.get_value(DIVISION, division, "division_name")
         if division
-        else _("All divisions")
+        else _("All companies")
     )
     period = _("{0} to {1}").format(
         formatdate(result["from_date"]), formatdate(result["to_date"])

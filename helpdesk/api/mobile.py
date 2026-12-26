@@ -284,7 +284,7 @@ def switch_division(division: str | None = None) -> dict:
     everyone else is refused). Answers with get_me, for the app to follow."""
     div.set_active_division(division or None)
     div.log_activity(
-        _("Switched to {0} (TBO Smart)").format(division or _("All divisions")),
+        _("Switched to {0} (TBO Smart)").format(division or _("All companies")),
         division or None,
     )
     return _one(_me())
@@ -514,7 +514,7 @@ def get_teammates(task: str | None = None) -> dict:
     """Active agents to hand over to or ask for help; for a task, its project's team
     unless the user may give it to anyone (its manager or lead)."""
     users = tasky.get_users()
-    # never people of another division (docs/divisions.md): the active one's members
+    # never people of another division (docs/companies.md): the active one's members
     scope = div.team_scope(frappe.session.user)
     if scope is not None:
         users = [u for u in users if u.name in scope]
@@ -1913,7 +1913,7 @@ def get_repeat_issues(period: str = "week", department: str | None = None) -> di
 def _narrow_repeat_issues(view: dict) -> dict:
     """Leaves out the tasks of projects in divisions the user doesn't see, the people
     outside their division, and the issues left with nothing (tickets aren't divided,
-    docs/divisions.md)."""
+    docs/companies.md)."""
     user = frappe.session.user
     if div.is_super_admin(user) and not div.active_division(user):
         return view

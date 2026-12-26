@@ -33,7 +33,7 @@
           size="md"
           variant="solid"
           :label="__('New {0}', doctype)"
-          @click="creating = true"
+          :route="recordRoute(doctype, 'new')"
         >
           <template #prefix
             ><LucidePlus class="size-[18px]" aria-hidden="true"
@@ -41,18 +41,64 @@
         </Button>
       </template>
     </LayoutHeader>
-    <HrRecordDialog
-      v-if="creating"
-      v-model:open="creating"
-      :doctype="doctype"
-      @created="list.reload()"
-    />
 
     <div class="min-h-0 flex-1 overflow-y-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
+        <!-- narrow the list: words in the ID or title, and a value of a column -->
+        <div
+          v-if="columns.length || list.data?.submittable"
+          class="flex flex-wrap items-end gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-3"
+          role="search"
+          :aria-label="__('Filter {0}', doctype)"
+        >
+          <FormControl
+            v-model="search"
+            class="w-full sm:w-56"
+            type="text"
+            :label="__('Search')"
+            :placeholder="__('ID or name')"
+          >
+            <template #prefix
+              ><LucideSearch class="size-4 text-ink-gray-5" aria-hidden="true"
+            /></template>
+          </FormControl>
+          <template v-for="column in filterColumns" :key="column.fieldname">
+            <FormControl
+              v-if="column.fieldtype === 'Select'"
+              v-model="filters[column.fieldname]"
+              class="w-full sm:w-44"
+              type="select"
+              :label="column.label"
+              :options="selectOptions(column)"
+            />
+            <HrLinkField
+              v-else
+              v-model="filters[column.fieldname]"
+              class="w-full sm:w-56"
+              :doctype="column.options!"
+              :label="column.label"
+              :placeholder="__('Any')"
+            />
+          </template>
+          <FormControl
+            v-if="list.data?.submittable"
+            v-model="filters.docstatus"
+            class="w-full sm:w-40"
+            type="select"
+            :label="__('State')"
+            :options="STATES"
+          />
+          <Button
+            v-if="filtered"
+            :label="__('Clear filters')"
+            variant="ghost"
+            @click="clearFilters"
+          />
+        </div>
+
         <div
           v-if="list.loading && !list.data"
-          class="h-64 animate-pulse rounded-xl bg-surface-gray-2"
+          class="h-64 animate-pulse rounded-xl bg-surface-gray-5"
           :aria-label="__('Loading')"
         />
         <div
@@ -86,11 +132,20 @@
           :accent="phase.accent"
           :erp-url="list.data.erp_url"
           @changed="list.reload()"
+          @create="
+            (target, name) =>
+              router.push(
+                recordRoute(target, 'new', {
+                  from_doctype: doctype,
+                  from_name: name,
+                })
+              )
+          "
         />
         <p class="text-xs leading-relaxed text-ink-gray-6">
           {{
             __(
-              "The latest 100 you may see on the ERP site, newest first; each opens there. What you create, approve or submit here is done there as you."
+              "The latest 100 you may see on the ERP site that match the filters, newest first; each opens here with all its fields. What you create, change, approve or submit here is done there as you."
             )
           }}
         </p>
@@ -103,11 +158,15 @@
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { Button, createResource } from "frappe-ui";
-import { computed, ref } from "vue";
+import { watchDebounced } from "@vueuse/core";
+import { Button, createResource, FormControl } from "frappe-ui";
+import { computed, reactive, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import LucidePlus from "~icons/lucide/plus";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
-import HrRecordDialog from "./HrRecordDialog.vue";
+import LucideSearch from "~icons/lucide/search";
+import HrLinkField from "./HrLinkField.vue";
+import { recordRoute } from "./hrRecord";
 import HrRecordsTable from "./HrRecordsTable.vue";
 import { hrStepRoute, type HrStepKey } from "./hrStepRoutes";
 import {
@@ -124,22 +183,93 @@ const props = defineProps<{ step: HrStepKey; doctype: string }>();
 const stepDef = stepOf(props.step);
 const phase = phaseOf(stepDef.phase);
 const subtitle = `${stepNumber(stepDef)} · ${stepDef.label}`;
-const creating = ref(false);
+
+// a new record opens on its own page: one of this list's, or one made from a row (an
+// Employee from its onboarding)
+const router = useRouter();
+
+type ListColumn = {
+  fieldname: string;
+  label: string;
+  fieldtype: string;
+  options: string | null;
+};
 
 type ListAnswer = {
   missing?: boolean;
-  columns: { fieldname: string; label: string; fieldtype: string }[];
+  columns: ListColumn[];
   rows: Record<string, any>[];
   actions: RecordAction[];
+  submittable?: boolean;
   can_create: boolean;
   erp_url: string;
 };
 
+// asked of the ERP site, so they reach past the latest 100
+const search = ref("");
+const filters = reactive<Record<string, string>>({});
+const asked = computed(() =>
+  Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== ""))
+);
+const filtered = computed(
+  () => !!search.value.trim() || Object.keys(asked.value).length > 0
+);
+
 const list = createResource({
   url: "helpdesk.api.hr_actions.get_hr_list",
-  params: { doctype: props.doctype },
+  makeParams: () => ({
+    doctype: props.doctype,
+    filters: JSON.stringify(asked.value),
+    search: search.value.trim(),
+  }),
   auto: true,
 }) as ReturnType<typeof createResource> & { data: ListAnswer | null };
+
+// a newer ask drops the one still on its way, so a slow answer can't land last
+function relist() {
+  if (list.loading) list.abort();
+  list.reload();
+}
+watch(asked, relist, { deep: true });
+watchDebounced(search, relist, { debounce: 300 });
+
+function clearFilters() {
+  search.value = "";
+  for (const key of Object.keys(filters)) filters[key] = "";
+}
+
+// the columns kept once the list has come: a filtered list still has them
+const columns = ref<ListColumn[]>([]);
+watch(
+  () => list.data?.columns,
+  (found) => {
+    if (found?.length) columns.value = found;
+  }
+);
+// a filter for each column with a fixed set of values: its options, or a record it links to
+const filterColumns = computed(() =>
+  columns.value.filter(
+    (c) =>
+      (c.fieldtype === "Select" || c.fieldtype === "Link") &&
+      !!c.options &&
+      c.fieldname !== "name"
+  )
+);
+const STATES = [
+  { label: __("Any"), value: "" },
+  { label: __("Draft"), value: "0" },
+  { label: __("Submitted"), value: "1" },
+  { label: __("Cancelled"), value: "2" },
+];
+function selectOptions(column: ListColumn) {
+  return [
+    { label: __("Any"), value: "" },
+    ...(column.options ?? "")
+      .split("\n")
+      .filter(Boolean)
+      .map((o) => ({ label: o, value: o })),
+  ];
+}
 
 const KINDS: Record<string, Column["kind"]> = {
   Date: "date",
@@ -155,7 +285,9 @@ const table = computed<Table | null>(() => {
   return {
     key: "records",
     title: props.doctype,
-    empty: __("No {0} on the ERP site yet.", props.doctype),
+    empty: filtered.value
+      ? __("No {0} matches these filters.", props.doctype)
+      : __("No {0} on the ERP site yet.", props.doctype),
     doctype: props.doctype,
     actions: data.actions,
     columns: [

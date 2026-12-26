@@ -115,7 +115,7 @@ helpdesk/
   copilot/             TBO Copilot, one module per concern (approvals, deploy, infra, people, watch, …)
   tasky/               projects, tasks, boards, time sessions
   integrations/        crm (TBO Smart/ERPNext), meta, …
-  crm_dashboard/       ERP-site sync per division
+  crm_dashboard/       lead reporting copy of the ERP site's leads
   *.py                 cross-cutting logic: follow_ups, standup, ticket_assignment, ai_engine,
                        ai_gateway, sales_targets, lead_mirror, divisions, …
   hooks.py             doc events, scheduler (§7), permissions
@@ -183,7 +183,7 @@ Each line links to the spec, which is the source of truth for that feature.
 - Sales team management: [sales-team.md](sales-team.md)
 - Lead report (KSA weekly): [weekly-lead-report.md](weekly-lead-report.md)
 - WhatsApp outreach: [whatsapp-outreach.md](whatsapp-outreach.md)
-- Divisions (India, KSA, UAE… as divisions of one hub; Division Admins): [divisions.md](divisions.md)
+- Companies (India, KSA, UAE as ERPNext Companies on one ERP site; Company Admins): [companies.md](companies.md)
 - Business Health Check leads from the website: [business-health-check.md](business-health-check.md)
 
 ### Digital marketing (content)

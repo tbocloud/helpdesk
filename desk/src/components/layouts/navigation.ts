@@ -62,6 +62,8 @@ import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartPie from "~icons/lucide/chart-pie";
 import LucideGlobe from "~icons/lucide/globe";
 import LucideUserMinus from "~icons/lucide/user-minus";
+import LucideUserCheck from "~icons/lucide/user-check";
+import LucideShieldCheck from "~icons/lucide/shield-check";
 
 /** A page in the sidebar. The flags are the role rules; see `isNavItemVisible`. */
 export interface NavItem {
@@ -81,6 +83,8 @@ export interface NavItem {
   query?: Record<string, string>;
   /** key of `helpdesk.api.sidebar.get_nav_counts` shown as the badge */
   countKey?: string;
+  /** shown only while its count is above zero (Approvals: while something waits) */
+  onlyWithCount?: boolean;
   /** a count shown in red beside the badge: work over its target (Messages' response target) */
   alertKey?: string;
   ticketWorkersOnly?: boolean;
@@ -107,6 +111,8 @@ export interface NavItem {
   /** Business overview and Division reports: Super Admins and division managers */
   divisionOverviewOnly?: boolean;
   hrReportOnly?: boolean;
+  /** the CEO report: admins and Agent Managers */
+  ceoReportOnly?: boolean;
   financeReportOnly?: boolean;
   /** the Sales Head report: Sales Heads, Sales Managers and whoever sets targets */
   salesHeadReportOnly?: boolean;
@@ -177,6 +183,25 @@ function hrStep(step: HrStepKey, label: string, icon: Component): NavItem {
   };
 }
 
+/** Leave: its dashboard, its record types' lists, and every employee's balances (HrLeave)
+ * and the monthly leave report (HrLeaveReport) after the allocations. */
+function leaveStep(): NavItem {
+  const item = hrStep("leave", __("Leave"), LucidePlane);
+  const children = [...(item.children ?? [])];
+  const after = children.findIndex((c) => c.label === __("Leave Allocation"));
+  children.splice(
+    after + 1,
+    0,
+    { id: "HrLeave", label: __("Leave balances"), to: { name: "HrLeave" } },
+    {
+      id: "HrLeaveReport",
+      label: __("Monthly leave report"),
+      to: { name: "HrLeaveReport" },
+    }
+  );
+  return { ...item, children };
+}
+
 export const agentNavAreas: NavArea[] = [
   {
     id: "home",
@@ -219,6 +244,17 @@ export const agentNavAreas: NavArea[] = [
             to: "MyWork",
             also: ["TaskyMyTasks"],
             countKey: "my_work",
+          },
+          // meetings waiting for this person's approval, while there are any: the Meetings
+          // page on them, each with Approve or reject (docs/meetings.md)
+          {
+            id: "meeting-approvals",
+            label: __("Approvals"),
+            icon: LucideShieldCheck,
+            to: "Meetings",
+            query: { view: "approvals" },
+            countKey: "meeting_approvals",
+            onlyWithCount: true,
           },
           // the person's own tasks from every project, as a board
           {
@@ -521,7 +557,7 @@ export const agentNavAreas: NavArea[] = [
             to: "SalesHeadReport",
             salesHeadReportOnly: true,
           },
-          // expense claims on the division's ERP site: claim and approve (docs/expenses.md)
+          // expense claims on the ERP site: claim and approve (docs/expenses.md)
           {
             id: "expenses",
             label: __("Expenses"),
@@ -675,7 +711,7 @@ export const agentNavAreas: NavArea[] = [
         items: [
           hrStep("employees", __("Employees"), LucideUsers),
           hrStep("attendance", __("Attendance & shifts"), LucideClock),
-          { ...hrStep("leave", __("Leave"), LucidePlane), also: ["HrLeave"] },
+          leaveStep(),
           hrStep("timesheets", __("Timesheets"), LucideCalendarCheck),
         ],
       },
@@ -703,6 +739,13 @@ export const agentNavAreas: NavArea[] = [
             to: "HrReport",
             hrReportOnly: true,
           },
+          {
+            id: "hr-recruitment-report",
+            label: __("Recruitment report"),
+            icon: LucideUserCheck,
+            to: "HrRecruitmentReport",
+            hrReportOnly: true,
+          },
         ],
       },
     ],
@@ -714,10 +757,18 @@ export const agentNavAreas: NavArea[] = [
     groups: [
       {
         items: [
-          // across divisions (docs/divisions.md)
+          // every department's month on one page (docs/ceo-report.md)
+          {
+            id: "ceo-report",
+            label: __("CEO report"),
+            icon: LucideBriefcaseBusiness,
+            to: "CeoReport",
+            ceoReportOnly: true,
+          },
+          // across divisions (docs/companies.md)
           {
             id: "divisions",
-            label: __("Divisions"),
+            label: __("Companies"),
             icon: LucideBuilding2,
             to: "DivisionsHome",
             also: ["DivisionDashboard"],
@@ -739,7 +790,7 @@ export const agentNavAreas: NavArea[] = [
           },
           {
             id: "division-reports",
-            label: __("Division reports"),
+            label: __("Company reports"),
             icon: LucideFileChartColumn,
             to: "DivisionReports",
             divisionOverviewOnly: true,

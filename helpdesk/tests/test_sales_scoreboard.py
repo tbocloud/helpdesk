@@ -6,7 +6,6 @@ from frappe.tests.utils import FrappeTestCase
 
 from helpdesk import divisions
 from helpdesk import team_dashboard as td
-from helpdesk.helpdesk.doctype.hd_crm_source.hd_crm_source import HDCRMSource
 from helpdesk.helpdesk.doctype.hd_department.hd_department import (
     ensure_default_departments,
 )
@@ -14,9 +13,9 @@ from helpdesk.integrations.crm.client import CRMError
 from helpdesk.test_utils import (
     FakeCRM,
     call_team_dashboard,
+    delete_companies,
     enable_leads,
     hold_commits,
-    make_crm_source,
     make_division,
     make_done_task,
     make_project,
@@ -186,8 +185,8 @@ class TestSalesOnTheScoreboard(FrappeTestCase):
 
 
 class TestDivisionScoreboard(FrappeTestCase):
-    """A division's sales roles see its people only, with sales from its own ERP site:
-    Joel runs the division, Niya sells in it and Dev isn't in it (docs/divisions.md)."""
+    """A company's sales roles see its people only, from the one ERP site: Joel runs the
+    company, Niya sells in it and Dev isn't in it (docs/companies.md)."""
 
     def setUp(self):
         hold_commits(self)
@@ -198,10 +197,9 @@ class TestDivisionScoreboard(FrappeTestCase):
         make_tasky_user(JOEL, "Joel Mathew")
         make_tasky_user(DEV, "Dev Anand")
         enable_leads()
-        for table in ("HD Division", "HD Division Member"):
-            frappe.db.delete(table)
+        delete_companies()
         frappe.db.delete("DefaultValue", {"defkey": divisions.ACTIVE_DEFAULT})
-        site, home = FakeCRM(), FakeCRM()
+        site = FakeCRM()
         site.lead_answers["get_sales_activity"] = {
             "currency": "INR",
             "people": [
@@ -210,16 +208,9 @@ class TestDivisionScoreboard(FrappeTestCase):
                 sales_person(DEV, contacted=6),
             ],
         }
-        home.lead_answers["get_sales_activity"] = {
-            "currency": "INR",
-            "people": [sales_person(NIYA, contacted=99)],
-        }
-        for patcher in (
-            patch(FROM_SETTINGS, return_value=home),
-            patch.object(HDCRMSource, "client", lambda doc: site),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = patch(FROM_SETTINGS, return_value=site)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         make_division(
             "SCB",
             "Scoreboard Division",
@@ -227,17 +218,16 @@ class TestDivisionScoreboard(FrappeTestCase):
                 (NIYA, divisions.DIVISION_SALES_USER),
                 (JOEL, divisions.DIVISION_ADMIN),
             ],
-            crm_source=make_crm_source("Scoreboard ERP").name,
         )
 
     def board(self, user):
         data = call_team_dashboard(user, TODAY, period="week")
         return data, {p["user"]: p for p in data["people"]}
 
-    def test_a_division_admin_sees_their_divisions_people_from_its_site(self):
+    def test_a_division_admin_sees_their_divisions_people_only(self):
         data, people = self.board(JOEL)
         self.assertEqual(set(people), {NIYA, JOEL})
-        self.assertEqual(people[NIYA]["sales"]["contacted"], 10, "its own site")
+        self.assertEqual(people[NIYA]["sales"]["contacted"], 10)
         # the team-wide champions and analysis aren't the division's
         self.assertIsNone(data["champion"])
         self.assertIsNone(data["previous_champion"])
@@ -250,5 +240,5 @@ class TestDivisionScoreboard(FrappeTestCase):
 
     def test_everyone_else_sees_the_whole_team_as_before(self):
         _, people = self.board(DEV)
-        self.assertEqual(people[NIYA]["sales"]["contacted"], 99, "the CRM connection")
+        self.assertEqual(people[NIYA]["sales"]["contacted"], 10)
         self.assertIn(JOEL, people)

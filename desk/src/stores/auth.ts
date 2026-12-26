@@ -1,3 +1,4 @@
+import type { CompanyPermissions } from "@/components/layouts/companyFeatures";
 import type { Division } from "@/pages/divisions/divisions";
 import { LOGIN_PAGE, router } from "@/router";
 import { call, createResource } from "frappe-ui";
@@ -52,6 +53,10 @@ export const useAuthStore = defineStore("auth", () => {
   const canSeeTeam: ComputedRef<boolean> = computed(
     () => !!user__.value.can_see_team
   );
+  // sees every meeting and its minutes: the Meetings page opens on the team's
+  const isMeetingsAdmin: ComputedRef<boolean> = computed(
+    () => !!user__.value.is_meetings_admin
+  );
   // the Adoption page: managers and project coordinators (helpdesk.adoption)
   // hands a leaving person's work over (helpdesk.api.employee_handover)
   const canHandOver: ComputedRef<boolean> = computed(
@@ -88,6 +93,10 @@ export const useAuthStore = defineStore("auth", () => {
   );
   const canSeeFinanceReport: ComputedRef<boolean> = computed(
     () => !!user__.value.can_see_finance_report
+  );
+  // the CEO report (docs/ceo-report.md)
+  const canSeeCeoReport: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_ceo_report
   );
   // the Sales Head report (docs/sales-reports.md)
   const canSeeSalesHeadReport: ComputedRef<boolean> = computed(
@@ -151,7 +160,7 @@ export const useAuthStore = defineStore("auth", () => {
     () => !!user__.value.can_use_lead_bank
   );
   // divisions the person may switch to, the active one, and what they may do with them
-  // (docs/divisions.md); the server enforces every one of these
+  // (docs/companies.md); the server enforces every one of these
   const divisions: ComputedRef<Division[]> = computed(
     () => user__.value.divisions || []
   );
@@ -164,11 +173,11 @@ export const useAuthStore = defineStore("auth", () => {
   const canManageDivisions: ComputedRef<boolean> = computed(
     () => !!user__.value.can_manage_divisions
   );
-  // a Super Admin, or a manager of several divisions (divisions.can_switch_division)
+  // a Super Admin, or anyone in several divisions (divisions.can_switch_division)
   const canSwitchDivision: ComputedRef<boolean> = computed(
     () => !!user__.value.can_switch_division
   );
-  // a Division Admin of the active division is a Sales Manager on its ERP site
+  // a Division Admin of the active company is a Sales Manager on the ERP site
   // (divisions.ERP_SALES_ROLES), so they set up its lead departments; a Group Admin isn't
   const isActiveDivisionAdmin: ComputedRef<boolean> = computed(
     () =>
@@ -177,7 +186,7 @@ export const useAuthStore = defineStore("auth", () => {
         "Division Admin"
   );
   // a Division Sales User of the active division works their own and allocated leads and
-  // sees none of the team's figures (docs/divisions.md)
+  // sees none of the team's figures (docs/companies.md)
   const isDivisionSalesUser: ComputedRef<boolean> = computed(
     () =>
       !isSuperAdmin.value &&
@@ -186,6 +195,15 @@ export const useAuthStore = defineStore("auth", () => {
   );
   const canViewDivisionOverview: ComputedRef<boolean> = computed(
     () => !!user__.value.can_view_division_overview
+  );
+  // what the active company's role lets them open and do, by feature (the menu ids of
+  // company_roles.SECTIONS); null when no company role limits them
+  const companyPermissions: ComputedRef<CompanyPermissions | null> = computed(
+    () => user__.value.company_permissions || null
+  );
+  // Settings → Roles & permissions: Super Admins and Company Super Admins
+  const canManageCompanyRoles: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_manage_company_roles
   );
   // where the overview and reports open: the active division when its figures are theirs
   const overviewDivision: ComputedRef<string | null> = computed(
@@ -223,11 +241,6 @@ export const useAuthStore = defineStore("auth", () => {
   const telephonyInstalled: ComputedRef<boolean> = computed(
     () => !!user__.value.telephony_installed
   );
-  // an active agent while TBO Chat sign-in through TBO Support is on
-  const canOpenChat: ComputedRef<boolean> = computed(
-    () => !!user__.value.can_open_chat
-  );
-
   const userId: ComputedRef<string> = computed(() => user__.value.user_id);
   const userImage: ComputedRef<string> = computed(
     () => user__.value.user_image
@@ -309,6 +322,7 @@ export const useAuthStore = defineStore("auth", () => {
     isProjectManager,
     canSeeOverview,
     canSeeTeam,
+    isMeetingsAdmin,
     canSeeAdoption,
     canHandOver,
     canSeeCustomerReport,
@@ -320,6 +334,7 @@ export const useAuthStore = defineStore("auth", () => {
     canSeeHrReport,
     isHrOnboarding,
     canSeeFinanceReport,
+    canSeeCeoReport,
     canSeeSalesHeadReport,
     canSeeProjectReport,
     inContentTeam,
@@ -343,6 +358,8 @@ export const useAuthStore = defineStore("auth", () => {
     isActiveDivisionAdmin,
     isDivisionSalesUser,
     canViewDivisionOverview,
+    companyPermissions,
+    canManageCompanyRoles,
     overviewDivision,
     canAssignSalesTargets,
     canManageSalesTeam,
@@ -351,7 +368,6 @@ export const useAuthStore = defineStore("auth", () => {
     inSales,
     hideTodaysCalls,
     telephonyInstalled,
-    canOpenChat,
     isLoggedIn,
     login,
     reloadUser,

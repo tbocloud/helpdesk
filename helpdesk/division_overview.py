@@ -1,13 +1,13 @@
-"""The division overview and reports: every figure per division, from the records themselves
-(docs/divisions.md, "Overview and reports").
+"""The company overview and reports: every figure per company, from the records themselves
+(docs/companies.md, "Overview and reports"). A company is an `HD Division`, and on the
+ERP site its `erp_company`.
 
 - Hub records (members, projects, tasks, hours) are counted here.
-- Leads come from the reporting copy (`HD CRM Report Lead`) of the division's ERP site,
-  which its source's sync keeps (docs/divisions.md, "ERP sites").
-- Customers and quotations are read from the division's ERP site, at most every
-  `ERP_TTL` seconds; a site that can't answer is named and its figures left out, never
-  shown as zero.
-- Money is in the reporting currency (Settings → Divisions), at each ERP site's rate.
+- Leads come from the reporting copy (`HD CRM Report Lead`) of the ERP site, by the lead's
+  company (docs/companies.md, "Lead reporting").
+- Customers and quotations are read from the ERP site by company, at most every `ERP_TTL`
+  seconds; a site that can't answer is named and its figures left out, never shown as zero.
+- Money is in the reporting currency (Settings → Companies), at each company's rate.
 """
 
 import json
@@ -26,7 +26,7 @@ from frappe.utils import (
     nowdate,
 )
 
-from helpdesk.divisions import DIVISION, MEMBER, overview_divisions
+from helpdesk.divisions import DIVISION, MEMBER, crm_client, overview_divisions
 from helpdesk.integrations.crm.client import CRMError
 
 ERP_TTL = 600
@@ -36,6 +36,9 @@ QUOTATION_PAGE = 500
 QUOTATION_LIMIT = 20000
 WON_QUOTATIONS = ("Ordered", "Partially Ordered")
 LOST_QUOTATIONS = ("Lost", "Expired", "Cancelled")
+# the ERP site's Customer field that names the company a customer is with (a custom field
+# on tbo.teambackoffice.com; ERPNext's Customer has none of its own)
+CUSTOMER_COMPANY_FIELD = "custom_company"
 DONE_TASKS = ("Completed", "Cancelled", "Template")
 WON_LEADS = ("Won", "Converted")
 
@@ -48,14 +51,14 @@ def scope(division: str | None) -> list[str]:
     allowed = overview_divisions()
     if not allowed:
         frappe.throw(
-            _("The division overview is for Super Admins and division managers."),
+            _("The company overview is for Super Admins and company managers."),
             frappe.PermissionError,
         )
     if not division:
         return allowed
     if division not in allowed:
         frappe.throw(
-            _("You can't see the {0} division's figures.").format(division),
+            _("You can't see the {0} company's figures.").format(division),
             frappe.PermissionError,
         )
     return [division]
@@ -82,20 +85,29 @@ def divisions_meta(divisions: list[str]) -> list[dict]:
     rows = frappe.get_all(
         DIVISION,
         filters={"name": ("in", divisions)},
-        fields=["name", "division_name", "country", "currency", "crm_source"],
+        fields=[
+            "name",
+            "division_name",
+            "country",
+            "currency",
+            "erp_company",
+            "exchange_rate",
+        ],
         order_by="division_name asc",
     )
     for row in rows:
-        row.rate = (
-            flt(frappe.db.get_value("HD CRM Source", row.crm_source, "exchange_rate"))
-            if row.crm_source
-            else 0
-        )
+        # a company without its rate set is taken as in the reporting currency
+        row.rate = flt(row.exchange_rate) or 1.0
     return rows
 
 
+def by_company(meta: list[dict]) -> dict[str, str]:
+    """{ERP company: hub company} of the companies that name theirs."""
+    return {d.erp_company: d.name for d in meta if d.erp_company}
+
+
 def division_options() -> list[dict]:
-    """What the division filter offers: every division the person may see."""
+    """What the company filter offers: every company the person may see."""
     return [
         {"name": d.name, "division_name": d.division_name}
         for d in divisions_meta(overview_divisions())
@@ -247,12 +259,12 @@ def productivity(divisions: list[str], start, end) -> list[dict]:
     )
 
 
-# ---------- leads (the ERP sites' reporting copy) ----------
+# ---------- leads (the ERP site's reporting copy) ----------
 
 
 def lead_figures(meta: list[dict], start, end) -> dict[str, dict]:
     """{division: {total, won, lost, open, won_value, by_month: {month: {total, won}}}}"""
-    sources = {d.crm_source: d.name for d in meta if d.crm_source}
+    companies = by_company(meta)
     out = {
         d.name: {
             "total": 0,
@@ -264,27 +276,27 @@ def lead_figures(meta: list[dict], start, end) -> dict[str, dict]:
         }
         for d in meta
     }
-    if not sources:
+    if not companies:
         return out
     lead = frappe.qb.DocType("HD CRM Report Lead")
-    for source, category, month, count, won_value in (
+    for company, category, month, count, won_value in (
         frappe.qb.from_(lead)
         .select(
-            lead.source,
+            lead.company,
             lead.category,
             lead.created_month,
             Count("*"),
             Sum(lead.won_value),
         )
         .where(
-            lead.source.isin(list(sources))
+            lead.company.isin(list(companies))
             & (lead.created_on >= start)
             & (lead.created_on <= end)
         )
-        .groupby(lead.source, lead.category, lead.created_month)
+        .groupby(lead.company, lead.category, lead.created_month)
         .run()
     ):
-        figures = out[sources[source]]
+        figures = out[companies[company]]
         month_figures = figures["by_month"].setdefault(month, {"total": 0, "won": 0})
         figures["total"] += count
         month_figures["total"] += count
@@ -299,19 +311,19 @@ def lead_figures(meta: list[dict], start, end) -> dict[str, dict]:
     return out
 
 
-# ---------- customers and quotations (live from the ERP sites) ----------
+# ---------- customers and quotations (live from the ERP site, by company) ----------
 
 
 def erp_figures(meta: list[dict], start, end) -> dict[str, dict]:
     """{division: {customers, quotations, quotation_value, won, won_value, lost,
-    by_status, by_month, error}}; a division without an ERP site has `error` set."""
+    by_status, by_month, error}}; a company without its ERP company has `error` set."""
     return {d.name: erp_figures_of(d, start, end) for d in meta}
 
 
 def erp_figures_of(division: dict, start, end) -> dict:
-    if not division.crm_source:
-        return {"error": _("No ERP site is linked to this division.")}
-    key = f"{CACHE_PREFIX}:{division.crm_source}:{start}:{end}"
+    if not division.erp_company:
+        return {"error": no_erp_company()}
+    key = f"{CACHE_PREFIX}:{division.erp_company}:{division.rate}:{start}:{end}"
     cached = frappe.cache.get_value(key, expires=True)
     if cached is not None:
         return cached
@@ -324,14 +336,22 @@ def erp_figures_of(division: dict, start, end) -> dict:
     return figures
 
 
+def no_erp_company() -> str:
+    return _(
+        "This company has no ERP company yet. A Super Admin sets it in Settings → Companies."
+    )
+
+
 def read_erp(division: dict, start, end) -> dict:
-    client = frappe.get_doc("HD CRM Source", division.crm_source).client()
+    client = crm_client()
     customers = cint(
         client.call(
             "frappe.client.get_count",
             doctype="Customer",
             # a GET sends its params as a query string: a dict would go as its keys alone
-            filters=json.dumps({"disabled": 0}),
+            filters=json.dumps(
+                {"disabled": 0, CUSTOMER_COMPANY_FIELD: division.erp_company}
+            ),
         )
     )
     figures = {
@@ -346,6 +366,7 @@ def read_erp(division: dict, start, end) -> dict:
         "error": None,
     }
     filters = [
+        ["company", "=", division.erp_company],
         ["transaction_date", ">=", str(start)],
         ["transaction_date", "<=", str(end)],
         ["docstatus", "<", 2],
@@ -387,7 +408,7 @@ def add_quotation(figures: dict, quotation: dict, rate: float):
 
 
 def collect(division: str | None, from_date: str | None, to_date: str | None) -> dict:
-    """Everything the overview and the reports show, per division."""
+    """Everything the overview and the reports show, per company."""
     divisions = scope(division)
     start, end = period(from_date, to_date)
     meta = divisions_meta(divisions)
@@ -529,7 +550,7 @@ def col(key: str, label: str, kind: str = "int") -> dict:
 
 
 def division_col() -> dict:
-    return col("division_name", _("Division"), "text")
+    return col("division_name", _("Company"), "text")
 
 
 def country_col() -> dict:
@@ -575,7 +596,7 @@ def customer_report(data: dict) -> tuple[list, list]:
         country["divisions"] = ", ".join(country["divisions"])
     return [
         country_col(),
-        col("divisions", _("Divisions"), "text"),
+        col("divisions", _("Companies"), "text"),
         col("customers", _("Customers")),
         col("projects", _("Projects")),
         col("active_projects", _("Active projects")),
@@ -686,9 +707,9 @@ def pending_report(data: dict) -> tuple[list, list]:
 
 # key: (title, builder), in the page's order; titles are translated when shown
 REPORTS = {
-    "leads": ("Division-wise leads", lead_report),
+    "leads": ("Company-wise leads", lead_report),
     "customers": ("Country-wise customers", customer_report),
-    "quotations": ("Division-wise quotations", quotation_report),
+    "quotations": ("Company-wise quotations", quotation_report),
     "sales": ("Sales performance", sales_report),
     "projects": ("Project status", project_report),
     "productivity": ("Employee productivity", productivity_report),
@@ -736,17 +757,17 @@ def lead_group(category: str | None) -> str:
 
 
 def lead_status_rows(meta: list[dict], start, end) -> list[dict]:
-    """The divisions' copied leads of the period, counted per division, status, salesperson,
+    """The companies' copied leads of the period, counted per company, status, salesperson,
     lead source and month: few enough rows to filter here, so the filters' choices can be
     every value of the period, not only those left after filtering."""
-    sources = {d.crm_source: d.name for d in meta if d.crm_source}
-    if not sources:
+    companies = by_company(meta)
+    if not companies:
         return []
     lead = frappe.qb.DocType("HD CRM Report Lead")
     rows = (
         frappe.qb.from_(lead)
         .select(
-            lead.source,
+            lead.company,
             lead.category,
             lead.status,
             lead.employee,
@@ -757,12 +778,12 @@ def lead_status_rows(meta: list[dict], start, end) -> list[dict]:
             Sum(lead.won_value).as_("won_value"),
         )
         .where(
-            lead.source.isin(list(sources))
+            lead.company.isin(list(companies))
             & (lead.created_on >= start)
             & (lead.created_on <= end)
         )
         .groupby(
-            lead.source,
+            lead.company,
             lead.category,
             lead.status,
             lead.employee,
@@ -772,7 +793,7 @@ def lead_status_rows(meta: list[dict], start, end) -> list[dict]:
         .run(as_dict=True)
     )
     for row in rows:
-        row.division = sources[row.source]
+        row.division = companies[row.company]
         row.group = lead_group(row.category)
         row.status = row.status or _("No status")
     return rows
@@ -803,8 +824,8 @@ def lead_status(
     employee: str | None = None,
     lead_source: str | None = None,
 ) -> dict:
-    """Every lead status of the divisions' leads created in the period, per division, with
-    the salespeople and lead sources behind them (docs/divisions.md, "Lead status")."""
+    """Every lead status of the companies' leads created in the period, per company, with
+    the salespeople and lead sources behind them (docs/companies.md, "Lead status")."""
     divisions = scope(division)
     start, end = period(from_date, to_date)
     meta = divisions_meta(divisions)
@@ -894,11 +915,9 @@ def lead_status(
                 "name": d.name,
                 "division_name": d.division_name,
                 "country": d.country,
-                "has_site": bool(d.crm_source),
-                "last_synced_on": frappe.db.get_value(
-                    "HD CRM Source", d.crm_source, "last_synced_on"
-                )
-                if d.crm_source
+                "has_site": bool(d.erp_company),
+                "last_synced_on": (lead_copy_health() or {}).get("last_synced_on")
+                if d.erp_company
                 else None,
                 **with_conversion(by_division[d.name]),
             }
@@ -925,7 +944,7 @@ def lead_status(
     }
 
 
-# ---------- the divisions home and a division's dashboard ----------
+# ---------- the companies home and a company's dashboard ----------
 
 RUN_ROLES = ("Group Admin", "Division Admin")
 LIVE_PROJECTS = ("Open", "On hold")
@@ -950,24 +969,19 @@ def admins_of(divisions: list[str]) -> dict[str, list[str]]:
     return out
 
 
-def site_health(meta: list[dict]) -> dict[str, dict]:
-    """{source: its name, last sync and how it went}"""
-    sources = [d.crm_source for d in meta if d.crm_source]
-    if not sources:
-        return {}
-    return {
-        s.name: s
-        for s in frappe.get_all(
-            "HD CRM Source",
-            filters={"name": ("in", sources)},
-            fields=["name", "enabled", "last_synced_on", "last_sync_status"],
-        )
-    }
+def lead_copy_health() -> dict | None:
+    """The lead reporting copy's name, last sync and how it went; None until it is set up."""
+    rows = frappe.get_all(
+        "HD CRM Source",
+        fields=["name", "enabled", "last_synced_on", "last_sync_status"],
+        limit=1,
+    )
+    return rows[0] if rows else None
 
 
 def division_cards(from_date: str | None, to_date: str | None) -> dict:
-    """One card per division the person may see: who runs it, its people, its ERP site's
-    sync, its leads, projects and open work (the Divisions home)."""
+    """One card per company the person may see: who runs it, its people, the lead copy's
+    sync, its leads, projects and open work (the Companies home)."""
     start, end = period(from_date, to_date)
     return {
         "from_date": start,
@@ -985,7 +999,7 @@ def cards_for(divisions: list[str], start, end) -> list[dict]:
         "tasks": task_counts(divisions, start, end),
         "people": people_counts(divisions),
         "admins": admins_of(divisions),
-        "sites": site_health(meta),
+        "site": lead_copy_health(),
     }
     return [division_card(d, figures) for d in meta]
 
@@ -994,12 +1008,13 @@ def division_card(d: dict, figures: dict) -> dict:
     leads = figures["leads"][d.name]
     projects = figures["projects"].get(d.name, {})
     tasks = figures["tasks"][d.name]
-    site = figures["sites"].get(d.crm_source) if d.crm_source else None
+    site = figures["site"] if d.erp_company else None
     return {
         "name": d.name,
         "division_name": d.division_name,
         "country": d.country,
         "currency": d.currency,
+        "erp_company": d.erp_company,
         "admins": figures["admins"].get(d.name, []),
         "people": figures["people"].get(d.name, 0),
         "site": {
@@ -1028,10 +1043,10 @@ def division_card(d: dict, figures: dict) -> dict:
 def division_dashboard(
     division: str, from_date: str | None, to_date: str | None
 ) -> dict:
-    """One division's own dashboard: its card, profile, people with their work and leads,
+    """One company's own dashboard: its card, profile, people with their work and leads,
     teams, departments, live projects and lead statuses."""
     if not division:
-        frappe.throw(_("Pick a division."))
+        frappe.throw(_("Pick a company."))
     scope(division)
     start, end = period(from_date, to_date)
     card = cards_for([division], start, end)[0]
@@ -1050,7 +1065,7 @@ def division_dashboard(
     profile = frappe.db.get_value(
         DIVISION,
         division,
-        ["status", "workspace_url", "time_zone", "language", "crm_source"],
+        ["status", "time_zone", "language", "erp_company"],
         as_dict=True,
     )
     return {
@@ -1088,3 +1103,183 @@ def division_dashboard(
         "lead_groups": {g: leads["kpis"][g.lower()] for g in LEAD_GROUPS},
         "statuses": leads["statuses"],
     }
+
+
+# ---------- sales by company (the Companies page's Sales section) ----------
+
+ACTIVITY_METHOD = "tbo_smart.api.hub_leads.get_sales_activity"
+SALES_CACHE = f"{CACHE_PREFIX}:sales"
+TARGET = "HD Sales Target"
+TOP_PEOPLE = 10
+# summed from each salesperson's activity on the ERP site
+ACTIVITY_SUMS = (
+    "new",
+    "contacted",
+    "calls",
+    "talk_seconds",
+    "meetings_held",
+    "quotations_sent",
+    "won",
+    "won_value",
+    "follow_ups_overdue",
+)
+
+
+def division_sales(from_date: str | None, to_date: str | None, fresh=0) -> dict:
+    """Per company the person may see: the won revenue against its salespeople's won value
+    targets of the period's months and the team's activity (new leads, calls, contacted,
+    follow-ups overdue), from the ERP site's salespeople who are the company's members; and
+    the best salespeople across the companies. Amounts are in each company's currency, and
+    `reporting_*` in the reporting currency at its rate. A site that can't answer is named,
+    never shown as zero. The site's proposal money can't be split by company, so it isn't
+    shown here (docs/companies.md, "Known limits")."""
+    start, end = period(from_date, to_date)
+    meta = divisions_meta(scope(None))
+    names = [d.name for d in meta]
+    targets = won_targets(names, start, end)
+    members = members_of(names)
+    try:
+        activity, error = read_sales(start, end, fresh), None
+    except CRMError as e:
+        activity, error = {}, str(e)
+    rows = [
+        division_sales_row(
+            d, targets.get(d.name, 0.0), activity, members.get(d.name, set()), error
+        )
+        for d in meta
+    ]
+    people = []
+    for row in rows:
+        for person in row.pop("people"):
+            people.append(
+                {
+                    **person,
+                    "division": row["name"],
+                    "division_name": row["division_name"],
+                    "currency": row["currency"],
+                    "reporting_won_value": flt(person["won_value"]) * row["rate"],
+                }
+            )
+    read = [r for r in rows if not r["error"]]
+
+    def total(key: str):
+        return sum(cint(r[key]) for r in read) if read else None
+
+    def reporting(key: str):
+        if not read:
+            return None
+        return flt(sum(flt(r.get(key)) * r["rate"] for r in read), 2)
+
+    return {
+        "from_date": start,
+        "to_date": end,
+        "months": months(start, end),
+        "currency": reporting_currency(),
+        "divisions": rows,
+        "totals": {
+            "won_value": reporting("won_value"),
+            "target": reporting("target"),
+            "won": total("won"),
+            "new": total("new"),
+            "calls": total("calls"),
+            "contacted": total("contacted"),
+            "follow_ups_overdue": total("follow_ups_overdue"),
+        },
+        "top_people": sorted(
+            (p for p in people if flt(p["won_value"]) or cint(p["won"])),
+            key=lambda p: (-p["reporting_won_value"], -cint(p["won"])),
+        )[:TOP_PEOPLE],
+    }
+
+
+def members_of(divisions: list[str]) -> dict[str, set[str]]:
+    """{company: its members' users}"""
+    member = frappe.qb.DocType(MEMBER)
+    out = defaultdict(set)
+    for division, user in (
+        frappe.qb.from_(member)
+        .select(member.parent, member.user)
+        .where((member.parenttype == DIVISION) & member.parent.isin(divisions))
+        .run()
+    ):
+        out[division].add(user)
+    return out
+
+
+def won_targets(divisions: list[str], start, end) -> dict[str, float]:
+    """{company: the won value targets of its members for the months from `start` to
+    `end`, summed}. A person in two companies counts in both."""
+    from helpdesk.sales_targets import criteria_of
+
+    members = defaultdict(set)
+    for division, users in members_of(divisions).items():
+        for user in users:
+            members[user].add(division)
+    if not members:
+        return {}
+    firsts = [getdate(f"{month}-01") for month in months(start, end)]
+    out = defaultdict(float)
+    for name in frappe.get_all(
+        TARGET,
+        filters={"month": ("in", firsts), "employee": ("in", list(members))},
+        pluck="name",
+    ):
+        target = frappe.get_doc(TARGET, name)
+        won = sum(
+            flt(c.get("target"))
+            for c in criteria_of(target)
+            if c.get("measure") == "won_value"
+        )
+        for division in members[target.employee]:
+            out[division] += won
+    return dict(out)
+
+
+def division_sales_row(
+    d: dict, target: float, activity: dict, members: set[str], error: str | None
+) -> dict:
+    row = {
+        "name": d.name,
+        "division_name": d.division_name,
+        "country": d.country,
+        "currency": d.currency,
+        "rate": d.rate,
+        "target": flt(target, 2),
+        "people": [],
+        "error": None,
+        **dict.fromkeys(ACTIVITY_SUMS, 0),
+    }
+    if not d.erp_company:
+        return {**row, "error": no_erp_company()}
+    if error:
+        return {**row, "error": error}
+    # the site's salespeople of every company: this company's are its members
+    people = [p for p in activity.get("people") or [] if p.get("user") in members]
+    for key in ACTIVITY_SUMS:
+        row[key] = sum(cint(p.get(key)) for p in people)
+    row["won_value"] = flt(sum(flt(p.get("won_value")) for p in people), 2)
+    row["people"] = [
+        {
+            "user": p.get("user"),
+            "full_name": p.get("full_name") or p.get("user"),
+            "won_value": flt(p.get("won_value"), 2),
+            **{key: cint(p.get(key)) for key in ("won", "new", "calls")},
+        }
+        for p in people
+    ]
+    return row
+
+
+def read_sales(start, end, fresh) -> dict:
+    """Every salesperson's activity on the ERP site for the period, cached `ERP_TTL`
+    seconds."""
+    key = f"{SALES_CACHE}:{start}:{end}"
+    if not cint(fresh):
+        cached = frappe.cache.get_value(key, expires=True)
+        if cached is not None:
+            return cached
+    activity = (
+        crm_client().call(ACTIVITY_METHOD, from_date=str(start), to_date=str(end)) or {}
+    )
+    frappe.cache.set_value(key, activity, expires_in_sec=ERP_TTL)
+    return activity

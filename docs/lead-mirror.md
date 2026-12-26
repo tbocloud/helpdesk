@@ -23,9 +23,9 @@ telephony, AI, the mobile app and the Lead Bank all work on the ERP's Lead.
 4. **Every save reaches the ERP or tells the person.** A queued save is visible ("Saving…, will
    send when the CRM is back") and a failed one is shown with its reason; none disappears silently.
 
-**Divisions** (docs/divisions.md): the mirror holds only the CRM connection's leads. A person
-whose active division has its own ERP site reads and writes there and never falls back to the
-mirror (`api/leads.read_or_copy`).
+**Companies** (docs/companies.md): the mirror has no company column, so a person working in a
+company (an active company) never falls back to it (`api/leads.read_or_copy`); it is a fallback
+only with no active company.
 
 ## Phases
 
@@ -120,8 +120,9 @@ The ERP is still asked first on every request; nothing changes while it answers.
   source, temperature, industry, state, district, size, product, last call result), the last
   changed first. Any other tab or filter (Follow-up, Call today, Called, segment, an Overview
   number, reply class, Created by me, due dates) is the ERP's to work out, so it stays an error
-  rather than a wrong list. A BD's Mine is the leads they own (the ERP also adds the ones they
-  created; the copy has no column for that).
+  rather than a wrong list. A BD's Mine is the leads they own or are assigned (the ERP also adds
+  the ones they created; the copy has no column for that). The copy keeps closed assignments too,
+  so it can list a lead that has already left My leads on the ERP.
 - **A lead's page** (`lead_copy`): the stored `get_lead` answer with `can_write`, `can_call`,
   `can_remove_numbers` and `can_merge` false and no `allowed_stages`. The page hides Edit and Log
   call; its other parts (documents, AI, WhatsApp) ask the ERP themselves and show their own

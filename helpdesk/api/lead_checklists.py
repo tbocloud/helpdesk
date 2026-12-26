@@ -13,7 +13,7 @@ from frappe.query_builder.functions import Count, IfNull
 from frappe.utils import cint, format_datetime, get_fullname
 
 from helpdesk.api import leads as leads_api
-from helpdesk.divisions import leads_site
+from helpdesk.company_roles import require_record
 from helpdesk.integrations.crm.leads import require_leads
 from helpdesk.lead_checklists import (
     CHECKLISTS,
@@ -90,9 +90,7 @@ def save_lead_checklist(
     doc = (
         frappe.get_doc(DOCTYPE, name)
         if name
-        else frappe.new_doc(DOCTYPE).update(
-            {"lead": lead, "checklist": checklist, "crm_source": leads_site() or None}
-        )
+        else frappe.new_doc(DOCTYPE).update({"lead": lead, "checklist": checklist})
     )
     doc.update(
         {
@@ -105,6 +103,7 @@ def save_lead_checklist(
     doc.flags.round_notes = notes
     if meeting and frappe.db.get_value("HD Meeting", meeting, "lead") == lead:
         doc.flags.round_meeting = meeting
+    require_record(doc)
     # who may fill it in is whoever may open the lead (checked above), not a desk role
     doc.save(ignore_permissions=True)
     return saved_summary(doc)
@@ -186,8 +185,8 @@ def list_lead_checklists(
     filled in or last changed for anyone else."""
     require_leads()
     table = frappe.qb.DocType(DOCTYPE)
-    # each ERP site numbers its leads on its own: another site's are other leads
-    query = frappe.qb.from_(table).where(IfNull(table.crm_source, "") == leads_site())
+    # one filled in on a former country ERP site is for another site's lead of that name
+    query = frappe.qb.from_(table).where(IfNull(table.crm_source, "") == "")
     if not (
         frappe.session.user == "Administrator"
         or MANAGER_ROLES & set(frappe.get_roles())
@@ -236,10 +235,10 @@ def list_lead_checklists(
 
 
 def site_filters(lead: str) -> dict:
-    """The filters for `lead`'s checklists on the person's ERP site: each site numbers
-    its leads on its own, so the same name on another site is another lead."""
-    site = leads_site()
-    return {"lead": lead, "crm_source": site or ("is", "not set")}
+    """The filters for `lead`'s checklists on the ERP site. One with an ERP site
+    (`crm_source`) was filled in on a former country site, whose same-named lead is another
+    lead (docs/companies.md)."""
+    return {"lead": lead, "crm_source": ("is", "not set")}
 
 
 def read_lead(lead: str) -> dict:

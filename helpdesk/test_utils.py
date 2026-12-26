@@ -1951,7 +1951,7 @@ def give_teams_chat(user: str, conversation_id: str | None = None) -> str:
 
 def bot_cards(test_case, conversation: str) -> list[dict]:
     """What the faked TBO Copilot bot (enable_teams_bot) posted in one conversation, a person's
-    chat or a channel: each message's first text and its links."""
+    chat or a channel: each message's text and its links."""
     cards = []
     for method, _url, path, body in test_case.bot_calls:
         if method != "POST" or path != f"/v3/conversations/{conversation}/activities":
@@ -1962,7 +1962,13 @@ def bot_cards(test_case, conversation: str) -> list[dict]:
         content = body["attachments"][0]["content"]
         cards.append(
             {
-                "text": content["body"][0]["text"],
+                # each paragraph and point is its own TextBlock (teams.text_blocks):
+                # read back as one text, a line each
+                "text": "\n".join(
+                    block["text"]
+                    for block in content["body"]
+                    if block.get("type") == "TextBlock"
+                ),
                 "links": [
                     a["url"]
                     for a in content.get("actions") or []
@@ -1995,6 +2001,35 @@ def make_error_log(title: str, at=None, test_case=None):
             "Error Log", doc.name, "creation", at, update_modified=False
         )
     return doc
+
+
+def make_meeting_type(
+    name: str,
+    approver: str | None = None,
+    branches: list[tuple[str, str]] | None = None,
+    duration: int = 30,
+) -> str:
+    """An HD Meeting Type (replaced if it exists) with its `approver` and `branches`,
+    each (branch, approver)."""
+    if frappe.db.exists("HD Meeting Type", name):
+        frappe.db.delete("HD Meeting Type Branch", {"parent": name})
+        frappe.db.delete("HD Meeting Type", name)
+    return (
+        frappe.get_doc(
+            {
+                "doctype": "HD Meeting Type",
+                "meeting_type": name,
+                "default_duration": duration,
+                "approver": approver,
+                "branches": [
+                    {"branch": branch, "approver": user}
+                    for branch, user in branches or []
+                ],
+            }
+        )
+        .insert(ignore_permissions=True)
+        .name
+    )
 
 
 def enable_teams_meetings(**values):
@@ -3092,26 +3127,15 @@ def get_task_comments(task: str, like: str = "%") -> list[str]:
     )
 
 
-CHATWOOT_TEST_SECRET = "test-chatwoot-account-secret"
-CHATWOOT_TEST_BOT_SECRET = "test-chatwoot-bot-secret"
-CHATWOOT_TEST_URL = "https://chat.example.com"
-
-
 def enable_chatwoot_bridge(**values):
-    """Turns on HD Chatwoot Settings with test tokens and both webhook secrets, plus any overrides."""
+    """Turns on HD Chatwoot Settings (the chats' settings; the name is from Chatwoot's time) with
+    the AI answering first, plus any overrides."""
     doc = frappe.get_doc("HD Chatwoot Settings")
     doc.update(
         {
             "enabled": 1,
-            "base_url": CHATWOOT_TEST_URL,
-            "account_id": 1,
-            "api_access_token": "bridge-user-token",
-            "bot_access_token": "ai-bot-token",
-            "webhook_secret": CHATWOOT_TEST_SECRET,
-            "bot_webhook_secret": CHATWOOT_TEST_BOT_SECRET,
             "ai_first_reply": 1,
             "max_ai_replies": 6,
-            "handoff_team_id": 0,
             "default_customer": None,
             **values,
         }
@@ -3121,11 +3145,12 @@ def enable_chatwoot_bridge(**values):
 
 
 def make_chatwoot_payload(event: str, **overrides) -> dict:
-    """A Chatwoot webhook payload shaped like the real one for `event`.
+    """A delivery in the shape (helpdesk/channels/shape.py: Chatwoot's webhook payload, which every
+    part of Messages reads) for `event`.
 
     Overrides: conversation_id, message_id, content, message_type, private,
-    sender_type, attachments, status, labels, name, email, phone, contact_id,
-    channel, inbox_id, hmac_verified, updated_at, account_id.
+    sender_type, attachments, status, name, email, phone, contact_id,
+    channel, inbox_id, hmac_verified, updated_at.
     """
     import time
 
@@ -3136,13 +3161,11 @@ def make_chatwoot_payload(event: str, **overrides) -> dict:
         "phone_number": overrides.get("phone", ""),
         "type": "contact",
     }
-    account = {"id": overrides.get("account_id", 1), "name": "TBO"}
     conversation = {
         "id": overrides.get("conversation_id", 4242),
         "inbox_id": overrides.get("inbox_id", 3),
         "status": overrides.get("status", "pending"),
         "channel": overrides.get("channel", "Channel::WebWidget"),
-        "labels": overrides.get("labels", []),
         "meta": {
             "sender": contact,
             "assignee": None,
@@ -3166,249 +3189,230 @@ def make_chatwoot_payload(event: str, **overrides) -> dict:
             "content_type": "text",
             "private": overrides.get("private", False),
             "attachments": overrides.get("attachments", []),
-            # Chatwoot always says when (epoch seconds); a test that needs it missing pops it
+            # the channel always says when (epoch seconds); a test that needs it missing pops it
             "created_at": overrides.get("created_at", int(time.time())),
-            "account": account,
             "inbox": {"id": conversation["inbox_id"], "name": "Website"},
             "sender": sender,
             "conversation": conversation,
         }
-    return {
-        "event": event,
-        "account": account,
-        "changed_attributes": [],
-        **conversation,
-    }
+    return {"event": event, "changed_attributes": [], **conversation}
 
 
-def chatwoot_signature(body: bytes, timestamp: str, secret: str) -> str:
-    """The X-Chatwoot-Signature header Chatwoot sends: HMAC-SHA256 over "{timestamp}.{body}"."""
-    import hashlib
-    import hmac
+# --- the test channel (phase 36.6b) ---
+# Chatwoot is switched off. A test chat comes in through a test-only channel whose deliveries are
+# already in the shape (`make_chatwoot_payload`), and goes through the pipeline every channel uses:
+# chatwoot_bridge.receive → HD Chatwoot Event → process_event → ChatwootEvent. Its chats are direct
+# rows (the connection of their channel) without an HD Messaging Account, and what TBO Support sends
+# on them is recorded by a ChatRecorder (`use_test_channel`).
 
-    signed = timestamp.encode() + b"." + body
-    return "sha256=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
-
-
-def send_chatwoot_webhook(
-    source: str,
-    payload: dict | None = None,
-    signature: str | None = "sign",
-    timestamp: str | None = None,
-    token: str | None = None,
-    body: bytes | None = None,
-):
-    """Calls helpdesk.api.chatwoot.<source>_webhook with a fake request carrying Chatwoot's headers.
-
-    `signature="sign"` signs the body with the test secret of that webhook; None
-    leaves the signature out. `token` goes in the query string.
-    """
-    import time
-
-    from werkzeug.test import EnvironBuilder
-    from werkzeug.wrappers import Request
-
-    from helpdesk.api.chatwoot import account_webhook, bot_webhook
-
-    body = body if body is not None else json.dumps(payload or {}).encode()
-    timestamp = timestamp or str(int(time.time()))
-    headers = {
-        "X-Chatwoot-Timestamp": timestamp,
-        "X-Chatwoot-Delivery": frappe.generate_hash(length=20),
-    }
-    if signature == "sign":
-        secret = CHATWOOT_TEST_BOT_SECRET if source == "bot" else CHATWOOT_TEST_SECRET
-        headers["X-Chatwoot-Signature"] = chatwoot_signature(body, timestamp, secret)
-    elif signature:
-        headers["X-Chatwoot-Signature"] = signature
-    method = f"helpdesk.api.chatwoot.{source}_webhook"
-    builder = EnvironBuilder(
-        path=f"/api/method/{method}",
-        method="POST",
-        base_url="http://localhost",
-        headers=headers,
-        data=body,
-        content_type="application/json",
-        query_string={"token": token} if token else None,
-    )
-    previous = getattr(frappe.local, "request", None)
-    frappe.local.request = Request(builder.get_environ())
-    try:
-        return bot_webhook() if source == "bot" else account_webhook()
-    finally:
-        frappe.local.request = previous
+# a test chat's connection, by its channel
+TEST_CHANNEL_CONNECTIONS = {
+    "Channel::WebWidget": "Website",
+    "Channel::Whatsapp": "WhatsApp",
+    "Channel::FacebookPage": "Messenger",
+    "Channel::Instagram": "Instagram",
+}
+# HD Chatwoot Event's source for a test delivery: any of its options; the delivery itself says it
+# is the test channel's
+TEST_CHANNEL_SOURCE = "website"
+SHAPED = "test-channel"
 
 
-class FakeChatwootAPI:
-    """Stands in for `requests.request` in helpdesk.chatwoot_bridge: records every call and answers like Chatwoot.
+class ChatRecorder:
+    """What TBO Support sends on the test channel's chats, in order: each call is {"kind": text,
+    files, template, note or status, "conversation", "text", "as_ai", "files", "template",
+    "status"}. `fail = True`: the channel takes nothing, and each send answers None with `error`
+    as the sender's last_error."""
 
-    GET .../messages returns `messages`; every POST returns a new message id.
-    `fail=True` answers everything with HTTP 500. `answers` maps "METHOD url-suffix"
-    (e.g. "GET /agents") to the JSON to answer with, or to None for HTTP 500.
-    """
-
-    def __init__(
-        self,
-        messages: list[dict] | None = None,
-        fail: bool = False,
-        answers: dict | None = None,
-    ):
-        self.messages = messages or []
-        self.fail = fail
-        self.answers = answers or {}
+    def __init__(self):
         self.calls = []
-
-    def __call__(self, method, url, json=None, headers=None, timeout=None, **kwargs):
-        from unittest.mock import MagicMock
-
-        self.calls.append(
-            {
-                "method": method,
-                "url": url,
-                # a message with files comes as a multipart form: its fields read like a body
-                "body": json or kwargs.get("data") or {},
-                "files": [name for _field, (name, *_rest) in kwargs.get("files") or []],
-                "token": (headers or {}).get("Api-Access-Token"),
-            }
-        )
-        response = MagicMock()
-        # the last matching key wins, so a later override beats a default
-        answer = next(
-            (
-                (value,)
-                for key, value in reversed(list(self.answers.items()))
-                if key.split(" ", 1)[0] == method and url.endswith(key.split(" ", 1)[1])
-            ),
-            None,
-        )
-        if self.fail or (answer and answer[0] is None):
-            response.status_code = 500
-            response.text = "Internal Server Error"
-            return response
-        response.status_code = 200
-        if answer:
-            response.json.return_value = answer[0]
-        elif method == "GET":
-            response.json.return_value = {"payload": self.messages}
-        else:
-            response.json.return_value = {"id": 900000 + len(self.calls)}
-        return response
-
-    def calls_to(self, suffix: str, method: str = "POST") -> list[dict]:
-        return [
-            c for c in self.calls if c["method"] == method and c["url"].endswith(suffix)
-        ]
+        self.fail = False
+        self.error = "The test channel refused it."
 
     def posted(self, private: bool | None = None) -> list[str]:
-        """Contents of the messages posted, optionally only private notes (True) or public ones (False)."""
-
-        def is_private(value) -> bool:
-            # JSON sends True/False; a multipart form, "true"/"false"
-            return value is True or str(value).lower() in ("true", "1")
-
+        """The texts sent, in order: messages to the customer (False), notes (True), or both."""
         return [
-            c["body"].get("content")
-            for c in self.calls_to("/messages")
-            if private is None or is_private(c["body"].get("private")) == private
+            c["text"]
+            for c in self.calls
+            if c["kind"] != "status"
+            and (private is None or (c["kind"] == "note") == private)
         ]
 
+    def messages(self) -> list[dict]:
+        """Every message sent or noted, in order (no status changes)."""
+        return [c for c in self.calls if c["kind"] != "status"]
+
     def statuses(self) -> list[str]:
-        """The statuses the bridge toggled conversations to, in order."""
-        return [c["body"].get("status") for c in self.calls_to("/toggle_status")]
+        """The statuses the bridge set its chats to, in order."""
+        return [c["status"] for c in self.calls if c["kind"] == "status"]
+
+    def sent(self, kind: str | None = None) -> list[dict]:
+        return [c for c in self.calls if kind is None or c["kind"] == kind]
 
 
-CHATWOOT_TEST_PLATFORM_TOKEN = "test-chatwoot-platform-token"
-CHATWOOT_TEST_SIGN_IN = f"{CHATWOOT_TEST_URL}/app/login?email=x&sso_auth_token=one-time"
+class RecordingSender(DirectSender):
+    """The test channel's sender: each call recorded on the test's ChatRecorder, each message
+    answered as a direct channel answers (our number, the channel's id)."""
+
+    recorder: ChatRecorder = ChatRecorder()
+
+    def __init__(self, connection: str = ""):
+        super().__init__(None)
+        self.connection = connection
+
+    def record(self, chat, kind: str, **values):
+        RecordingSender.recorder.calls.append(
+            {"kind": kind, "conversation": chat.row.get("name"), **values}
+        )
+
+    def deliver(self, chat, text, files=None, template=None):
+        recorder = RecordingSender.recorder
+        if recorder.fail:
+            self.last_error = recorder.error
+            return None
+        return {"channel_message_id": f"test.{frappe.generate_hash(length=16)}"}
+
+    def send_text(self, chat, text: str, as_ai: bool = False):
+        self.record(chat, "text", text=text, as_ai=as_ai)
+        return super().send_text(chat, text, as_ai=as_ai)
+
+    def send_files(self, chat, text: str, files):
+        self.record(chat, "files", text=text, files=[f[0] for f in files])
+        return super().send_files(chat, text, files)
+
+    def send_template(self, chat, content: str, template: dict):
+        self.record(chat, "template", text=content, template=template)
+        return super().send_template(chat, content, template)
+
+    def note(self, chat, text: str, files=None):
+        self.record(chat, "note", text=text, files=[f[0] for f in files or []])
+        return super().note(chat, text, files)
+
+    def set_status(self, chat, status: str, as_ai: bool = False):
+        self.record(chat, "status", status=status, as_ai=as_ai)
+        return super().set_status(chat, status, as_ai=as_ai)
 
 
-def enable_chatwoot_sso(**values):
-    """Turns on sign-in through TBO Support (HD Chatwoot Settings) with the bridge's test
-    settings and a test Platform App token, plus any overrides."""
-    return enable_chatwoot_bridge(
-        **{
-            "sso_enabled": 1,
-            "platform_api_token": CHATWOOT_TEST_PLATFORM_TOKEN,
-            "sso_create_users": 1,
-            "sso_default_role": "agent",
-            "sso_managers_as_admins": 1,
-            **values,
+def is_test_chat(row) -> bool:
+    return bool(row) and (
+        row.get("connection") in TEST_CHANNEL_CONNECTIONS.values()
+        and not row.get("messaging_account")
+    )
+
+
+class ShapeAdapter:
+    """The test channel's webhook: one delivery in the shape is one event. Its chat's row is made
+    first, as a direct channel's adapter makes it (`direct.open_conversation`). A logged delivery
+    that isn't the test channel's goes to the real adapter of its source (`fallback`)."""
+
+    source = TEST_CHANNEL_SOURCE
+
+    def __init__(self, fallback=None):
+        self.fallback = fallback
+
+    def verify(self, raw, headers, token=None):
+        pass
+
+    def deliveries(self, raw: bytes) -> list[dict]:
+        payload = json.loads(raw)
+        event = str(payload.get("event") or "")
+        return [
+            frappe._dict(
+                event=event,
+                key=shape_event_key(event, payload),
+                conversation_id=shape_conversation_number(event, payload),
+                payload={SHAPED: payload},
+            )
+        ]
+
+    def to_shape(self, event: str, payload: dict) -> list:
+        if SHAPED not in payload:
+            return self.fallback().to_shape(event, payload)
+        shaped = payload[SHAPED]
+        make_shaped_chat(event, shaped)
+        return [(event, shaped)]
+
+
+def shape_conversation_number(event: str, payload: dict) -> int:
+    details = payload.get("conversation") if event.startswith("message_") else payload
+    return int((details or {}).get("id") or 0)
+
+
+def shape_event_key(event: str, payload: dict) -> str:
+    """The same delivery twice has the same key, as a channel's retry has."""
+    if event == "message_created":
+        return f"test:message:{payload.get('id')}"
+    if event == "message_updated":
+        return f"test:message_status:{payload.get('id')}:{payload.get('status')}"
+    stamp = payload.get("updated_at") or payload.get("timestamp")
+    return f"test:{event}:{shape_conversation_number(event, payload)}:{stamp}"
+
+
+def make_shaped_chat(event: str, payload: dict):
+    """The chat's row, when it has none yet: a direct row of its channel's connection."""
+    from helpdesk.chatwoot_bridge import STATUSES
+
+    number = shape_conversation_number(event, payload)
+    if not number or frappe.db.exists(
+        "HD Chat Conversation", {"conversation_id": number}
+    ):
+        return
+    details = payload.get("conversation") if event.startswith("message_") else payload
+    details = details or {}
+    channel = details.get("channel") or "Channel::WebWidget"
+    frappe.get_doc(
+        {
+            "doctype": "HD Chat Conversation",
+            "conversation_id": number,
+            "connection": TEST_CHANNEL_CONNECTIONS.get(channel, "Website"),
+            "channel": channel,
+            "inbox_id": int(details.get("inbox_id") or 0) or None,
+            "status": STATUSES.get(str(details.get("status") or ""), "Pending"),
         }
-    )
+    ).insert(ignore_permissions=True)
 
 
-def fake_chatwoot_platform(
-    test_case,
-    agents: list[dict] | None = None,
-    chat_user_id: int = 501,
-    answers: dict | None = None,
-):
-    """Patches Chatwoot for TBO Chat sign-in and returns the FakeChatwootAPI.
+def use_test_channel(test_case) -> ChatRecorder:
+    """The test channel for this test: its deliveries are read by ShapeAdapter, and its
+    chats send through RecordingSender. Returns the test's ChatRecorder."""
+    from helpdesk import channels
 
-    The account has `agents` ({id, email, role}); creating a user answers with
-    `chat_user_id`, and its one-time link is CHATWOOT_TEST_SIGN_IN. `answers`
-    overrides any route, e.g. {"GET /login": None} for an HTTP 500.
-    """
-    api = FakeChatwootAPI(
-        answers={
-            "GET /agents": agents or [],
-            "POST /platform/api/v1/users": {"id": chat_user_id},
-            f"GET /users/{chat_user_id}/login": {"url": CHATWOOT_TEST_SIGN_IN},
-            **(answers or {}),
-        }
-    )
-    request = patch("helpdesk.chatwoot_bridge.requests.request", api)
-    request.start()
-    test_case.addCleanup(request.stop)
-    return api
+    real_adapter, real_sender = channels.adapter_for, channels.sender_for
+
+    def adapter_for(source):
+        return ShapeAdapter(fallback=lambda: real_adapter(source))
+
+    def sender_for(chat):
+        if is_test_chat(chat.row):
+            return RecordingSender(chat.row.get("connection"))
+        return real_sender(chat)
+
+    for name, value in (("adapter_for", adapter_for), ("sender_for", sender_for)):
+        patcher = patch.object(channels, name, value)
+        patcher.start()
+        test_case.addCleanup(patcher.stop)
+    RecordingSender.recorder = ChatRecorder()
+    return RecordingSender.recorder
 
 
-def open_tbo_chat(user: str, referer: str | None = None, **query) -> dict:
-    """Calls helpdesk.api.chatwoot_sso.login as `user` (or "Guest") in a GET request
-    carrying `referer` and the `query` arguments, and returns what it answered:
-    frappe.local.response, a redirect or a page."""
-    from werkzeug.test import EnvironBuilder
-    from werkzeug.wrappers import Request
+def send_chat_event(payload: dict) -> dict:
+    """One delivery of the test channel (`use_test_channel`), in the shape."""
+    from helpdesk import chatwoot_bridge
 
-    from helpdesk import chatwoot_sso
-    from helpdesk.api.chatwoot_sso import login
-
-    builder = EnvironBuilder(
-        path=chatwoot_sso.LOGIN_PATH,
-        base_url="http://localhost",
-        headers={"Referer": referer} if referer else None,
-        query_string=query or None,
-    )
-    previous = (getattr(frappe.local, "request", None), frappe.local.form_dict)
-    frappe.local.request = Request(builder.get_environ())
-    frappe.local.response = frappe._dict({"docs": []})
-    frappe.set_user(user)
-    # after set_user, which empties form_dict
-    frappe.local.form_dict = frappe._dict(query)
-    try:
-        login()
-    finally:
-        frappe.set_user("Administrator")
-        frappe.local.request, frappe.local.form_dict = previous
-    return dict(frappe.local.response)
-
-
-def reset_chat_sign_in_limit(user: str):
-    """Forgets `user`'s recent TBO Chat sign-ins, so the per-user limit and the
-    signed-out check start afresh."""
-    from helpdesk import chatwoot_sso
-
-    frappe.cache.delete(frappe.cache.make_key(f"chatwoot-sso:{user}"))
-    frappe.cache.delete_value(chatwoot_sso.opened_key(user))
+    return chatwoot_bridge.receive(ShapeAdapter(), json.dumps(payload).encode(), {})
 
 
 def make_chat_conversation(conversation_id: int, **values):
-    """Creates an HD Chat Conversation row for `conversation_id` (Open, website chat) with any overrides."""
+    """Creates an HD Chat Conversation row for `conversation_id` (Open, website chat, on the test
+    channel) with any overrides."""
+    channel = values.get("channel", "Channel::WebWidget")
     return frappe.get_doc(
         {
             "doctype": "HD Chat Conversation",
             "conversation_id": conversation_id,
             "status": "Open",
-            "channel": "Channel::WebWidget",
+            "channel": channel,
+            "connection": TEST_CHANNEL_CONNECTIONS.get(channel, "Website"),
             "contact_name": "Anita Rao",
             **values,
         }
@@ -4097,6 +4101,19 @@ def make_timesheet(
     ).insert(ignore_permissions=True)
 
 
+def make_amc_agreement_template(name: str, body: str, is_default: int = 0):
+    """Creates an HD AMC Agreement Template: an AMC agreement's wording, with
+    placeholders such as {{ customer_name }}."""
+    return frappe.get_doc(
+        {
+            "doctype": "HD AMC Agreement Template",
+            "template_name": name,
+            "body": body,
+            "is_default": is_default,
+        }
+    ).insert(ignore_permissions=True)
+
+
 def make_support_contract(customer: str, start_date, end_date, **kwargs):
     """Creates an Active HD Support Contract for `customer`: 10 hours a month,
     alert at 80%, no roll-over, unless overridden."""
@@ -4131,6 +4148,8 @@ class FakeCRM:
         self.failing = set(failing)
         # (email, role) for each sales role given on the CRM site
         self.role_calls: list[tuple[str, str]] = []
+        # (email, ERP company) for each User Permission on Company given on the site
+        self.company_calls: list[tuple[str, str]] = []
         # False: Frappe CRM is gone from the CRM site, so there's no CRM Organization
         self.has_crm_organizations = True
         # an Exception reading ERPNext Customers raises, as the CRM site would
@@ -4248,6 +4267,13 @@ class FakeCRM:
     def add_role(self, email, role):
         self.role_calls.append((email, role))
         self.users[email]["roles"].append({"role": role})
+
+    def add_company_permission(self, email, company):
+        if (email, company) not in self.company_calls:
+            self.company_calls.append((email, company))
+
+    def remove_company_permission(self, email, company):
+        self.company_calls.append((email, f"-{company}"))
 
     def remove_role(self, email, user, role):
         # like the CRM site: the roles sent (those read into `user`, minus `role`) replace them
@@ -4929,10 +4955,8 @@ def fake_pdf_renderer():
 
     stack = ExitStack()
     stack.enter_context(
-        patch(
-            "helpdesk.helpdesk.doctype.hd_project_signoff.hd_project_signoff.shutil.which",
-            return_value="/usr/bin/wkhtmltopdf",
-        )
+        # helpdesk.utils.document_file looks it up when it runs
+        patch("shutil.which", return_value="/usr/bin/wkhtmltopdf")
     )
     stack.enter_context(patch("frappe.utils.pdf.get_pdf", return_value=blank_pdf()))
     return stack
@@ -6976,7 +7000,6 @@ def prospect_run(name: str = "PR-0001", **fields) -> dict:
     }
 
 
-WHATSAPP_INBOX = 9
 WHATSAPP_LEAD_PHONE = "+919847012345"
 
 
@@ -6994,12 +7017,15 @@ def whatsapp_template_row(**fields) -> dict:
     }
 
 
-def enable_whatsapp_outreach(templates: list[dict] | None = None, **values):
-    """TBO Chat on with WhatsApp inbox 9, automatic sending on, country code 91 and the given
-    templates (default: tbo_intro); `values` override any settings field."""
+def enable_whatsapp_outreach(
+    whatsapp_inbox_id: int, templates: list[dict] | None = None, **values
+):
+    """TBO Chat on with outreach from the WhatsApp account whose inbox is `whatsapp_inbox_id`,
+    automatic sending on, country code 91 and the given templates (default: tbo_intro); `values`
+    override any settings field."""
     return enable_chatwoot_bridge(
         **{
-            "whatsapp_inbox_id": WHATSAPP_INBOX,
+            "whatsapp_inbox_id": whatsapp_inbox_id,
             "whatsapp_country_code": "91",
             "whatsapp_auto_send": 1,
             "whatsapp_templates": [whatsapp_template_row()]
@@ -7027,22 +7053,6 @@ def whatsapp_queue_row(name: str = "OUT-00001", **fields) -> dict:
         "window_open": False,
         **fields,
     }
-
-
-def make_whatsapp_payload(event: str = "message_created", **overrides) -> dict:
-    """A Chatwoot webhook payload for the WhatsApp inbox (id 9) from the lead's number. A
-    `status` makes it a delivery receipt (message_updated, an outgoing message)."""
-    status = overrides.pop("status", None)
-    overrides.setdefault("inbox_id", WHATSAPP_INBOX)
-    overrides.setdefault("phone", WHATSAPP_LEAD_PHONE)
-    overrides.setdefault("channel", "Channel::Whatsapp")
-    if status:
-        overrides.setdefault("message_type", "outgoing")
-        overrides.setdefault("sender_type", "user")
-    payload = make_chatwoot_payload(event, **overrides)
-    if status:
-        payload["status"] = status
-    return payload
 
 
 def outreach_message(name: str = "OUT-00001", **fields) -> dict:
@@ -7448,10 +7458,10 @@ class FakeLeadERP:
 
 
 class FakeCRMSite:
-    """In-memory stand-in for the ERPNext site an HD CRM Source reads (CRMClient's
-    get_page, doctype_fields, logged_user, users_with_roles and call). Leads keep
-    the fields they are given; each change moves the site's clock a second, so `modified`
-    orders them. `users` are its desk users, added with `add_user`."""
+    """In-memory stand-in for the ERP site the lead reporting setup (HD CRM Source) reads
+    (CRMClient's get_page, doctype_fields, logged_user and call). Leads keep the fields
+    they are given; each change moves the site's clock a second, so `modified` orders
+    them."""
 
     LEAD_FIELDS = (
         ("company", "Link"),
@@ -7473,7 +7483,6 @@ class FakeCRMSite:
         self.clock = datetime(2031, 3, 4, 5, 6, 7)
         self.down = False
         self.pages: list[dict] = []
-        self.users: dict[str, dict] = {}
 
     def tick(self) -> str:
         self.clock += timedelta(seconds=1)
@@ -7488,19 +7497,6 @@ class FakeCRMSite:
 
     def remove(self, name: str):
         self.leads.pop(name, None)
-
-    def add_user(self, email: str, *roles: str, enabled: bool = True):
-        """Adds or replaces a desk user of the site with these roles."""
-        self.users[email] = {
-            "email": email,
-            "full_name": email.split("@")[0].title(),
-            "enabled": int(enabled),
-            "roles": sorted(roles),
-        }
-
-    def users_with_roles(self):
-        self.check()
-        return [dict(user) for user in self.users.values()]
 
     def check(self):
         if self.down:
@@ -7547,18 +7543,32 @@ class FakeCRMSite:
         raise AssertionError(f"FakeCRMSite has no method {method}")
 
 
+def set_crm_connection():
+    """Points Settings → CRM at a fake ERP site (a URL and key; nothing is called), when
+    it has none: the lead reporting setup reads that connection. Read from the table, as a
+    cached value can outlive a test's rollback."""
+    stored = dict(
+        frappe.db.sql(
+            "select field, value from tabSingles where doctype = 'HD CRM Settings'"
+            " and field in ('site_url', 'api_key')"
+        )
+    )
+    if not stored.get("site_url"):
+        frappe.db.set_single_value("HD CRM Settings", "site_url", "https://erp.example")
+    if not stored.get("api_key"):
+        frappe.db.set_single_value("HD CRM Settings", "api_key", "key")
+    frappe.clear_document_cache("HD CRM Settings", "HD CRM Settings")
+
+
 def make_crm_source(name: str = "Test Source", **values):
-    """Creates an ERP site's data source with its own (fake) connection, mapped to
-    FakeCRMSite's lead fields, statuses New → Open, Won, Lost and Converted mapped, in INR.
-    `values` override any field, e.g. a status_map."""
+    """Creates the lead reporting setup (the one HD CRM Source, on the CRM connection, which
+    `set_crm_connection` fills when empty), mapped to FakeCRMSite's lead fields, statuses
+    New → Open, Won, Lost and Converted mapped. `values` override any field."""
+    set_crm_connection()
     doc = frappe.get_doc(
         {
             "doctype": "HD CRM Source",
             "source_name": name,
-            "site_url": f"https://{frappe.scrub(name)}.example",
-            "api_key": "key",
-            "api_secret": "secret",
-            "currency": "INR",
             "company_field": "company",
             "branch_field": "branch",
             "department_field": "department",
@@ -7645,14 +7655,52 @@ def fill_crm_site(site: FakeCRMSite, today):
     )
 
 
+def delete_companies():
+    """Deletes every company (HD Division) with its members and roles."""
+    for table in (
+        "HD Division",
+        "HD Division Member",
+        "HD Company Role",
+        "HD Company Role Permission",
+    ):
+        frappe.db.delete(table)
+
+
+def company_role_named(division: str, role_name: str) -> str | None:
+    """The HD Company Role of `division` called `role_name`, e.g. "Employee"."""
+    return frappe.db.get_value(
+        "HD Company Role", {"division": division, "role_name": role_name}
+    )
+
+
+def give_company_role(division: str, user: str, role_name: str):
+    """Gives `user`, a member of `division`, its company role called `role_name` (e.g.
+    "Presales Executive") and saves the company, so their job roles follow."""
+    doc = frappe.get_doc("HD Division", division)
+    row = next(m for m in doc.members if m.user == user)
+    row.company_role = company_role_named(division, role_name)
+    doc.save(ignore_permissions=True)
+
+
+def company_member(division: str, user: str):
+    """`user`'s row in `division`: its company rule (`role`) and `company_role`."""
+    return frappe.db.get_value(
+        "HD Division Member",
+        {"parent": division, "user": user},
+        ["role", "company_role"],
+        as_dict=True,
+    )
+
+
 def make_division(
     code: str,
     name: str | None = None,
     members: list[tuple[str, str]] | None = None,
     **values,
 ):
-    """Creates an active division (docs/divisions.md) with `members` as (user, role) pairs,
-    e.g. ("ann@example.com", "Division Admin"). `values` override any field."""
+    """Creates an active company (an HD Division, docs/companies.md) with `members` as
+    (user, role) pairs, e.g. ("ann@example.com", "Division Admin"); its ERP company is
+    "ERP <code>" unless `values` say otherwise. `values` override any field."""
     doc = frappe.get_doc(
         {
             "doctype": "HD Division",
@@ -7660,12 +7708,55 @@ def make_division(
             "division_name": name or code,
             "country": "India",
             "currency": "INR",
+            "erp_company": f"ERP {code}",
             "members": [{"user": u, "role": r} for u, r in members or []],
             **values,
         }
     )
     doc.insert(ignore_permissions=True)
     return doc
+
+
+def make_old_crm_source(
+    name: str,
+    site_url: str = "",
+    use_crm_connection: int = 0,
+    enabled: int = 1,
+    leads: int = 0,
+):
+    """Writes an HD CRM Source as one was before companies were on one ERP site (its own
+    `site_url`, or `use_crm_connection`, in the columns the table keeps), skipping the
+    validation that now allows one, with a status mapping row and `leads` copied leads: for
+    the companies_on_one_erp_site patch."""
+    frappe.get_doc(
+        {
+            "doctype": "HD CRM Source",
+            "name": name,
+            "source_name": name,
+            "enabled": enabled,
+            "lead_doctype": "Lead",
+            "status_field": "status",
+            "created_field": "creation",
+            "sync_cursor": "2026-12-01 00:00:00",
+        }
+    ).db_insert()
+    frappe.get_doc(
+        {
+            "doctype": "HD CRM Status Map",
+            "parent": name,
+            "parenttype": "HD CRM Source",
+            "parentfield": "status_map",
+            "status": "Won",
+            "category": "Won",
+        }
+    ).db_insert()
+    frappe.db.sql(
+        "update `tabHD CRM Source` set site_url = %s, use_crm_connection = %s"
+        " where name = %s",
+        (site_url, use_crm_connection, name),
+    )
+    for i in range(leads):
+        make_report_lead(name, f"CRM-LEAD-{i:04}", "Won", "Won")
 
 
 def make_report_lead(
@@ -7676,9 +7767,10 @@ def make_report_lead(
     created_on=None,
     **values,
 ):
-    """Writes one lead of the reporting copy (`HD CRM Report Lead`) of `source`'s ERP site
-    as its sync would, without a site: `values` set the other columns (employee,
-    lead_source, expected_revenue, won_value, ...)."""
+    """Writes one lead of the reporting copy (`HD CRM Report Lead`) as `source`'s sync
+    would, without a site: `values` set the other columns (company, which names the hub
+    company it counts for by its ERP company; employee, lead_source, expected_revenue,
+    won_value, ...)."""
     created_on = getdate(created_on or nowdate())
     doc = frappe.get_doc(
         {
@@ -7698,22 +7790,24 @@ def make_report_lead(
 
 
 class FakeERPSales:
-    """In-memory stand-in for a division's ERP site as the division overview reads it:
-    the count of its enabled Customers and its Quotations (CRMClient's call and get_page).
-    `down` makes every read fail as an unreachable site would."""
+    """In-memory stand-in for the ERP site as the company overview reads it: the count of
+    each company's enabled Customers and its Quotations (CRMClient's call and get_page).
+    `customers` is {ERP company: count}. `down` makes every read fail as an unreachable
+    site would."""
 
-    def __init__(self, customers: int = 0):
-        self.customers = customers
+    def __init__(self, customers: dict[str, int] | None = None):
+        self.customers = customers or {}
         self.quotations: list[dict] = []
         self.down = False
 
-    def add_quotation(self, status: str, value: float, transaction_date):
+    def add_quotation(self, status: str, value: float, transaction_date, company: str):
         self.quotations.append(
             {
                 "name": f"QTN-{len(self.quotations) + 1}",
                 "status": status,
                 "base_grand_total": value,
                 "transaction_date": str(transaction_date),
+                "company": company,
             }
         )
 
@@ -7726,7 +7820,10 @@ class FakeERPSales:
     def call(self, method, post=False, **params):
         self.check()
         if method == "frappe.client.get_count" and params.get("doctype") == "Customer":
-            return self.customers
+            from helpdesk.division_overview import CUSTOMER_COMPANY_FIELD
+
+            filters = json.loads(params["filters"])
+            return self.customers.get(filters[CUSTOMER_COMPANY_FIELD], 0)
         raise AssertionError(f"FakeERPSales has no method {method}")
 
     def get_page(
@@ -7741,6 +7838,7 @@ class FakeERPSales:
             if bounds.get(("transaction_date", ">="), "")
             <= q["transaction_date"]
             <= bounds.get(("transaction_date", "<="), "9999")
+            and q["company"] == bounds.get(("company", "="))
         ]
         return rows[start : start + page_length]
 
@@ -7807,10 +7905,15 @@ class FakeWeeklyLeadERP:
         return {">=": have >= value, "<": have < value, "=": have == value}[operator]
 
 
-def weekly_report_lead(name: str, company: str, **fields) -> dict:
-    """A Lead on FakeWeeklyLeadERP, with the template's fields empty unless given."""
+def weekly_report_lead(
+    name: str, company: str, erp_company: str = "ERP KSA", **fields
+) -> dict:
+    """A Lead on FakeWeeklyLeadERP of `company` (its company name), on the ERP site's
+    `erp_company` (`make_division`'s for KSA by default), with the template's fields empty
+    unless given."""
     return {
         "name": name,
+        "company": erp_company,
         "company_name": company,
         "lead_owner": None,
         "modified": "2026-11-24 10:00:00",
@@ -8543,6 +8646,127 @@ def make_hrms_journey_rows(today) -> dict[str, list[dict]]:
     }
 
 
+def make_hrms_recruitment_rows(
+    first, recruiter: str, other: str
+) -> dict[str, list[dict]]:
+    """HRMS recruitment on the ERP site for the month starting `first` and the one before,
+    for FakeCRM.hr_rows:
+    - Vacancies: Developer (2 posts, open since before last month), QA (1 post, posted
+      this month) and Support (closed last month).
+    - This month: Asha (Developer, a Referral, recorded by `recruiter`) interviewed and
+      cleared 10:00–10:30; Ben (QA, from the Website, recorded by `other`) with an
+      interview pending; Chen offered (accepted) and joined.
+    - Last month: Chen (Developer, recorded by `recruiter`) applied and cleared an
+      interview."""
+    from frappe.utils import add_days, getdate
+
+    first = getdate(first)
+    earlier = add_days(first, -5)
+
+    def applicant(name, who, opening, source, status, on, owner):
+        return {
+            "name": name,
+            "applicant_name": who,
+            "job_title": opening,
+            "designation": None,
+            "status": status,
+            "source": source,
+            "creation": f"{on} 11:00:00",
+            "owner": owner,
+        }
+
+    def interview(name, applicant, on, status, owner, times=(None, None)):
+        return {
+            "name": name,
+            "job_applicant": applicant,
+            "job_opening": None,
+            "interview_round": "Technical",
+            "scheduled_on": on,
+            "from_time": times[0],
+            "to_time": times[1],
+            "status": status,
+            "owner": owner,
+        }
+
+    return {
+        "Job Opening": [
+            {
+                "name": "REC-DEV",
+                "job_title": "Developer",
+                "department": "Delivery",
+                "status": "Open",
+                "planned_vacancies": 2,
+                "posted_on": add_days(first, -40),
+            },
+            {
+                "name": "REC-QA",
+                "job_title": "QA",
+                "department": "Delivery",
+                "status": "Open",
+                "planned_vacancies": 1,
+                "posted_on": first,
+            },
+            {
+                "name": "REC-SUP",
+                "job_title": "Support",
+                "department": "Support",
+                "status": "Closed",
+                "planned_vacancies": 1,
+                "posted_on": add_days(first, -60),
+                "closed_on": earlier,
+            },
+        ],
+        "Job Applicant": [
+            applicant(
+                "APP-ASHA", "Asha", "REC-DEV", "Referral", "Open", first, recruiter
+            ),
+            applicant("APP-BEN", "Ben", "REC-QA", "Website", "Open", first, other),
+            applicant(
+                "APP-CHEN",
+                "Chen",
+                "REC-DEV",
+                "Referral",
+                "Accepted",
+                earlier,
+                recruiter,
+            ),
+        ],
+        "Interview": [
+            interview(
+                "INT-ASHA",
+                "APP-ASHA",
+                first,
+                "Cleared",
+                recruiter,
+                ("10:00:00", "10:30:00"),
+            ),
+            interview("INT-BEN", "APP-BEN", first, "Pending", other),
+            interview("INT-CHEN", "APP-CHEN", earlier, "Cleared", recruiter),
+        ],
+        "Job Offer": [
+            {
+                "name": "OFF-CHEN",
+                "job_applicant": "APP-CHEN",
+                "applicant_name": "Chen",
+                "designation": "Developer",
+                "status": "Accepted",
+                "offer_date": first,
+                "owner": recruiter,
+            }
+        ],
+        "Employee": [
+            {
+                "name": "EMP-CHEN",
+                "employee_name": "Chen",
+                "designation": "Developer",
+                "department": "Delivery",
+                "date_of_joining": first,
+                "job_applicant": "APP-CHEN",
+            }
+        ],
+    }
+
+
 def make_project_finance(hub_project: str, amount: float, paid: float, due) -> dict:
     """What TBO Smart's hub_reports.get_project_finance answers: `hub_project` is a Fixed
     project worth `amount` with one invoice for all of it, `paid` of it received and the
@@ -8578,3 +8802,14 @@ def make_project_finance(hub_project: str, amount: float, paid: float, due) -> d
             }
         },
     }
+
+
+def frappe_16_controller_check(doc, ptype, user=None, debug=False) -> bool:
+    """Frappe 16's `has_controller_permissions`, for tests on Frappe 15: every has_permission
+    hook of the doctype and of "*" is asked, and any falsy answer (None too) refuses."""
+    hooks = frappe.get_hooks("has_permission")
+    methods = hooks.get(doc.doctype, []) + hooks.get("*", [])
+    return all(
+        frappe.call(method, doc=doc, ptype=ptype, user=user)
+        for method in reversed(methods)
+    )

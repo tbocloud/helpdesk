@@ -1,13 +1,7 @@
 import { useAuthStore } from "@/stores/auth";
 import type { DropdownOption } from "@/types";
 import { useClipboard } from "@vueuse/core";
-import {
-  FeatherIcon,
-  call,
-  dayjsLocal,
-  toast,
-  useFileUpload,
-} from "frappe-ui";
+import { FeatherIcon, call, dayjsLocal, toast, useFileUpload } from "frappe-ui";
 import { h, ref } from "vue";
 import sanitizeHtml from "sanitize-html";
 import zod from "zod";
@@ -845,7 +839,19 @@ export function hasPermission() {
 export function errorText(err: unknown, fallback: string): string {
   if (!err) return "";
   const e = err as { messages?: string[]; message?: string };
-  return e.messages?.length ? e.messages.join(" ") : e.message || fallback;
+  const text = e.messages?.length
+    ? e.messages.join(" ")
+    : e.message || fallback;
+  return plainText(text);
+}
+
+/** A server message as the words it shows: the server bolds names (`frappe.bold`), but
+ * forms print the message as text, where the tags would show. DOMParser runs no script. */
+export function plainText(html: string): string {
+  if (!/[<&]/.test(html)) return html;
+  return (
+    new DOMParser().parseFromString(html, "text/html").body.textContent || ""
+  );
 }
 
 export function getErrorMessage(

@@ -3,7 +3,7 @@
     :title="__('Agents')"
     :description="
       __(
-        'The people of your division and their role in it. Change a role in Divisions → People.'
+        'The people of your company and their role in it. Change a role in Companies → People.'
       )
     "
   >
@@ -25,7 +25,7 @@
           v-model="picked"
           type="select"
           class="w-48"
-          :aria-label="__('Division')"
+          :aria-label="__('Company')"
           :options="
             divisions.map((d) => ({ label: d.division_name, value: d.name }))
           "
@@ -36,13 +36,13 @@
     <template #content>
       <SettingsList
         :items="shown"
-        :label="__('Agents of the division')"
+        :label="__('Agents of the company')"
         row-key="user"
         :loading="agents.loading"
         :error="agents.error"
         :filtered="Boolean(search)"
         :empty-icon="AgentIcon"
-        :empty-title="__('No one in this division yet')"
+        :empty-title="__('No one in this company yet')"
         :empty-message="__('Invite the people who work in it.')"
         @retry="agents.reload()"
         @clear-filters="search = ''"
@@ -64,7 +64,7 @@
               <TaskyBadge v-if="!agent.is_active" :label="__('Inactive')" />
             </template>
             <template #actions>
-              <span class="text-sm text-ink-gray-7">{{ __(agent.role) }}</span>
+              <span class="text-sm text-ink-gray-7">{{ agent.role_name }}</span>
             </template>
           </SettingsListItem>
         </template>

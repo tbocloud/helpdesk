@@ -70,17 +70,23 @@ scheduler_events = {
             # the async stand-up: drafts, the reminder and the summaries (docs/standup.md)
             "helpdesk.standup.run",
             "helpdesk.helpdesk.doctype.hd_meeting.hd_meeting.sync_with_outlook",
+            # a Teams meeting's MOM drafted by AI from its transcript (docs/meeting-ai-minutes.md)
+            "helpdesk.meeting_ai_minutes.draft_minutes",
             # Copilot fix approvals: remind the approver, then hand to a senior
             "helpdesk.copilot.approvals.remind_and_escalate",
             # action approvals (Press, AWS, repairs): remind, escalate, expire (Phase 18)
             "helpdesk.copilot.actions.remind_and_escalate",
-            # each ERP site whose sync interval has passed (docs/divisions.md, "ERP sites")
+            # each ERP site whose sync interval has passed (docs/companies.md, "ERP sites")
             "helpdesk.crm_dashboard.sync.sync_due_sources",
         ],
         # mid-morning: the one reminder for a sign-off unanswered for two working days
         # (docs/project-signoff.md, Reminders)
         "30 10 * * *": [
             "helpdesk.helpdesk.doctype.hd_project_signoff.hd_project_signoff.send_signoff_reminders",
+        ],
+        # each salesperson's target, achieved, pending and days left (docs/sales-targets.md)
+        "30 10 1,11,21 * *": [
+            "helpdesk.sales_motivation.send_motivation_mails",
         ],
         "*/5 * * * *": [
             # the watcher's heartbeat: the Infrastructure people hear when it goes quiet (Phase 18)
@@ -213,9 +219,13 @@ scheduler_events = {
         "helpdesk.helpdesk.doctype.hd_github_delivery.hd_github_delivery.clear_old_deliveries",
         "helpdesk.helpdesk.doctype.hd_chatwoot_event.hd_chatwoot_event.clear_old_events",
         "helpdesk.support_contracts.send_support_hours_alerts",
+        # a week and a day before an AMC contract ends (Settings → Tasks → AMC)
+        "helpdesk.amc.send_amc_expiry_reminders",
         "helpdesk.helpdesk.doctype.hd_recurring_task.hd_recurring_task.create_recurring_tasks",
         # nightly: the lead copy against the ERP's index of every lead
         "helpdesk.lead_mirror.check_drift",
+        # each company's rate to the reporting currency, from the ERP site (docs/companies.md)
+        "helpdesk.helpdesk.doctype.hd_division.hd_division.update_exchange_rates",
         # nightly: every lead of every ERP site, which drops deleted ones
         "helpdesk.crm_dashboard.sync.full_sync_all",
         # nightly: each client's Facebook and Instagram reach (docs/meta-insights.md)
@@ -290,12 +300,9 @@ doctype_js = {
 }
 
 doc_events = {
-    # a disabled user keeps no OAuth tokens (helpdesk/offboarding.py) and leaves TBO Chat
+    # a disabled user keeps no OAuth tokens (helpdesk/offboarding.py)
     "User": {
-        "on_update": [
-            "helpdesk.offboarding.revoke_tokens_of_disabled_user",
-            "helpdesk.chatwoot_sso.on_user_update",
-        ],
+        "on_update": "helpdesk.offboarding.revoke_tokens_of_disabled_user",
     },
     "Project": {
         # content tasks made before the customer had a content project join it
@@ -315,6 +322,8 @@ doc_events = {
             "helpdesk.copilot.people.on_ticket_assigned",
             # a Messages chat given to someone: a Teams notice (docs/messages.md, "Teams notices")
             "helpdesk.messages_notices.on_todo_insert",
+            # a task or ticket no project places takes its assignee's company (docs/companies.md)
+            "helpdesk.divisions.follow_assignee",
         ],
         # In progress and Overview reload when a task changes hands
         "on_update": "helpdesk.tasky.api.notify_task_assignment",
@@ -322,15 +331,10 @@ doc_events = {
     "File": {
         "after_insert": "helpdesk.storage.s3.after_insert",
     },
-    # a new or re-activated agent gets their TBO CRM user (helpdesk/integrations/crm);
-    # a deactivated one leaves TBO Chat (helpdesk/chatwoot_sso.py)
+    # a new or re-activated agent gets their TBO CRM user (helpdesk/integrations/crm)
     "HD Agent": {
         "after_insert": "helpdesk.integrations.crm.users.on_agent_change",
-        "on_trash": "helpdesk.chatwoot_sso.on_agent_trash",
-        "on_update": [
-            "helpdesk.integrations.crm.users.on_agent_change",
-            "helpdesk.chatwoot_sso.on_agent_update",
-        ],
+        "on_update": "helpdesk.integrations.crm.users.on_agent_change",
     },
     "Assignment Rule": {
         "on_trash": "helpdesk.extends.assignment_rule.on_assignment_rule_trash",
@@ -437,6 +441,8 @@ doc_events = {
 
 # For List View
 permission_query_conditions = {
+    # their own records only, where the company role says so (docs/companies.md)
+    "*": "helpdesk.company_roles.record_query",
     "HD Ticket": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.permission_query",
     "HD Saved Reply": "helpdesk.helpdesk.doctype.hd_saved_reply.hd_saved_reply.permission_query",
     "HD Customer": "helpdesk.helpdesk.doctype.hd_customer.hd_customer.permission_query",
@@ -457,6 +463,7 @@ permission_query_conditions = {
 }
 
 has_permission = {
+    "*": "helpdesk.company_roles.record_has_permission",
     "HD Ticket": "helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.has_permission",
     "HD Saved Reply": "helpdesk.helpdesk.doctype.hd_saved_reply.hd_saved_reply.has_permission",
     "HD Customer": "helpdesk.helpdesk.doctype.hd_customer.hd_customer.has_permission",

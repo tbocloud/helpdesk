@@ -4,6 +4,7 @@ import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.permissions import add_permission, update_permission_property
 
+from helpdesk.amc import ensure_amc_defaults
 from helpdesk.api.customization import (
     ensure_ticket_type as ensure_customization_ticket_type,
 )
@@ -94,6 +95,7 @@ def after_install():
     ensure_intake_defaults()
     ensure_copilot_roles_and_users()
     ensure_inbox_purposes()
+    ensure_amc_defaults()
     # phase 36.2: the numbers of direct chats and messages (helpdesk/channels); a sequence is DDL,
     # which commits, so it comes last with the index
     ensure_chat_numbers()
@@ -431,7 +433,7 @@ def get_custom_fields():
                 "set_only_once": 1,
             },
             # a division admin's invite: the person joins this division with this role
-            # when they accept (docs/divisions.md, "Agents of a division")
+            # when they accept (docs/companies.md, "Agents of a division")
             {
                 "fieldname": "division",
                 "label": "Division",

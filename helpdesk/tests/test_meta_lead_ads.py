@@ -13,6 +13,7 @@ from helpdesk.test_utils import (
     enable_meta_lead_ads,
     hold_commits,
     leadgen_payload,
+    make_division,
     make_meta_connection,
     make_project,
     meta_refusal,
@@ -139,6 +140,13 @@ class TestMakingTheLead(LeadAdsCase):
         super().setUp()
         self.receive()
 
+    def test_the_lead_goes_to_the_projects_company_on_the_erp_site(self):
+        make_division("KSAD", "KSA")
+        frappe.db.set_value("Project", self.project, "division", "KSAD")
+        erp = FakeERP()
+        self.process(erp)
+        self.assertEqual(erp.params("create_lead")["erp_company"], "ERP KSAD")
+
     def test_a_new_lead_is_made_as_the_settings_person_with_the_answers_as_a_note(self):
         erp = FakeERP()
         doc = self.process(erp)
@@ -167,7 +175,7 @@ class TestMakingTheLead(LeadAdsCase):
             },
         )
         self.assertEqual(create["acting_user"], LEAD_USER)
-        self.assertIsNone(create["site_division"])
+        self.assertIsNone(create["erp_company"], "a project without a company")
         note = erp.params("add_note")
         self.assertEqual(note["name"], "CRM-LEAD-0001")
         self.assertIn(
@@ -218,12 +226,6 @@ class TestMakingTheLead(LeadAdsCase):
 
         doc = self.process(FakeERP(create=refuse))
         self.assertEqual((doc.status, doc.error), ("Duplicate", refusal))
-
-    def test_the_projects_division_picks_the_erp_site(self):
-        frappe.db.set_value("Project", self.project, "division", "DIV-KSA")
-        erp = FakeERP()
-        self.process(erp)
-        self.assertEqual(erp.params("create_lead")["site_division"], "DIV-KSA")
 
     def test_an_erp_refusal_fails_the_lead_and_the_hourly_job_tries_again(self):
         def down(data):

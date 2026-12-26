@@ -24,7 +24,12 @@ numbers in `helpdesk/api/meta_insights.py` (`build_report`), the calendar number
 `/content/client-report`; the old `/content/reach` and `/content/report` redirect there),
 with the types, periods and account notices in `pages/content/socialReport.ts`, the client,
 period, report, **Sync now** and PDF in `pages/content/useSocialReport.ts`, and
-`components/SocialReportFilters.vue` and `components/MetaAccountNotices.vue`.
+`components/SocialReportFilters.vue` and `components/MetaAccountNotices.vue`. The Instagram
+and Facebook part (summary, the five numbers, the charts, the audience, the top posts) is
+`components/MetaInsights.vue` and its definitions `components/MetaDefinitions.vue`. The
+report's body (notices, highlights, Meta, content calendar, definitions) is
+`components/ClientReportBody.vue`, which the Digital Marketing monthly report also shows
+for its picked client; its PDF carries the same slides (`client_slides`).
 Tests: `helpdesk/tests/test_client_report.py`, `helpdesk/tests/test_meta_insights.py`.
 
 The Digital Marketing Head's **Monthly report** ([dm-monthly-report.md](dm-monthly-report.md))
@@ -121,7 +126,8 @@ built on `scored_posts` and `summarise`, the same rules as the Performance page)
 ## The PDF
 
 **Download PDF** sends `client_report.export_pdf(customer, from_date, to_date)` (the same
-check as the page): a 16:9 **slide deck** on the company letterhead (`client_deck`, through
+check as the page): a 16:9 **slide deck** on the company letterhead (`client_deck`, which
+adds `client_slides` to a deck with `client_heads`' running head and foot, through
 `report_slides.send_deck`, as the other reports' downloads), at presentation size
 (`Deck(large=True)`: 18px body, 48px figures). Owner's feedback, 2026-12-15: the A4 page's
 type was hard to read and the client report should look like a presentation. Every word is

@@ -477,6 +477,19 @@ class TestProposals(FrappeTestCase):
             ],
         )
 
+    def test_a_quotation_shown_as_the_proposal_is_sent_outside_too(self):
+        self.crm.lead_answers["mark_sent_outside"] = {"steps": [], "next": None}
+        proposals_api.mark_sent_outside(
+            "CRM-LEAD-1", "Quote.pdf", "JVBERi0=", document_type="Quotation"
+        )
+        with self.assertRaises(frappe.ValidationError):
+            proposals_api.mark_sent_outside(
+                "CRM-LEAD-1", "a.pdf", "JVBERi0=", document_type="BRD"
+            )
+        calls = [c for c in self.crm.lead_calls if c[0] == "mark_sent_outside"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][2]["document_type"], "Quotation")
+
     def test_the_erp_sites_reason_for_a_refused_skip_reaches_the_page(self):
         self.crm.lead_answers["skip_steps"] = LeadsError(
             "BRD is Sent. It can't be skipped, only revised."

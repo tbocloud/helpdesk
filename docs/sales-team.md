@@ -7,6 +7,10 @@ A Sales Head sees the people on the sales team and manages them on **Sales team*
 (Sales → Team, `/helpdesk/sales-team`): adds an agent to the team, changes which sales roles
 they hold, or removes them from the team.
 
+> **Company members** (docs/companies.md, "Job roles", 2026-12-22): their Presales Executive
+> and Sales Employee come from their company role, so changing those here is refused for them
+> (`sales_team.keep_company_job_roles`); Sales User, which the CRM gives too, still changes here.
+
 ## Who
 
 | Role | What they get |
@@ -22,6 +26,9 @@ Every enabled user holding one of the team roles (`TEAM_ROLES` in `helpdesk/sale
 | `Sales User` | Leads and Today's calls; is given sales targets (docs/sales-targets.md). |
 | `Presales Executive` | Is given sales targets; no Today's calls. |
 | `Sales Employee` | The Sales department wall: the sales screens only, no tasks, projects or tickets (docs/departments.md). |
+
+The Leads page's salesperson filter and owner pickers offer these people, of the active company
+only (`salespeople`, docs/companies.md).
 
 Administrator and Guest are never listed. Sales Heads and Sales Managers are not team members
 unless they also hold a team role; a Sales Head can't give those manager roles here.

@@ -1,9 +1,9 @@
 <template>
   <div class="flex h-full flex-col">
     <LayoutHeader
-      :title="__('Division reports')"
+      :title="__('Company reports')"
       :subtitle="
-        __('Pick a report, a division and a period; export it as Excel or PDF.')
+        __('Pick a report, a company and a period; export it as Excel or PDF.')
       "
     >
       <template #right-header>
@@ -29,7 +29,7 @@
           :title="__('These reports aren\'t for you')"
           :message="
             __(
-              'They are for Super Admins and the managers of a division. Ask a Super Admin if you need them.'
+              'They are for Super Admins and the managers of a company. Ask a Super Admin if you need them.'
             )
           "
         />
@@ -152,9 +152,7 @@
               class="py-10"
               :icon="LucideFileSearch"
               :title="__('Nothing to report')"
-              :message="
-                __('There are no records for this division and period.')
-              "
+              :message="__('There are no records for this company and period.')"
             />
             <div
               v-else
@@ -247,7 +245,7 @@ import DivisionFilters from "./DivisionFilters.vue";
 import { OVERVIEW_API, reportCell, type Report } from "./divisions";
 import { useDivisionFilters } from "./useDivisionFilters";
 
-usePageMeta(() => ({ title: __("Division reports") }));
+usePageMeta(() => ({ title: __("Company reports") }));
 
 const route = useRoute();
 const router = useRouter();

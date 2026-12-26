@@ -1,11 +1,10 @@
-"""WhatsApp through TBO Chat: Settings → TBO Chat → WhatsApp, and the lead page's reply box
+"""WhatsApp outreach: Settings → TBO Chat → WhatsApp outreach, and the lead page's reply box
 (docs/whatsapp-outreach.md). The sending itself is `helpdesk/whatsapp_outreach.py`."""
 
 import frappe
 from frappe import _
 
 from helpdesk import whatsapp_outreach
-from helpdesk.api.chatwoot_sso import check_admin
 from helpdesk.integrations.crm.leads import call, require_leads
 
 SETTINGS = whatsapp_outreach.SETTINGS
@@ -22,6 +21,15 @@ PLAIN_FIELDS = ("whatsapp_inbox_id", "whatsapp_country_code", "whatsapp_auto_sen
 MAX_TEXT_CHARS = 4000
 
 
+def check_admin():
+    # only_for is skipped in tests, so check the roles directly
+    if "System Manager" not in frappe.get_roles():
+        frappe.throw(
+            _("Only System Managers can change TBO Chat settings."),
+            frappe.PermissionError,
+        )
+
+
 def settings_payload(doc) -> dict:
     return {
         "settings": {f: doc.get(f) for f in PLAIN_FIELDS},
@@ -29,7 +37,6 @@ def settings_payload(doc) -> dict:
             {f: row.get(f) for f in TEMPLATE_FIELDS} for row in doc.whatsapp_templates
         ],
         "connected": whatsapp_outreach.inbox_ready(doc),
-        "chat_configured": bool(doc.enabled and doc.base_url),
     }
 
 
@@ -60,8 +67,8 @@ def save_settings(values: dict | str, templates: list | str | None = None) -> di
 
 @frappe.whitelist(methods=["POST"])
 def sync_templates() -> dict:
-    """Reads the approved templates of the WhatsApp inbox from TBO Chat. Also the way to
-    check the connection: it says in words what is missing."""
+    """Reads the WhatsApp account's approved templates from Meta. Also the way to check the
+    connection: it says in words what is missing."""
     check_admin()
     try:
         counts = whatsapp_outreach.sync_templates()
@@ -86,7 +93,7 @@ def reply(lead: str, text: str | None = None, template: str | None = None) -> di
     settings = whatsapp_outreach.get_settings()
     if not whatsapp_outreach.inbox_ready(settings):
         frappe.throw(
-            _("WhatsApp isn't connected to TBO Chat yet. Use Open WhatsApp instead.")
+            _("WhatsApp isn't connected to TBO Support yet. Use Open WhatsApp instead.")
         )
     state = call("get_lead_whatsapp", api=ERP_API, lead=lead)
     if not state.get("can_write"):

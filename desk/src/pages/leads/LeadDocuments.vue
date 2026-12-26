@@ -76,7 +76,18 @@
             <LucideCircleCheck class="size-4" aria-hidden="true" />
           </template>
         </Button>
+        <!-- its file already attached: looked at, not made again -->
         <Button
+          v-if="nextAttached"
+          :label="__('View {0}', nextAttached.label)"
+          @click="viewFiles(nextAttached)"
+        >
+          <template #prefix>
+            <LucideEye class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
+        <Button
+          v-else
           variant="solid"
           :label="chain.next.label"
           :loading="busy"
@@ -194,7 +205,11 @@
             class="flex min-w-0 flex-col gap-1"
           >
             <TaskyBadge
-              :label="step.status_label || __('Skipped')"
+              :label="
+                attached(step) && step.implicit
+                  ? __('File attached')
+                  : step.status_label || __('Skipped')
+              "
               :tone="
                 acceptedOutside(step)
                   ? proposalTone('Accepted')
@@ -233,9 +248,17 @@
           </span>
           <span v-else class="flex min-w-0 flex-wrap items-center gap-1.5">
             <TaskyBadge
-              :label="step.status_label || __('Not started')"
+              :label="
+                attached(step) && !step.status
+                  ? __('File attached')
+                  : step.status_label || __('Not started')
+              "
               :tone="
-                step.status ? proposalTone(step.status as ProposalStatus) : 'neutral'
+                attached(step) && !step.status
+                  ? 'info'
+                  : step.status
+                  ? proposalTone(step.status as ProposalStatus)
+                  : 'neutral'
               "
             />
             <span
@@ -245,6 +268,23 @@
             >
           </span>
         </component>
+        <!-- the document's files (Attach file…, a proposal sent outside): looked at here -->
+        <button
+          v-if="filesFor(step).length"
+          type="button"
+          class="absolute bottom-1.5 right-1.5 inline-flex min-h-[28px] items-center gap-1 rounded-full border border-outline-gray-2 bg-surface-base px-2 text-xs font-medium text-ink-gray-8 hover:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+          :aria-label="
+            __(
+              'View {0} file(s) of {1}',
+              String(filesFor(step).length),
+              step.label
+            )
+          "
+          @click="viewFiles(step)"
+        >
+          <LucideEye class="size-3.5" aria-hidden="true" />
+          {{ filesFor(step).length }}
+        </button>
         <!-- over the card, not in it: a link can't hold a button. The wrapper carries the
              position because Dropdown doesn't pass its class to its root -->
         <div v-if="menuFor(step).length" class="absolute right-1 top-1">
@@ -321,10 +361,27 @@
         </div>
       </form>
     </Dialog>
+    <!-- a file for a document (a signed agreement, the client's copy): kept on the lead -->
+    <input
+      ref="attachInput"
+      type="file"
+      class="hidden"
+      :accept="LEAD_FILE_ACCEPT"
+      multiple
+      @change="attachPicked"
+    />
+    <LeadFilesDialog
+      v-model:open="viewing.open"
+      :lead-id="leadId"
+      :title="viewing.title"
+      :files="viewing.step ? filesFor(viewing.step) : []"
+      :prefix="viewing.step ? `${viewing.step.label} - ` : ''"
+      @removed="filesChanged"
+    />
     <ProposalSentOutsideDialog
       v-model:open="sentOutsideOpen"
       :lead-id="leadId"
-      @saved="emit('changed')"
+      @saved="sentOutsideSaved"
     />
     <ProposalAcceptedDialog
       v-model:open="accepting.open"
@@ -355,6 +412,7 @@ import { signoffStatusMeta } from "@/pages/tasky/signoffMeta";
 import { useDocumentVisibility, useIntervalFn } from "@vueuse/core";
 import {
   Button,
+  call,
   createResource,
   Dialog,
   Dropdown,
@@ -368,12 +426,15 @@ import LucideArrowRight from "~icons/lucide/arrow-right";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideCircleMinus from "~icons/lucide/circle-minus";
 import LucideEllipsis from "~icons/lucide/ellipsis";
+import LucideEye from "~icons/lucide/eye";
 import LucideLock from "~icons/lucide/lock";
 import LucideDownload from "~icons/lucide/download";
 import LucidePaperclip from "~icons/lucide/paperclip";
 import LucidePlus from "~icons/lucide/plus";
 import LucideSend from "~icons/lucide/send";
-import { leadFileUrl } from "./leadFiles";
+import { attachable, LEAD_FILE_ACCEPT, leadFileUrl } from "./leadFiles";
+import { readBase64 } from "./place";
+import LeadFilesDialog, { type ViewedFile } from "./LeadFilesDialog.vue";
 import ProposalAcceptedDialog from "./ProposalAcceptedDialog.vue";
 import ProposalSentOutsideDialog from "./ProposalSentOutsideDialog.vue";
 import {
@@ -395,6 +456,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** a step skipped or brought back: the lead's chain is read again */
   changed: [];
+  /** files attached to a document: the lead's Attachments are read again */
+  attached: [];
 }>();
 const router = useRouter();
 const authStore = useAuthStore();
@@ -619,11 +682,32 @@ function createStep(step: DocumentStep) {
 }
 
 function menuFor(step: DocumentStep) {
+  const view = filesFor(step).length
+    ? [
+        {
+          label: __("View files ({0})", String(filesFor(step).length)),
+          icon: "eye",
+          onClick: () => viewFiles(step),
+        },
+      ]
+    : [];
+  return [...view, ...writeMenu(step)];
+}
+
+function writeMenu(step: DocumentStep) {
   if (props.chain?.blocked || !props.canWrite) return [];
   if (lockDelivery.value && isDelivery(step)) return [];
   const actions = step.actions ?? [];
   const options = [];
-  if (actions.includes("create") && !isNext(step))
+  // not once its file is attached, or once it went outside the system with one: it is done
+  // by hand (Undo sent outside to make it here after all)
+  if (
+    actions.includes("create") &&
+    !isNext(step) &&
+    !attached(step) &&
+    !sentOutside(step) &&
+    !acceptedOutside(step)
+  )
     options.push({
       label:
         step.document_type === "Proposal"
@@ -641,14 +725,23 @@ function menuFor(step: DocumentStep) {
     });
   // the same people and the same refusals as a skip (the ERP site decides); an older TBO
   // Smart offers it as the proposal's skip, a newer one as send_outside (never skipped)
-  if (
-    actions.includes("send_outside") ||
-    (actions.includes("skip") && step.document_type === "Proposal")
-  )
+  // a document's file (the signed proposal or agreement, the client's copy) goes to the
+  // lead's Attachments, named after the document; a proposal not sent yet is marked sent
+  // with it (attachPicked), where the ERP site allows that
+  // a proposal whose file was attached before it could be marked sent: marked now
+  if (unsentProposal(step) && attached(step))
     options.push({
-      label: __("Sent outside the system…"),
+      label: __("Mark sent with the attached file"),
       icon: "send",
-      onClick: () => (sentOutsideOpen.value = true),
+      onClick: () => markSentWithAttached(step),
+    });
+  if (!NOT_DOCUMENTS.includes(step.document_type))
+    options.push({
+      label: unsentProposal(step)
+        ? __("Attach the sent proposal…")
+        : __("Attach file…"),
+      icon: "paperclip",
+      onClick: () => pickAttachment(step),
     });
   if (actions.includes("skip"))
     options.push({
@@ -667,6 +760,201 @@ function menuFor(step: DocumentStep) {
         }),
     });
   return options;
+}
+
+// the steps that are no document of their own: the project and its UAT sign-off
+const NOT_DOCUMENTS = ["Project", "UAT"];
+
+// the lead's files, to show each document's own: those attached to it ("<document> - …")
+// and the file a proposal was sent outside with
+const leadFiles = createResource({
+  url: "helpdesk.api.leads.get_lead_files",
+  makeParams: () => ({ lead: props.leadId }),
+  onError() {},
+});
+watch(
+  () => props.leadId,
+  () => leadFiles.reload(),
+  { immediate: true }
+);
+function filesFor(step: DocumentStep): ViewedFile[] {
+  if (NOT_DOCUMENTS.includes(step.document_type)) return [];
+  const all = (leadFiles.data?.files ?? []) as ViewedFile[];
+  const own = all.filter((f) => f.file_name.startsWith(`${step.label} - `));
+  const sent = step.skipped?.file && step.skipped.file_name;
+  if (sent && !own.some((f) => f.name === step.skipped!.file))
+    own.unshift({
+      name: step.skipped!.file as string,
+      file_name: step.skipped!.file_name as string,
+      // removing the file the proposal went with sets it back (Undo sent outside)
+      can_delete: (step.actions ?? []).includes("bring_back"),
+      brings_back: step.document_type,
+    });
+  return own;
+}
+const viewing = reactive<{
+  open: boolean;
+  title: string;
+  step: DocumentStep | null;
+}>({ open: false, title: "", step: null });
+/** Files attached to the document itself ("<document> - …"; not a sent-outside record). */
+function attached(step: DocumentStep) {
+  if (NOT_DOCUMENTS.includes(step.document_type) || step.name) return false;
+  const all = (leadFiles.data?.files ?? []) as ViewedFile[];
+  return all.some((f) => f.file_name.startsWith(`${step.label} - `));
+}
+/** A proposal not with the client yet (none made, or a draft): attaching its file marks it
+ *  sent outside the system, so it shows Sent and the lead moves to Proposal Sent. */
+// sent outside the system with their file (TBO Smart's document_steps.SENDS_OUTSIDE): the
+// proposal, and the quotation a department shows as its proposal
+const SENDS_OUTSIDE: string[] = ["Proposal", "Quotation"];
+function unsentProposal(step: DocumentStep) {
+  return (
+    SENDS_OUTSIDE.includes(step.document_type) &&
+    !step.done &&
+    // Not used: the documents started further on (an older TBO Smart marks the proposal so,
+    // sometimes with a skip record)
+    (step.implicit ||
+      (!step.skipped && (!step.status || step.status === "Draft")))
+  );
+}
+// the next document's file already attached: its Create gives way to View
+const nextAttached = computed(() => {
+  const next = props.chain?.next;
+  if (!next || !["create", "create_proposal"].includes(next.action))
+    return null;
+  const step = props.chain?.steps.find(
+    (s) => s.document_type === next.document_type
+  );
+  return step && attached(step) ? step : null;
+});
+/** A file removed: this box and the lead's Attachments read the files again. */
+function filesChanged(_file?: string, undone?: boolean) {
+  leadFiles.reload();
+  emit("attached");
+  if (undone) emit("changed");
+}
+/** The proposal recorded as sent with its file: the chain (now Sent) and the files again. */
+function sentOutsideSaved() {
+  leadFiles.reload();
+  emit("changed");
+  emit("attached");
+}
+function viewFiles(step: DocumentStep) {
+  Object.assign(viewing, {
+    open: true,
+    step,
+    title: __("{0}: attached files", step.label),
+  });
+}
+const attachInput = ref<HTMLInputElement | null>(null);
+const attachFor = ref<DocumentStep | null>(null);
+function pickAttachment(step: DocumentStep) {
+  attachFor.value = step;
+  attachInput.value?.click();
+}
+/** The picked files on the lead, each named "<document> - <file>", one after another. */
+async function attachPicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = "";
+  const step = attachFor.value;
+  if (!step || !files.length) return;
+  const refused = files.filter((f) => !attachable(f));
+  for (const file of refused)
+    toast.error(
+      __(
+        "{0} can't be attached: use a PDF, Office file, image or ZIP of at most 10 MB.",
+        file.name
+      )
+    );
+  let added = 0;
+  let sent = false;
+  for (const file of files.filter(attachable)) {
+    // the first file of a proposal not sent yet: recorded as the proposal that went
+    if (!sent && unsentProposal(step)) {
+      try {
+        await call("helpdesk.api.proposals.mark_sent_outside", {
+          lead: props.leadId,
+          filename: file.name,
+          content: await readBase64(file),
+          document_type: step.document_type,
+        });
+        sent = true;
+        added++;
+        continue;
+      } catch (e) {
+        // the ERP site said no (who may, or the proposal's state): kept as a plain file
+        toast.error(
+          errorText(e, __("Couldn't mark the proposal as sent.")) +
+            " " +
+            __("The file is attached without changing its status.")
+        );
+      }
+    }
+    try {
+      await call("helpdesk.api.leads.upload_lead_file", {
+        lead: props.leadId,
+        filename: `${step.label} - ${file.name}`.slice(0, 140),
+        content: await readBase64(file),
+      });
+      added++;
+    } catch (e) {
+      toast.error(errorText(e, __("Couldn't attach {0}.", file.name)));
+    }
+  }
+  if (!added) return;
+  leadFiles.reload();
+  if (sent) {
+    toast.success(__("Proposal marked as sent"));
+    emit("changed");
+    emit("attached");
+    return;
+  }
+  toast.success(
+    added === 1
+      ? __("1 file attached to the lead ({0})", step.label)
+      : __("{0} files attached to the lead ({1})", String(added), step.label)
+  );
+  emit("attached");
+}
+
+/** The proposal's file already on the lead, recorded as the proposal that went: read back,
+ *  sent as the sent-outside file, and the plain copy removed. */
+async function markSentWithAttached(step: DocumentStep) {
+  const file = ((leadFiles.data?.files ?? []) as ViewedFile[]).find((f) =>
+    f.file_name.startsWith(`${step.label} - `)
+  );
+  if (!file) return;
+  try {
+    const response = await fetch(
+      leadFileUrl(props.leadId, file.name, file.file_name),
+      { credentials: "same-origin" }
+    );
+    if (!response.ok) throw new Error(String(response.status));
+    await call("helpdesk.api.proposals.mark_sent_outside", {
+      lead: props.leadId,
+      filename:
+        file.file_name.slice(`${step.label} - `.length) || file.file_name,
+      content: await readBase64(await response.blob()),
+      document_type: step.document_type,
+    });
+  } catch (e) {
+    toast.error(errorText(e, __("Couldn't mark the proposal as sent.")));
+    return;
+  }
+  try {
+    await call("helpdesk.api.leads.delete_lead_file", {
+      lead: props.leadId,
+      file: file.name,
+    });
+  } catch {
+    // marked all the same; the copy stays in the lead's Attachments
+  }
+  toast.success(__("Proposal marked as sent"));
+  leadFiles.reload();
+  emit("changed");
+  emit("attached");
 }
 
 /** The step that opens once these are skipped: the first after them still to do. */

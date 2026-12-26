@@ -1,6 +1,7 @@
 """Sales → Lead report (docs/weekly-lead-report.md): the KSA sheet of the leads each
 salesperson owns that were created or updated in a period, read from and written to the leads
-on the division's ERP site. A salesperson sees their own; the division's managers everyone's."""
+of the company on the ERP site. A salesperson sees their own; the company's managers
+everyone's."""
 
 from urllib.parse import quote
 
@@ -183,7 +184,7 @@ def require_report() -> tuple[str, str]:
     division = report_division(user)
     if not division:
         frappe.throw(
-            _("The lead report is for the salespeople of a division that keeps it."),
+            _("The lead report is for the salespeople of a company that keeps it."),
             frappe.PermissionError,
         )
     return user, division

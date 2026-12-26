@@ -1,8 +1,14 @@
 <template>
   <Dialog
     :open="open"
-    :title="contract ? __('Edit contract') : __('New support contract')"
-    :message="customer"
+    :title="
+      contract
+        ? __('Edit contract')
+        : project
+        ? __('New AMC contract')
+        : __('New support contract')
+    "
+    :message="project ? `${customer} · ${project.label}` : customer"
     size="xl"
     :dismissible="!save.loading"
     @update:open="(value: boolean) => emit('update:open', value)"
@@ -115,6 +121,33 @@
           :placeholder="__('Pick a currency')"
           :empty-text="__('No matching currency')"
         />
+        <TextInput
+          v-model.number="form.contract_value"
+          type="number"
+          min="0"
+          step="0.01"
+          :label="__('Contract value before tax (optional)')"
+          :description="__('Shown in the AMC agreement.')"
+        />
+        <TextInput
+          v-model.number="form.tax_rate"
+          type="number"
+          min="0"
+          max="100"
+          step="0.01"
+          :label="__('Tax (%)')"
+        />
+        <FormControl
+          v-if="form.contract_type === 'AMC'"
+          v-model="form.agreement_template"
+          type="select"
+          class="sm:col-span-2"
+          :label="__('Agreement text')"
+          :options="agreementOptions"
+          :description="
+            __('The wording of its AMC agreement (Settings → AMC agreements).')
+          "
+        />
       </div>
 
       <FormControl
@@ -180,6 +213,8 @@ const props = defineProps<{
   customer: string;
   /** the contract to edit; a new one when empty */
   contract?: SupportContract | null;
+  /** a new AMC contract for this project (from the project page) */
+  project?: { name: string; label: string } | null;
 }>();
 
 const emit = defineEmits<{
@@ -192,7 +227,9 @@ const formId = `support-contract-${useId()}`;
 function blankForm() {
   const start = dayjs().startOf("month");
   return {
-    contract_name: "",
+    contract_name: props.project
+      ? __("{0} AMC {1}", props.project.label, start.format("YYYY"))
+      : "",
     contract_type: "AMC" as SupportContract["contract_type"],
     status: "Active" as SupportContract["status"],
     start_date: start.format("YYYY-MM-DD"),
@@ -204,6 +241,9 @@ function blankForm() {
     account_manager: null as string | null,
     rate_per_extra_hour: "" as number | "",
     currency: null as string | null,
+    contract_value: "" as number | "",
+    tax_rate: 18 as number | "",
+    agreement_template: "",
     notes: "",
   };
 }
@@ -235,11 +275,15 @@ watch(
             account_manager: c.account_manager,
             rate_per_extra_hour: c.rate_per_extra_hour ?? "",
             currency: c.currency,
+            contract_value: c.contract_value ?? "",
+            tax_rate: c.tax_rate ?? 0,
+            agreement_template: c.agreement_template ?? "",
             notes: c.notes ?? "",
           }
         : {}
     );
     if (!currencies.data && !currencies.loading) currencies.reload();
+    if (!agreements.data && !agreements.loading) agreements.reload();
   },
   { immediate: true }
 );
@@ -262,6 +306,21 @@ const currencies = createListResource({
   orderBy: "name asc",
   pageLength: 500,
 });
+const agreements = createListResource({
+  doctype: "HD AMC Agreement Template",
+  fields: ["name", "is_default"],
+  orderBy: "is_default desc, template_name asc",
+  pageLength: 100,
+});
+// empty follows the default, so a later change of default reaches this contract
+const agreementOptions = computed(() => [
+  { label: __("The default text"), value: "" },
+  ...(agreements.data ?? []).map((t: { name: string; is_default: 0 | 1 }) => ({
+    label: t.is_default ? __("{0} (default)", t.name) : t.name,
+    value: t.name,
+  })),
+]);
+
 const currencyOptions = computed(() =>
   (currencies.data ?? []).map((c: { name: string }) => ({
     label: c.name,
@@ -275,6 +334,7 @@ function values() {
     contract_type: form.contract_type,
     status: form.status,
     customer: props.customer,
+    project: props.project?.name ?? props.contract?.project ?? null,
     start_date: form.start_date,
     end_date: form.end_date,
     billing_period: form.billing_period,
@@ -285,6 +345,11 @@ function values() {
     rate_per_extra_hour:
       form.rate_per_extra_hour === "" ? null : Number(form.rate_per_extra_hour),
     currency: form.currency || null,
+    contract_value:
+      form.contract_value === "" ? null : Number(form.contract_value),
+    tax_rate: Number(form.tax_rate) || 0,
+    agreement_template:
+      form.contract_type === "AMC" ? form.agreement_template || null : null,
     notes: form.notes,
   };
 }
@@ -301,6 +366,8 @@ function check(): string {
   const threshold = Number(form.alert_threshold);
   if (!(threshold >= 1 && threshold <= 100))
     return __("Set the alert between 1% and 100% of the hours used.");
+  const tax = Number(form.tax_rate) || 0;
+  if (tax < 0 || tax > 100) return __("Set the tax between 0% and 100%.");
   return "";
 }
 

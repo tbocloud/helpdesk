@@ -7,6 +7,7 @@ from frappe import _
 from frappe.query_builder.functions import Count
 from frappe.utils import cint, cstr, get_fullname
 
+from helpdesk.company_roles import require_record
 from helpdesk.helpdesk.doctype.hd_employee_handover.hd_employee_handover import (
     CLOSED_TASK_STATES,
     HDEmployeeHandover,
@@ -240,6 +241,7 @@ def complete_handover(
             "projects": rows,
         }
     )
+    require_record(doc)
     doc.insert(ignore_permissions=True)
     doc.complete()
     return {

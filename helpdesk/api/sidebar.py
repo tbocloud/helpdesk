@@ -2,6 +2,7 @@ import frappe
 from frappe.query_builder.functions import Count
 
 from helpdesk import chat_messages
+from helpdesk.api.meetings import approvals_waiting
 from helpdesk.content_team import is_sales_employee
 from helpdesk.follow_ups import summary_for
 from helpdesk.meeting_attention import meeting_attention
@@ -49,6 +50,8 @@ def get_nav_counts() -> dict:
         "meetings": meeting_attention(user),
     }
     counts["customer_chats"] = _customer_chats_waiting(user)
+    # meetings waiting for this person's approval: the sidebar's Approvals (docs/meetings.md)
+    counts["meeting_approvals"] = approvals_waiting(user)
     # Messages: chats over the response target that are mine or nobody's (docs/messages.md)
     counts["messages_overdue"] = chat_messages.overdue_count(user)
     return counts

@@ -4,7 +4,7 @@
       :title="__('Digital Marketing monthly report')"
       :subtitle="
         __(
-          'The Digital department, each client and each person on the team, for one month against the month before.'
+          'The Digital department, each client and each person on the team, for a month or a date range, against the period before.'
         )
       "
     >
@@ -12,7 +12,14 @@
         <Button
           size="md"
           :label="__('Download PDF')"
-          :tooltip="__('Download this month\'s report as a PDF')"
+          :tooltip="
+            client
+              ? __(
+                  'Download this report, with {0}\'s Client report, as a PDF',
+                  [client]
+                )
+              : __('Download this report as a PDF')
+          "
           :disabled="!data"
           @click="downloadPdf"
         >
@@ -31,10 +38,31 @@
               v-model="month"
               type="select"
               size="md"
-              :aria-label="__('Reporting month')"
+              :aria-label="__('Reporting period')"
               :options="monthOptions"
             />
           </div>
+          <template v-if="month === CUSTOM">
+            <div class="w-40">
+              <FormControl
+                v-model="customFrom"
+                type="date"
+                size="md"
+                :aria-label="__('From')"
+              />
+            </div>
+            <div class="w-40">
+              <FormControl
+                v-model="customTo"
+                type="date"
+                size="md"
+                :aria-label="__('To')"
+              />
+            </div>
+            <p v-if="!rangeReady" class="text-sm text-danger" role="alert">
+              {{ __("Pick a start date and an end date on or after it.") }}
+            </p>
+          </template>
           <div class="w-56">
             <FormControl
               v-model="client"
@@ -52,7 +80,11 @@
             />
           </div>
           <p v-if="data" class="text-sm text-ink-gray-6">
-            {{ __("Compared with {0}", monthLabel(data.previous_month)) }}
+            {{
+              data.custom
+                ? __("{0}, compared with {1}", data.label, data.previous_label)
+                : __("Compared with {0}", data.previous_label)
+            }}
           </p>
         </div>
 
@@ -73,10 +105,10 @@
           <div
             v-for="i in 8"
             :key="i"
-            class="h-32 animate-pulse rounded-xl bg-surface-gray-3"
+            class="h-32 animate-pulse rounded-xl bg-surface-gray-5"
           />
           <div
-            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-3 lg:col-span-4"
+            class="col-span-2 h-72 animate-pulse rounded-xl bg-surface-gray-5 lg:col-span-4"
           />
         </div>
 
@@ -100,6 +132,12 @@
             :insights-enabled="data.insights_enabled"
             :customer="client || undefined"
             @drill="openDrill"
+          />
+          <DmClientReport
+            v-if="shows('clients') && client && data"
+            :from="data.first"
+            :to="data.last"
+            :customer="client"
           />
           <DmTeamSection
             v-if="shows('team')"
@@ -146,11 +184,13 @@ import { Button, createResource, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
+import DmClientReport from "./components/dm-report/DmClientReport.vue";
 import DmClientsSection from "./components/dm-report/DmClientsSection.vue";
 import DmDepartmentSection from "./components/dm-report/DmDepartmentSection.vue";
 import DmTeamSection from "./components/dm-report/DmTeamSection.vue";
 import {
   buildDrill,
+  customPeriod,
   monthLabel,
   type DmReport,
   type Drill,
@@ -163,32 +203,63 @@ const SECTIONS: Section[] = ["all", "department", "clients", "team"];
 const route = useRoute();
 const router = useRouter();
 
-const thisMonth = dayjs().format("YYYY-MM");
+// the month picker's value for a custom date range
+const CUSTOM = "custom";
+const isDate = (value: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(value));
+
 const month = ref(
-  /^\d{4}-\d{2}$/.test(String(route.query.month))
+  /^\d{4}-\d{2}$/.test(String(route.query.month)) ||
+    route.query.month === CUSTOM
     ? String(route.query.month)
-    : thisMonth
+    : dayjs().format("YYYY-MM")
 );
+const customFrom = ref(
+  isDate(route.query.from)
+    ? String(route.query.from)
+    : dayjs().startOf("month").format("YYYY-MM-DD")
+);
+const customTo = ref(
+  isDate(route.query.to) ? String(route.query.to) : dayjs().format("YYYY-MM-DD")
+);
+/** Both ends of a custom range are dates, the end not before the start. */
+const rangeReady = computed(
+  () =>
+    isDate(customFrom.value) &&
+    isDate(customTo.value) &&
+    customFrom.value <= customTo.value
+);
+
+/** The period the page and the PDF share, so the download matches the screen. */
+function periodParams(): Record<string, string> {
+  return month.value === CUSTOM
+    ? { from_date: customFrom.value, to_date: customTo.value }
+    : { month: month.value };
+}
 const section = ref<Section>(
   SECTIONS.includes(route.query.section as Section)
     ? (route.query.section as Section)
     : "all"
 );
 
-// one client, or "" for all of them (Section 2 only; Sections 1 and 3 stay department-wide)
+// one client, or "" for all of them (Section 2 only, with the client's Meta insights;
+// Sections 1 and 3 stay department-wide)
 const client = ref(String(route.query.client ?? ""));
 
 const report = createResource({
   url: "helpdesk.api.dm_report.get_report",
-  makeParams: () => ({ month: month.value }),
+  makeParams: periodParams,
   auto: true,
 });
 const data = computed(() => report.data as DmReport | undefined);
+watch(data, (d) => (customPeriod.value = Boolean(d?.custom)));
 
-watch([month, section, client], () => {
+watch([month, customFrom, customTo, section, client], () => {
   router.replace({
     query: {
       month: month.value,
+      ...(month.value === CUSTOM
+        ? { from: customFrom.value, to: customTo.value }
+        : {}),
       section: section.value,
       ...(client.value ? { client: client.value } : {}),
     },
@@ -226,18 +297,23 @@ function openDrill(spec: DrillSpec) {
   drillMetric.value =
     spec.metric ??
     (spec.tile
-      ? tileMetric(spec.tile)
-      : { value: String(built.rows.length), tag: __("this month") });
+      ? tileMetric(
+          spec.tile,
+          data.value.custom ? data.value.previous_label : undefined
+        )
+      : { value: String(built.rows.length), tag: __("in this period") });
   drillOpen.value = true;
 }
-watch(month, () => report.reload());
+watch([month, customFrom, customTo], () => {
+  if (month.value !== CUSTOM || rangeReady.value) report.reload();
+});
 
-const monthOptions = computed(() =>
-  (data.value?.months ?? [month.value]).map((m) => ({
-    label: monthLabel(m),
-    value: m,
-  }))
-);
+const monthOptions = computed(() => [
+  ...(data.value?.months ?? (month.value === CUSTOM ? [] : [month.value])).map(
+    (m) => ({ label: monthLabel(m), value: m })
+  ),
+  { label: __("Custom dates"), value: CUSTOM },
+]);
 
 const sectionOptions = computed(() => [
   { value: "all", label: __("All sections") },
@@ -254,7 +330,8 @@ const shows = (key: Exclude<Section, "all">) =>
   section.value === "all" || section.value === key;
 
 function downloadPdf() {
-  const params = new URLSearchParams({ month: month.value });
+  const params = new URLSearchParams(periodParams());
+  if (client.value) params.set("customer", client.value);
   window.open(
     `/api/method/helpdesk.api.dm_report.export_pdf?${params}`,
     "_blank"

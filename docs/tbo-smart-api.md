@@ -335,9 +335,10 @@ disables their Microsoft account, and that must end their access to the hub too.
    (user, reason, when) and, once per run, tells the Agent Managers in one notification
    (helpdesk panel plus email or chat). Nothing is unassigned, so tickets and tasks keep
    their history.
-4. **TBO Chat follows.** A User who is disabled (by this job or by hand) or an HD Agent who
-   is deactivated is removed from the Chatwoot account, and an HD Offboarding Log row with
-   action **Removed from TBO Chat** records it. See [chatwoot-sso.md](chatwoot-sso.md).
+4. **TBO Chat followed, until phase 36.6b.** A User who was disabled or an HD Agent who was
+   deactivated was removed from the Chatwoot account, logged as **Removed from TBO Chat**. With
+   Chatwoot gone (36.6b) there is nothing to remove; the old rows stay. See
+   [chatwoot-sso.md](chatwoot-sso.md).
 
 ### Safety rules
 
@@ -414,49 +415,52 @@ refusal shows Microsoft's message; a 403 without User.Read.All in the token says
 `tasks_overdue`, `tasks_on_hold`, `tasks_in_review`, `escalated_to_head` (own tasks at L2+),
 `approvals` (tasks waiting for my review), `unread_notifications`.
 
-### Divisions (India, KSA, UAE)
+### Companies (India, KSA, UAE)
 
-Owner, 2026-11-30: the app works for every division and keeps each division's and each
-person's data apart, on the server. Rules live in `helpdesk/divisions.py`
-(docs/divisions.md).
+Owner, 2026-11-30: the app works for every company and keeps each company's and each
+person's data apart, on the server. Since 2026-12-21 every company is an ERPNext Company on
+the one ERP site. Rules live in `helpdesk/divisions.py` (docs/companies.md); the API keeps
+its `division` names.
 
 `get_me` adds:
 
 | Field | Meaning |
 | --- | --- |
-| `division.divisions[]` | Every division the person is in (all for a Super Admin): `code`, `name`, `country`, `currency`, `time_zone` (IANA), `language`, `erp_url` (the division's ERP site from its `HD CRM Source`, or null; never a key or secret), `role` (their membership role), `can_switch`, `manages` (a manager role there). |
-| `division.active` | The division they work in now (`active_division`); null for a Super Admin on "All divisions", or with no divisions. |
-| `division.can_switch`, `division.is_super_admin` | Who switches: Super Admins, and managers of several divisions. |
-| `view` | `management` (a manager role in the active division, a Super Admin, or anyone with a team, projects or reviews to run) or `employee`. |
-| `time_zone` | The hub's own zone; the app moves the hub's naive times to the division's zone. |
+| `division.divisions[]` | Every company the person is in (all for a Super Admin): `code`, `name`, `country`, `currency`, `time_zone` (IANA), `language`, `erp_company` (its Company on the ERP site), `erp_url` (the ERP site: the CRM connection's `site_url`, the same for every company, or null; never a key or secret), `role` (their membership role), `can_switch`, `manages` (a manager role there). |
+| `division.active` | The company they work in now (`active_division`); null for a Super Admin on "All companies", or with no companies. |
+| `division.can_switch`, `division.is_super_admin` | Who switches: Super Admins, and anyone in several companies. |
+| `view` | `management` (a manager role in the active company, a Super Admin, or anyone with a team, projects or reviews to run) or `employee`. |
+| `time_zone` | The hub's own zone; the app moves the hub's naive times to the company's zone. |
 
 `switch_division(division)` (POST): `set_active_division` decides (employees and managers
-of one division are refused with 403; only Super Admins pick "All divisions"), the audit
-log records it, and the answer is `get_me`. The app then points HR and CRM at the new
-division's `erp_url`, signs in there and drops its cache.
+of one company are refused with 403; only Super Admins pick "All companies"), the audit
+log records it, and the answer is `get_me`. The ERP site stays the same, so the app keeps
+its ERP sign-in and drops its cache.
 
 **What the server enforces for the app:**
 
-- Projects and tasks: a division's records only for its members (permission hooks). A
-  division's **Group Admin, Division Admin, Division Manager and Project Manager**
-  (`divisions.TEAM_ROLES`) also read every project and task of that division, and see its
+- Projects and tasks: a company's records only for its members (permission hooks). A
+  company's **Group Admin, Company Admin, Company Manager and Project Manager**
+  (`divisions.TEAM_ROLES`) also read every project and task of that company, and see its
   people's work in `get_team` and `get_team_member` (`can_see_overview` is true for them).
   Reading is all: changing a task still needs a project role.
-- `get_team`, `get_team_member`, `get_teammates`: people of the active division only
-  (`divisions.team_scope`); a Super Admin on "All divisions" sees everyone.
+- `get_team`, `get_team_member`, `get_teammates`: people of the active company only
+  (`divisions.team_scope`); a Super Admin on "All companies" sees everyone.
 - `rate_task`: refuses a task the person can't read before anything else.
-- `get_team_standup`: people of the division; an employee who leads no one gets only their
+- `get_team_standup`: people of the company; an employee who leads no one gets only their
   own stand-up.
-- `get_scoreboard`, `get_competition`: the active division's people only
+- `get_scoreboard`, `get_competition`: the active company's people only
   (`divisions.scoreboard_people`); stored champions are left out for a narrowed board.
-- `get_repeat_issues`: tasks of divisions they can't see and people outside their division
-  are left out (tickets aren't divided yet, docs/divisions.md).
-- HR, check-in, leave, advances and leads come from the division's own ERP site, which the
-  app signs into separately: a person with no user on another division's site is refused
-  there (403 on `exchange_microsoft_token`).
+- `get_repeat_issues`: tasks of companies they can't see and people outside their company
+  are left out (tickets aren't divided yet, docs/companies.md).
+- HR, check-in, leave, advances and leads come from the one ERP site, which the app signs
+  into separately. The site's User Permissions on Company (added when the hub saves a
+  company's members) keep each person to their companies' records there. TBO Smart's APIs
+  take no company, so a person in several companies sees all of theirs together
+  ([companies.md](companies.md#known-limits)).
 
 Tests: `helpdesk/tests/test_mobile_divisions.py`, with a manager and an employee in each of
-India, KSA and UAE, each refused when opening another division's or another person's
+India, KSA and UAE, each refused when opening another company's or another person's
 records.
 
 ### Capabilities

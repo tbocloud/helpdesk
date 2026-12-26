@@ -5,6 +5,11 @@ TBO is organised in eight departments: **ERP**, **Digital**, **Creative**, **Gro
 department. Project members can also hold creative and digital roles, and template tasks in
 the matching categories go to them.
 
+> **In a company** (docs/companies.md, "Job roles", 2026-12-22) the department wall (ERP,
+> DM or Sales Employee) and the creative roles (DM Coordinator, Digital Marketing Head, Content
+> Team) come from the person's company role: its Team and ticks. Settings → Agents refuses to
+> set a company member's wall and says where to change it.
+
 ## Where it is in the app
 
 - **Settings → Departments** (System Managers and Agent Managers): the list in display order.

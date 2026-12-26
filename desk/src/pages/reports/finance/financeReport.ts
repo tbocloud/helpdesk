@@ -84,10 +84,16 @@ export type Row = Record<string, unknown>;
 export interface FinanceReport {
   available: boolean;
   message?: string;
+  /** the first day's month, for the month picker */
   month: string;
+  /** a custom date range rather than a calendar month */
+  custom: boolean;
   first: string;
   last: string;
-  previous_month: string;
+  /** "December 2026", or "1 Dec – 15 Dec 2026" for a range */
+  label: string;
+  /** the period compared with: the month before, or as many days just before */
+  previous_label: string;
   months: string[];
   unavailable: Record<string, string>;
   /** the active division whose ERP site the figures are from; null on "All divisions" */

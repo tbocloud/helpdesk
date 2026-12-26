@@ -1,14 +1,16 @@
 <template>
-  <!-- the top row: won revenue against the target, the top three by won value, and the
-       period's money in four small cards -->
+  <!-- the top row: the revenue (what was invoiced, never the won value) against the target,
+       the top three by invoiced value, and the period's money in four small cards -->
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-    <!-- won revenue against the month's target, as a half gauge -->
+    <!-- invoiced revenue against the month's target, as a half gauge -->
     <CcCard
-      class="lg:col-span-3"
+      :class="personal ? 'lg:col-span-4' : 'lg:col-span-3'"
       accent="pink"
       :icon="LucideTarget"
-      :to="wonLink"
-      :title="target ? __('Won revenue vs target') : __('Won revenue')"
+      :to="moneyLink"
+      :title="
+        target ? __('Invoiced revenue vs target') : __('Invoiced revenue')
+      "
     >
       <template v-if="target" #actions>
         <span
@@ -24,32 +26,46 @@
           :aria-label="
             target
               ? __(
-                  '{0} won, {1}% of the {2} target',
-                  fullAmount(wonValue, currency),
+                  '{0} invoiced, {1}% of the {2} target',
+                  fullAmount(amount, currency),
                   String(targetPercent),
                   fullAmount(target, currency)
                 )
-              : __('{0} won', fullAmount(wonValue, currency))
+              : __('{0} invoiced', fullAmount(amount, currency))
           "
         >
           <path
             d="M 14 92 A 76 76 0 0 1 166 92"
             fill="none"
-            stroke="currentColor"
-            class="text-surface-gray-3"
+            style="stroke: var(--surface-gray-3, #e2e8f0)"
             stroke-width="14"
             stroke-linecap="round"
           />
+          <!-- each salesperson's part of the invoiced revenue, in their own colour -->
+          <template v-if="segments.length">
+            <path
+              v-for="seg in segments"
+              :key="seg.key"
+              d="M 14 92 A 76 76 0 0 1 166 92"
+              fill="none"
+              :stroke="seg.color"
+              class="cc-arc"
+              stroke-width="14"
+              pathLength="100"
+              :stroke-dasharray="`${seg.length} 100`"
+              :stroke-dashoffset="-seg.start"
+            />
+          </template>
           <path
-            v-if="gaugePercent"
+            v-else-if="fillPercent"
             d="M 14 92 A 76 76 0 0 1 166 92"
             fill="none"
-            stroke="var(--accent)"
+            :stroke="fillColour"
             class="cc-arc"
             stroke-width="14"
             stroke-linecap="round"
             pathLength="100"
-            :stroke-dasharray="`${gaugePercent} 100`"
+            :stroke-dasharray="`${fillPercent} 100`"
           />
         </svg>
         <div
@@ -58,30 +74,89 @@
         >
           <span
             class="cc-ink cc-glow font-mono text-[22px] font-bold leading-none tabular-nums"
-            :title="fullAmount(wonValue, currency)"
-            >{{ shortAmount(wonValue, currency) }}</span
+            :title="revenue == null ? undefined : fullAmount(revenue, currency)"
+            >{{ revenue == null ? "—" : shortAmount(revenue, currency) }}</span
           >
           <span class="mt-1 text-[11px] text-ink-gray-6">{{
             target ? __("{0}% of target", String(targetPercent)) : periodWord
           }}</span>
         </div>
       </div>
+      <!-- who the colours are: each salesperson's invoiced revenue and share -->
+      <ul
+        v-if="segments.length"
+        class="flex flex-col gap-0.5"
+        :aria-label="__('Invoiced revenue by salesperson')"
+      >
+        <li v-for="seg in segments" :key="seg.key">
+          <component
+            :is="seg.user ? 'button' : 'span'"
+            :type="seg.user ? 'button' : undefined"
+            class="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-xs"
+            :class="
+              seg.user
+                ? 'hover:bg-surface-gray-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight'
+                : ''
+            "
+            @click="seg.user && emit('open', seg.user)"
+          >
+            <span
+              class="size-2.5 shrink-0 rounded-sm"
+              :style="{ background: seg.color }"
+              aria-hidden="true"
+            />
+            <span class="min-w-0 flex-1 truncate text-ink-gray-8">{{
+              seg.name
+            }}</span>
+            <span
+              class="font-mono font-semibold tabular-nums text-ink-gray-9"
+              :title="fullAmount(seg.value, currency)"
+              >{{ shortAmount(seg.value, currency) }}</span
+            >
+            <span class="w-8 text-right tabular-nums text-ink-gray-6"
+              >{{ seg.share }}%</span
+            >
+          </component>
+        </li>
+      </ul>
       <p
-        v-if="unpriced"
+        v-if="revenue == null"
         class="cc-pill flex items-start gap-1.5 rounded-md px-2 py-1 text-[11px]"
         :style="accentStyle('amber')"
       >
         <LucideTriangleAlert class="mt-px size-3 shrink-0" aria-hidden="true" />
         {{
-          unpriced === 1
-            ? __("1 won lead has no amount, so it isn't counted here.")
-            : __(
-                "{0} won leads have no amount, so they aren't counted here.",
-                String(unpriced)
-              )
+          moneyNote ||
+          __("The ERP site doesn't count invoiced money yet, so it can't show.")
         }}
       </p>
-      <dl class="flex justify-between gap-3 text-xs">
+      <!-- one person against their target: how they stand on the period's pace -->
+      <p v-if="paceStatus" class="text-center">
+        <span
+          class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+          :style="{ color: paceStatus.colour, background: paceStatus.soft }"
+          >{{ paceStatus.label }}</span
+        >
+      </p>
+      <!-- with a target: what it is, what is achieved and what is still to reach -->
+      <dl v-if="target" class="grid grid-cols-3 gap-2 text-center text-xs">
+        <div
+          v-for="box in targetBoxes"
+          :key="box.label"
+          class="rounded-lg px-1 py-1.5"
+          :style="{ background: box.soft }"
+        >
+          <dt :style="{ color: box.colour }">{{ box.label }}</dt>
+          <dd
+            class="font-mono text-sm font-bold tabular-nums"
+            :style="{ color: box.colour }"
+            :title="fullAmount(box.value, currency)"
+          >
+            {{ shortAmount(box.value, currency) }}
+          </dd>
+        </div>
+      </dl>
+      <dl v-else class="flex justify-between gap-3 text-xs">
         <div class="flex flex-col">
           <dt class="text-ink-gray-6">
             {{ target ? __("Still to target") : __("Deals won") }}
@@ -89,20 +164,33 @@
           <dd class="font-mono font-semibold tabular-nums text-ink-gray-9">
             {{
               target
-                ? shortAmount(Math.max(target - wonValue, 0), currency)
+                ? shortAmount(Math.max(target - amount, 0), currency)
                 : wonCount
             }}
           </dd>
         </div>
         <div class="flex flex-col items-end">
-          <dt class="text-ink-gray-6">
-            {{ target ? __("Target") : __("Before") }}
+          <!-- without a target: what was invoiced on the same days just before, said
+               with its dates so the figure needs no guessing -->
+          <dt
+            class="text-right text-ink-gray-6"
+            :title="
+              target ? undefined : __('Invoiced on the same days just before')
+            "
+          >
+            {{
+              target
+                ? __("Target")
+                : previous?.range
+                ? __("Invoiced {0}", previous.range)
+                : __("Invoiced the period before")
+            }}
           </dt>
           <dd class="font-mono font-semibold tabular-nums text-ink-gray-9">
             {{
               target
                 ? shortAmount(target, currency)
-                : previous
+                : previous?.value != null
                 ? shortAmount(previous.value, currency)
                 : "—"
             }}
@@ -111,13 +199,14 @@
       </dl>
     </CcCard>
 
-    <!-- the top three by won value: first in the middle, raised, with the crown -->
+    <!-- the top three by invoiced value: first in the middle, raised, with the crown -->
     <CcCard
+      v-if="!personal"
       class="lg:col-span-6"
       accent="amber"
       :icon="LucideTrophy"
       :title="__('Top revenue by salesperson')"
-      :to="wonLink"
+      :to="moneyLink"
     >
       <template #actions>
         <span class="cc-pill rounded-md px-2 py-0.5 text-xs font-semibold">{{
@@ -129,9 +218,11 @@
         class="flex flex-1 items-center justify-center py-8 text-sm text-ink-gray-6"
       >
         {{
-          showsPodium
-            ? __("No deals won yet in this period.")
-            : __("Pick everyone to see the podium.")
+          !showsPodium
+            ? __("Pick everyone to see the podium.")
+            : revenue == null
+            ? moneyNote || __("The ERP site doesn't count invoiced money yet.")
+            : __("Nothing invoiced yet in this period.")
         }}
       </p>
       <ol
@@ -152,10 +243,10 @@
             :class="spot.place === 1 ? '' : 'mt-6'"
             :aria-label="
               __(
-                'Place {0}: {1}, {2} won from {3} deals',
+                'Place {0}: {1}, {2} invoiced, {3} deals won',
                 String(spot.entry.rank),
                 spot.entry.full_name,
-                fullAmount(spot.entry.won_value, currency),
+                fullAmount(spot.entry.invoiced, currency),
                 String(spot.entry.won)
               )
             "
@@ -198,7 +289,7 @@
               class="cc-ink font-mono text-base font-bold tabular-nums"
               :style="accentStyle('green')"
               aria-hidden="true"
-              >{{ shortAmount(spot.entry.won_value, currency) }}</span
+              >{{ shortAmount(spot.entry.invoiced, currency) }}</span
             >
             <span class="text-[11px] text-ink-gray-6" aria-hidden="true">{{
               spot.entry.won === 1
@@ -216,7 +307,10 @@
     </CcCard>
 
     <!-- the period's money in four small cards -->
-    <div class="grid grid-cols-2 content-start gap-4 lg:col-span-3">
+    <div
+      class="grid grid-cols-2 content-start gap-4"
+      :class="personal ? 'lg:col-span-4' : 'lg:col-span-3'"
+    >
       <component
         :is="mini.to ? RouterLink : 'div'"
         v-for="mini in minis"
@@ -260,6 +354,10 @@
         {{ moneyNote }}
       </p>
     </div>
+    <!-- a salesperson's own: the third card of the row, given by the page -->
+    <div v-if="personal && $slots.side" class="flex min-w-0 lg:col-span-4">
+      <slot name="side" />
+    </div>
   </div>
 </template>
 
@@ -285,7 +383,8 @@ export interface PodiumPerson {
   user: string;
   full_name: string;
   won: number;
-  won_value: number;
+  /** Sales Invoices posted in the period on their leads */
+  invoiced: number;
   /** 1, 2, 2, 4: people level share a place */
   rank: number;
 }
@@ -296,13 +395,12 @@ const props = defineProps<{
   periodLabel: string;
   /** the period in a sentence: "this month", "in October 2026" */
   periodWord: string;
-  wonValue: number;
+  /** what was invoiced in the period; null when it isn't counted (`moneyNote` says why) */
+  revenue: number | null;
   wonCount: number;
-  /** won leads with no amount: counted in `wonCount`, not in `wonValue` */
-  unpriced: number;
-  /** the same days of the period before: won value and deals */
-  previous: { value: number; won: number } | null;
-  /** the month's won value target; null outside the month view or without targets */
+  /** the same days of the period before: invoiced (null: not counted) and deals won */
+  previous: { value: number | null; won: number; range?: string } | null;
+  /** the month's invoiced value target; null outside the month view or without targets */
   target: number | null;
   /** collected and still to collect; null when the ERP site didn't count it */
   money: { advances: number; to_collect: number } | null;
@@ -312,18 +410,113 @@ const props = defineProps<{
   podium: PodiumPerson[];
   /** false with one person picked: there is no podium to show */
   showsPodium: boolean;
-  /** the won leads behind the revenue */
+  /** the won leads behind the deals won */
   wonLink: RouteLocationRaw;
   /** the payments behind collected and still to collect */
   moneyLink: RouteLocationRaw;
+  /** a salesperson's own dashboard: no podium, the gauge and the money cards share the row */
+  personal?: boolean;
+  /** how far through the target's months today is (0-100): one person's gauge turns
+   *  amber when behind it, blue on it, green once the target is reached */
+  pace?: number | null;
 }>();
 const emit = defineEmits<{ open: [user: string] }>();
 
+const amount = computed(() => props.revenue ?? 0);
 const targetPercent = computed(() =>
-  props.target ? percent(props.wonValue, props.target) : 0
+  props.target ? percent(amount.value, props.target) : 0
 );
 const gaugePercent = computed(() =>
   props.target ? Math.min(targetPercent.value, 100) : 0
+);
+
+// the gauge split by salesperson (the team's view): the top five in their own colours, the rest
+// together; against the target when there is one, else the whole arc is the period's revenue
+const PERSON_COLOURS = ["#2563eb", "#ea580c", "#7c3aed", "#0d9488", "#db2777"];
+const OTHERS_COLOUR = "#94a3b8";
+const segments = computed(() => {
+  const earners = props.showsPodium
+    ? props.podium.filter((p) => p.invoiced > 0)
+    : [];
+  const total = earners.reduce((sum, p) => sum + p.invoiced, 0);
+  if (!total) return [];
+  const top = earners.slice(0, PERSON_COLOURS.length);
+  const rest = earners.slice(PERSON_COLOURS.length);
+  const parts = top.map((p, i) => ({
+    key: p.user,
+    user: p.user as string | null,
+    name: p.full_name,
+    value: p.invoiced,
+    color: PERSON_COLOURS[i],
+  }));
+  if (rest.length)
+    parts.push({
+      key: "others",
+      user: null,
+      name: __("Others ({0})", String(rest.length)),
+      value: rest.reduce((sum, p) => sum + p.invoiced, 0),
+      color: OTHERS_COLOUR,
+    });
+  // how much of the arc the invoiced revenue fills: its share of the target, else all of it
+  const filled = props.target ? Math.min(gaugePercent.value, 100) : 100;
+  let start = 0;
+  return parts.map((part) => {
+    const length = (part.value / total) * filled;
+    const seg = {
+      ...part,
+      share: Math.round((part.value / total) * 100),
+      start,
+      // a hair's gap between two people's parts
+      length: Math.max(length - 0.6, 0.4),
+    };
+    start += length;
+    return seg;
+  });
+});
+
+// Target, Achieved and Balance under the gauge
+const targetBoxes = computed(() =>
+  props.target
+    ? [
+        {
+          label: __("Target"),
+          value: props.target,
+          colour: "#1d4ed8",
+          soft: "#dbeafe",
+        },
+        {
+          label: __("Achieved"),
+          value: amount.value,
+          colour: "#15803d",
+          soft: "#dcfce7",
+        },
+        {
+          label: __("Balance"),
+          value: Math.max(props.target - amount.value, 0),
+          colour: "#b45309",
+          soft: "#fef3c7",
+        },
+      ]
+    : []
+);
+// one person (no split by salesperson) against a target: reached, on pace or behind
+const paceStatus = computed(() => {
+  if (!props.target || segments.value.length) return null;
+  if (targetPercent.value >= 100)
+    return { label: __("Target reached"), colour: "#15803d", soft: "#dcfce7" };
+  if (props.pace != null && targetPercent.value < props.pace)
+    return { label: __("Behind pace"), colour: "#b45309", soft: "#fef3c7" };
+  return { label: __("On pace"), colour: "#1d4ed8", soft: "#dbeafe" };
+});
+const fillColour = computed(() => paceStatus.value?.colour || "var(--accent)");
+
+// one colour for the whole: the target's share, else (a salesperson's own) all of the arc
+const fillPercent = computed(() =>
+  props.target
+    ? gaugePercent.value
+    : props.personal && amount.value > 0
+    ? 100
+    : 0
 );
 
 const SPOTS: { place: number; order: number; accent: Accent }[] = [
@@ -371,13 +564,16 @@ const minis = computed(() => {
   }[] = [
     {
       label: props.periodLabel,
-      value: shortAmount(props.wonValue, c),
-      title: fullAmount(props.wonValue, c),
+      value: props.revenue == null ? "—" : shortAmount(props.revenue, c),
+      title: props.revenue == null ? undefined : fullAmount(props.revenue, c),
       accent: "blue",
       icon: LucideCalendar,
-      change: changeOf(props.wonValue, before?.value, true),
-      sub: before ? __("same as before") : __("won"),
-      to: props.wonLink,
+      change:
+        props.revenue == null
+          ? null
+          : changeOf(props.revenue, before?.value ?? undefined, true),
+      sub: __("invoiced"),
+      to: props.moneyLink,
     },
     {
       label: __("Total won"),

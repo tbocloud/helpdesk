@@ -1,32 +1,26 @@
 """Sales leads, live from ERPNext on the CRM site (docs/leads.md).
 
 The hub keeps no copy: every read and write goes to TBO Smart's hub leads API there
-(`tbo_smart.api.hub_leads.<method>`) over the CRM connection in HD CRM Settings, or the ERP
-site of the person's active division (docs/divisions.md), with
-`acting_user` set to the person signed in here. The CRM site attributes writes to them
-and shows them only the leads they may see.
+(`tbo_smart.api.hub_leads.<method>`) over the CRM connection in HD CRM Settings, the one ERP
+site of every company (docs/companies.md), with `acting_user` set to the person signed in
+here. The CRM site attributes writes to them and shows them only the leads they may see
+(their companies' only, through its User Permissions on Company).
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 import frappe
 from frappe import _
 
-from helpdesk.divisions import (
-    DIVISION,
-    NoDivisionSiteError,
-    active_division,
-    crm_client,
-    division_client,
-    division_source,
-    division_without_site,
-    leads_closed_by_site,
-    leads_role,
-    no_site_message,
-)
+from helpdesk.divisions import active_company, crm_client, leads_role
 from helpdesk.integrations.crm.client import CRMError
 
 API = "tbo_smart.api.hub_leads"
+# the TBO Smart APIs that take `erp_company` (with_company)
+COMPANY_APIS = (API, "tbo_smart.api.hub_reports", "tbo_smart.api.hub_hr")
+# reads sent at once by call_many: the hub and the ERP site share a worker pool, so few
+READS_AT_ONCE = 4
 MANAGER_ROLES = {"System Manager", "Agent Manager"}
 # what Frappe answers when a whitelisted method isn't there (an older TBO Smart)
 NOT_DEPLOYED_HINTS = (
@@ -71,9 +65,10 @@ def leads_teams() -> list[str]:
 def can_use_leads(user: str | None = None) -> bool:
     """Leads are on, and `user` is a System Manager or Agent Manager, or an active agent
     who is a Sales Employee or in one of the Leads teams (any active agent when no team
-    is picked), or a Division Admin or Division Sales User of their active division. The
+    is picked), or a Division Admin or Division Sales User of their active company. The
     Digital team (content and DM roles) never sees them, Agent Managers included, unless
     they're also a System Manager or a Sales Employee."""
+    from helpdesk.company_roles import active_permissions
     from helpdesk.content_team import CONTENT_CALENDAR_ROLES, SALES_EMPLOYEE_ROLE
     from helpdesk.utils import is_agent
 
@@ -85,6 +80,10 @@ def can_use_leads(user: str | None = None) -> bool:
     roles = set(frappe.get_roles(user))
     if "System Manager" in roles:
         return True
+    # the active company's role decides when it has one (docs/companies.md)
+    company = active_permissions(user)
+    if company is not None:
+        return bool((company.get("leads") or {}).get("open"))
     if roles & set(CONTENT_CALENDAR_ROLES) and SALES_EMPLOYEE_ROLE not in roles:
         return False
     if MANAGER_ROLES & roles or leads_role(user):
@@ -144,21 +143,6 @@ def require_leads():
             ),
             frappe.PermissionError,
         )
-    without_site = division_without_site()
-    if without_site:
-        frappe.throw(no_site_message(without_site), frappe.PermissionError)
-    closed = leads_closed_by_site()
-    if closed:
-        frappe.throw(
-            _(
-                "Your account on {0} has no sales role, so its leads aren't open to you. Ask its admin for one."
-            ).format(closed),
-            frappe.PermissionError,
-        )
-
-
-# `call`'s default site: the signed-in person's active division
-ACTIVE_DIVISION = object()
 
 
 def call(
@@ -167,42 +151,26 @@ def call(
     api: str = API,
     acting_user: str | None = None,
     permission_message: str | None = None,
-    site_division=ACTIVE_DIVISION,
     **params,
 ):
     """`<api>.<method>` on the CRM site (TBO Smart's hub leads API by default, or its hub
     proposals API) as the signed-in person (or `acting_user`, for a call the hub makes on
     someone's behalf); any failure becomes a LeadsError the person can act on.
     `permission_message` is what a 403 means for a call that needs more than a sales
-    account (e.g. managing departments), instead of "no sales account".
-
-    The site asked is the signed-in person's active division's, or `site_division`'s (None:
-    the CRM connection's). A job runs as Administrator (scheduled) or Guest (the portal),
-    whose division says nothing about the work: it names the site (docs/divisions.md)."""
+    account (e.g. managing departments), instead of "no sales account". Every company is on
+    the one site, the CRM connection's (docs/companies.md); the person's active company goes
+    along (`with_company`)."""
     try:
-        client = (
-            crm_client()
-            if site_division is ACTIVE_DIVISION
-            else division_client(site_division)
-        )
-    except NoDivisionSiteError as e:
-        fail(LeadsUnavailableError(str(e)))
+        client = crm_client()
     except CRMError:
-        fail(
-            LeadsUnavailableError(
-                not_connected_message(
-                    active_division()
-                    if site_division is ACTIVE_DIVISION
-                    else site_division
-                )
-            )
-        )
+        fail(LeadsUnavailableError(not_connected_message()))
+    user = acting_user or frappe.session.user
     try:
         return client.call(
             f"{api}.{method}",
             post=post,
-            acting_user=acting_user or frappe.session.user,
-            **params,
+            acting_user=user,
+            **with_company(api, user, params),
         )
     except CRMError as e:
         fail(friendly_error(e, client, acting_user, permission_message))
@@ -219,31 +187,70 @@ def call_if_deployed(method: str, **params):
         return None
 
 
+def call_many(method: str, reads: list[dict], api: str = API) -> list:
+    """`<api>.<method>` once per params in `reads`, `READS_AT_ONCE` at a time: the answers in
+    their order, None for one that failed. A read's `acting_user` is the signed-in person
+    unless it names one. For reports that ask the same thing about many people or leads; to
+    say why one failed, ask it again with `call`."""
+    if not reads:
+        return []
+    try:
+        client = crm_client()
+    except CRMError:
+        return [None] * len(reads)
+    # everything that needs the request (user, company) is worked out here: a thread has none
+    asked = []
+    for read in reads:
+        user = read.get("acting_user") or frappe.session.user
+        params = {key: value for key, value in read.items() if key != "acting_user"}
+        asked.append({"acting_user": user, **with_company(api, user, params)})
+
+    def ask(params: dict):
+        try:
+            return client.call(f"{api}.{method}", **params)
+        except Exception:
+            # CRMError's own message needs the request's language, so it can fail here too
+            return None
+
+    with ThreadPoolExecutor(max_workers=READS_AT_ONCE) as pool:
+        return list(pool.map(ask, asked))
+
+
 def download(method: str, api: str = API, **params) -> tuple[bytes, str]:
     """A file from `<api>.<method>` on the CRM site as the signed-in person: (bytes,
     content type); failures as `call`'s."""
     try:
         client = crm_client()
-    except NoDivisionSiteError as e:
-        fail(LeadsUnavailableError(str(e)))
     except CRMError:
-        fail(LeadsUnavailableError(not_connected_message(active_division())))
+        fail(LeadsUnavailableError(not_connected_message()))
     try:
         return client.download(
-            f"{api}.{method}", acting_user=frappe.session.user, **params
+            f"{api}.{method}",
+            acting_user=frappe.session.user,
+            **with_company(api, frappe.session.user, params),
         )
     except CRMError as e:
         fail(friendly_error(e, client))
 
 
-def not_connected_message(division: str | None) -> str:
-    """Why no client could be made: the division's own site lacks its key or secret (one
-    this site can't decrypt reads as missing), or the CRM connection does."""
-    source = division_source(division) if division else None
-    if source and not source.use_crm_connection:
-        return _(
-            "The {0} division's ERP site isn't connected: its API key or secret is missing. Ask a Super Admin to check it in Settings → Divisions."
-        ).format(frappe.db.get_value(DIVISION, division, "division_name") or division)
+def with_company(api: str, user: str, params: dict) -> dict:
+    """`params` plus `erp_company`, the ERP Company of `user`'s active company, for TBO
+    Smart's lead, report and HR APIs: they then answer for that company only (docs/companies.md).
+    Nothing is added on "All companies". A caller that names `erp_company` itself keeps it
+    (None: no company, whatever is active). An older TBO Smart drops the argument (Frappe
+    passes a method only what it takes)."""
+    if "erp_company" in params:
+        company = params.pop("erp_company")
+        return {**params, "erp_company": company} if company else params
+    if api not in COMPANY_APIS:
+        return params
+    company = active_company(user)
+    return {**params, "erp_company": company} if company else params
+
+
+def not_connected_message() -> str:
+    """Why no client could be made: the CRM connection lacks its key or secret (one this
+    site can't decrypt reads as missing)."""
     return _("Leads aren't connected yet. Ask an admin to set up Settings → CRM.")
 
 

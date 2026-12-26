@@ -222,3 +222,8 @@ Tests: `helpdesk/tests/test_crm_user_sync.py` and `helpdesk/tests/test_timesheet
 - The hub only creates, enables and (for users it created) disables records. The one
   deletion is a draft Sales Invoice it created itself, when recording it in the hub failed.
   Holidays and leave are only read.
+- Every call to an ERP site goes through one connection pool per worker (`POOL` in
+  `helpdesk/integrations/crm/client.py`), so a page's calls reuse the open connection
+  instead of a new TLS handshake each (about 0.3 s a call). The pool keeps no cookies and
+  each request carries its own key and parameters, so nothing from one person's call is sent
+  with another's.

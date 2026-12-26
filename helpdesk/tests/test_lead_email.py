@@ -166,8 +166,11 @@ class TestLeadEmail(FrappeTestCase):
                 lead_mail_recipient("LEAD-2", "b@client.example"),
             ]
         )
+        logged = frappe.db.count("Error Log")
         sendmail = self.run_job(job)
         self.assertEqual((sendmail.call_count, len(self.crm.lead_calls)), (2, 2))
+        # nobody watches the job: each refusal is kept where an admin can see it
+        self.assertEqual(frappe.db.count("Error Log"), logged + 2)
 
     def test_select_all_reads_every_page_of_the_list(self):
         rows = [

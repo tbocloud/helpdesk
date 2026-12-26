@@ -1,9 +1,9 @@
 <template>
   <div class="flex h-full flex-col">
     <LayoutHeader
-      :title="__('Divisions')"
+      :title="__('Companies')"
       :subtitle="
-        __('Every division at a glance; open one for its own dashboard.')
+        __('Every company at a glance; open one for its own dashboard.')
       "
     >
       <template #right-header>
@@ -11,7 +11,7 @@
           size="md"
           :aria-label="__('Refresh')"
           :loading="cards.loading"
-          @click="cards.reload()"
+          @click="refresh"
         >
           <template #icon>
             <LucideRefreshCw class="size-4" aria-hidden="true" />
@@ -32,7 +32,8 @@
       </template>
     </LayoutHeader>
 
-    <div class="min-h-0 flex-1 overflow-y-auto">
+    <!-- cc-page: the team dashboard's colours, for the sales cards -->
+    <div class="cc-page relative min-h-0 flex-1 overflow-y-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
         <!-- the period only: every division is on the page -->
         <DivisionFilters
@@ -43,6 +44,13 @@
           :loading="cards.loading"
         />
 
+        <!-- sales vs target, money and team activity per division -->
+        <DivisionSales
+          v-if="range && !noAccess"
+          ref="salesPart"
+          :range="range"
+        />
+
         <TaskyState
           v-if="cards.error && !cards.data"
           class="rounded-xl border border-outline-gray-2 bg-surface-base py-14"
@@ -50,13 +58,13 @@
           :icon="noAccess ? LucideLock : LucideCircleAlert"
           :title="
             noAccess
-              ? __('The divisions aren\'t for you')
-              : __('Couldn\'t load the divisions')
+              ? __('The companies aren\'t for you')
+              : __('Couldn\'t load the companies')
           "
           :message="
             noAccess
               ? __(
-                  'They are for Super Admins and the managers of a division. Ask a Super Admin if you need them.'
+                  'They are for Super Admins and the managers of a company. Ask a Super Admin if you need them.'
                 )
               : errorText(cards.error, __('Try again in a minute.'))
           "
@@ -93,8 +101,8 @@
           v-else-if="!cards.data.cards.length"
           class="rounded-xl border border-outline-gray-2 bg-surface-base py-14"
           :icon="LucideBuilding2"
-          :title="__('No divisions yet')"
-          :message="__('A Super Admin creates them in Settings → Divisions.')"
+          :title="__('No companies yet')"
+          :message="__('A Super Admin creates them in Settings → Companies.')"
         />
 
         <template v-else>
@@ -123,7 +131,7 @@ import TaskyState from "@/components/TaskyState.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, usePageMeta } from "frappe-ui";
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideCalendarRange from "~icons/lucide/calendar-range";
@@ -133,11 +141,12 @@ import LucideLock from "~icons/lucide/lock";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import DivisionCard from "./DivisionCard.vue";
 import DivisionFilters from "./DivisionFilters.vue";
+import DivisionSales from "./DivisionSales.vue";
 import { formatValue } from "./chartLook";
 import { OVERVIEW_API, type DivisionCard as Card } from "./divisions";
 import { useDivisionFilters } from "./useDivisionFilters";
 
-usePageMeta(() => ({ title: __("Divisions") }));
+usePageMeta(() => ({ title: __("Companies") }));
 
 const route = useRoute();
 const { period, custom, range } = useDivisionFilters();
@@ -156,6 +165,12 @@ watch(
 );
 
 const noAccess = computed(() => cards.error?.exc_type === "PermissionError");
+const salesPart = ref<InstanceType<typeof DivisionSales> | null>(null);
+// the cards, and the sales read again from the ERP site
+function refresh() {
+  cards.reload();
+  salesPart.value?.reload();
+}
 
 const summary = computed(() => {
   const list = cards.data?.cards || [];
@@ -163,7 +178,7 @@ const summary = computed(() => {
     list.reduce((total, c) => total + (Number(c[key]) || 0), 0);
   const count = (v: number) => formatValue("count", v, null);
   return __(
-    "{0} divisions · {1} people · {2} leads in the period · {3} open projects",
+    "{0} companies · {1} people · {2} leads in the period · {3} open projects",
     count(list.length),
     count(sum("people")),
     count(sum("leads")),

@@ -2,12 +2,12 @@
   <section class="flex flex-col gap-3" :aria-labelledby="headingId">
     <div class="flex flex-col gap-1">
       <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ __("4. Individual team performance") }}
+        {{ __("5. Individual team performance") }}
       </h2>
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Tasks due in the chosen dates and the hours logged in them. Est. vs actual: the estimated hours of those tasks against the hours the person logged on them. Click a name or a figure for the tasks."
+            "Tasks due in the chosen dates and the hours logged in them, department by department. Est. vs actual: the estimated hours of those tasks against the hours the person logged on them. Click a name or a figure for the tasks."
           )
         }}
       </p>
@@ -46,9 +46,24 @@
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody v-for="group in groups" :key="group.department ?? ''">
           <tr
-            v-for="person in people"
+            v-if="groups.length > 1"
+            class="border-b border-outline-gray-2 bg-surface-gray-1"
+          >
+            <th
+              scope="rowgroup"
+              :colspan="COLUMNS.length + 1"
+              class="h-9 px-3 pl-4 text-left text-xs font-semibold text-ink-gray-7"
+            >
+              {{ group.department ?? __("No department") }}
+              <span class="ml-1 font-mono font-normal text-ink-gray-6">{{
+                group.people.length
+              }}</span>
+            </th>
+          </tr>
+          <tr
+            v-for="person in group.people"
             :key="person.user"
             class="border-b border-outline-gray-1 last:border-0"
           >
@@ -113,7 +128,7 @@
 import PersonAvatar from "@/components/PersonAvatar.vue";
 import { INK } from "@/components/tone";
 import { __ } from "@/translation";
-import { useId } from "vue";
+import { computed, useId } from "vue";
 import { WORKLOAD } from "../hr/hrReport";
 import { pctText, type TeamRow } from "./projectReport";
 
@@ -131,9 +146,21 @@ export interface PersonDrill {
   label?: string;
 }
 
-defineProps<{ people: TeamRow[] }>();
+const props = defineProps<{ people: TeamRow[] }>();
 const emit = defineEmits<{ drill: [what: PersonDrill] }>();
 const headingId = useId();
+
+/** The people department by department, in the order the report sorts them. */
+const groups = computed(() => {
+  const out: { department: string | null; people: TeamRow[] }[] = [];
+  for (const person of props.people) {
+    const department = person.department || null;
+    if (out.at(-1)?.department !== department)
+      out.push({ department, people: [] });
+    out.at(-1)!.people.push(person);
+  }
+  return out;
+});
 
 interface Column {
   key: string;

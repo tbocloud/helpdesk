@@ -17,9 +17,9 @@ connection in Settings → CRM (HD CRM Settings: site URL, API key and secret), 
 Smart's hub leads API on the ERP site. So there is nothing to sync, nothing to go stale, and
 ERPNext's own rules (visibility, stages, validation) apply to every change.
 
-With divisions (docs/divisions.md), the page talks to the ERP site of the person's active
-division when that division has a site of its own (its ERP site, an `HD CRM Source`), and to the CRM
-connection otherwise. The read cache is kept per division.
+Every company (docs/companies.md) is on that one ERP site: the page always talks to the CRM
+connection, as the person, so the site's User Permissions on Company keep each company's leads
+to its people. The read cache is kept per company.
 
 The hub never gets ERPNext installed.
 
@@ -55,11 +55,12 @@ user exists there with a sales role, applies what they may see, and records writ
 
 | Method | HTTP | Arguments | Returns |
 | --- | --- | --- | --- |
-| `get_options` | GET | | `{stages: [{name, label, type, color}], sources, segments, owners: [{email, full_name}], territories, industries, org_sizes, states, kerala_districts, districts_by_state, can_call, departments: [{name, lead_type, is_active, is_head, is_member}], lead_types}` (the last two from the departments release of TBO Smart) |
+| `get_options` | GET | | `{stages: [{name, label, type, color}], sources, segments, owners: [{email, full_name}], territories, industries, org_sizes, states, kerala_districts, districts_by_state, can_call, departments: [{name, lead_type, is_active, is_head, is_member}], lead_types, salespeople: [{email, full_name}]}` (`departments` and `lead_types` from the departments release of TBO Smart; `salespeople` is added by the hub: the `owners` a salesperson picker offers, the active company's sales team only, docs/companies.md; `owners` stays whole, to name any lead's owner) |
 | `list_leads` | GET | `search, stage, owner, segment, department, industry, state, district, org_size, product, last_call_result, last_reply_class, source, temperature, metric, period, from_date, to_date, view, start, page_length` | `{rows: [{name, lead_name, company_name, email_id, mobile_no, tbo_stage, segment, lead_owner, owner_name, score, next_follow_up, modified, latest_quotation, latest_proposal, tbo_department, tbo_lead_type, product, source, industry, state, district, org_size}], total}` |
 | `get_category_counts` | GET | | `{industry, state, district, org_size, product}`, each `{value: leads}` (TBO Smart v1.14, `hub-leads-api.md` §2.14) |
 | `add_industry` | POST | `name` | `{name, created}`; managers only |
 | `bulk_set_lead_category` | POST | `leads, values` | `{updated, skipped}`; managers only (a department head may set `product`) |
+| `bulk_update_leads` | POST | `leads, values` | `{updated, skipped}`; Bulk edit: owner, stage, source, segment, city, next follow-up and categories, sent to the ERP site 500 leads at a time (see [Bulk edit](#bulk-edit-2026-12-21)) |
 | `get_overview` | GET | `period, from_date, to_date, owner` | the Overview's figures (TBO Smart's `hub-leads-api.md` §2.4) |
 | `get_lead_intake` | GET | `from_date, to_date` (the hub sends yesterday and today) | new leads taken each day by owner, imports left out, and the scope's salespeople (§2.4.1) |
 | `get_overview_page` | GET | `period, from_date, to_date, owner` | the Overview, its money, the intake and the analysis in one request (see *How the Overview loads*) |
@@ -96,9 +97,9 @@ user exists there with a sales role, applies what they may see, and records writ
 - `latest_quotation` (`{name, tbo_quote_status, grand_total, currency, tbo_sent_on}`) and
   `latest_proposal` (`{name, document_type, status, view_count, sent_on}`) say where a lead
   stands with the client; an older TBO Smart leaves them out and the row shows only the stage.
-- `view` is `all`, `mine` (owned or created), `call_today`, `follow_up` or `called` (called at
+- `view` is `all`, `mine` (owned, created or assigned to them), `call_today`, `follow_up` or `called` (called at
   least once, last called first; `from_date` / `to_date` without a `metric` keep the leads last
-  called in those days). `mine` keeps any view to the leads the person owns or created, and
+  called in those days). `mine` keeps any view to the leads the person owns, created or is assigned (an open ToDo), and
   `created_by_me` to the ones they created (whoever owns them now; the ERP site lets them read,
   not change, those). A lead someone with a sales role added through the Lead Bank counts as
   created by them: it shows in their My leads and *Created by me*, read only (TBO Smart's
@@ -174,7 +175,7 @@ exactly as before. TBO Smart holds and enforces everything
   to managers and the department's head (`canSetProduct`; the ERP site refuses anyone else). The
   owner sees the product in Details. Changing the department clears a product it doesn't have.
 - **Leads list:** a *Product* filter with counts (`?product=PhoebiX` in the URL, repeatable) and a
-  small neutral chip with the product name on each row. Managers' *Set category* has a *Product*
+  small neutral chip with the product name on each row. Managers' *Bulk edit* has a *Product*
   choice (a lead only takes a product of its own department; the others are listed as left out).
 - **Today's calls:** every call shows **Calling for: PhoebiX** with the intro line underneath
   (a lead with no product shows its department's name). The batch header shows *Calls for:
@@ -194,7 +195,7 @@ exactly as before. TBO Smart holds and enforces everything
    Foamia, Avera and Solar the same way. Press **Save changes**.
 3. To call for one product tomorrow, open the department again and set **Calls for product** to
    PhoebiX, then save. The next batches give each caller only PhoebiX leads.
-4. To tag leads: on **Leads**, press **Select**, tick the leads, press **Set category**, choose
+4. To tag leads: on **Leads**, press **Select**, tick the leads, press **Bulk edit**, choose
    the **Product** and apply. Or open a lead, press Edit and pick the **Product**.
 5. To stop using a name, switch it **off**. Its leads keep it; nobody can pick it any more.
 
@@ -872,8 +873,8 @@ change. The view-only card says when it last updated.
 
 **Follow-up cards.** On *Follow-up*, five number cards (`FollowUpCards.vue`): **Overdue** (in red
 with its icon when there are any), **Due today**, **Tomorrow**, **Next 7 days** (2 to 7 days on)
-and **Later**, counting the leads whose earliest open follow-up is due then (a BD's own or
-created; else the Owner filter's, or everyone they see). Picking a card lists its leads (`due`
+and **Later**, counting the leads whose earliest open follow-up is due then (a BD's own,
+created or assigned; else the Owner filter's, or everyone they see). Picking a card lists its leads (`due`
 on `list_leads`, kept in the URL); picking it again goes back to the list as before, overdue
 and due today. `helpdesk.api.leads.get_follow_up_counts` (cached 60 seconds per person) reads TBO
 Smart's `get_follow_up_counts`; the cards stay out while an older TBO Smart can't count.
@@ -897,18 +898,20 @@ heads no department. Another BD may be calling the same lead, so a BD sees only 
 them.
 
 **Tabs.** *Today's calls* (the default; *Call today* in its place while their departments have no
-batches), *My leads* (what they own or created; renamed from *Mine* for everyone), *Follow-up*,
+batches), *My leads* (what they own, created or are assigned; renamed from *Mine* for everyone), *Follow-up*,
 *Called* and their own *Commission*. No Overview, Daily report, Business, All, Outreach or *Find prospects*, and no
 Owner filter. Managers and department heads keep everything.
 
-**Only their own leads, and the ones they created.** The ERP site also shows a lead to whoever it
-is assigned to (a follow-up given to them on someone else's lead). For a BD the hub sends `mine`
-on every `list_leads` (All becomes My leads; Follow-up, Call today and Called are their own or
-created leads only), and `get_lead` refuses a lead they neither own nor created (*This lead is
-someone else's*, PermissionError). A lead they created and handed on shows *Created by you* and
-opens read only.
+**Only their own leads, the ones they created and the ones assigned to them** (assigned added
+2026-12-24, the owner's decision). Assigned means an open assignment or follow-up of theirs on
+someone else's lead; when it is closed or cancelled the lead leaves their lists. For a BD the hub
+sends `mine` on every `list_leads` (All becomes My leads; Follow-up, Call today and Called are kept
+to the same leads), and `get_lead` refuses any other lead (*This lead is someone else's*,
+PermissionError), going by the lead's `assigned_to_me`. They can work a lead assigned to them, as
+the ERP site's rule allows; one they created and handed on shows *Created by you* and opens read
+only. This needs TBO Smart's hub leads API v1.50: an older one lists and opens no assigned leads.
 
-**On the list** (everyone): a **Created by** filter on My leads (*Owned or created* / *Created by
+**On the list** (everyone): a **Created by** filter on My leads (*All my leads* / *Created by
 me*); the **Called** tab with a **Last called** filter (Any time, Today, Yesterday, This week, This
 month); and on every row, next to the last call, how many calls the lead has had.
 
@@ -935,8 +938,8 @@ remembers the lead. The cache holds it per person for 3 days, at most 50. When t
 to the page (`visibilitychange` or window focus; for a call the **call box** placed, when the box
 sees the call end) the **result sheet** opens for it: six big buttons (Connected, Not answered, Busy, Call back, Not interested,
 Wrong number), an optional note; Call back asks *In 1 hour / In 2 hours / Tomorrow 10:00* (sent
-as the moment itself; the hub turns it into the ERP site's clock time in the division's time
-zone and refuses a time already past there, `leads.erp_wall_time`), Not
+as the moment itself; the hub turns it into the ERP site's clock time (the hub's system time
+zone, `erp_time_zone`) and refuses a time already past there, `leads.erp_wall_time`), Not
 interested asks why in one tap. A small banner, *You have N calls without a result*, stays on every
 screen for Sales Employees with **Add results**, which opens them one by one. The result goes to
 `record_call_outcome` (a call from Today's calls) or `log_call` (any other); both take the lead off
@@ -1098,8 +1101,8 @@ mode opens the same dialog for two ticked leads. Hub tests: `helpdesk/tests/test
 
 ## Send mail to picked leads (2026-12-14)
 
-A manager or division admin emails many leads at once from the list, from one of the hub's
-own mail accounts. Nothing new is needed on the ERP site.
+A manager or Company Admin emails many leads at once from the list, from one of the hub's
+own mail accounts. The Email Sent stage (step 5) needs the TBO Smart release that has it.
 
 ### How to use (managers)
 
@@ -1129,6 +1132,17 @@ own mail accounts. Nothing new is needed on the ERP site.
 4. **Send to N**. Each lead gets an email of their own, so no lead sees another's address.
    `{{ lead_name }}`, `{{ first_name }}` and `{{ company_name }}` (also written
    `{{ doc.lead_name }}`, as a desk template does) are filled in for each lead.
+5. A **New Lead** that is mailed moves to the **Email Sent** stage (2026-12-19), so **Any stage →
+   Email Sent** lists the leads mailed and not yet answered. A lead already further along
+   (Contacted, a meeting, Proposal Sent…) keeps its stage. The ERP site makes the move when the
+   email lands on the lead's timeline (`log_message_sent`, channel email; TBO Smart
+   `lead-pipeline.md` §2), so it needs that TBO Smart release; the stage filter and the pill
+   come from `get_options` and need nothing in the hub. A call afterwards moves an Email Sent lead
+   on like a New Lead (Contacted, Not Responding, Follow-up Required).
+   If the ERP site refuses to record an email (an older TBO Smart, a site not migrated, no
+   access), the rest of the send goes on and each refusal is written to the hub's **Error Log**
+   ("Lead email not recorded on the ERP site", with the lead); the lead then has neither the
+   timeline entry nor Email Sent.
 
 With no outgoing Email Account the dialog says to ask an admin for one, and Send is off.
 
@@ -1143,7 +1157,7 @@ Select all is `helpdesk.api.leads.pick_all_leads`, which takes the list's own fi
 (`EXPORT_PARAMS`) and reads every page through `list_leads` with `lead_export.collect`, as
 Export does, so it holds exactly the list's leads and is refused above `MAX_ROWS` (5,000). It
 answers only `name`, `lead_name`, `company_name` and `email_id` per lead. The picked leads also
-reach Merge and Set category as before.
+reach Merge and Bulk edit as before.
 
 The hub's `helpdesk/api/lead_email.py`:
 
@@ -1158,11 +1172,11 @@ The hub's `helpdesk/api/lead_email.py`:
 - Placeholders are a fixed list replaced by a regex, never rendered as Jinja: the text is the
   person's, and Jinja would run what they type. Values are HTML-escaped in the message.
 - The same job puts each email on its lead's timeline (`log_message_sent`, channel `email`,
-  the subject as filled in for that lead). The job is given the active division and the person
-  (`call(site_division=…, acting_user=…)`), since a job has no request to read the division
-  from. A lead the ERP site refuses only misses the entry.
+  the subject as filled in for that lead). The job is given the person
+  (`call(acting_user=…)`), since a job has no request to read them from. A lead the ERP site
+  refuses only misses the entry.
 
-Both are for managers (`refuse_team`: not a BD, nor a Division Sales User), as the list's
+Both are for managers (`refuse_team`: not a BD, nor a Company Sales User), as the list's
 tick boxes are. Hub tests: `helpdesk/tests/test_lead_email.py`.
 
 ## Find prospects
@@ -1375,8 +1389,7 @@ that show it (My leads, and every tab for a BD).
 
 | What happened | Message |
 | --- | --- |
-| No connection saved | Leads aren't connected yet. Ask an admin to set up Settings → CRM. |
-| The active division's own ERP site has no key or secret, or a secret this site can't decrypt | The (division) division's ERP site isn't connected: its API key or secret is missing. Ask a Super Admin to check it in Settings → Divisions. |
+| No connection saved, or its key or secret missing (or a secret this site can't decrypt) | Leads aren't connected yet. Ask an admin to set up Settings → CRM. |
 | ERP site unreachable or timed out | Couldn't reach the ERP site (host). Try again in a minute. |
 | 401 | The ERP site refused the hub's API key. Ask an admin to check Settings → CRM. |
 | 403 saying the person signed in is an integration user, as Administrator | Administrator can't work on leads on (host): the ERP site acts as the person signed in here, and Administrator holds every role there. Sign in with your own account. (Anyone else is told to have the Hub Integration role removed from their user there.) |
@@ -1549,6 +1562,28 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   Staff referral, Prospecting – <provider>, Meta Lead Ads, or the one picked on the form)
   shows in the header line after the ID, department and product, and always in Details,
   where an empty one reads *Not set* so it can be filled in with Edit.
+- **Billing** on the lead page (`LeadBilling.vue`, full width under Documents, 2026-12-21):
+  the lead's money, all time, read with the lead (`billing`, TBO Smart `hub-leads-api.md`
+  §2.8.1); hidden while the lead has no quotation, Sales Order or invoice, on an older TBO
+  Smart, and on the hub's saved copy. Four figures: **Quoted** (its latest quotations' total;
+  under it the order's value, or *No order yet*), **Invoiced** (with how many invoices),
+  **Received** (advances and invoice payments) and **Outstanding** (owed on the invoices; the
+  overdue part in red with an icon, else *Nothing overdue*). A bar against the order's value
+  (else the quotation's) splits it into received (success), invoiced and not paid (info),
+  overdue (danger) and still to invoice (gray), each named with its amount in the key. Then
+  each invoice: its number, posting and due date, ERPNext's status (`statusLook`), amount and
+  what is still owed. A click on an invoice opens its details (`LeadInvoiceDialog.vue`, read
+  with the lead, no extra request): the customer, the amount, received and outstanding (or
+  overdue), what was billed (its lines on the lead's orders, net, then taxes and the invoice
+  total; an invoice that also bills other orders says how much of it is the lead's) and the
+  payments received (date, mode, Payment Entry, reference, and whether it was an advance set
+  against the invoice), with **Open on the ERP site** for the desk form. Invoices belong to the lead through its Sales
+  Orders, and an invoice made by hand (no Sales Order) when it is to the lead's deal or to the
+  customer made from the lead (*From Lead* on the ERP's customer; TBO Smart v1.46, 2026-12-21,
+  after Roxy Zaks' invoice was typed in straight to a customer and showed nowhere). ERPNext
+  keeps no link from an invoice to a quotation, so an invoice found none of these ways doesn't
+  show: link its customer to the lead. The month's invoiced total also counts towards an *Invoiced value*
+  sales target (docs/sales-targets.md).
 - **AI suggests** on the lead page (`LeadAISuggests.vue`, its own component under Details):
   - the AI's summary, sentiment and intent (badges with icons; an unhappy customer amber),
     the phrases that show it, and the **next step** with its channel and day (already the
@@ -1656,15 +1691,38 @@ is TBO Smart's `hub-leads-api.md` §2.14.
   person's leads have it (`get_category_counts`, cached a minute; no counts on an older ERP
   site). District lists only the districts in use.
 - **Rows** show "Industry · District" (the state when there is no district) after the segment.
-- **Bulk set** (managers): "Select leads" turns on checkboxes (this page, or one by one across
-  pages), and "Set category" opens a form for the four values. A field left as it is changes
-  nothing; "Clear" empties it on every selected lead. Up to 500 leads per call; leads the
-  person may not write come back as `skipped` and are listed.
+- **Bulk set** (managers): the categories are part of [Bulk edit](#bulk-edit-2026-12-21).
 - **Overview and dashboards are not filtered by category**: the ERP site builds their figures
   per owner and period (`hub-leads-api.md` §2.14). Opening a number's list and then filtering it
   by category works.
 - Needs TBO Smart v1.14 on the ERP site; before that the pickers show empty lists and the
   filters send nothing it understands.
+
+## Bulk edit (2026-12-21)
+
+Managers (and a Company Admin, a Sales Manager on the ERP site) tick leads on the
+list, or Select all of a list of up to 5,000, and press **Bulk edit** in the selection bar
+(`LeadBulkEditDialog.vue`, in place of the earlier *Set category*). One form changes, on every
+picked lead:
+
+- **Lead:** Owner, Stage, Source, Segment, City, Next follow-up.
+- **Category:** Industry, State, District, Organisation size, Product (as before).
+
+A field left as it is changes nothing; *Clear* empties Source, Segment or a category. The owner
+and the stage are never emptied, and the City box left empty is left as it is. Closed – Lost asks
+*Why they were lost* (the ERP site's lost reason, required). Closed – Won and Proposal Sent are not
+offered: each needs its own won amount or the proposal that went, so they are set from the lead.
+A new next follow-up closes each lead's other open follow-ups and adds one for its owner on that
+day.
+
+`helpdesk.api.leads.bulk_update_leads` sends the leads to TBO Smart's `bulk_update_leads`
+(`hub-leads-api.md` §2.14) at most 500 at a time, the most it writes in one call, and adds the
+results up; before, Set category on more than 500 picked leads was refused. Categories alone go as
+`bulk_set_lead_category`, so they work on an ERP site without Bulk edit yet; anything else there
+says the ERP site needs the latest TBO Smart. The ERP site checks the values once (the owner as
+Assign to allows, a known stage, source and segment) and then saves each lead on its own: one it
+may not write, or whose own rules refuse the change, is rolled back and listed as left out with
+the reason, and the rest still change. If a later batch fails, the earlier batches stay saved.
 
 ## Daily report
 
@@ -1872,7 +1930,10 @@ The one-request Overview page (all parts, money or intake failing alone, cache h
 per-person cache, a write clearing it) is tested there too.
 `helpdesk/tests/test_lead_categories.py`: the filters (and the last call result, checked) sent as JSON lists (none when empty), a lead
 saved with its categories, the counts (empty on an older ERP site), `add_industry` and
-`bulk_set_lead_category` proxied as the person, a refusal naming who may, empty picks refused.
+`bulk_set_lead_category` proxied as the person, a refusal naming who may, empty picks refused;
+Bulk edit (`bulk_update_leads`): the fields sent as given and duplicates dropped, categories alone
+sent as `bulk_set_lead_category`, more than 500 leads sent in batches with the results added up,
+empty picks refused.
 Products: `test_lead_categories.py` (the product filter sent as a JSON list, a lead saved with its
 product, the options' products, bulk set with a product and its refusal naming the head),
 `test_leads.py` (products and the campaign product saved as given, `previous_name` for a

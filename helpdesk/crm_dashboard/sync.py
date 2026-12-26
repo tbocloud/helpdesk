@@ -1,5 +1,5 @@
-"""Copies each ERP site's leads into HD CRM Report Lead, for the division overview
-(docs/divisions.md, "ERP sites").
+"""Copies the ERP site's leads into HD CRM Report Lead, for the company overview
+(docs/companies.md, "Lead reporting").
 
 The source stays the master: the copy holds only the mapped fields, and a full sync drops the
 leads the source no longer has. One run per source at a time (a file lock), so a sync and a
@@ -9,9 +9,9 @@ recount never overwrite each other's rows.
   A run reads the leads changed since the last one (a minute of overlap, so a change saved
   out of order is still read), or every lead when it is a full one.
 - `full_sync_all`, daily: every lead of every enabled source, which also drops deleted leads.
-- `recompute_source`, after a status mapping or rate changes: counts the copied leads again
-  without reading the source.
-- After its leads, a run reads the site's users and their roles (`erp_roles`).
+- `recompute_source`, after a status mapping or a company's rate changes: counts the copied
+  leads again without reading the source.
+- Money is each lead's amount at the rate of its company (HD Division.exchange_rate).
 """
 
 import json
@@ -23,7 +23,6 @@ from frappe.utils import add_to_date, flt, get_datetime, getdate, now_datetime
 from frappe.utils.background_jobs import is_job_enqueued
 from frappe.utils.synchronization import filelock
 
-from helpdesk.crm_dashboard.erp_roles import read_users
 from helpdesk.crm_dashboard.registry import CLOSED
 from helpdesk.helpdesk.doctype.hd_crm_report_lead.hd_crm_report_lead import COLUMNS
 from helpdesk.helpdesk.doctype.hd_crm_report_lead.hd_crm_report_lead import (
@@ -157,14 +156,7 @@ class SourceSync:
             self.record_failure(e)
             return 0
         self.record_success(leads, copied, full)
-        self.read_users()
         return copied
-
-    def read_users(self) -> None:
-        """The site's users and their roles, for access that follows them; a failure here
-        never fails the leads' sync."""
-        read_users(self.source, self.client)
-        frappe.db.commit()  # nosemgrep
 
     def read_leads(self, full: bool) -> list[dict]:
         filters = []
@@ -254,20 +246,20 @@ class SourceSync:
         if first:
             # once per outage, so a site that is down doesn't fill the Error Log
             frappe.log_error(
-                title=_("ERP site sync failed: {0}").format(self.source.name)
+                title=_("Lead reporting sync failed: {0}").format(self.source.name)
             )
         # the failure must stay visible in Settings although the job's work rolled back
         frappe.db.commit()  # nosemgrep
 
 
 class RowBuilder:
-    """Turns one lead's raw fields into the columns the division overview counts by."""
+    """Turns one lead's raw fields into the columns the company overview counts by."""
 
     def __init__(self, source):
         self.source = source
         self.fields = source.field_map()
         self.categories = source.categories()
-        self.rate = flt(source.exchange_rate) or 1
+        self.rates = company_rates()
 
     def build(self, name: str, raw: dict) -> dict:
         owner = self.value(raw, "owner_field")
@@ -300,8 +292,10 @@ class RowBuilder:
             "status": status,
             "category": category,
             "lead_source": self.value(raw, "source_field"),
-            "expected_revenue": self.money(raw, "expected_revenue_field"),
-            "won_value": self.money(raw, "won_value_field"),
+            "expected_revenue": self.money(
+                raw, "expected_revenue_field", dims["company"]
+            ),
+            "won_value": self.money(raw, "won_value_field", dims["company"]),
             "created_on": created,
             "created_month": created.strftime("%Y-%m") if created else "",
             "closed_on": closed,
@@ -316,9 +310,11 @@ class RowBuilder:
         field = self.fields.get(target)
         return text(raw.get(field)) if field else ""
 
-    def money(self, raw: dict, target: str) -> float:
+    def money(self, raw: dict, target: str, company: str) -> float:
+        """In the reporting currency, at the rate of the lead's company; a company that
+        isn't one of the hub's is taken as in the reporting currency."""
         field = self.fields.get(target)
-        return flt(raw.get(field)) * self.rate if field else 0.0
+        return flt(raw.get(field)) * self.rates.get(company, 1) if field else 0.0
 
     def date(self, raw: dict, target: str) -> date | None:
         value = self.value(raw, target)
@@ -328,6 +324,25 @@ class RowBuilder:
             return getdate(value)
         except Exception:
             return None
+
+
+def company_rates() -> dict[str, float]:
+    """{ERP company: its rate to the reporting currency} of the hub's companies."""
+    return {
+        company: flt(rate) or 1
+        for company, rate in frappe.get_all(
+            "HD Division",
+            filters={"erp_company": ("is", "set")},
+            fields=["erp_company", "exchange_rate"],
+            as_list=True,
+        )
+    }
+
+
+def recompute_all() -> None:
+    """Count every copied lead again, e.g. after a company's rate changed."""
+    for name in frappe.get_all(SOURCE, pluck="name"):
+        enqueue_recompute(name)
 
 
 def text(value) -> str:

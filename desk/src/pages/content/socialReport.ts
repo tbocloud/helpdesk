@@ -130,12 +130,14 @@ export interface ClientReport {
   insights_enabled: boolean;
   clients: { customer: string; accounts: number }[];
   selected: string | null;
-  report: {
-    accounts: Account[];
-    social: Social | null;
-    calendar: Calendar;
-    highlights: { tone: Tone; text: string }[];
-  } | null;
+  report: ClientReportData | null;
+}
+/** One client's report for a period (client_report.build). */
+export interface ClientReportData {
+  accounts: Account[];
+  social: Social | null;
+  calendar: Calendar;
+  highlights: { tone: Tone; text: string }[];
 }
 
 export interface AccountNotice {
@@ -205,3 +207,6 @@ export function accountNotices(accounts: Account[]): AccountNotice[] {
     return [];
   });
 }
+
+// the fewest people a day must reach for its engagement rate to be drawn
+export const MIN_RATE_REACH = 20;

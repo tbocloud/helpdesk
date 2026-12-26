@@ -350,7 +350,8 @@ class TestContentToday(ContentStandupCase):
         self.assertLess(lines.index("**Blockers and help needed (1)**"), content)
         self.assertLess(content, lines.index("**Ajmal Rahman (auto)**"))
         # missed first, with names
-        self.assertTrue(lines[content + 1].startswith("- Missed: [Teachers' Day]"))
+        # Teams draws each point with a bullet (teams.text_blocks)
+        self.assertTrue(lines[content + 1].startswith("• Missed: [Teachers' Day]"))
         self.assertIn("Jasir", lines[content + 1])
         self.assertIn("World Food Day", lines[content + 2])
         self.assertIn("Scheduled", lines[content + 2])

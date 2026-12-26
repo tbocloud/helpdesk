@@ -86,11 +86,11 @@
       aria-busy="true"
       :aria-label="__('Loading')"
     >
-      <div class="h-[130px] animate-pulse rounded-xl bg-surface-gray-3" />
-      <div class="h-[130px] animate-pulse rounded-xl bg-surface-gray-3" />
+      <div class="h-[130px] animate-pulse rounded-xl bg-surface-gray-5" />
+      <div class="h-[130px] animate-pulse rounded-xl bg-surface-gray-5" />
       <div class="grid gap-5 lg:grid-cols-[3fr_2fr]">
-        <div class="h-80 animate-pulse rounded-xl bg-surface-gray-3" />
-        <div class="h-80 animate-pulse rounded-xl bg-surface-gray-3" />
+        <div class="h-80 animate-pulse rounded-xl bg-surface-gray-5" />
+        <div class="h-80 animate-pulse rounded-xl bg-surface-gray-5" />
       </div>
     </div>
 

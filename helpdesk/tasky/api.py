@@ -146,6 +146,32 @@ def _format_tasks(tasks) -> list[dict]:
     return [_format_task(t, names) for t in tasks]
 
 
+# the board's columns of work still to do; finished ones keep their own order per person
+ACTIVE_COLUMNS = ("Open", "Working", "Pending Review", ON_HOLD)
+
+
+def by_person(tasks: list[dict], by_due: bool = True) -> list[dict]:
+    """Formatted tasks person by person, for a project's Checklist and Board: each
+    person's tasks together, people A-Z by name (a task with several assignees goes
+    under the first, the one its row shows), tasks with no one last. Each person's
+    tasks by due date, soonest first and undated last; `by_due` False keeps the order
+    they came in instead (a finished column's latest first)."""
+
+    def key(task):
+        name = (task.get("assigned_to_name") or task.get("assigned_to") or "").lower()
+        due = str(task.get("due_date") or "") if by_due else ""
+        return (
+            not task.get("assigned_to"),
+            name,
+            task.get("assigned_to") or "",
+            not due,
+            due,
+        )
+
+    # sorted() is stable: ties keep the order they came in
+    return sorted(tasks, key=key)
+
+
 def _format_task(task, hold_names: dict[str, str] | None = None):
     """Normalize a Task dict for frontend consumption.
 
@@ -2005,7 +2031,8 @@ def get_project_dashboard(project: str):
     return {
         "phases": phases,
         "milestones": milestones,
-        "tasks": _format_tasks(tasks),
+        # the Checklist lists them person by person (its unphased and filtered lists)
+        "tasks": by_person(_format_tasks(tasks)),
         # the task names behind each count, for the checklist's tile filter
         "stat_tasks": stat_tasks,
         "stats": {
@@ -2049,7 +2076,8 @@ def get_phase_tasks(project: str, phase: str):
         ],
         order_by="subject asc",
     )
-    return _format_tasks(tasks)
+    # person by person, each one's by due date (subject breaks ties)
+    return by_person(_format_tasks(tasks))
 
 
 @frappe.whitelist()
@@ -2152,6 +2180,11 @@ def get_kanban_tasks(project: str | None = None):
         key=lambda t: (str(t.get("completed_on") or ""), str(t.get("modified"))),
         reverse=True,
     )
+    # a project's board reads person by person: the work to do by due date, the
+    # finished columns latest first within each person. My own board stays as it was.
+    if project:
+        for status, cards in columns.items():
+            columns[status] = by_person(cards, by_due=status in ACTIVE_COLUMNS)
 
     return {"columns": columns}
 
@@ -2346,6 +2379,7 @@ def get_project_detail(project: str):
         "review_before_done": bool(doc.review_before_done),
         "project_type": doc.project_type,
         "department": doc.custom_department,
+        "amc_status": doc.amc_status,
         "file_count": file_counts([doc.name]).get(doc.name, 0),
         # the sales lead it was made from (an implementation plan's project)
         "crm_lead": doc.get("custom_crm_lead"),
@@ -2497,10 +2531,11 @@ def update_project(
     review_before_done: bool | None = None,
     project_type: str | None = None,
     department: str | None = None,
+    amc_status: str | None = None,
 ):
     """Edit a project's details, members and lead. Project owners only.
 
-    Leaving `department` out keeps the project's department; an empty one clears it.
+    Leaving `department` or `amc_status` out keeps it; an empty one clears it.
     """
     project = _resolve_project(str(project))
     if not is_project_owner(project):
@@ -2532,6 +2567,8 @@ def update_project(
         doc.project_type = project_type or None
     if department is not None:
         doc.custom_department = _pick_department(department)
+    if amc_status is not None:
+        doc.amc_status = amc_status or None
 
     if members is not None:
         members_list = json.loads(members) if isinstance(members, str) else members
@@ -2619,8 +2656,8 @@ def start_timer(task: str):
 
     Only this task's timer, and only when asked: pausing (stop_timer) keeps the
     task in Working with its time banked, and nothing else starts it again. The
-    person's other running timer is paused first (one timer at a time), and
-    outside work hours it is refused.
+    person's other running timers keep running, and outside work hours it is
+    refused.
     """
     task_id = str(task)
     frappe.has_permission("Task", "write", task_id, throw=True)
@@ -2630,8 +2667,7 @@ def start_timer(task: str):
     if status != "Working":
         frappe.throw(_("Start the task first; its timer runs while it's in progress."))
     if not running:
-        for other in begin_timer(task_id, frappe.session.user):
-            notify_task_list(other)
+        begin_timer(task_id, frappe.session.user)
         notify_task_list(task_id)
     return {"ok": 1}
 
@@ -2694,8 +2730,7 @@ def move_task(task: str, new_status: str):
     # Entering Working: start timer (fresh or resume)
     # (outside work hours the task goes in progress with its timer paused)
     if new_status == "Working":
-        for other in begin_timer(task_id, frappe.session.user, strict=False):
-            notify_task_list(other)
+        begin_timer(task_id, frappe.session.user, strict=False)
 
     # the controller checks dependencies, review and ticket hand-back
     status = _save_status(task_id, new_status)

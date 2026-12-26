@@ -1,8 +1,8 @@
-"""Sales → Lead report (docs/weekly-lead-report.md): the KSA division's sheet of each
-salesperson's leads, read live from the division's ERP site.
+"""Sales → Lead report (docs/weekly-lead-report.md): a company's sheet of each
+salesperson's leads (KSA's template), read live from the ERP site, its company's leads only.
 
 A row is a lead created or updated in the week, under its owner. Every column is the lead's
-own: the KSA site's Lead has the sheet's fields (conversion possibility, visits this week,
+own: the site's Lead has the sheet's fields (conversion possibility, visits this week,
 follow-up plan; remarks are its Comment). The hub keeps nothing.
 """
 
@@ -17,9 +17,8 @@ from helpdesk.divisions import (
     DIVISION,
     active_division,
     division_client,
-    division_without_site,
+    division_company,
     is_super_admin,
-    leads_closed_by_site,
     memberships,
     overview_divisions,
 )
@@ -79,11 +78,7 @@ def report_division(user: str | None = None) -> str | None:
         return None
     if not (is_super_admin(user) or division in memberships(user)):
         return None
-    if (
-        not can_use_leads(user)
-        or division_without_site(user)
-        or leads_closed_by_site(user)
-    ):
+    if not can_use_leads(user):
         return None
     return division
 
@@ -115,13 +110,17 @@ def period(from_date: str | None, to_date: str | None) -> tuple:
 
 
 def read_period(division: str, first, last, owner: str | None = None) -> list[dict]:
-    """The leads created or updated from `first` to `last` (only `owner`'s, when given), in
-    the template's columns, read from the division's ERP site with the hub's key."""
+    """The division's company's leads created or updated from `first` to `last` (only
+    `owner`'s, when given), in the template's columns, read from the ERP site with the hub's
+    key. The key sees every company, so the company is filtered here."""
     client = division_client(division)
     filters = [
         ["modified", ">=", str(first)],
         ["modified", "<", str(add_days(last, 1))],
     ]
+    company = division_company(division)
+    if company:
+        filters.append(["company", "=", company])
     if owner:
         filters.append(["lead_owner", "=", owner])
     leads = client.get_list("Lead", LEAD_FIELDS, filters)

@@ -1,4 +1,5 @@
 import { useScreenSize } from "@/composables/screen";
+import { routeOpen } from "@/components/layouts/companyFeatures";
 import { canViewPersona, personaInterrupt } from "@/persona";
 import { useAuthStore } from "@/stores/auth";
 import { useUserStore } from "@/stores/user";
@@ -12,7 +13,7 @@ import {
   SALES_EMPLOYEE_ROUTES,
 } from "@/pages/content/contentTeam";
 import {
-  HR_STAGES,
+  hrListsOf,
   HR_STEP_KEYS,
   hrStageRoute,
   hrStepRoute,
@@ -32,6 +33,7 @@ const LEADS_ROUTES = new Set([
   "AssignLeads",
   "MemberCalls",
   "LeadChecklists",
+  "LeadsCalendar",
 ]);
 
 // type the meta fields
@@ -187,6 +189,12 @@ const portalRoutes = [
     name: "Leads",
     component: () => import("@/pages/leads/Leads.vue"),
   },
+  // each day's follow-ups and meetings, a month at a time
+  {
+    path: "/leads/calendar",
+    name: "LeadsCalendar",
+    component: () => import("@/pages/leads/LeadsCalendar.vue"),
+  },
   {
     path: "/leads/prospects",
     name: "FindProspects",
@@ -235,7 +243,7 @@ const portalRoutes = [
     component: () => import("@/pages/leads/Proposal.vue"),
     props: true,
   },
-  // the central and per-division overview and reports (docs/divisions.md)
+  // the central and per-division overview and reports (docs/companies.md)
   {
     path: "/divisions",
     name: "DivisionsHome",
@@ -325,7 +333,7 @@ const portalRoutes = [
     component: () => import("@/pages/weekly-lead-report/WeeklyLeadReport.vue"),
     beforeEnter: () => useAuthStore().hasWeeklyLeadReport || { name: "Home" },
   },
-  // expense claims on the division's ERP site: claim and approve (docs/expenses.md)
+  // expense claims on the ERP site: claim and approve (docs/expenses.md)
   {
     path: "/expenses",
     name: "Expenses",
@@ -605,11 +613,25 @@ const portalRoutes = [
     component: () => import("@/pages/work/CustomerReport.vue"),
     beforeEnter: () => useAuthStore().canSeeCustomerReport || { name: "Home" },
   },
+  // every department's month on one page (docs/ceo-report.md)
+  {
+    path: "/reports/ceo",
+    name: "CeoReport",
+    component: () => import("@/pages/reports/CeoReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeCeoReport || { name: "Home" },
+  },
   // the HR and Finance monthly reports (docs/hr-monthly-report.md, docs/finance-monthly-report.md)
   {
     path: "/reports/hr",
     name: "HrReport",
     component: () => import("@/pages/reports/HrReport.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
+  // the month's recruitment (docs/hr-recruitment-report.md)
+  {
+    path: "/reports/hr-recruitment",
+    name: "HrRecruitmentReport",
+    component: () => import("@/pages/reports/HrRecruitmentReport.vue"),
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
   // today's HR at a glance (docs/hr-dashboard.md)
@@ -627,9 +649,9 @@ const portalRoutes = [
     props: { step },
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   })),
-  // each step's stages, one list page per ERP record type
+  // each step's stages and setup, one list page per ERP record type
   ...HR_STEP_KEYS.flatMap((step) =>
-    HR_STAGES[step].map((doctype) => ({
+    hrListsOf(step).map((doctype) => ({
       path: `/hr/${step}/${stageSlug(doctype)}`,
       name: hrStageRoute(step, doctype),
       component: () => import("@/pages/reports/HrStage.vue"),
@@ -637,11 +659,31 @@ const portalRoutes = [
       beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
     }))
   ),
+  // any HR record's own page, laid out as its ERP desk form (docs/hr-dashboard.md)
+  {
+    path: "/hr/record/:doctype/:name",
+    name: "HrRecord",
+    component: () => import("@/pages/reports/HrRecord.vue"),
+    props: (route) => ({
+      doctype: route.params.doctype,
+      name: route.params.name,
+      fromDoctype: route.query.from_doctype || undefined,
+      fromName: route.query.from_name || undefined,
+    }),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   // every employee's leave balances and leave (docs/hr-dashboard.md)
   {
     path: "/reports/hr-leave",
     name: "HrLeave",
     component: () => import("@/pages/reports/HrLeave.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
+  // one month's leave and balances per employee, with a PDF (docs/hr-dashboard.md)
+  {
+    path: "/reports/hr-leave-report",
+    name: "HrLeaveReport",
+    component: () => import("@/pages/reports/HrLeaveReport.vue"),
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
   {
@@ -835,6 +877,12 @@ router.beforeEach(async (to, _, next) => {
       (redirectURL ? `?redirect-to=/helpdesk${redirectURL}` : "/helpdesk");
   } else if (!to.meta.public && !authStore.hasDeskAccess) {
     next({ name: "TicketsCustomer" });
+  } else if (
+    !to.meta.public &&
+    !routeOpen(authStore.companyPermissions, String(to.name))
+  ) {
+    // the page isn't open to their role in the active company
+    next({ name: "Home" });
   } else if (
     LEAD_BANK_ROUTES.has(String(to.name)) &&
     !authStore.canUseLeadBank

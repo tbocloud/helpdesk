@@ -1,8 +1,8 @@
-"""What an ERP site's leads map to (docs/divisions.md, "ERP sites"): the reporting categories
-and the lead fields a data source maps.
+"""What the ERP site's leads map to (docs/companies.md, "Lead reporting"): the reporting
+categories and the lead fields the lead reporting setup maps.
 
 This is the one home of these rules. HD CRM Source validates against it, the sync reads it
-and the settings page gets it through `helpdesk.api.erp_sites.get_sources`.
+and the settings page gets it through `helpdesk.api.lead_reporting.get_reporting`.
 """
 
 from frappe import _
@@ -32,7 +32,8 @@ def mapped_fields() -> dict[str, dict]:
     }
 
 
-REQUIRED_FIELDS = ("status_field", "created_field")
+# the company splits the leads between the hub's companies
+REQUIRED_FIELDS = ("company_field", "status_field", "created_field")
 # the remote field types each kind accepts
 FIELD_TYPES = {
     "dimension": {"Link", "Data", "Select", "Dynamic Link", "Autocomplete"},
