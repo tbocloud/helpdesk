@@ -93,6 +93,7 @@ class TestTypeApprover(ApprovalCase):
         self.as_user(ORGANISER[0], meetings.start_meeting, name)
 
     def test_not_even_a_meetings_admin_starts_it_before_the_approval(self):
+        meetings.ensure_role()
         frappe.get_doc("User", OTHER[0]).add_roles(meetings.MEETINGS_ADMIN_ROLE)
         name = self.schedule(meeting_type=INTERNAL)["name"]
         now = now_datetime()
