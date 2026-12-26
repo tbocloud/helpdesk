@@ -1,0 +1,51 @@
+{
+	"actions": [],
+	"creation": "2026-12-26 16:00:00.000000",
+	"description": "One recruitment email's own text for one interview round.",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"kind",
+		"round",
+		"subject",
+		"body"
+	],
+	"fields": [
+		{
+			"fieldname": "kind",
+			"fieldtype": "Data",
+			"label": "Email",
+			"reqd": 1,
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "round",
+			"fieldtype": "Data",
+			"label": "Round",
+			"reqd": 1,
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "subject",
+			"fieldtype": "Data",
+			"label": "Subject",
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "body",
+			"fieldtype": "Text Editor",
+			"label": "Message"
+		}
+	],
+	"istable": 1,
+	"links": [],
+	"modified": "2026-12-26 16:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Recruitment Round Email",
+	"owner": "Administrator",
+	"permissions": [],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}

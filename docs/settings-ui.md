@@ -112,6 +112,7 @@ Telephony providers and pending invites.
 | Agents | Search, All/Active/Inactive filter, role menu per agent (managers), deactivate/reactivate. Invite agents is the primary action. |
 | Invite Agents | Emails and role, Send invites; pending invites with Cancel invitation. |
 | Employees, Invite employees | An HR Manager's own two, in place of the two above ([employee-onboarding.md](employee-onboarding.md)). |
+| Recruitment emails | Admins, Agent Managers and HR Managers. New applications (switch, who gets it), Interviews (switch, which ones, when, reminder, replies), Send from and Wording: the nine emails by who gets them, each an editor sub-page with a text per interview round, Send me a test and Use the standard text. See [recruitment-emails.md](recruitment-emails.md). |
 | Teams | List; a team page with Add members, Enabled and a ⋯ menu (assignment rule, rename, access, delete). |
 | Departments | Add department (labelled field), then the ordered list with move, rename, activate and delete inline. See [departments.md](departments.md). |
 | SLA Policies, Business Holidays, Assignment Rules, Field Dependencies, Saved Replies | List page + editor sub-page with the shared header. |

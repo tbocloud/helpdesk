@@ -8900,3 +8900,109 @@ def render_careers(opening: str | None = None) -> str:
         )
 
     return run_as_user("Guest", visit)
+
+
+class FakeRecruitmentERP:
+    """An ERP site's Job Applicants, Job Openings and Interviews for the recruitment emails
+    (helpdesk.recruitment_emails), with the filters they use. `error` is raised by every
+    read."""
+
+    def __init__(self):
+        self.rows = {
+            "Job Opening": [
+                {
+                    "name": "HR-OPN-1",
+                    "job_title": "Graphic designer",
+                    "company": "TBO India",
+                }
+            ],
+            "Job Applicant": [],
+            "Interview": [],
+            "Interview Type": [{"name": "HR round"}, {"name": "Technical"}],
+        }
+        self.error: Exception | None = None
+        self.base = "https://erp.example"
+        self.clock = 0
+
+    def add(self, doctype: str, name: str, **values) -> dict:
+        """A new record, each created a minute after the one before."""
+        self.clock += 1
+        row = {
+            "name": name,
+            "docstatus": 0,
+            "creation": f"2026-12-26 10:{self.clock:02}:00.000000",
+            **values,
+        }
+        self.rows[doctype].append(row)
+        return row
+
+    def add_applicant(self, name: str = "asha@example.com", **values) -> dict:
+        return self.add(
+            "Job Applicant",
+            name,
+            **{
+                "applicant_name": "Asha Rao",
+                "email_id": "asha@example.com",
+                "job_title": "HR-OPN-1",
+                "source": "Website Listing",
+                **values,
+            },
+        )
+
+    def add_interview(self, name: str, starts, **values) -> dict:
+        """An interview of asha@example.com's at `starts`, HRMS 16's fields."""
+        return self.add(
+            "Interview",
+            name,
+            **{
+                "job_applicant": "asha@example.com",
+                "job_opening": "HR-OPN-1",
+                "interview_type": "HR round",
+                "status": "Pending",
+                "scheduled_on": str(starts.date()),
+                "from_time": str(starts.time()),
+                "modified": "1",
+                "interview_details": [],
+                **values,
+            },
+        )
+
+    def get_page(
+        self, doctype, fields, filters=None, order_by="", start=0, page_length=500
+    ):
+        if self.error:
+            raise self.error
+        tests = {
+            "=": lambda a, b: a == b,
+            "!=": lambda a, b: a != b,
+            ">": lambda a, b: str(a) > str(b),
+            ">=": lambda a, b: str(a) >= str(b),
+            "<": lambda a, b: str(a) < str(b),
+        }
+        rows = [
+            r
+            for r in self.rows[doctype]
+            if all(tests[op](r.get(field), value) for field, op, value in filters or [])
+        ]
+        if order_by == "creation desc":
+            rows = rows[::-1]
+        # a list never holds a table's rows
+        return [
+            {k: v for k, v in r.items() if k != "interview_details"}
+            for r in rows[start : start + page_length]
+        ]
+
+    def get_list(self, doctype, fields, filters=None):
+        if self.error:
+            raise self.error
+        return self.rows.get(doctype, [])
+
+    def get_doc(self, doctype, name):
+        if self.error:
+            raise self.error
+        return next((r for r in self.rows[doctype] if r["name"] == name), None)
+
+    def call(self, method, post=False, **params):
+        if self.error:
+            raise self.error
+        return {"time_zone": "Asia/Kolkata"}

@@ -8,6 +8,7 @@ import FieldDependencyConfig from "./FieldDependency/FieldDependencyConfig.vue";
 import InviteAgents from "./InviteAgents.vue";
 import InviteEmployees from "./InviteEmployees.vue";
 import LucideMail from "~icons/lucide/mail";
+import LucideMailCheck from "~icons/lucide/mail-check";
 import LucideMailOpen from "~icons/lucide/mail-open";
 import LucideUser from "~icons/lucide/user";
 import LucideUserPlus from "~icons/lucide/user-plus";
@@ -50,6 +51,7 @@ import LucideHardDrive from "~icons/lucide/hard-drive";
 import LucideCalendarDays from "~icons/lucide/calendar-days";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import Departments from "./Departments/Departments.vue";
+import RecruitmentEmails from "./Recruitment/RecruitmentEmails.vue";
 import SignoffTemplates from "./Signoff/SignoffTemplates.vue";
 import AmcAgreementTemplates from "./Amc/AmcAgreementTemplates.vue";
 import LucideClipboardCheck from "~icons/lucide/clipboard-check";
@@ -211,6 +213,14 @@ export const tabs = computed(() => {
           icon: markRaw(LucideUserPlus),
           component: markRaw(InviteEmployees),
           condition: () => auth.isHrOnboarding,
+        },
+        {
+          label: __("Recruitment emails"),
+          icon: markRaw(LucideMailCheck),
+          component: markRaw(RecruitmentEmails),
+          // helpdesk.api.recruitment_emails checks the same people
+          condition: () =>
+            auth.isAdmin || auth.isManager || auth.isHrOnboarding,
         },
         {
           label: __("Teams"),
@@ -411,6 +421,7 @@ type TabName =
   | "Employees"
   | "Invite employees"
   | "Lead setup"
+  | "Recruitment emails"
   | "Teams"
   | "Departments"
   | "SLA Policies"
