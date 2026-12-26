@@ -440,9 +440,9 @@ function addAction() {
   });
 }
 
-// the projects the writer can see; the server checks each picked one again
+// the projects the writer can see or is in; the server checks each picked one again
 const projects = createResource({
-  url: "helpdesk.tasky.api.get_projects",
+  url: "helpdesk.api.meetings.get_meeting_projects",
   // shown inline in the form
   onError() {},
 });

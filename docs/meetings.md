@@ -152,6 +152,17 @@ recorded afterwards. The end must come after the start, and the length be a real
 Meetings about a ticket or task (`schedule_meeting`, `ScheduleMeetingDialog.vue`, "Later")
 follow the same rule. Then:
 
+- **Project** (required, `HD Meeting.project`, `_check_meeting_project`): the project the
+  meeting is for. Its timesheets and the tasks from its minutes go there; without one they
+  read as "No project". The list (`get_meeting_projects`) is the projects the organizer can
+  see **or is a member of** (`may_use_project`: someone whose role leaves Projects out still
+  meets about the projects they work on), open ones only; a meeting being changed keeps its
+  own project even once it closed. Schedule waits for one, and the server refuses a meeting
+  without ("Pick the project the meeting is for"), a closed project, or one the organizer
+  can neither see nor is in. Editing without a project keeps the meeting's own; a meeting
+  scheduled before projects were asked for must pick one when it is next edited. A
+  follow-up starts with the earlier meeting's project. The details show it. A meeting about
+  a task takes the task's project; one about a ticket has none.
 - **Client**: a customer (HD Customer), a lead from the hub's copy of the ERP's leads
   ([lead-mirror.md](lead-mirror.md); read from the copy, never the ERP, so it works while the
   copy no longer syncs), or another client: **+ Add new client** (always at the foot of
@@ -303,8 +314,8 @@ Only whoever scheduled it, an Agent Manager / System Manager or a Meetings Admin
   from `started_at` for the time it ran to `completed_at`, so its extra time is in. The people
   are the TBO staff attending (assigned, and requested who accepted; not clients, not the
   requested who declined) and whoever scheduled it (`staff_users(attending_only=True)`). The
-  log carries `meeting` (Timesheet Detail, a link), the task and project when the meeting is
-  about a task, the description "Meeting, 3:00 PM – 3:45 PM: 45 min (planned 30 min, 15 min
+  log carries `meeting` (Timesheet Detail, a link), the meeting's project (else that of the
+  task it is about) and its task, the description "Meeting, 3:00 PM – 3:45 PM: 45 min (planned 30 min, 15 min
   extra)", and is **not billable** (a meeting doesn't use up a customer's support hours).
   The Timesheet's employee is the person's Employee, if they have one (logged without one
   otherwise), and its owner is them, as reports and permissions take it. Each person once:
@@ -357,10 +368,11 @@ English, for the organizer to check and save: [meeting-ai-minutes.md](meeting-ai
 - **Responsible** suggests the attendees as "Name, Designation", as printed.
 - **Each action item** is a card: Action, Responsible, Deadline, then **Project** (required)
   and **Estimate** (optional, hours and minutes, kept in hours: `EstimateInput`). The project
-  list is the writer's open projects (`tasky.api.get_projects`), plus an item's own project if
-  it has closed since; a new item starts in the project of the task the meeting is about
-  (`default_project` from `get_minutes`, `meeting_tasks.task_project`). Saving refuses an item
-  with no project, or one the writer can't see (`_check_action_projects`), and a negative
+  list is the writer's open projects, those they see or are in (`get_meeting_projects`), plus
+  an item's own project if it has closed since; a new item starts in the meeting's project,
+  else that of the task it is about (`default_project` from `get_minutes`,
+  `meeting_tasks.task_project`). Saving refuses an item with no project, or one the writer can
+  neither see nor is in (`_check_action_projects`, `may_use_project`), and a negative
   estimate. Minutes written before this have no project on their items: saving them again
   asks for one (the meeting's task's project is filled in where there is one).
 - **The PDF** (`download_minutes`, `templates/meeting_minutes_pdf.html`, through
@@ -480,5 +492,6 @@ organizer's reminders, the board, action items as tasks in their project);
 `test_meeting_approvals.py` (a type's approver and branches, asking, approving, rejecting,
 answering as admin, asking again on a new time, the types page, time taken and extra time,
 every MOM in one PDF); `test_meeting_timesheets.py` (who is logged, the hours with extra
-time, once each, on a task, cancelled on delete); `test_team_meetings.py` and `test_teams_meetings.py` for scheduling
+time, once each, on a task, cancelled on delete; the meeting's required project, taken by its
+timesheets and minutes); `test_team_meetings.py` and `test_teams_meetings.py` for scheduling
 and Teams.

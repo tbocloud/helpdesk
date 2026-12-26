@@ -176,6 +176,12 @@
             <template v-if="m.branch"> · {{ m.branch }}</template>
           </dd>
         </div>
+        <div v-if="m.project">
+          <dt class="text-xs text-ink-gray-5">{{ __("Project") }}</dt>
+          <dd class="text-ink-gray-9">
+            {{ m.project_name || m.project }}
+          </dd>
+        </div>
         <div v-if="m.approver">
           <dt class="text-xs text-ink-gray-5">{{ __("Approver") }}</dt>
           <dd class="text-ink-gray-9">
