@@ -67,8 +67,8 @@ export function businessRows(data: BusinessOverview): Cell[][] {
       __("Onboarding"),
       __("Clients won"),
       data.onboarding.won.count,
-      data.onboarding.won.value,
-      __("{0} without a value", String(data.onboarding.won.unpriced)),
+      data.revenue.invoiced,
+      __("Amount is what was invoiced in the period"),
     ],
     [
       __("Onboarding"),
@@ -120,10 +120,9 @@ export function businessRows(data: BusinessOverview): Cell[][] {
       d.open,
       d.invoiced,
       __(
-        "Open value: {0}; won: {1} ({2}); collected: {3}",
+        "Open value: {0}; won: {1}; collected: {2}",
         String(d.open_value),
         String(d.won),
-        String(d.won_value),
         String(d.collected)
       ),
     ]),

@@ -1301,7 +1301,8 @@ export interface ProposalMoney {
     proposals_value: number;
     unpriced_sent: number;
     won: number;
-    won_value: number;
+    /** the revenue: Sales Invoices posted in the period; absent from an older TBO Smart */
+    invoiced?: number | null;
     advances: number;
     to_collect: number;
     overdue: number;

@@ -1,5 +1,6 @@
 <template>
-  <!-- proposals sent, won and advances in the period; what is still to come in, now -->
+  <!-- proposals sent, won (what was invoiced, never the won value typed on the lead) and
+       advances in the period; what is still to come in, now -->
   <section
     ref="section"
     class="min-w-0 scroll-mt-4 overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
@@ -13,7 +14,7 @@
         {{ __("Proposals & money") }}
       </h2>
       <span class="text-xs text-ink-gray-6">{{
-        __("Sent, won and advances in this period · still to collect, now")
+        __("Sent, invoiced and advances in this period · still to collect, now")
       }}</span>
     </header>
 
@@ -55,8 +56,12 @@
         <StatTile
           compact
           :label="__('Won')"
-          :value="amount(t.won_value)"
-          :sub="t.won === 1 ? __('1 lead') : __('{0} leads', String(t.won))"
+          :value="t.invoiced == null ? '—' : amount(t.invoiced)"
+          :sub="
+            t.won === 1
+              ? __('invoiced · 1 lead won')
+              : __('invoiced · {0} leads won', String(t.won))
+          "
           :icon="LucideTrophy"
           :icon-tone="t.won ? 'success' : 'neutral'"
           :to="wonLink"

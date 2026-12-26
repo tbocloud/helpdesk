@@ -20,7 +20,6 @@ export type ValueType = "Amount" | "Number" | "Percent" | "Text";
 
 /** What a target counts from the person's leads; the server's `MEASURES`. "" is not counted. */
 export type Measure =
-  | "won_value"
   | "collected"
   | "invoiced"
   | "meetings"
@@ -196,13 +195,6 @@ export const MEASURE_LOOK: Record<
   Measure,
   { label: string; counts: string; metric: string | null }
 > = {
-  won_value: {
-    label: __("Won value"),
-    counts: __(
-      "The value of leads that reached Closed – Won: each lead's latest quotation total, else the deal's amount, else its Sales Orders' total."
-    ),
-    metric: "won",
-  },
   collected: {
     label: __("Money collected"),
     counts: __(

@@ -34,7 +34,6 @@ VALUE_TYPES = ("Amount", "Number", "Percent", "Text")
 # what a target can count from the person's leads on the ERP site, and the value type it
 # gives; blank is a target nobody counts (docs/sales-targets.md, Progress)
 MEASURES = {
-    "won_value": "Amount",
     "collected": "Amount",
     "invoiced": "Amount",
     "meetings": "Number",
@@ -49,7 +48,6 @@ MEASURES = {
 }
 # the measures read straight off the overview's totals (TBO Smart hub-leads-api.md §2.4)
 OVERVIEW_FIGURES = {
-    "won_value": "won_value",
     "meetings": "meetings",
     "proposals": "quotations_sent",
     "won": "won",

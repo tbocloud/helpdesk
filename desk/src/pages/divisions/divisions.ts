@@ -411,7 +411,6 @@ export interface DivisionCard {
   won_leads: number;
   lost_leads: number;
   conversion_rate: number | null;
-  won_value: number;
   projects: number;
   active_projects: number;
   on_hold_projects: number;
@@ -449,8 +448,9 @@ export interface DivisionSalesRow {
   currency: string;
   /** its currency → reporting currency */
   rate: number;
-  /** its members' won value targets of the period's months */
+  /** its members' revenue targets of the period's months */
   target: number;
+  /** what was invoiced on its members' leads */
   won_value: number;
   won: number;
   new: number;

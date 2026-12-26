@@ -54,8 +54,8 @@ export function businessKpis(data: BusinessOverview): BusinessKpi[] {
       key: "onboarded",
       label: __("Onboarded (won)"),
       value: String(onboarding.won.count),
-      title: fullAmount(onboarding.won.value, c),
-      sub: __("{0} in the period", shortAmount(onboarding.won.value, c)),
+      title: fullAmount(revenue.invoiced, c),
+      sub: __("{0} invoiced", shortAmount(revenue.invoiced, c)),
     },
     {
       key: "invoiced",
@@ -146,13 +146,9 @@ export function businessNotes(data: BusinessOverview): string[] {
     );
   if (data.pipeline.unpriced)
     notes.push(
-      __("{0} open clients have no quotation yet, so they add no value.", String(data.pipeline.unpriced))
-    );
-  if (data.onboarding.won.unpriced)
-    notes.push(
       __(
-        "{0} won clients have no quotation, deal or order amount recorded.",
-        String(data.onboarding.won.unpriced)
+        "{0} open clients have no quotation yet, so they add no value.",
+        String(data.pipeline.unpriced)
       )
     );
   notes.push(

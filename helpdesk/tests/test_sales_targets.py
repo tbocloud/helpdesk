@@ -7,6 +7,7 @@ from frappe.utils import add_months, getdate, nowdate
 from helpdesk import divisions
 from helpdesk.api import sales_targets as api
 from helpdesk.integrations.crm.leads import LeadsUnavailableError
+from helpdesk.patches.v16_0_3 import won_value_targets_count_invoiced
 from helpdesk.sales_targets import can_assign_targets, has_own_targets, measured
 from helpdesk.test_utils import (
     FakeCRM,
@@ -33,7 +34,7 @@ CRITERIA = [
         "criterion": "Target Amount",
         "value_type": "Amount",
         "target": 500000,
-        "measure": "won_value",
+        "measure": "invoiced",
     },
     {
         "criterion": "Quality Target",
@@ -85,7 +86,6 @@ class TestSalesTargetProgress(FrappeTestCase):
 
     def test_each_measure_reads_its_figure_and_rates_carry_what_they_divide(self):
         money = {"advances": 50000}
-        self.assertEqual(measured("won_value", TOTALS, money)["achieved"], 120000)
         self.assertEqual(measured("collected", TOTALS, money)["achieved"], 50000)
         self.assertEqual(
             measured("invoiced", TOTALS, {**money, "invoiced": 80000})["achieved"],
@@ -114,8 +114,8 @@ class TestSalesTargetProgress(FrappeTestCase):
         self.assertEqual(progress["criteria"]["Client Meeting"]["achieved"], 7)
         self.assertEqual(progress["criteria"]["Quality Target"]["achieved"], 17.5)
         self.assertNotIn("Sales KPI", progress["criteria"])
-        ((method, _post, params),) = self.crm.lead_calls
-        self.assertEqual(method, "get_overview")
+        (method, _post, params), (money_method, _p, _a) = self.crm.lead_calls
+        self.assertEqual((method, money_method), ("get_overview", "get_proposal_money"))
         self.assertEqual(
             (params["acting_user"], params["owner"], params["period"]),
             (PERSON, PERSON, "custom"),
@@ -139,6 +139,35 @@ class TestSalesTargetProgress(FrappeTestCase):
         progress = api.get_progress(THIS_MONTH, employee=PERSON, fresh=1)
         self.assertEqual(progress["criteria"]["Target Amount"]["achieved"], 90000)
         self.assertIn("get_proposal_money", [m for m, _p, _a in self.crm.lead_calls])
+
+    def test_older_won_value_targets_move_to_invoiced(self):
+        make_sales_target(
+            OTHER,
+            THIS_MONTH,
+            [CRITERIA[0], {**CRITERIA[0], "criterion": "Won amount"}],
+        )
+
+        def measures(user):
+            rows = frappe.get_all(
+                "HD Sales Target Criterion",
+                {"parent": f"{user}::{THIS_MONTH}", "value_type": "Amount"},
+                ["criterion", "measure"],
+            )
+            return {r.criterion: r.measure or "" for r in rows}
+
+        for user, criterion in ((PERSON, "Target Amount"), (OTHER, "Won amount")):
+            frappe.db.set_value(
+                "HD Sales Target Criterion",
+                {"parent": f"{user}::{THIS_MONTH}", "criterion": criterion},
+                "measure",
+                "won_value",
+            )
+        won_value_targets_count_invoiced.execute()
+        self.assertEqual(measures(PERSON), {"Target Amount": "invoiced"})
+        # one invoiced target already: the other isn't counted, or they would add up
+        self.assertEqual(
+            measures(OTHER), {"Target Amount": "invoiced", "Won amount": ""}
+        )
 
     def test_a_month_not_begun_counts_nothing(self):
         make_sales_target(PERSON, NEXT_MONTH, CRITERIA)
@@ -180,7 +209,7 @@ class TestSalesTargetProgress(FrappeTestCase):
         self.assertEqual(list(team), [PERSON])
 
     def test_a_measure_must_fit_the_value_type(self):
-        wrong = [{**CRITERIA[2], "measure": "won_value"}]
+        wrong = [{**CRITERIA[2], "measure": "invoiced"}]
         with self.assertRaises(frappe.ValidationError):
             make_sales_target(PERSON, THIS_MONTH, wrong)
 

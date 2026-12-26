@@ -21,7 +21,7 @@ export interface LeadStatusData {
   options: { name: string; division_name: string }[];
   currency: string | null;
   groups: LeadGroup[];
-  kpis: LeadCounts & { open_value: number; won_value: number };
+  kpis: LeadCounts & { open_value: number };
   divisions: (LeadCounts & {
     name: string;
     division_name: string;

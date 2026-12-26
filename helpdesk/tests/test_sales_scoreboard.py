@@ -89,6 +89,11 @@ class TestSalesOnTheScoreboard(FrappeTestCase):
                 sales_person(JOEL, contacted=3, mom_pending=2),
             ],
         }
+        # 1 lakh of the 3 lakh won is invoiced
+        self.crm.lead_answers["get_proposal_money"] = {
+            "invoices": [{"lead_owner": NIYA, "amount": 100000}],
+            "invoices_total": 1,
+        }
         patcher = patch(FROM_SETTINGS, return_value=self.crm)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -106,7 +111,7 @@ class TestSalesOnTheScoreboard(FrappeTestCase):
         ((method, post, params),) = {
             (m, p, tuple(sorted(a.items())))
             for m, p, a in self.crm.lead_calls
-            if a.get("from_date") == WEEK[0]
+            if m == "get_sales_activity" and a.get("from_date") == WEEK[0]
         }
         self.assertEqual((method, post), ("get_sales_activity", False))
         self.assertNotIn("acting_user", dict(params))
@@ -127,6 +132,8 @@ class TestSalesOnTheScoreboard(FrappeTestCase):
         people = {p["user"]: p for p in data["people"]}
         self.assertEqual(people[NIYA]["department"], "CRM")
         self.assertEqual(people[NIYA]["sales"]["contacted"], 10)
+        # worth what was invoiced, not the 3 lakh typed at Closed - Won
+        self.assertEqual(people[NIYA]["sales"]["won_value"], 100000)
         # MyOperator calls show, and earn no points of their own
         self.assertEqual(people[NIYA]["sales"]["calls"], 7)
         self.assertIsNone(people[DEV]["sales"])

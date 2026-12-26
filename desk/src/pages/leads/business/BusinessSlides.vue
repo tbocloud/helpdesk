@@ -230,7 +230,7 @@ const facts = computed(() => {
     {
       label: __("Clients won"),
       value: String(d.onboarding.won.count),
-      sub: fullAmount(d.onboarding.won.value, c),
+      sub: __("{0} invoiced", fullAmount(d.revenue.invoiced, c)),
     },
     {
       label: __("Projects started"),

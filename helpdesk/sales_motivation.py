@@ -14,9 +14,8 @@ from helpdesk.api.sales_targets import TARGET, currency, progress_for
 from helpdesk.integrations.crm.leads import leads_on
 from helpdesk.sales_targets import criteria_of
 
-# the revenue a target counts: invoiced first (the dashboards' revenue), the won value of
-# older targets after it
-AMOUNT_MEASURES = ("invoiced", "won_value")
+# the revenue a target counts, as on the dashboards
+REVENUE_MEASURE = "invoiced"
 TEMPLATE = "helpdesk/templates/emails/sales_motivation.html"
 DASHBOARD_PATH = "/helpdesk/sales/dashboard"
 
@@ -42,16 +41,17 @@ def send_motivation_mails() -> int:
 
 
 def revenue_criterion(target) -> dict | None:
-    """The target's revenue row (an Amount counted from invoiced or won value), if any."""
-    rows = [
-        c
-        for c in criteria_of(target)
-        if c["value_type"] == "Amount"
-        and c["measure"] in AMOUNT_MEASURES
-        and flt(c["target"]) > 0
-    ]
-    rows.sort(key=lambda c: AMOUNT_MEASURES.index(c["measure"]))
-    return rows[0] if rows else None
+    """The target's revenue row (an Amount counted from what was invoiced), if any."""
+    return next(
+        (
+            c
+            for c in criteria_of(target)
+            if c["value_type"] == "Amount"
+            and c["measure"] == REVENUE_MEASURE
+            and flt(c["target"]) > 0
+        ),
+        None,
+    )
 
 
 def send_one(target, start, days_left: int) -> bool:

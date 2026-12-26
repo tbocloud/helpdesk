@@ -486,7 +486,6 @@ const DEPARTMENT_COLUMNS: {
     cell: (r, c) => shortAmount(r.open_value, c),
   },
   { label: __("Won"), cell: (r) => String(r.won) },
-  { label: __("Won value"), cell: (r, c) => shortAmount(r.won_value, c) },
   { label: __("Invoiced"), cell: (r, c) => shortAmount(r.invoiced, c) },
   { label: __("Collected"), cell: (r, c) => shortAmount(r.collected, c) },
 ];
@@ -637,8 +636,8 @@ const facts = computed(() => {
     {
       label: __("Clients won"),
       value: String(d.onboarding.won.count),
-      title: fullAmount(d.onboarding.won.value, c),
-      sub: shortAmount(d.onboarding.won.value, c),
+      title: fullAmount(d.revenue.invoiced, c),
+      sub: __("{0} invoiced", shortAmount(d.revenue.invoiced, c)),
     },
     {
       label: __("Projects started"),

@@ -478,7 +478,8 @@ import { useDivisionFilters } from "./useDivisionFilters";
 interface DashboardData {
   options: { name: string; division_name: string }[];
   currency: string | null;
-  card: DivisionCard;
+  /** `invoiced`: the company's Sales Invoices of the period; null when its ERP site can't say */
+  card: DivisionCard & { invoiced: number | null };
   profile: {
     status: string;
     time_zone: string | null;
@@ -634,12 +635,10 @@ const kpis = computed(() => {
       tone: "info",
     },
     {
-      key: "won_value",
+      key: "invoiced",
       label: __("Won value"),
-      value: c.site
-        ? formatValue("money", c.won_value, data.value!.currency, "short")
-        : "—",
-      sub: __("Of won leads"),
+      value: formatValue("money", c.invoiced, data.value!.currency, "short"),
+      sub: __("Invoiced in the period"),
       icon: LucideBanknote,
       tone: "success",
     },

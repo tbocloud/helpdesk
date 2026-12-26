@@ -120,3 +120,4 @@ helpdesk.patches.v16_0_3.company_roles
 helpdesk.patches.v16_0_3.company_job_roles
 helpdesk.patches.v16_0_3.company_on_records
 helpdesk.patches.v16_0_3.company_role_actions_everywhere
+helpdesk.patches.v16_0_3.won_value_targets_count_invoiced
