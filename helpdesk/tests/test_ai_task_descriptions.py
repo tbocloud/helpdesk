@@ -207,7 +207,7 @@ class TestDraftEndpoint(AITaskDescriptionCase):
     def test_ai_not_set_up_gives_a_clear_error(self):
         self.ai_on.return_value = False
         with patch.object(task_descriptions, "call_haiku") as call:
-            with self.assertRaisesRegex(frappe.ValidationError, "AI isn't set up"):
+            with self.assertRaisesRegex(frappe.ValidationError, "AI isn't connected"):
                 self.draft(PM[0], project=self.project)
         call.assert_not_called()
         self.assertFalse(task_descriptions.get_ai_status()["available"])

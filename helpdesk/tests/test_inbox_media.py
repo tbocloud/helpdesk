@@ -278,7 +278,7 @@ class TestTheJobs(MediaCase):
         ):
             self.assertEqual(str(meta.get_field(field).default), "0", field)
 
-    def test_a_voice_note_without_a_model_says_where_to_choose_one(self):
+    def test_a_voice_note_without_a_model_says_so(self):
         self.switch(voice_notes=1)
         doc = self.keep(ogg(4))
         with patch(POST) as post:
@@ -286,7 +286,7 @@ class TestTheJobs(MediaCase):
         post.assert_not_called()
         row = self.file_row(doc)
         self.assertEqual(row.ai_status, "Skipped")
-        self.assertIn("AI models page", row.ai_note)
+        self.assertIn("no speech-to-text model is set", row.ai_note)
 
 
 class TestSwitchedOff(MediaCase):

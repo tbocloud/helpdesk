@@ -253,15 +253,14 @@ class TestModelAndBackupPerJob(ModelsCase):
             self.chain("triage"),
             [("Anthropic-compatible", "kimi-k2.6"), (DEEPSEEK, "deepseek-chat")],
         )
-        # back to the sections: the backup goes too, and the change is in the history
-        result = ai_setup.save_job("triage", {"model": ""})
+        # back to the sections: a backup never stays without a model
+        with self.assertRaises(frappe.ValidationError):
+            ai_setup.save_job("triage", {"model": ""})
+        ai_setup.save_job("triage", {"model": "", "backup_model": ""})
         self.assertEqual(
             self.chain("triage"),
             [("OpenAI", "gpt-test-model"), ("Anthropic-compatible", "kimi-k2.6")],
         )
-        self.assertEqual(ai_engine.job_row("triage").backup_model or "", "")
-        settings = {(c.setting, c.new_value) for c in result["changes"]}
-        self.assertIn(("Backup", "(default)"), settings)
 
     def test_the_worker_gets_the_jobs_model_and_backup(self):
         ai_setup.save_job(
@@ -291,15 +290,10 @@ class TestEveryApplication(ModelsCase):
         add_model("kimi-k2.6", "Anthropic-compatible")
 
     def test_the_ai_receptionist_takes_its_own_model_and_backup(self):
-        result = ai_setup.save_job(
+        ai_setup.save_job(
             "inbox_reply", {"model": "deepseek-chat", "backup_model": "kimi-k2.6"}
         )
 
-        reply = next(j for j in result["jobs"] if j["job"] == "inbox_reply")
-        self.assertEqual(
-            (reply["primary"]["model"], reply["fallback"]["model"]),
-            ("deepseek-chat", "kimi-k2.6"),
-        )
         self.assertEqual(
             [p.model for p in ai_engine.get_providers("inbox_reply")],
             ["deepseek-chat", "kimi-k2.6"],

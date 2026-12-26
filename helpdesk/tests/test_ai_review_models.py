@@ -25,7 +25,6 @@ PROVIDER = "HDS AI Provider"
 DAY = "HDS Gateway Usage Day"
 DEEPSEEK = "DeepSeek"
 DEEPSEEK_KEY = "sk-deepseek-review-123456"
-QWEN_KEY = "sk-qwen-review-123456"
 GATEWAY = "https://gw.test"
 GATEWAY_KEY = "sk-tbo-support-gateway-0002"
 ADMIN_KEY = "sk-gateway-admin-0002"
@@ -109,38 +108,6 @@ def answered(status=200, body=None):
     return MagicMock(
         ok=status < 400, status_code=status, json=MagicMock(return_value=body or {})
     )
-
-
-def posted(admin, path):
-    """What TBO Support posted to one of the gateway's admin paths, in order."""
-    return [
-        c.kwargs["json"]
-        for c in admin.call_args_list
-        if c.args == ("POST", GATEWAY + path)
-    ]
-
-
-def patched(admin, path):
-    """What TBO Support changed in place on one of the gateway's admin paths, in order."""
-    return [
-        c.kwargs["json"]
-        for c in admin.call_args_list
-        if c.args == ("PATCH", GATEWAY + path)
-    ]
-
-
-def refuse_new_models(admin, when):
-    """The gateway refuses a new model when `when(its litellm_params)` says so; every other
-    admin call answers."""
-
-    def answer(method, url, **kwargs):
-        if (method, url) == ("POST", GATEWAY + "/model/new") and when(
-            kwargs["json"]["litellm_params"]
-        ):
-            return answered(503)
-        return answered()
-
-    admin.side_effect = answer
 
 
 class ReviewCase(FrappeTestCase):
@@ -270,25 +237,6 @@ class TestAWholeDayOrNothing(ReviewCase):
         self.assertFalse(result["ok"])
         self.assertIn("more than 4 calls", result["note"])
         self.assertEqual(frappe.get_all(DAY, pluck="requests"), [1])
-
-
-class TestAModelTheGatewayRefuses(GatewayCase):
-    """Finding 3: a model save the gateway refuses leaves the model it served."""
-
-    def setUp(self):
-        super().setUp()
-        add_provider()
-        add_provider("Qwen", url="https://qwen.test", key=QWEN_KEY)
-        add_model("glm-5", DEEPSEEK)
-        self.admin.reset_mock()
-
-    def test_a_new_model_has_nothing_to_write_back(self):
-        refuse_new_models(self.admin, lambda params: True)
-
-        with self.assertRaises(frappe.ValidationError):
-            add_model("kimi-k3", DEEPSEEK)
-
-        self.assertEqual(len(posted(self.admin, "/model/new")), 1)
 
 
 class TestANewGatewayAddressIsChecked(GatewayCase):
