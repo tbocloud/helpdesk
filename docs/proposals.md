@@ -78,6 +78,7 @@ sending `acting_user`; each maps 1:1 to `tbo_smart.api.hub_proposals.<same name>
 | `finalise_proposal(name, ready)` | 1: Mark ready, 0: Reopen |
 | `change_template(name, template, scoping)` | A draft moved to another template, same number; a blank template is refused here |
 | `regenerate_section(name, index, force)`, `regenerate_proposal(name, force)`, `chat_edit(name, message)` | `chat_edit` refuses a blank message and caps it at 1,000 characters |
+| `get_exchange_rate(currency)` | What one unit is worth in the ERP company's currency. Needs TBO Smart's hub proposals API v3.4 |
 | `get_pricing_form(name)`, `save_pricing(name, values)`, `request_approval(name, reason)` | A reason is required here too |
 | `delete_proposal(name)` | A draft only (the ERP site refuses one that went out); its draft quotation goes with it |
 | `share_proposal(name)`, `send_proposal(name, recipients, message, attach_pdf, cc, subject)`, `create_revision(name)` | A blank subject goes as none: the ERP site's own |
@@ -260,14 +261,27 @@ choice never disappears silently.
 Then **ERPNext customisation** (each customisation's own
 price, or its days at the day rate), **Branch rollout** (the additional branches × the price per
 branch, or the ERP site's branch rate, `options.branch_rate`; with neither it says to set one and
-adds nothing), and the **Total before GST** (VAT for a Gulf company; `useTaxName` in `proposals.ts` names the tax from the active company's country: GST in India or with no company, VAT elsewhere) in the ERP site's currency
-(`options.currency`, INR when the site doesn't send it). A note says a module linked to an Item
+adds nothing), and the **Total before GST** (VAT for a Gulf company; `useTaxName` in `proposals.ts` names the tax from the active company's country: GST in India or with no company, VAT elsewhere) in the proposal's
+currency (below; the ERP company's, `options.currency`, until one is picked). A note says a module linked to an Item
 takes the segment's rate and that the quotation has the final figures. On **Generate** the basis and its
 prices go with the scoping; by Module the prices typed are set on the new proposal's modules by
 hand (`save_proposal` with `rate_overridden`), so the quotation, the builder's Modules and the
 preview start from them. If that save fails the proposal
 is still opened, with a warning to set them in its Modules. Preview and sending by email (typing the To)
 are the builder's, below.
+
+**Currency** (`ProposalCurrencyField.vue`, top of the Price card here and in the builder; the owner's
+request of 2026-12-26, for clients in other countries): any currency enabled in ERPNext
+(`options.currencies`; an ERP site before TBO Smart's hub proposals API v3.4 sends none and the
+field is hidden). Picking one asks the ERP site for today's rate and converts every price on the
+page, typed ones too (`withCurrency`, `convertModules`, `convertPrices` in `proposals.ts`), so
+₹7,80,000 never turns into $780,000. A converted price can then be typed over. Without a rate the
+currency stays as it was, with the reason under the field. **Save** (or Generate) sends
+`scoping.currency`; the ERP site takes the rate itself, keeps it on the proposal, and puts the
+currency on the quotation, so the preview, the client's page and the PDF show its symbol. Amounts
+written in sections edited by hand (the AMC fees) are converted there too, with a warning naming
+the sections. The tax isn't changed; the field says to check it. Details: TBO Smart's
+`docs/proposals.md` §4.1a.
 
 **Additional branches** (the ERPNext templates ask them, `branches`): in the scoping form (here
 and in the builder) the number of branches beyond the head office and the first branch, and a

@@ -181,7 +181,7 @@
                 :solution-type="chosen?.solution_type"
                 :hosting="options.hosting || []"
                 :hidden="pickerAsks"
-                :branch-rate="options.branch_rate"
+                :branch-rate="branchRate"
               />
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <ProposalTimelineField
@@ -242,10 +242,12 @@
                 v-model:scoping="state.scoping"
                 v-model:prices="prices"
                 :scoping="state.scoping"
-                :catalogue="options.catalogue || []"
+                :catalogue="priceCatalogue"
                 :main-label="mainLabel"
-                :currency="options.currency || 'INR'"
-                :branch-rate="options.branch_rate"
+                :home-currency="options.currency || 'INR'"
+                :currencies="options.currencies"
+                :branch-rate="branchRate"
+                @currency="setCurrency"
               />
             </section>
           </div>
@@ -294,16 +296,21 @@ import ProposalScopingForm from "./ProposalScopingForm.vue";
 import ProposalSentOutsideDialog from "./ProposalSentOutsideDialog.vue";
 import ProposalTimelineField from "./ProposalTimelineField.vue";
 import {
+  convertModules,
+  convertPrices,
   emptyProfile,
   emptyScoping,
   erpAddons,
   implementationOf,
+  inCurrency,
   loadProposalOptions,
   mainAppLabel,
   warnDropped,
   proposalOptions,
   suggestTimeline,
+  withCurrency,
   type ClientProfile,
+  type CurrencyChange,
   type ImplementationChoice,
   type ProposalModule,
   type Proposal,
@@ -374,6 +381,21 @@ const error = ref("");
 function setScoping(patch: Partial<Scoping>) {
   Object.assign(state.scoping, patch);
 }
+
+function setCurrency(to: CurrencyChange) {
+  state.scoping = withCurrency(state.scoping, to);
+  prices.value = convertPrices(prices.value, to.factor);
+}
+/** The list prices and the branch rate, which the ERP site keeps in its company's currency. */
+const priceCatalogue = computed(() =>
+  (options.value?.catalogue ?? []).map((m) => ({
+    ...m,
+    default_price: inCurrency(m.default_price || 0, state.scoping),
+  }))
+);
+const branchRate = computed(() =>
+  inCurrency(options.value?.branch_rate || 0, state.scoping)
+);
 
 const templates = computed(() =>
   (options.value?.templates ?? []).filter((t) => t.enabled)
@@ -619,6 +641,15 @@ async function update() {
       });
       current = d.proposal;
       warnings.push(...(d.warnings ?? []));
+    } else {
+      // the ERP site converts them only with a new template
+      current = {
+        ...before,
+        modules: convertModules(
+          before.modules,
+          (before.scoping.exchange_rate || 1) / (scoping.exchange_rate || 1)
+        ),
+      };
     }
     const saved = await call("helpdesk.api.proposals.save_proposal", {
       name,
@@ -629,6 +660,7 @@ async function update() {
         modules: pricedModules(current.modules),
       },
     });
+    warnings.push(...(saved?.warnings ?? []));
     warnDropped(scoping, saved?.scoping);
     const r = await call("helpdesk.api.proposals.regenerate_proposal", {
       name,

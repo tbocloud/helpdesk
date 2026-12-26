@@ -238,7 +238,7 @@ function sameLabel(a: string, b: string) {
 
 /** The standard point as a row for `plans`. */
 function standardRow(
-  point: (typeof STANDARD_POINTS)[number],
+  point: typeof STANDARD_POINTS[number],
   plans: string[]
 ): AmcPoint {
   return {
@@ -316,10 +316,9 @@ export function beforeGstAmount(amount: number, rate: number) {
 
 /** The amount a fee cell holds ("₹1,50,000" → 150000), or null when it isn't one. */
 export function feeAmount(cell: string): number | null {
-  const digits = cell.replace(GST_SUFFIX, "").replace(/[^\d.]/g, "");
-  if (!/\d/.test(digits)) return null;
-  const n = Number(digits);
-  return Number.isFinite(n) ? n : null;
+  // from the first digit: a symbol can hold a dot of its own ("د.إ 5,000.00")
+  const digits = /\d[\d,]*(?:\.\d+)?/.exec(cell);
+  return digits ? Number(digits[0].replace(/,/g, "")) : null;
 }
 
 /** The fee for `percent` of `base`, to the whole unit. */

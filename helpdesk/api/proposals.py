@@ -763,6 +763,14 @@ def upload_library_image(filename: str, content: str, data: dict | str) -> dict:
 
 
 @frappe.whitelist()
+def get_exchange_rate(currency: str) -> dict:
+    """What one unit of `currency` is worth in the ERP company's currency today, to show the
+    prices in it before Save (the ERP site fixes the rate itself when it saves)."""
+    require_leads()
+    return proposals("get_exchange_rate", currency=currency) or {}
+
+
+@frappe.whitelist()
 def get_pricing_form(name: str) -> dict:
     require_leads()
     return proposals("get_pricing_form", name=name) or {}

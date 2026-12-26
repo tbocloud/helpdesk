@@ -639,7 +639,15 @@ async function takeNeeds(text: string, typed: boolean) {
   )) as { template?: string | null; scoping?: Scoping } | null;
   if (!form?.scoping) return;
   if (form.template) props.state.template = form.template;
-  props.state.scoping = { ...emptyScoping(), ...sc(), ...form.scoping };
+  // the requirements never say the currency, so the one picked stays
+  const { currency, exchange_rate } = sc();
+  props.state.scoping = {
+    ...emptyScoping(),
+    ...sc(),
+    ...form.scoping,
+    currency,
+    exchange_rate,
+  };
   const s = form.scoping;
   say(
     [

@@ -116,6 +116,14 @@ class TestProposals(FrappeTestCase):
         with self.assertRaises(frappe.ValidationError):
             proposals_api.save_rate_card('{"segment": "Premium"}')
 
+    def test_the_exchange_rate_is_the_erp_sites(self):
+        rate = {"currency": "USD", "exchange_rate": 84.2}
+        self.crm.lead_answers["get_exchange_rate"] = rate
+        self.assertEqual(proposals_api.get_exchange_rate("USD"), rate)
+        ((name, post, params),) = self.crm.lead_calls
+        self.assertEqual((name, post), ("get_exchange_rate", False))
+        self.assertEqual(params, {"currency": "USD", "acting_user": BDE})
+
     def test_request_approval_needs_a_reason(self):
         with self.assertRaises(frappe.ValidationError):
             proposals_api.request_approval("PROP-2026-00001", "  ")
