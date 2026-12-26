@@ -196,6 +196,7 @@ class TestProposals(FrappeTestCase):
             {"modules": ["Accounts"]},
             " Need HR ",
             {"industry": "Spice export", "pain_points": "Payroll"},
+            taxes_and_charges="",
         )
         calls = {name: (post, params) for name, post, params in self.crm.lead_calls}
         self.assertEqual(calls["read_client_website"][1]["url"], "client.example")
@@ -204,6 +205,8 @@ class TestProposals(FrappeTestCase):
         create = calls["create_proposal"][1]
         self.assertEqual(create["scoping"], {"modules": ["Accounts"]})
         self.assertEqual(create["requirements"], "Need HR")
+        # "" is no tax, not the ERP site's default
+        self.assertEqual(create["taxes_and_charges"], "")
         self.assertEqual(create["client_profile"]["industry"], "Spice export")
         self.assertFalse(calls["get_client_profile"][0])
         self.assertTrue(

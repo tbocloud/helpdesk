@@ -817,6 +817,7 @@ import LucideCheck from "~icons/lucide/check";
 import LucideMinus from "~icons/lucide/minus";
 import { GST_SUFFIX } from "./amcFees";
 import LetterHeadPart from "./LetterHeadPart.vue";
+import { quotationTaxes, type LivePrice } from "./livePrice";
 import {
   NO_IMAGE,
   PART_STARTS,
@@ -830,7 +831,6 @@ import {
   textParts,
   type LetterHeadPreview,
   type ProposalModule,
-  type ProposalQuotation,
   type ProposalSection,
   type DrawnPart,
   type SectionType,
@@ -850,7 +850,8 @@ const props = defineProps<{
   headings?: Record<string, string>;
   validTill?: string | null;
   sections: ProposalSection[];
-  quotation: ProposalQuotation | null;
+  /** its price, unsaved changes included */
+  quotation: LivePrice | null;
   /** a proposal without price: "Commercials shared separately" in the Investment */
   withoutPrice?: boolean;
   pricingMode: "Itemised" | "Consolidated";
@@ -1119,14 +1120,9 @@ function amcPlans(table: { header: string[]; rows: string[][] }): AmcPlan[] {
   });
 }
 
-/** The tax lines; an older ERP site sends only the total, shown as one "Taxes" line. */
-const taxLines = computed(() => {
-  const q = props.quotation;
-  if (!q) return [];
-  return q.taxes?.length
-    ? q.taxes
-    : [{ label: __("Taxes"), amount: q.total_taxes_and_charges }];
-});
+const taxLines = computed(() =>
+  props.quotation ? quotationTaxes(props.quotation) : []
+);
 
 const signatureFields = [
   __("Authorised person"),

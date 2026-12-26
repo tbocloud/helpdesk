@@ -4,6 +4,8 @@
 // and drops scoping keys it doesn't know, so the text is the only place the choice survives a
 // save (docs/proposals.md §AMC fees, §AMC points).
 
+import { money } from "@/components/invoicing/invoices";
+
 /** What a percentage-priced plan starts at, by the plans' usual names (the owner's AMC card). */
 const PLAN_PERCENTS: Record<string, number> = {
   basic: 10,
@@ -324,6 +326,116 @@ export function feeAmount(cell: string): number | null {
 /** The fee for `percent` of `base`, to the whole unit. */
 export function percentOf(base: number, percent: number) {
   return Math.round((base * percent) / 100);
+}
+
+/** What the fees are worked out from: the project's price. */
+export interface AmcPrice {
+  /** before tax; null until the proposal is priced */
+  base: number | null;
+  /** the GST % it charges; null when it has none */
+  taxRate: number | null;
+  currency: string;
+}
+
+function shownFee(amount: number, price: AmcPrice, gst: boolean) {
+  return gst && price.taxRate ? withGstAmount(amount, price.taxRate) : null;
+}
+
+/** The fee row and a line a plan ("Basic: 15% of the project price before tax, …"). */
+export function withPercentFees(
+  body: string,
+  percents: Record<string, number>,
+  price: AmcPrice,
+  gst: boolean
+): string {
+  const plans = amcTable(body)?.plans;
+  const base = price.base;
+  if (!plans || base === null) return body;
+  const cash = (amount: number) => money(amount, price.currency, true);
+  const rows = plans.map((plan) => {
+    const percent = percents[plan] ?? defaultPercent(plan);
+    const amount = percentOf(base, percent);
+    return { plan, percent, amount, shown: shownFee(amount, price, gst) };
+  });
+  return withAmcFees(
+    body,
+    rows.map((r) => feeCell(cash(r.shown ?? r.amount), r.shown !== null)),
+    rows.map((r) =>
+      percentNote(
+        r.plan,
+        r.percent,
+        cash(r.amount),
+        amountInWords(r.shown ?? r.amount, price.currency),
+        r.shown === null
+          ? undefined
+          : { tax: cash(r.shown - r.amount), total: cash(r.shown) }
+      )
+    )
+  );
+}
+
+/** The fees typed by hand (before GST, a plan each) as cells, with GST when it is on. */
+export function withManualFees(
+  body: string,
+  fees: (number | null)[],
+  price: AmcPrice,
+  gst: boolean
+): string {
+  const plans = amcTable(body)?.plans;
+  if (!plans) return body;
+  const cells = plans.map((_, i) => {
+    const amount = fees[i] ?? null;
+    if (amount === null) return "";
+    const shown = shownFee(amount, price, gst);
+    return feeCell(
+      money(shown ?? amount, price.currency, true),
+      shown !== null
+    );
+  });
+  return withAmcFees(body, cells, []);
+}
+
+/** Each plan's fee before GST; one that includes it is worked back at `rate`, which it was
+ * written at. */
+export function feesBeforeGst(
+  table: AmcTable,
+  rate: number | null
+): (number | null)[] {
+  const gst = feesIncludeGst(table);
+  return table.fees.map((cell) => {
+    const amount = feeAmount(cell);
+    return amount !== null && gst && rate
+      ? beforeGstAmount(amount, rate)
+      : amount;
+  });
+}
+
+/**
+ * The AMC text after the project's price changed: percentage fees follow it, fees typed by hand
+ * are converted by `factor` to its currency, and GST follows its rate (off when it has none).
+ */
+export function repriceAmc(
+  body: string,
+  from: AmcPrice,
+  to: AmcPrice,
+  factor: number
+): string {
+  const table = amcTable(body);
+  if (!table) return body;
+  const gst = feesIncludeGst(table);
+  const percents = amcPercents(body);
+  if (Object.keys(percents).length)
+    return withPercentFees(body, percents, to, gst);
+  const sameTax = !gst || from.taxRate === to.taxRate;
+  if (from.currency === to.currency && sameTax) return body;
+  const fees = feesBeforeGst(table, from.taxRate);
+  if (fees.every((fee) => fee === null)) return body;
+  return withManualFees(
+    body,
+    fees.map((fee) => (fee === null ? null : Math.round(fee * factor))),
+    to,
+    gst
+  );
 }
 
 const ONES = [

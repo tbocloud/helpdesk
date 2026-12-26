@@ -366,7 +366,10 @@ function save() {
   saving.submit({
     name: props.proposal,
     values: {
-      taxes_and_charges: values.taxes_and_charges || null,
+      // "": no tax; null: nothing picked, and the quotation's taxes come from no template
+      taxes_and_charges:
+        values.taxes_and_charges ||
+        (data.value?.taxes_and_charges === null ? null : ""),
       valid_till: values.valid_till || null,
       additional_discount_percentage:
         Number(values.additional_discount_percentage) || 0,
