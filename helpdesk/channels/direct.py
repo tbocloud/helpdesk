@@ -18,7 +18,7 @@ import re
 
 import frappe
 from frappe.query_builder import Order
-from frappe.utils import cint, get_datetime
+from frappe.utils import add_days, cint, get_datetime, now_datetime
 
 from helpdesk import channels
 from helpdesk.channels import shape
@@ -29,6 +29,8 @@ SETTINGS = "HD Chatwoot Settings"
 # HD Chat Conversation's status as Chatwoot names it in a payload
 STATUS_NAMES = {"Pending": "pending", "Open": "open", "Resolved": "resolved"}
 MIN_PHONE_DIGITS = 7
+# a person who wrote in a chat this recently keeps it when the customer writes again
+PERSON_KEEPS_DAYS = 7
 
 
 class DirectSender:
@@ -132,7 +134,8 @@ def customer_message(account, customer: dict, message: dict) -> list[tuple[str, 
     HD Messaging Account; `customer` is {id (on the channel), name, phone, email}; `message` holds
     what the adapter read, in the shape (content, created_at, attachments, content_attributes,
     channel_message_id). A conversation that was resolved is first reopened, as Chatwoot does
-    (conversation_status_changed): with the AI where it answers in this account, else open."""
+    (conversation_status_changed): with the AI where it answers in this account, else open. An open
+    one that nobody is working on starts with the AI too (`starts_again_with_ai`)."""
     from helpdesk import chat_messages
 
     row = conversation_row(open_conversation(account, customer))
@@ -149,6 +152,10 @@ def customer_message(account, customer: dict, message: dict) -> list[tuple[str, 
         with_ai = chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
         status = "pending" if with_ai else "open"
         events.append(("conversation_status_changed", details(row, sender, status)))
+    elif row.status == "Open" and starts_again_with_ai(row):
+        # decided here, not when the ticket is made: two messages sent together must agree
+        status = "pending"
+        events.append(("conversation_status_changed", details(row, sender, status)))
     payload = {
         "content_attributes": {},
         "attachments": [],
@@ -161,6 +168,48 @@ def customer_message(account, customer: dict, message: dict) -> list[tuple[str, 
     }
     events.append(("message_created", payload))
     return events
+
+
+def starts_again_with_ai(row) -> bool:
+    """Whether an open chat's next message is a new start that the AI receptionist answers first:
+    the chat has no ticket, or a finished one, so the message opens or reopens it, and no person wrote
+    in the last days. A chat with an unfinished ticket stays with its people, answered or not; so do
+    spam, mail and a chat that moved to Support."""
+    from helpdesk import chat_messages, inbox_purposes
+
+    settings = frappe.get_cached_doc(SETTINGS)
+    if not (
+        inbox_purposes.for_chats(settings)
+        and row.channel != chat_messages.EMAIL_CHANNEL
+        and chat_messages.row_in_messages(settings, row)
+        and chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
+    ):
+        return False
+    chat = frappe.db.get_value(
+        CONVERSATION, row.name, ["hd_ticket", "ai_stopped", "spam"], as_dict=True
+    )
+    if cint(chat.ai_stopped) or cint(chat.spam):
+        return False
+    if chat.hd_ticket:
+        ticket = frappe.db.get_value(
+            "HD Ticket",
+            chat.hd_ticket,
+            ["status_category", "custom_section"],
+            as_dict=True,
+        )
+        if ticket and (
+            ticket.status_category != "Resolved"
+            or ticket.custom_section != chat_messages.MESSAGES
+        ):
+            return False
+    return not frappe.db.exists(
+        MESSAGE,
+        {
+            "conversation": row.name,
+            "sender_type": "Staff",
+            "sent_at": (">", add_days(now_datetime(), -PERSON_KEEPS_DAYS)),
+        },
+    )
 
 
 def outside_reply(account, customer_id: str, message: dict) -> list[tuple[str, dict]]:

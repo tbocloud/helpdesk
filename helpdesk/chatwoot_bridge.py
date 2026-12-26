@@ -450,12 +450,21 @@ class ChatwootEvent:
 
     def on_message(self) -> bool:
         # a lead answering our WhatsApp outreach is for sales, never for the support AI
-        if whatsapp_outreach.on_incoming(self.settings, self.payload):
-            return True
+        for_sales = whatsapp_outreach.on_incoming(self.settings, self.payload)
         details = self.payload.get("conversation") or {}
+        if for_sales and not chat_messages.enabled(self.settings):
+            return True
         conversation = ChatConversation.sync(
             self.settings, details, self.payload.get("sender")
         )
+        if for_sales:
+            # a person answers it: never shown as with the AI
+            if (
+                conversation.row.status == "Pending"
+                and conversation.sender.can_answer_as_ai
+            ):
+                conversation.hand_off()
+            return True
         if mail_channel.is_mail(conversation.row):
             return self.on_mail(conversation)
         in_messages = (
@@ -1087,6 +1096,9 @@ class ChatConversation:
             {
                 "hd_ticket": str(ticket.name),
                 "last_synced_message_id": cint(message.get("id")),
+                # the AI's replies count per ticket: else a customer who came back a few times
+                # would be past the maximum for good
+                "ai_reply_count": 0,
             }
         )
         return str(ticket.name)

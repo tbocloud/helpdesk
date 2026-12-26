@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, call, patch
 
 import frappe
 import requests
+from frappe.utils import add_days, now_datetime
 
 from helpdesk import ai_receptionist, channels
 from helpdesk import whatsapp_outreach as outreach
@@ -606,6 +607,136 @@ class TestTheReceptionistAnswersOnce(WhatsAppFakes, PurposesCase):
             [m["text"]["body"] for m in self.graph.sent()],
             [ai_receptionist.DISCLOSURE + "\n\nGot it."],
         )
+
+
+class TestACustomerWhoComesBack(WhatsAppFakes, PurposesCase):
+    """An open chat nobody works on starts with the AI again; one a person has stays theirs."""
+
+    def setUp(self):
+        super().setUp()
+        self.use_whatsapp()
+
+    def open_chat(self, **values):
+        return make_chat_conversation(
+            self.cid,
+            channel="Channel::Whatsapp",
+            connection="",
+            channel_customer_id=self.number,
+            **values,
+        )
+
+    def write(self, *texts) -> FakeAI:
+        ai = FakeAI(read=reading(self.sales, 92), answer=reply("A demo is free."))
+        messages = [wa_message(self.number, text={"body": t}) for t in texts]
+        with patch(AI_CONFIGURED, return_value=True), patch(CALL_AI, ai), patch(
+            SUMMARY_AI, ai
+        ):
+            call_whatsapp_webhook(wa_delivery(self.number_id, messages))
+        return ai
+
+    def staff_wrote(self, chat: str, days_ago: int):
+        self.keep_message(chat, "Staff", days_ago)
+
+    def keep_message(self, chat: str, sender_type: str, days_ago: int):
+        frappe.get_doc(
+            {
+                "doctype": MESSAGE,
+                "conversation": chat,
+                "chatwoot_message_id": self.mid + 500,
+                "direction": "Out",
+                "sender_type": sender_type,
+                "kind": "Text",
+                "content": "Happy to help.",
+                "sent_at": add_days(now_datetime(), -days_ago),
+            }
+        ).insert(ignore_permissions=True)
+
+    def assert_the_ai_answered(self, ai):
+        self.assertIn("inbox_reply", ai.jobs())
+        self.assertEqual(len(self.graph.sent()), 1)
+        self.assertEqual((self.row().status, self.row().ai_reply_count), ("Pending", 1))
+
+    def assert_a_person_keeps_it(self, ai):
+        self.assertNotIn("inbox_reply", ai.jobs())
+        self.assertEqual(self.graph.sent(), [])
+        self.assertEqual(self.row().status, "Open")
+
+    def test_an_old_chat_without_a_ticket_is_answered(self):
+        # 26 Dec 2026: "Hi" ten days after the chat went to a person got no answer; the replies
+        # of the earlier talk don't count
+        old = self.open_chat(ai_reply_count=6)
+        self.keep_message(old.name, "AI", 10)
+        self.assert_the_ai_answered(self.write("Hi, we need ERPNext"))
+        self.assertTrue(self.row().hd_ticket)
+
+    def test_two_messages_received_together_both_start_with_the_ai(self):
+        # both are read before either is worked: the second must not hand the chat to a person
+        self.open_chat()
+        for number in ("one", "two"):
+            events = direct.customer_message(
+                self.account,
+                {"id": self.number, "name": "Anita Rao"},
+                {"content": "Hi", "channel_message_id": f"wamid.{self.cid}.{number}"},
+            )
+            self.assertEqual(
+                [(name, (p.get("conversation") or p)["status"]) for name, p in events],
+                [
+                    ("conversation_status_changed", "pending"),
+                    ("message_created", "pending"),
+                ],
+            )
+
+    def test_a_person_who_wrote_lately_keeps_it(self):
+        chat = self.open_chat()
+        self.staff_wrote(chat.name, days_ago=2)
+        self.assert_a_person_keeps_it(self.write("Thanks"))
+
+    def test_not_a_person_who_wrote_long_ago(self):
+        chat = self.open_chat()
+        self.staff_wrote(chat.name, days_ago=20)
+        self.assert_the_ai_answered(self.write("Hi, we need ERPNext"))
+
+    def test_a_ticket_that_isnt_finished_stays_with_its_people(self):
+        self.write("Hi, we need ERPNext")
+        sent = len(self.graph.sent())
+        frappe.db.set_value(CONVERSATION, self.row().name, "status", "Open")
+        ai = self.write("Any news?")
+        self.assertNotIn("inbox_reply", ai.jobs())
+        self.assertEqual(len(self.graph.sent()), sent)
+        self.assertEqual(self.row().status, "Open")
+
+    def test_a_finished_ticket_with_the_chat_left_open_is_answered(self):
+        self.write("Hi, we need ERPNext")
+        first = self.row().hd_ticket
+        frappe.db.set_value(
+            "HD Ticket", first, {"status": "Closed", "status_category": "Resolved"}
+        )
+        frappe.db.set_value(
+            CONVERSATION, self.row().name, {"status": "Open", "ai_reply_count": 6}
+        )
+        ai = self.write("Another question")
+        self.assertIn("inbox_reply", ai.jobs())
+        self.assertNotEqual(self.row().hd_ticket, first)
+        self.assertEqual((self.row().status, self.row().ai_reply_count), ("Pending", 1))
+
+    def test_a_purpose_with_its_ai_off_still_goes_to_a_person(self):
+        self.open_chat()
+        frappe.db.set_value("HD Inbox Purpose", self.sales, "ai_mode", "Off")
+        self.assert_a_person_keeps_it(self.write("Hi, we need ERPNext"))
+
+    def test_with_purposes_off_nothing_changes(self):
+        self.open_chat()
+        self.settings(purposes_on=0)
+        self.assert_a_person_keeps_it(self.write("Hi"))
+
+    def test_spam_and_a_chat_moved_to_support_are_left_alone(self):
+        chat = self.open_chat()
+        for field in ("spam", "ai_stopped"):
+            with self.subTest(field):
+                frappe.db.set_value(CONVERSATION, chat.name, field, 1)
+                row = direct.conversation_row(chat.name)
+                self.assertFalse(direct.starts_again_with_ai(row))
+                frappe.db.set_value(CONVERSATION, chat.name, field, 0)
 
 
 class TestFilesFromMeta(WhatsAppCase):

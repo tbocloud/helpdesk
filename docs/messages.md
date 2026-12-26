@@ -80,7 +80,11 @@ more settings: **Front-desk team** and **Reopen within (hours)** (24).
    - **The ticket is still open:** the message joins it. A ticket in *Replied* goes back to *Open*.
    - **The ticket was resolved within the reopen window:** it reopens.
    - **Later than that, or the ticket was Closed:** a new ticket starts on the same conversation. A new topic, a new
-     ticket.
+     ticket. The AI's reply count starts at 0 again.
+   - **A chat left open without a ticket, or with a finished one** (many from Chatwoot's time): the next message starts
+     with the AI, as in a closed chat (`direct.starts_again_with_ai`), unless a person wrote in it in the last 7 days.
+     A chat whose ticket isn't finished stays with its people, also while nobody has answered: *Back to the AI* gives
+     it back.
 2. **The message is linked to that ticket** (HD Chat Message's ticket).
 3. **Who answers:** with *Read each chat's purpose* on, the AI receptionist, by the chat's purpose (Phase 34).
    Otherwise a person, from the first message: no AI answers a Messages chat outside its purpose, and the ERP support
