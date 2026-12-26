@@ -9,11 +9,14 @@ account.
 - **Look**: teambackoffice.com's, not the hub's, as visitors come from that website: black page
   with an orange glow, two guide lines, Marcellus capitals, Outfit text, `#fb991c`, its header
   and footer links, and its contact form's underlined fields and round Send button. This is on
-  purpose outside `ui-guidelines.md` §8 (owner, 2026-12-26). It is dark only. The logo and the
-  team photo are copies from the website, in `helpdesk/public/careers/`; its menu is repeated in
-  `careers.html`, so a page renamed there needs changing here.
-- **The website's Career links** (header and footer) point at the ERP's
-  `india.teambackoffice.com/jobs`; they need changing to this page on the website itself.
+  purpose outside `ui-guidelines.md` §8 (owner, 2026-12-26). It is dark only. The logo is a
+  copy from the website, in `helpdesk/public/careers/`; its menu is repeated in `careers.html`,
+  so a page renamed there needs changing here.
+- **The list is plain on purpose** (owner, 2026-12-26): a "Job openings" heading and the jobs
+  right under it, without a photo or a large headline.
+- **The website's Career links** (About → Career, the footer and `/career`) open this page. They
+  are in the website's own repository, `teambackoffice/teambackoffice-website`; this page's
+  menu repeats About → Career, so the two read as one site.
 - On a wide screen the form sits beside the description; on a phone it is below, with an Apply
   button at the top. The CV box takes a click or a dropped file. What the browser checks (name,
   email, CV) is said beside its field, the server's answers beside the Send button.
