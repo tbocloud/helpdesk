@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, getdate
+from frappe.utils import add_days, date_diff, getdate
 
 from helpdesk import content_team, division_overview, divisions
 from helpdesk.api import division_overview as overview_api
@@ -516,6 +516,99 @@ class TestDivisionSales(DivisionCase):
         frappe.set_user(ANN)
         with self.assertRaises(frappe.PermissionError):
             overview_api.get_division_sales()
+
+
+class TestDivisionSalesMoney(DivisionCase):
+    """A company's won value is what was invoiced, never the won value typed on the lead."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_india_and_ksa()
+        self.site = FakeERPSales()
+        client = patch.object(division_overview, "crm_client", lambda: self.site)
+        client.start()
+        self.addCleanup(client.stop)
+        frappe.cache.delete_keys(division_overview.CACHE_PREFIX)
+        self.today = getdate()
+
+    def test_salespeople_are_worth_what_was_invoiced_on_their_leads(self):
+        self.site.lead_answers = {
+            "get_sales_activity": {
+                "people": [{"user": ANN, "won": 1, "won_value": 5000}]
+            },
+            "get_proposal_money": {
+                "invoices": [
+                    {"lead_owner": ANN, "amount": 700},
+                    {"lead_owner": ANN, "amount": 50},
+                    {"lead_owner": CARA, "amount": 20},
+                    {"lead_owner": None, "amount": 9},
+                ],
+                "invoices_total": 4,
+            },
+        }
+        read = division_overview.read_sales(self.today, self.today, 1)
+        # Cara did nothing in the period, but her lead was invoiced
+        self.assertEqual(
+            {p["user"]: p["won_value"] for p in read["people"]}, {ANN: 750, CARA: 20}
+        )
+
+    def test_an_older_site_is_named_not_shown_as_zero(self):
+        self.site.lead_answers = {
+            "get_sales_activity": {"people": []},
+            "get_proposal_money": {"totals": {"won_value": 5000}},
+        }
+        with self.assertRaises(CRMError):
+            division_overview.read_sales(self.today, self.today, 1)
+
+    def test_a_period_with_more_invoices_than_are_listed_is_read_in_parts(self):
+        def money(from_date, to_date, **_params):
+            days = date_diff(to_date, from_date) + 1
+            return {
+                "invoices": [{"lead_owner": ANN, "amount": 10}] * min(days, 3),
+                "invoices_total": days,
+            }
+
+        self.site.lead_answers = {"get_proposal_money": money}
+        self.assertEqual(
+            leads.invoiced_by_owner(self.site, add_days(self.today, -9), self.today),
+            {ANN: 100},
+        )
+
+    def test_the_dashboard_shows_the_companys_invoices(self):
+        self.site.add_invoice(1200, self.today, "ERP IND")
+        self.site.add_invoice(300, self.today, "ERP KSA")
+        self.site.add_invoice(90, add_days(self.today, -800), "ERP IND")
+        frappe.set_user(DEV)
+        day = str(self.today)
+        card = overview_api.get_division_dashboard("IND", day, day)["card"]
+        self.assertEqual(card["invoiced"], 1200)
+        self.site.down = True
+        frappe.cache.delete_keys(division_overview.CACHE_PREFIX)
+        card = overview_api.get_division_dashboard("IND", day, day)["card"]
+        self.assertIsNone(card["invoiced"])
+
+    def test_targets_are_the_invoiced_ones_else_older_won_value_ones(self):
+        month = self.today.replace(day=1)
+        for user, measures in (
+            (ANN, {"invoiced": 900, "won_value": 400}),
+            (CARA, {"won_value": 100}),
+        ):
+            doc = frappe.new_doc("HD Sales Target")
+            doc.update({"employee": user, "month": month})
+            for measure, target in measures.items():
+                doc.append(
+                    "criteria",
+                    {
+                        "criterion": measure,
+                        "value_type": "Amount",
+                        "target_value": target,
+                        "measure": measure,
+                    },
+                )
+            doc.flags.ignore_validate = True
+            doc.insert(ignore_permissions=True)
+        found = division_overview.won_targets(["IND"], self.today, self.today)
+        self.assertEqual(found, {"IND": 1000})
 
 
 class TestDivisionDashboards(DivisionCase):

@@ -28,12 +28,13 @@ from frappe.utils import (
 
 from helpdesk.divisions import DIVISION, MEMBER, crm_client, overview_divisions
 from helpdesk.integrations.crm.client import CRMError
+from helpdesk.integrations.crm.leads import invoiced_by_owner
 
 ERP_TTL = 600
 CACHE_PREFIX = "hd_division_erp"
-QUOTATION_PAGE = 500
-# at most this many quotations of one period are read from a site
-QUOTATION_LIMIT = 20000
+ERP_PAGE = 500
+# at most this many quotations, or invoices, of one period are read from a site
+ERP_ROW_LIMIT = 20000
 WON_QUOTATIONS = ("Ordered", "Partially Ordered")
 LOST_QUOTATIONS = ("Lost", "Expired", "Cancelled")
 # the ERP site's Customer field that names the company a customer is with (a custom field
@@ -263,7 +264,7 @@ def productivity(divisions: list[str], start, end) -> list[dict]:
 
 
 def lead_figures(meta: list[dict], start, end) -> dict[str, dict]:
-    """{division: {total, won, lost, open, won_value, by_month: {month: {total, won}}}}"""
+    """{division: {total, won, lost, open, by_month: {month: {total, won}}}}"""
     companies = by_company(meta)
     out = {
         d.name: {
@@ -271,7 +272,6 @@ def lead_figures(meta: list[dict], start, end) -> dict[str, dict]:
             "won": 0,
             "lost": 0,
             "open": 0,
-            "won_value": 0.0,
             "by_month": {},
         }
         for d in meta
@@ -279,14 +279,13 @@ def lead_figures(meta: list[dict], start, end) -> dict[str, dict]:
     if not companies:
         return out
     lead = frappe.qb.DocType("HD CRM Report Lead")
-    for company, category, month, count, won_value in (
+    for company, category, month, count in (
         frappe.qb.from_(lead)
         .select(
             lead.company,
             lead.category,
             lead.created_month,
             Count("*"),
-            Sum(lead.won_value),
         )
         .where(
             lead.company.isin(list(companies))
@@ -303,7 +302,6 @@ def lead_figures(meta: list[dict], start, end) -> dict[str, dict]:
         if category in WON_LEADS:
             figures["won"] += count
             month_figures["won"] += count
-            figures["won_value"] += flt(won_value)
         elif category == "Lost":
             figures["lost"] += count
         elif category == "Open":
@@ -371,20 +369,61 @@ def read_erp(division: dict, start, end) -> dict:
         ["transaction_date", "<=", str(end)],
         ["docstatus", "<", 2],
     ]
-    for start_at in range(0, QUOTATION_LIMIT, QUOTATION_PAGE):
+    for start_at in range(0, ERP_ROW_LIMIT, ERP_PAGE):
         page = client.get_page(
             "Quotation",
             fields=["name", "status", "transaction_date", "base_grand_total"],
             filters=filters,
             order_by="transaction_date asc, name asc",
             start=start_at,
-            page_length=QUOTATION_PAGE,
+            page_length=ERP_PAGE,
         )
         for quotation in page:
             add_quotation(figures, quotation, division.rate)
-        if len(page) < QUOTATION_PAGE:
+        if len(page) < ERP_PAGE:
             break
     return figures
+
+
+def invoiced_value(division: dict, start, end) -> float | None:
+    """What the company invoiced in the period (submitted Sales Invoices, returns left out),
+    in the reporting currency: what its won deals are worth. None while its ERP site can't
+    say. Cached `ERP_TTL` seconds."""
+    if not division.erp_company:
+        return None
+    key = (
+        f"{CACHE_PREFIX}:invoiced:{division.erp_company}:{division.rate}:{start}:{end}"
+    )
+    cached = frappe.cache.get_value(key, expires=True)
+    if cached is not None:
+        return cached
+    total = 0.0
+    try:
+        client = crm_client()
+        for start_at in range(0, ERP_ROW_LIMIT, ERP_PAGE):
+            page = client.get_page(
+                "Sales Invoice",
+                fields=["name", "base_grand_total"],
+                filters=[
+                    ["company", "=", division.erp_company],
+                    ["posting_date", ">=", str(start)],
+                    ["posting_date", "<=", str(end)],
+                    ["docstatus", "=", 1],
+                    ["is_return", "=", 0],
+                ],
+                order_by="posting_date asc, name asc",
+                start=start_at,
+                page_length=ERP_PAGE,
+            )
+            total += sum(flt(row.get("base_grand_total")) for row in page)
+            if len(page) < ERP_PAGE:
+                break
+    except CRMError:
+        # not cached: the next look tries the site again
+        return None
+    total = flt(total * division.rate, 2)
+    frappe.cache.set_value(key, total, expires_in_sec=ERP_TTL)
+    return total
 
 
 def add_quotation(figures: dict, quotation: dict, rate: float):
@@ -775,7 +814,6 @@ def lead_status_rows(meta: list[dict], start, end) -> list[dict]:
             lead.created_month,
             Count("*").as_("count"),
             Sum(lead.expected_revenue).as_("expected"),
-            Sum(lead.won_value).as_("won_value"),
         )
         .where(
             lead.company.isin(list(companies))
@@ -840,7 +878,7 @@ def lead_status(
     ]
 
     totals = lead_counts()
-    expected = won_value = 0.0
+    expected = 0.0
     by_division = {d.name: lead_counts() for d in meta}
     statuses: dict[str, dict] = {}
     people: dict[tuple, dict] = {}
@@ -851,7 +889,6 @@ def lead_status(
         add_lead(by_division[r.division], r)
         if r.group == "Open":
             expected += flt(r.expected)
-        won_value += flt(r.won_value)
         entry = statuses.setdefault(
             r.status,
             {"status": r.status, "group": r.group, "total": 0, "divisions": {}},
@@ -908,7 +945,6 @@ def lead_status(
         "kpis": {
             **with_conversion(totals),
             "open_value": expected,
-            "won_value": won_value,
         },
         "divisions": [
             {
@@ -1030,7 +1066,6 @@ def division_card(d: dict, figures: dict) -> dict:
         "won_leads": leads["won"],
         "lost_leads": leads["lost"],
         "conversion_rate": rate(leads["won"], leads["total"]),
-        "won_value": leads["won_value"],
         "projects": sum(projects.values()),
         "active_projects": projects.get("Open", 0),
         "on_hold_projects": projects.get("On hold", 0),
@@ -1049,7 +1084,10 @@ def division_dashboard(
         frappe.throw(_("Pick a company."))
     scope(division)
     start, end = period(from_date, to_date)
-    card = cards_for([division], start, end)[0]
+    card = {
+        **cards_for([division], start, end)[0],
+        "invoiced": invoiced_value(divisions_meta([division])[0], start, end),
+    }
     leads = lead_status(division, from_date, to_date)
     lead_people = {p["employee"]: p for p in leads["people"]}
     people = []
@@ -1126,8 +1164,8 @@ ACTIVITY_SUMS = (
 
 
 def division_sales(from_date: str | None, to_date: str | None, fresh=0) -> dict:
-    """Per company the person may see: the won revenue against its salespeople's won value
-    targets of the period's months and the team's activity (new leads, calls, contacted,
+    """Per company the person may see: what was invoiced on its salespeople's leads
+    (`won_value`, never the won value typed on the lead) against their revenue targets of the period's months and the team's activity (new leads, calls, contacted,
     follow-ups overdue), from the ERP site's salespeople who are the company's members; and
     the best salespeople across the companies. Amounts are in each company's currency, and
     `reporting_*` in the reporting currency at its rate. A site that can't answer is named,
@@ -1207,8 +1245,8 @@ def members_of(divisions: list[str]) -> dict[str, set[str]]:
 
 
 def won_targets(divisions: list[str], start, end) -> dict[str, float]:
-    """{company: the won value targets of its members for the months from `start` to
-    `end`, summed}. A person in two companies counts in both."""
+    """{company: the revenue targets of its members for the months from `start` to `end`,
+    summed}: each person's invoiced value, else (older targets) their won value. A person in two companies counts in both."""
     from helpdesk.sales_targets import criteria_of
 
     members = defaultdict(set)
@@ -1225,11 +1263,10 @@ def won_targets(divisions: list[str], start, end) -> dict[str, float]:
         pluck="name",
     ):
         target = frappe.get_doc(TARGET, name)
-        won = sum(
-            flt(c.get("target"))
-            for c in criteria_of(target)
-            if c.get("measure") == "won_value"
-        )
+        amounts = defaultdict(float)
+        for c in criteria_of(target):
+            amounts[c.get("measure")] += flt(c.get("target"))
+        won = amounts["invoiced"] or amounts["won_value"]
         for division in members[target.employee]:
             out[division] += won
     return dict(out)
@@ -1271,15 +1308,30 @@ def division_sales_row(
 
 
 def read_sales(start, end, fresh) -> dict:
-    """Every salesperson's activity on the ERP site for the period, cached `ERP_TTL`
-    seconds."""
+    """Every salesperson's activity on the ERP site for the period, with what was invoiced on
+    their leads as `won_value`, cached `ERP_TTL` seconds."""
     key = f"{SALES_CACHE}:{start}:{end}"
     if not cint(fresh):
         cached = frappe.cache.get_value(key, expires=True)
         if cached is not None:
             return cached
+    client = crm_client()
     activity = (
-        crm_client().call(ACTIVITY_METHOD, from_date=str(start), to_date=str(end)) or {}
+        client.call(ACTIVITY_METHOD, from_date=str(start), to_date=str(end)) or {}
     )
+    invoiced = invoiced_by_owner(client, start, end)
+    if invoiced is None:
+        raise CRMError(
+            _("The ERP site can't count invoiced money yet. Update TBO Smart there.")
+        )
+    people = {p.get("user"): p for p in activity.get("people") or []}
+    # someone may have an invoice in the period and no activity
+    for user in invoiced:
+        people.setdefault(
+            user, {"user": user, "full_name": frappe.utils.get_fullname(user)}
+        )
+    activity["people"] = [
+        {**p, "won_value": invoiced.get(user, 0.0)} for user, p in people.items()
+    ]
     frappe.cache.set_value(key, activity, expires_in_sec=ERP_TTL)
     return activity

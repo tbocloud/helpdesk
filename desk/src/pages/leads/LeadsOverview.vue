@@ -340,7 +340,8 @@
               </li>
             </ol>
           </section>
-          <!-- the pipeline now, stage by stage: every open lead where it sits -->
+          <!-- the pipeline now, stage by stage: every open lead where it sits. Closed – Won
+               has no amount: a won deal is worth what was invoiced (Proposals & money) -->
           <section class="panel" :aria-labelledby="ids.pipeline">
             <header class="panel-head">
               <h2
@@ -379,7 +380,7 @@
                   >
                     {{ row.count }}
                     <span
-                      v-if="row.value"
+                      v-if="row.value && row.type !== 'Won'"
                       class="block text-xs text-ink-gray-6 sm:ml-2 sm:inline"
                       >{{ amount(row.value) }}</span
                     >
@@ -997,8 +998,9 @@ const PROGRESS_NOTES = [
   (n: number) => __("{0}% of meetings", String(n)),
   (n: number) => __("{0}% of proposals", String(n)),
 ];
-const progress = computed(() =>
-  periodCells.value.map((cell, index, cells) => {
+const progress = computed(() => {
+  const invoiced = proposalMoney.value?.totals?.invoiced;
+  return periodCells.value.map((cell, index, cells) => {
     const rate =
       index === 0
         ? cell.value
@@ -1010,12 +1012,12 @@ const progress = computed(() =>
       ...cell,
       bar: rate,
       note:
-        cell.key === "won" && t.value.won_value
-          ? `${note} · ${amount(t.value.won_value)}`
+        cell.key === "won" && invoiced
+          ? `${note} · ${__("{0} invoiced", amount(invoiced))}`
           : note,
     };
-  })
-);
+  });
+});
 
 // the day's new leads by person, for the side column
 const intake = computed(

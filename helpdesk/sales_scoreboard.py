@@ -14,7 +14,12 @@ from frappe import _
 
 from helpdesk.divisions import division_client
 from helpdesk.integrations.crm.client import CRMError
-from helpdesk.integrations.crm.leads import API, friendly_error, leads_on
+from helpdesk.integrations.crm.leads import (
+    API,
+    friendly_error,
+    invoiced_by_owner,
+    leads_on,
+)
 
 # where the activity counts: CRM, a sub-department of Sales (DEFAULT_GROUPS)
 SALES_DEPARTMENT = "CRM"
@@ -34,6 +39,7 @@ FIELDS = {
     "follow_ups_done": "sales_follow_ups",
     "follow_ups_on_time": "sales_follow_ups_on_time",
     "won": "sales_won",
+    # what was invoiced on their leads, never the won value typed at Closed - Won (fetch)
     "won_value": "sales_won_value",
     "new": "sales_new",
     # answered MyOperator calls the person took (a count; it earns no points)
@@ -53,7 +59,7 @@ WEIGHTS = {
     "meeting": 1.5,
     "proposal": 1.5,
     "won": 4.0,
-    # the deal's size: +1 per lakh won, at most +4 a won lead
+    # the money behind the wins: +1 per lakh invoiced, at most +4 a won lead
     "won_per_lakh": 1.0,
     "won_value_cap": 4.0,
     "mom_pending": -0.5,
@@ -121,6 +127,7 @@ def fetch(start, end, division: str | None = None) -> dict:
         result = client.call(
             f"{API}.get_sales_activity", from_date=str(start), to_date=str(end)
         )
+        invoiced = invoiced_by_owner(client, start, end) or {}
     except CRMError as e:
         return unavailable(str(friendly_error(e, client)))
     result = result if isinstance(result, dict) else {}
@@ -128,7 +135,11 @@ def fetch(start, end, division: str | None = None) -> dict:
         "status": OK,
         "message": None,
         "currency": result.get("currency"),
-        "people": [p for p in result.get("people") or [] if isinstance(p, dict)],
+        "people": [
+            {**p, "won_value": invoiced.get(p.get("user"), 0.0)}
+            for p in result.get("people") or []
+            if isinstance(p, dict)
+        ],
     }
 
 
@@ -194,7 +205,7 @@ def detail(key: str, s: dict) -> str:
     if key == "sales_proposals":
         return _("Proposals sent: {0}").format(s["sales_proposals"])
     if key == "sales_won":
-        return _("Leads won: {0}, worth {1}").format(
+        return _("Leads won: {0}, invoiced {1}").format(
             s["sales_won"], frappe.utils.fmt_money(s["sales_won_value"], precision=0)
         )
     return _("Minutes pending: {0}, follow-ups overdue: {1}").format(

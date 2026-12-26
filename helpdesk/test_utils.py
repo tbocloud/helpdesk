@@ -7791,13 +7791,17 @@ def make_report_lead(
 
 class FakeERPSales:
     """In-memory stand-in for the ERP site as the company overview reads it: the count of
-    each company's enabled Customers and its Quotations (CRMClient's call and get_page).
+    each company's enabled Customers, its Quotations and Sales Invoices (CRMClient's call and
+    get_page), and TBO Smart's hub leads methods from `lead_answers` ({method: answer, or a
+    function of what was asked}).
     `customers` is {ERP company: count}. `down` makes every read fail as an unreachable
     site would."""
 
     def __init__(self, customers: dict[str, int] | None = None):
         self.customers = customers or {}
         self.quotations: list[dict] = []
+        self.invoices: list[dict] = []
+        self.lead_answers: dict[str, object] = {}
         self.down = False
 
     def add_quotation(self, status: str, value: float, transaction_date, company: str):
@@ -7807,6 +7811,16 @@ class FakeERPSales:
                 "status": status,
                 "base_grand_total": value,
                 "transaction_date": str(transaction_date),
+                "company": company,
+            }
+        )
+
+    def add_invoice(self, value: float, posting_date, company: str):
+        self.invoices.append(
+            {
+                "name": f"SINV-{len(self.invoices) + 1}",
+                "base_grand_total": value,
+                "posting_date": str(posting_date),
                 "company": company,
             }
         )
@@ -7824,20 +7838,25 @@ class FakeERPSales:
 
             filters = json.loads(params["filters"])
             return self.customers.get(filters[CUSTOMER_COMPANY_FIELD], 0)
+        name = method.rsplit(".", 1)[-1]
+        if name in self.lead_answers:
+            answer = self.lead_answers[name]
+            return answer(**params) if callable(answer) else answer
         raise AssertionError(f"FakeERPSales has no method {method}")
 
     def get_page(
         self, doctype, fields, filters=None, order_by=None, start=0, page_length=500
     ):
         self.check()
-        assert doctype == "Quotation"
+        source, day = {
+            "Quotation": (self.quotations, "transaction_date"),
+            "Sales Invoice": (self.invoices, "posting_date"),
+        }[doctype]
         bounds = {(f[0], f[1]): f[2] for f in filters or []}
         rows = [
             q
-            for q in self.quotations
-            if bounds.get(("transaction_date", ">="), "")
-            <= q["transaction_date"]
-            <= bounds.get(("transaction_date", "<="), "9999")
+            for q in source
+            if bounds.get((day, ">="), "") <= q[day] <= bounds.get((day, "<="), "9999")
             and q["company"] == bounds.get(("company", "="))
         ]
         return rows[start : start + page_length]

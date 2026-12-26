@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 import frappe
 from frappe import _
+from frappe.utils import add_days, cint, date_diff, flt, getdate
 
 from helpdesk.divisions import active_company, crm_client, leads_role
 from helpdesk.integrations.crm.client import CRMError
@@ -55,6 +56,42 @@ def leads_on() -> bool:
         frappe.db.get_single_value("HD CRM Settings", "enabled")
         and frappe.db.get_single_value("HD CRM Settings", "enable_leads")
     )
+
+
+def invoiced_by_owner(client, start, end) -> dict[str, float] | None:
+    """{salesperson: what was invoiced on their leads from `start` to `end`}, for the whole
+    ERP site, asked as the hub's own API user (TBO Smart hub-leads-api.md §2.8.1). The site
+    lists only so many invoices, so a period with more is read in halves. None while its
+    TBO Smart is older than the figure."""
+    start, end = getdate(start), getdate(end)
+    money = (
+        client.call(
+            f"{API}.get_proposal_money",
+            period="custom",
+            from_date=str(start),
+            to_date=str(end),
+        )
+        or {}
+    )
+    rows = money.get("invoices")
+    if rows is None:
+        return None
+    if cint(money.get("invoices_total")) > len(rows) and start < end:
+        middle = add_days(start, date_diff(end, start) // 2)
+        parts = [
+            invoiced_by_owner(client, start, middle),
+            invoiced_by_owner(client, add_days(middle, 1), end),
+        ]
+    else:
+        parts = [{row.get("lead_owner"): 0.0 for row in rows}]
+        for row in rows:
+            parts[0][row.get("lead_owner")] += flt(row.get("amount"))
+    out = {}
+    for part in parts:
+        for owner, amount in (part or {}).items():
+            if owner:
+                out[owner] = flt(out.get(owner, 0.0) + amount, 2)
+    return out
 
 
 def leads_teams() -> list[str]:

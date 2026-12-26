@@ -111,7 +111,7 @@
                 </p>
 
                 <template v-else>
-                  <!-- won against target, as the team dashboard's Won revenue gauge -->
+                  <!-- invoiced against target, as the team dashboard's revenue gauge -->
                   <div class="relative mx-auto w-full max-w-[11rem]">
                     <svg
                       viewBox="0 0 180 100"
@@ -153,7 +153,7 @@
                     {{
                       row.target
                         ? __(
-                            "{0} won of {1}",
+                            "{0} invoiced of {1}",
                             money(row.won_value, row.currency),
                             money(row.target, row.currency)
                           )
@@ -186,14 +186,17 @@
           :icon="LucideTrophy"
           :title="__('Top salespeople, all companies')"
           :sub="
-            __('By won revenue in {0}', currency || __('each site\'s currency'))
+            __(
+              'By invoiced revenue in {0}',
+              currency || __('each site\'s currency')
+            )
           "
         >
           <p
             v-if="!people.length"
             class="py-6 text-center text-sm text-ink-gray-6"
           >
-            {{ __("Nobody has won a deal in this period yet.") }}
+            {{ __("Nobody has won or invoiced a deal in this period yet.") }}
           </p>
           <ol v-else class="flex flex-col gap-1">
             <li
@@ -329,7 +332,7 @@ const stats = computed(() => {
       : null;
   return [
     {
-      label: __("Won revenue"),
+      label: __("Invoiced revenue"),
       value: money(t.won_value, cur),
       title: money(t.won_value, cur, "full"),
       sub:
@@ -376,7 +379,7 @@ const rows = computed(() =>
       ...d,
       colour,
       percent,
-      // no target: a full arc once anything is won
+      // no target: a full arc once anything is invoiced
       fill: d.target ? Math.min(percent, 100) : d.won_value > 0 ? 100 : 0,
       status,
       activity: [

@@ -458,14 +458,17 @@ Sales Manager or Project Manager (`overview_divisions`); each sees only those co
   `division_cards`): one card per company: who runs it, its people, the lead copy's sync in words
   (warning with no ERP company or no lead reporting), and for the period its leads, conversion,
   open leads, open projects, pending and overdue tasks.
-- **Sales by company** (`DivisionSales.vue`, `division_sales`): won revenue against its
-  salespeople's won value targets, new leads, calls, contacted and follow-ups overdue, and the top
+- **Sales by company** (`DivisionSales.vue`, `division_sales`): **invoiced** revenue
+  (2026-12-26: what was invoiced on its salespeople's leads, `leads.invoiced_by_owner`, never
+  the won value typed on the lead) against their revenue targets (invoiced value, else an older
+  won value target), new leads, calls, contacted and follow-ups overdue, and the top
   salespeople across companies. The ERP site's sales activity (`get_sales_activity`) is read once
   for the whole site (cached per period) and split by who is a member of which company. Amounts
   are in each company's currency; totals in the reporting currency at each company's rate.
 - **A company's dashboard** (`/helpdesk/divisions/<code>`, `DivisionDashboard.vue`;
   `division_dashboard`): the profile (who runs it, lead copy, time zone, language, ERP company),
-  tiles, leads by status group, its people, open projects, teams and departments.
+  tiles (*Won value* is the company's submitted Sales Invoices of the period, returns left out,
+  `invoiced_value`; "—" when the ERP site can't say), leads by status group, its people, open projects, teams and departments.
 
 ## Lead status
 

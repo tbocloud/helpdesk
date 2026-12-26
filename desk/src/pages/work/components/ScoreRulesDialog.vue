@@ -196,7 +196,7 @@ const salesRows = computed(() => {
     { label: __("Each proposal sent"), value: num(s.proposal, true) },
     {
       label: __(
-        "Each lead won, plus {0} per lakh of its value (up to {1} a lead)",
+        "Each lead won, plus {0} per lakh invoiced (up to {1} a lead)",
         num(s.won_per_lakh),
         num(s.won_value_cap)
       ),

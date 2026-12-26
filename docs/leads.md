@@ -329,6 +329,13 @@ silently drops a parameter it doesn't know, can't move a lead without one; when 
 `won_amount` the hub says `won_amount_not_kept` and the page warns that the ERP site needs the
 latest TBO Smart.
 
+**Reports never show it** (2026-12-26): wherever a report puts a value on won deals, it is what
+was **invoiced** in the period (Sales Invoices posted in it, so an invoice for a deal won earlier
+counts too). That covers the Overview (its Won card and progress step; the Closed – Won stage row
+shows its count only), the Business overview, Sales by company, a company's dashboard, the
+Scoreboard, and the Sales dashboards and reports. The won amount stays on the lead itself and in
+the older *Won value* target measure ([sales-targets.md](sales-targets.md)).
+
 ### Proposal before Won (2026-11-27)
 
 A lead can be marked **Closed – Won** only once its proposal has reached the client: sent from
@@ -1464,7 +1471,9 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
     overdue, amber for gone quiet, each with its icon and label. No other colour.
   - **Proposals & money** (`LeadsMoney.vue`, under the two columns, read by its own
     `get_proposal_money` with the same period and owner): four tiles, *Proposals sent* (their
-    value, how many; opens the Proposals sent list), *Won* (value, leads), *Advances received*
+    value, how many; opens the Proposals sent list), *Won* (what was **invoiced** in the period,
+    `totals.invoiced`, never the won value typed at Closed – Won; "—" from an older TBO Smart;
+    with the leads won), *Advances received*
     in the period, and *Still to collect* (with what is overdue); a note when proposals went
     out without a price. **Expected by month**: overdue (red, with its icon), this month and
     the next five, later, and *On milestone* (splits without a date), as neutral bars with

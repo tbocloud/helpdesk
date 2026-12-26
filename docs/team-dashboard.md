@@ -151,6 +151,9 @@ site, where leads live ([leads.md](leads.md)).
   (`hub-leads-api.md` §2.5), called by `helpdesk/sales_scoreboard.py` as the hub's own API
   user, **without `acting_user`**: the Scoreboard is open to everyone and closes its periods
   at night with nobody signed in. It answers counts per person only, never a lead.
+  `won_value` is replaced by what was invoiced on their leads in the period (2026-12-26,
+  `leads.invoiced_by_owner`, from `get_proposal_money`), never the won value typed at Closed –
+  Won; an older TBO Smart without it adds nothing.
   Everything counts for the lead's owner; follow-ups for whom they're allocated to.
 - **Where it counts**: the **CRM** department (`SALES_DEPARTMENT`), under **Sales**
   ([departments.md](departments.md#department-groups)). Every activity row joins
@@ -178,7 +181,7 @@ site, where leads live ([leads.md](leads.md)).
 | Each follow-up done by its day | `+0.25` |
 | Each meeting with its minutes (MOM submitted) | `+1.5` |
 | Each proposal / quotation sent | `+1.5` |
-| Each lead won | `+4`, plus `+1` per lakh of its latest quotations' value, at most `+4` a won lead |
+| Each lead won | `+4`, plus `+1` per lakh invoiced on the person's leads in the period, at most `+4` a won lead |
 | Each meeting waiting for its minutes now | `−0.5` |
 | Each follow-up overdue now | `−0.5` |
 
