@@ -50,6 +50,8 @@ in `useNavigation.ts`, state in `stores/sidebar.ts`).
   heading, its groups under small uppercase headings, then the follow-ups strip, the
   onboarding/permission banners and "Help & docs". Only the items list scrolls: the card,
   Search and the area name stay at the top, the strip and Help & docs at the bottom.
+  The help / getting-started panel never opens by itself: only from Help & docs, the
+  getting-started banner or Ctrl/Cmd+H.
   The current page is tinted `brand-soft` with `aria-current="page"`. Raising a ticket is
   on the Tickets page (there is no separate help card).
 - **Command palette** (`components/command-palette/CP.vue`, Search or Ctrl/Cmd+K; not for

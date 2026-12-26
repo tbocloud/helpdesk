@@ -497,6 +497,9 @@ async function getGeneralCategory() {
 function setUpOnboarding() {
   if (!authStore.isManager) return;
   setUp(steps);
+  // setUp opens the panel before the onboarding status has loaded, which leaves
+  // it blank once the steps turn out to be done. It opens only when asked for.
+  showHelpModal.value = false;
   useShortcut({ key: "h", meta: true }, () => {
     showHelpModal.value = !showHelpModal.value;
   });
