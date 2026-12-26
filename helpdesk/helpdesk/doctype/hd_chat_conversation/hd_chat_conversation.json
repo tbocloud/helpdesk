@@ -46,6 +46,8 @@
 		"fixed_asked_at",
 		"waiting_since",
 		"wrote_again_told_at",
+		"late_told_at",
+		"closing_told_at",
 		"given_told_todos",
 		"spam_section",
 		"spam",
@@ -351,6 +353,20 @@
 			"description": "When the people with the chat were told in Teams (or by email) that the person wrote again. One such notice until a person replies; a person's reply clears it."
 		},
 		{
+			"fieldname": "late_told_at",
+			"fieldtype": "Datetime",
+			"label": "Late Notice Sent At",
+			"read_only": 1,
+			"description": "When the people with the chat were told that the customer had waited longer than the response target. Once per wait."
+		},
+		{
+			"fieldname": "closing_told_at",
+			"fieldtype": "Datetime",
+			"label": "Closing Notice Sent At",
+			"read_only": 1,
+			"description": "When they were told that the reply window closes soon. Once per window."
+		},
+		{
 			"fieldname": "given_told_todos",
 			"fieldtype": "Small Text",
 			"label": "Given To You Notices Sent For",
@@ -527,7 +543,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-18 13:00:00.000000",
+	"modified": "2026-12-26 11:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Conversation",

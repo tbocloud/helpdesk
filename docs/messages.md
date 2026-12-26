@@ -151,7 +151,7 @@ hooks.py): other agents get no rows; managers always may read.
 
 **The page** (`/helpdesk/messages`; `desk/src/pages/messages/Messages.vue` and `ChatThread.vue`; desktop and phone):
 - **List:**
-  - views: *Mine*, *My teams*, *Unassigned*, *Waiting for us*, *AI talking* and, for managers, *All*;
+  - views: *To answer*, *Mine*, *My teams*, *Unassigned*, *AI talking* and, for managers, *All*;
   - search by name, phone, text or ticket number;
   - each row shows the channel, *AI talking*, the reply window ("Closes in 5 h" or "Window closed"), unread, and the
     last message with its time;
@@ -1746,6 +1746,47 @@ chats given to a team at once) come as one notice, with the *Mine* list as its l
 > 3 new chats given to you: Abhay krishna (WhatsApp), Asha Nair (mail), Riya (website chat).
 
 `bench migrate` (the two new fields). Tests: `helpdesk/tests/test_messages_notices.py`.
+
+## Late replies (built)
+
+So that no customer's chat runs out of its 24 hours unseen. `helpdesk/messages_late.py`, every minute.
+
+### Notices
+
+They go the way *Given to you* goes: the helpdesk bell, and Teams or an email as **HD Chat Settings** says.
+
+> Asha Nair has waited 45 min for a reply on WhatsApp. The reply window closes in 23 h.
+
+| Notice | When | Who is told |
+| --- | --- | --- |
+| Late | the customer has waited longer than the **Response target** | the people who have the chat; with nobody on it, its team's people working today, else the front desk's |
+| Closing | the reply window closes within **Tell before the window closes (hours)** | the same people, and the person to tell when late |
+
+- **Settings.** *HD Chatwoot Settings*: *Response target*, *Tell before the window closes (hours)* and *Person to tell
+  when a reply is late*. An *HD Inbox Purpose* can name its own person. Each notice is off while its number is 0, as both
+  are at first.
+- **Only in office hours** (the office's hours in the settings, else the default SLA's; not on holidays). A message that
+  came while the office was closed counts from its next opening.
+- **Closing while the office is shut:** when the time to tell falls outside office hours, it goes in the last half hour
+  before the office closes. A chat that comes in after that, with no office time left before its window closes, gets no
+  closing notice.
+- **Once:** late once per wait, closing once per window. Both due at the same moment are one notice.
+- **Never for old chats:** a wait that began more than a day ago is not told as late, and a closed window is never told, so
+  switching this on does not send a notice for every old chat.
+- **The limit** is the time a person may still reply: 24 hours, and 7 days on Messenger and Instagram accounts with the
+  Human Agent tag. The website chat and mail have no limit: only the late notice.
+- The person to tell must be someone who may see the chat; for a chat of a purpose only its team sees, anyone else is
+  not told. The notice never has what the customer wrote, or the purpose.
+- None while the AI has the chat, for spam, or for a closed chat.
+
+### To answer
+
+The first view in Messages, in place of *Waiting for us* (old `view=waiting` links open it): the chats with a person whose
+customer waits for us, the least time left first, under three headings:
+
+1. **Closing soon:** the reply time is over within 4 hours.
+2. **Waiting:** the others. A website chat or mail is placed as if it had a day from the first unanswered message.
+3. **Reply time is over:** last, the newest message first.
 
 ## Next steps
 
