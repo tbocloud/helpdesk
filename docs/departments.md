@@ -131,13 +131,21 @@ altogether, because a salesperson's work is leads, which live on the ERP site.
 | **Work → Calendar** (owner, 2026-11-23): their meetings, the holidays and their leave; it lists no tasks, since `task_query` gives them none | The content calendar (Content, plans, the report) |
 | **Meetings** (owner, 2026-11-26): All meetings (their meetings, [meetings.md](meetings.md)) and Meeting types (read only, as for any agent). The Team toggle stays off for them, since `can_see_overview` is never true for a Sales Employee | |
 
-- **Sidebar and routes** (`SALES_EMPLOYEE_ROUTES` in `pages/content/contentTeam.ts`): an
+- **Sidebar and routes** (`salesRouteOpen` in `pages/content/contentTeam.ts`): an
   **allow list**, not a hide list like the other walls, so a page added later stays out of
   a salesperson's way until someone decides it is a sales page. `AppSidebar.vue` shows only
   those items, and the router (`desk/src/router/index.ts`) sends every other route to Leads
   (to the Scoreboard while Leads is switched off). The search card, the command palette
   (it finds pages, tasks, projects and tickets), saved ticket views and the follow-up strip (it opens My
   Work) are left out for them.
+- **Tickets, when their company role ticks it** (owner, 2026-12-27;
+  `content_team.sales_has_tickets`, [companies.md](companies.md)): Settings → Roles &
+  permissions → Tickets opens the wall for that one page, in the company they are working in.
+  They get Support → Tickets, New ticket, their saved views and ticket notices, and a person can
+  assign them tickets. Create, Edit, Delete and whose records follow the ticks ("their own" is
+  raised by or assigned to them). Tasks, projects, content, Customer chats and the other support
+  pages stay hidden, and nothing gives them a ticket by itself: assignment rules, ticket owners
+  and Copilot still pass them over. Without the tick everything below about tickets holds.
 - **Leads for every salesperson:** `can_use_leads` is true for a Sales Employee whatever the
   "Leads for" teams say, while Leads is on and they are an active agent
   ([leads.md](leads.md#who-sees-it)).
@@ -183,8 +191,9 @@ altogether, because a salesperson's work is leads, which live on the ERP site.
 
 Separately from the walls, the Tickets list is for the people who work tickets:
 `content_team.can_work_tickets()`, sent in the boot as `can_work_tickets`
-(`authStore.canWorkTickets`). That is System Managers, Agent Managers and ERP Employees (unless
-they also hold DM Employee, or only do content). Every other agent, a developer with no wall
+(`authStore.canWorkTickets`). That is System Managers, Agent Managers, ERP Employees (unless
+they also hold DM Employee, or only do content) and Sales Employees whose company role ticks
+Tickets. Every other agent, a developer with no wall
 for example, doesn't get it:
 
 - the **Tickets** sidebar item is `ticketWorkersOnly` (`layoutSettings.ts`, filtered in
@@ -201,7 +210,8 @@ for example, doesn't get it:
 | System Manager, Agent Manager | yes | what their agent permissions allow |
 | ERP Employee | yes | what any agent sees (teams, assignment) |
 | Other agents (no wall) | no | what any agent sees; a ticket opens from a link |
-| DM Employee, Sales Employee, Content Team | no | only tickets they raised |
+| Sales Employee whose company role ticks Tickets | yes | as the role says: their own, or what any agent sees |
+| DM Employee, other Sales Employees, Content Team | no | only tickets they raised |
 
 The list gate only hides pages; which tickets someone sees is always HD Ticket's
 `permission_query` and `has_permission`. Home and My Work list the tickets assigned to a person

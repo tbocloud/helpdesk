@@ -118,7 +118,7 @@ export const useAuthStore = defineStore("auth", () => {
   const isDmEmployee: ComputedRef<boolean> = computed(
     () => !!user__.value.is_dm_employee
   );
-  // Sales Employees: the sales screens only (SALES_EMPLOYEE_ROUTES), docs/departments.md
+  // Sales Employees: the sales screens only (salesRouteOpen), docs/departments.md
   const isSalesEmployee: ComputedRef<boolean> = computed(
     () => !!user__.value.is_sales_employee
   );
@@ -131,7 +131,8 @@ export const useAuthStore = defineStore("auth", () => {
   const hasOwnSalesDashboard: ComputedRef<boolean> = computed(
     () => !!user__.value.has_own_sales_dashboard
   );
-  // the Tickets list and New ticket: System / Agent Managers and the ERP team
+  // the Tickets list and New ticket: System / Agent Managers, the ERP team and Sales roles
+  // with Tickets ticked
   const canWorkTickets: ComputedRef<boolean> = computed(
     () => !!user__.value.can_work_tickets
   );

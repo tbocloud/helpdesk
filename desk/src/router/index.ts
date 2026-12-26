@@ -10,7 +10,7 @@ import {
   CONTENT_TEAM_ROUTES,
   DM_EMPLOYEE_HIDDEN_ROUTES,
   LEAD_BANK_ROUTES,
-  SALES_EMPLOYEE_ROUTES,
+  salesRouteOpen,
 } from "@/pages/content/contentTeam";
 import {
   hrListsOf,
@@ -66,7 +66,8 @@ const portalRoutes = [
     path: "/tickets",
     name: "TicketsAgent",
     component: () => import("@/pages/ticket/Tickets.vue"),
-    // System / Agent Managers and the ERP team (docs/departments.md)
+    // System / Agent Managers, the ERP team and Sales roles with Tickets ticked
+    // (docs/departments.md)
     beforeEnter: () => useAuthStore().canWorkTickets || { name: "Home" },
   },
   {
@@ -878,10 +879,11 @@ router.beforeEach(async (to, _, next) => {
   ) {
     next({ name: "Home" });
   } else if (!to.meta.public && authStore.isSalesEmployee) {
-    // salespeople see the sales screens only; the Scoreboard when Leads is off
+    // salespeople see the sales screens, and Tickets when their role ticks it; the
+    // Scoreboard when Leads is off
     const name = String(to.name);
     const allowed =
-      SALES_EMPLOYEE_ROUTES.has(name) &&
+      salesRouteOpen(name, authStore.canWorkTickets) &&
       (!LEADS_ROUTES.has(name) || authStore.canUseLeads);
     if (allowed) next();
     else next({ name: authStore.canUseLeads ? "Leads" : "TeamDashboard" });

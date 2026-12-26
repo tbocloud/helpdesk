@@ -253,6 +253,21 @@
                       class="py-2 pl-10 pr-2 text-left font-normal text-ink-gray-8"
                     >
                       {{ feature.label }}
+                      <p
+                        v-if="
+                          has(feature.key, 'open') &&
+                          hiddenByTeam(
+                            draft.team,
+                            feature.key,
+                            draft.permissions
+                          )
+                        "
+                        class="text-p-xs text-ink-gray-6"
+                      >
+                        {{
+                          __("Stays hidden: the role's Team doesn't open it")
+                        }}
+                      </p>
                     </th>
                     <td
                       v-for="action in ACTIONS"
@@ -316,7 +331,10 @@
 
 <script setup lang="ts">
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
-import type { CompanyPermissions } from "@/components/layouts/companyFeatures";
+import {
+  hiddenByTeam,
+  type CompanyPermissions,
+} from "@/components/layouts/companyFeatures";
 import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";

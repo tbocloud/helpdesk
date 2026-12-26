@@ -5,7 +5,7 @@ import {
   CONTENT_TEAM_ROUTES,
   DM_EMPLOYEE_HIDDEN_ROUTES,
   ERP_EMPLOYEE_HIDDEN_ROUTES,
-  SALES_EMPLOYEE_ROUTES,
+  salesRouteOpen,
 } from "@/pages/content/contentTeam";
 import { batchesOn } from "@/pages/leads/callBatches";
 import { leadOptions, loadLeadOptions } from "@/pages/leads/leads";
@@ -112,7 +112,8 @@ export function useNavigation() {
       (authStore.inContentTeam || !CONTENT_ROUTES.has(to)) &&
       (!authStore.isErpOnly || !ERP_EMPLOYEE_HIDDEN_ROUTES.has(to)) &&
       (!authStore.isDmEmployee || !DM_EMPLOYEE_HIDDEN_ROUTES.has(to)) &&
-      (!authStore.isSalesEmployee || SALES_EMPLOYEE_ROUTES.has(to)) &&
+      (!authStore.isSalesEmployee ||
+        salesRouteOpen(to, authStore.canWorkTickets)) &&
       (!item.leadsOnly || authStore.canUseLeads) &&
       (!item.leadBankOnly || authStore.canUseLeadBank) &&
       (!item.callPlannerOnly || canPlanCalls.value) &&
@@ -140,9 +141,10 @@ export function useNavigation() {
     );
   }
 
-  // saved views are ticket views, which a salesperson doesn't open
+  // saved views are ticket views: a salesperson has them only with Tickets
   const savedViews = computed<NavChild[]>(() =>
-    authStore.isSalesEmployee || isCustomerPortal.value
+    (authStore.isSalesEmployee && !authStore.canWorkTickets) ||
+    isCustomerPortal.value
       ? []
       : (pinnedViews.value || []).map((view: any) => ({
           id: view.name,

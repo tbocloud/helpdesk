@@ -111,7 +111,9 @@ not, permissions). Settings → Central administration → **Roles & permissions
     `companyFeatures.featureOpen`) and its pages send people Home (`routeOpen` in the router).
     The active company's role counts; Super Admins, "All companies" and people without a role
     there aren't limited by roles. A role never opens a page the hub's other rules keep from
-    the person (Tickets still need a support agent).
+    the person (Tickets still need a support agent), but the Sales team's Tickets tick does open
+    Tickets ([departments.md](departments.md#sales-wall-sales-employee)). A ticked page that the
+    role's Team keeps hidden says so under its name (`companyFeatures.hiddenByTeam`).
   - **On the server**: Leads open (`leads.can_use_leads`: the role opens or closes the Leads page
     whatever the Leads teams say), create (`create_lead`), edit (`update_lead`,
     `bulk_update_leads`, `set_stage`, `merge_leads`); Projects and tasks open, create, edit and
