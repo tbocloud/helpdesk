@@ -196,6 +196,25 @@ class TestSearchByMeaning(KnowledgeCase):
         )
         self.assertEqual(self.first("Do you have any job openings?"), self.vacancy.name)
 
+    def test_a_question_in_another_language_is_scored_by_meaning_alone(self):
+        self.make_catalogue()
+        # a weak match (0.25), as embedding models give between two languages
+        near = company_knowledge.decode(passages(self.payroll)[0].embedding)
+        weak = [0.25 * x for x in near]
+        with patch.object(
+            company_knowledge, "query_vector", return_value=(weak, FAKE_MODEL)
+        ):
+            results = company_knowledge.search("ശമ്പളം കൊടുക്കാൻ സഹായിക്കുമോ?")[
+                "results"
+            ]
+            self.assertEqual(results[0]["name"], self.payroll.name)
+            self.assertAlmostEqual(results[0]["score"], 0.25, places=2)
+            # the same weak match in English, with a word some item has, still isn't one
+            names = [
+                r["name"] for r in company_knowledge.search("a Python snake")["results"]
+            ]
+        self.assertNotIn(self.payroll.name, names)
+
     def test_each_passage_keeps_its_vector_and_the_model(self):
         item = make_item("TBO Payroll", "Runs salaries and WPS files.", kind="Product")
         [row] = passages(item)
@@ -598,6 +617,16 @@ class TestAskTheAI(KnowledgeCase):
         self.assertIn("AED 1,500 per person", message)
         self.assertIn("AI may give this price: yes", message)
         self.assertEqual(ai.call_args.kwargs["job"], company_knowledge.reply_job())
+
+    def test_a_knowledge_base_article_is_given_to_the_ai_too(self):
+        article = make_article("Payroll help", "How salaries and WPS files are made.")
+        company_knowledge.rebuild()
+        with patch(CALL_AI, return_value=ai_answer("Here is how.", [])) as ai:
+            result = company_knowledge.ask("Can you run our salaries and WPS?")
+        self.assertIn(article.name, [f["name"] for f in result["found"]])
+        self.assertIn(
+            f"- {article.name}: {company_knowledge.ARTICLE_KIND}:", ai.call_args.args[1]
+        )
 
     def test_an_answer_naming_no_item_is_not_sent(self):
         self.make_catalogue()

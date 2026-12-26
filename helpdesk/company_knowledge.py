@@ -644,17 +644,22 @@ def search(
     text = (text or "").strip()[:QUESTION_CHARS]
     terms = words(text)
     vector, model = query_vector(text) if text else (None, "")
+    rows = [
+        (row, keyword_hits(terms, row))
+        for row in _passages()
+        if (articles or row.source_doctype != ARTICLE) and applies(row, today, purpose)
+    ]
+    # a question in Malayalam or Arabic shares no word with English items: keywords then say
+    # nothing, so they must not pull every score down
+    by_words = any(hits for _row, hits in rows)
     best: dict[tuple, tuple] = {}
-    for row in _passages():
-        if not articles and row.source_doctype == ARTICLE:
-            continue
-        if not applies(row, today, purpose):
-            continue
-        hits = keyword_hits(terms, row)
+    for row, hits in rows:
         if vector is not None and row.vector is not None and row.model == model:
             meaning = similarity(vector, row.vector)
             keyword = hits / (3 * len(terms)) if terms else 0.0
-            score = MEANING_WEIGHT * max(meaning, 0.0) + KEYWORD_WEIGHT * keyword
+            score = max(meaning, 0.0)
+            if by_words:
+                score = MEANING_WEIGHT * score + KEYWORD_WEIGHT * keyword
             if score < MIN_SCORE:
                 continue
         else:
@@ -790,7 +795,8 @@ def prompt_block(items: list[dict]) -> str:
     """The items as the AI reads them, in the chat's data."""
     lines = ["Company knowledge items (TBO's own facts, current today):"]
     for item in items:
-        lines.append(f"- {item['name']}: {item['kind']}: {item['title']}")
+        kind = item.get("kind") or ARTICLE_KIND
+        lines.append(f"- {item['name']}: {kind}: {item['title']}")
         lines.append(
             "  AI may give this price: "
             + ("yes" if item.get("price_allowed") else "no")
