@@ -42,6 +42,55 @@ person also needs the **Agent** role, as everyone who works in the hub.
 | Digital team | DM Employee | [departments.md](departments.md) |
 | Sales team | Sales Employee | a Sales Head then gives them Sales User in Sales team ([sales-team.md](sales-team.md)) |
 
+## From the Employee record
+
+Asked for on 2026-12-26: HR makes a new employee's accounts from their Employee page in the
+hub (HR → a step's Employee list → the person), in one go and without an invite to accept or an
+agent to add later. Its form's **User Details** section first offers **Create Microsoft 365
+account** ([hr-dashboard.md](hr-dashboard.md), "A record's own page"), then **Create user**, which makes
+the hub account with that Microsoft 365 email (decided on 2026-12-26: Microsoft first, so the
+hub user's ID is the email they keep; the hub account only, the ERP user stays a step on the
+ERP site).
+
+- **When**: the Microsoft 365 account exists and its license is Active, as its mailbox must get
+  the email to set a password; for an HR Manager or admin (`can_onboard`). Until the license is
+  assigned the Hub account row says so, with no button.
+- **The form** (`HrCreateUserDialog.vue`, the design "Create user by role", Idea 2): the
+  **Job** is one of the company's own roles (Roles & permissions), picked as on Invite
+  employees, never Company Super Admin; in no company, a team. It is suggested from the
+  designation (a role it names, such as DM Coordinator), else the department's team (Digital,
+  ERP, Sales), else the company's Employee role; HR can change it. First and last name and the
+  mobile come from the record; the email is the Microsoft 365 one, shown, not typed. **Gets**
+  sums up what they get: Agent, the job, the company. (Decided on 2026-12-26: one company role,
+  as the hub gives today, not the design's several ticked roles.) Laid out as the design's
+  dialog (2026-12-27): their initials and the title, step 1 Job as pills, a panel with the
+  names, the email, the mobile, the **Team** the role puts them on ("No team" when the role's
+  ticks alone decide what they see, as for DM Coordinator or Sales Head) and the **Company**,
+  then Gets and the buttons in a footer bar.
+- **Every role works the same way** (checked 2026-12-27 for every ready-made role of two
+  companies and a role a company made itself, `test_every_role_of_every_company_gives_what_it_says`):
+  the person holds Agent plus exactly the job roles their company role gives
+  (`company_roles.role_job_roles`: its team and its Content, Approve posts, Sales team and
+  targets ticks), and their place in the company rules follows the role. Nothing is hard-coded
+  per company: the list is each company's own roles (`get_onboarding`).
+- **A role with a sales role on the ERP site** (one that opens Leads: Company Admin, Sales
+  Manager, Sales User) needs the person's user there, which a new employee hasn't got (the hub
+  account only, as decided). The form says so before Create user (`get_onboarding` gives each
+  role's `erp_role`), and afterwards the row lists what the ERP site couldn't do
+  (`create_hub_account`'s `erp_problems`, from `HDDivision.apply_erp_roles`); saving People in
+  Settings → Companies once their ERP user exists gives the role there.
+- **What it does** (`employee_onboarding.create_hub_account`): reads the Microsoft 365 account
+  from the ERP site (`hr_actions.get_m365_account`), so the email can't be typed; checks the
+  company and role as `invite` does (`checked_wall`); refuses an email with a pending invite
+  (cancel it first), a hub account already, or an account an admin must sort out
+  (`invite_state`); then makes the User with Agent, sends Frappe's welcome email with the link
+  to set a password at once, makes the HD Agent and puts them in the company with the role (or
+  gives the team), with the steps an accepted invite runs (`hooks/user_invitation.create_agent`,
+  `join_company`), and writes an audit log entry.
+- **After**: the row says they sign in to the hub with the email, and "Made just now: the job ·
+  the company. They were emailed a link to set the password.", with any ERP problem below it; `get_hub_account` gives the
+  row its state (invited: none yet, already_invited, already_agent, needs_admin).
+
 ## Screens
 
 Both in Settings → App Settings, shown to an HR Manager who is no admin
@@ -62,7 +111,7 @@ cancel and send again once mail works.
 ## Server
 
 `helpdesk/api/employee_onboarding.py`: `get_onboarding`, `invite`, `cancel_invite`,
-`add_to_division`. HR sees and cancels only the pending invites that make an Agent and nothing
+`add_to_division`, and from an Employee's record `get_hub_account` and `create_hub_account`. HR sees and cancels only the pending invites that make an Agent and nothing
 more, to no division or to one of their own. `invite` writes an audit log entry.
 
 - The team travels on the invitation in the custom field `department_wall` (User Invitation,

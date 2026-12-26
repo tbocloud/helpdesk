@@ -326,6 +326,33 @@ table's record ID opens it (the small icon beside it still opens the record on t
   may read it on the ERP site, as on the desk (decided on 2026-12-19); lists and dashboards
   still leave it out. Pay and bank details (CTC, salary mode, bank account, IBAN and the like)
   show only to HR Manager and System Manager, and anyone else's save leaves them as they are.
+- **Microsoft 365, then the hub account** (an Employee's page only, asked for on 2026-12-26).
+  Both sit inside the form's **User Details** section, above its fields (the section holding `user_id`; it opens
+  by itself on an Employee, through `HrRecordForm`'s `section` slot and `extendedBy`; above the
+  form if the person can't read that field), one row each (`HrAccountRow.vue`; the hub account
+  on top once it can be made, as HR's next step, then Microsoft 365), with its
+  button in the row, decided on 2026-12-27 so HR finds them where the employee's user is:
+  - **Create Microsoft 365 account** (`HrMicrosoft365Account.vue`): the employee's Microsoft 365
+    account from TBO Smart's `tbo_smart.api.microsoft365` (its `docs/microsoft-365.md`;
+    `docs/hub-leads-api.md` §2.40, v1.55), through `hr_actions.get_m365_account`,
+    `create_m365_account` and `refresh_m365_status` as the person. The card shows only when the
+    ERP site answers: not when the feature is off there, its TBO Smart is older, or the person
+    may neither create nor see an account (a refusal reads as "nothing to show", not an error).
+    With an account it shows the email and **Active** or **License pending** (with **Refresh
+    status**, for when IT assigns the license by hand). The button (HR Manager on the ERP site,
+    an active employee) opens a dialog with the username pre-filled (`suggestion`, the first
+    name) and the domain beside it. A taken username, a deleted account with it, no free
+    Business Basic seat or Microsoft's refusal shows in the dialog, with nothing made. Once
+    made, the dialog shows the email and the **temporary password once** (copy button; it
+    doesn't close on an outside click, and the hub keeps the password nowhere), a warning when
+    the license couldn't be assigned or the seat is in an expired or unpaid subscription, and
+    the page reads the employee again (their company email is now the account) unless it has
+    unsaved changes.
+  - **Create user** (`HrHubAccount.vue`, `HrCreateUserDialog.vue`; the design "Create user
+    by role", Idea 2): shows once the Microsoft 365 account exists, and the button once its
+    license is Active (the email to set a password goes to that mailbox). It makes the
+    employee's hub account at once, in one step: see employee-onboarding.md, "From the Employee
+    record".
 - States: a skeleton while it loads, an error with Retry, the ERP site's refusal, a table with
   no rows yet.
 
@@ -473,6 +500,9 @@ the person, an older TBO Smart, the cache and Refresh, the roles; HR's work thro
 Smart as the person, a decision forgetting the parts, a stage list with the ERP address,
 lists' filters and new records made from another passed through, a record page's workflow
 action, desk buttons, fetched values and files passed through, and HR's work only for HR;
+an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
+person, no card without the feature, an older TBO Smart or the role, and a refusal's reason
+(the hub account made from the record: `test_employee_onboarding.py`);
 the Leave dashboard with and without allocations, and leave only for the employees the ERP
 lists; and each journey step: onboarding, employees without birth dates, attendance,
 engagement without birth years or grievance subjects, expenses,

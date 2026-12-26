@@ -23,6 +23,9 @@
       </button>
       <template v-else>{{ section.label }}</template>
     </h2>
+    <!-- what a page adds to this section, above its fields (an Employee's accounts in
+         User Details) -->
+    <slot v-if="open" />
     <div
       v-if="open"
       class="grid grid-cols-1 gap-x-6 gap-y-4"
@@ -125,6 +128,8 @@ const props = defineProps<{
   answer: RecordAnswer;
   doc: Doc;
   locked?: boolean;
+  /** opens a folding section at first, for what the page adds to it */
+  startOpen?: boolean;
 }>();
 const emit = defineEmits<{
   (e: "set", into: Doc, field: RecordField, value: unknown): void;
@@ -133,7 +138,9 @@ const emit = defineEmits<{
 
 const headingId = `hr-section-${useId()}`;
 // a folding section starts folded, as on the desk; one without a heading can't be opened
-const open = ref(!(props.section.collapsible && props.section.label));
+const open = ref(
+  props.startOpen || !(props.section.collapsible && props.section.label)
+);
 const docstatus = computed(() => Number(props.doc.docstatus ?? 0));
 const docName = computed(() => (props.doc.__islocal ? null : props.doc.name));
 
