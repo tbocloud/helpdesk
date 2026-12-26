@@ -387,14 +387,15 @@ class TestTheWebPanel(AssistantCase):
         run, _approval = self.pending_fix()
         other, _approval = self.pending_fix()
         frappe.set_user(self.dev)
-        self.intents["what was done?"] = {
-            "intent": "question",
-            "question": "what was done?",
-        }
         with patch.object(
             assistant, "answer", return_value=assistant.text_card("done")
         ) as answer:
             for on_page in (run, other):
+                # a new one each time: the engine writes the ticket it found into it
+                self.intents["what was done?"] = {
+                    "intent": "question",
+                    "question": "what was done?",
+                }
                 copilot_chat.send("what was done?", ticket=on_page.ticket)
                 self.assertEqual(answer.call_args.args[1].name, on_page.name)
 
