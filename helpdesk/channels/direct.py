@@ -147,6 +147,7 @@ def customer_message(account, customer: dict, message: dict) -> list[tuple[str, 
     }
     events = []
     status = STATUS_NAMES.get(row.status, "open")
+    starts_again = False
     if row.status == "Resolved":
         settings = frappe.get_cached_doc(SETTINGS)
         with_ai = chat_messages.ai_replies_in(settings, row.inbox_id, row.channel)
@@ -154,7 +155,7 @@ def customer_message(account, customer: dict, message: dict) -> list[tuple[str, 
         events.append(("conversation_status_changed", details(row, sender, status)))
     elif row.status == "Open" and starts_again_with_ai(row):
         # decided here, not when the ticket is made: two messages sent together must agree
-        status = "pending"
+        status, starts_again = "pending", True
         events.append(("conversation_status_changed", details(row, sender, status)))
     payload = {
         "content_attributes": {},
@@ -166,6 +167,9 @@ def customer_message(account, customer: dict, message: dict) -> list[tuple[str, 
         "sender": sender,
         "conversation": details(row, sender, status),
     }
+    if starts_again:
+        # a lead's chat goes back to its people (ChatwootEvent.on_message)
+        payload["starts_again"] = True
     events.append(("message_created", payload))
     return events
 

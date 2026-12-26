@@ -189,9 +189,9 @@ def mark(conversation: str, field: str, since, now) -> bool:
     chat = frappe.qb.DocType(CONVERSATION)
     (
         frappe.qb.update(chat)
-        .set(chat.field(field), now)
+        .set(chat[field], now)
         .where(chat.name == conversation)
-        .where(chat.field(field).isnull() | (chat.field(field) < since))
+        .where(chat[field].isnull() | (chat[field] < since))
     ).run()
     return changed_one_row()
 
