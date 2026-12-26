@@ -291,7 +291,9 @@ table's record ID opens it (the small icon beside it still opens the record on t
   from TBO Smart's `get_hr_doc` (`hr_actions.get_hr_doc`): its tabs, its sections (a folding
   one starts folded, as on the desk) and their columns side by side, and every field the
   person may read on the ERP site (field permission levels apply; hidden fields and those that
-  need the desk's own scripts, such as buttons and HTML, are left out). The desk's conditions
+  need the desk's own scripts, such as buttons and HTML, are left out). A Job Opening's
+  "Application Web Form Route" isn't shown either (`hrRecord.ts` `UNUSED_FIELDS`; owner,
+  2026-12-26): people apply on the careers site, not on an ERP web form. The desk's conditions
   (`depends_on`, `mandatory_depends_on`, `read_only_depends_on`, `eval:` expressions included)
   show, require and lock fields as on the desk (`hrRecord.ts` `holds`; an expression that reads
   what only the desk has, such as the person's ERP roles, shows its field). Every field type

@@ -152,9 +152,17 @@ export function isEmpty(value: unknown) {
   );
 }
 
-/** Whether a field shows: its own condition holds. */
+/**
+ * Fields of the ERP site's own pages that the hub has no use for: a Job Opening's web form
+ * route, as people apply on the hub's careers site (docs/careers-site.md).
+ */
+const UNUSED_FIELDS = new Set(["job_application_route"]);
+
+/** Whether a field shows: the hub uses it and its own condition holds. */
 export function isShown(field: RecordField, doc: Doc, parent?: Doc) {
-  return holds(field.depends_on, doc, parent);
+  return (
+    !UNUSED_FIELDS.has(field.fieldname) && holds(field.depends_on, doc, parent)
+  );
 }
 
 /** Whether a field must have a value: required, or its mandatory condition holds. */
