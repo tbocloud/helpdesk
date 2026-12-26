@@ -3,7 +3,6 @@
        (docs/proposals.md, Currency) -->
   <div class="flex flex-col gap-1.5">
     <FormControl
-      class="sm:max-w-64"
       :model-value="currency"
       type="select"
       :label="__('Currency')"
@@ -18,14 +17,7 @@
       {{ __("Getting the exchange rate…") }}
     </p>
     <p v-else-if="currency !== home" class="text-p-xs text-ink-gray-6">
-      {{
-        __(
-          "1 {0} = {1}, fixed on this proposal. For a client abroad, check whether {2} applies: change it in the quotation's pricing.",
-          currency,
-          rateText,
-          taxName
-        )
-      }}
+      {{ __("1 {0} = {1}, fixed on this proposal.", currency, rateText) }}
     </p>
   </div>
 </template>
@@ -35,11 +27,7 @@ import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { call, FormControl } from "frappe-ui";
 import { computed, ref } from "vue";
-import {
-  useTaxName,
-  type CurrencyChange,
-  type ProposalCurrency,
-} from "./proposals";
+import type { CurrencyChange, ProposalCurrency } from "./proposals";
 
 const props = defineProps<{
   currency: string;
@@ -50,7 +38,6 @@ const props = defineProps<{
   currencies: ProposalCurrency[];
 }>();
 const emit = defineEmits<{ (e: "change", value: CurrencyChange): void }>();
-const taxName = useTaxName();
 
 const loading = ref(false);
 const error = ref("");

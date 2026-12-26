@@ -2,14 +2,41 @@
   <!-- the price before the proposal exists: each module's price by app, the customisations and
        the total; the quotation made on Generate has the final figures (docs/proposals.md) -->
   <div class="flex flex-col gap-4">
-    <ProposalCurrencyField
-      v-if="currencies?.length"
-      :currency="currency"
-      :rate="scoping.exchange_rate || 1"
-      :home="homeCurrency"
-      :currencies="currencies"
-      @change="emit('currency', $event)"
-    />
+    <div
+      v-if="currencies?.length || taxTemplates?.length"
+      class="grid grid-cols-1 gap-4 sm:grid-cols-2"
+    >
+      <ProposalCurrencyField
+        v-if="currencies?.length"
+        :currency="currency"
+        :rate="scoping.exchange_rate || 1"
+        :home="homeCurrency"
+        :currencies="currencies"
+        @change="emit('currency', $event)"
+      />
+      <div v-if="taxTemplates?.length" class="flex flex-col gap-1.5">
+        <FormControl
+          :model-value="tax ?? AS_PRICED"
+          type="select"
+          :label="__('Tax')"
+          :options="taxOptions"
+          @update:model-value="
+            emit('update:tax', $event === AS_PRICED ? null : $event)
+          "
+        />
+        <p
+          v-if="currency !== homeCurrency && taxLines.length"
+          class="text-p-xs text-ink-gray-6"
+        >
+          {{
+            __(
+              "For a client abroad, check whether {0} applies, or pick No tax.",
+              taxName
+            )
+          }}
+        </p>
+      </div>
+    </div>
     <div class="flex flex-col gap-1.5">
       <TabButtons
         class="self-start"
@@ -102,6 +129,8 @@
             {{
               c.price
                 ? fmt(c.price)
+                : dayRate
+                ? __("{0} days × {1}", String(c.days || 0), fmt(dayRate))
                 : __("{0} days at the day rate", String(c.days || 0))
             }}
           </span>
@@ -141,18 +170,24 @@
       </p>
     </section>
 
-    <div
-      class="flex items-baseline justify-between gap-3 border-t border-outline-gray-2 pt-3"
+    <dl
+      class="flex flex-col gap-1.5 border-t border-outline-gray-2 pt-3 text-sm text-ink-gray-7"
     >
-      <span class="text-base font-semibold text-ink-gray-9">
-        {{ __("Total before {0}", taxName) }}
-      </span>
-      <span
-        class="font-mono text-base font-semibold tabular-nums text-ink-gray-9"
+      <div
+        v-for="(line, i) in breakdown"
+        :key="i"
+        class="flex items-baseline justify-between gap-3"
       >
-        {{ fmt(total) }}
-      </span>
-    </div>
+        <dt class="min-w-0 truncate">{{ line.label }}</dt>
+        <dd class="font-mono tabular-nums">{{ line.amount }}</dd>
+      </div>
+      <div
+        class="flex items-baseline justify-between gap-3 text-base font-semibold text-ink-gray-9"
+      >
+        <dt>{{ totalLabel }}</dt>
+        <dd class="font-mono tabular-nums">{{ fmt(price.grand_total) }}</dd>
+      </div>
+    </dl>
     <p class="text-p-sm text-ink-gray-6">
       {{ footnote }}
     </p>
@@ -162,8 +197,9 @@
 <script setup lang="ts">
 import { money } from "@/components/invoicing/invoices";
 import { __ } from "@/translation";
-import { TabButtons } from "frappe-ui";
+import { FormControl, TabButtons } from "frappe-ui";
 import { computed } from "vue";
+import { priced, priceLines } from "./livePrice";
 import ProposalCurrencyField from "./ProposalCurrencyField.vue";
 import ProposalPriceRow from "./ProposalPriceRow.vue";
 import {
@@ -175,6 +211,8 @@ import {
   type PriceGroup,
   type ProposalCurrency,
   type Scoping,
+  type TaxRow,
+  type TaxTemplate,
   useTaxName,
 } from "./proposals";
 
@@ -193,6 +231,16 @@ const props = defineProps<{
   currencies?: ProposalCurrency[];
   /** the ERP site's branch rate in the proposal's currency, for branches without their own */
   branchRate?: number | null;
+  /** its day rate in the proposal's currency, for customisations without a price */
+  dayRate?: number | null;
+  /** what the price can be taxed with; none hides the choice */
+  taxTemplates?: TaxTemplate[];
+  /** the template picked, "" for no tax; null: the tax lines the quotation has of its own */
+  tax: string | null;
+  /** what that charges */
+  taxLines: TaxRow[];
+  /** the quotation's extra discount on the total, in % */
+  discount?: number;
 }>();
 const taxName = useTaxName();
 
@@ -201,7 +249,25 @@ const emit = defineEmits<{
   (e: "update:prices", value: Record<string, number>): void;
   /** another currency was picked: the page converts everything it holds */
   (e: "currency", value: CurrencyChange): void;
+  (e: "update:tax", value: string | null): void;
 }>();
+
+/** the select's value for tax lines that come from no template */
+const AS_PRICED = "as-priced";
+const taxOptions = computed(() => [
+  ...(props.tax === null
+    ? [
+        {
+          label:
+            props.taxLines.map((t) => t.label).join(", ") ||
+            __("As on the quotation"),
+          value: AS_PRICED,
+        },
+      ]
+    : []),
+  { label: __("No tax"), value: "" },
+  ...(props.taxTemplates ?? []).map((t) => ({ label: t.name, value: t.name })),
+]);
 
 const currency = computed(() => props.scoping.currency || props.homeCurrency);
 // a converted price is rarely a whole number
@@ -258,17 +324,15 @@ const groups = computed(() =>
 const customPrice = computed(
   () => props.scoping.custom_price ?? listTotal(props.scoping.modules)
 );
-const modulesTotal = computed(() =>
-  props.scoping.price_basis === "Custom"
-    ? customPrice.value
-    : groups.value.reduce((sum, g) => sum + g.subtotal, 0)
-);
 
 const customisations = computed(() =>
   props.scoping.customisations.filter((c) => c.item.trim())
 );
 const customisationTotal = computed(() =>
-  customisations.value.reduce((sum, c) => sum + (c.price || 0), 0)
+  customisations.value.reduce(
+    (sum, c) => sum + (c.price || (Number(c.days) || 0) * (props.dayRate || 0)),
+    0
+  )
 );
 const dayRateDays = computed(() =>
   customisations.value
@@ -281,21 +345,58 @@ const perBranch = computed(
 const branchTotal = computed(
   () => (props.scoping.branches || 0) * perBranch.value
 );
-const total = computed(
-  () => modulesTotal.value + customisationTotal.value + branchTotal.value
+const price = computed(() =>
+  priced(
+    priceLines(props.scoping, (name) => row(name).price, {
+      day: props.dayRate || 0,
+      branch: props.branchRate || 0,
+    }),
+    currency.value,
+    props.tax,
+    props.taxLines,
+    props.discount
+  )
+);
+const breakdown = computed(() => {
+  const p = price.value;
+  return [
+    ...(p.discount_amount
+      ? [
+          { label: __("Subtotal"), amount: fmt(p.total) },
+          {
+            label: __("Discount ({0}%)", String(props.discount)),
+            amount: `− ${fmt(p.discount_amount)}`,
+          },
+        ]
+      : []),
+    ...(p.taxes?.length
+      ? [
+          {
+            label: __("Total before {0}", taxName.value),
+            amount: fmt(p.net_total),
+          },
+        ]
+      : []),
+    ...(p.taxes ?? []).map((t) => ({ label: t.label, amount: fmt(t.amount) })),
+  ];
+});
+const totalLabel = computed(() =>
+  // a site before the choice doesn't say what tax its quotation will have
+  props.taxTemplates?.length || props.taxLines.length
+    ? __("Total")
+    : __("Total before {0}", taxName.value)
 );
 
 const footnote = computed(() =>
   [
-    dayRateDays.value
+    dayRateDays.value && !props.dayRate
       ? __(
           "Plus {0} customisation days at the ERP site's day rate.",
           String(dayRateDays.value)
         )
       : "",
     __(
-      "List prices are the module catalogue's; a module linked to an Item takes the client segment's rate. The proposal's quotation has the final figures with {0}.",
-      taxName.value
+      "List prices are the module catalogue's; a module linked to an Item takes the client segment's rate. The proposal's quotation has the final figures."
     ),
   ]
     .filter(Boolean)

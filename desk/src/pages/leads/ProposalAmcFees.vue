@@ -187,22 +187,20 @@ import {
   amcPercents,
   amcTable,
   amountInWords,
-  beforeGstAmount,
   defaultPercent,
-  feeAmount,
-  feeCell,
+  feesBeforeGst,
   feesIncludeGst,
-  percentNote,
   percentOf,
-  withAmcFees,
   withGstAmount,
+  withManualFees,
+  withPercentFees,
 } from "./amcFees";
 
 const props = defineProps<{
   body: string;
-  /** the project price before tax (the quotation's net total); null until it is priced */
+  /** the project price before tax; null until it is priced */
   base: number | null;
-  /** the GST % the price charges (its taxes over its net total); null when it has none */
+  /** the GST % the price charges; null when it has none */
   taxRate: number | null;
   currency: string;
   editable: boolean;
@@ -257,74 +255,21 @@ const percentRows = computed(() =>
   })
 );
 
-/**
- * Each plan's fee before GST, as the manual boxes show it: a fee cell that includes GST is
- * worked back at `rate` (the rate it was written at).
- */
-function feesBeforeGst(rate = props.taxRate): (number | null)[] {
-  const t = table.value;
-  if (!t) return [];
-  const gst = feesIncludeGst(t);
-  return t.fees.map((cell) => {
-    const amount = feeAmount(cell);
-    if (amount === null) return null;
-    return gst && rate ? beforeGstAmount(amount, rate) : amount;
-  });
-}
-const manualFees = computed(() => feesBeforeGst());
+/** Each plan's fee before GST, as the manual boxes show it. */
+const manualFees = computed(() =>
+  table.value ? feesBeforeGst(table.value, props.taxRate) : []
+);
 
 function write(body: string) {
   if (props.editable && body !== props.body) emit("update:body", body);
 }
 
-/** The fee row and a line a plan ("Basic: 15% of the project price before tax, …"). */
 function writePercents(chosen: Record<string, number>, gst = includeGst.value) {
-  const plans = table.value?.plans;
-  const base = props.base;
-  if (!plans || base === null) return;
-  const cur = props.currency;
-  const rows = plans.map((plan) => {
-    const percent = chosen[plan] ?? percentFor(plan);
-    const amount = percentOf(base, percent);
-    return { plan, percent, amount, shown: shownAmount(amount, gst) };
-  });
-  write(
-    withAmcFees(
-      props.body,
-      rows.map((r) =>
-        feeCell(money(r.shown ?? r.amount, cur, true), r.shown !== null)
-      ),
-      rows.map((r) =>
-        percentNote(
-          r.plan,
-          r.percent,
-          money(r.amount, cur, true),
-          amountInWords(r.shown ?? r.amount, cur),
-          r.shown === null
-            ? undefined
-            : {
-                tax: money(r.shown - r.amount, cur, true),
-                total: money(r.shown, cur, true),
-              }
-        )
-      )
-    )
-  );
+  write(withPercentFees(props.body, chosen, props, gst));
 }
 
-/** The manual fees (before GST) as cells, with GST when it is on. */
 function writeManual(fees: (number | null)[], gst = includeGst.value) {
-  if (!table.value) return;
-  const cells = table.value.plans.map((_, i) => {
-    const amount = fees[i];
-    if (amount === null || amount === undefined) return "";
-    const shown = shownAmount(amount, gst);
-    return feeCell(
-      money(shown ?? amount, props.currency, true),
-      shown !== null
-    );
-  });
-  write(withAmcFees(props.body, cells, []));
+  write(withManualFees(props.body, fees, props, gst));
 }
 
 function current() {
@@ -366,8 +311,8 @@ function setFee(i: number, value: string | number | null) {
   writeManual(fees);
 }
 
-// a repriced proposal moves its percentage fees with it (Save, then Save again for the text),
-// and one picked as a percentage before it had a price gets its fees once it has one
+// one picked as a percentage before the proposal had a price gets its fees once it has one (a
+// price that changes after moves them in the builder: repriceAmc)
 watch(
   () => props.base,
   () => {
@@ -376,14 +321,11 @@ watch(
   { immediate: true }
 );
 
-// a new GST rate on the price: the fees with GST follow it
+// a price that lost its GST takes it off the fees, so the switch goes off too
 watch(
   () => props.taxRate,
-  (rate, before) => {
-    if (!includeGst.value || !rate || rate === before) return;
-    if (mode.value === "percent") return writePercents(current());
-    // the manual fees were written with the old rate
-    writeManual(feesBeforeGst(before ?? rate));
+  (rate) => {
+    if (!rate) pickedGst.value = false;
   }
 );
 </script>

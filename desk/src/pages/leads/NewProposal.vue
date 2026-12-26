@@ -247,7 +247,13 @@
                 :home-currency="options.currency || 'INR'"
                 :currencies="options.currencies"
                 :branch-rate="branchRate"
+                :day-rate="dayRate"
+                :tax-templates="options.tax_templates"
+                :tax="taxChoice"
+                :tax-lines="taxLines"
+                :discount="quotation?.additional_discount_percentage"
                 @currency="setCurrency"
+                @update:tax="tax = $event"
               />
             </section>
           </div>
@@ -285,6 +291,7 @@ import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideSend from "~icons/lucide/send";
 import ClientProfileForm from "./ClientProfileForm.vue";
+import { taxRows } from "./livePrice";
 import ProposalChat, {
   type ChatLine,
   type ChatState,
@@ -395,6 +402,25 @@ const priceCatalogue = computed(() =>
 );
 const branchRate = computed(() =>
   inCurrency(options.value?.branch_rate || 0, state.scoping)
+);
+const dayRate = computed(() =>
+  inCurrency(options.value?.day_rate || 0, state.scoping)
+);
+
+/** the tax template picked, "" for no tax; null: the quotation's own, or the default */
+const tax = ref<string | null>(null);
+const quotation = computed(
+  () => (existing.data as Proposal | undefined)?.quotation
+);
+const taxChoice = computed(
+  () => tax.value ?? (quotation.value ? null : options.value?.default_tax ?? "")
+);
+const taxLines = computed(() =>
+  taxRows(taxChoice.value, options.value?.tax_templates, quotation.value)
+);
+/** As the Price card shows it; nothing for an ERP site before the choice. */
+const taxToSend = computed(() =>
+  options.value?.tax_templates?.length ? taxChoice.value : null
 );
 
 const templates = computed(() =>
@@ -548,6 +574,7 @@ const existing = createResource({
         .filter((m) => m.rate_overridden)
         .map((m) => [m.module_name, m.rate])
     );
+    tax.value = p.quotation?.taxes_and_charges ?? null;
     profileLoaded.value = true;
   },
   onError(e: unknown) {
@@ -658,6 +685,9 @@ async function update() {
         client_profile: state.profile,
         scoping,
         modules: pricedModules(current.modules),
+        ...(taxToSend.value === null
+          ? {}
+          : { taxes_and_charges: taxToSend.value }),
       },
     });
     warnings.push(...(saved?.warnings ?? []));
@@ -723,6 +753,7 @@ function generate() {
     requirements: s.requirements,
     client_profile: s.profile,
     chat: chatLog,
+    taxes_and_charges: taxToSend.value,
   });
 }
 </script>

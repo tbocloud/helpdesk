@@ -371,6 +371,18 @@ export interface ProposalCurrency {
   symbol?: string | null;
 }
 
+export interface TaxRow {
+  /** as the client reads it ("GST 18%") */
+  label: string;
+  rate: number;
+}
+
+/** A Sales Taxes and Charges Template of the ERP company. */
+export interface TaxTemplate {
+  name: string;
+  rows: TaxRow[];
+}
+
 export interface CurrencyChange {
   currency: string;
   rate: number;
@@ -378,7 +390,7 @@ export interface CurrencyChange {
   factor: number;
 }
 
-function times(amount: number, factor: number) {
+export function times(amount: number, factor: number) {
   return Math.round(amount * factor * 100) / 100;
 }
 
@@ -788,6 +800,12 @@ export interface ProposalOptions {
   currencies?: ProposalCurrency[];
   /** TBO Smart Settings' branch rate (0 or missing: not set) */
   branch_rate?: number | null;
+  /** its Day rate, for customisations without a price of their own */
+  day_rate?: number | null;
+  /** what the price can be taxed with; a site before the choice sends none */
+  tax_templates?: TaxTemplate[];
+  /** the template a new proposal's price starts with; "": no tax */
+  default_tax?: string;
   images?: LibraryImage[];
   letter_heads?: { name: string; is_default: number }[];
   /** what a proposal without its own pick uses; null: the site has none */
@@ -871,6 +889,7 @@ export interface ProposalQuotation {
   total_taxes_and_charges: number;
   grand_total: number;
   additional_discount_percentage: number;
+  /** "": no tax; null: tax lines that come from no template (its items' own) */
   taxes_and_charges?: string | null;
   valid_till?: string | null;
   needs_approval: ApprovalNeed[];

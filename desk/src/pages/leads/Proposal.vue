@@ -490,7 +490,13 @@
                   :home-currency="options?.currency || 'INR'"
                   :currencies="options?.currencies"
                   :branch-rate="branchRate"
+                  :day-rate="dayRate"
+                  :tax-templates="options?.tax_templates"
+                  :tax="taxChoice"
+                  :tax-lines="taxLines"
+                  :discount="discount"
                   @currency="setCurrency"
+                  @update:tax="form.tax = $event"
                 />
               </fieldset>
             </section>
@@ -510,6 +516,7 @@
               <template #pricing>
                 <ProposalPricingSummary
                   :proposal="proposal"
+                  :price="livePrice"
                   :editable="editable && proposal.can_price"
                   @price="showPricing = true"
                   @changed="takePricing"
@@ -518,11 +525,9 @@
               <template #amc="{ body, setBody }">
                 <ProposalAmcFees
                   :body="body"
-                  :base="proposal.quotation?.net_total ?? null"
-                  :tax-rate="amcTaxRate"
-                  :currency="
-                    proposal.quotation?.currency || options?.currency || 'INR'
-                  "
+                  :base="amcPrice.base"
+                  :tax-rate="amcPrice.taxRate"
+                  :currency="amcPrice.currency"
                   :editable="editable"
                   @update:body="setBody"
                 />
@@ -603,7 +608,7 @@
                   :headings="kind?.default_headings"
                   :valid-till="form.valid_till"
                   :sections="form.sections"
-                  :quotation="form.with_price ? proposal.quotation : null"
+                  :quotation="form.with_price ? livePrice : null"
                   :without-price="isProposal && !form.with_price"
                   :pricing-mode="proposal.pricing_mode || 'Itemised'"
                   :modules="form.modules"
@@ -786,8 +791,10 @@ import LucideSend from "~icons/lucide/send";
 import LucideShare2 from "~icons/lucide/share-2";
 import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
+import { repriceAmc } from "./amcFees";
 import ClientProfileForm from "./ClientProfileForm.vue";
 import DocumentQuestionnaire from "./DocumentQuestionnaire.vue";
+import { priced, priceLines, taxRows, type LivePrice } from "./livePrice";
 import ProposalAcceptedDialog from "./ProposalAcceptedDialog.vue";
 import ProposalAssistant from "./ProposalAssistant.vue";
 import ProposalAmcFees from "./ProposalAmcFees.vue";
@@ -809,10 +816,12 @@ import {
   estimatePages,
   fillEmailTemplate,
   inCurrency,
+  listPrice,
   mainAppLabel,
   loadProposalOptions,
   proposalOptions,
   proposalTone,
+  times,
   warnDropped,
   withCurrency,
   type CatalogueModule,
@@ -851,8 +860,11 @@ const form = reactive({
   sections: [] as ProposalSection[],
   /** false: the proposal goes without its price (TBO Smart's client-documents.md §1.2) */
   with_price: true,
+  /** the price's tax template, "" for no tax; null: as the quotation has it, or its default */
+  tax: null as string | null,
 });
 const saved = ref("");
+const savedPriceKey = ref("");
 const priceOptions = [
   { label: __("With price"), value: "with" },
   { label: __("Without price"), value: "without" },
@@ -865,6 +877,17 @@ function setCurrency(to: CurrencyChange) {
 const branchRate = computed(() =>
   inCurrency(options.value?.branch_rate || 0, form.scoping)
 );
+const dayRate = computed(() =>
+  inCurrency(options.value?.day_rate || 0, form.scoping)
+);
+
+/** A module's list price in the catalogue, in the proposal's currency. */
+function catalogueRate(name: string) {
+  return inCurrency(
+    listPrice(options.value?.catalogue ?? [], name),
+    form.scoping
+  );
+}
 
 /** The catalogue with each module's price as the proposal has it (an Item's rate, say). */
 const priceCatalogue = computed(
@@ -873,12 +896,7 @@ const priceCatalogue = computed(
       ...options.value?.catalogue?.find((c) => c.module_name === m.module_name),
       module_name: m.module_name,
       default_price: m.rate_overridden
-        ? inCurrency(
-            options.value?.catalogue?.find(
-              (c) => c.module_name === m.module_name
-            )?.default_price || 0,
-            form.scoping
-          )
+        ? catalogueRate(m.module_name)
         : m.rate || 0,
     })) as CatalogueModule[]
 );
@@ -895,7 +913,9 @@ const modulePrices = computed({
     form.modules = form.modules.map((m) =>
       m.module_name in typed
         ? { ...m, rate: typed[m.module_name], rate_overridden: 1 }
-        : { ...m, rate_overridden: 0 }
+        : m.rate_overridden
+        ? { ...m, rate: catalogueRate(m.module_name), rate_overridden: 0 }
+        : m
     );
   },
 });
@@ -916,6 +936,8 @@ function setProposal(p: Proposal) {
   form.modules = (p.modules || []).map((m) => ({ ...m }));
   form.sections = p.sections.map((s) => ({ ...s }));
   form.with_price = p.with_price !== false;
+  form.tax = p.quotation?.taxes_and_charges ?? null;
+  savedPriceKey.value = priceKey();
   saved.value = snapshot();
 }
 
@@ -951,6 +973,96 @@ const editable = computed(
     !!(isDraft.value && proposal.value?.can_write && !proposal.value.ready_on)
 );
 const dirty = computed(() => editable.value && snapshot() !== saved.value);
+
+// --- the price while it is typed ---
+
+/** What the quotation is priced from: the ERP site prices it again when this changes. */
+function priceKey() {
+  const s = form.scoping;
+  return JSON.stringify([
+    s.price_basis,
+    s.app_prices,
+    s.custom_price,
+    s.customisations.map((c) => [c.item, c.days, c.price]),
+    s.branches,
+    s.branch_rate,
+    s.currency,
+    form.modules.map((m) => [m.module_name, m.rate]),
+  ]);
+}
+
+const taxChoice = computed(
+  () =>
+    form.tax ??
+    (proposal.value?.quotation ? null : options.value?.default_tax ?? "")
+);
+const taxLines = computed(() =>
+  taxRows(
+    taxChoice.value,
+    options.value?.tax_templates,
+    proposal.value?.quotation
+  )
+);
+const discount = computed(
+  () => proposal.value?.quotation?.additional_discount_percentage || 0
+);
+
+/** The quotation as it will be once saved; as saved when nothing on its price changed. */
+const livePrice = computed<LivePrice | null>(() => {
+  const q = proposal.value?.quotation ?? null;
+  if (!editable.value || !isProposal.value) return q;
+  const repriced = priceKey() !== savedPriceKey.value;
+  if (!repriced && (!q || taxChoice.value === (q.taxes_and_charges ?? null)))
+    return q;
+  // without modules the quotation was priced by hand: its lines only change currency
+  const factor =
+    (proposal.value?.scoping.exchange_rate || 1) /
+    (form.scoping.exchange_rate || 1);
+  const items =
+    repriced && form.modules.length
+      ? priceLines(
+          {
+            ...form.scoping,
+            modules: form.modules.map((m) => m.module_name),
+          },
+          (name) => form.modules.find((m) => m.module_name === name)?.rate || 0,
+          { day: dayRate.value, branch: branchRate.value }
+        )
+      : (q?.items ?? []).map((l) => ({
+          ...l,
+          price_list_rate: times(l.price_list_rate, factor),
+          amount: times(l.amount ?? 0, factor),
+        }));
+  if (!items.length) return q;
+  return priced(
+    items,
+    form.scoping.currency || q?.currency || options.value?.currency || "INR",
+    taxChoice.value,
+    taxLines.value,
+    discount.value
+  );
+});
+
+/** What the AMC fees are worked out from; they follow it as it changes. */
+const amcPrice = computed(() => ({
+  base: livePrice.value?.net_total ?? null,
+  taxRate: taxLines.value.reduce((sum, t) => sum + t.rate, 0) || null,
+  currency: livePrice.value?.currency || options.value?.currency || "INR",
+  proposal: proposal.value?.name,
+  exchangeRate: form.scoping.exchange_rate || 1,
+}));
+watch(amcPrice, (to, from) => {
+  if (!editable.value || to.proposal !== from.proposal) return;
+  for (const section of form.sections)
+    if (section.section_type === "AMC" && section.body)
+      section.body = repriceAmc(
+        section.body,
+        from,
+        to,
+        from.exchangeRate / to.exchangeRate
+      );
+});
+
 const canSendStatus = computed(
   () =>
     !!proposal.value?.is_latest &&
@@ -1010,13 +1122,6 @@ const guidance = computed(() =>
     ])
   )
 );
-
-/** The GST % the price charges (its taxes over its net total), for the AMC fees; null with none. */
-const amcTaxRate = computed(() => {
-  const q = proposal.value?.quotation;
-  if (!q?.net_total || !q.total_taxes_and_charges) return null;
-  return Math.round((q.total_taxes_and_charges / q.net_total) * 10000) / 100;
-});
 
 const amcOptions = computed(() => [
   { label: __("None"), value: "" },
@@ -1233,6 +1338,9 @@ function save() {
             ...(proposal.value?.with_price !== undefined
               ? { with_price: form.with_price ? 1 : 0 }
               : {}),
+            ...(options.value?.tax_templates?.length && form.tax !== null
+              ? { taxes_and_charges: form.tax }
+              : {}),
           }
         : {}),
     },
@@ -1243,7 +1351,8 @@ function save() {
 function takePricing(p: Proposal) {
   const edits = dirty.value ? JSON.parse(snapshot()) : null;
   setProposal(p);
-  if (edits) Object.assign(form, edits);
+  // the tax is the one just saved with the pricing
+  if (edits) Object.assign(form, edits, { tax: form.tax });
 }
 
 function onPriced(p: Proposal) {

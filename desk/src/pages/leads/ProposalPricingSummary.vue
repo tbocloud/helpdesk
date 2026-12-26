@@ -67,15 +67,13 @@
         </div>
       </dl>
       <p
-        v-if="
-          !q.taxes_and_charges && !q.taxes?.length && !q.total_taxes_and_charges
-        "
+        v-if="!taxLines.length"
         class="flex items-start gap-1.5 text-p-sm text-ink-gray-6"
       >
         <LucideInfo class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         {{
           __(
-            "No {0} on this price. Pick a tax template in Change pricing, or set the company's default one on the ERP site.",
+            "No {0} on this price. To charge it, pick a tax in Change pricing.",
             taxName
           )
         }}
@@ -189,9 +187,15 @@ import LucideExternalLink from "~icons/lucide/external-link";
 import LucideInfo from "~icons/lucide/info";
 import LucideReceipt from "~icons/lucide/receipt";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
+import { quotationTaxes, type LivePrice } from "./livePrice";
 import { useTaxName, type Proposal } from "./proposals";
 
-const props = defineProps<{ proposal: Proposal; editable: boolean }>();
+const props = defineProps<{
+  proposal: Proposal;
+  /** the quotation's price, unsaved changes included */
+  price: LivePrice | null;
+  editable: boolean;
+}>();
 const taxName = useTaxName();
 const emit = defineEmits<{
   (e: "price"): void;
@@ -199,7 +203,10 @@ const emit = defineEmits<{
 }>();
 
 const formId = `proposal-approval-${useId()}`;
-const q = computed(() => props.proposal.quotation);
+const q = computed(() => {
+  const quotation = props.proposal.quotation;
+  return quotation && { ...quotation, ...props.price };
+});
 const pricing = computed(() => props.proposal.pricing || {});
 const waiting = computed(() => q.value?.quote_status === "Pending Approval");
 const discount = computed(() => {
@@ -214,14 +221,7 @@ const discount = computed(() => {
     : 0;
 });
 
-/** The tax lines as the client's page shows them; one "Taxes" line from an older ERP site. */
-const taxLines = computed(() => {
-  const quotation = q.value;
-  if (!quotation) return [];
-  return quotation.taxes?.length
-    ? quotation.taxes
-    : [{ label: __("Taxes"), amount: quotation.total_taxes_and_charges || 0 }];
-});
+const taxLines = computed(() => (q.value ? quotationTaxes(q.value) : []));
 
 function limitText(limit: number | null) {
   if (limit === null) return __("no limit");

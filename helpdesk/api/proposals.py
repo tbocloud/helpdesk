@@ -70,7 +70,10 @@ def create_proposal(
     requirements: str | None = None,
     client_profile: dict | str | None = None,
     chat: list | str | None = None,
+    taxes_and_charges: str | None = None,
 ) -> dict:
+    """`taxes_and_charges`: the price's tax template, "" for no tax, none for the ERP
+    site's default."""
     require_leads()
     result = (
         proposals(
@@ -83,6 +86,7 @@ def create_proposal(
             requirements=(requirements or "").strip() or None,
             client_profile=as_json_value(client_profile) if client_profile else None,
             chat=as_json_value(chat, list) if chat else None,
+            taxes_and_charges=taxes_and_charges,
         )
         or {}
     )

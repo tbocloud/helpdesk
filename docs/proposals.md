@@ -71,7 +71,7 @@ sending `acting_user`; each maps 1:1 to `tbo_smart.api.hub_proposals.<same name>
 
 | Hub method | Notes |
 | --- | --- |
-| `get_proposal_options`, `get_proposal(name)`, `create_proposal(lead, template, ai_draft, scoping, requirements, client_profile, chat)`, `save_proposal(name, data)` | |
+| `get_proposal_options`, `get_proposal(name)`, `create_proposal(lead, template, ai_draft, scoping, requirements, client_profile, chat, taxes_and_charges)`, `save_proposal(name, data)` | |
 | `get_client_profile(lead)`, `read_client_website(lead, url, refresh)` | The website is read on the ERP site (guarded there) and kept on the lead |
 | `get_requirements_from_lead(lead)`, `extract_requirements(lead, text)` | A blank text is refused here |
 | `read_chat_answer(lead, question, text)` | An off-script chat answer; a blank text is refused here, the question capped at 300 and the text at 3,000 characters |
@@ -261,7 +261,7 @@ choice never disappears silently.
 Then **ERPNext customisation** (each customisation's own
 price, or its days at the day rate), **Branch rollout** (the additional branches × the price per
 branch, or the ERP site's branch rate, `options.branch_rate`; with neither it says to set one and
-adds nothing), and the **Total before GST** (VAT for a Gulf company; `useTaxName` in `proposals.ts` names the tax from the active company's country: GST in India or with no company, VAT elsewhere) in the proposal's
+adds nothing), and the totals: any extra discount the quotation has, the total before GST (VAT for a Gulf company; `useTaxName` in `proposals.ts` names the tax from the active company's country: GST in India or with no company, VAT elsewhere), each tax line and the **Total**, or just the Total with no tax, in the proposal's
 currency (below; the ERP company's, `options.currency`, until one is picked). A note says a module linked to an Item
 takes the segment's rate and that the quotation has the final figures. On **Generate** the basis and its
 prices go with the scoping; by Module the prices typed are set on the new proposal's modules by
@@ -280,8 +280,25 @@ currency stays as it was, with the reason under the field. **Save** (or Generate
 `scoping.currency`; the ERP site takes the rate itself, keeps it on the proposal, and puts the
 currency on the quotation, so the preview, the client's page and the PDF show its symbol. Amounts
 written in sections edited by hand (the AMC fees) are converted there too, with a warning naming
-the sections. The tax isn't changed; the field says to check it. Details: TBO Smart's
+the sections. The tax isn't changed; the Tax field beside it says to check it. Details: TBO Smart's
 `docs/proposals.md` §4.1a.
+
+**Tax** (beside Currency; the owner's request of 2026-12-26, for a Saudi client who isn't charged
+GST): **No tax**, or one of the ERP company's tax templates (`options.tax_templates`; an ERP site
+before TBO Smart's hub proposals API v3.5 sends none and the field is hidden). A new proposal starts
+with the company's default (`options.default_tax`). It is the quotation's own tax, so **Change
+pricing** shows the same one, and Save or Generate sends it as `taxes_and_charges` (`""` is no tax).
+Tax lines that come from no template (the items' own) show as a choice of their own until another
+is picked. The currency never changes it: whether an export is taxed is the salesperson's or
+accounts' call. Details: TBO Smart's `docs/proposals.md` §4.1b.
+
+**Live price** (`livePrice.ts`; the owner's request of 2026-12-26: "the right side should change when
+it is typing"): in the builder, a price, basis, module, customisation, branch, currency or tax that
+isn't saved yet shows at once in the preview (At a glance, the payment amounts, the Investment
+table and its bar), in the Investment's pricing summary and on the AMC card. `livePrice` in
+`Proposal.vue` builds the lines the ERP site will (its `pricing_values`) and works out the discount
+and the tax; with nothing changed it is the saved quotation. Save puts the ERP site's own figures in
+their place. The client's page, the PDF and the text of the other sections follow on Save.
 
 **Additional branches** (the ERPNext templates ask them, `branches`): in the scoping form (here
 and in the builder) the number of branches beyond the head office and the first branch, and a
@@ -489,7 +506,7 @@ shows inline and stays on the page.
   the Acceptance. The Investment shows the pricing summary (`ProposalPricingSummary.vue`): the
   Quotation's number as a small staff-only reference linking to its desk form, its status, lines
   and discount, then the **net total, each tax line ("GST 18%") and the grand total**, the same
-  figures as the client's Investment section; "No GST on this price…" (VAT for a Gulf company) when it has no taxes.
+  figures as the client's Investment section, unsaved changes included (Live price); "No GST on this price…" (VAT for a Gulf company) when it has no taxes.
 - **Changes asked:** a revision the ERP site made because the client asked for changes shows who
   asked, when and their words at the top ("No reason given. Ask the client what to change." when
   they gave none).
@@ -553,8 +570,10 @@ section (shown once its text has the plan table, "What you get | Basic | Premium
   + GST ₹1,260 = ₹8,260 (Rupees Eight Thousand Two Hundred Sixty only)", the words being the
   amount with GST, and the preview's plan card shows the amount with "a year, incl. GST". Manual
   boxes stay before GST (worked back from the cell at the rate) with the amount with GST beside
-  them. A repriced proposal with another GST rate rewrites the fees at it; switching it off
-  writes the fees before GST again.
+  them. Switching it off writes the fees before GST again.
+- **They follow the price** as it is typed (`repriceAmc`, from the builder, with the section open or
+  not): percentage fees move with the total before tax, fees typed by hand are converted with the
+  currency, a new GST rate rewrites the fees that include it, and **No tax** takes the GST off them.
 - **Where it is kept:** in the section's text, because the ERP site draws the client's page and
   PDF from it and drops scoping keys it doesn't know (a new scoping field would need TBO Smart).
   The table's last row becomes "Yearly fee | ₹28,000 | …" (added when missing), and in percentage
@@ -730,7 +749,7 @@ typed (the email subject and the team's email template among them, its placehold
 typed); the rate card on the leads API; a reason required for an approval request; the ERP site's
 reason reaching the page; an image upload checked here and then posted on; the default letter
 head; the letter head's HTML sanitised for the preview; the start flow (profile, website read,
-lead notes, extraction, create with scoping, requirements, profile and chat; a blank text
+lead notes, extraction, create with scoping, requirements, profile, chat and no tax; a blank text
 refused); regenerate, chat edits, pricing from modules, share, library images and the library
 methods posted with their arguments; a library image over 5 MB refused here; the documents after
 the proposal (`create_document` posted with its source and type, an unknown type refused here,
