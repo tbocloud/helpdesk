@@ -39,6 +39,9 @@
       </Button>
     </header>
 
+    <!-- above the chat, so it is in sight however long the chat is -->
+    <CopilotToday />
+
     <div ref="scroller" class="flex-1 space-y-3 overflow-y-auto px-4 py-3">
       <div v-if="!store.messages.length" class="space-y-3">
         <p class="text-p-sm text-ink-gray-6">
@@ -158,6 +161,7 @@
 
 <script setup lang="ts">
 import CopilotCard from "@/components/copilot/CopilotCard.vue";
+import CopilotToday from "@/components/copilot/CopilotToday.vue";
 import { useDevice } from "@/composables";
 import { useScreenSize } from "@/composables/screen";
 import { useShortcut } from "@/composables/shortcuts";
@@ -296,6 +300,7 @@ watch(
   (visible) => {
     if (!visible) return;
     store.history.reload();
+    store.today.reload();
     toNewest();
   },
   { immediate: true }

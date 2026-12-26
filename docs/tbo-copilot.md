@@ -574,6 +574,8 @@ sets its width, and both are kept for each person. Where the page would get narr
 page. With a ticket open, a message that names no ticket is about that ticket (`send(ticket=…)`, checked with the
 person's own permission); the line above the message box says so and can be closed.
 
+**The Today card** (`copilot/today.py`, `CopilotToday.vue`) is above the chat each time the panel opens: what needs the person now, without asking and without the AI. Urgent first: decisions Copilot asked of them (fixes, actions, releases, pull requests), overdue tasks and tickets, then tasks due today, chats in Messages waiting for a reply (theirs or nobody's, while they can still be answered), customers in the ERP waiting for a person, tickets they may choose a person for, meeting approvals and invitations, and today's meetings. Each part uses its own page's rules and permissions; a part that fails is left out and logged. A button or a line opens the page, or puts the decision's own card in the chat (`show_decision`: only what waits for that person). It is read again after each message or button and folds to one line once the person asks something. "New" and "2 more than yesterday" compare with the counts this browser kept on the last earlier day.
+
 **Questions about a ticket's fix** (testing fixes 6): an answer draws on the run's record (`assistant.run_record`),
 which for an infrastructure run also holds its action (`_run_action`): what was asked, who decided and when, when it
 ran, the Press job's result, and the watcher's check after. Pressing Approve or Reject on an action card (Teams or the

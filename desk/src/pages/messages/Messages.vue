@@ -391,6 +391,16 @@ watch([view, selected], () => {
   });
 });
 watch([view, search], refreshList);
+// a link to a view or a chat, while this page is open (Copilot's Today card)
+watch(
+  () => route.query,
+  (query) => {
+    // the address of the page being opened next is not this one's
+    if (route.name !== "Messages") return;
+    if (query.view) view.value = asView(query.view);
+    if (query.c) selected.value = String(query.c);
+  }
+);
 
 // --- live updates and notifications --------------------------------------------------------
 
