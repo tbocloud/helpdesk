@@ -86,7 +86,7 @@ active company).
 Each company has its **own roles** (`HD Company Role`: company, name, description, built in or
 not, permissions). Settings → Central administration → **Roles & permissions**
 (`CompanyRoles.vue`, `helpdesk.api.company_roles`) lets Super Admins and the company's
-**Company Super Admins** pick a company and a role, tick what it may do and save.
+**Company Super Admins** pick a company and a role, see **the people who have it**, tick what it may do and save.
 
 - **Features** are the menu's pages, by menu id, in sections (`company_roles.SECTIONS`); a few
   menu items share one (Board and Calendar are My work; every HR step is "Hire, work, grow, pay
@@ -112,8 +112,20 @@ not, permissions). Settings → Central administration → **Roles & permissions
     The active company's role counts; Super Admins, "All companies" and people without a role
     there aren't limited by roles. A role never opens a page the hub's other rules keep from
     the person (Tickets still need a support agent), but the Sales team's Tickets tick does open
-    Tickets ([departments.md](departments.md#sales-wall-sales-employee)). A ticked page that the
-    role's Team keeps hidden says so under its name (`companyFeatures.hiddenByTeam`).
+    Tickets ([departments.md](departments.md#sales-wall-sales-employee)).
+  - **Blocked by a hub rule** (owner, 2026-12-27): many pages have a rule of their own in the
+    code that a tick can't lift. Each such page carries a label with the reason under it,
+    ticked or not: **Blocked in code** (nobody opens it through this role as it is ticked, e.g.
+    Tickets without the ERP or Sales team, the sales pages without Leads) or **Needs more** (only
+    its people who also have something else, e.g. an HR role). The labels follow the ticks and
+    the Team while the role is edited (`check_role`). `company_role_limits.role_limits` explains
+    the rules and enforces none: change a page's rule and its line there together
+    (`TestRoleLimits` compares the two). Job walls hide pages by route, so the page adds those
+    (`companyFeatures.hiddenByWall`).
+  - **Changes show at once**: saving a role, or giving someone another one, sends
+    `helpdesk:access-changed` to those people's open tabs (`company_roles.tell_access_changed`);
+    `App.vue` reads their access again, so the menu follows without a reload and a page they
+    lost sends them on.
   - **On the server**: Leads open (`leads.can_use_leads`: the role opens or closes the Leads page
     whatever the Leads teams say), create (`create_lead`), edit (`update_lead`,
     `bulk_update_leads`, `set_stage`, `merge_leads`); Projects and tasks open, create, edit and

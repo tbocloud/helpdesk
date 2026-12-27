@@ -2,7 +2,7 @@
 // features are the menu's items, by id (helpdesk.company_roles.SECTIONS); a few items share
 // one feature. An item or route of no feature isn't limited by company roles.
 import {
-  CONTENT_ROUTES,
+  CONTENT_TEAM_ROUTES,
   DM_EMPLOYEE_HIDDEN_ROUTES,
   salesRouteOpen,
 } from "@/pages/content/contentTeam";
@@ -77,25 +77,22 @@ export function routeOpen(
   return !features || [...features].some((f) => !!permissions[f]?.open);
 }
 
-/** Whether a role's Team (helpdesk.company_roles.TEAMS) keeps a feature's pages hidden even
- * when it is ticked. Agent Managers are outside the teams' walls. */
-export function hiddenByTeam(
-  team: string,
-  feature: string,
-  permissions: CompanyPermissions
-): boolean {
-  const content = permissions["content-calendar"];
-  const hides: Record<string, (name: string) => boolean> = {
-    "Sales Employee": (name) => !salesRouteOpen(name, true),
-    "DM Employee": (name) => DM_EMPLOYEE_HIDDEN_ROUTES.has(name),
-    // the ERP team sees content only to change it
-    "ERP Employee": (name) =>
-      CONTENT_ROUTES.has(name) && !content?.create && !content?.edit,
-  };
-  const hidden = hides[team];
-  if (!hidden) return false;
+// a job's wall that keeps whole pages out (helpdesk.company_role_limits.RoleFacts.walls)
+export type RoleWall = "sales" | "dm" | "content";
+const WALL_HIDES: Record<RoleWall, (name: string) => boolean> = {
+  sales: (name) => !salesRouteOpen(name, true),
+  dm: (name) => DM_EMPLOYEE_HIDDEN_ROUTES.has(name),
+  content: (name) => !CONTENT_TEAM_ROUTES.has(name),
+};
+
+/** The wall that keeps every page of a feature hidden even when it is ticked, if any. */
+export function hiddenByWall(
+  walls: RoleWall[],
+  feature: string
+): RoleWall | undefined {
   const names = [...routeFeatures()]
     .filter(([, features]) => features.has(feature))
     .map(([name]) => name);
-  return names.length > 0 && names.every(hidden);
+  if (!names.length) return undefined;
+  return walls.find((wall) => names.every(WALL_HIDES[wall]));
 }

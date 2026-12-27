@@ -4,11 +4,13 @@ from unittest.mock import patch
 import frappe
 
 from helpdesk import company_roles, content_team, divisions, sales_team
+from helpdesk.api import auth
 from helpdesk.api import company_knowledge as knowledge_api
 from helpdesk.api import company_roles as roles_api
 from helpdesk.api import customer_chats, departments
 from helpdesk.api import divisions as divisions_api
 from helpdesk.api import employee_onboarding, expenses
+from helpdesk.company_role_limits import SALES_FEATURES
 from helpdesk.integrations.crm import leads
 from helpdesk.integrations.crm.client import CRMClient
 from helpdesk.patches.v16_0_3 import company_job_roles as job_roles_patch
@@ -148,9 +150,11 @@ class TestChangingRoles(CompanyRolesCase):
         answer = roles_api.get_roles()
         self.assertEqual([c["name"] for c in answer["companies"]], ["IND"])
         people = {r["role_name"]: r["people"] for r in answer["roles"]}
-        self.assertEqual(people["Employee"], 1)
-        self.assertEqual(people[company_roles.SUPER_ADMIN_NAME], 1)
-        self.assertEqual(people["Project Manager"], 0)
+        self.assertEqual([p["user"] for p in people["Employee"]], [ANN])
+        self.assertEqual(
+            [p["user"] for p in people[company_roles.SUPER_ADMIN_NAME]], [CARA]
+        )
+        self.assertEqual(people["Project Manager"], [])
         with self.assertRaises(frappe.PermissionError):
             roles_api.save_role("KSA", "X", {})
 
@@ -338,6 +342,124 @@ class TestWhatARoleDoes(CompanyRolesCase):
             company_roles.role_permissions(employee)["timesheets"],
             {"open": 1, "create": 1, "edit": 1, "delete": 1, "scope": "company"},
         )
+
+
+class TestRoleLimits(CompanyRolesCase):
+    """What Roles & permissions says the hub's own rules keep from a role."""
+
+    # a feature: the `auth.get_user` answer that opens its page
+    ANSWERS = {
+        "tickets": "can_work_tickets",
+        "customer-chats": "can_use_customer_chats",
+        "overview": "can_see_team",
+        "summaries": "can_see_overview",
+        "performance": "in_content_team",
+        "dm-report": "can_see_dm_report",
+        "ceo-report": "can_see_ceo_report",
+        "finance-report": "can_see_finance_report",
+        "hr-report": "can_see_hr_report",
+        "project-report": "can_see_project_report",
+        "templates": "is_project_manager",
+        "leads": "can_use_leads",
+        "sales-head-report": "can_see_sales_head_report",
+        "sales-targets": "can_assign_sales_targets",
+        "sales-team": "can_manage_sales_team",
+        "my-targets": "has_sales_targets",
+    }
+
+    def setUp(self):
+        super().setUp()
+        content_team.ensure_role()
+        for target in (
+            "helpdesk.company_role_limits.leads_on",
+            "helpdesk.integrations.crm.leads.leads_on",
+            "helpdesk.api.customer_chats.enabled",
+        ):
+            patcher = patch(target, return_value=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def limits_of(self, role_name: str) -> dict:
+        role = role_named("IND", role_name)
+        return next(r for r in roles_api.get_roles("IND")["roles"] if r["name"] == role)
+
+    def told(self, publish) -> set:
+        return {
+            c.kwargs["user"]
+            for c in publish.call_args_list
+            if c.args[:1] == ("helpdesk:access-changed",)
+        }
+
+    def test_the_labels_match_what_the_rules_answer(self):
+        for _preset, role_name, _for in company_roles.PRESETS:
+            divisions_api.set_members(
+                "IND",
+                [
+                    {"user": ANN, "company_role": role_named("IND", role_name)},
+                    {"user": CARA, "company_role": role_named("IND", "Company Admin")},
+                ],
+            )
+            role = self.limits_of(role_name)
+            frappe.set_user(ANN)
+            answers = auth.get_user()
+            frappe.set_user("Administrator")
+            for feature in role["permissions"]:
+                if feature not in self.ANSWERS:
+                    continue
+                # a wall is told apart by route, in the page
+                if "sales" in role["limits"]["walls"] and feature in (
+                    "overview",
+                    "summaries",
+                ):
+                    continue
+                if "dm" in role["limits"]["walls"] and feature == "tickets":
+                    continue
+                limit = role["limits"]["features"].get(feature)
+                # the menu's Sales area is only for people in sales
+                opens = answers[self.ANSWERS[feature]] and (
+                    feature not in SALES_FEATURES or answers["in_sales"]
+                )
+                self.assertEqual(
+                    bool(opens),
+                    limit is None,
+                    f"{role_name}: {feature}: {limit}",
+                )
+
+    def test_a_tick_or_another_team_lifts_a_limit(self):
+        ticks = {"tickets": {"open": 1}, "sales-dashboard": {"open": 1}}
+        limits = roles_api.check_role("IND", ticks)["features"]
+        self.assertEqual(limits["tickets"]["kind"], "blocked")
+        self.assertIn("Tick Leads", limits["sales-dashboard"]["reason"])
+        ticks["leads"] = {"open": 1}
+        answer = roles_api.check_role("IND", ticks, team="Sales Employee")
+        self.assertEqual(answer["walls"], ["sales"])
+        self.assertNotIn("tickets", answer["features"])
+        self.assertNotIn("sales-dashboard", answer["features"])
+
+    def test_only_who_manages_the_roles_may_ask(self):
+        frappe.set_user(ANN)
+        with self.assertRaises(frappe.PermissionError):
+            roles_api.check_role("IND", {})
+
+    def test_a_role_lists_its_people(self):
+        people = self.limits_of("Employee")["people"]
+        self.assertEqual([p["user"] for p in people], [ANN])
+        self.assertTrue(people[0]["full_name"])
+        self.assertEqual(self.limits_of("Sales Head")["people"], [])
+
+    def test_a_changed_role_reaches_its_peoples_open_tabs(self):
+        with patch("frappe.publish_realtime") as publish:
+            self.limit_ann({"home": {"open": 1}})
+        self.assertEqual(self.told(publish), {ANN})
+        with patch("frappe.publish_realtime") as publish:
+            divisions_api.set_members(
+                "IND",
+                [
+                    {"user": ANN, "company_role": role_named("IND", "Sales Head")},
+                    {"user": CARA, "company_role": role_named("IND", "Company Admin")},
+                ],
+            )
+        self.assertEqual(self.told(publish), {ANN})
 
 
 class TestJobRoles(CompanyRolesCase):
