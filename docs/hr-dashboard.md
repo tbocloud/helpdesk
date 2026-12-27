@@ -298,7 +298,8 @@ table's record ID opens it (the small icon beside it still opens the record on t
   show, require and lock fields as on the desk (`hrRecord.ts` `holds`; an expression that reads
   what only the desk has, such as the person's ERP roles, shows its field). Every field type
   has its input: text, numbers, dates and times, Select, Check, Link and Dynamic Link (searched
-  on the ERP site, `HrLinkField.vue`), Text Editor, Rating, Duration, and **Attach**
+  on the ERP site, `HrLinkField.vue`; a search the ERP site refuses says why in the field's own
+  list, not in a toast), Text Editor, Rating, Duration, and **Attach**
   (`HrAttachField.vue`: a private file of at most 10 MB sent to the ERP site,
   `attach_hr_file`, and opened through the hub, `hr_file`, so it opens without signing in
   there). A field fetched from a link (`fetch_from`, an employee's name) fills as the link is
@@ -392,7 +393,8 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
 
 Asked for on 2026-12-27 (`helpdesk/api/hr_offer_email.py`; buttons in `HrJobOfferLetter.vue`):
 
-- **Mark ready** makes a draft offer read-only and keeps the letter picked; **Reopen**, in the
+- **Mark ready** makes a draft offer read-only and keeps the letter picked (none
+  picked, the role decides it when it is sent); **Reopen**, in the
   same place, makes it editable again. Meanwhile `save_hr_doc` refuses a change from any hub page.
   The mark is the hub's (**HD Job Offer Letter**, one per offer): HRMS 16 puts a draft back to
   "Draft" whatever status it is given, and a submit can't be taken back. The ERP desk doesn't

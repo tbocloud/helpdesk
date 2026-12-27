@@ -916,6 +916,9 @@ class TestHrDashboard(FrappeTestCase):
         with patch("frappe.sendmail") as sendmail:
             # not before it is ready
             self.assertRaises(frappe.ValidationError, send)
+            # with no letter picked none is kept, so the offer's role still decides it
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, True))
+            self.assertIsNone(kept()["letter"])
             run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, True, "sales"))
             self.assertTrue(kept()["ready"])
             # ready, it can't be changed, until it is reopened

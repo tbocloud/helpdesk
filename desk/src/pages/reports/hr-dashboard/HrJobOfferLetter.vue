@@ -309,7 +309,8 @@ const marking = createResource({
   makeParams: () => ({
     name: props.name,
     ready: !kept.data.ready,
-    letter: letter.data?.letter,
+    // the one just picked, also while its preview is still on its way
+    letter: chosen.value || letter.data?.letter,
   }),
   onSuccess: () => kept.reload(),
   onError(e: unknown) {
