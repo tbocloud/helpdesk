@@ -1,6 +1,6 @@
 # AI calls and failover
 
-> Settings → AI providers was removed on 2026-12-26: every call goes through the TBO AI gateway ([ai-models.md](ai-models.md)). The two provider sections below are now only the emergency keys, used while the gateway is down. The parts about the page are history.
+> Settings → AI providers was removed on 2026-12-26: every call goes through the TBO AI gateway ([ai-models.md](ai-models.md)). The two provider sections below are not used while the gateway is on, not even when it is down. The parts about the page are history.
 
 Every cheap, always-on AI call in the hub goes through `helpdesk.ai_engine.call_haiku`:
 triage, the Home action plan, reply suggestions and drafts, KB drafts, AI task descriptions
@@ -140,8 +140,8 @@ so with an empty table every job runs as before. A change applies from the job's
   page (Model settings) sets all of it, with a change history and a test-set guard for the
   worker's jobs. See [ai-models.md](ai-models.md).
 - **Phase 37:** with "Use the gateway for every AI call" on, every call goes through the TBO AI gateway, and the
-  sections' keys stay only as the emergency path when the gateway can't be used (ai-models.md, "Every AI call
-  through the TBO AI gateway").
+  sections' keys are not used. When the gateway is down the AI waits ([ai-models.md](ai-models.md), "When a call
+  fails").
 - `HDSHubSettings.validate` refuses a second row for the same job (`check_job_rows`).
 - **The worker's jobs:** `run_context.models` (`ai_engine.worker_models()`) lists, for
   `investigate`, `fix` and `review`, each set-up section in the hub's order with the job's

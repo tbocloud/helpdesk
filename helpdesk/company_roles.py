@@ -55,7 +55,12 @@ ACTIONS = ("open", "create", "edit", "delete")
 # a role's team: a department wall (docs/departments.md), the job role that keeps its people
 # out of the other teams' work: (job role, label, what it keeps out)
 TEAMS = (
-    ("", "No team", "Works in any department."),
+    (
+        "",
+        "No team",
+        "Works in any department. Tickets stay hidden, except from managers and"
+        " sales-only roles.",
+    ),
     (
         ERP_EMPLOYEE_ROLE,
         "ERP team",
@@ -71,7 +76,8 @@ TEAMS = (
     (
         SALES_EMPLOYEE_ROLE,
         "Sales team",
-        "Sees only the sales screens: no tasks, projects, tickets or content.",
+        "Sees only the sales screens, and Tickets when it is ticked: no tasks, projects"
+        " or content.",
     ),
 )
 TEAM_ROLES_GIVEN = tuple(role for role, _label, _help in TEAMS if role)
@@ -589,7 +595,7 @@ RECORDS = {
     "HD Meeting Type": (("meeting-types",), ()),
     "HD Chat Conversation": (("messages",), ("lead_owner", "_assign")),
     "HD Chat Message": (("messages",), ()),
-    "HD Ticket": (("tickets",), ("_assign",)),
+    "HD Ticket": (("tickets",), ("_assign", "raised_by")),
     "HDS Copilot Change Set": (("copilot-board",), ("applied_by",)),
     "HD Article": (("knowledge-base",), ("author",)),
     "HD Article Category": (("knowledge-base",), ()),
@@ -888,6 +894,15 @@ def sync_job_roles(users) -> None:
             doc.append("roles", {"role": role})
         doc.flags.ignore_permissions = True
         doc.save()
+
+
+def tell_access_changed(users) -> None:
+    """The open hub tabs of `users` read their access again, so a changed role shows in
+    their menu without a reload (App.vue)."""
+    for user in set(users or ()):
+        frappe.publish_realtime(
+            "helpdesk:access-changed", {}, user=user, after_commit=True
+        )
 
 
 def user_company_roles(user: str) -> list[str]:

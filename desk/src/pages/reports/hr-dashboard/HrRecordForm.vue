@@ -49,9 +49,12 @@
             :key="sectionKey(section)"
             :section="section"
             v-bind="sectionProps"
+            :start-open="!!$slots.section && extended(section)"
             @set="set"
             @create="(field, into) => (setup = { field, into })"
-          />
+          >
+            <slot v-if="extended(section)" name="section" :section="section" />
+          </HrRecordSection>
         </div>
       </template>
     </Tabs>
@@ -64,9 +67,12 @@
         :key="sectionKey(section)"
         :section="section"
         v-bind="sectionProps"
+        :start-open="!!$slots.section && extended(section)"
         @set="set"
         @create="(field, into) => (setup = { field, into })"
-      />
+      >
+        <slot v-if="extended(section)" name="section" :section="section" />
+      </HrRecordSection>
     </div>
 
     <!-- a setup record a Link field points at, made on the spot and then picked -->
@@ -107,6 +113,8 @@ const props = defineProps<{
   locked?: boolean;
   /** its tabs as titled cards one under another, for a page that shows them all at once */
   cards?: boolean;
+  /** the field whose section the `section` slot adds to, opened at first */
+  extendedBy?: string;
 }>();
 
 const cardId = `hr-card-${useId()}`;
@@ -137,6 +145,13 @@ const sectionProps = computed(() => ({
   locked: props.locked,
   nested: props.cards,
 }));
+
+function extended(section: RecordSection) {
+  return (
+    !!props.extendedBy &&
+    section.columns.flat().some((f) => f.fieldname === props.extendedBy)
+  );
+}
 
 function sectionKey(section: RecordSection) {
   return section.columns

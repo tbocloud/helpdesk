@@ -543,12 +543,19 @@ def _payload_hash(values: dict) -> str:
     return hashlib.sha1(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
+def _client_ticket_gone(error: Exception, client_ticket: str) -> bool:
+    """Whether the customer site refused because its ticket was deleted there."""
+    text = str(error)
+    return "DoesNotExistError" in text and f"{client_ticket} not found" in text
+
+
 def push_ticket_statuses() -> int:
     """Scheduled: mirror HD Ticket status onto the customer's local tickets.
 
     Only tickets whose payload changed since the last successful push are
     sent (custom_client_push_hash remembers it), so a quiet hub makes no
-    writes on customer sites instead of 200 every five minutes.
+    writes on customer sites instead of 200 every five minutes. A ticket the
+    customer deleted counts as sent: it is tried again only when it changes here.
     """
     rows = frappe.get_all(
         "HD Ticket",
@@ -598,7 +605,13 @@ def push_ticket_statuses() -> int:
             if digest == (row.custom_client_push_hash or ""):
                 continue
             try:
-                _write_ticket(conn, mcp, row.custom_client_ticket, values)
+                gone = False
+                try:
+                    _write_ticket(conn, mcp, row.custom_client_ticket, values)
+                except Exception as e:
+                    if not _client_ticket_gone(e, row.custom_client_ticket):
+                        raise
+                    gone = True
                 frappe.db.set_value(
                     "HD Ticket",
                     row.name,
@@ -607,7 +620,7 @@ def push_ticket_statuses() -> int:
                     update_modified=False,
                 )
                 frappe.db.commit()  # the site has it: keep that, one ticket at a time - nosemgrep
-                pushed += 1
+                pushed += not gone
             except Exception:
                 _log_once(
                     f"Status push failed for {row.name}",

@@ -72,6 +72,22 @@ class TestCareers(FrappeTestCase):
         self.assertIn('"@type":"JobPosting"', page.replace(" ", ""))
         self.assertIn("no longer open", render_careers("HR-OPN-HIDDEN"))
 
+    def test_list_shows_a_summary_and_a_near_closing_date(self):
+        self.opening["description"] = (
+            "<p>Job description</p><p>Design <b>posters</b> &amp; reels<br>for our "
+            f"clients {'every day ' * 30}</p>"
+        )
+        self.opening["closes_on"] = add_days(today(), 1)
+        summary = careers.published_openings()[0]["summary"]
+        self.assertTrue(summary.startswith("Design posters & reels for our clients"))
+        self.assertLessEqual(len(summary), careers.MAX_SUMMARY)
+        listed = render_careers()
+        self.assertIn("Design posters &amp; reels", listed)
+        self.assertIn("Closes tomorrow", listed)
+        self.opening["closes_on"] = add_days(today(), 30)
+        careers.forget_openings()
+        self.assertNotIn("Closes ", render_careers())
+
     def test_application_is_saved_with_its_cv(self):
         self.assertEqual(self.apply(), {"ok": True, "resume_saved": True})
         doc = self.saved()[0]["doc"]

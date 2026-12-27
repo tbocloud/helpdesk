@@ -5,11 +5,15 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from helpdesk import divisions
+from helpdesk import company_roles, divisions
+from helpdesk.api import company_roles as roles_api
 from helpdesk.api import departments, employee_onboarding
 from helpdesk.api.hr_dashboard import ensure_roles
+from helpdesk.integrations.crm.client import CRMClient
 from helpdesk.tasky.permissions import is_tasky_admin
 from helpdesk.test_utils import (
+    FakeCRM,
+    company_member,
     company_role_named,
     delete_companies,
     hold_commits,
@@ -35,6 +39,11 @@ class TestEmployeeOnboarding(FrappeTestCase):
         enqueue = patch.object(frappe, "enqueue")
         enqueue.start()
         self.addCleanup(enqueue.stop)
+        # the ERP site, where nobody new has a user yet
+        self.erp = FakeCRM()
+        client = patch.object(CRMClient, "from_settings", lambda *a, **k: self.erp)
+        client.start()
+        self.addCleanup(client.stop)
         frappe.set_user("Administrator")
         ensure_roles()
         delete_companies()
@@ -178,3 +187,149 @@ class TestEmployeeOnboarding(FrappeTestCase):
                 departments.set_department_wall(ANN, "DM Employee")
         frappe.set_user(BOSS)
         self.assertEqual(employee_onboarding.invite(NEW)["invited"], [NEW])
+
+    # --- from an Employee's record -------------------------------------------------
+
+    def microsoft(self, status="Active"):
+        """The employee's Microsoft 365 account as the ERP site answers it (None: none)."""
+        account = (
+            {"user_id": "m365-id", "email": NEW.upper(), "status": status}
+            if status
+            else None
+        )
+        if not hasattr(self, "m365"):
+            patcher = patch.object(employee_onboarding, "get_m365_account")
+            self.m365 = patcher.start()
+            self.addCleanup(patcher.stop)
+        self.m365.return_value = account
+
+    def test_hr_makes_the_hub_account_from_the_employee_record(self):
+        self.microsoft()
+        self.assertEqual(employee_onboarding.get_hub_account(NEW), {"state": "invited"})
+        erp_team = company_role_named("IND", "ERP team")
+        made = employee_onboarding.create_hub_account(
+            "HR-EMP-1",
+            " Nia ",
+            "Thomas",
+            "+91 98765 43210",
+            division="IND",
+            company_role=erp_team,
+        )
+        self.assertEqual(made, {"user": NEW, "erp_problems": []})
+        # one step: the email to set a password goes out as the account is made
+        self.assertTrue(
+            frappe.db.exists("Email Queue Recipient", {"recipient": NEW}),
+        )
+        user = frappe.get_doc("User", NEW)
+        self.assertEqual(
+            (user.first_name, user.last_name, user.mobile_no),
+            ("Nia", "Thomas", "+91 98765 43210"),
+        )
+        self.assertTrue(frappe.db.get_value("HD Agent", NEW, "is_active"))
+        self.assertEqual(self.roles(NEW), {"Agent", "ERP Employee"})
+        self.assertEqual(divisions.memberships(NEW), {"IND": divisions.EMPLOYEE})
+        self.assertEqual(
+            employee_onboarding.get_hub_account(NEW), {"state": "already_agent"}
+        )
+        with self.assertRaisesRegex(
+            frappe.ValidationError, "already has a hub account"
+        ):
+            employee_onboarding.create_hub_account("HR-EMP-1", "Nia")
+
+    def test_a_hub_account_in_no_company_starts_on_the_team_picked(self):
+        self.microsoft()
+        for n, wall in enumerate((None, *departments.WALL_ROLES)):
+            email = f"wall{n}.onboarding@example.com"
+            self.m365.return_value["email"] = email
+            employee_onboarding.create_hub_account("HR-EMP-1", "Nia", wall=wall)
+            self.assertEqual(self.roles(email), {"Agent", wall} - {None})
+            self.assertEqual(divisions.memberships(email), {})
+
+    def test_every_role_of_every_company_gives_what_it_says(self):
+        frappe.set_user("Administrator")
+        ksa = frappe.get_doc("HD Division", "KSA")
+        ksa.add_member(HR, divisions.EMPLOYEE)
+        ksa.save(ignore_permissions=True)
+        # a role a company made itself counts as much as the ready-made ones
+        writer = roles_api.save_role(
+            "KSA",
+            "Social writer",
+            {"content-calendar": company_roles.all_of("content-calendar", "own")},
+            team="DM Employee",
+        )["name"]
+        frappe.set_user(HR)
+        self.microsoft()
+        offered = employee_onboarding.get_onboarding()["roles"]
+        self.assertIn(writer, [r.name for r in offered["KSA"]])
+        n, made_as = 0, {}
+        checked = {
+            ("IND", "Employee"),
+            ("IND", "ERP team"),
+            ("IND", "DM Coordinator"),
+            ("IND", "Sales Head"),
+            ("KSA", "Social writer"),
+        }
+        for division in ("IND", "KSA"):
+            names = [r.role_name for r in offered[division]]
+            self.assertNotIn(company_roles.SUPER_ADMIN_NAME, names)
+            for role in offered[division]:
+                n += 1
+                email = f"role{n}.onboarding@example.com"
+                self.m365.return_value["email"] = email
+                made = employee_onboarding.create_hub_account(
+                    "HR-EMP-1", "Nia", division=division, company_role=role.name
+                )
+                with self.subTest(division=division, role=role.role_name):
+                    self.assertEqual(
+                        self.roles(email),
+                        {"Agent"} | company_roles.role_job_roles(role.name),
+                    )
+                    self.assertEqual(
+                        company_member(division, email).company_role, role.name
+                    )
+                    self.assertTrue(frappe.db.get_value("HD Agent", email, "is_active"))
+                    self.assertTrue(
+                        frappe.db.exists("Email Queue Recipient", {"recipient": email})
+                    )
+                    # a sales role needs their user on the ERP site, which is told
+                    self.assertEqual(bool(made["erp_problems"]), bool(role.erp_role))
+                if (division, role.role_name) in checked:
+                    made_as[(division, role.role_name)] = email
+        # what the ready-made roles and the company's own come to
+        self.assertEqual(
+            {name: self.roles(email) for name, email in made_as.items()},
+            {
+                ("IND", "Employee"): {"Agent"},
+                ("IND", "ERP team"): {"Agent", "ERP Employee"},
+                ("IND", "DM Coordinator"): {"Agent", "DM Coordinator"},
+                ("IND", "Sales Head"): {"Agent", "Sales Head"},
+                ("KSA", "Social writer"): {"Agent", "DM Employee", "DM Coordinator"},
+            },
+        )
+        self.assertEqual(
+            company_member("IND", made_as[("IND", "Employee")]).role,
+            divisions.EMPLOYEE,
+        )
+
+    def test_a_hub_account_needs_a_licensed_microsoft_account(self):
+        self.microsoft(status=None)
+        with self.assertRaisesRegex(
+            frappe.ValidationError, "Microsoft 365 account first"
+        ):
+            employee_onboarding.create_hub_account("HR-EMP-1", "Nia")
+        self.microsoft(status="License pending")
+        with self.assertRaisesRegex(frappe.ValidationError, "license isn't assigned"):
+            employee_onboarding.create_hub_account("HR-EMP-1", "Nia")
+        self.assertFalse(frappe.db.exists("User", NEW))
+
+    def test_a_hub_account_waits_for_an_invite_and_hr_rules(self):
+        self.microsoft()
+        employee_onboarding.invite(NEW)
+        with self.assertRaisesRegex(frappe.ValidationError, "is waiting"):
+            employee_onboarding.create_hub_account("HR-EMP-1", "Nia")
+        with self.assertRaises(frappe.PermissionError):
+            employee_onboarding.create_hub_account("HR-EMP-1", "Nia", division="KSA")
+        frappe.set_user(HR_USER)
+        self.assertIsNone(employee_onboarding.get_hub_account(NEW))
+        with self.assertRaises(frappe.PermissionError):
+            employee_onboarding.create_hub_account("HR-EMP-1", "Nia")

@@ -865,7 +865,7 @@ def memory_reply(user: str, intent: dict) -> list[dict]:
 # a Press action asked in the chat (a deploy, a restart, a new site…): its card is the answer, and
 # it changes with the request; a written reply over it only said the same again (the owner, 17 Dec
 # 2026)
-CARD_IS_THE_REPLY = frozenset({"press_action"})
+CARD_IS_THE_REPLY = frozenset({"press_action", "lookup"})
 # a ticket, task, pull request, commit, site or number the AI names must be in the facts, whole:
 # "#31" is not "#312", and a commit is a hash the facts hold or the start of one
 TASK_RE = re.compile(r"\bTASK-\d{4}-\d{3,6}\b", re.I)

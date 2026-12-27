@@ -10,8 +10,10 @@ import base64
 import io
 import re
 import zipfile
+from textwrap import shorten
 
 import frappe
+from bs4 import BeautifulSoup
 from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import (
@@ -57,6 +59,7 @@ DATE_FORMAT = "d MMM yyyy"
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_NAME = 140
 MAX_LETTER = 5000
+MAX_SUMMARY = 160
 
 
 class CareersUnavailableError(frappe.ValidationError):
@@ -108,6 +111,7 @@ def public_opening(row: dict) -> dict:
     # an empty text editor still holds markup
     description = row.get("description") or ""
     has_text = bool(strip_html(description).strip())
+    description = sanitize_html(description, always_sanitize=True) if has_text else ""
     return {
         "name": row["name"],
         "title": row.get("job_title") or row["name"],
@@ -116,9 +120,8 @@ def public_opening(row: dict) -> dict:
         "department": re.sub(r" - \w{1,10}$", "", row.get("department") or ""),
         "employment_type": row.get("employment_type"),
         "location": row.get("location"),
-        "description": (
-            sanitize_html(description, always_sanitize=True) if has_text else ""
-        ),
+        "description": description,
+        "summary": summary_text(description),
         "salary": salary_text(row),
         "posted_on": str(getdate(row["posted_on"])) if row.get("posted_on") else None,
         "posted": formatdate(row["posted_on"], DATE_FORMAT)
@@ -129,6 +132,17 @@ def public_opening(row: dict) -> dict:
         if row.get("closes_on")
         else None,
     }
+
+
+def summary_text(description: str) -> str:
+    """The description's first real paragraph as plain text, cut short for the list."""
+    soup = BeautifulSoup(description, "html.parser")
+    for line_break in soup.find_all("br"):
+        line_break.replace_with(" ")
+    paragraphs = [p.get_text().strip() for p in soup.find_all("p")]
+    # a short first paragraph is usually a heading, like "Job description"
+    text = next((p for p in paragraphs if len(p) >= 40), None) or soup.get_text(" ")
+    return shorten(text, MAX_SUMMARY, placeholder="…")
 
 
 def salary_text(row: dict) -> str | None:

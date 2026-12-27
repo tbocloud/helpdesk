@@ -1,6 +1,11 @@
 // What a company role lets someone open (docs/companies.md, "Roles & permissions"). The
 // features are the menu's items, by id (helpdesk.company_roles.SECTIONS); a few items share
 // one feature. An item or route of no feature isn't limited by company roles.
+import {
+  CONTENT_TEAM_ROUTES,
+  DM_EMPLOYEE_HIDDEN_ROUTES,
+  salesRouteOpen,
+} from "@/pages/content/contentTeam";
 import { agentNavAreas } from "./navigation";
 
 export interface FeaturePermission {
@@ -70,4 +75,24 @@ export function routeOpen(
   if (!permissions || !name || name === "Home") return true;
   const features = routeFeatures().get(name);
   return !features || [...features].some((f) => !!permissions[f]?.open);
+}
+
+// a job's wall that keeps whole pages out (helpdesk.company_role_limits.RoleFacts.walls)
+export type RoleWall = "sales" | "dm" | "content";
+const WALL_HIDES: Record<RoleWall, (name: string) => boolean> = {
+  sales: (name) => !salesRouteOpen(name, true),
+  dm: (name) => DM_EMPLOYEE_HIDDEN_ROUTES.has(name),
+  content: (name) => !CONTENT_TEAM_ROUTES.has(name),
+};
+
+/** The wall that keeps every page of a feature hidden even when it is ticked, if any. */
+export function hiddenByWall(
+  walls: RoleWall[],
+  feature: string
+): RoleWall | undefined {
+  const names = [...routeFeatures()]
+    .filter(([, features]) => features.has(feature))
+    .map(([name]) => name);
+  if (!names.length) return undefined;
+  return walls.find((wall) => names.every(WALL_HIDES[wall]));
 }

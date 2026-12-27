@@ -99,7 +99,30 @@
             <HrOfferAnswer :name="doc.name" />
             <HrOfferEmails :name="doc.name" />
           </template>
-          <HrRecordForm :answer="answer" :doc="doc" :locked="!editable" />
+          <!-- an Employee's Microsoft 365 and hub accounts, in their User Details (the
+               section of user_id), else above the form -->
+          <HrMicrosoft365Account
+            v-if="accounts && !userSection"
+            :key="doc.name"
+            :employee="doc.name"
+            :record="doc"
+            @created="changed || load.reload()"
+          />
+          <HrRecordForm
+            :answer="answer"
+            :doc="doc"
+            :locked="!editable"
+            :extended-by="accounts ? USER_FIELD : undefined"
+          >
+            <template #section>
+              <HrMicrosoft365Account
+                :key="doc.name"
+                :employee="doc.name"
+                :record="doc"
+                @created="changed || load.reload()"
+              />
+            </template>
+          </HrRecordForm>
           <p class="text-xs leading-relaxed text-ink-gray-6">
             {{
               __(
@@ -144,6 +167,7 @@ import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideEllipsis from "~icons/lucide/ellipsis";
 import HrHiringActions from "./HrHiringActions.vue";
+import HrMicrosoft365Account from "./HrMicrosoft365Account.vue";
 import HrOfferAnswer from "./HrOfferAnswer.vue";
 import HrOfferEmails from "./HrOfferEmails.vue";
 import HrRecordForm from "./HrRecordForm.vue";
@@ -196,6 +220,19 @@ watch(
 );
 
 const docstatus = computed(() => Number(doc.value.docstatus ?? 0));
+
+// a saved Employee's accounts, made from its page (docs/employee-onboarding.md)
+const USER_FIELD = "user_id";
+const accounts = computed(
+  () => props.doctype === "Employee" && !isNew.value && !!doc.value.name
+);
+const userSection = computed(() =>
+  answer.value?.tabs.some((t) =>
+    t.sections.some((s) =>
+      s.columns.flat().some((f) => f.fieldname === USER_FIELD)
+    )
+  )
+);
 const permissions = computed(() => answer.value?.permissions);
 const title = computed(() => {
   if (isNew.value) return __("New {0}", props.doctype);

@@ -41,6 +41,7 @@ from helpdesk.content_team import (
     in_content_team,
     is_erp_only,
     is_sales_employee,
+    sales_has_tickets,
 )
 from helpdesk.divisions import (
     can_see_division,
@@ -193,7 +194,8 @@ def check_assignment_department(todo, method=None):
 
 
 def check_sales_assignment(todo):
-    """Sales Employees see no tasks or tickets, so they can't be given one. Only a new
+    """Sales Employees see no tasks or tickets, so they can't be given one; a ticket is
+    fine when their company role ticks Tickets (`sales_has_tickets`). Only a new
     assignment is refused: closing one they held before the wall still works."""
     if todo.reference_type not in SALES_REFUSED_ASSIGNMENTS or todo.status != "Open":
         return
@@ -209,6 +211,8 @@ def check_sales_assignment(todo):
     ):
         # a Messages chat (a sales enquiry, phase 34) is worked in Messages, which the sales
         # team uses; its ticket stays out of their lists as before
+        return
+    if todo.reference_type == "HD Ticket" and sales_has_tickets(todo.allocated_to):
         return
     name = frappe.utils.get_fullname(todo.allocated_to)
     if todo.reference_type == "Task":

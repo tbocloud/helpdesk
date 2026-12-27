@@ -1104,7 +1104,76 @@ class TestHrDashboard(FrappeTestCase):
     def test_hr_work_is_only_for_hr(self):
         with self.assertRaises(frappe.PermissionError):
             run_as_user(OUTSIDER, lambda: hr_actions.get_hr_doc("Goal"))
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, lambda: hr_actions.get_m365_account("HR-EMP-1"))
         self.assertFalse(self.crm.lead_calls)
+
+    # --- an employee's Microsoft 365 account (helpdesk.api.hr_actions) ----------------
+
+    def test_a_microsoft_365_account_goes_to_tbo_smart_as_the_person(self):
+        account = {"user_id": None, "suggestion": "wafa", "can_create": True}
+        self.crm.lead_answers["get_m365_account"] = account
+        self.assertEqual(
+            run_as_user(HR, lambda: hr_actions.get_m365_account("HR-EMP-1")), account
+        )
+        self.assertEqual(
+            self.crm.lead_paths[-1], "tbo_smart.api.microsoft365.get_m365_account"
+        )
+        made = {"upn": "wafa@teambackoffice.com", "temporary_password": "Pass-1"}
+        self.crm.lead_answers["create_m365_account"] = made
+        self.assertEqual(
+            run_as_user(HR, lambda: hr_actions.create_m365_account("HR-EMP-1", "wafa")),
+            made,
+        )
+        name, post, params = self.crm.lead_calls[-1]
+        self.assertEqual((name, post), ("create_m365_account", True))
+        self.assertEqual(
+            (params["employee"], params["username"], params["acting_user"]),
+            ("HR-EMP-1", "wafa", HR),
+        )
+        # the hub's own APIs carry the company; this one takes no such argument
+        self.assertNotIn("erp_company", params)
+        self.crm.lead_answers["refresh_m365_status"] = "Active"
+        self.assertEqual(
+            run_as_user(HR, lambda: hr_actions.refresh_m365_status("HR-EMP-1")),
+            "Active",
+        )
+        self.assertEqual(self.crm.lead_calls[-1][:2], ("refresh_m365_status", True))
+
+    def test_no_microsoft_365_card_without_the_feature_or_the_role(self):
+        self.crm.lead_answers["get_m365_account"] = CRMError(
+            "no", 417, "AttributeError: module has no attribute 'microsoft365'"
+        )
+        self.assertIsNone(
+            run_as_user(HR, lambda: hr_actions.get_m365_account("HR-EMP-1"))
+        )
+        self.crm.lead_answers["get_m365_account"] = CRMPermissionError("refused", 403)
+        self.assertIsNone(
+            run_as_user(HR, lambda: hr_actions.get_m365_account("HR-EMP-1"))
+        )
+
+    def test_a_refused_microsoft_365_account_says_why(self):
+        self.crm.lead_answers["create_m365_account"] = CRMPermissionError(
+            "refused", 403
+        )
+        with self.assertRaises(frappe.ValidationError) as raised:
+            run_as_user(HR, lambda: hr_actions.create_m365_account("HR-EMP-1", "wafa"))
+        self.assertIn("need HR Manager", str(raised.exception))
+        self.crm.lead_answers["create_m365_account"] = CRMError(
+            "taken",
+            417,
+            "Microsoft365Error",
+            user_message="wafa@teambackoffice.com is taken. Try wafa.o.",
+        )
+        with self.assertRaises(frappe.ValidationError) as raised:
+            run_as_user(HR, lambda: hr_actions.create_m365_account("HR-EMP-1", "wafa"))
+        self.assertIn("Try wafa.o", str(raised.exception))
+        self.crm.lead_answers["create_m365_account"] = CRMError(
+            "no", 417, "AttributeError: module has no attribute 'microsoft365'"
+        )
+        with self.assertRaises(LeadsNotDeployedError) as raised:
+            run_as_user(HR, lambda: hr_actions.create_m365_account("HR-EMP-1", "wafa"))
+        self.assertIn("for the HR pages", str(raised.exception))
 
     # --- the employee journey's steps (helpdesk.api.hr_steps) ------------------------
 
