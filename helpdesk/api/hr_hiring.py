@@ -186,7 +186,9 @@ def standard_letter(doc: dict) -> str:
     opening = [_("Dear {0},").format(applicant), pleased]
     if joining:
         opening.append(_("We would like you to join us on {0}.").format(joining))
-    closing = _("To accept this offer, please sign below and return a copy to us.")
+    closing = _(
+        "To accept this offer, use the link in our email, or sign below and return a copy to us."
+    )
     if valid_till:
         closing += " " + _("The offer is valid till {0}.").format(valid_till)
     return frappe.render_template(  # the app's own fixed template, not user input - nosemgrep

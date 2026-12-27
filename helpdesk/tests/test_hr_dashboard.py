@@ -785,7 +785,13 @@ class TestHrDashboard(FrappeTestCase):
         )
         self.assertEqual(answer["letter"], "standard")
         html = answer["html"]
-        for text in ("Web Designer", "4 January 2027", "60 days", "Laptop"):
+        for text in (
+            "Web Designer",
+            "4 January 2027",
+            "60 days",
+            "Laptop",
+            "use the link in our email",
+        ):
             self.assertIn(text, html)
         self.assertIn("Keep it private.", html)
         self.assertIn("Asha &lt;b&gt;Rao", html)
