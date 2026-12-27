@@ -148,7 +148,8 @@ def get_user():
         "has_own_sales_dashboard": not manages_sales(current_user),
         # the Sales area of the sidebar: only the people in sales
         "in_sales": in_sales(current_user),
-        # the Tickets list and New ticket: System / Agent Managers and the ERP team
+        # the Tickets list and New ticket: System / Agent Managers, the ERP team and Sales
+        # roles with Tickets ticked
         "can_work_tickets": can_work_tickets(current_user),
         # the Messages section: WhatsApp, Instagram, Facebook, website chat (docs/messages.md)
         "can_use_messages": chat_messages.can_use(current_user),

@@ -42,7 +42,7 @@ export const LEAD_BANK_ROUTES = new Set([
 // All a Sales Employee opens (authStore.isSalesEmployee): an allow list, so a page
 // added later stays out of their way until someone decides it's a sales page. Every
 // other route goes to Leads, Home included: Home is their tasks and tickets.
-export const SALES_EMPLOYEE_ROUTES = new Set([
+const SALES_EMPLOYEE_ROUTES = new Set([
   "SalesDashboard",
   "SalesTeamDashboard",
   "Leads",
@@ -76,6 +76,21 @@ export const SALES_EMPLOYEE_ROUTES = new Set([
   "CompanyKnowledge",
   ...LEAD_BANK_ROUTES,
 ]);
+
+// Also a Sales Employee's when their company role ticks Tickets (authStore.canWorkTickets)
+const TICKET_ROUTES = new Set([
+  "TicketsAgent",
+  "TicketAgent",
+  "TicketAgentNew",
+]);
+
+/** Whether the Sales wall lets a page through. */
+export function salesRouteOpen(name: string, canWorkTickets: boolean): boolean {
+  return (
+    SALES_EMPLOYEE_ROUTES.has(name) ||
+    (canWorkTickets && TICKET_ROUTES.has(name))
+  );
+}
 
 export const CONTENT_TEAM_ROUTES = new Set([
   // shown only when Leads is on for them (authStore.canUseLeads)

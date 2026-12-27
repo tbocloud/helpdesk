@@ -6,7 +6,7 @@ import frappe
 from helpdesk import company_roles, content_team, divisions, sales_team
 from helpdesk.api import company_knowledge as knowledge_api
 from helpdesk.api import company_roles as roles_api
-from helpdesk.api import departments
+from helpdesk.api import customer_chats, departments
 from helpdesk.api import divisions as divisions_api
 from helpdesk.api import employee_onboarding, expenses
 from helpdesk.integrations.crm import leads
@@ -21,9 +21,14 @@ from helpdesk.test_utils import (
     enable_leads,
     frappe_16_controller_check,
     make_assigned_task,
+    make_assignment,
     make_project,
+    make_task,
+    make_ticket,
 )
 from helpdesk.tests.test_divisions import ANN, BOB, CARA, DivisionCase
+from helpdesk.ticket_assignment import working_today
+from helpdesk.work_reminders import notify_users
 
 
 class CompanyRolesCase(DivisionCase):
@@ -412,6 +417,58 @@ class TestJobRoles(CompanyRolesCase):
             self.job_roles_of(ANN),
             {content_team.DM_COORDINATOR_ROLE, content_team.ERP_EMPLOYEE_ROLE},
         )
+
+    def give_ann_sales_tickets(self, **ticks):
+        self.put_ann_on("Sales Employee")
+        role = role_named("IND", "Sales Employee")
+        permissions = company_roles.role_permissions(role)
+        permissions["tickets"] = {"open": 1, "scope": "own", **ticks}
+        roles_api.save_role(
+            "IND", "Sales Employee", permissions, name=role, team="Sales Employee"
+        )
+
+    def test_ticking_tickets_opens_them_to_the_sales_team(self):
+        self.put_ann_on("Sales Employee")
+        given = make_ticket(subject="Given to Ann")
+        with self.assertRaisesRegex(frappe.ValidationError, "can't be given tickets"):
+            make_assignment("HD Ticket", given.name, ANN)
+        self.assertFalse(content_team.can_work_tickets(ANN))
+
+        self.give_ann_sales_tickets(create=1, edit=1)
+        self.assertTrue(content_team.is_sales_employee(ANN))
+        self.assertTrue(content_team.can_work_tickets(ANN))
+        make_assignment("HD Ticket", given.name, ANN)
+        given.reload()
+        raised = make_ticket(subject="Raised by Ann", raised_by=ANN)
+        others = make_ticket(subject="Someone else's")
+        frappe.set_user(ANN)
+        listed = frappe.get_list(
+            "HD Ticket",
+            {"name": ("in", [given.name, raised.name, others.name])},
+            pluck="name",
+        )
+        self.assertEqual(set(listed), {given.name, raised.name})
+        self.assertTrue(frappe.has_permission("HD Ticket", "write", doc=given))
+        self.assertFalse(frappe.has_permission("HD Ticket", "delete", doc=given))
+        self.assertFalse(frappe.has_permission("HD Ticket", "read", doc=others))
+
+    def test_the_tickets_tick_opens_nothing_else_to_the_sales_team(self):
+        self.give_ann_sales_tickets()
+        task = make_task(make_project("Not for sales").name, "Configure GST")
+        with self.assertRaisesRegex(frappe.ValidationError, "can't be given tasks"):
+            make_assignment("Task", task.name, ANN)
+        self.assertEqual(working_today([ANN]), set())
+        with patch.object(customer_chats, "enabled", return_value=True):
+            self.assertFalse(customer_chats.can_use(ANN))
+        notify_users([ANN], "Task", task.name, "Due tomorrow")
+        ticket = make_ticket(subject="Told about it")
+        notify_users([ANN], "HD Ticket", ticket.name, "New reply")
+        told = frappe.get_all(
+            "HD Notification",
+            {"user_to": ANN, "message": ("in", ["Due tomorrow", "New reply"])},
+            pluck="message",
+        )
+        self.assertEqual(told, ["New reply"])
 
     def test_leaving_every_company_takes_them_back(self):
         self.put_ann_on("Sales Head")

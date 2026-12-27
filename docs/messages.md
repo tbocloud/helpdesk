@@ -253,7 +253,8 @@ answers it and keeps every message (HDS Conversation). Until now, staff saw a ch
 
 **Switch:** HD Chatwoot Settings → *Support: customer chats* → **Customer chats in Support** (off by default; step 7).
 
-**Who:** the people who work Support's tickets (System and Agent Managers, and the ERP team, `can_work_tickets`),
+**Who:** the people who work Support's tickets (System and Agent Managers, and the ERP team, `can_work_tickets`;
+never the Sales team, even with Tickets ticked),
 while the switch is on (`customer_chats.can_use`). The menu item **Support → Customer chats** and its badge (chats
 waiting for a person) follow it, and so does every call (`helpdesk.api.customer_chats`). The customer's project team sees the chat once its ticket exists, as before
 (decision 14's fuller version is later).

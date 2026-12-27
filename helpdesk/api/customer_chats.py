@@ -9,7 +9,8 @@ HDS Conversation. Until now staff saw a chat only once its ticket existed. Here 
 while the AI talks, step in with "I'll answer", and reply.
 
 Who: the people who work Support's tickets (System and Agent Managers and the ERP team,
-`content_team.can_work_tickets`), while HD Chatwoot Settings → Customer chats in Support is on.
+`content_team.can_work_tickets`; never the Sales team, whose Tickets tick opens tickets only),
+while HD Chatwoot Settings → Customer chats in Support is on.
 Every call checks it.
 """
 
@@ -21,7 +22,7 @@ from frappe import _
 from frappe.utils import cint, get_fullname
 
 from helpdesk.api.ticket_ai import text_to_html
-from helpdesk.content_team import ERP_EMPLOYEE_ROLE, can_work_tickets
+from helpdesk.content_team import ERP_EMPLOYEE_ROLE, can_work_tickets, is_sales_employee
 from helpdesk.copilot import conversation as engine
 from helpdesk.tasky.permissions import ADMIN_ROLES
 from helpdesk.utils import add_assignment, agent_only, assigned_names_query
@@ -70,7 +71,11 @@ def enabled() -> bool:
 
 
 def can_use(user: str | None = None) -> bool:
-    return enabled() and can_work_tickets(user or frappe.session.user)
+    return enabled() and _works_chats(user or frappe.session.user)
+
+
+def _works_chats(user: str) -> bool:
+    return can_work_tickets(user) and not is_sales_employee(user)
 
 
 def _require_use():
@@ -106,7 +111,7 @@ def audience() -> list[str]:
             "User", filters={"name": ["in", users or [""]], "enabled": 1}, pluck="name"
         )
     )
-    found = sorted(u for u in enabled if can_work_tickets(u))
+    found = sorted(u for u in enabled if _works_chats(u))
     frappe.cache().set_value(AUDIENCE_KEY, found, expires_in_sec=AUDIENCE_SECONDS)
     return found
 
