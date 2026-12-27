@@ -68,6 +68,7 @@ import HrRecordSection from "./HrRecordSection.vue";
 import {
   holds,
   isEmpty,
+  isShown,
   type Doc,
   type RecordAnswer,
   type RecordField,
@@ -95,7 +96,12 @@ const tabs = computed(() =>
     .filter((t) => holds(t.depends_on, props.doc))
     .map((t) => ({
       ...t,
-      sections: t.sections.filter((s) => holds(s.depends_on, props.doc)),
+      // one with no field to show is left out, as on the desk (a new employee's profile)
+      sections: t.sections.filter(
+        (s) =>
+          holds(s.depends_on, props.doc) &&
+          (extended(s) || s.columns.flat().some((f) => isShown(f, props.doc)))
+      ),
     }))
     .filter((t) => t.sections.length)
 );
