@@ -413,8 +413,13 @@ Asked for on 2026-12-27 (`helpdesk/api/hr_offer_email.py`; buttons in `HrJobOffe
   read from the ERP site by those who may read it there.
 - **Mark accepted**, beside Send email once the offer is ready: HR's own word that the applicant
   accepted by email, on a call or on a signed copy. An offer never emailed is submitted first.
+  **Mark rejected**, beside it, does the same when they said no or the offer is withdrawn
+  (`mark_answer`). Both ask first; nobody is emailed, and the applicant's page then says the offer
+  is closed, not that they declined it. The page shows who answered and when, unless the status
+  was changed on the form or the ERP desk, which don't tell the hub.
+  On a phone these, Download PDF and Send again are in the ⋯ menu.
 - The applicant's answer is the offer's **Status**, the one field that can change after it is
-  sent, by the applicant (below), Mark accepted or the form. **Accepted** shows **Create employee** (`HrOfferEmployeeButton.vue`): a new Employee
+  sent, by the applicant (below), Mark accepted, Mark rejected or the form. **Accepted** shows **Create employee** (`HrOfferEmployeeButton.vue`): a new Employee
   filled from the offer by TBO Smart (`MAPPERS`, v1.57), then **Open employee** (found by its
   offer on HRMS 16, by its applicant before it).
 

@@ -49,6 +49,8 @@ def get_offer_letter(name: str) -> dict:
         }
         for row in reversed(kept.emails)
     ]
+    # the status can be changed on the form or the ERP desk too, and the hub isn't told by whom
+    known = kept.answer == doc.get("status")
     return {
         "ready": bool(kept.ready),
         "letter": kept.letter or None,
@@ -56,8 +58,10 @@ def get_offer_letter(name: str) -> dict:
         "employee": employee_of(doc),
         "answer": {
             "status": doc.get("status"),
-            "on": kept.answered_on,
-            "by": get_fullname(kept.answered_by) if kept.answered_by else None,
+            "on": kept.answered_on if known else None,
+            "by": get_fullname(kept.answered_by)
+            if known and kept.answered_by
+            else None,
         },
         "details": {
             "sent_on": kept.details_sent_on,
@@ -122,15 +126,15 @@ def send_offer(name: str, to: str, subject: str, message: str) -> None:
 
 
 @frappe.whitelist(methods=["POST"])
-def mark_accepted(name: str) -> None:
-    """HR's own word that the applicant accepted: by email, on a call or on a signed copy. An
-    offer marked ready but never emailed is submitted first."""
+def mark_answer(name: str, accepted: bool) -> None:
+    """HR's own word that the applicant accepted (by email, on a call or on a signed copy), or
+    that the offer is rejected. One marked ready but never emailed is submitted first."""
     require_action("hr-steps", "edit")
     doc, kept = submitted_offer(name)
-    save_hr_doc({**doc, "status": "Accepted"}, action="Update")
-    kept.update(
-        {"ready": 1, "answered_on": now_datetime(), "answered_by": frappe.session.user}
-    )
+    status = "Accepted" if accepted else "Rejected"
+    save_hr_doc({**doc, "status": status}, action="Update")
+    kept.ready = 1
+    kept.keep_answer(status, by=frappe.session.user)
     kept.save(ignore_permissions=True)
 
 

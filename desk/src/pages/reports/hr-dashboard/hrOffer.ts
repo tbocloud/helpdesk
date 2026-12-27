@@ -22,7 +22,8 @@ export type OfferLetter = {
   /** the latest first */
   emails: OfferEmail[];
   employee: string | null;
-  /** `by`: who marked it accepted; none when the applicant answered on their page */
+  /** `on` and `by` only when the hub knows them; `by`: who marked it, none when the applicant
+   * answered on their page */
   answer: { status: string; on: string | null; by: string | null };
   /** the link to fill in their personal details, and when they did */
   details: {

@@ -1,33 +1,30 @@
 <template>
-  <!-- an accepted job offer: how it was accepted, and the applicant's personal details, which
-       fill the Employee made from it -->
+  <!-- an answered job offer: how it was answered and, once accepted, the applicant's personal
+       details, which fill the Employee made from it -->
   <section
-    v-if="kept.data?.answer.status === 'Accepted'"
+    v-if="accepted || (rejected && kept.data.answer.on)"
     class="rounded-xl border border-outline-gray-2 bg-surface-base p-4 md:p-5"
     :aria-labelledby="headingId"
   >
     <h2 :id="headingId" class="text-base font-semibold text-ink-gray-9">
-      {{ __("Offer accepted") }}
+      {{ accepted ? __("Offer accepted") : __("Offer rejected") }}
     </h2>
     <p
       v-if="kept.data.answer.on"
       class="mt-2 flex items-start gap-2.5 text-p-sm text-ink-gray-7"
     >
-      <LucideCircleCheck
-        class="mt-0.5 size-4 shrink-0 text-success"
+      <component
+        :is="accepted ? LucideCircleCheck : LucideCircleX"
+        class="mt-0.5 size-4 shrink-0"
+        :class="accepted ? 'text-success' : 'text-danger'"
         aria-hidden="true"
       />
-      {{
-        kept.data.answer.by
-          ? __(
-              "Marked accepted by {0}, {1}",
-              kept.data.answer.by,
-              at(kept.data.answer.on)
-            )
-          : __("Accepted by the applicant, {0}", at(kept.data.answer.on))
-      }}
+      {{ answered }}
     </p>
-    <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+    <div
+      v-if="accepted"
+      class="mt-2 flex flex-wrap items-center justify-between gap-3"
+    >
       <p class="flex min-w-0 items-start gap-2.5 text-p-sm text-ink-gray-7">
         <component
           :is="details.received_on ? LucideCircleCheck : LucideClock"
@@ -77,6 +74,7 @@ import { Button, dayjs } from "frappe-ui";
 import { computed, ref, useId } from "vue";
 import { useRouter } from "vue-router";
 import LucideCircleCheck from "~icons/lucide/circle-check";
+import LucideCircleX from "~icons/lucide/circle-x";
 import LucideClock from "~icons/lucide/clock";
 import LucideSend from "~icons/lucide/send";
 import HrSendOfferDialog from "./HrSendOfferDialog.vue";
@@ -90,6 +88,18 @@ const headingId = `hr-offer-answer-${useId()}`;
 const kept = offerLetter(props.name);
 const sendOpen = ref(false);
 
+const accepted = computed(() => kept.data?.answer.status === "Accepted");
+const rejected = computed(() => kept.data?.answer.status === "Rejected");
+const answered = computed(() => {
+  const { on, by } = kept.data.answer;
+  if (accepted.value)
+    return by
+      ? __("Marked accepted by {0}, {1}", by, at(on))
+      : __("Accepted by the applicant, {0}", at(on));
+  return by
+    ? __("Marked rejected by {0}, {1}", by, at(on))
+    : __("Declined by the applicant, {0}", at(on));
+});
 const details = computed<OfferLetter["details"]>(() => kept.data.details);
 const progress = computed(() => {
   const { sent_on, sent_to, received_on } = details.value;

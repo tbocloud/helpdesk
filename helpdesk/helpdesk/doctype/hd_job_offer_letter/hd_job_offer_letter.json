@@ -16,6 +16,7 @@
 		"link_expires_on",
 		"link_sent_by",
 		"answer_section",
+		"answer",
 		"answered_on",
 		"answered_by",
 		"details_sent_on",
@@ -97,6 +98,13 @@
 			"label": "Answer and personal details"
 		},
 		{
+			"fieldname": "answer",
+			"fieldtype": "Select",
+			"label": "Answer",
+			"read_only": 1,
+			"options": "\nAccepted\nRejected"
+		},
+		{
 			"fieldname": "answered_on",
 			"fieldtype": "Datetime",
 			"label": "Answered on",
@@ -105,7 +113,7 @@
 		{
 			"fieldname": "answered_by",
 			"fieldtype": "Link",
-			"label": "Marked accepted by",
+			"label": "Answer marked by",
 			"read_only": 1,
 			"options": "User",
 			"description": "Empty when the applicant answered on their page."
@@ -132,7 +140,7 @@
 	],
 	"in_create": 1,
 	"links": [],
-	"modified": "2026-12-27 13:00:00.000000",
+	"modified": "2026-12-27 14:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Job Offer Letter",

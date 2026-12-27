@@ -231,11 +231,39 @@ class TestJobOfferPortal(FrappeTestCase):
 
     # --- HR's part ---
 
+    def test_hr_marks_an_offer_rejected(self):
+        def answer():
+            return self.as_hr(hr_offer_email.get_offer_letter)["answer"]
+
+        token = self.sent()
+        self.as_hr(hr_offer_email.mark_answer, False)
+        self.assertEqual(self.offer["status"], "Rejected")
+        self.assertTrue(answer()["on"] and answer()["by"])
+        # the applicant didn't decline it, and can't answer it any more
+        page = self.as_guest(portal.answer_offer, token, True)
+        self.assertEqual(
+            (page, self.offer["status"]), ({"state": "closed"}, "Rejected")
+        )
+        with self.assertRaises(frappe.ValidationError):
+            self.as_hr(hr_offer_email.mark_answer, True)
+        # changed on the form, who answered isn't known
+        self.offer["status"] = "Accepted"
+        self.assertEqual(answer(), {"status": "Accepted", "on": None, "by": None})
+
+    def test_an_offer_never_emailed_can_be_rejected(self):
+        self.offer.update(docstatus=0, status="Draft")
+        self.as_hr(hr_offer_email.set_offer_ready, True)
+        self.as_hr(hr_offer_email.mark_answer, False)
+        self.assertEqual(
+            (self.offer["docstatus"], self.offer["status"]), (1, "Rejected")
+        )
+        self.sendmail.assert_not_called()
+
     def test_hr_marks_an_offer_accepted_and_sends_the_details_link(self):
         self.offer.update(docstatus=0, status="Draft")
         details_mail = (MAIL[0], "Your details", "Welcome")
         for method, args in (
-            (hr_offer_email.mark_accepted, ()),
+            (hr_offer_email.mark_answer, (True,)),
             (hr_offer_email.send_details_link, details_mail),
         ):
             # not ready, not accepted
@@ -244,7 +272,7 @@ class TestJobOfferPortal(FrappeTestCase):
             with self.assertRaises(frappe.PermissionError):
                 run_as_user(OUTSIDER, lambda m=method, a=args: m(OFFER, *a))
         self.as_hr(hr_offer_email.set_offer_ready, True)
-        self.as_hr(hr_offer_email.mark_accepted)
+        self.as_hr(hr_offer_email.mark_answer, True)
         self.assertEqual(
             (self.offer["docstatus"], self.offer["status"]), (1, "Accepted")
         )

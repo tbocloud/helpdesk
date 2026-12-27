@@ -126,7 +126,9 @@ def state_of(kept, offer: dict) -> str:
     if status == "Accepted":
         return "done" if kept.details_received_on else "details"
     if status == "Rejected":
-        return "declined"
+        # by HR, the applicant isn't told that they declined
+        by_applicant = kept.answer == status and not kept.answered_by
+        return "declined" if by_applicant else "closed"
     if status != "Awaiting Response":
         return "closed"
     valid_till = offer.get("offer_valid_till")
@@ -171,8 +173,7 @@ def answer_offer(token: str, accept: bool) -> dict:
         doc={**offer, "status": status},
         action="Update",
     )["doc"]
-    kept.answered_on = now_datetime()
-    kept.answered_by = None
+    kept.keep_answer(status)
     # time to fill in the details
     kept.extend_link()
     kept.save(ignore_permissions=True)

@@ -29,12 +29,15 @@
             class="hidden size-4 shrink-0 text-ink-gray-4 sm:block"
             aria-hidden="true"
           />
-          <h1 class="truncate text-ink-gray-9">{{ __("Job offer letter") }}</h1>
+          <h1 class="truncate text-ink-gray-9 max-sm:sr-only">
+            {{ __("Job offer letter") }}
+          </h1>
         </nav>
       </template>
       <template v-if="answer" #right-header>
+        <!-- on a phone the note below says it is ready, which leaves room for the buttons -->
         <Badge
-          v-if="state"
+          v-if="state && !(isMobileView && isDraft && kept.data?.ready)"
           :label="state.label"
           :theme="state.theme"
           variant="subtle"
@@ -64,29 +67,30 @@
           :loading="marking.loading"
           @click="marking.submit()"
         />
+        <Dropdown v-if="isMobileView" :options="moreActions" align="end">
+          <Button size="md" :aria-label="__('More actions')">
+            <template #icon>
+              <LucideEllipsis class="size-4" aria-hidden="true" />
+            </template>
+          </Button>
+        </Dropdown>
+        <template v-else>
+          <Button
+            v-for="action in moreActions"
+            :key="action.label"
+            size="md"
+            :label="action.label"
+            :disabled="action.disabled"
+            :tooltip="action.tooltip"
+            @click="action.onClick"
+          >
+            <template #prefix>
+              <component :is="action.icon" class="size-4" aria-hidden="true" />
+            </template>
+          </Button>
+        </template>
         <Button
-          size="md"
-          :label="__('Download PDF')"
-          :disabled="changed"
-          :tooltip="changed ? __('Save your changes first') : undefined"
-          @click="download"
-        >
-          <!-- a phone shows the icon only; the label stays its accessible name -->
-          <template #[iconSlot]>
-            <LucideDownload class="size-4" aria-hidden="true" />
-          </template>
-        </Button>
-        <Button
-          v-if="canSend"
-          size="md"
-          :label="__('Mark accepted')"
-          :tooltip="
-            __('The applicant accepted by email, on a call or on a signed copy')
-          "
-          @click="acceptOpen = true"
-        />
-        <Button
-          v-if="canSend"
+          v-if="canSend && !(isMobileView && sent)"
           size="md"
           :variant="sent ? 'subtle' : 'solid'"
           :label="sent ? __('Send again') : __('Send email')"
@@ -214,33 +218,24 @@
       @sent="reload"
       @refused="reload"
     />
-    <Dialog v-model:open="acceptOpen" :title="__('Mark accepted')">
-      <p class="text-p-base text-ink-gray-7">
-        {{
-          isDraft
-            ? __(
-                "Mark this offer accepted without emailing it? It is submitted on the ERP site, and the applicant is marked accepted too."
-              )
-            : __(
-                "Mark this offer accepted? The applicant is marked accepted on the ERP site too."
-              )
-        }}
-      </p>
+    <Dialog v-model:open="askOpen" :title="asked.title">
+      <p class="text-p-base text-ink-gray-7">{{ asked.text }}</p>
       <p
-        v-if="accepting.error"
+        v-if="answering.error"
         class="mt-4 rounded-lg bg-danger-soft px-3 py-2.5 text-p-sm text-danger"
         role="alert"
       >
-        {{ errorText(accepting.error, __("Couldn't change the job offer.")) }}
+        {{ errorText(answering.error, __("Couldn't change the job offer.")) }}
       </p>
       <template #actions>
         <div class="flex justify-end gap-2">
-          <Button :label="__('Cancel')" @click="acceptOpen = false" />
+          <Button :label="__('Cancel')" @click="askOpen = false" />
           <Button
             variant="solid"
-            :label="__('Mark accepted')"
-            :loading="accepting.loading"
-            @click="accepting.submit().catch(() => {})"
+            :theme="asking === 'Rejected' ? 'red' : 'gray'"
+            :label="asked.title"
+            :loading="answering.loading"
+            @click="answering.submit().catch(() => {})"
           />
         </div>
       </template>
@@ -260,15 +255,19 @@ import {
   Button,
   createResource,
   Dialog,
+  Dropdown,
   FormControl,
   toast,
 } from "frappe-ui";
 import { computed, ref } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
+import LucideCheck from "~icons/lucide/check";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideDownload from "~icons/lucide/download";
+import LucideEllipsis from "~icons/lucide/ellipsis";
 import LucideSend from "~icons/lucide/send";
+import LucideX from "~icons/lucide/x";
 import HrOfferAnswer from "./HrOfferAnswer.vue";
 import HrOfferEmails from "./HrOfferEmails.vue";
 import HrOfferEmployeeButton from "./HrOfferEmployeeButton.vue";
@@ -283,7 +282,6 @@ const props = defineProps<{ name: string }>();
 const offer = recordRoute("Job Offer", props.name);
 const { goBack } = useGoBack(offer);
 const { isMobileView } = useScreenSize();
-const iconSlot = computed(() => (isMobileView.value ? "icon" : "prefix"));
 const { answer, doc, error, load, saving, changed, editable, save } =
   useHrRecord(() => ({ doctype: "Job Offer", name: props.name }));
 load.fetch();
@@ -317,18 +315,90 @@ const marking = createResource({
     error.value = errorText(e, __("Couldn't change the job offer."));
   },
 });
-const acceptOpen = ref(false);
-const accepting = createResource({
-  url: "helpdesk.api.hr_offer_email.mark_accepted",
-  makeParams: () => ({ name: props.name }),
+/** the answer HR gives for the applicant, asked first */
+const asking = ref<"Accepted" | "Rejected">("Accepted");
+const askOpen = ref(false);
+function ask(answer: typeof asking.value) {
+  asking.value = answer;
+  answering.error = null;
+  askOpen.value = true;
+}
+const asked = computed(() =>
+  asking.value === "Accepted"
+    ? {
+        title: __("Mark accepted"),
+        done: __("{0} marked accepted", props.name),
+        text: isDraft.value
+          ? __(
+              "Mark this offer accepted without emailing it? It is submitted on the ERP site, and the applicant is marked accepted too."
+            )
+          : __(
+              "Mark this offer accepted? The applicant is marked accepted on the ERP site too."
+            ),
+      }
+    : {
+        title: __("Mark rejected"),
+        done: __("{0} marked rejected", props.name),
+        text: isDraft.value
+          ? __(
+              "Mark this offer rejected without emailing it? It is submitted on the ERP site, and the applicant is marked rejected too."
+            )
+          : __(
+              "Mark this offer rejected? The applicant is marked rejected on the ERP site too, and can't answer it any more. No email is sent."
+            ),
+      }
+);
+const answering = createResource({
+  url: "helpdesk.api.hr_offer_email.mark_answer",
+  makeParams: () => ({
+    name: props.name,
+    accepted: asking.value === "Accepted",
+  }),
   onSuccess() {
-    acceptOpen.value = false;
-    toast.success(__("{0} marked accepted", props.name));
+    askOpen.value = false;
+    toast.success(asked.value.done);
     reload();
   },
   // it may have been submitted before the rest was refused
   onError: reload,
 });
+/** beside the main button; on a phone, in a menu */
+const moreActions = computed(() => [
+  {
+    label: __("Download PDF"),
+    icon: LucideDownload,
+    disabled: changed.value,
+    tooltip: changed.value ? __("Save your changes first") : undefined,
+    onClick: download,
+  },
+  ...(canSend.value
+    ? [
+        {
+          label: __("Mark accepted"),
+          icon: LucideCheck,
+          tooltip: __(
+            "The applicant accepted by email, on a call or on a signed copy"
+          ),
+          onClick: () => ask("Accepted"),
+        },
+        {
+          label: __("Mark rejected"),
+          icon: LucideX,
+          tooltip: __("The applicant said no, or the offer is withdrawn"),
+          onClick: () => ask("Rejected"),
+        },
+      ]
+    : []),
+  ...(canSend.value && sent.value && isMobileView.value
+    ? [
+        {
+          label: __("Send again"),
+          icon: LucideSend,
+          onClick: () => (sendOpen.value = true),
+        },
+      ]
+    : []),
+]);
 function reload() {
   load.reload();
   kept.reload();

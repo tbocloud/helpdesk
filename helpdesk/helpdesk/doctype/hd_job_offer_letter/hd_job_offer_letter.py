@@ -27,6 +27,12 @@ class HDJobOfferLetter(Document):
     def extend_link(self):
         self.link_expires_on = add_days(now_datetime(), LINK_DAYS)
 
+    def keep_answer(self, answer: str, by: str | None = None):
+        """`answer`: Accepted or Rejected; `by`: who marked it, none for the applicant."""
+        self.answer = answer
+        self.answered_on = now_datetime()
+        self.answered_by = by
+
     def link_is_open(self) -> bool:
         return bool(
             self.link_expires_on and get_datetime(self.link_expires_on) > now_datetime()
