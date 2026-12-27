@@ -132,17 +132,6 @@
               class="basis-full text-p-xs text-ink-gray-6"
             >
               {{ teamHelp }}
-              <template v-if="savedJobRoles.length">
-                {{
-                  __(
-                    "Job roles it gives its people: {0}. They reach every company.",
-                    savedJobRoles.join(", ")
-                  )
-                }}
-              </template>
-              <template v-if="dirty">
-                {{ __("Saving updates its people's job roles.") }}
-              </template>
             </p>
           </section>
 
@@ -168,6 +157,32 @@
             }}</span>
             <span v-for="line in erpProblems" :key="line">{{ line }}</span>
           </p>
+
+          <section
+            class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+          >
+            <h2 class="text-base font-semibold text-ink-gray-9">
+              {{ __("This role also gives") }}
+            </h2>
+            <dl
+              class="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-x-4 gap-y-3"
+              aria-live="polite"
+            >
+              <div v-for="site in givenRoles" :key="site.label">
+                <dt class="text-xs text-ink-gray-6">{{ site.label }}</dt>
+                <dd class="mt-1 text-sm font-medium text-ink-gray-9">
+                  {{ site.roles }}
+                </dd>
+              </div>
+            </dl>
+            <p class="text-p-xs text-ink-gray-6">
+              {{
+                __(
+                  "Set on its people's User pages when you save, so change them here, not there. Hub roles reach every company. HR, Accounts and Project Manager user roles don't come from a company role: give those on the User page."
+                )
+              }}
+            </p>
+          </section>
 
           <section
             v-if="draft.name"
@@ -456,6 +471,11 @@ interface RoleLimits {
   walls: RoleWall[];
   features: Record<string, Limit>;
 }
+/** the User roles the role sets for its people, on the hub and on the ERP site */
+interface RoleGives {
+  hub: string[];
+  erp: string | null;
+}
 interface Person {
   user: string;
   full_name: string | null;
@@ -466,7 +486,7 @@ interface Role {
   description: string | null;
   is_super_admin: 0 | 1;
   team: string;
-  job_roles: string[];
+  gives: RoleGives;
   people: Person[];
   permissions: CompanyPermissions;
   limits: RoleLimits;
@@ -488,10 +508,13 @@ const saving = ref(false);
 const erpProblems = ref<string[]>([]);
 const NO_LIMITS: RoleLimits = { walls: [], features: {} };
 const roleLimits = ref<RoleLimits>(NO_LIMITS);
+const NO_GIVES: RoleGives = { hub: [], erp: null };
+const roleGives = ref<RoleGives>(NO_GIVES);
 
 const roles = createResource<{
   companies: { name: string; division_name: string }[];
   division: string;
+  on_erp: boolean;
   sections: Section[];
   teams: Team[];
   roles: Role[];
@@ -527,10 +550,18 @@ const teamOptions = computed(() =>
 const teamHelp = computed(
   () => roles.data?.teams.find((t) => t.value === draft.value?.team)?.help || ""
 );
-const savedJobRoles = computed(
-  () =>
-    roles.data?.roles.find((r) => r.name === draft.value?.name)?.job_roles || []
-);
+const givenRoles = computed(() => [
+  {
+    label: __("Hub user role"),
+    roles: roleGives.value.hub.join(", ") || __("Nothing extra"),
+  },
+  {
+    label: __("ERP site role"),
+    roles: roles.data?.on_erp
+      ? roleGives.value.erp || __("Nothing extra")
+      : __("None: this company isn't linked to the ERP site"),
+  },
+]);
 const dirty = computed(
   () => !!draft.value && JSON.stringify(draft.value) !== savedJson.value
 );
@@ -556,7 +587,7 @@ const limits = computed(() => {
   return out;
 });
 
-// a tick or another Team can lift or bring a limit: ask again as the role is edited
+// a tick or another Team changes the limits and the given roles: ask again as the role is edited
 let asked = 0;
 watchDebounced(
   () =>
@@ -571,6 +602,7 @@ async function checkLimits() {
   if (!role || !dirty.value || !division.value) {
     const saved = roles.data?.roles.find((r) => r.name === role?.name);
     roleLimits.value = saved?.limits || NO_LIMITS;
+    roleGives.value = saved?.gives || NO_GIVES;
     return;
   }
   try {
@@ -579,7 +611,9 @@ async function checkLimits() {
       permissions: role.permissions,
       team: role.team,
     });
-    if (request === asked) roleLimits.value = answer;
+    if (request !== asked) return;
+    roleLimits.value = answer;
+    roleGives.value = answer.gives;
   } catch {
     // the last answer stays; saving reports any real problem
   }
@@ -606,6 +640,7 @@ function load(role: Role) {
   erpProblems.value = [];
   asked++;
   roleLimits.value = role.limits;
+  roleGives.value = role.gives;
 }
 
 function leaveDraft(): boolean {
