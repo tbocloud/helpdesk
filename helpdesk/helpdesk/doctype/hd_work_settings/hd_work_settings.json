@@ -68,7 +68,7 @@
 			"fieldname": "saturdays_off",
 			"fieldtype": "Select",
 			"label": "Saturdays Off",
-			"options": "\n2nd and 4th\n1st and 3rd\nAll",
+			"options": "\n2nd\n2nd and 4th\n1st and 3rd\nAll",
 			"depends_on": "eval:doc.weekly_off=='Sunday'",
 			"description": "When Saturday is a working day: which Saturdays of the month are off. They're skipped in task and estimate dates and added to every SLA's holiday list for the coming year."
 		},
@@ -173,7 +173,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-20 10:00:00.000000",
+	"modified": "2026-12-27 13:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Work Settings",
