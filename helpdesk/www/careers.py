@@ -1,7 +1,9 @@
+import re
+
 import frappe
 from frappe import _
 from frappe.sessions import get_csrf_token
-from frappe.utils import get_url
+from frappe.utils import date_diff, get_url, today
 
 from helpdesk.api.careers import (
     MAX_RESUME_BYTES,
@@ -14,6 +16,15 @@ from helpdesk.www.project_signoff import public_file
 
 no_cache = 1
 
+# the icon beside a job, by a word in its title; any other job gets a briefcase
+ICONS = {
+    "write": r"writer|content|copy",
+    "art": r"design|artist|video",
+    "code": r"developer|software|programmer|engineer",
+    "chat": r"sales|support|marketing",
+}
+CLOSES_SOON_DAYS = 7
+
 
 def get_context(context):
     """/careers lists the published openings; /careers/<opening> is one, with its form."""
@@ -25,7 +36,7 @@ def get_context(context):
     context.opening = None
     context.openings = []
     try:
-        context.openings = published_openings()
+        context.openings = [shown(opening) for opening in published_openings()]
         context.state = "list"
     except CareersUnavailableError:
         context.state = "unavailable"
@@ -34,6 +45,9 @@ def get_context(context):
             (o for o in context.openings if o["name"] == wanted), None
         )
         context.state = "opening" if context.opening else "closed"
+    context.all_full_time = all(
+        o["employment_type"] == "Full-time" for o in context.openings
+    )
     context.page_title = context.opening["title"] if context.opening else _("Careers")
     # only the list and open jobs belong in search results
     context.robots = (
@@ -52,6 +66,24 @@ def get_context(context):
             }
         )
     return context
+
+
+def shown(opening: dict) -> dict:
+    """The opening with what only this page adds: its icon and how soon it closes."""
+    title = opening["title"].lower()
+    icon = next((i for i, words in ICONS.items() if re.search(words, title)), "work")
+    return {**opening, "icon": icon, "closes_soon": closes_soon(opening["closes_on"])}
+
+
+def closes_soon(closes_on: str | None) -> str | None:
+    if not closes_on:
+        return None
+    days = date_diff(closes_on, today())
+    if days > CLOSES_SOON_DAYS:
+        return None
+    if days < 1:
+        return _("Closes today")
+    return _("Closes tomorrow") if days == 1 else _("Closes in {0} days").format(days)
 
 
 def job_posting(opening: dict) -> dict:
