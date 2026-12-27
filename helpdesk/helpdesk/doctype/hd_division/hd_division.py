@@ -16,6 +16,7 @@ from helpdesk.company_roles import (
     make_presets,
     role_permissions,
     sync_job_roles,
+    tell_access_changed,
 )
 from helpdesk.divisions import (
     DIVISION,
@@ -55,6 +56,7 @@ class HDDivision(Document):
         self.recount_leads()
         self.share_time_zone_and_language()
         self.sync_job_roles()
+        self.tell_moved_members()
 
     def validate_code(self):
         self.division_code = (self.division_code or "").strip().upper()
@@ -119,6 +121,15 @@ class HDDivision(Document):
         users = {m.user for m in self.members}
         users |= {m.user for m in (before.members if before else [])}
         sync_job_roles(users)
+
+    def tell_moved_members(self):
+        """Whoever joined, left or got another role sees it at once."""
+        before = self.get_doc_before_save()
+        old = {m.user: m.company_role for m in (before.members if before else [])}
+        new = {m.user: m.company_role for m in self.members}
+        tell_access_changed(
+            u for u in old.keys() | new.keys() if old.get(u) != new.get(u)
+        )
 
     def take_back_job_roles(self):
         sync_job_roles({m.user for m in self.members})

@@ -67,7 +67,7 @@
               :aria-label="__('Built in, can\'t be changed')"
             />
             <span class="font-mono text-xs tabular-nums text-ink-gray-6">
-              {{ role.people }}
+              {{ role.people.length }}
             </span>
           </button>
           <Button
@@ -118,9 +118,9 @@
                 theme="red"
                 variant="outline"
                 :label="__('Delete')"
-                :disabled="peopleOf(draft.name) > 0"
+                :disabled="peopleOf(draft.name).length > 0"
                 :title="
-                  peopleOf(draft.name) > 0
+                  peopleOf(draft.name).length > 0
                     ? __('Give its people another role first.')
                     : undefined
                 "
@@ -170,6 +170,50 @@
           </p>
 
           <section
+            v-if="draft.name"
+            class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-base font-semibold text-ink-gray-9">
+                {{ __("People with this role") }}
+              </h2>
+              <span class="font-mono text-xs tabular-nums text-ink-gray-6">
+                {{ people.length }}
+              </span>
+            </div>
+            <ul
+              v-if="people.length"
+              class="grid max-h-52 grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-x-4 gap-y-2 overflow-y-auto"
+            >
+              <li
+                v-for="person in people"
+                :key="person.user"
+                class="flex min-w-0 items-center gap-2"
+              >
+                <PersonAvatar :name="person.full_name || person.user" />
+                <span class="flex min-w-0 flex-col">
+                  <span class="truncate text-sm text-ink-gray-9">
+                    {{ person.full_name || person.user }}
+                  </span>
+                  <span
+                    class="truncate font-mono text-xs text-ink-gray-6"
+                    :title="person.user"
+                  >
+                    {{ person.user }}
+                  </span>
+                </span>
+              </li>
+            </ul>
+            <p v-else class="text-p-sm text-ink-gray-6">
+              {{
+                __(
+                  "Nobody has this role yet. Give it in Settings → Companies → People."
+                )
+              }}
+            </p>
+          </section>
+
+          <section
             class="overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
           >
             <div
@@ -180,7 +224,11 @@
                   {{ __("Hub sections and features") }}
                 </h2>
                 <p class="text-p-xs text-ink-gray-6">
-                  {{ __("An unticked feature leaves the menu for this role.") }}
+                  {{
+                    __(
+                      "An unticked feature leaves the menu for this role. “Blocked in code” stays hidden even when ticked; “Needs more” opens only to people who also have what it says."
+                    )
+                  }}
                 </p>
               </div>
               <span class="font-mono text-xs tabular-nums text-ink-gray-6">
@@ -243,75 +291,94 @@
                       </div>
                     </th>
                   </tr>
-                  <tr
+                  <template
                     v-for="feature in section.features"
                     :key="feature.key"
-                    class="border-t border-outline-gray-1"
                   >
-                    <th
-                      scope="row"
-                      class="py-2 pl-10 pr-2 text-left font-normal text-ink-gray-8"
-                    >
-                      {{ feature.label }}
-                      <p
-                        v-if="
-                          has(feature.key, 'open') &&
-                          hiddenByTeam(
-                            draft.team,
-                            feature.key,
-                            draft.permissions
-                          )
-                        "
-                        class="text-p-xs text-ink-gray-6"
+                    <tr class="border-t border-outline-gray-1">
+                      <th
+                        scope="row"
+                        class="py-2 pl-10 pr-2 text-left font-normal text-ink-gray-8"
                       >
-                        {{
-                          __("Stays hidden: the role's Team doesn't open it")
-                        }}
-                      </p>
-                    </th>
-                    <td
-                      v-for="action in ACTIONS"
-                      :key="action"
-                      class="px-1 py-2 text-center"
-                    >
-                      <Checkbox
-                        class="inline-flex"
-                        :model-value="
-                          has(feature.key, action) ||
-                          alwaysAllowed(feature.key, action)
-                        "
-                        :disabled="
-                          draft.is_super_admin ||
-                          (action !== 'open' && !has(feature.key, 'open')) ||
-                          alwaysAllowed(feature.key, action)
-                        "
-                        :title="
-                          action !== 'open' && !has(feature.key, 'open')
-                            ? __('Tick Open first')
-                            : alwaysAllowed(feature.key, action)
-                            ? ALWAYS_ALLOWED[feature.key]?.reason
-                            : undefined
-                        "
-                        :aria-label="`${ACTION_LABELS[action]} ${feature.label}`"
-                        @update:model-value="(on: boolean) => set(feature, action, !!on)"
-                      />
-                    </td>
-                    <td class="px-3 py-2">
-                      <FormControl
-                        type="select"
-                        size="sm"
-                        :model-value="scopeOf(feature.key)"
-                        :options="SCOPES"
-                        :disabled="
-                          draft.is_super_admin || !has(feature.key, 'open')
-                        "
-                        :aria-label="
-                          __('Whose records: {0}', String(feature.label))
-                        "
-                        @update:model-value="(v: string) => setScope(feature.key, v)"
-                      />
-                    </td>
-                  </tr>
+                        {{ feature.label }}
+                      </th>
+                      <td
+                        v-for="action in ACTIONS"
+                        :key="action"
+                        class="px-1 py-2 text-center"
+                      >
+                        <Checkbox
+                          class="inline-flex"
+                          :model-value="
+                            has(feature.key, action) ||
+                            alwaysAllowed(feature.key, action)
+                          "
+                          :disabled="
+                            draft.is_super_admin ||
+                            (action !== 'open' && !has(feature.key, 'open')) ||
+                            alwaysAllowed(feature.key, action)
+                          "
+                          :title="
+                            action !== 'open' && !has(feature.key, 'open')
+                              ? __('Tick Open first')
+                              : alwaysAllowed(feature.key, action)
+                              ? ALWAYS_ALLOWED[feature.key]?.reason
+                              : undefined
+                          "
+                          :aria-label="`${ACTION_LABELS[action]} ${feature.label}`"
+                          @update:model-value="(on: boolean) => set(feature, action, !!on)"
+                        />
+                      </td>
+                      <td class="px-3 py-2">
+                        <FormControl
+                          type="select"
+                          size="sm"
+                          :model-value="scopeOf(feature.key)"
+                          :options="SCOPES"
+                          :disabled="
+                            draft.is_super_admin || !has(feature.key, 'open')
+                          "
+                          :aria-label="
+                            __('Whose records: {0}', String(feature.label))
+                          "
+                          @update:model-value="(v: string) => setScope(feature.key, v)"
+                        />
+                      </td>
+                    </tr>
+                    <tr v-if="limits[feature.key]">
+                      <td colspan="6" class="pb-2.5 pl-10 pr-3">
+                        <p
+                          class="flex flex-wrap items-center gap-x-2 gap-y-1 text-p-xs text-ink-gray-6"
+                        >
+                          <span
+                            class="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium"
+                            :class="
+                              limits[feature.key].kind === 'blocked'
+                                ? 'bg-warning-soft text-warning'
+                                : 'bg-info-soft text-info'
+                            "
+                          >
+                            <LucideLock
+                              v-if="limits[feature.key].kind === 'blocked'"
+                              class="size-3"
+                              aria-hidden="true"
+                            />
+                            <LucideInfo
+                              v-else
+                              class="size-3"
+                              aria-hidden="true"
+                            />
+                            {{
+                              limits[feature.key].kind === "blocked"
+                                ? __("Blocked in code")
+                                : __("Needs more")
+                            }}
+                          </span>
+                          {{ limits[feature.key].reason }}
+                        </p>
+                      </td>
+                    </tr>
+                  </template>
                 </tbody>
               </table>
             </div>
@@ -319,7 +386,7 @@
           <p class="text-p-xs text-ink-gray-6">
             {{
               __(
-                "Reports and dashboards have nothing to create, edit or delete: only Open counts there. On pages kept on the ERP site (Expenses, HR, Lead bank) the ERP site decides whose records. Leads' “whose records” sets the role on the ERP site: their own leads make a Sales User there, the whole company's a Sales Manager. A role can't open a page the hub's other rules keep from the person (Tickets need a support agent, for example)."
+                "Reports and dashboards have nothing to create, edit or delete: only Open counts there. On pages kept on the ERP site (Expenses, HR, Lead bank) the ERP site decides whose records. Leads' “whose records” sets the role on the ERP site: their own leads make a Sales User there, the whole company's a Sales Manager."
               )
             }}
           </p>
@@ -331,9 +398,11 @@
 
 <script setup lang="ts">
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
+import PersonAvatar from "@/components/PersonAvatar.vue";
 import {
-  hiddenByTeam,
+  hiddenByWall,
   type CompanyPermissions,
+  type RoleWall,
 } from "@/components/layouts/companyFeatures";
 import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
@@ -346,6 +415,7 @@ import {
   createResource,
   toast,
 } from "frappe-ui";
+import { watchDebounced } from "@vueuse/core";
 import { computed, ref } from "vue";
 import LucideInfo from "~icons/lucide/info";
 import LucideLock from "~icons/lucide/lock";
@@ -378,6 +448,18 @@ interface Team {
   label: string;
   help: string;
 }
+interface Limit {
+  kind: "blocked" | "needs";
+  reason: string;
+}
+interface RoleLimits {
+  walls: RoleWall[];
+  features: Record<string, Limit>;
+}
+interface Person {
+  user: string;
+  full_name: string | null;
+}
 interface Role {
   name: string;
   role_name: string;
@@ -385,8 +467,9 @@ interface Role {
   is_super_admin: 0 | 1;
   team: string;
   job_roles: string[];
-  people: number;
+  people: Person[];
   permissions: CompanyPermissions;
+  limits: RoleLimits;
 }
 interface Draft {
   name: string | null;
@@ -403,6 +486,8 @@ const draft = ref<Draft | null>(null);
 const savedJson = ref("");
 const saving = ref(false);
 const erpProblems = ref<string[]>([]);
+const NO_LIMITS: RoleLimits = { walls: [], features: {} };
+const roleLimits = ref<RoleLimits>(NO_LIMITS);
 
 const roles = createResource<{
   companies: { name: string; division_name: string }[];
@@ -449,6 +534,57 @@ const savedJobRoles = computed(
 const dirty = computed(
   () => !!draft.value && JSON.stringify(draft.value) !== savedJson.value
 );
+const people = computed(() => peopleOf(draft.value?.name));
+
+const WALL_REASONS: Record<RoleWall, string> = {
+  sales: __("People on this role see only the sales pages, and Tickets."),
+  dm: __("The Digital team doesn't see this page."),
+  content: __(
+    "Content to open only makes a writer, who sees just content and their own work."
+  ),
+};
+// what the hub's own rules keep from the role, feature by feature
+const limits = computed(() => {
+  const { walls, features } = roleLimits.value;
+  const out: Record<string, Limit> = { ...features };
+  for (const section of roles.data?.sections || []) {
+    for (const { key } of section.features) {
+      const wall = hiddenByWall(walls, key);
+      if (wall) out[key] = { kind: "blocked", reason: WALL_REASONS[wall] };
+    }
+  }
+  return out;
+});
+
+// a tick or another Team can lift or bring a limit: ask again as the role is edited
+let asked = 0;
+watchDebounced(
+  () =>
+    draft.value && JSON.stringify([draft.value.permissions, draft.value.team]),
+  checkLimits,
+  { debounce: 250 }
+);
+
+async function checkLimits() {
+  const role = draft.value;
+  const request = ++asked;
+  if (!role || !dirty.value || !division.value) {
+    const saved = roles.data?.roles.find((r) => r.name === role?.name);
+    roleLimits.value = saved?.limits || NO_LIMITS;
+    return;
+  }
+  try {
+    const answer = await call(`${API}.check_role`, {
+      division: division.value,
+      permissions: role.permissions,
+      team: role.team,
+    });
+    if (request === asked) roleLimits.value = answer;
+  } catch {
+    // the last answer stays; saving reports any real problem
+  }
+}
+
 const featureCount = computed(() =>
   (roles.data?.sections || []).reduce((n, s) => n + s.features.length, 0)
 );
@@ -457,7 +593,7 @@ const openCount = computed(
     Object.values(draft.value?.permissions || {}).filter((p) => p.open).length
 );
 
-function load(role: Role | Draft) {
+function load(role: Role) {
   draft.value = {
     name: role.name,
     role_name: role.role_name,
@@ -468,6 +604,8 @@ function load(role: Role | Draft) {
   };
   savedJson.value = JSON.stringify(draft.value);
   erpProblems.value = [];
+  asked++;
+  roleLimits.value = role.limits;
 }
 
 function leaveDraft(): boolean {
@@ -510,8 +648,8 @@ function duplicate() {
   if (draft.value) startNew(draft.value);
 }
 
-function peopleOf(name: string): number {
-  return roles.data?.roles.find((r) => r.name === name)?.people || 0;
+function peopleOf(name?: string | null): Person[] {
+  return roles.data?.roles.find((r) => r.name === name)?.people || [];
 }
 
 function has(key: string, action: Action): boolean {

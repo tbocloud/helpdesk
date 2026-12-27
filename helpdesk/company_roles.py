@@ -896,6 +896,15 @@ def sync_job_roles(users) -> None:
         doc.save()
 
 
+def tell_access_changed(users) -> None:
+    """The open hub tabs of `users` read their access again, so a changed role shows in
+    their menu without a reload (App.vue)."""
+    for user in set(users or ()):
+        frappe.publish_realtime(
+            "helpdesk:access-changed", {}, user=user, after_commit=True
+        )
+
+
 def user_company_roles(user: str) -> list[str]:
     return frappe.get_all(
         MEMBER,
