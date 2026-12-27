@@ -52,6 +52,12 @@
       </template>
     </ProjectNav>
 
+    <DayProgress
+      v-if="!projectId"
+      ref="dayProgress"
+      class="mx-4 mt-5 shrink-0 md:mx-8"
+    />
+
     <div class="min-h-0 flex-1 overflow-hidden">
       <TaskyState
         v-if="kanban.error && !kanban.data"
@@ -608,6 +614,7 @@ import LucideStar from "~icons/lucide/star";
 import LucideUndo2 from "~icons/lucide/undo-2";
 import LucideUserPlus from "~icons/lucide/user-plus";
 import CompleteTaskDialog from "./components/CompleteTaskDialog.vue";
+import DayProgress from "./components/DayProgress.vue";
 import EditTaskDialog from "./components/EditTaskDialog.vue";
 import HandOverTaskDialog from "./components/HandOverTaskDialog.vue";
 import HoldNote from "./components/HoldNote.vue";
@@ -668,6 +675,7 @@ function columnTone(key: string) {
   return COLUMN_TONES[key] ?? COLUMN_TONES.Open;
 }
 
+const dayProgress = ref<InstanceType<typeof DayProgress> | null>(null);
 const nav = ref<InstanceType<typeof ProjectNav> | null>(null);
 const canManage = computed(() => !!nav.value?.canManage);
 const canCoordinate = computed(() => !!nav.value?.canCoordinate);
@@ -747,6 +755,8 @@ const kanban = createResource({
   onSuccess(d: any) {
     columnTasks.value = d.columns ?? {};
     restoreTimers(d.columns);
+    // a completed task or a paused timer changes today's hours too
+    dayProgress.value?.reload();
   },
   onError() {},
 });

@@ -1037,6 +1037,18 @@ dialog and the reports (`helpdesk/work_hours.py`):
   shows what is wrong with the days or the notes (the problems show only once it is pressed),
   and nothing is sent until they are fixed. It used to be disabled while anything was invalid,
   so a too-old day left a greyed-out button and no message.
+- **Today's bar on My board** (owner's request, 2026-12-27): `DayProgress.vue`, one card between the
+  title and the columns (not on a project's board), shows the person's own day from
+  `tasky.api.get_my_day` (`time_sessions.day_progress`). The target is **6 hours a day** (the owner's
+  pace), from HD Work Settings' Development Hours per Day, the number Team capacity plans with, or
+  the day's own hours when it is shorter. It is one plain continuous bar (the owner tried hour
+  blocks and chose this back). The solid part is today's timesheets, the dimmer part time timers
+  recorded that no timesheet has yet, and the line the pace: the hours that keep up with the target
+  by now, growing evenly over the work day (it waits during lunch). Half an hour or more behind it is
+  pointed out ("35 min behind pace", "missing today" once the day ends). Hours past the target follow
+  the full green bar as a separate blue piece, "+1 h". A day off says why and expects no hours. It
+  reloads with the board and every minute.
+- **Saturdays Off** takes "2nd" (only the 2nd Saturday), "2nd and 4th", "1st and 3rd" or "All".
 - **Reports:** hours per person per day come from timesheets (one per day worked, see above) and
   sessions, never from a completed task's `custom_actual_hours`. The Scoreboard's and the
   stand-up's hours (`team_dashboard.logged_hours`) scale a person's day down to `max_hours` for
