@@ -7,13 +7,21 @@ the ERP site's roles, permissions, workflows and validations decide; the hub kee
 but forgets the person's cached HR parts after a change."""
 
 import frappe
+from frappe import _
 
 from helpdesk.api.hr_dashboard import HR_API, forget_parts, not_deployed_message
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
 from helpdesk.company_roles import require_action
 from helpdesk.divisions import crm_client
-from helpdesk.integrations.crm.leads import LeadsNotDeployedError, call, download
+from helpdesk.integrations.crm.leads import (
+    LeadsForbiddenError,
+    LeadsNotDeployedError,
+    call,
+    download,
+)
+
+M365_API = "tbo_smart.api.microsoft365"
 
 
 def hr_call(method: str, post: bool = False, **params):
@@ -199,6 +207,65 @@ def hr_file(file_url: str, filename: str | None = None) -> None:
     except LeadsNotDeployedError:
         not_deployed()
     send_file(content, content_type, filename, file_url.rsplit("/", 1)[-1])
+
+
+# --- an employee's Microsoft 365 account (docs/microsoft-365.md in TBO Smart) ---------
+
+
+@frappe.whitelist()
+def get_m365_account(employee: str) -> dict | None:
+    """The employee's Microsoft 365 account for their page: {user_id, status, email,
+    suggestion, domain, license, can_create, can_refresh}, or None when the ERP site has the
+    feature off, lacks it (an older TBO Smart) or lets the person do nothing with it, so the
+    page shows nothing."""
+    require_access()
+    try:
+        return call(
+            "get_m365_account",
+            api=M365_API,
+            permission_message=m365_refused(),
+            employee=employee,
+        )
+    except (LeadsNotDeployedError, LeadsForbiddenError):
+        # frappe.throw queued the message for a toast; nothing is wrong for the person
+        frappe.clear_last_message()
+        return None
+
+
+@frappe.whitelist(methods=["POST"])
+def create_m365_account(employee: str, username: str) -> dict:
+    """Create the account with Business Basic on the ERP site, which allows HR Manager only:
+    {upn, user_id, status, licensed, license_error, temporary_password, grace_seat}. The
+    temporary password passes through to the page once; the hub keeps nothing."""
+    require_action("hr-steps", "edit")
+    return m365_call("create_m365_account", employee=employee, username=username)
+
+
+@frappe.whitelist(methods=["POST"])
+def refresh_m365_status(employee: str) -> str:
+    """Active once IT has assigned the license by hand, else License pending."""
+    require_action("hr-steps", "edit")
+    return m365_call("refresh_m365_status", employee=employee)
+
+
+def m365_call(method: str, **params):
+    require_access()
+    try:
+        return call(
+            method,
+            post=True,
+            api=M365_API,
+            permission_message=m365_refused(),
+            **params,
+        )
+    except LeadsNotDeployedError:
+        not_deployed()
+
+
+def m365_refused() -> str:
+    return _(
+        "The ERP site didn't allow this: Microsoft 365 accounts need HR Manager there."
+    )
 
 
 def with_erp_url(answer: dict) -> dict:

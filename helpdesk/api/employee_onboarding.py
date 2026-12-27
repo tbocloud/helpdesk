@@ -6,9 +6,11 @@ same through Settings → Agents, Invite Agents and Divisions."""
 import frappe
 from frappe import _
 
-from helpdesk.api.departments import WALL_ROLES
-from helpdesk.company_roles import ROLE
+from helpdesk.api.departments import WALL_ROLES, give_wall
+from helpdesk.api.hr_actions import get_m365_account
+from helpdesk.company_roles import ROLE, erp_sales_role, role_permissions
 from helpdesk.divisions import DIVISION, EMPLOYEE, log_activity, user_divisions
+from helpdesk.helpdesk.hooks.user_invitation import create_agent, join_company
 from helpdesk.overrides.user_invitation import AGENT_INVITE_ROLES
 from helpdesk.tasky.permissions import can_onboard, is_project_manager
 
@@ -44,9 +46,11 @@ def get_onboarding() -> dict:
     for row in frappe.get_all(
         ROLE,
         filters={"division": ("in", list(members) or [""]), "is_super_admin": 0},
-        fields=["name", "division", "role_name", "preset"],
+        fields=["name", "division", "role_name", "preset", "description", "team"],
         order_by="creation asc",
     ):
+        # the sales role it needs on the ERP site, where a new person has no user yet
+        row.erp_role = erp_sales_role(role_permissions(row.name))
         roles[row.division].append(row)
     for row in frappe.get_all(
         "HD Division Member",
@@ -95,15 +99,7 @@ def invite(
     Employee without one), whose team is their wall, or, in no company, get the team
     `wall`. {invited, already_invited, already_agent, needs_admin}."""
     require_onboard()
-    if wall and wall not in WALL_ROLES:
-        frappe.throw(_("Pick the ERP, Digital or Sales team, or no team."))
-    if division:
-        require_division(division)
-        check_invite_role(division, company_role)
-        # their company role's team is their wall
-        wall = None
-    elif company_role:
-        frappe.throw(_("Pick the company the role belongs to."))
+    wall = checked_wall(wall, division, company_role)
     frappe.utils.validate_email_address(emails, throw=True)
     emails = [e.lower() for e in frappe.utils.split_emails(emails)]
     if not emails:
@@ -122,6 +118,23 @@ def invite(
             division,
         )
     return result
+
+
+def checked_wall(
+    wall: str | None, division: str | None, company_role: str | None
+) -> str | None:
+    """Where a new employee starts, checked: the team `wall` (None in a company, whose
+    company role's team is their wall), or `company_role` of one of the person's own
+    divisions."""
+    if wall and wall not in WALL_ROLES:
+        frappe.throw(_("Pick the ERP, Digital or Sales team, or no team."))
+    if division:
+        require_division(division)
+        check_invite_role(division, company_role)
+        return None
+    if company_role:
+        frappe.throw(_("Pick the company the role belongs to."))
+    return wall or None
 
 
 def invite_state(email: str) -> str:
@@ -207,3 +220,90 @@ def add_to_division(user: str, division: str):
     doc = frappe.get_doc(DIVISION, division)
     if doc.add_member(user, EMPLOYEE):
         doc.save(ignore_permissions=True)
+
+
+# --- from an Employee's record (docs/employee-onboarding.md, "From the Employee record") --
+
+
+@frappe.whitelist()
+def get_hub_account(email: str) -> dict | None:
+    """Whether the employee's Microsoft 365 email signs in to the hub: {state}, `invite`'s
+    states (invited: no account yet, so one can be made). None for someone who can't bring
+    people in: their page shows nothing."""
+    if not can_onboard():
+        return None
+    return {"state": invite_state(email.strip().lower())}
+
+
+@frappe.whitelist(methods=["POST"])
+def create_hub_account(
+    employee: str,
+    first_name: str,
+    last_name: str | None = None,
+    mobile: str | None = None,
+    wall: str | None = None,
+    division: str | None = None,
+    company_role: str | None = None,
+) -> dict:
+    """Make the employee's hub account now, as an Agent who starts in `division` with
+    `company_role`, or with the team `wall`: {user, erp_problems}, the second what the
+    ERP site couldn't give for the role (a sales role needs a user there). Its email is
+    their Microsoft 365 account's, read from the ERP site, never typed; that account's
+    license must be assigned, so its mailbox gets Frappe's email to set the password."""
+    require_onboard()
+    wall = checked_wall(wall, division, company_role)
+    first_name = (first_name or "").strip()
+    if not first_name:
+        frappe.throw(_("Add their first name."))
+    email = microsoft_email(employee)
+    state = invite_state(email)
+    if state != "invited":
+        frappe.throw(not_creatable_message(state, email))
+    user = frappe.get_doc(
+        doctype="User",
+        email=email,
+        first_name=first_name,
+        last_name=(last_name or "").strip() or None,
+        mobile_no=(mobile or "").strip() or None,
+        user_type="System User",
+        send_welcome_email=1,
+        roles=[{"role": role} for role in AGENT_INVITE_ROLES],
+    )
+    # HR holds no right to make users; require_onboard checked them, as for an invite
+    user.insert(ignore_permissions=True)
+    create_agent(user)
+    erp_problems = []
+    if division:
+        erp_problems = join_company(email, division, company_role or EMPLOYEE)
+    elif wall:
+        give_wall(email, wall)
+    log_activity(_("Made the hub account of {0}").format(email), division)
+    return {"user": email, "erp_problems": erp_problems}
+
+
+def microsoft_email(employee: str) -> str:
+    """The employee's Microsoft 365 email, once its license is assigned."""
+    account = get_m365_account(employee)
+    if not (account and account.get("user_id") and account.get("email")):
+        frappe.throw(
+            _(
+                "Create their Microsoft 365 account first: the hub account uses its email."
+            )
+        )
+    if account.get("status") != "Active":
+        frappe.throw(
+            _(
+                "Their Microsoft 365 license isn't assigned yet, so the mailbox can't get the email to set a password. Refresh its status once IT assigns it."
+            )
+        )
+    return account["email"].strip().lower()
+
+
+def not_creatable_message(state: str, email: str) -> str:
+    if state == "already_agent":
+        return _("{0} already has a hub account.").format(email)
+    if state == "already_invited":
+        return _(
+            "An invite to {0} is waiting. Cancel it in Settings → Invite employees to make the account here."
+        ).format(email)
+    return _("{0} already has an account. Ask an admin to set it up.").format(email)

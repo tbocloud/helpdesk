@@ -28,14 +28,21 @@ def after_accept(invitation: Document, user: Document, user_inserted: bool) -> N
 def join_division(invitation: Document, user: Document) -> None:
     """A division admin's invite puts the new agent in their division with the role picked
     (docs/companies.md, "Agents of a division"), and gives them its ERP site's role."""
-    division = invitation.get("division")
+    join_company(user.name, invitation.get("division"), invitation.division_role)
+
+
+def join_company(user: str, division: str | None, role: str | None) -> list[str]:
+    """Put a new agent in `division` with `role` (a company rule or one of its company
+    roles) and give them its ERP site's role; also for an account HR makes from an
+    Employee's record (helpdesk.api.employee_onboarding.create_hub_account). Returns what
+    the ERP site couldn't do, which also shows when an admin next saves People."""
     if not (division and frappe.db.exists("HD Division", division)):
-        return
+        return []
     doc = frappe.get_doc("HD Division", division)
-    if doc.add_member(user.name, invitation.division_role):
-        doc.save(ignore_permissions=True)
-        # what the ERP site couldn't do shows when an admin next saves People
-        doc.apply_erp_roles([user.name])
+    if not doc.add_member(user, role):
+        return []
+    doc.save(ignore_permissions=True)
+    return doc.apply_erp_roles([user])
 
 
 def put_on_team(invitation: Document, user: Document) -> None:
