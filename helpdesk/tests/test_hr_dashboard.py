@@ -831,6 +831,7 @@ class TestHrDashboard(FrappeTestCase):
             "Asha &lt;b&gt;Rao",
             "Travel is paid.",
             "13. Acceptance",
+            "use the link in our email",
         ):
             self.assertIn(text, html)
         self.assertNotIn("<script", html)
