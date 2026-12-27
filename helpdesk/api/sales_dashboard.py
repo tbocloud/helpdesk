@@ -9,6 +9,7 @@ from frappe import _
 from frappe.utils import add_days, add_months, cint, flt, get_last_day, getdate, today
 
 from helpdesk.api import call_batches, leads
+from helpdesk.company_roles import ticked
 from helpdesk.content_team import manages_sales, only_sales_team
 from helpdesk.divisions import company_people
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, require_leads
@@ -43,7 +44,7 @@ def get_my_dashboard(fresh: int | str = 0, month: str | None = None) -> dict:
     a month before this one) reads `month` for that month instead; the rest stay today's."""
     require_leads()
     month = past_month(month)
-    if manages_sales():
+    if manages_sales() and not ticked("sales-dashboard"):
         frappe.throw(
             _(
                 "The Dashboard is a salesperson's own day. Sales Heads and Sales Managers follow the team on the Team dashboard."
@@ -105,7 +106,7 @@ def get_team_dashboard(
     doesn't count money per department or source). The overview is
     required; the rest are optional, with their messages in `errors`. Not for BDs."""
     require_leads()
-    leads.refuse_team()
+    leads.refuse_team("sales-team-dashboard")
     if period not in TEAM_PERIODS:
         frappe.throw(_("Pick a period."))
     month = past_month(month) if period == "month" else None

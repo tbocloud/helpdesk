@@ -14,6 +14,7 @@ import frappe
 from frappe import _
 from frappe.utils import date_diff, getdate, nowdate
 
+from helpdesk.company_roles import ticked
 from helpdesk.support_contracts import (
     ACTIVE,
     contract_usage,
@@ -23,7 +24,7 @@ from helpdesk.support_contracts import (
     shown_period,
     usage_breakdown,
 )
-from helpdesk.tasky.permissions import is_project_manager
+from helpdesk.tasky.permissions import is_project_manager, ticked_projects
 from helpdesk.utils import agent_only, csv_safe
 
 # what the Support hours page filters on
@@ -51,8 +52,34 @@ def check_customer_access(customer: str):
         )
 
 
+def can_see_support_hours(user: str | None = None) -> bool:
+    """Opens the Support hours page: whoever manages contracts, and whoever's company role
+    ticks it, who sees that company's (`seen_contracts`) and changes none."""
+    return can_manage_contracts(user) or ticked("support-hours", user=user)
+
+
+def seen_contracts(contracts: list) -> list:
+    """Of `contracts`, those the page shows: all of them to whoever manages contracts, else
+    those of the projects the role's tick shows, or of their customers."""
+    if can_manage_contracts():
+        return contracts
+    projects = ticked_projects("support-hours")
+    customers = set(
+        frappe.get_all(
+            "Project",
+            filters={"name": ("in", list(projects) or [""])},
+            pluck="customer",
+        )
+    )
+    return [
+        c
+        for c in contracts
+        if (c.project in projects if c.project else c.customer in customers)
+    ]
+
+
 def check_manager():
-    if not can_manage_contracts():
+    if not can_see_support_hours():
         frappe.throw(
             _(
                 "Only Agent Managers and project managers can see every customer's support hours."
@@ -183,7 +210,7 @@ def download_support_hours(contract_type: str | None = None, stage: str | None =
 
 def support_hours_rows() -> list[dict]:
     today = getdate(nowdate())
-    contracts = current_contracts(today)
+    contracts = seen_contracts(current_contracts(today))
     usage = contract_usage(contracts, today)
     rows = []
     for contract in contracts:

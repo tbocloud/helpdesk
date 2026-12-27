@@ -82,6 +82,7 @@ class HelpdeskDashboard:
         self.to_date = filters.get("to_date")
         self.team = filters.get("team")
         self.agent = filters.get("agent")
+        self.division = filters.get("division")
 
         self.ticket = DocType("HD Ticket")
         self.qb_conds = self._get_conditions()
@@ -110,6 +111,8 @@ class HelpdeskDashboard:
         conds = []
         if self.team:
             conds.append(self.ticket.agent_group == self.team)
+        if self.division:
+            conds.append(self.ticket.division == self.division)
         if self.agent:
             conds.append(
                 self.ticket.name.isin(

@@ -33,7 +33,7 @@ import frappe
 from frappe import _
 
 from helpdesk.company_roles import can as company_can
-from helpdesk.company_roles import not_allowed_by_role, refused
+from helpdesk.company_roles import not_allowed_by_role, refused, ticked, ticked_company
 from helpdesk.content_team import (
     DM_COORDINATOR_ROLE,
     DM_EMPLOYEE_ROLE,
@@ -41,7 +41,7 @@ from helpdesk.content_team import (
     in_content_team,
     is_erp_only,
     is_sales_employee,
-    sales_has_tickets,
+    sales_wall,
 )
 from helpdesk.divisions import (
     can_see_division,
@@ -86,6 +86,12 @@ def is_project_manager(user: str | None = None) -> bool:
     """Whether the user may create projects and templates."""
     user = user or frappe.session.user
     return is_tasky_admin(user) or PROJECT_MANAGER_ROLE in frappe.get_roles(user)
+
+
+def can_use_templates(user: str | None = None) -> bool:
+    """Opens Project templates: project managers, and whoever's company role ticks it (its
+    Create, Edit and Delete boxes then decide the rest)."""
+    return is_project_manager(user) or ticked("templates", user=user)
 
 
 def hidden_departments(user: str | None = None) -> list[str]:
@@ -194,15 +200,18 @@ def check_assignment_department(todo, method=None):
 
 
 def check_sales_assignment(todo):
-    """Sales Employees see no tasks or tickets, so they can't be given one; a ticket is
-    fine when their company role ticks Tickets (`sales_has_tickets`). Only a new
-    assignment is refused: closing one they held before the wall still works."""
+    """Sales Employees see no tasks or tickets, so they can't be given one, unless their
+    company role ticks Projects or Tickets. Only a new assignment is refused: closing one
+    they held before the wall still works."""
     if todo.reference_type not in SALES_REFUSED_ASSIGNMENTS or todo.status != "Open":
         return
     reassigned = todo.has_value_changed("allocated_to") or todo.has_value_changed(
         "status"
     )
-    if not (todo.is_new() or reassigned) or not is_sales_employee(todo.allocated_to):
+    page = "tickets" if todo.reference_type == "HD Ticket" else "projects"
+    if not (todo.is_new() or reassigned) or not sales_wall(
+        page, user=todo.allocated_to
+    ):
         return
     if (
         todo.reference_type == "HD Ticket"
@@ -211,8 +220,6 @@ def check_sales_assignment(todo):
     ):
         # a Messages chat (a sales enquiry, phase 34) is worked in Messages, which the sales
         # team uses; its ticket stays out of their lists as before
-        return
-    if todo.reference_type == "HD Ticket" and sales_has_tickets(todo.allocated_to):
         return
     name = frappe.utils.get_fullname(todo.allocated_to)
     if todo.reference_type == "Task":
@@ -239,6 +246,23 @@ def get_managed_projects(user: str) -> list[str]:
 
 def get_led_projects(user: str) -> list[str]:
     return frappe.get_all("Project", filters={"project_lead": user}, pluck="name")
+
+
+def ticked_projects(*features: str, user: str | None = None) -> set[str]:
+    """The projects a report that only the company role's tick opens counts: the active
+    company's, or where the role says their own, the ones they lead or are on."""
+    user = user or frappe.session.user
+    company = ticked_company(*features, user=user)
+    if company:
+        return set(
+            frappe.get_all("Project", filters={"division": company}, pluck="name")
+        )
+    if not ticked(*features, user=user):
+        return set()
+    member = frappe.get_all(
+        "Project User", filters={"user": user, "parenttype": "Project"}, pluck="parent"
+    )
+    return {*get_led_projects(user), *member}
 
 
 def leads_digital_team(user: str | None = None) -> bool:
@@ -362,9 +386,9 @@ def can_handle_credentials(project: str | None, user: str | None = None) -> bool
 def can_see_project_access(project: str | None, user: str | None = None) -> bool:
     """Who sees a project's Access tab (docs/project-access.md): anyone who may read the
     project. They see links, usernames and notes; passwords need
-    `can_handle_project_access`. Never a Sales Employee."""
+    `can_handle_project_access`. Not a Sales Employee without Projects ticked."""
     user = user or frappe.session.user
-    if not project or is_sales_employee(user):
+    if not project or sales_wall("projects", user=user):
         return False
     doc = frappe.get_doc("Project", project)
     return project_has_permission(doc, "read", user)
@@ -391,9 +415,14 @@ def can_handle_project_access(project: str | None, user: str | None = None) -> b
 
 
 def can_hand_over(user: str | None = None) -> bool:
-    """Who hands a leaving person's work over: admins, Project Managers and department
-    heads."""
+    """Who hands a leaving person's work over: `hands_over_anyone`, and whoever's company
+    role ticks Handover, for that company's people."""
     user = user or frappe.session.user
+    return hands_over_anyone(user) or ticked("handover", user=user)
+
+
+def hands_over_anyone(user: str) -> bool:
+    """Admins, Project Managers and department heads."""
     return is_project_manager(user) or can_manage_team(user)
 
 
@@ -750,9 +779,9 @@ def company_allows_projects(ptype: str | None, user: str) -> bool:
 
 
 def refusal_before_the_project(ptype: str | None, user: str) -> str | None:
-    """Why a project or task is refused whatever the project: a sales employee, or the
-    company role's Projects row; None when neither refuses."""
-    if is_sales_employee(user):
+    """Why a project or task is refused whatever the project: a sales employee without
+    Projects ticked, or the company role's Projects row; None when neither refuses."""
+    if sales_wall("projects", user=user):
         return _("Sales employees don't work on projects or their tasks.")
     if not company_allows_projects(ptype, user):
         return not_allowed_by_role("projects", projects_action(ptype), user)
@@ -769,7 +798,7 @@ def project_query(user: str | None = None) -> str | None:
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return None
-    if is_sales_employee(user) or not company_can("projects", user=user):
+    if sales_wall("projects", user=user) or not company_can("projects", user=user):
         return "1 = 0"
     u = frappe.db.escape(user)
     condition = (
@@ -797,7 +826,7 @@ def task_query(user: str | None = None) -> str | None:
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return None
-    if is_sales_employee(user) or not company_can("projects", user=user):
+    if sales_wall("projects", user=user) or not company_can("projects", user=user):
         return "1 = 0"
     # a task someone added for a teammate stays visible to them
     owner = frappe.db.escape(user)
@@ -853,7 +882,7 @@ def timesheet_query(user: str | None = None) -> str | None:
     if is_tasky_admin(user):
         return None
     u = frappe.db.escape(user)
-    if is_sales_employee(user):
+    if sales_wall("timesheets", "projects", user=user):
         # no projects, so nobody else's timesheets either
         return f"`tabTimesheet`.`owner` = {u}"
     condition = (
@@ -959,7 +988,7 @@ def timesheet_has_permission(
     user = user or frappe.session.user
     if ptype == "create" or is_tasky_admin(user) or doc.owner == user:
         return True
-    if is_sales_employee(user):
+    if sales_wall("timesheets", "projects", user=user):
         return False
     # the same projects as timesheet_query: managed or led, so a lead can open
     # the timesheets the list shows them
@@ -974,6 +1003,18 @@ def timesheet_has_permission(
 
 
 # --- HD Pull Request: visible to whoever can read the task it's linked to ---
+
+
+def template_query(user: str | None = None) -> str | None:
+    return None if can_use_templates(user) else "1 = 0"
+
+
+def template_has_permission(
+    doc, ptype: str | None = None, user: str | None = None
+) -> bool:
+    return can_use_templates(user) or refused(
+        _("Project templates are for project managers and roles with them ticked.")
+    )
 
 
 def pull_request_query(user: str | None = None) -> str | None:

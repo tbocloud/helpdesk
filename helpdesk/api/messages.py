@@ -183,6 +183,7 @@ def get_conversations(
                 assigned_names_query("HD Ticket", frappe.session.user, finished=False)
             )
         )
+    query = query.where(chat_messages.company_criterion(ticket, frappe.session.user))
     if view == "spam":
         query = query.where(chat.spam == 1)
     else:

@@ -25,7 +25,7 @@ M365_API = "tbo_smart.api.microsoft365"
 
 
 def hr_call(method: str, post: bool = False, **params):
-    require_access()
+    require_access("hr-steps")
     try:
         return call(method, post=post, api=HR_API, **params)
     except LeadsNotDeployedError:
@@ -201,7 +201,7 @@ def attach_hr_file(
 def hr_file(file_url: str, filename: str | None = None) -> None:
     """A record's file, streamed from the ERP site, which serves it only to people who may
     read it there. `filename` is only the name the browser saves it as."""
-    require_access()
+    require_access("hr-steps")
     try:
         content, content_type = download("get_hr_file", api=HR_API, file_url=file_url)
     except LeadsNotDeployedError:

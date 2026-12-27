@@ -1,18 +1,24 @@
 """Hand a leaving person's work over (docs/project-access.md): see their open projects,
 tasks and the access entries they added, choose who takes each project, then complete
-the handover. Admins, Project Managers and department heads only (`can_hand_over`)."""
+the handover. Admins, Project Managers, department heads, and whoever's company role ticks
+it, for that company's people (`can_hand_over`)."""
 
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Count
 from frappe.utils import cint, cstr, get_fullname
 
-from helpdesk.company_roles import require_record
+from helpdesk.company_roles import require_record, ticked_people
 from helpdesk.helpdesk.doctype.hd_employee_handover.hd_employee_handover import (
     CLOSED_TASK_STATES,
     HDEmployeeHandover,
 )
-from helpdesk.tasky.permissions import MANAGER_PROJECT_ROLE, can_hand_over
+from helpdesk.tasky.permissions import (
+    MANAGER_PROJECT_ROLE,
+    can_hand_over,
+    hands_over_anyone,
+    ticked_projects,
+)
 
 HANDOVER = "HD Employee Handover"
 CLOSED_PROJECT_STATES = ("Completed", "Cancelled")
@@ -24,6 +30,37 @@ def require_hand_over() -> None:
             _("Only managers and department heads can hand over someone's work."),
             frappe.PermissionError,
         )
+
+
+def handover_people() -> set[str] | None:
+    """Whose work may be handed over and to whom: anyone's for managers and department
+    heads (None), else the people the company role's tick shows."""
+    user = frappe.session.user
+    if hands_over_anyone(user):
+        return None
+    return ticked_people("handover", user=user)
+
+
+def require_person(user: str) -> None:
+    people = handover_people()
+    if people is not None and user not in people:
+        frappe.throw(
+            _("{0} isn't in your company, so you can't hand their work over.").format(
+                get_fullname(user)
+            ),
+            frappe.PermissionError,
+        )
+
+
+def handed_over_by(employee: str) -> list[dict]:
+    """The employee's open projects the signed-in person may hand over: in someone's two
+    companies, only the active one's when just the company role's tick lets them."""
+    projects = open_projects_of(employee)
+    user = frappe.session.user
+    if hands_over_anyone(user):
+        return projects
+    counted = ticked_projects("handover", user=user)
+    return [p for p in projects if p.name in counted]
 
 
 def open_projects_of(user: str) -> list[dict]:
@@ -104,9 +141,12 @@ def get_people() -> dict:
     or already disabled, so a handover can be done after the account is closed.
     `takers`: the active agents who can take it over."""
     require_hand_over()
+    people = handover_people()
     return {
-        "people": people_holding_work(),
-        "takers": active_agents(),
+        "people": [
+            p for p in people_holding_work() if people is None or p.name in people
+        ],
+        "takers": [a for a in active_agents() if people is None or a.name in people],
     }
 
 
@@ -172,7 +212,8 @@ def get_handover_preview(employee: str) -> dict:
     require_hand_over()
     if not frappe.db.exists("User", employee):
         frappe.throw(_("User not found: {0}").format(employee))
-    projects = open_projects_of(employee)
+    require_person(employee)
+    projects = handed_over_by(employee)
     entries = access_entries_by(employee, [p.name for p in projects])
     return {
         "employee": employee,
@@ -214,7 +255,10 @@ def complete_handover(
     projects = frappe.parse_json(projects) if isinstance(projects, str) else projects
     if not isinstance(projects, list):
         frappe.throw(_("Choose who takes over each project."))
-    held = {p.name for p in open_projects_of(employee)}
+    require_person(employee)
+    if default_owner:
+        require_person(default_owner)
+    held = {p.name for p in handed_over_by(employee)}
     rows = []
     for row in projects:
         project, owner = cstr(row.get("project")), cstr(row.get("new_owner"))
@@ -222,6 +266,7 @@ def complete_handover(
             frappe.throw(_("{0} isn't one of their open projects.").format(project))
         if not owner:
             frappe.throw(_("Choose who takes over {0}.").format(project))
+        require_person(owner)
         rows.append(
             {
                 "project": project,

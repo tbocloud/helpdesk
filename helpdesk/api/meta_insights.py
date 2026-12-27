@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, cstr, date_diff, get_datetime, getdate, today
 
+from helpdesk.company_roles import ticked
 from helpdesk.content_team import in_content_team
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     _is_content_lead,
@@ -72,7 +73,7 @@ MAX_DAYS = 366
 def visible_connections(user: str | None = None) -> list[dict]:
     """The Meta connections whose reach `user` may see, without anything secret."""
     user = user or frappe.session.user
-    if not in_content_team(user):
+    if not (in_content_team(user) or ticked("dm-report", user=user)):
         return []
     rows = frappe.get_all(
         connect.CONNECTION,

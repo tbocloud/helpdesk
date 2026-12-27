@@ -22,6 +22,7 @@ from frappe.utils import (
 from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import month_label, month_start, offered_months
 from helpdesk.api.hr_dashboard import (
+    HR_PAGES,
     UPCOMING_DAYS,
     HrSite,
     leave_today,
@@ -47,11 +48,12 @@ from helpdesk.work_hours import is_working_day
 @frappe.whitelist()
 def get_employee_leave() -> dict:
     """Everyone's leave: those away today first, then by name."""
-    require_access()
+    require_access(*HR_PAGES)
     today = getdate(nowdate())
     # 1 January to today, so the balances are today's
     erp = erp_data(date(today.year, 1, 1), today, [])
-    staff = staff_rows(visible_employees(), employee_records(erp))
+    everyone = visible_employees(features=HR_PAGES)
+    staff = staff_rows(everyone, employee_records(erp, everyone, HR_PAGES))
     people = people_rows(staff, erp, today)
     return {
         "today": str(today),
@@ -123,13 +125,13 @@ def get_leave_report(month: str | None = None) -> dict:
     """One month's leave for every employee (docs/hr-dashboard.md, "Monthly leave report"):
     the leave taken in the month, the year's so far, and each balance at the month's end.
     The page picks one employee itself; the download takes `employee`."""
-    require_access()
+    require_access(*HR_PAGES)
     return leave_report(month_start(month))
 
 
 @frappe.whitelist()
 def export_leave_report(month: str | None = None, employee: str | None = None):
-    require_access()
+    require_access(*HR_PAGES)
     report = leave_report(month_start(month))
     if employee:
         report["people"] = [p for p in report["people"] if p["key"] == employee]
@@ -156,7 +158,8 @@ def leave_report(first) -> dict:
     year_erp = (
         month_erp if first.month == 1 else erp_data(date(first.year, 1, 1), last, [])
     )
-    staff = staff_rows(visible_employees(), employee_records(month_erp))
+    everyone = visible_employees(features=HR_PAGES)
+    staff = staff_rows(everyone, employee_records(month_erp, everyone, HR_PAGES))
     people = report_rows(staff, usable(month_erp), usable(year_erp))
     return {
         "month": str(first)[:7],
@@ -287,13 +290,14 @@ def get_leave_dashboard() -> dict:
     today, the year's leave by month and type, this month by department, a calendar of
     people on leave each day, average balances against what was allocated, and the leave
     in the next 30 days. Requests waiting for approval are the leave_requests part."""
-    require_access()
+    require_access(*HR_PAGES)
     today = getdate(nowdate())
     start = date(today.year, 1, 1)
     # 1 January to today: the year's leave so far, and today's balances
     erp = erp_data(start, today, [])
-    records = employee_records(erp)
-    staff = staff_rows(visible_employees(), records)
+    everyone = visible_employees(features=HR_PAGES)
+    records = employee_records(erp, everyone, HR_PAGES)
+    staff = staff_rows(everyone, records)
     taken = year_leaves(staff, erp, start, today)
     ahead = upcoming_leave(staff, today)
     by_month = defaultdict(float)

@@ -63,7 +63,7 @@ def get_roles(division: str | None = None) -> dict:
         role["team"] = role.team or ""
         role["job_roles"] = sorted(role_job_roles(role.name))
         role["limits"] = role_limits(
-            role.permissions, role.team, bool(role.is_super_admin)
+            role.permissions, role.team, bool(role.is_super_admin), division
         )
     return {
         "companies": [{"name": c, "division_name": names.get(c, c)} for c in companies],
@@ -94,10 +94,12 @@ def people_by_role(division: str) -> dict[str, list[dict]]:
 
 @frappe.whitelist(methods=["POST"])
 def check_role(division: str, permissions: dict | str, team: str | None = None) -> dict:
-    """What the hub's own rules would keep from a role with these checkboxes, before it
-    is saved (`company_role_limits.role_limits`). Changes nothing."""
+    """What a role with these checkboxes would still need, before it is saved
+    (`company_role_limits.role_limits`). Changes nothing."""
     require_role_manager(division)
-    return role_limits(clean(frappe.parse_json(permissions) or {}), team or "")
+    return role_limits(
+        clean(frappe.parse_json(permissions) or {}), team or "", division=division
+    )
 
 
 @frappe.whitelist(methods=["POST"])

@@ -21,7 +21,8 @@ from frappe import _
 from frappe.utils import add_days, date_diff, getdate
 
 from helpdesk.api.performance import check_range, resolve_scope, sees_everyone
-from helpdesk.content_team import in_content_team
+from helpdesk.company_roles import ticked
+from helpdesk.content_team import has_content_role, in_content_team
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     CLIENT_REVIEW,
     TASK_ROLES,
@@ -195,12 +196,18 @@ def summarise(posts: list[dict]) -> dict:
     }
 
 
-def scored_posts(start, end, customer: str | None = None) -> list[dict]:
+def scored_posts(
+    start, end, customer: str | None = None, customers: set[str] | None = None
+) -> list[dict]:
     """The period's posts with their timing, change requests, score and team, as the
-    period ended (today while it runs)."""
+    period ended (today while it runs); only those of `customers` when it is set."""
     today = period_cutoff(end)
     upto = counted_to(end)
-    raw = period_posts(start, end, customer)
+    raw = [
+        p
+        for p in period_posts(start, end, customer)
+        if customers is None or p.customer in customers
+    ]
     names = [p.name for p in raw]
     changes = change_requests(names)
     extras = extra_teams(names)
@@ -229,9 +236,16 @@ def scored_posts(start, end, customer: str | None = None) -> list[dict]:
     return posts
 
 
+def ticked_features() -> tuple:
+    """What lets in someone outside the content team: their company role's tick, which also
+    shows that company's people."""
+    return () if has_content_role() else ("performance",)
+
+
 def check_in_content_team():
-    """The report is the content calendar's, so only its team opens it."""
-    if not in_content_team():
+    """The report is the content calendar's, so only its team opens it, and whoever's
+    company role ticks Performance."""
+    if not (in_content_team() or ticked("performance")):
         frappe.throw(
             _("Only the content team can see content performance."),
             frappe.PermissionError,
@@ -251,7 +265,7 @@ def get_content_performance(
     start, end = check_range(from_date, to_date)
     # the department narrows the ranking, not who may be opened: someone picked
     # from another department is still shown, just not ranked against this one
-    everyone = resolve_scope(None, None)
+    everyone = resolve_scope(None, None, *ticked_features())
     people = [p for p in everyone if not department or p.department == department]
     if employee and employee not in {p.employee for p in everyone}:
         frappe.throw(
@@ -358,7 +372,7 @@ def get_customer_performance(
     """
     check_in_content_team()
     start, end = check_range(from_date, to_date)
-    people = resolve_scope(None, department)
+    people = resolve_scope(None, department, *ticked_features())
     person_of = {p.user_id: p for p in people}
     posts = scored_posts(start, end, for_customer)
     # people who see everyone also see posts nobody is on yet

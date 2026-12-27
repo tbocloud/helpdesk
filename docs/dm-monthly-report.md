@@ -24,6 +24,9 @@ the hub has no source for shows **N/A** with the reason (`UNAVAILABLE`), never a
 
 ## Who sees it
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)).
+
 The Digital Marketing Head (and System Managers, through `is_dm_head`) and the Digital
 department's heads (`department_heads("Digital")`, Settings → Departments), as long as they
 are in the content team: `dm_report.can_see_report`, sent to the desk as

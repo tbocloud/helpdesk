@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, formatdate, getdate, today
 
+from helpdesk.company_roles import can
 from helpdesk.divisions import company_people
 from helpdesk.integrations.crm.leads import (
     LeadsError,
@@ -182,7 +183,7 @@ def recipients() -> list[str]:
         if users
         else []
     )
-    return sorted(u for u in enabled if can_use_leads(u))
+    return sorted(u for u in enabled if can_use_leads(u) and can("leads", user=u))
 
 
 def run():

@@ -1732,11 +1732,22 @@ const hasOutreach = computed(() => !!options.value?.outreach);
 // follow-ups, nothing of the team's: another BD may be calling the same lead (docs/leads.md)
 const isBd = computed(() => options.value?.is_bd ?? authStore.isSalesBd);
 const seesTeam = computed(() => !isBd.value && !authStore.isDivisionSalesUser);
+// a report the company role ticks opens for a BD and a Division Sales User too; the ERP site
+// keeps its figures to the leads they may see
+const TAB_FEATURES: Partial<Record<LeadTab, string>> = {
+  overview: "leads-overview",
+  business: "leads-business",
+};
+function mayOpen(tab: LeadTab) {
+  const feature = TAB_FEATURES[tab];
+  if (feature && authStore.companyPermissions?.[feature]?.open) return true;
+  if (isBd.value && !BD_TABS.includes(tab)) return false;
+  return seesTeam.value || !TEAM_TABS.includes(tab);
+}
 // Today's calls is the Call today list for people who get call batches: one place
 const tabs = computed(() =>
   TABS.filter((tab) => {
-    if (isBd.value && !BD_TABS.includes(tab.value)) return false;
-    if (!seesTeam.value && TEAM_TABS.includes(tab.value)) return false;
+    if (!mayOpen(tab.value)) return false;
     if (tab.value === "daily") return hasDaily.value;
     if (tab.value === "business") return canViewBusiness.value;
     if (tab.value === "outreach") return hasOutreach.value;
@@ -1827,10 +1838,8 @@ watch(options, (value) => {
   if (value && !value.can_view_business && view.value === "business")
     view.value = "overview";
   if (!value.outreach && view.value === "outreach") view.value = "overview";
-  // an old link to a tab a BD doesn't have
-  if (isBd.value && !BD_TABS.includes(view.value)) view.value = homeTab.value;
-  if (!seesTeam.value && TEAM_TABS.includes(view.value))
-    view.value = homeTab.value;
+  // an old link to a tab they don't have
+  if (!mayOpen(view.value)) view.value = homeTab.value;
 });
 
 const stageOptions = computed(() => [

@@ -25,6 +25,10 @@ The hub never gets ERPNext installed.
 
 ## Who sees it
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)); the ERP site still decides
+its own figures by the person's roles there.
+
 - **Off by default.** Settings → CRM → Leads → *Show the Leads page* (`enable_leads`), and the
   CRM connection must be enabled too.
 - **For these teams** (`leads_teams`, HD Team names one per line, ticked in Settings): only

@@ -4,7 +4,8 @@
 """Weekly work summary for one customer (see helpdesk.work_summary).
 
 Agent Managers and System Managers see every summary; other agents only see
-summaries of customers whose projects they manage, own or lead. Frappe hooks
+summaries of customers whose projects they manage, own or lead, and with Summaries ticked
+in their company role, that company's customers. Frappe hooks
 can deny but never grant, so each hook returns False to deny or None to defer
 to role permissions.
 """
@@ -14,7 +15,8 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate
 
-from helpdesk.content_team import is_sales_employee
+from helpdesk.company_roles import ticked_company
+from helpdesk.content_team import sales_wall
 from helpdesk.tasky.permissions import (
     MANAGER_PROJECT_ROLE,
     get_led_projects,
@@ -51,11 +53,17 @@ def managed_customers(user: str, include_led: bool = True) -> set[str]:
     return set(customers)
 
 
+def summaries_company(user: str) -> str | None:
+    """The company whose customers' summaries `user` sees because their role ticks
+    Summaries for the whole company."""
+    return ticked_company("summaries", user=user)
+
+
 def permission_query(user: str | None = None) -> str | None:
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return None
-    if is_sales_employee(user):
+    if sales_wall("summaries", user=user):
         return "1 = 0"
     u = frappe.db.escape(user)
     role = frappe.db.escape(MANAGER_PROJECT_ROLE)
@@ -63,9 +71,12 @@ def permission_query(user: str | None = None) -> str | None:
         f"select `parent` from `tabProject User` where `parenttype` = 'Project' "
         f"and `user` = {u} and `custom_role` = {role}"
     )
+    company = summaries_company(user)
+    of_company = f" or `division` = {frappe.db.escape(company)}" if company else ""
     return (
         f"(`tabHD Work Summary`.`customer` in (select `customer` from `tabProject` "
-        f"where `owner` = {u} or `project_lead` = {u} or `name` in ({projects})))"
+        f"where `owner` = {u} or `project_lead` = {u} or `name` in ({projects})"
+        f"{of_company}))"
     )
 
 
@@ -73,6 +84,11 @@ def has_permission(doc, ptype: str | None = None, user: str | None = None) -> bo
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return True
-    if is_sales_employee(user):
+    if sales_wall("summaries", user=user):
         return False
-    return doc.customer in managed_customers(user)
+    if doc.customer in managed_customers(user):
+        return True
+    company = summaries_company(user)
+    return bool(company) and bool(
+        frappe.db.exists("Project", {"customer": doc.customer, "division": company})
+    )

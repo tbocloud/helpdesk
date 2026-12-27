@@ -151,6 +151,10 @@ the reports slow and the page blank meanwhile):
 
 ## Who sees what
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)); the ERP site still decides
+its own figures by the person's roles there.
+
 | Who | Sales report | Sales Head report |
 | --- | --- | --- |
 | Anyone with Leads (`can_use_leads`) | their own month | — |

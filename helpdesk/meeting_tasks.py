@@ -25,7 +25,7 @@ from frappe.utils import (
 )
 
 from helpdesk.chat_notifications import helpdesk_url
-from helpdesk.content_team import is_sales_employee
+from helpdesk.content_team import sales_wall
 from helpdesk.tasky.new_assignments import told_by_caller
 from helpdesk.tasky.permissions import is_hidden_project
 from helpdesk.work_reminders import helpdesk_path, notify_users
@@ -163,9 +163,11 @@ def task_project(meeting) -> str | None:
 
 
 def can_take_task(item, user: str) -> bool:
-    """Nobody gives a Sales Employee a task, nor a task in a department their team
+    """Nobody gives a Sales Employee without Projects ticked a task, nor a task in a department their team
     keeps out of (the same rules as assigning one by hand)."""
-    return not is_sales_employee(user) and not is_hidden_project(item.project, user)
+    return not sales_wall("projects", user=user) and not is_hidden_project(
+        item.project, user
+    )
 
 
 def _new_task(meeting, item) -> str:

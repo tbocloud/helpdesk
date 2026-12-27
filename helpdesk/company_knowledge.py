@@ -155,9 +155,16 @@ def can_edit(user: str | None = None) -> bool:
 
 
 def can_read(user: str | None = None) -> bool:
-    """Reads the items and asks the AI: the editors, and everyone who works Messages."""
+    """Reads the items and asks the AI: the editors, everyone who works Messages, and
+    whoever's company role ticks it."""
+    from helpdesk.company_roles import ticked
+
     user = user or frappe.session.user
-    return can_edit(user) or chat_messages.can_use(user)
+    return (
+        can_edit(user)
+        or chat_messages.can_use(user)
+        or ticked("company-knowledge", user=user)
+    )
 
 
 def permission_query(user: str | None = None) -> str | None:

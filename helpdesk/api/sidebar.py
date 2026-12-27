@@ -3,7 +3,7 @@ from frappe.query_builder.functions import Count
 
 from helpdesk import chat_messages
 from helpdesk.api.meetings import approvals_waiting
-from helpdesk.content_team import is_sales_employee
+from helpdesk.content_team import sales_wall
 from helpdesk.follow_ups import summary_for
 from helpdesk.meeting_attention import meeting_attention
 from helpdesk.utils import agent_only, assigned_names_query
@@ -44,9 +44,13 @@ def get_nav_counts() -> dict:
         "HD Ticket", user, ticket.status_category.isin(["Open", "Paused"])
     )
     # the card also counts what the person's meetings ask of them; a Sales Employee
-    # sees only that (follow-ups are about the tasks they don't take)
+    # sees only that without My work ticked
     counts["follow_ups"] = {
-        **(NO_FOLLOW_UPS if is_sales_employee(user) else summary_for(user)),
+        **(
+            NO_FOLLOW_UPS
+            if sales_wall("my-work", "projects", user=user)
+            else summary_for(user)
+        ),
         "meetings": meeting_attention(user),
     }
     counts["customer_chats"] = _customer_chats_waiting(user)
@@ -64,10 +68,14 @@ def _customer_chats_waiting(user: str) -> int:
     if not customer_chats.can_use(user):
         return 0
     chat = frappe.qb.DocType("HDS Conversation")
+    ticket = frappe.qb.DocType("HD Ticket")
     return (
         frappe.qb.from_(chat)
+        .left_join(ticket)
+        .on(ticket.name == chat.ticket)
         .select(Count(chat.name))
         .where(chat.channel == "ERP")
+        .where(customer_chats.in_their_company(chat, ticket, user))
         .where(
             (chat.state == "Before a person")
             | ((chat.asked_for_person == 1) & (chat.state != "Closed"))

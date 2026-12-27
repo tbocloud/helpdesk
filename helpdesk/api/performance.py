@@ -16,6 +16,7 @@ import frappe
 from frappe import _
 from frappe.utils import date_diff, getdate
 
+from helpdesk.company_roles import ticked_people
 from helpdesk.tasky.permissions import get_managed_projects, is_tasky_admin
 
 TEAM_ROLES = ("System Manager", "Agent Manager", "HR Manager", "HR User")
@@ -29,8 +30,9 @@ def sees_everyone(user: str) -> bool:
     return is_tasky_admin(user) or bool(set(TEAM_ROLES) & set(frappe.get_roles(user)))
 
 
-def visible_employees(user: str | None = None) -> list[dict]:
-    """The active agents this user may see, with their Employee details if any.
+def visible_employees(user: str | None = None, features: tuple = ()) -> list[dict]:
+    """The active agents this user may see, with their Employee details if any; on a page
+    their company role's tick opens (`features`), its people too (`ticked_people`).
 
     `employee` identifies the person on the page: their Employee record when
     they have one, else their user.
@@ -38,7 +40,8 @@ def visible_employees(user: str | None = None) -> list[dict]:
     user = user or frappe.session.user
     filters = {"is_active": 1}
     if not sees_everyone(user):
-        filters["user"] = ("in", list(team_users(user)))
+        seen = team_users(user) | ticked_people(*features, user=user)
+        filters["user"] = ("in", list(seen))
     agents = frappe.get_all(
         "HD Agent",
         filters=filters,
@@ -91,9 +94,11 @@ def employee_details(users: list[str]) -> dict[str, dict]:
     return {row.user_id: row for row in rows}
 
 
-def resolve_scope(employee: str | None, department: str | None) -> list[dict]:
-    """The visible people, narrowed to one employee or one department."""
-    people = visible_employees()
+def resolve_scope(
+    employee: str | None, department: str | None, *features: str
+) -> list[dict]:
+    """The visible people (`visible_employees`), narrowed to one employee or department."""
+    people = visible_employees(features=features)
     if employee:
         people = [p for p in people if p.employee == employee]
         if not people:

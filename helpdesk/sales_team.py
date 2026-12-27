@@ -9,7 +9,7 @@ import frappe
 from frappe import _
 
 from helpdesk.api.departments import WALL_ROLES
-from helpdesk.company_roles import JOB_ROLES, refuse_for_member
+from helpdesk.company_roles import JOB_ROLES, refuse_for_member, ticked, ticked_people
 from helpdesk.content_team import (
     FULL_ACCESS_ROLES,
     PRESALES_EXECUTIVE_ROLE,
@@ -33,8 +33,22 @@ class SalesTeamForbiddenError(frappe.PermissionError):
     pass
 
 
+def can_manage_team(user: str | None = None) -> bool:
+    """Opens Sales team: a Sales Head or an admin for everyone, or a company role that ticks
+    it, for that company's people (`manageable`)."""
+    return can_assign_targets(user) or ticked("sales-team", user=user)
+
+
+def manageable(rows: list[dict]) -> list[dict]:
+    """`rows` (each with a `user`) the signed-in person may manage."""
+    if can_assign_targets():
+        return rows
+    people = ticked_people("sales-team")
+    return [r for r in rows if r["user"] in people]
+
+
 def require_sales_head():
-    if not can_assign_targets():
+    if not can_manage_team():
         frappe.throw(
             _("Only a Sales Head can manage the sales team."), SalesTeamForbiddenError
         )
@@ -157,6 +171,10 @@ def get_manageable_user(user: str, adding: bool):
     System Manager asks), and only an active agent may be put on the team."""
     if user in NOT_PEOPLE or not frappe.db.exists("User", user):
         frappe.throw(_("{0} is not a user.").format(user), frappe.DoesNotExistError)
+    if not manageable([{"user": user}]):
+        frappe.throw(
+            _("{0} isn't in your company.").format(user), SalesTeamForbiddenError
+        )
     if adding and not (
         frappe.db.get_value("User", user, "enabled")
         and frappe.db.get_value("HD Agent", {"user": user, "is_active": 1})

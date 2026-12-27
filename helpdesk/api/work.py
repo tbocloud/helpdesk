@@ -19,6 +19,7 @@ from frappe.utils import (
     nowdate,
 )
 
+from helpdesk.company_roles import ticked, ticked_company, ticked_people
 from helpdesk.content_team import (
     DM_COORDINATOR_ROLE,
     DM_EMPLOYEE_ROLE,
@@ -43,6 +44,7 @@ from helpdesk.tasky.permissions import (
     is_project_manager,
     is_tasky_admin,
     leads_digital_team,
+    ticked_projects,
 )
 from helpdesk.utils import agent_only, aggregate, assigned_to_filter
 from helpdesk.work_calendar import next_working_day, on_leave, overdue_cutoff
@@ -50,6 +52,8 @@ from helpdesk.work_calendar import next_working_day, on_leave, overdue_cutoff
 KEY_TICKET_PRIORITIES = ("Urgent", "High")
 OPEN_TASK_FILTER = ("not in", ["Completed", "Cancelled", "Template"])
 DUE_SOON_DAYS = 3
+# the boxes of a company role that open the Overview and the Team page
+TEAM_PAGES = ("overview", "team")
 # at risk: not started this close to the deadline, or pushed out this often
 NOT_STARTED_RISK_DAYS = 2
 RESCHEDULE_RISK_COUNT = 2
@@ -1120,6 +1124,8 @@ def _team_members_unscoped(user: str, projects: list[str] | None) -> set[str]:
     if projects is None and leads_digital_team(user):
         # their people, on a project or not
         overseen |= _digital_team()
+    if projects is None and not runs_a_team(user):
+        overseen |= ticked_people(*TEAM_PAGES, user=user)
     projects = projects or list(
         set(get_managed_projects(user)) | set(get_led_projects(user))
     )
@@ -1178,13 +1184,20 @@ def get_team_workload(project: str | None = None, customer: str | None = None) -
     task_filters = {"status": ("not in", ["Cancelled", "Template"])}
     if projects is not None:
         task_filters["project"] = ("in", projects or [""])
-    tasks = frappe.get_list(
+    of_company = not runs_a_team(user) and ticked_company(*TEAM_PAGES, user=user)
+    # opened by the company role's tick alone: the company's work, counted, whether or not
+    # they may open each task; else what they may read
+    read = frappe.get_all if of_company else frappe.get_list
+    tasks = read(
         "Task",
         filters=task_filters,
         or_filters={"status": ("!=", "Completed"), "completed_on": (">=", week_ago)},
         fields=[*TASK_FIELDS, "completed_on"],
         limit_page_length=0,
     )
+    if of_company:
+        counted = run_projects(user)
+        tasks = [t for t in tasks if not t.project or t.project in counted]
     ticket_filters = {"status_category": ("in", ["Open", "Paused"])}
     if customer:
         ticket_filters["customer"] = customer
@@ -1596,19 +1609,28 @@ def _free_people() -> list[dict]:
 
 def run_projects(user: str) -> set[str]:
     """The projects whose people and work the Team page shows: the ones the user manages
-    or leads, and the Digital Marketing Head's."""
+    or leads, the Digital Marketing Head's, and those the company role's tick shows."""
+    of_company = () if runs_a_team(user) else ticked_projects(*TEAM_PAGES, user=user)
     return {
         *get_managed_projects(user),
         *get_led_projects(user),
         *get_headed_projects(user),
+        *of_company,
     }
 
 
 def can_see_team(user: str | None = None) -> bool:
     """Opens the Overview, the Team page and a team member's My Work: whoever sees the
-    overview, and the Digital Marketing Head for the Digital team. Kept apart from
-    `can_see_overview`, which also opens everyone's meetings and the tickets' SLA."""
+    overview, the Digital Marketing Head for the Digital team, and whoever's company role
+    ticks Team overview or Team workload, for that company's people (`TEAM_PAGES`). Kept
+    apart from `can_see_overview`, which also opens everyone's meetings and the tickets'
+    SLA."""
     user = user or frappe.session.user
+    return runs_a_team(user) or ticked(*TEAM_PAGES, user=user)
+
+
+def runs_a_team(user: str) -> bool:
+    """Sees a team's work by their own role or projects, not only a company role's tick."""
     return can_see_overview(user) or leads_digital_team(user)
 
 

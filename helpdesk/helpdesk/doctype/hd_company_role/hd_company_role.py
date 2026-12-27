@@ -33,14 +33,8 @@ class HDCompanyRole(Document):
             )
 
     def validate_team(self):
-        from helpdesk.company_roles import role_permissions_of, team_problem
-
         if self.is_super_admin:
             self.team = ""
-            return
-        problem = team_problem(role_permissions_of(self), self.team or "")
-        if problem:
-            frappe.throw(problem)
 
     def keep_super_admin(self):
         before = self.get_doc_before_save()

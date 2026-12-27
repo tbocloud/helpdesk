@@ -65,7 +65,6 @@ export const useAuthStore = defineStore("auth", () => {
   const canSeeAdoption: ComputedRef<boolean> = computed(
     () => !!user__.value.can_see_adoption
   );
-  // the server allows the same people (helpdesk.api.customer_report)
   // writers, designers and marketers who only work on content
   const isContentTeam: ComputedRef<boolean> = computed(
     () => !!user__.value.is_content_team
@@ -232,8 +231,16 @@ export const useAuthStore = defineStore("auth", () => {
   const hideTodaysCalls: ComputedRef<boolean> = computed(
     () => !!user__.value.hide_todays_calls
   );
+  // the server allows the same people (helpdesk.api.customer_report, support_contracts)
   const canSeeCustomerReport: ComputedRef<boolean> = computed(
-    () => !!(user__.value.is_manager || user__.value.is_project_manager)
+    () => !!user__.value.can_see_customer_report
+  );
+  const canSeeSupportHours: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_see_support_hours
+  );
+  // Project templates (helpdesk.tasky.permissions.can_use_templates)
+  const canUseTemplates: ComputedRef<boolean> = computed(
+    () => !!user__.value.can_use_templates
   );
   // managers, Project Managers and department heads set customers' ticket owners
   const canSetTicketOwner: ComputedRef<boolean> = computed(
@@ -327,6 +334,8 @@ export const useAuthStore = defineStore("auth", () => {
     canSeeAdoption,
     canHandOver,
     canSeeCustomerReport,
+    canSeeSupportHours,
+    canUseTemplates,
     canSetTicketOwner,
     isContentTeam,
     isDmHead,

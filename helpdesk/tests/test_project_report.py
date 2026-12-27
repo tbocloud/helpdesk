@@ -249,8 +249,8 @@ class TestProjectReport(FrappeTestCase):
         self.project("PR No Department", end=add_days(today(), 30))
         visible = project_report.visible_employees
 
-        def with_departments():
-            people = visible()
+        def with_departments(**narrow):
+            people = visible(**narrow)
             for p in people:
                 p.department = {WORKER: "Delivery", IDLE: "Admin"}.get(p.user_id)
             return people

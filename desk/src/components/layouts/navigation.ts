@@ -98,7 +98,7 @@ export interface NavItem {
   leadBankOnly?: boolean;
   /** Assign leads: anyone but a BD, once a department hands out call batches */
   callPlannerOnly?: boolean;
-  projectManagerOnly?: boolean;
+  templatesOnly?: boolean;
   overviewOnly?: boolean;
   /** Overview and Team: who sees the overview, and the Digital Marketing Head */
   teamOnly?: boolean;
@@ -106,6 +106,7 @@ export interface NavItem {
   /** Handover: admins, Project Managers and department heads */
   handOverOnly?: boolean;
   customerReportOnly?: boolean;
+  supportHoursOnly?: boolean;
   /** Business overview and Division reports: Super Admins and division managers */
   divisionOverviewOnly?: boolean;
   hrReportOnly?: boolean;
@@ -318,7 +319,7 @@ export const agentNavAreas: NavArea[] = [
             label: __("Templates"),
             icon: LucideClipboardList,
             to: "TaskyTemplates",
-            projectManagerOnly: true,
+            templatesOnly: true,
           },
         ],
       },
@@ -826,7 +827,7 @@ export const agentNavAreas: NavArea[] = [
             label: __("Support hours"),
             icon: LucideHourglass,
             to: "SupportHours",
-            customerReportOnly: true,
+            supportHoursOnly: true,
           },
         ],
       },

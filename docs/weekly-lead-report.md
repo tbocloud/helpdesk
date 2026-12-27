@@ -46,6 +46,10 @@ before anything was logged, when the owner asked for a report instead.
 
 ## Who sees what
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)); the ERP site still decides
+its own figures by the person's roles there.
+
 The page opens (`weekly_lead_report.report_division`) when the person's **active company**
 keeps the report, they are its member (or a Super Admin), and Leads are open to them
 (`can_use_leads`).

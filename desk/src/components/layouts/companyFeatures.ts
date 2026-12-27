@@ -1,11 +1,6 @@
 // What a company role lets someone open (docs/companies.md, "Roles & permissions"). The
 // features are the menu's items, by id (helpdesk.company_roles.SECTIONS); a few items share
 // one feature. An item or route of no feature isn't limited by company roles.
-import {
-  CONTENT_TEAM_ROUTES,
-  DM_EMPLOYEE_HIDDEN_ROUTES,
-  salesRouteOpen,
-} from "@/pages/content/contentTeam";
 import { agentNavAreas } from "./navigation";
 
 export interface FeaturePermission {
@@ -77,22 +72,26 @@ export function routeOpen(
   return !features || [...features].some((f) => !!permissions[f]?.open);
 }
 
-// a job's wall that keeps whole pages out (helpdesk.company_role_limits.RoleFacts.walls)
-export type RoleWall = "sales" | "dm" | "content";
-const WALL_HIDES: Record<RoleWall, (name: string) => boolean> = {
-  sales: (name) => !salesRouteOpen(name, true),
-  dm: (name) => DM_EMPLOYEE_HIDDEN_ROUTES.has(name),
-  content: (name) => !CONTENT_TEAM_ROUTES.has(name),
+// pages reached from a menu item's page and not named by it: they open with its tick
+const OPENED_WITH: Record<string, string[]> = {
+  LeadsCalendar: ["leads"],
+  MemberCalls: ["assign-leads"],
+  TaskyAccess: ["projects"],
+  TaskySignoffNew: ["projects"],
+  MessagesReport: ["messages"],
+  HrRecord: ["hr-steps", ...HR_OWN],
 };
 
-/** The wall that keeps every page of a feature hidden even when it is ticked, if any. */
-export function hiddenByWall(
-  walls: RoleWall[],
-  feature: string
-): RoleWall | undefined {
-  const names = [...routeFeatures()]
-    .filter(([, features]) => features.has(feature))
-    .map(([name]) => name);
-  if (!names.length) return undefined;
-  return walls.find((wall) => names.every(WALL_HIDES[wall]));
+/** Whether a tick of the company role opens a route, so no department's wall keeps it out
+ * (the server follows the same ticks). False when no role limits them: the walls decide. */
+export function routeTicked(
+  permissions: CompanyPermissions | null,
+  name: string
+): boolean {
+  if (!permissions) return false;
+  const features = [
+    ...(routeFeatures().get(name) || []),
+    ...(OPENED_WITH[name] || []),
+  ];
+  return features.some((f) => !!permissions[f]?.open);
 }

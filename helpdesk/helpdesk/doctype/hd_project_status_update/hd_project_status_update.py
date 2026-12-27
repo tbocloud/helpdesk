@@ -3,7 +3,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import nowdate
 
-from helpdesk.content_team import is_sales_employee
+from helpdesk.content_team import sales_wall
 from helpdesk.project_status import NOTHING, REPORT_PROJECT_STATUSES
 from helpdesk.tasky.permissions import (
     can_coordinate_project,
@@ -83,7 +83,7 @@ def has_permission(doc, ptype: str | None = None, user: str | None = None) -> bo
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return True
-    if is_sales_employee(user):
+    if sales_wall("project-status", "projects", user=user):
         return False
     if ptype in READ_PERMISSIONS:
         return bool(frappe.has_permission("Project", "read", doc.project, user=user))

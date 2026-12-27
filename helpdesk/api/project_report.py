@@ -40,9 +40,10 @@ from helpdesk.api.hr_report import (
     tidy,
 )
 from helpdesk.api.performance import sees_everyone, visible_employees
+from helpdesk.company_roles import ticked
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.support_contracts import ACTIVE
-from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE
+from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE, ticked_projects
 from helpdesk.team_dashboard import assignees
 from helpdesk.work_calendar import counted_to, done_by, period_cutoff
 
@@ -69,9 +70,14 @@ EXPENSES_UNAVAILABLE = (
 
 
 def can_see_report(user: str | None = None) -> bool:
-    """Everyone who sees the whole team, and Project Managers (their own projects)."""
+    """Everyone who sees the whole team, Project Managers (their own projects), and
+    whoever's company role ticks it (that company's projects)."""
     user = user or frappe.session.user
-    return sees_everyone(user) or PROJECT_MANAGER_ROLE in frappe.get_roles(user)
+    return (
+        sees_everyone(user)
+        or PROJECT_MANAGER_ROLE in frappe.get_roles(user)
+        or ticked("project-report", user=user)
+    )
 
 
 def require_access():
@@ -81,14 +87,23 @@ def require_access():
 
 def own_projects(user: str) -> set[str] | None:
     """The projects `user` may report on: None (all) for those who see everyone, else the
-    projects they lead or are a member of."""
+    projects they lead or are a member of; the company's (`ticked_projects`) for someone
+    only their company role's tick lets in."""
     if sees_everyone(user):
         return None
+    if PROJECT_MANAGER_ROLE not in frappe.get_roles(user):
+        return ticked_projects("project-report", user=user)
     led = frappe.get_all("Project", filters={"project_lead": user}, pluck="name")
     member = frappe.get_all(
         "Project User", filters={"user": user, "parenttype": "Project"}, pluck="parent"
     )
     return set(led) | set(member)
+
+
+def ticked_features(user: str) -> tuple:
+    """What lets in someone who isn't a Project Manager: their company role's tick, which
+    also shows that company's people."""
+    return () if PROJECT_MANAGER_ROLE in frappe.get_roles(user) else ("project-report",)
 
 
 # ------------------------------------------------------------------- endpoints --
@@ -234,7 +249,7 @@ def build(filters: dict, daily: bool = False) -> dict:
     for p in everything:
         p.stats = task_stats(tasks.get(p.name, []))
         p.state = state_of(p, logged.get(p.name, 0), today)
-    all_staff = staff_rows(visible_employees(), None)
+    all_staff = staff_rows(visible_employees(features=ticked_features(user)), None)
     in_department = (
         {u for u, r in all_staff.items() if r["department"] == filters["department"]}
         if filters["department"]

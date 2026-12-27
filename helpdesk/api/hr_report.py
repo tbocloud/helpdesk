@@ -38,6 +38,7 @@ from helpdesk.api.dm_report import (
     report_period,
 )
 from helpdesk.api.performance import sees_everyone, visible_employees
+from helpdesk.company_roles import ticked, ticked_company
 from helpdesk.divisions import active_company, company_people
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.team_dashboard import assignees, logged_hours, send_backs
@@ -55,15 +56,23 @@ TOP_PERFORMERS = 3
 MONTHLY = "Monthly"
 
 
-def can_see_report(user: str | None = None) -> bool:
-    """Admins, Agent Managers and HR: the people who see the whole team on Performance."""
-    return sees_everyone(user or frappe.session.user)
+# the HR pages, each opened by its own box of a company role
+HR_FEATURES = ("hr-dashboard", "hr-steps", "hr-report", "hr-recruitment-report")
 
 
-def require_access():
-    if not can_see_report():
+def can_see_report(user: str | None = None, features: tuple = HR_FEATURES) -> bool:
+    """Admins, Agent Managers and HR: the people who see the whole team on Performance; and
+    whoever's company role ticks one of `features`, for that company's people. The ERP site
+    still answers each person only what their account there may read."""
+    user = user or frappe.session.user
+    return sees_everyone(user) or ticked(*features, user=user)
+
+
+def require_access(*features: str):
+    """`features`: the pages that read this; the HR report alone when none is given."""
+    if not can_see_report(features=features or ("hr-report",)):
         frappe.throw(
-            _("Only admins, Agent Managers and HR see the HR report."),
+            _("This page is for HR. Ask an admin to tick it in your role."),
             frappe.PermissionError,
         )
 
@@ -420,15 +429,16 @@ def build(
     """The report for `period` (report_period's first day, last day and custom)."""
     first, last, custom = period
     previous_first, previous_last = previous_period(first, last, custom)
-    people = visible_employees()
+    people = visible_employees(features=("hr-report",))
     current = HrMonth(first, last, custom)
     previous = HrMonth(previous_first, previous_last, custom)
     erp = erp_data(first, last, current.project_names())
-    records = employee_records(erp)
+    records = employee_records(erp, people, ("hr-report",))
     everyone = staff_rows(people, records)
     staff = pick_staff(everyone, department, employee)
     # in one company, its employees' work only: the hub's tasks and hours are everyone's
-    if department or employee or active_company():
+    one_company = active_company() or not sees_everyone(frappe.session.user)
+    if department or employee or one_company:
         current.narrow(staff)
         previous.narrow(staff)
         if records is not None:
@@ -534,10 +544,23 @@ def usable(erp: dict | None) -> dict:
     return erp if erp and not erp.get("error") else {}
 
 
-def employee_records(erp: dict | None) -> list[dict] | None:
+def employee_records(
+    erp: dict | None, people: list[dict], features: tuple
+) -> list[dict] | None:
     """The active Employee records: the ERP site's when it answered, else the hub's own
     (it has none today); None when neither has any, so the headcount reads "—" rather
-    than a count of accounts."""
+    than a count of accounts. Someone only their company role's tick lets in (`features`)
+    sees the ERP site's, which are their company's, or just those of `people`."""
+    records = active_employees(erp)
+    if records is None or sees_everyone(frappe.session.user):
+        return records
+    if employees_source(erp, records) == "erp" and ticked_company(*features):
+        return records
+    seen = {p.user_id for p in people}
+    return [r for r in records if r.get("user") in seen]
+
+
+def active_employees(erp: dict | None) -> list[dict] | None:
     data = usable(erp)
     if "employees" in data:
         return data["employees"]

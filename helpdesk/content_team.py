@@ -24,22 +24,23 @@ SALES_EMPLOYEE_ROLE = "Sales Employee"
 SALES_HEAD_ROLE = "Sales Head"
 # a presales person: is given targets and sees them on Sales targets
 PRESALES_EXECUTIVE_ROLE = "Presales Executive"
-# what a Sales Employee is never told about: the hub's work, support and content records
-SALES_HIDDEN_DOCTYPES = (
-    "Project",
-    "Task",
-    "Timesheet",
-    "HD Ticket",
-    "HD Article",
-    "HD Content Post",
-    "HD Content Package",
-    "HD Content Campaign",
-    "HD Work Summary",
-    "HD Support Contract",
-    "HD Project File",
-    "HD Project Signoff",
-    "HD Standup",
-)
+# what a Sales Employee is told nothing about, unless their company role ticks its page:
+# the hub's work, support and content records
+SALES_HIDDEN_DOCTYPES = {
+    "Project": "projects",
+    "Task": "projects",
+    "Timesheet": "timesheets",
+    "HD Ticket": "tickets",
+    "HD Article": "knowledge-base",
+    "HD Content Post": "content-calendar",
+    "HD Content Package": "content-calendar",
+    "HD Content Campaign": "content-calendar",
+    "HD Work Summary": "summaries",
+    "HD Support Contract": "support-hours",
+    "HD Project File": "projects",
+    "HD Project Signoff": "projects",
+    "HD Standup": "standup",
+}
 CONTENT_EDITOR_ROLES = (
     "System Manager",
     DM_COORDINATOR_ROLE,
@@ -87,7 +88,7 @@ def is_sales_employee(user: str | None = None) -> bool:
     division (docs/companies.md): the hub shows them the sales screens only. Their task,
     project, ticket and content lists are empty and those records are refused when
     opened, and nobody can give them a task or a ticket, unless their company role ticks
-    Tickets (`sales_has_tickets`). System Managers and Agent Managers keep everything, as
+    the page (`sales_wall`). System Managers and Agent Managers keep everything, as
     with the department walls."""
     from helpdesk.divisions import leads_role
     from helpdesk.tasky.permissions import is_tasky_admin
@@ -146,58 +147,68 @@ def manages_sales(user: str | None = None) -> bool:
     return bool({SALES_HEAD_ROLE, "Sales Manager"} & roles)
 
 
-def sales_has_tickets(user: str | None = None) -> bool:
-    """A Sales Employee whose role in the active company ticks Tickets (Roles &
-    permissions): the one support page their wall opens, as far as that role's ticks go."""
-    from helpdesk.company_roles import opened_ticks
+def sales_wall(*features: str, user: str | None = None) -> bool:
+    """Whether the Sales Employee wall keeps `user` out of these pages' records: it does
+    unless their role in the active company ticks one of them (Roles & permissions)."""
+    from helpdesk.company_roles import ticked
 
-    return is_sales_employee(user) and bool(opened_ticks(("tickets",), user))
+    return is_sales_employee(user) and not ticked(*features, user=user)
 
 
 def sees_no_tickets(user: str | None = None) -> bool:
-    """Writers and designers (Content Team), DM Employees and Sales Employees (unless
-    `sales_has_tickets`) don't work tickets; the tickets they raised stay theirs."""
-    return (
-        is_content_only(user)
-        or is_dm_employee(user)
-        or (is_sales_employee(user) and not sales_has_tickets(user))
-    )
+    """Writers and designers (Content Team), DM Employees and Sales Employees don't work
+    tickets, unless their company role ticks Tickets; the ones they raised stay theirs."""
+    from helpdesk.company_roles import ticked
+
+    walled = is_content_only(user) or is_dm_employee(user) or is_sales_employee(user)
+    return walled and not ticked("tickets", user=user)
 
 
 def can_work_tickets(user: str | None = None) -> bool:
     """Gets the Tickets list, New ticket and the command palette's Tickets entry: System
-    Managers, Agent Managers, the ERP team and a Sales Employee whose company role ticks
-    Tickets (`sales_has_tickets`). Which tickets they see is the usual agent
-    permission (HD Ticket `permission_query`); other agents still open a ticket they can
-    read, from a link."""
+    Managers, Agent Managers, the ERP team and whoever's company role ticks Tickets. Which
+    tickets they see is the usual agent permission (HD Ticket `permission_query`); other
+    agents still open a ticket they can read, from a link."""
+    from helpdesk.company_roles import ticked
     from helpdesk.tasky.permissions import is_tasky_admin
 
     user = user or frappe.session.user
-    if is_tasky_admin(user):
+    if is_tasky_admin(user) or ticked("tickets", user=user):
         return True
     if sees_no_tickets(user):
         return False
-    return ERP_EMPLOYEE_ROLE in frappe.get_roles(user) or sales_has_tickets(user)
+    return ERP_EMPLOYEE_ROLE in frappe.get_roles(user)
 
 
 def is_erp_only(user: str | None = None) -> bool:
-    """An ERP Employee who doesn't also edit content: never in the content team, never
-    given a content post's task, and the work Calendar is hidden from them too."""
+    """An ERP Employee who doesn't also edit content and whose company role doesn't tick
+    it: never in the content team, never given a content post's task, and the work Calendar
+    is hidden from them too (unless their role ticks My work)."""
+    from helpdesk.company_roles import ticked
+
     user = user or frappe.session.user
-    if user == "Administrator":
+    if user == "Administrator" or ERP_EMPLOYEE_ROLE not in frappe.get_roles(user):
         return False
-    return ERP_EMPLOYEE_ROLE in frappe.get_roles(user) and not can_edit_content(user)
+    return not (can_edit_content(user) or ticked("content-calendar", user=user))
 
 
 def in_content_team(user: str | None = None) -> bool:
     """Part of the content calendar, so it's shown to them: whoever edits content (the
-    admins, Project Managers and DM Coordinators) and holders of a content calendar role.
-    Everyone else, ERP Employees included, sees only the content tasks that are their
-    own (see docs/content-calendar.md). Sales Employees see none at all."""
+    admins, Project Managers and DM Coordinators), holders of a content calendar role and
+    whoever's company role ticks Content. Everyone else, ERP Employees included, sees only
+    the content tasks that are their own (see docs/content-calendar.md). Other Sales
+    Employees see none at all."""
+    from helpdesk.company_roles import ticked
+
     user = user or frappe.session.user
-    if user == "Administrator":
-        return True
-    return _in_content_team(set(frappe.get_roles(user)))
+    return has_content_role(user) or ticked("content-calendar", user=user)
+
+
+def has_content_role(user: str | None = None) -> bool:
+    """In the content team by their own roles, not only through their company role's tick:
+    whoever the tick alone brings in sees that company's clients (`member_customers`)."""
+    user = user or frappe.session.user
+    return user == "Administrator" or _in_content_team(set(frappe.get_roles(user)))
 
 
 def content_team_members(users: list[str]) -> list[str]:
