@@ -11,6 +11,14 @@ export interface RecruitmentEmailData {
     on_changed: 0 | 1;
     reminder_hours: number;
     reply_to: string;
+    /** the Welcome onboard email when HR creates a new employee's hub account */
+    welcome_new_employees: 0 | 1;
+    /** the celebration at their first sign-in */
+    celebrate_first_sign_in: 0 | 1;
+    /** HR Managers hear of a work anniversary this many days before; 0: on the day only */
+    remind_hr_days: number;
+    /** the employee's own wish on their work anniversary */
+    wish_employees: 0 | 1;
     /** an Email Account's name; empty: the default sending account */
     send_from: string;
   };
@@ -22,13 +30,13 @@ export interface RecruitmentEmailData {
 export interface EmailWording {
   kind: string;
   /** who gets it */
-  to: "hr" | "applicant" | "interviewer";
+  to: "hr" | "applicant" | "interviewer" | "employee";
   label: string;
   when: string;
   placeholders: string[];
   subject: string;
   body: string;
-  /** the interview rounds with their own text */
+  /** the interview rounds with their own text (emails about interviews only) */
   rounds: Record<string, { subject: string; body: string }>;
   standard: { subject: string; body: string };
 }

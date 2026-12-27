@@ -1,6 +1,7 @@
-"""Recruitment emails (docs/recruitment-emails.md): HR hears of each new Job Applicant, and
+"""Recruitment emails (docs/recruitment-emails.md): HR hears of each new Job Applicant,
 applicants and interviewers of their interviews (scheduled, moved, cancelled, and a
-reminder), as set in Settings → Recruitment emails. An interview's email can have its own
+reminder), and a new employee is welcomed when HR makes their hub account, as set in
+Settings → Recruitment emails. An interview's email can have its own
 text per round.
 
 Applications and interviews are the ERP site's records, made on the careers site, in the hub
@@ -76,6 +77,30 @@ ABOUT_INTERVIEWER = (
     "interview_link",
 )
 PREVIOUS = ("previous_date", "previous_time")
+ABOUT_WELCOME = (
+    "first_name",
+    "employee_name",
+    "job",
+    "company_name",
+    "division",
+    "login_email",
+    "hub_link",
+    "set_password_link",
+)
+# the work anniversary emails (docs/hr-dashboard.md, "Work anniversary notices")
+ABOUT_ANNIVERSARY = (
+    "employee_name",
+    "first_name",
+    "years",
+    "department",
+    "designation",
+    "joined_on",
+    "anniversary_date",
+    "company_name",
+)
+TO_HR_ABOUT_ANNIVERSARY = (*ABOUT_ANNIVERSARY, "days_left", "dashboard_link")
+# HR Managers can hear of an anniversary up to this many days before
+MOST_DAYS_AHEAD = 60
 GREETING = "<p>Hello {{ applicant_name }},</p>"
 DETAILS = (
     "<p>Round: {{ interview_round }}<br>"
@@ -216,7 +241,81 @@ EMAILS = {
             + OPEN_INTERVIEW
         ),
     },
+    "welcome": {
+        "to": "employee",
+        "label": "Welcome onboard",
+        "when": "When HR creates their hub account",
+        "placeholders": ABOUT_WELCOME,
+        "subject": "🎉 Welcome to {{ company_name }}, {{ first_name }}!",
+        "body": (
+            "<h2>🎉 Welcome to {{ company_name }}, {{ first_name }}!</h2>"
+            "<p>We're so happy you're joining us as <strong>{{ job }}</strong>. Your "
+            "TBO Teams account is ready: your work, your team and your day, all in one "
+            "place.</p>"
+            "<p><strong>Sign in in three steps</strong></p>"
+            "<ol>"
+            '<li><a href="{{ set_password_link }}">Set your password</a>. The link '
+            "works once.</li>"
+            '<li>Open <a href="{{ hub_link }}">{{ hub_link }}</a>.</li>'
+            "<li>Sign in with your company email <strong>{{ login_email }}</strong> and "
+            "the password you chose.</li>"
+            "</ol>"
+            "<p>A little celebration is waiting for you when you first sign in. 🎊</p>"
+            "<p>Welcome aboard!<br>{{ company_name }} HR</p>"
+        ),
+    },
+    "anniversary_soon": {
+        "to": "hr",
+        "label": "Work anniversary coming up",
+        "when": "Some days before, to HR Managers",
+        "placeholders": TO_HR_ABOUT_ANNIVERSARY,
+        "subject": (
+            "{{ employee_name }} completes {{ years }} at work in {{ days_left }}"
+        ),
+        "body": (
+            "<p><strong>{{ employee_name }}</strong> ({{ designation }}, "
+            "{{ department }}) completes <strong>{{ years }}</strong> at work on "
+            "<strong>{{ anniversary_date }}</strong>, in {{ days_left }}.</p>"
+            "<p>Joined on {{ joined_on }}. There's time to plan a wish, a cake or "
+            "a gift.</p>"
+            '<p><a href="{{ dashboard_link }}">Open the HR dashboard</a></p>'
+        ),
+    },
+    "anniversary_today": {
+        "to": "hr",
+        "label": "Work anniversary today",
+        "when": "On the day, to HR",
+        "placeholders": TO_HR_ABOUT_ANNIVERSARY,
+        "subject": "🎉 {{ employee_name }} completes {{ years }} at work today",
+        "body": (
+            "<p><strong>{{ employee_name }}</strong> ({{ designation }}, "
+            "{{ department }}) completes <strong>{{ years }}</strong> at work "
+            "today. They joined on {{ joined_on }}.</p>"
+            "<p>Don't forget to wish them!</p>"
+            '<p><a href="{{ dashboard_link }}">Open the HR dashboard</a></p>'
+        ),
+    },
+    "anniversary_wish": {
+        "to": "employee",
+        "label": "Happy work anniversary",
+        "when": "On the day, to the employee (if switched on)",
+        "placeholders": ABOUT_ANNIVERSARY,
+        "subject": "🎉 Happy work anniversary, {{ first_name }}!",
+        "body": (
+            "<h2>🎉 Happy work anniversary, {{ first_name }}!</h2>"
+            "<p>Today you complete <strong>{{ years }}</strong> with "
+            "{{ company_name }}. Thank you for everything you bring to the team "
+            "since {{ joined_on }}.</p>"
+            "<p>Here's to many more!<br>{{ company_name }} HR</p>"
+        ),
+    },
 }
+
+
+# the emails that can have their own text per interview round
+PER_ROUND = ("applicant", "interviewer")
+# a new employee's first sign-in shows the celebration while this user default is set
+CELEBRATION_KEY = "hd_welcome_celebration"
 
 
 # --- settings ---
@@ -640,6 +739,55 @@ def time_text(when: datetime) -> str:
     return when.strftime("%I:%M %p").lstrip("0")
 
 
+# --- a new employee ---
+
+
+def welcomes(settings) -> bool:
+    """Whether a new employee's hub account comes with the Welcome onboard email: on, and
+    something can send it (else Frappe's own welcome email goes)."""
+    if not cint(settings.welcome_new_employees):
+        return False
+    return bool(
+        sender(settings)
+        or frappe.db.exists(
+            "Email Account", {"enable_outgoing": 1, "default_outgoing": 1}
+        )
+    )
+
+
+def welcome_new_employee(settings, user, job: str, division: str):
+    """Email `user`, a hub account made just now, the Welcome onboard email with the link to
+    set their password (`welcomes` said it goes). `division`: the hub company they join
+    (India), if any; the company they are welcomed to is the hub's brand."""
+    values = {
+        "first_name": user.first_name or "",
+        "employee_name": user.full_name or user.first_name or "",
+        "job": job,
+        "company_name": opening_of(None, None)["company"],
+        "division": division,
+        "login_email": user.email,
+        "hub_link": get_url("/helpdesk"),
+        "set_password_link": user.reset_password(),
+    }
+    send(settings, "welcome", [user.email], values)
+
+
+def keep_celebration(settings, user: str, job: str, division: str):
+    """The celebration `user` sees when they first sign in, if it is on."""
+    if cint(settings.celebrate_first_sign_in):
+        frappe.defaults.set_user_default(
+            CELEBRATION_KEY,
+            frappe.as_json(
+                {
+                    "job": job,
+                    "company": opening_of(None, None)["company"],
+                    "division": division,
+                }
+            ),
+            user,
+        )
+
+
 def sample_values(kind: str, interview_round: str | None = None) -> dict:
     """Made-up values, for a test email."""
     tomorrow = get_datetime(add_days(now_datetime(), 1)).replace(hour=10, minute=30)
@@ -659,5 +807,19 @@ def sample_values(kind: str, interview_round: str | None = None) -> dict:
         "interview_place": _("Online: {0}").format("https://meet.example.com/abc"),
         "previous_date": date_text(now_datetime()),
         "previous_time": time_text(tomorrow),
+        "first_name": "Asha",
+        "division": "India",
+        "employee_name": "Asha Rao",
+        "job": _("Graphic designer"),
+        "login_email": "asha@example.com",
+        "hub_link": get_url("/helpdesk"),
+        "set_password_link": get_url("/update-password?key=sample"),
+        "years": _("3 years"),
+        "department": _("Digital Marketing"),
+        "designation": _("Content Writer"),
+        "joined_on": date_text(get_datetime(add_days(now_datetime(), 7 - 3 * 365))),
+        "anniversary_date": date_text(get_datetime(add_days(now_datetime(), 7))),
+        "days_left": _("7 days"),
+        "dashboard_link": get_url("/helpdesk/reports/hr-dashboard"),
     }
     return {name: values[name] for name in EMAILS[kind]["placeholders"]}

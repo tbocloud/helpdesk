@@ -592,17 +592,23 @@ rules): "Omid Other (Sales) completes 2 years at work today: joined 16-12-2024."
 to the dashboard. `dedupe_key` `work-anniversary:<employee>:<year>` sends one per person a
 year, however often the job runs.
 
-**A week ahead** (asked for on 2026-12-18): each HR Manager (not HR Users) also gets one notice
-when an anniversary is up to seven days away (`SOON_DAYS`): "Omid Other (Sales) completes 2
-years at work in 7 days, on Fri 25 Dec: joined 25-12-2024.", once per employee and year
-(`work-anniversary-soon:<employee>:<year>`). It is sent from seven days before; a day the job
-missed still gets it within the week, with the days left.
+**Days ahead** (asked for on 2026-12-18; set in Settings → Recruitment emails since 2026-12-27,
+[recruitment-emails.md](recruitment-emails.md)): each HR Manager (not HR Users) also gets one
+notice when an anniversary is up to `remind_hr_days` away (7 by default, 0 for on the day only):
+"Omid Other (Sales) completes 2 years at work in 7 days, on Fri 25 Dec: joined 25-12-2024.",
+once per employee and year (`work-anniversary-soon:<employee>:<year>`). A day the job missed
+still gets it within those days, with the days left.
 
-**By email too** (asked for on 2026-12-18): both notices are also emailed, with the hub's
-reminder email (`HDNotification.send_reminder_email`: the message as the subject, a link to
-the dashboard), unless the person turned email notifications off. A notice goes by chat when
-HD Chat Settings is on and by email only when it is off, so with chat on the job emails it as
-well; with chat off the notice's own email is the one.
+**By email** (asked for on 2026-12-18): both notices are also emailed, unless the person turned
+email notifications off, with the editable wording "Work anniversary coming up" and "Work
+anniversary today" (`send_notice`, `recruitment_emails.send`): the employee's designation,
+department, the date, when they joined and a link to the dashboard. The HD Notification itself
+goes by chat only when HD Chat Settings is on and skips its own plain email, so each person gets
+one email. If no email account sends, the bell and chat notices still go and the error is logged.
+
+**The employee's wish** (2026-12-27, off by default): with "Wish the employee on the day" on, the
+employee gets "Happy work anniversary" on the day, once (`wish`), even when no one has an HR
+role.
 
 An anniversary is the joining day in a later year: none in the year someone joined; a 29
 February joiner's is 28 February in other years (`anniversary_on`).
@@ -615,7 +621,8 @@ February joiner's is 28 February in other years (`anniversary_on`).
 today's leave and logged time, upcoming leave, balances for people without leave, an
 employee without a hub account, employee leave with and without the ERP site, no salaries in the department rows,
 anniversaries (and the leap day and first-year rules), the notice once and only to HR
-people, the week-ahead notice once and only to HR Managers, both emailed with chat on, recruitment, payroll only with salary access, the appraisal cycle in progress,
+people, the week-ahead notice once and only to HR Managers, both emailed with chat on, the days
+ahead as set (and none at 0), the emails' own wording, the employee's wish once and only when on, recruitment, payroll only with salary access, the appraisal cycle in progress,
 leave waiting without reasons, a site without HRMS or access, reads through TBO Smart as
 the person, an older TBO Smart, the cache and Refresh, the roles; HR's work through TBO
 Smart as the person, a decision forgetting the parts, a stage list with the ERP address,

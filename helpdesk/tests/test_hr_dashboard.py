@@ -5,6 +5,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_years, get_first_day, getdate, today
 
+from helpdesk import recruitment_emails
 from helpdesk.api import hr_actions, hr_dashboard, hr_hiring, hr_leave, hr_offer_email
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError
@@ -14,6 +15,7 @@ from helpdesk.test_utils import (
     create_agent,
     enable_leads,
     hold_commits,
+    make_email_account,
     make_hd_leave,
     make_hr_data,
     make_hrms_journey_rows,
@@ -52,6 +54,11 @@ class TestHrDashboard(FrappeTestCase):
             frappe.cache.delete_value(hr_dashboard.cache_key(part, HR))
         frappe.cache.delete_value(hr_dashboard.salary_key_of(HR))
         self.today = getdate(today())
+        # Recruitment emails as a new site has them: HR Managers hear a week ahead
+        frappe.db.delete("Singles", {"doctype": recruitment_emails.SETTINGS})
+        frappe.clear_document_cache(
+            recruitment_emails.SETTINGS, recruitment_emails.SETTINGS
+        )
 
     def dashboard(self):
         return run_as_user(HR, hr_dashboard.get_dashboard)
@@ -549,10 +556,106 @@ class TestHrDashboard(FrappeTestCase):
         ) as sendmail:
             hr_dashboard.notify_work_anniversaries()
         mails = [c.kwargs for c in sendmail.call_args_list]
-        self.assertEqual([m["recipients"] for m in mails], [HR])
+        self.assertEqual([m["recipients"] for m in mails], [[HR]])
         self.assertIn(
             "Omid Other completes 2 years at work in 7 days", mails[0]["subject"]
         )
+
+    def anniversary_settings(self, **values):
+        # written whole: a partly written Single reads its other values as off
+        values = {"remind_hr_days": 7, "wish_employees": 0, **values}
+        frappe.db.set_single_value(recruitment_emails.SETTINGS, values)
+        frappe.clear_document_cache(
+            recruitment_emails.SETTINGS, recruitment_emails.SETTINGS
+        )
+
+    def anniversary_emails(self) -> list[dict]:
+        """What the anniversary job emails, run twice."""
+        make_email_account("hr-dash@example.com", default_outgoing=1)
+        with patch.object(hr_dashboard, "chat_is_on", return_value=False), patch(
+            "frappe.sendmail"
+        ) as sendmail:
+            hr_dashboard.notify_work_anniversaries()
+            hr_dashboard.notify_work_anniversaries()
+        return [c.kwargs for c in sendmail.call_args_list]
+
+    def omid(self, joined, **values):
+        return {
+            "name": "HR-EMP-OTHER",
+            "employee_name": "Omid Other",
+            "first_name": "Omid",
+            "department": "Sales",
+            "designation": "Sales Executive",
+            "date_of_joining": joined,
+            "status": "Active",
+            **values,
+        }
+
+    def test_hr_managers_hear_as_many_days_ahead_as_set(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        self.crm.employee_rows = [self.omid(add_days(add_years(self.today, -2), 12))]
+        self.anniversary_settings(remind_hr_days=14)
+        mails = self.anniversary_emails()
+        self.assertEqual([m["recipients"] for m in mails], [[HR]])
+        self.assertEqual(
+            mails[0]["subject"], "Omid Other completes 2 years at work in 12 days"
+        )
+        for text in ("Sales Executive", "Sales", "/helpdesk/reports/hr-dashboard"):
+            self.assertIn(text, mails[0]["message"])
+        # on the day only: nothing ahead
+        frappe.db.delete(
+            "HD Notification", {"dedupe_key": ("like", "work-anniversary%")}
+        )
+        self.anniversary_settings(remind_hr_days=0)
+        self.assertEqual(self.anniversary_emails(), [])
+
+    def test_the_anniversary_emails_follow_their_wording(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        self.crm.employee_rows = [self.omid(add_years(self.today, -3))]
+        self.anniversary_settings(
+            anniversary_today_subject="Cake for {{ first_name }}: {{ years }}!"
+        )
+        mails = self.anniversary_emails()
+        self.assertEqual([m["subject"] for m in mails], ["Cake for Omid: 3 years!"])
+
+    def test_the_employee_is_wished_on_the_day_when_switched_on(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        self.crm.employee_rows = [
+            self.omid(
+                add_years(self.today, -1),
+                company_email="omid@company.example",
+                prefered_email="omid.home@example.com",
+            ),
+            # a week away: wished on the day, not now
+            {
+                **self.omid(add_days(add_years(self.today, -2), 7)),
+                "name": "HR-EMP-LATER",
+                "company_email": "later@company.example",
+            },
+        ]
+        for key in ("HR-EMP-OTHER", "HR-EMP-LATER"):
+            for day in (self.today, add_days(self.today, 7)):
+                frappe.cache.delete_value(f"{hr_dashboard.WISH_PREFIX}:{key}:{day}")
+        self.assertNotIn(
+            ["omid.home@example.com"],
+            [m["recipients"] for m in self.anniversary_emails()],
+        )
+        frappe.db.delete(
+            "HD Notification", {"dedupe_key": ("like", "work-anniversary%")}
+        )
+        self.anniversary_settings(wish_employees=1)
+        wishes = [
+            m
+            for m in self.anniversary_emails()
+            if m["recipients"] == ["omid.home@example.com"]
+        ]
+        # once, however often the job runs
+        self.assertEqual(len(wishes), 1)
+        self.assertEqual(wishes[0]["subject"], "🎉 Happy work anniversary, Omid!")
+        self.assertIn("<strong>1 year</strong>", wishes[0]["message"])
 
     def test_no_notice_without_hr_people(self):
         self.crm.employee_rows = [

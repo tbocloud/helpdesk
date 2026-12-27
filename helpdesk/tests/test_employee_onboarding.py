@@ -6,6 +6,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from helpdesk import company_roles, divisions
+from helpdesk import recruitment_emails as emails
 from helpdesk.api import company_roles as roles_api
 from helpdesk.api import departments, employee_onboarding
 from helpdesk.api.hr_dashboard import ensure_roles
@@ -18,7 +19,9 @@ from helpdesk.test_utils import (
     delete_companies,
     hold_commits,
     make_division,
+    make_email_account,
     make_tasky_user,
+    run_as_user,
 )
 
 HR = "hr.onboarding@example.com"
@@ -48,6 +51,10 @@ class TestEmployeeOnboarding(FrappeTestCase):
         ensure_roles()
         delete_companies()
         frappe.db.delete("User Invitation", {"email": NEW})
+        # Recruitment emails as a new site has them: the welcome and the celebration on
+        frappe.db.delete("Singles", {"doctype": emails.SETTINGS})
+        frappe.clear_document_cache(emails.SETTINGS, emails.SETTINGS)
+        make_email_account("hr@onboarding.example", default_outgoing=1)
         make_tasky_user(HR, "Hana Hr", ("HR Manager",))
         make_tasky_user(HR_USER, "Uma User", ("HR User",))
         make_tasky_user(BOSS, "Bea Boss", ("Agent Manager",))
@@ -235,6 +242,81 @@ class TestEmployeeOnboarding(FrappeTestCase):
             frappe.ValidationError, "already has a hub account"
         ):
             employee_onboarding.create_hub_account("HR-EMP-1", "Nia")
+
+    def new_employee_emails(self, **create) -> list[dict]:
+        """The emails creating NEW's hub account sends, in IND as an ERP Employee unless
+        `create` says otherwise."""
+        self.microsoft()
+        create = {
+            "division": "IND",
+            "company_role": company_role_named("IND", "ERP team"),
+            **create,
+        }
+        with patch("frappe.sendmail") as sendmail:
+            employee_onboarding.create_hub_account("HR-EMP-1", "Nia", **create)
+        return [c.kwargs for c in sendmail.call_args_list]
+
+    def recruitment_settings(self, **values):
+        # written whole: a partly written Single reads its other checks as off
+        on = {"welcome_new_employees": 1, "celebrate_first_sign_in": 1}
+        frappe.db.set_single_value(emails.SETTINGS, {**on, **values})
+        frappe.clear_document_cache(emails.SETTINGS, emails.SETTINGS)
+
+    def test_a_new_employee_gets_one_welcome_with_everything_to_sign_in(self):
+        sent = self.new_employee_emails()
+        # one email: the welcome carries the link to set a password, Frappe's doesn't go
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["recipients"], [NEW])
+        brand = emails.opening_of(None, None)["company"]
+        self.assertEqual(sent[0]["subject"], f"🎉 Welcome to {brand}, Nia!")
+        message = sent[0]["message"]
+        for text in (
+            "<strong>ERP team</strong>",
+            frappe.utils.get_url("/helpdesk"),
+            "/update-password?key=",
+            f"<strong>{NEW}</strong>",
+        ):
+            self.assertIn(text, message)
+        self.assertNotIn("{{", message)
+
+    def test_the_welcome_follows_its_settings(self):
+        self.recruitment_settings(
+            welcome_subject="Hello {{ first_name }}, you are {{ job }}{{ division }}",
+            welcome_body="<p>{{ set_password_link }}</p>",
+        )
+        sent = self.new_employee_emails(
+            division=None, company_role=None, wall="DM Employee"
+        )
+        self.assertEqual(sent[0]["subject"], "Hello Nia, you are Digital team")
+        self.assertIn("/update-password?key=", sent[0]["message"])
+
+    def test_without_the_welcome_frappes_own_email_goes(self):
+        self.recruitment_settings(welcome_new_employees=0)
+        sent = self.new_employee_emails()
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn("🎉", sent[0]["subject"])
+        self.assertIn("/update-password?key=", str(sent[0]))
+
+    def test_the_first_sign_in_is_celebrated_once(self):
+        self.new_employee_emails()
+        self.assertEqual(
+            run_as_user(NEW, employee_onboarding.get_welcome),
+            {
+                "first_name": "Nia",
+                "job": "ERP team",
+                "company": emails.opening_of(None, None)["company"],
+                "division": "India",
+            },
+        )
+        run_as_user(NEW, employee_onboarding.dismiss_welcome)
+        self.assertIsNone(run_as_user(NEW, employee_onboarding.get_welcome))
+        # nobody else sees it
+        self.assertIsNone(run_as_user(ANN, employee_onboarding.get_welcome))
+
+    def test_no_celebration_when_it_is_off(self):
+        self.recruitment_settings(celebrate_first_sign_in=0)
+        self.new_employee_emails()
+        self.assertIsNone(run_as_user(NEW, employee_onboarding.get_welcome))
 
     def test_a_hub_account_in_no_company_starts_on_the_team_picked(self):
         self.microsoft()
