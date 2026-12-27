@@ -55,6 +55,7 @@ INTENTS = (
     "deploy_updates",
     "my_work",
     "memory",
+    "lookup",
     "help",
     "unclear",
 )
@@ -92,7 +93,7 @@ TICKET_RE = re.compile(r"(?:ticket\s*#?|#)\s*(\d{1,7})\b", re.I)
 
 INTENT_PROMPT = """You read one message that a TBO support engineer sent to TBO Copilot, the team's AI support
 engineer, in a chat. You decide what they want; you never act yourself. Answer with JSON only:
-{"intent": "question" | "approve" | "reject" | "change_request" | "new_work" | "waiting" | "snooze" | "build" | "fix" | "press_status" | "press_backup" | "press_action" | "press_download" | "press_job" | "repair_pause" | "repair_resume" | "report_problem" | "pull_request" | "deploy_updates" | "my_work" | "memory" | "help" | "unclear",
+{"intent": "question" | "approve" | "reject" | "change_request" | "new_work" | "waiting" | "snooze" | "build" | "fix" | "press_status" | "press_backup" | "press_action" | "press_download" | "press_job" | "repair_pause" | "repair_resume" | "report_problem" | "pull_request" | "deploy_updates" | "my_work" | "memory" | "lookup" | "help" | "unclear",
  "ticket": a ticket number they name, like "0312", or "",
  "task": a task they name, like "TASK-2026-00123", or "",
  "reason": for reject, change_request or repair_pause, their reason or the change they want, in their own words, or "",
@@ -131,6 +132,9 @@ pull_request: they ask about a GitHub pull request, by its link, its repository 
 deploy_updates: they ask what is new to deploy, or whether there are updates, for a site, bench group or app ("demo-tbo, app tbo desktop: any updates for deploy?"). Asking to deploy it is press_action.
 my_work: they ask what they are working on or what is pending for them across their tasks, pull requests and tickets ("what am I working on?"). waiting is only what waits for their decision.
 memory: they ask what Copilot remembers about them, or ask it to remember or forget something about them or how to answer them.
+lookup: they ask about, or want to make or change, any other record or figure in the system: tickets in general ("how many
+tickets are open?", "tickets of Alpha this week"), customers, projects, tasks of others, leads, leave, meetings; or a general
+question, a greeting or thanks. A question about one ticket or task is question.
 unclear: anything else, or when you are not sure.
 When they say "it" or "this fix", they mean the one fix waiting for them, when there is exactly one; for fix, the
 ticket of the last diagnosis they got. Otherwise "it" and "this" are the thing they talked about last (their
@@ -238,6 +242,7 @@ def history(user: str, channel: str, limit: int = 30) -> list[dict]:
             "text",
             "card",
             "action_status",
+            "rating",
             "creation",
         ],
         order_by="creation desc",
@@ -250,6 +255,7 @@ def history(user: str, channel: str, limit: int = 30) -> list[dict]:
             "text": row.text,
             "card": frappe.parse_json(row.card) if row.card else None,
             "status": row.action_status or None,
+            "rating": row.rating or None,
             "at": str(row.creation),
             "via": chats.get(row.chat) or channel,
         }
@@ -377,7 +383,11 @@ def receive(
                 guessed = talked[0]["ref"]
         if guessed:
             intent["ticket"] = guessed
-    replies = handle(user, channel, chat, intent, text, files or [])
+    page_ticket = _ticket_on_page(user, on_page)
+    replies = handle(
+        user, channel, chat, intent, text, files or [], memory, page_ticket
+    )
+    cost += intent.pop("lookup_cost", 0.0)
     # the replies that only ask which one, and the messages not understood, go on the board's list
     asked = [bool(reply.pop("asked", False)) for reply in replies]
     missed = None
@@ -646,6 +656,21 @@ def _earlier_line(m) -> str:
     return f"{who}: {words[:400]}" if words else ""
 
 
+def earlier_lines(chat) -> str:
+    """The chat's last messages, before the one being read (it is already recorded)."""
+    last = frappe.get_all(
+        MESSAGE,
+        filters={"chat": chat.name},
+        fields=["direction", "text", "card"],
+        order_by="creation desc",
+        limit=6,
+        start=1,
+    )
+    return "\n".join(
+        line for line in (_earlier_line(m) for m in reversed(last)) if line
+    )
+
+
 # a bare yes or no to what was just shown, even when the model reads it as nothing (round 4)
 APPROVE_RE = re.compile(
     r"^\s*(yes,?\s*)?(approve|approved|approve it|go ahead and approve)\s*[.!]*\s*$",
@@ -673,18 +698,7 @@ def read_intent(
         if item["kind"] != "fix"
     )
     listed = "\n".join(part for part in (listed, others) if part) or "- none"
-    last = frappe.get_all(
-        MESSAGE,
-        filters={"chat": chat.name},
-        fields=["direction", "text", "card"],
-        order_by="creation desc",
-        limit=6,
-        start=1,  # the message being read is already recorded
-    )
-    earlier = (
-        "\n".join(line for line in (_earlier_line(m) for m in reversed(last)) if line)
-        or "(none)"
-    )
+    earlier = earlier_lines(chat) or "(none)"
     note = "\nThey attached files to this message." if has_files else ""
     # the message is the last <<< >>> block; the memory never closes it early
     known = (
@@ -724,8 +738,39 @@ def read_intent(
     return intent, float(result.get("cost") or 0)
 
 
+def look_up(
+    user: str, channel: str, chat, intent: dict, text: str, memory: str, ticket
+) -> list[dict] | None:
+    """The answer from the site's own records (lookup.py); None when Copilot can't look here."""
+    from helpdesk.copilot import lookup
+
+    if not lookup.ready(user):
+        return None
+    reply, intent["lookup_cost"] = lookup.answer(
+        user, channel, chat, text, memory, earlier_lines(chat), ticket
+    )
+    # the reply is written already: colleague.personalize leaves it as it is
+    intent["intent"] = "lookup"
+    return [
+        reply
+        or text_card(
+            _(
+                "I could not find that just now. Please try again, or ask it another way."
+            ),
+            "warning",
+        )
+    ]
+
+
 def handle(
-    user: str, channel: str, chat, intent: dict, text: str, files: list[str]
+    user: str,
+    channel: str,
+    chat,
+    intent: dict,
+    text: str,
+    files: list[str],
+    memory: str = "",
+    page_ticket: str | None = None,
 ) -> list[dict]:
     kind = intent.get("intent")
     if intent.get("error"):
@@ -737,6 +782,11 @@ def handle(
                 "warning",
             )
         ]
+    if kind == "lookup":
+        found = look_up(user, channel, chat, intent, text, memory, page_ticket)
+        if found is not None:
+            return found
+        kind = intent["intent"] = "unclear"
     if kind == "help":
         return [help_card()]
     if kind == "report_problem":
@@ -784,6 +834,12 @@ def handle(
         "fix",
     ):
         run, approval, problem = resolve(user, intent, kind)
+        if kind == "question" and not run:
+            # Copilot never worked on it (or no ticket is named): the records may still answer
+            named = ticket_name(intent.get("ticket")) or page_ticket
+            found = look_up(user, channel, chat, intent, text, memory, named)
+            if found is not None:
+                return found
         if problem:
             return [problem]
         if kind == "build":
@@ -1136,6 +1192,9 @@ def help_card() -> dict:
     return card(
         _("What I can do"),
         [
+            _(
+                'Ask about any record you may see: "how many tickets are open for Alpha?", "who is on leave today?"'
+            ),
             _(
                 'Ask about a ticket or task: "what did Copilot change in TASK-2026-00123, and why?"'
             ),
@@ -2444,6 +2503,10 @@ def execute(user: str, channel: str, message) -> dict:
                 from helpdesk.copilot import colleague
 
                 result = colleague.take_pull(user, action)
+            elif kind == "record":
+                from helpdesk.copilot import lookup
+
+                result = lookup.apply(user, action)
             else:
                 frappe.throw(_("Unknown action"))
     except (frappe.PermissionError, frappe.ValidationError) as e:
