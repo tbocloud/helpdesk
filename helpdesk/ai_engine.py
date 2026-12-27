@@ -210,6 +210,13 @@ def get_client(layer="investigation"):
     cannot be driven through this SDK — callers that need tool-use sessions
     get a clear error instead of a confusing HTTP failure.
     """
+    if cint(get_hub_settings().get("gateway_for_all")):
+        # this client calls a provider directly, and the gateway is the only source of AI
+        frappe.throw(
+            _(
+                "This older investigation can't run: every AI call goes through the TBO AI gateway. Ask the Copilot worker to investigate the ticket instead."
+            )
+        )
     provider, base_url, api_key = get_provider_config(layer=layer)
 
     if provider == "OpenAI Compatible":
@@ -231,6 +238,8 @@ def get_client(layer="investigation"):
 ANTHROPIC_SLOT = "Anthropic-compatible"
 OPENAI_SLOT = "OpenAI"
 SLOTS = (OPENAI_SLOT, ANTHROPIC_SLOT)
+# through the gateway, a job without its own model tries these two, in order
+GATEWAY_MODELS = ("deepseek-flash", "qwen3.8-flash")
 # used when the OpenAI section's Base URL is left empty
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 # a slow answer counts as a failure, so the fallback can still answer
@@ -602,7 +611,7 @@ def job_chain(job: str | None = None, settings=None) -> list[AIProvider]:
 
 def section_chain(job: str | None, settings=None) -> list[AIProvider]:
     """The sections in the job's order, each with the job's model for it; sections without a
-    key are left out. Also the emergency path when the gateway can't be used (Phase 37)."""
+    key are left out. Not used while every call goes through the gateway."""
     settings = settings or get_hub_settings()
     providers = configured_providers(settings)
     models = job_models(job, settings)
@@ -617,7 +626,7 @@ def section_chain(job: str | None, settings=None) -> list[AIProvider]:
 
 def chain_models(job: str | None, settings=None) -> list[str]:
     """The models a purpose tries, in order, by name: its own model and backup (allowed ones),
-    else its sections' models in its order (sections with a key)."""
+    else the gateway's two models, or, without the gateway, its sections' models in its order."""
     settings = settings or get_hub_settings()
     if job in COMING_JOBS:
         return []
@@ -628,6 +637,10 @@ def chain_models(job: str | None, settings=None) -> list[str]:
         ]
     if job in OWN_MODEL_JOBS:
         return []
+    from helpdesk import ai_gateway
+
+    if ai_gateway.for_all(settings):
+        return list(GATEWAY_MODELS)
     return list(dict.fromkeys(p.model for p in section_chain(job, settings)))
 
 
@@ -1861,9 +1874,8 @@ def call_haiku(
     from helpdesk import ai_gateway
 
     if providers[0].slot == ai_gateway.SLOT and not ai_gateway.alive():
-        return _emergency(
-            system_prompt, user_message, ticket_name, job, images, models_of
-        )
+        _gateway_down()
+        raise AIProviderError(providers[0], "server", _("no answer from the gateway"))
     return _answer(
         providers,
         system_prompt,
@@ -1871,7 +1883,6 @@ def call_haiku(
         ticket_name,
         job,
         images,
-        models_of=models_of,
     )
 
 
@@ -1882,8 +1893,6 @@ def _answer(
     ticket_name,
     job,
     images,
-    emergency=False,
-    models_of=None,
 ):
     """The first provider that answers, in order; each failure is recorded and alerted."""
     ready = [provider for provider in providers if not circuit_open(provider)]
@@ -1917,10 +1926,10 @@ def _answer(
                 # the caller's time ran out, not the provider: nothing recorded, nobody alerted
                 raise TimeBudgetSpent(str(e)) from e
             error = e
-            if not emergency and gateway_unusable(e):
-                return _emergency(
-                    system_prompt, user_message, ticket_name, job, images, models_of
-                )
+            if gateway_unusable(e):
+                # the backup model is behind the same gateway, so it is not tried
+                _gateway_down()
+                raise
             record_failure(e, ready[index + 1] if index + 1 < len(ready) else None)
             if not e.fails_over:
                 raise
@@ -1942,20 +1951,13 @@ def _answer(
     raise error
 
 
-def _emergency(system_prompt, user_message, ticket_name, job, images, models_of=None):
-    """The gateway can't be used: TBO Support's sections answer with its own keys (the owner's
-    decision for Phase 37), and the managers are told once in 6 hours."""
+def _gateway_down():
+    """The gateway can't be used. It is the only source of AI, so nothing else is called: the
+    managers are told once in 6 hours, and the triages that failed run again when it answers."""
     from helpdesk import ai_gateway
 
-    chain = within_limits(section_chain(models_of or job))
-    ai_gateway.mark_down(emergency=bool(chain))
-    if not chain:
-        frappe.throw(
-            _("The TBO AI gateway is not answering, and no emergency key is set.")
-        )
-    return _answer(
-        chain, system_prompt, user_message, ticket_name, job, images, emergency=True
-    )
+    frappe.cache.set_value(OUTAGE_KEY, 1, expires_in_sec=STATUS_SECONDS)
+    ai_gateway.mark_down()
 
 
 def create_investigation_session(

@@ -364,13 +364,13 @@ class TestEverythingThroughTheGateway(ModelsCase):
             post.call_args.kwargs["headers"]["Authorization"], f"Bearer {GATEWAY_KEY}"
         )
         body = post.call_args.kwargs["json"]
-        self.assertEqual(body["model"], "gpt-test-model")
+        self.assertEqual(body["model"], "deepseek-flash")
         self.assertIn("max_tokens", body)
         self.assertEqual(body["response_format"], {"type": "json_object"})
         row = frappe.get_last_doc(LOG)
         self.assertEqual(
             (row.provider, row.model, row.status),
-            (self.gw.SLOT, "gpt-test-model", "Success"),
+            (self.gw.SLOT, "deepseek-flash", "Success"),
         )
 
     def test_the_backup_is_tried_through_the_gateway_too(self):
@@ -420,6 +420,37 @@ class TestEverythingThroughTheGateway(ModelsCase):
             self.assertFalse(self.gw.alive(fresh=True))
             self.assertFalse(self.gw.alive())
 
+    def test_nothing_else_is_called_when_the_gateway_is_down(self):
+        import requests
+
+        with patch("requests.get", side_effect=requests.ConnectionError("down")), patch(
+            "requests.post"
+        ) as post, patch("helpdesk.ai_engine.send_provider_alert") as alert:
+            self.gw.alive(fresh=True)
+            for _i in range(2):
+                with self.assertRaises(ai_engine.AIProviderError):
+                    ai_engine.call_haiku("Answer in JSON", "hello", job="triage")
+        post.assert_not_called()
+        self.assertEqual(alert.call_count, 1)
+        self.assertIn("waits until it answers", alert.call_args.args[0])
+
+    def test_a_gateway_that_stops_during_a_call_is_not_replaced(self):
+        import requests
+
+        gone = requests.ConnectionError("down")
+        with patch("requests.get", side_effect=gone), patch(
+            "requests.post", side_effect=gone
+        ) as post, patch("helpdesk.ai_engine.send_provider_alert"):
+            with self.assertRaises(ai_engine.AIProviderError):
+                ai_engine.call_haiku("Answer in JSON", "hello", job="triage")
+        self.assertEqual(
+            {c.args[0] for c in post.call_args_list}, {GATEWAY + "/v1/chat/completions"}
+        )
+
+    def test_the_older_investigation_never_calls_a_provider_directly(self):
+        with self.assertRaises(frappe.ValidationError):
+            ai_engine.get_client()
+
     def test_the_watch_tells_when_it_stops_and_when_it_answers_again(self):
         import requests
 
@@ -464,7 +495,7 @@ class TestEverythingThroughTheGateway(ModelsCase):
 
         self.assertEqual(
             [(e["section"], e["model"]) for e in entries],
-            [(self.gw.SLOT, "gpt-test-model"), (self.gw.SLOT, "kimi-k2.6")],
+            [(self.gw.SLOT, "deepseek-flash"), (self.gw.SLOT, "qwen3.8-flash")],
         )
 
     def test_the_usage_read_from_the_gateway_is_the_desktop_apps_only(self):

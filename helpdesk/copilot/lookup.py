@@ -105,12 +105,15 @@ def may_change() -> bool:
 
 
 def described(offered: dict) -> str:
-    return "\n".join(
-        f"- {name}: {' '.join(spec['description'].split())[:500]} "
-        f"Arguments: {json.dumps(spec['inputSchema'].get('properties') or {}, ensure_ascii=False)}"
-        f" Required: {', '.join(spec['inputSchema'].get('required') or []) or 'none'}"
-        for name, spec in offered.items()
-    )
+    return "\n".join(_line(name, spec) for name, spec in offered.items())
+
+
+def _line(name: str, spec: dict) -> str:
+    about = " ".join(spec["description"].split())[:500]
+    schema = spec["inputSchema"]
+    arguments = json.dumps(schema.get("properties") or {}, ensure_ascii=False)
+    required = ", ".join(schema.get("required") or []) or "none"
+    return f"- {name}: {about} Arguments: {arguments} Required: {required}"
 
 
 # --- answering -------------------------------------------------------------------------------------
@@ -165,7 +168,7 @@ def _work(user, channel, chat, text, memory, earlier, ticket, steps):
     work = ["\n\n".join(part for part in work if part)]
     cost, seen = 0.0, set()
     for turn in range(MAX_STEPS + 1):
-        last = turn == MAX_STEPS or sum(map(len, work)) > MAX_WORK
+        last = turn == MAX_STEPS or sum(len(part) for part in work) > MAX_WORK
         if last:
             work.append("No more tools: answer now, from what you have seen.")
         result = call_haiku(system, "\n\n".join(work), job="assistant")

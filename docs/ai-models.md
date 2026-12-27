@@ -12,11 +12,11 @@ It saves only when the gateway answers its health check and takes the key. The k
 To go back to a LiteLLM gateway, send its address and an empty `call_key`. TBO Support then makes its own key there, if TBO Desktop Settings holds that gateway's admin key.
 
 ## Which model a job uses
-`ai_jobs` in HDS Hub Settings: one row per job with `model` and `backup_model`. Both must be served by the gateway and ticked `listed` in HDS Model Pricing. The jobs are listed in `helpdesk/ai_engine.py`.
+`ai_jobs` in HDS Hub Settings: one row per job with `model` and `backup_model`. Both must be served by the gateway and ticked `listed` in HDS Model Pricing. The jobs are listed in `helpdesk/ai_engine.py`. A job without a row uses `deepseek-flash`, then `qwen3.8-flash`. OpenAI models are for voice only.
 
 ## When a call fails
 - The job's backup model is tried.
-- If the gateway itself is down, the emergency keys in HDS Hub Settings are used (`section_chain`), and the managers are told.
+- If the gateway itself is down, the AI waits. No provider is called directly. The managers are told once in 6 hours, and triages that failed run again when the gateway answers.
 - `helpdesk.ai_models.watch` runs hourly and alerts when a model fails too often or nears its monthly token limit.
 
 ## What is recorded
