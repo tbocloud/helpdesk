@@ -66,6 +66,7 @@ ABOUT_INTERVIEW = (
     "interview_round",
     "interview_date",
     "interview_time",
+    "interview_place",
 )
 ABOUT_INTERVIEWER = (
     "interviewer_name",
@@ -79,7 +80,8 @@ GREETING = "<p>Hello {{ applicant_name }},</p>"
 DETAILS = (
     "<p>Round: {{ interview_round }}<br>"
     "Date: <strong>{{ interview_date }}</strong><br>"
-    "Time: <strong>{{ interview_time }}</strong></p>"
+    "Time: <strong>{{ interview_time }}</strong><br>"
+    "Where: {{ interview_place }}</p>"
 )
 SIGNED = "<p>Regards,<br>{{ company_name }}</p>"
 CANT_COME = "<p>If you can't make it, please reply to this email.</p>"
@@ -504,6 +506,18 @@ def round_of(interview: dict) -> str:
     return interview.get("interview_round") or interview.get("interview_type") or ""
 
 
+def place_of(interview: dict) -> str:
+    """Where an interview is held, from TBO Smart's fields on it (an older TBO Smart, or an
+    interview made before them, says neither)."""
+    mode = interview.get("tbo_interview_mode")
+    if mode == "Online":
+        link = interview.get("tbo_meeting_link")
+        return _("Online: {0}").format(link) if link else _("Online")
+    if mode == "Offline":
+        return interview.get("tbo_interview_place") or _("At our office")
+    return _("to be confirmed")
+
+
 def is_cancelled(interview: dict) -> bool:
     return cint(interview.get("docstatus")) == 2 or interview.get("status") == CANCELLED
 
@@ -549,6 +563,7 @@ def send_letters(client, settings, letters: list[tuple], interview, starts, told
         "interview_round": round_of(interview),
         "interview_date": date_text(starts),
         "interview_time": time_text(starts),
+        "interview_place": place_of(interview),
         "interview_link": f"{client.base}/app/interview/{quote(interview['name'])}",
     }
     if told:
@@ -641,6 +656,7 @@ def sample_values(kind: str, interview_round: str | None = None) -> dict:
         "interview_link": get_url("/helpdesk/hr"),
         "interview_date": date_text(tomorrow),
         "interview_time": time_text(tomorrow),
+        "interview_place": _("Online: {0}").format("https://meet.example.com/abc"),
         "previous_date": date_text(now_datetime()),
         "previous_time": time_text(tomorrow),
     }

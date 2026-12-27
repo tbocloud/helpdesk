@@ -11,7 +11,7 @@
       :loading="search.loading"
       :disabled="disabled"
       :placeholder="placeholder ?? __('Search {0}', doctype)"
-      :empty-text="search.loading ? __('Searching…') : __('Nothing found')"
+      :empty-text="emptyText"
       open-on-focus
       @update:query="query = $event"
       @update:model-value="emit('update:modelValue', $event ?? '')"
@@ -30,6 +30,7 @@
 
 <script setup lang="ts">
 import { __ } from "@/translation";
+import { errorText } from "@/utils";
 import { watchDebounced } from "@vueuse/core";
 import { Combobox, createResource } from "frappe-ui";
 import { computed, ref, watch } from "vue";
@@ -61,6 +62,14 @@ const search = createResource({
   }),
   // a Dynamic Link has no doctype until its type field is picked
   auto: !!props.doctype,
+  // the list says it (emptyText), not a toast: a form searches for all its fields as it opens,
+  // also those of records the person may not read (an account)
+  onError: () => {},
+});
+const emptyText = computed(() => {
+  if (search.loading) return __("Searching…");
+  if (search.error) return errorText(search.error, __("Couldn't search."));
+  return __("Nothing found");
 });
 // a newer search drops the one still on its way, so a slow answer can't land last
 function research() {

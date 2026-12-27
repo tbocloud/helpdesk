@@ -1,0 +1,159 @@
+{
+	"actions": [],
+	"autoname": "field:job_offer",
+	"creation": "2026-12-27 12:00:00.000000",
+	"description": "The letter of a Job Offer on the ERP site: which one, whether it is ready to send, the emails it went in, and the applicant's link and answer (docs/hr-dashboard.md).",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"job_offer",
+		"offer_created",
+		"letter",
+		"ready",
+		"emails",
+		"link_section",
+		"link_token_hash",
+		"link_expires_on",
+		"link_sent_by",
+		"answer_section",
+		"answer",
+		"answered_on",
+		"answered_by",
+		"details_sent_on",
+		"details_sent_to",
+		"details_received_on"
+	],
+	"fields": [
+		{
+			"fieldname": "job_offer",
+			"fieldtype": "Data",
+			"label": "Job Offer",
+			"read_only": 1,
+			"reqd": 1,
+			"unique": 1,
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "offer_created",
+			"fieldtype": "Data",
+			"label": "Offer Created",
+			"read_only": 1,
+			"description": "When the offer was made on the ERP site, which gives a deleted offer's number to the next one."
+		},
+		{
+			"fieldname": "letter",
+			"fieldtype": "Select",
+			"label": "Letter",
+			"read_only": 1,
+			"options": "\nstandard\nsales",
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "ready",
+			"fieldtype": "Check",
+			"label": "Ready",
+			"read_only": 1,
+			"default": "0",
+			"in_list_view": 1,
+			"description": "Nobody can change the offer from the hub until it is reopened."
+		},
+		{
+			"fieldname": "emails",
+			"fieldtype": "Table",
+			"label": "Emails",
+			"read_only": 1,
+			"options": "HD Job Offer Email"
+		},
+		{
+			"fieldname": "link_section",
+			"fieldtype": "Section Break",
+			"label": "Applicant's link"
+		},
+		{
+			"fieldname": "link_token_hash",
+			"fieldtype": "Data",
+			"label": "Link token hash",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"search_index": 1
+		},
+		{
+			"fieldname": "link_expires_on",
+			"fieldtype": "Datetime",
+			"label": "Link expires on",
+			"read_only": 1
+		},
+		{
+			"fieldname": "link_sent_by",
+			"fieldtype": "Link",
+			"label": "Link sent by",
+			"read_only": 1,
+			"options": "User",
+			"description": "The ERP site takes the applicant's answer and details on this person's behalf."
+		},
+		{
+			"fieldname": "answer_section",
+			"fieldtype": "Section Break",
+			"label": "Answer and personal details"
+		},
+		{
+			"fieldname": "answer",
+			"fieldtype": "Select",
+			"label": "Answer",
+			"read_only": 1,
+			"options": "\nAccepted\nRejected"
+		},
+		{
+			"fieldname": "answered_on",
+			"fieldtype": "Datetime",
+			"label": "Answered on",
+			"read_only": 1
+		},
+		{
+			"fieldname": "answered_by",
+			"fieldtype": "Link",
+			"label": "Answer marked by",
+			"read_only": 1,
+			"options": "User",
+			"description": "Empty when the applicant answered on their page."
+		},
+		{
+			"fieldname": "details_sent_on",
+			"fieldtype": "Datetime",
+			"label": "Details link sent on",
+			"read_only": 1
+		},
+		{
+			"fieldname": "details_sent_to",
+			"fieldtype": "Data",
+			"label": "Details link sent to",
+			"read_only": 1
+		},
+		{
+			"fieldname": "details_received_on",
+			"fieldtype": "Datetime",
+			"label": "Details received on",
+			"read_only": 1,
+			"description": "The details themselves are on the ERP site only (TBO Joining Details)."
+		}
+	],
+	"in_create": 1,
+	"links": [],
+	"modified": "2026-12-27 14:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Job Offer Letter",
+	"naming_rule": "By fieldname",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"read": 1,
+			"role": "System Manager",
+			"delete": 1
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}
