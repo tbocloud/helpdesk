@@ -25,7 +25,9 @@
 		"action_approval",
 		"files",
 		"teams_activity",
-		"cost_usd"
+		"cost_usd",
+		"rating",
+		"rating_note"
 	],
 	"fields": [
 		{
@@ -165,10 +167,24 @@
 			"fieldtype": "Currency",
 			"label": "AI cost (USD)",
 			"read_only": 1
+		},
+		{
+			"fieldname": "rating",
+			"fieldtype": "Select",
+			"in_standard_filter": 1,
+			"label": "Rating",
+			"options": "\nGood\nWrong",
+			"read_only": 1
+		},
+		{
+			"fieldname": "rating_note",
+			"fieldtype": "Small Text",
+			"label": "What was wrong",
+			"read_only": 1
 		}
 	],
 	"links": [],
-	"modified": "2026-12-08 12:00:00.000000",
+	"modified": "2026-12-27 09:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HDS Copilot Chat Message",
