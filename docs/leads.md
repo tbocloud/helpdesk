@@ -1828,6 +1828,8 @@ lost, reason filled in), and keeps each lead's **last call result**
 (`hub-leads-api.md` §2.16; the ERP site moves the stage, the hub only shows it).
 
 - **Stage picker** (Move stage on the lead page) lists them from `get_options` like any stage.
+  The dialog is wide, with the stages in three columns (two on a small tablet, one on a phone),
+  so the whole list, the note and the button fit without a long scroll.
   The call stages carry an icon next to the label and the colour the ERP site gives them
   (`stageTone`/`stageIcon` in `leads.ts`): Not Responding warning, Not Interested danger, Wrong
   Number neutral. Setting Not Interested or Wrong Number needs no reason.
