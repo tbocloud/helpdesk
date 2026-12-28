@@ -6,9 +6,10 @@ same through Settings → Agents, Invite Agents and Divisions."""
 import frappe
 from frappe import _
 
+from helpdesk import recruitment_emails
 from helpdesk.api.departments import WALL_ROLES, give_wall
 from helpdesk.api.hr_actions import get_m365_account
-from helpdesk.company_roles import ROLE, erp_sales_role, role_permissions
+from helpdesk.company_roles import ROLE, TEAMS, erp_sales_role, role_permissions
 from helpdesk.divisions import DIVISION, EMPLOYEE, log_activity, user_divisions
 from helpdesk.helpdesk.hooks.user_invitation import create_agent, join_company
 from helpdesk.overrides.user_invitation import AGENT_INVITE_ROLES
@@ -246,10 +247,11 @@ def create_hub_account(
     company_role: str | None = None,
 ) -> dict:
     """Make the employee's hub account now, as an Agent who starts in `division` with
-    `company_role`, or with the team `wall`: {user, erp_problems}, the second what the
-    ERP site couldn't give for the role (a sales role needs a user there). Its email is
-    their Microsoft 365 account's, read from the ERP site, never typed; that account's
-    license must be assigned, so its mailbox gets Frappe's email to set the password."""
+        `company_role`, or with the team `wall`: {user, erp_problems}, the second what the
+        ERP site couldn't give for the role (a sales role needs a user there). Its email is
+        their Microsoft 365 account's, read from the ERP site, never typed; that account's
+        license must be assigned, so its mailbox gets the email to set the password: the
+    Welcome onboard email (Settings → Recruitment emails) or, with that off, Frappe's own."""
     require_onboard()
     wall = checked_wall(wall, division, company_role)
     first_name = (first_name or "").strip()
@@ -259,6 +261,8 @@ def create_hub_account(
     state = invite_state(email)
     if state != "invited":
         frappe.throw(not_creatable_message(state, email))
+    settings = frappe.get_cached_doc(recruitment_emails.SETTINGS)
+    welcomed = recruitment_emails.welcomes(settings)
     user = frappe.get_doc(
         doctype="User",
         email=email,
@@ -266,7 +270,8 @@ def create_hub_account(
         last_name=(last_name or "").strip() or None,
         mobile_no=(mobile or "").strip() or None,
         user_type="System User",
-        send_welcome_email=1,
+        # the Welcome onboard email carries the link to set a password instead
+        send_welcome_email=0 if welcomed else 1,
         roles=[{"role": role} for role in AGENT_INVITE_ROLES],
     )
     # HR holds no right to make users; require_onboard checked them, as for an invite
@@ -277,8 +282,42 @@ def create_hub_account(
         erp_problems = join_company(email, division, company_role or EMPLOYEE)
     elif wall:
         give_wall(email, wall)
+    job = job_of(division, company_role, wall)
+    where = division and frappe.db.get_value(DIVISION, division, "division_name")
+    if welcomed:
+        recruitment_emails.welcome_new_employee(settings, user, job, where or "")
+    recruitment_emails.keep_celebration(settings, email, job, where or "")
     log_activity(_("Made the hub account of {0}").format(email), division)
     return {"user": email, "erp_problems": erp_problems}
+
+
+def job_of(division: str | None, company_role: str | None, wall: str | None) -> str:
+    """What a new employee is told they join as: their company role, or in no company their
+    team (an Employee without one)."""
+    if division:
+        return (
+            company_role and frappe.db.get_value(ROLE, company_role, "role_name")
+        ) or _("Employee")
+    team = {role: label for role, label, _help in TEAMS}.get(wall or "")
+    return _(team) if wall and team else _("Employee")
+
+
+@frappe.whitelist()
+def get_welcome() -> dict | None:
+    """The celebration the person signed in sees once, after HR made their account:
+    {first_name, job, company, division}, or None."""
+    saved = frappe.defaults.get_user_default(recruitment_emails.CELEBRATION_KEY)
+    if not saved:
+        return None
+    return {
+        **frappe.parse_json(saved),
+        "first_name": frappe.db.get_value("User", frappe.session.user, "first_name"),
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+def dismiss_welcome():
+    frappe.defaults.clear_user_default(recruitment_emails.CELEBRATION_KEY)
 
 
 def microsoft_email(employee: str) -> str:

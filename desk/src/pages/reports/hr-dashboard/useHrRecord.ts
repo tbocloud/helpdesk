@@ -70,6 +70,21 @@ export function useHrRecord(opened: () => Opened) {
   const changed = computed(
     () => !!answer.value && JSON.stringify(doc.value) !== kept.value
   );
+  /** the person may change it now: a draft, or a submitted record's fields that allow it */
+  const editable = computed(() => {
+    const can = answer.value?.permissions;
+    const docstatus = Number(doc.value.docstatus ?? 0);
+    return (
+      !!can &&
+      ((docstatus === 0 && can.save) || (docstatus === 1 && can.update))
+    );
+  });
+  /** the form's fields, whichever tab they are on */
+  const fields = computed(() =>
+    (answer.value?.tabs ?? []).flatMap((t) =>
+      t.sections.flatMap((s) => s.columns.flat())
+    )
+  );
   const missing = computed(() =>
     answer.value ? missingFields(answer.value, doc.value) : []
   );
@@ -91,6 +106,20 @@ export function useHrRecord(opened: () => Opened) {
       })) as RecordAnswer;
     } catch {
       return null;
+    }
+  }
+
+  /** Save the record with these values; the page keeps its own when they are refused. */
+  async function saveValues(values: Doc) {
+    error.value = "";
+    try {
+      await saving.submit({
+        doc: JSON.stringify({ ...doc.value, ...values }),
+        action: "Save",
+      });
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -145,8 +174,11 @@ export function useHrRecord(opened: () => Opened) {
     run,
     isNew,
     changed,
+    editable,
+    fields,
     missing,
     save,
+    saveValues,
     act,
   };
 }

@@ -7,26 +7,35 @@ account.
   its application form. Page: `helpdesk/www/careers.py` and `careers.html` (on
   `portal_base.html`, light and dark, phone first). API: `helpdesk/api/careers.py`.
 - **Look**: teambackoffice.com's, not the hub's, as visitors come from that website: black page
-  with an orange glow, two guide lines, Marcellus capitals, Outfit text, `#fb991c`, its header
-  and footer links, and its contact form's underlined fields and round Send button. This is on
-  purpose outside `ui-guidelines.md` §8 (owner, 2026-12-26). It is dark only. The logo is a
-  copy from the website, in `helpdesk/public/careers/`; its menu is repeated in `careers.html`,
-  so a page renamed there needs changing here.
-- **The list is plain on purpose** (owner, 2026-12-26): a "Job openings" heading and the jobs
-  right under it, without a photo or a large headline.
+  with an orange glow, two guide lines, Marcellus capitals, Outfit text, `#fb991c` and its
+  header menu. This is on purpose outside `ui-guidelines.md` §8 (owner, 2026-12-26). It is dark
+  only. The logo is a copy from the website, in `helpdesk/public/careers/`; its menu is repeated
+  in `careers.html`, so a page renamed there needs changing here. The footer is one line: the
+  company, terms and privacy.
+- **The list** (owner's mockup, 2026-12-27, replacing the plain list): a headline with a drawing,
+  the open roles, "How to apply" in three steps, and a link to the website's contact page. With
+  no open roles only the headline shows, saying so. "Full-time roles" shows only while every
+  open role is Full-time.
+- **Each role** shows an icon picked from its title (`ICONS` in `www/careers.py`, a briefcase
+  when no word matches), the first real paragraph of its description cut to 160 characters
+  (`summary_text`), its facts, and "Closes in N days" in its last week. "Apply now" opens the
+  role at its form; "View details" opens it at the top.
 - **The website's Career links** (About → Career, the footer and `/career`) open this page. They
   are in the website's own repository, `teambackoffice/teambackoffice-website`; this page's
   menu repeats About → Career, so the two read as one site.
-- On a wide screen the form sits beside the description; on a phone it is below, with an Apply
-  button at the top. The CV box takes a click or a dropped file. What the browser checks (name,
-  email, CV) is said beside its field, the server's answers beside the Send button.
+- On a wide screen the form sits beside the description; on a phone it is below, and an Apply
+  bar stays at the bottom until the form is on screen. The CV box takes a click or a dropped
+  file, and says at once when it isn't a PDF or Word file or is over 5 MB. What the browser
+  checks (name, email, CV) is said beside its field, the server's answers under the Send button.
 - **HR decides what shows** on the Job Opening itself (HR → Recruitment → Job Opening):
   "Publish on website" with status Open puts it on the site, and "Publish Salary Range" adds
   its salary. Closing it, unticking the box or passing "Closes On" takes it off. There is
-  nothing to set in the hub. A published opening's ⋯ menu has "View on the careers site".
+  nothing to set in the hub. A published opening's page in the hub shows its address
+  here as "Website link", in place of the ERP site's own Route, and its ⋯ menu has "View on the
+  careers site" (`hrRecord.ts` `careersUrl`; owner, 2026-12-26).
 - **Only public fields leave the hub** (`public_opening`): title, company, department (without
-  the company's abbreviation), location, employment type, description (sanitized), salary when
-  published, and the two dates. Never vacancies, staffing plans or applicants.
+  the company's abbreviation), location, employment type, description (sanitized) and its
+  summary, salary when published, and the two dates. Never vacancies, staffing plans or applicants.
 - **ERP access**: visitors aren't signed in, so the hub uses its own connection (HD CRM
   Settings). Its API user needs to read Job Opening and Job Applicant Source, and to create and
   write Job Applicant. No TBO Smart change is needed.

@@ -1,0 +1,131 @@
+<template>
+  <!-- the email a job offer's letter goes in, or the one that asks for personal details -->
+  <Dialog
+    v-model:open="open"
+    :title="details ? __('Send details link') : __('Send job offer')"
+  >
+    <form
+      :id="formId"
+      class="flex flex-col gap-4"
+      novalidate
+      @submit.prevent="send"
+    >
+      <FormControl
+        v-model="email.to"
+        type="email"
+        :label="__('To')"
+        :description="__('Separate more than one address with commas.')"
+        required
+      />
+      <FormControl
+        v-model="email.subject"
+        type="text"
+        maxlength="140"
+        :label="__('Subject')"
+        required
+      />
+      <FormControl
+        v-model="email.message"
+        type="textarea"
+        :rows="9"
+        :label="__('Message')"
+        required
+      />
+      <p class="flex items-center gap-2 text-p-sm text-ink-gray-7">
+        <component
+          :is="details ? LucideLink : LucidePaperclip"
+          class="size-4 shrink-0"
+          aria-hidden="true"
+        />
+        {{
+          details
+            ? __(
+                "The link to the form is added under your message. It works for 30 days and replaces any sent before."
+              )
+            : __(
+                "The offer letter goes with it as a PDF, and a link to accept or decline is added under your message."
+              )
+        }}
+      </p>
+      <p
+        v-if="submits"
+        class="rounded-lg bg-surface-gray-2 px-3 py-2 text-p-sm text-ink-gray-7"
+      >
+        {{
+          __(
+            "Sending submits the job offer on the ERP site. After that only its status can change."
+          )
+        }}
+      </p>
+      <p
+        v-if="sending.error"
+        class="rounded-lg bg-danger-soft px-3 py-2.5 text-p-sm text-danger"
+        role="alert"
+      >
+        {{ errorText(sending.error, __("Couldn't send the email.")) }}
+      </p>
+    </form>
+    <template #actions>
+      <div class="flex justify-end gap-2">
+        <Button :label="__('Cancel')" @click="open = false" />
+        <Button
+          variant="solid"
+          type="submit"
+          :form="formId"
+          :label="__('Send')"
+          :loading="sending.loading"
+          :disabled="!complete"
+        />
+      </div>
+    </template>
+  </Dialog>
+</template>
+
+<script setup lang="ts">
+import { __ } from "@/translation";
+import { errorText } from "@/utils";
+import { Button, createResource, Dialog, FormControl, toast } from "frappe-ui";
+import { computed, reactive, useId } from "vue";
+import LucideLink from "~icons/lucide/link";
+import LucidePaperclip from "~icons/lucide/paperclip";
+import type { EmailDraft } from "./hrOffer";
+
+const props = defineProps<{
+  name: string;
+  /** what the email starts with */
+  draft: EmailDraft;
+  /** the offer is a draft still, which sending submits */
+  submits?: boolean;
+  /** send the link to fill in personal details, not the offer */
+  details?: boolean;
+}>();
+const emit = defineEmits<{ (e: "sent"): void; (e: "refused"): void }>();
+const open = defineModel<boolean>("open", { required: true });
+
+const formId = `hr-send-offer-${useId()}`;
+const email = reactive({ ...props.draft });
+const complete = computed(() =>
+  Object.values(email).every((value) => value.trim())
+);
+
+const sending = createResource({
+  url: `helpdesk.api.hr_offer_email.${
+    props.details ? "send_details_link" : "send_offer"
+  }`,
+  onSuccess() {
+    toast.success(
+      props.details
+        ? __("Details link sent to {0}", email.to)
+        : __("Job offer sent to {0}", email.to)
+    );
+    open.value = false;
+    emit("sent");
+  },
+  // it may have been submitted before the rest was refused
+  onError: () => emit("refused"),
+});
+function send() {
+  if (complete.value && !sending.loading)
+    sending.submit({ name: props.name, ...email }).catch(() => {});
+}
+</script>

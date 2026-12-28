@@ -14,6 +14,9 @@ from helpdesk.integrations.crm import leads
 from helpdesk.integrations.crm.client import CRMClient
 from helpdesk.patches.v16_0_3 import company_job_roles as job_roles_patch
 from helpdesk.patches.v16_0_3 import company_role_actions_everywhere as actions_patch
+from helpdesk.patches.v16_0_3 import (
+    company_role_names_match_job_roles as role_names_patch,
+)
 from helpdesk.tasky import api as tasky_api
 from helpdesk.tasky import permissions
 from helpdesk.test_utils import FakeCRM
@@ -524,28 +527,28 @@ class TestRoleLimits(CompanyRolesCase):
 
     def test_a_page_switched_off_says_so(self):
         with patch("helpdesk.company_role_limits.leads_on", return_value=False):
-            limits = roles_api.check_role("IND", {"leads": {"open": 1}})
+            limits = roles_api.check_role("IND", {"leads": {"open": 1}})["limits"]
         self.assertEqual(limits["leads"]["kind"], "off")
         with patch("helpdesk.company_role_limits.leads_on", return_value=True):
-            limits = roles_api.check_role("IND", {"leads": {"open": 1}})
+            limits = roles_api.check_role("IND", {"leads": {"open": 1}})["limits"]
         self.assertNotIn("leads", limits)
         self.assertEqual(limits["weekly-lead-report"]["kind"], "off")
 
     def test_another_tick_lifts_a_need(self):
         with patch("helpdesk.company_role_limits.leads_on", return_value=True):
             ticks = {"expenses": {"open": 1}, "my-work": {"open": 1}}
-            limits = roles_api.check_role("IND", ticks)
+            limits = roles_api.check_role("IND", ticks)["limits"]
             self.assertIn("Tick Leads", limits["expenses"]["reason"])
             self.assertIn("Tick Projects", limits["my-work"]["reason"])
             ticks |= {"leads": {"open": 1}, "projects": {"open": 1}}
-            limits = roles_api.check_role("IND", ticks)
+            limits = roles_api.check_role("IND", ticks)["limits"]
         self.assertNotIn("expenses", limits)
         self.assertNotIn("my-work", limits)
 
     def test_no_team_keeps_a_ticked_page_out(self):
         limits = roles_api.check_role(
             "IND", {"content-calendar": {"open": 1}}, team="Sales Employee"
-        )
+        )["limits"]
         for feature in ("content-calendar", "tickets", "templates"):
             self.assertNotIn(feature, limits)
 
@@ -608,6 +611,48 @@ class TestJobRoles(CompanyRolesCase):
                 preset,
             )
 
+    def test_a_ready_made_role_has_the_name_of_the_job_role_it_gives(self):
+        names = {preset: name for preset, name, _description in company_roles.PRESETS}
+        for job_role in company_roles.JOB_ROLES:
+            self.assertEqual(names[job_role], job_role)
+
+    def test_the_page_says_what_a_role_gives_on_both_sites(self):
+        gives = {
+            r["role_name"]: r["gives"] for r in roles_api.get_roles("IND")["roles"]
+        }
+        self.assertEqual(gives["DM Employee"], {"hub": ["DM Employee"], "erp": None})
+        self.assertEqual(gives["Sales User"], {"hub": [], "erp": "Sales User"})
+        self.assertEqual(gives["Company Admin"], {"hub": [], "erp": "Sales Manager"})
+        # as it is edited, before it is saved
+        ticks = {"leads": {"open": 1, "scope": "own"}, "sales-team": {"open": 1}}
+        self.assertEqual(
+            roles_api.check_role("IND", ticks)["gives"],
+            {"hub": ["Sales Head"], "erp": "Sales User"},
+        )
+
+    def test_the_patch_renames_only_untouched_ready_made_roles(self):
+        def rename(role, name):
+            frappe.db.set_value(company_roles.ROLE, role, "role_name", name)
+
+        def name_of(role):
+            return frappe.db.get_value(company_roles.ROLE, role, "role_name")
+
+        digital = role_named("IND", "DM Employee")
+        writer = role_named("IND", "Content Team")
+        erp = role_named("IND", "ERP Employee")
+        erp_ksa = role_named("KSA", "ERP Employee")
+        rename(digital, "Digital team")
+        rename(writer, "Our writers")
+        rename(erp, "ERP team")
+        rename(erp_ksa, "ERP team")
+        # India has another role with the new name
+        rename(role_named("IND", "Sales Head"), "ERP Employee")
+        role_names_patch.execute()
+        self.assertEqual(name_of(digital), "DM Employee")
+        self.assertEqual(name_of(writer), "Our writers")
+        self.assertEqual(name_of(erp), "ERP team")
+        self.assertEqual(name_of(erp_ksa), "ERP Employee")
+
     def test_the_ticks_and_team_decide_the_job_roles(self):
         job = company_roles.job_roles
         opened = {"open": 1}
@@ -634,7 +679,7 @@ class TestJobRoles(CompanyRolesCase):
         self.assertEqual(job({"sales-team": opened}, is_super=True), set())
 
     def test_a_job_role_comes_and_goes_with_the_company_role(self):
-        self.put_ann_on("Digital team")
+        self.put_ann_on("DM Employee")
         self.assertEqual(self.job_roles_of(ANN), {content_team.DM_EMPLOYEE_ROLE})
         self.put_ann_on("Employee")
         self.assertEqual(self.job_roles_of(ANN), set())
@@ -742,9 +787,11 @@ class TestJobRoles(CompanyRolesCase):
         with self.assertRaises(frappe.ValidationError):
             employee_onboarding.check_invite_role("IND", role_named("KSA", "Employee"))
         india = frappe.get_doc(divisions.DIVISION, "IND")
-        self.assertTrue(india.add_member(BOB, role_named("IND", "ERP team")))
+        self.assertTrue(india.add_member(BOB, role_named("IND", "ERP Employee")))
         india.save()
-        self.assertEqual(member("IND", BOB).company_role, role_named("IND", "ERP team"))
+        self.assertEqual(
+            member("IND", BOB).company_role, role_named("IND", "ERP Employee")
+        )
         self.assertEqual(self.job_roles_of(BOB), {content_team.ERP_EMPLOYEE_ROLE})
 
 
@@ -762,7 +809,7 @@ class TestBringingJobRolesIn(CompanyRolesCase):
         self.give(ANN, content_team.DM_EMPLOYEE_ROLE)
         job_roles_patch.move_member(ANN)
         self.assertEqual(
-            member("IND", ANN).company_role, role_named("IND", "Digital team")
+            member("IND", ANN).company_role, role_named("IND", "DM Employee")
         )
 
     def test_someone_with_several_gets_a_copy_of_their_role(self):

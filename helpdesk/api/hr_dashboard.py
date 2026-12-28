@@ -10,6 +10,9 @@ from datetime import date
 
 import frappe
 from frappe import _
+from frappe.desk.doctype.notification_settings.notification_settings import (
+    is_email_notifications_enabled,
+)
 from frappe.utils import (
     add_days,
     add_months,
@@ -22,6 +25,7 @@ from frappe.utils import (
     nowdate,
 )
 
+from helpdesk import recruitment_emails
 from helpdesk.api import hr_steps
 from helpdesk.api.careers import forget_openings
 from helpdesk.api.hr_report import (
@@ -38,10 +42,16 @@ from helpdesk.api.hr_report import (
     usable,
 )
 from helpdesk.api.performance import sees_everyone, visible_employees
+from helpdesk.chat_notifications import helpdesk_url
 from helpdesk.chat_notifications import is_enabled as chat_is_on
 from helpdesk.divisions import active_company, crm_client
 from helpdesk.integrations.crm.client import CRMClient, CRMError
-from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError, call
+from helpdesk.integrations.crm.leads import (
+    HR_API,
+    LeadsError,
+    LeadsNotDeployedError,
+    call,
+)
 from helpdesk.team_dashboard import logged_hours
 from helpdesk.work_calendar import is_half_day
 from helpdesk.work_hours import max_hours
@@ -55,16 +65,13 @@ UPCOMING_DAYS = 30
 CACHE_SECONDS = 300
 NOTICE_PREFIX = "work-anniversary"
 SOON_PREFIX = "work-anniversary-soon"
-# HR Managers hear of an anniversary this many days ahead
-SOON_DAYS = 7
+WISH_PREFIX = "work-anniversary-wish"
 DASHBOARD_LINK = "/reports/hr-dashboard"
 LEVELS = ("Excellent", "Good", "Average", "Needs improvement")
 # a goal in one of these is no longer being worked on
 OPEN_GOAL_DONE = ("Completed", "Archived", "Closed")
 # pay periods on the payroll card's chart
 PAY_PERIODS = 6
-# TBO Smart's HR API on the ERP site (its docs/hub-leads-api.md §2.39)
-HR_API = "tbo_smart.api.hub_hr"
 
 
 # --- the dashboard ------------------------------------------------------------------
@@ -456,6 +463,11 @@ def anniversary_rows(employees: list[dict], today, within: int) -> list[dict]:
                 "employee": e.get("employee") or e.get("name"),
                 "user": e.get("user") or e.get("user_id"),
                 "name": e.get("employee_name") or e.get("employee") or e.get("name"),
+                "first_name": e.get("first_name"),
+                # where the employee's own wish goes (`wish`)
+                "email": e.get("prefered_email")
+                or e.get("company_email")
+                or e.get("user_id"),
                 "department": e.get("department"),
                 "designation": e.get("designation"),
                 "date_of_joining": str(getdate(e["date_of_joining"])),
@@ -512,15 +524,18 @@ def hr_users(roles: tuple = HR_ROLES) -> list[str]:
 
 def notify_work_anniversaries():
     """Daily: each HR person gets a notice (the bell, and their phone with push on) for
-    every employee whose work anniversary is today, and each HR Manager one SOON_DAYS
-    ahead (asked for on 2026-12-18), so there is time to plan. Joining dates are the ERP
-    site's Employee records, read through the CRM connection as the leave sync reads
-    them."""
+    every employee whose work anniversary is today, and each HR Manager one some days
+    ahead (Settings → Recruitment emails, a week unless changed; asked for on 2026-12-18
+    and 2026-12-27), so there is time to plan; both are emailed with the wording set
+    there. The employee can be wished on the day too, when that is switched on. Joining
+    dates are the ERP site's Employee records, read through the CRM connection as the
+    leave sync reads them."""
     if not frappe.db.get_single_value("HD CRM Settings", "enabled"):
         return
+    settings = frappe.get_doc(recruitment_emails.SETTINGS)
     recipients = hr_users()
     managers = hr_users(("HR Manager",))
-    if not recipients:
+    if not (recipients or cint(settings.wish_employees)):
         return
     try:
         employees = CRMClient.from_settings().get_list(
@@ -528,7 +543,10 @@ def notify_work_anniversaries():
             [
                 "name",
                 "employee_name",
+                "first_name",
                 "user_id",
+                "company_email",
+                "prefered_email",
                 "department",
                 "designation",
                 "date_of_joining",
@@ -539,24 +557,27 @@ def notify_work_anniversaries():
         frappe.log_error(f"Work anniversaries: {e}", "HR dashboard")
         return
     today = getdate(nowdate())
-    for row in anniversary_rows(employees, today, SOON_DAYS):
+    ahead = cint(settings.remind_hr_days)
+    for row in anniversary_rows(employees, today, ahead):
         if row["in_days"] == 0:
             for user in recipients:
-                send_notice(user, row, NOTICE_PREFIX)
+                send_notice(user, row, NOTICE_PREFIX, settings)
+            wish(row, settings)
         else:
-            # within the week: a day the job missed still gets its notice, once
+            # within the days ahead: a day the job missed still gets its notice, once
             for user in managers:
-                send_notice(user, row, SOON_PREFIX)
+                send_notice(user, row, SOON_PREFIX, settings)
 
 
-def send_notice(user: str, row: dict, prefix: str):
-    """One notice a year per person and anniversary: today's (NOTICE_PREFIX) or the week
-    ahead's (SOON_PREFIX), in the bell and on the phone, and by email."""
+def send_notice(user: str, row: dict, prefix: str, settings):
+    """One notice a year per person and anniversary: today's (NOTICE_PREFIX) or the days
+    ahead's (SOON_PREFIX), in the bell, by chat when it is on and on the phone, and by
+    email with the wording of Settings → Recruitment emails."""
     key = f"{prefix}:{row['employee']}:{getdate(row['date']).year}"
     if frappe.db.exists("HD Notification", {"user_to": user, "dedupe_key": key}):
         return
     where = f" ({row['department']})" if row.get("department") else ""
-    years = _("1 year") if row["years"] == 1 else _("{0} years").format(row["years"])
+    years = years_text(row["years"])
     joined = frappe.format(row["date_of_joining"], "Date")
     if prefix == NOTICE_PREFIX:
         message = _("{0}{1} completes {2} at work today: joined {3}.").format(
@@ -567,11 +588,12 @@ def send_notice(user: str, row: dict, prefix: str):
             row["name"],
             where,
             years,
-            _("1 day") if row["in_days"] == 1 else _("{0} days").format(row["in_days"]),
+            days_text(row["in_days"]),
             getdate(row["date"]).strftime("%a %d %b"),
             joined,
         )
-    # the Employee is the ERP site's, so its name isn't checked against the hub's
+    # the Employee is the ERP site's, so its name isn't checked against the hub's; its
+    # email is the one below, so the notice's own goes only as a chat message
     notice = new_notification(
         user,
         "Employee",
@@ -580,12 +602,64 @@ def send_notice(user: str, row: dict, prefix: str):
         DASHBOARD_LINK,
         dedupe_key=key,
         ignore_links=True,
+        chat_or_email=chat_is_on(),
     )
-    # by email too (asked for on 2026-12-18): a notice goes by chat when chat is on and
-    # by email only otherwise, so with chat on it is emailed here as well; the person's
-    # own "email notifications" setting still decides
-    if notice and chat_is_on():
-        notice.send_reminder_email()
+    if notice and is_email_notifications_enabled(user):
+        kind = "anniversary_today" if prefix == NOTICE_PREFIX else "anniversary_soon"
+        values = anniversary_values(row)
+        values.update(
+            days_left=days_text(row["in_days"]),
+            dashboard_link=helpdesk_url(DASHBOARD_LINK),
+        )
+        email_about_anniversary(settings, kind, user, values)
+
+
+def wish(row: dict, settings):
+    """The employee's own email on the day, when Settings → Recruitment emails says so:
+    to their preferred email, else their company one, else their user's. Once a day, as
+    the job may run again."""
+    address = row.get("email")
+    if not (cint(settings.wish_employees) and address):
+        return
+    key = f"{WISH_PREFIX}:{row['employee']}:{row['date']}"
+    if frappe.cache.get_value(key, expires=True):
+        return
+    frappe.cache.set_value(key, 1, expires_in_sec=2 * 24 * 3600)
+    email_about_anniversary(
+        settings, "anniversary_wish", address, anniversary_values(row)
+    )
+
+
+def anniversary_values(row: dict) -> dict:
+    """What the anniversary emails fill in about the employee."""
+    return {
+        "employee_name": row["name"],
+        "first_name": row.get("first_name") or row["name"].split(" ")[0],
+        "years": years_text(row["years"]),
+        "department": row.get("department") or "—",
+        "designation": row.get("designation") or "—",
+        "joined_on": recruitment_emails.date_text(getdate(row["date_of_joining"])),
+        "anniversary_date": recruitment_emails.date_text(getdate(row["date"])),
+        "company_name": recruitment_emails.opening_of(None, None)["company"],
+    }
+
+
+def email_about_anniversary(settings, kind: str, address: str, values: dict):
+    try:
+        recruitment_emails.send(settings, kind, [address], values)
+    except frappe.OutgoingEmailError:
+        # no sending account yet; the notice is still in the bell
+        frappe.log_error(
+            f"Work anniversary email not sent to {address}", "HR dashboard"
+        )
+
+
+def years_text(years: int) -> str:
+    return _("1 year") if years == 1 else _("{0} years").format(years)
+
+
+def days_text(days: int) -> str:
+    return _("1 day") if days == 1 else _("{0} days").format(days)
 
 
 def ensure_roles():

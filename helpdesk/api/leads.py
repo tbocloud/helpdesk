@@ -13,7 +13,6 @@ from frappe.utils import (
     add_months,
     cint,
     convert_utc_to_timezone,
-    flt,
     get_datetime,
     get_datetime_in_timezone,
     get_first_day,
@@ -69,8 +68,6 @@ DAYS_AGO = {"today": 0, "yesterday": 1}
 BUSINESS_PERIODS = ("month", "last_month", "quarter", "fy", "custom")
 FY_START_MONTH = 4
 MESSAGE_CHANNELS = ("whatsapp", "email")
-# moving here needs what the lead was won for: its won value on Sales targets
-CLOSED_WON = "Closed – Won"
 PROPOSAL_SENT = "Proposal Sent"
 # the lead categories a bulk edit may set; with nothing else it is bulk_set_lead_category
 CATEGORY_KEYS = ("industry", "state", "district", "org_size", "product")
@@ -1580,22 +1577,15 @@ def set_stage(
     name: str,
     stage: str,
     note: str | None = None,
-    won_amount: float | str | None = None,
 ) -> dict:
-    """Move the lead on the ERP site. Closed – Won needs `won_amount`, what it was won for.
-    An ERP site without the won amount drops it silently, so the reply then says
-    `won_amount_not_kept` for the page to warn."""
+    """Move the lead on the ERP site."""
     require_leads()
     require_company("leads", "edit")
     if stage == PROPOSAL_SENT:
         refuse_proposal_sent_without_proposal(name)
     params = {"name": name, "stage": stage, "note": (note or "").strip() or None}
-    if stage == CLOSED_WON:
-        params["won_amount"] = required_won_amount(won_amount)
     result = call("set_stage", post=True, **params) or {}
     clear_cached_reads()
-    if stage == CLOSED_WON and "won_amount" not in (result.get("lead") or {}):
-        result["won_amount_not_kept"] = True
     return result
 
 
@@ -1612,13 +1602,6 @@ def refuse_proposal_sent_without_proposal(name: str) -> None:
             ),
             title=_("Proposal Sent"),
         )
-
-
-def required_won_amount(won_amount: float | str | None) -> float:
-    amount = flt(won_amount)
-    if amount <= 0:
-        frappe.throw(_("Enter the amount the lead was won for."), title=_("Won amount"))
-    return amount
 
 
 @frappe.whitelist(methods=["POST"])

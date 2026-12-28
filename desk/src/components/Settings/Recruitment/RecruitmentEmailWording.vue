@@ -10,7 +10,7 @@
   >
     <template #content>
       <div class="flex flex-col gap-5">
-        <div v-if="email.to !== 'hr'" class="flex flex-col gap-1.5">
+        <div v-if="perRound" class="flex flex-col gap-1.5">
           <FormControl
             v-model="round"
             type="select"
@@ -102,6 +102,7 @@ const TO = {
   hr: __("To HR"),
   applicant: __("To the applicant"),
   interviewer: __("To the interviewers"),
+  employee: __("To employees"),
 };
 
 const props = defineProps<{
@@ -116,6 +117,10 @@ const body = ref(props.email.body);
 const editorKey = ref(0);
 const confirmLeave = ref(false);
 
+// only the emails about interviews have a text per round
+const perRound = computed(() =>
+  ["applicant", "interviewer"].includes(props.email.to)
+);
 /** empty: the text for every round */
 const round = ref("");
 const ownText = computed(() => props.email.rounds[round.value]);
@@ -154,7 +159,7 @@ const roundHint = computed(() => {
       );
 });
 onMounted(() => {
-  if (props.email.to !== "hr" && !props.rounds.data) props.rounds.fetch();
+  if (perRound.value && !props.rounds.data) props.rounds.fetch();
 });
 
 const dirty = computed(

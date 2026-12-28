@@ -14,12 +14,16 @@ CHECKS = (
     "email_interviewers",
     "on_scheduled",
     "on_changed",
+    "welcome_new_employees",
+    "celebrate_first_sign_in",
+    "wish_employees",
 )
 FIELDS = (
     *CHECKS,
     "hr_recipients",
     "which_interviews",
     "reminder_hours",
+    "remind_hr_days",
     "reply_to",
     "send_from",
 )
@@ -37,7 +41,7 @@ def check_access():
 @frappe.whitelist()
 def get_settings() -> dict:
     """{settings, senders: [{name, email_id, default_outgoing}], wording: [{kind, to, label, when, placeholders, subject, body, rounds, standard}]}:
-    `to` hr, applicant or interviewer; `rounds` {round: {subject, body}} with their own
+    `to` hr, applicant, interviewer or employee (a new one); `rounds` {round: {subject, body}} with their own
     text; `standard` the standard subject and body."""
     check_access()
     doc = frappe.get_doc(emails.SETTINGS)
@@ -59,7 +63,10 @@ def get_settings() -> dict:
         )
     return {
         "settings": {
-            **{f: cint(doc.get(f)) for f in (*CHECKS, "reminder_hours")},
+            **{
+                f: cint(doc.get(f))
+                for f in (*CHECKS, "reminder_hours", "remind_hr_days")
+            },
             "hr_recipients": doc.hr_recipients or "",
             "which_interviews": doc.which_interviews or emails.EVERY,
             "rounds": emails.chosen_rounds(doc),
@@ -109,7 +116,7 @@ def save_wording(
     subject, body = (subject or "").strip(), (body or "").strip()
     doc = frappe.get_doc(emails.SETTINGS)
     if interview_round:
-        if emails.EMAILS[kind]["to"] == "hr":
+        if emails.EMAILS[kind]["to"] not in emails.PER_ROUND:
             frappe.throw(_("Only emails about interviews have a text per round."))
         doc.round_wording = [
             row

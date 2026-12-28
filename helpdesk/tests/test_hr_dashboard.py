@@ -5,15 +5,17 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_years, get_first_day, getdate, today
 
-from helpdesk.api import hr_actions, hr_dashboard, hr_leave
+from helpdesk import recruitment_emails
+from helpdesk.api import hr_actions, hr_dashboard, hr_hiring, hr_leave, hr_offer_email
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
-from helpdesk.integrations.crm.leads import LeadsNotDeployedError
+from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     FakeCRM,
     create_agent,
     enable_leads,
     hold_commits,
+    make_email_account,
     make_hd_leave,
     make_hr_data,
     make_hrms_journey_rows,
@@ -52,6 +54,11 @@ class TestHrDashboard(FrappeTestCase):
             frappe.cache.delete_value(hr_dashboard.cache_key(part, HR))
         frappe.cache.delete_value(hr_dashboard.salary_key_of(HR))
         self.today = getdate(today())
+        # Recruitment emails as a new site has them: HR Managers hear a week ahead
+        frappe.db.delete("Singles", {"doctype": recruitment_emails.SETTINGS})
+        frappe.clear_document_cache(
+            recruitment_emails.SETTINGS, recruitment_emails.SETTINGS
+        )
 
     def dashboard(self):
         return run_as_user(HR, hr_dashboard.get_dashboard)
@@ -549,10 +556,106 @@ class TestHrDashboard(FrappeTestCase):
         ) as sendmail:
             hr_dashboard.notify_work_anniversaries()
         mails = [c.kwargs for c in sendmail.call_args_list]
-        self.assertEqual([m["recipients"] for m in mails], [HR])
+        self.assertEqual([m["recipients"] for m in mails], [[HR]])
         self.assertIn(
             "Omid Other completes 2 years at work in 7 days", mails[0]["subject"]
         )
+
+    def anniversary_settings(self, **values):
+        # written whole: a partly written Single reads its other values as off
+        values = {"remind_hr_days": 7, "wish_employees": 0, **values}
+        frappe.db.set_single_value(recruitment_emails.SETTINGS, values)
+        frappe.clear_document_cache(
+            recruitment_emails.SETTINGS, recruitment_emails.SETTINGS
+        )
+
+    def anniversary_emails(self) -> list[dict]:
+        """What the anniversary job emails, run twice."""
+        make_email_account("hr-dash@example.com", default_outgoing=1)
+        with patch.object(hr_dashboard, "chat_is_on", return_value=False), patch(
+            "frappe.sendmail"
+        ) as sendmail:
+            hr_dashboard.notify_work_anniversaries()
+            hr_dashboard.notify_work_anniversaries()
+        return [c.kwargs for c in sendmail.call_args_list]
+
+    def omid(self, joined, **values):
+        return {
+            "name": "HR-EMP-OTHER",
+            "employee_name": "Omid Other",
+            "first_name": "Omid",
+            "department": "Sales",
+            "designation": "Sales Executive",
+            "date_of_joining": joined,
+            "status": "Active",
+            **values,
+        }
+
+    def test_hr_managers_hear_as_many_days_ahead_as_set(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        self.crm.employee_rows = [self.omid(add_days(add_years(self.today, -2), 12))]
+        self.anniversary_settings(remind_hr_days=14)
+        mails = self.anniversary_emails()
+        self.assertEqual([m["recipients"] for m in mails], [[HR]])
+        self.assertEqual(
+            mails[0]["subject"], "Omid Other completes 2 years at work in 12 days"
+        )
+        for text in ("Sales Executive", "Sales", "/helpdesk/reports/hr-dashboard"):
+            self.assertIn(text, mails[0]["message"])
+        # on the day only: nothing ahead
+        frappe.db.delete(
+            "HD Notification", {"dedupe_key": ("like", "work-anniversary%")}
+        )
+        self.anniversary_settings(remind_hr_days=0)
+        self.assertEqual(self.anniversary_emails(), [])
+
+    def test_the_anniversary_emails_follow_their_wording(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        self.crm.employee_rows = [self.omid(add_years(self.today, -3))]
+        self.anniversary_settings(
+            anniversary_today_subject="Cake for {{ first_name }}: {{ years }}!"
+        )
+        mails = self.anniversary_emails()
+        self.assertEqual([m["subject"] for m in mails], ["Cake for Omid: 3 years!"])
+
+    def test_the_employee_is_wished_on_the_day_when_switched_on(self):
+        hr_dashboard.ensure_roles()
+        frappe.get_doc("User", HR).add_roles("HR Manager")
+        self.crm.employee_rows = [
+            self.omid(
+                add_years(self.today, -1),
+                company_email="omid@company.example",
+                prefered_email="omid.home@example.com",
+            ),
+            # a week away: wished on the day, not now
+            {
+                **self.omid(add_days(add_years(self.today, -2), 7)),
+                "name": "HR-EMP-LATER",
+                "company_email": "later@company.example",
+            },
+        ]
+        for key in ("HR-EMP-OTHER", "HR-EMP-LATER"):
+            for day in (self.today, add_days(self.today, 7)):
+                frappe.cache.delete_value(f"{hr_dashboard.WISH_PREFIX}:{key}:{day}")
+        self.assertNotIn(
+            ["omid.home@example.com"],
+            [m["recipients"] for m in self.anniversary_emails()],
+        )
+        frappe.db.delete(
+            "HD Notification", {"dedupe_key": ("like", "work-anniversary%")}
+        )
+        self.anniversary_settings(wish_employees=1)
+        wishes = [
+            m
+            for m in self.anniversary_emails()
+            if m["recipients"] == ["omid.home@example.com"]
+        ]
+        # once, however often the job runs
+        self.assertEqual(len(wishes), 1)
+        self.assertEqual(wishes[0]["subject"], "🎉 Happy work anniversary, Omid!")
+        self.assertIn("<strong>1 year</strong>", wishes[0]["message"])
 
     def test_no_notice_without_hr_people(self):
         self.crm.employee_rows = [
@@ -673,6 +776,307 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(saved["erp_url"], self.crm.base)
         self.assertIn("tbo_smart.api.hub_hr.get_hr_doc", self.crm.lead_paths)
 
+    def test_an_applicants_interviews_and_open_offer(self):
+        asha = {"job_applicant": "asha@example.com", "docstatus": 0}
+        self.crm.hr_rows = {
+            "Interview": [
+                {
+                    **asha,
+                    "name": "INT-2",
+                    "interview_type": "HR round",
+                    "status": "Pending",
+                    "scheduled_on": "2026-12-30",
+                    "from_time": "9:30:00",
+                },
+                {
+                    **asha,
+                    "name": "INT-1",
+                    "interview_type": "Technical",
+                    "status": "Cleared",
+                    "scheduled_on": "2026-12-28",
+                    "from_time": "14:00:00",
+                },
+                {**asha, "name": "INT-OFF", "status": "Cancelled"},
+                {**asha, "name": "INT-BEN", "job_applicant": "ben@example.com"},
+            ],
+            "Job Offer": [
+                {**asha, "name": "OFF-NO", "status": "Rejected"},
+                {**asha, "name": "OFF-1", "status": "Awaiting Response"},
+            ],
+        }
+        answer = run_as_user(
+            HR, lambda: hr_hiring.get_applicant_hiring("asha@example.com")
+        )
+        self.assertEqual(
+            [(i["name"], i["round"], i["from_time"]) for i in answer["interviews"]],
+            [("INT-1", "Technical", "14:00"), ("INT-2", "HR round", "09:30")],
+        )
+        self.assertEqual(answer["offer"], "OFF-1")
+
+    def test_a_job_offer_is_filled_from_the_applicant_and_their_opening(self):
+        docs = {
+            # an older HRMS: its Job Offer has no department
+            "Job Offer": {
+                "doctype": "Job Offer",
+                "__islocal": 1,
+                "job_applicant": None,
+                "applicant_name": None,
+                "applicant_email": None,
+                "designation": None,
+                "company": "TBO KSA",
+                "offer_date": None,
+            },
+            "Job Applicant": {
+                "applicant_name": "Asha Rao",
+                "email_id": "asha@example.com",
+                "designation": "Web Designer",
+                "job_title": "HR-OPN-1",
+            },
+            "Job Opening": {"company": "TBO India", "department": "Design"},
+        }
+        self.crm.lead_answers["get_hr_doc"] = lambda doctype, **_kwargs: {
+            "doctype": doctype,
+            "doc": dict(docs[doctype]),
+        }
+        page = run_as_user(
+            HR,
+            lambda: hr_actions.get_hr_doc(
+                "Job Offer",
+                from_doctype="Job Applicant",
+                from_name="asha@example.com",
+            ),
+        )
+        offer = page["doc"]
+        self.assertEqual(offer["job_applicant"], "asha@example.com")
+        self.assertEqual(offer["applicant_name"], "Asha Rao")
+        self.assertEqual(offer["applicant_email"], "asha@example.com")
+        self.assertEqual(offer["designation"], "Web Designer")
+        self.assertEqual(offer["company"], "TBO India")
+        self.assertEqual(offer["offer_date"], today())
+        self.assertNotIn("department", offer)
+
+        # a sales offer starts at its letter's notice period, not HRMS's
+        docs["Job Offer"]["notice_number_of_days"] = 30
+        docs["Job Applicant"]["designation"] = "Sales Executive"
+        page = run_as_user(HR, lambda: hr_actions.new_job_offer("asha@example.com"))
+        self.assertEqual(page["doc"]["notice_number_of_days"], 90)
+
+        # TBO Smart maps no Job Offer from an applicant, so saving doesn't ask it to
+        self.crm.lead_answers["save_hr_doc"] = {"doctype": "Job Offer", "doc": {}}
+        run_as_user(
+            HR,
+            lambda: hr_actions.save_hr_doc(
+                offer, from_doctype="Job Applicant", from_name="asha@example.com"
+            ),
+        )
+        self.assertIsNone(self.crm.lead_calls[-1][2]["from_doctype"])
+
+    def test_the_offer_letter_shows_what_is_filled_and_runs_nothing(self):
+        doc = {
+            "name": "HR-OFF-1",
+            "applicant_name": "Asha <b>Rao</b>",
+            "designation": "Web Designer",
+            "company": "TBO India",
+            "offer_date": "2026-12-26",
+            "date_of_joining": "2027-01-04",
+            "notice_number_of_days": 60,
+            "offer_terms": [{"offer_term": "Laptop", "value": "Provided"}],
+            "terms": "<p>Keep it private.</p><script>alert(1)</script>",
+        }
+        answer = run_as_user(
+            HR, lambda: hr_hiring.preview_job_offer(frappe.as_json(doc))
+        )
+        self.assertEqual(answer["letter"], "standard")
+        html = answer["html"]
+        for text in (
+            "Web Designer",
+            "4 January 2027",
+            "60 days",
+            "Laptop",
+            "use the link in our email",
+        ):
+            self.assertIn(text, html)
+        self.assertIn("Keep it private.", html)
+        self.assertIn("Asha &lt;b&gt;Rao", html)
+        self.assertNotIn("<script", html)
+        self.assertNotIn("Compensation", html)
+        self.assertNotIn("Probation period", html)
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, lambda: hr_hiring.preview_job_offer(doc))
+
+    def test_a_sales_offer_has_the_sales_letter(self):
+        doc = {
+            "applicant_name": "Asha <b>Rao</b>",
+            "designation": "Business Development Executive",
+            "company": "TBO India",
+            "offer_date": "2026-12-18",
+            "date_of_joining": "2026-12-21",
+            "ctc": 180000,
+            "probation_period_days": 90,
+            "notice_number_of_days": 60,
+            "terms": "<p>Travel is paid.</p><script>alert(1)</script>",
+        }
+
+        def preview(letter=None, **values):
+            return run_as_user(
+                HR, lambda: hr_hiring.preview_job_offer({**doc, **values}, letter)
+            )
+
+        answer = preview()
+        self.assertEqual(answer["letter"], "sales")
+        html = " ".join(answer["html"].split())
+        for text in (
+            "INR 15,000/- (Rupees Fifteen Thousand Only)",
+            "3 months",
+            "60 working days",
+            "Monday to Saturday",
+            "21 December 2026",
+            "Asha &lt;b&gt;Rao",
+            "Travel is paid.",
+            "13. Acceptance",
+            "use the link in our email",
+        ):
+            self.assertIn(text, html)
+        self.assertNotIn("<script", html)
+        self.assertNotIn("salary details are provided", html)
+        # the page scrolls the letter to the part a field fills
+        for field in ("applicant_name", "date_of_joining", "probation_period_days"):
+            self.assertIn(f'data-field="{field}"', html)
+        # HRMS's own monthly gross, over a twelfth of a CTC that has the employer's share
+        self.assertIn(
+            "INR 1,50,000/- (Rupees One Lakh Fifty Thousand Only)",
+            preview(gross=150000)["html"],
+        )
+        self.assertIn(hr_hiring.BLANK, preview(ctc=0)["html"])
+        # the one picked on the page wins over the role's
+        self.assertNotIn("INCENTIVE", preview("standard")["html"].upper())
+        self.assertEqual(preview(designation="Web Designer")["letter"], "standard")
+        self.assertEqual(
+            preview(designation="Executive", department="Sales - TBO")["letter"],
+            "sales",
+        )
+
+    def test_the_offer_pdf_is_the_saved_offer(self):
+        self.crm.lead_answers["get_hr_doc"] = {
+            "doc": {"name": "HR-OFF-1", "applicant_name": "Asha Rao"}
+        }
+        with patch(
+            "helpdesk.api.hr_hiring.document_file",
+            side_effect=lambda html, title: (f"{title}.pdf", html.encode()),
+        ):
+            run_as_user(HR, lambda: hr_hiring.job_offer_pdf("HR-OFF-1"))
+        self.assertEqual(frappe.response.filename, "Job offer Asha Rao HR-OFF-1.pdf")
+        self.assertIn(b"Asha Rao", frappe.response.filecontent)
+
+    def test_an_offer_is_marked_ready_sent_and_answered(self):
+        name = "HR-OFF-SEND"
+        offer = {
+            "doctype": "Job Offer",
+            "name": name,
+            "docstatus": 0,
+            "status": "Draft",
+            "applicant_name": "Asha Rao",
+            "applicant_email": "asha@example.com",
+            "designation": "Sales Executive",
+            "company": "TBO India",
+        }
+
+        def answer():
+            return {"doc": dict(offer), "permissions": {"save": not offer["docstatus"]}}
+
+        def save(doc, action, **_kwargs):
+            offer.update(doc)
+            if action == "Submit":
+                offer.update(docstatus=1, status="Ready to Send")
+            return answer()
+
+        self.crm.lead_answers.update(
+            get_hr_doc=lambda **_kwargs: answer(),
+            save_hr_doc=save,
+            attach_hr_file={"file_url": "/private/files/offer.pdf"},
+            get_hr_rows={"rows": [{"name": "EMP-1", "job_offer": name}]},
+        )
+
+        def kept():
+            return run_as_user(HR, lambda: hr_offer_email.get_offer_letter(name))
+
+        def send(to="asha@example.com", subject="Job offer"):
+            run_as_user(
+                HR,
+                lambda: hr_offer_email.send_offer(name, to, subject, "Dear <b>\nAsha"),
+            )
+
+        for patcher in (
+            patch("helpdesk.api.hr_offer_email.check_can_send"),
+            patch(
+                "helpdesk.api.hr_hiring.document_file",
+                side_effect=lambda html, title: (f"{title}.pdf", html.encode()),
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        with patch("frappe.sendmail") as sendmail:
+            # not before it is ready
+            self.assertRaises(frappe.ValidationError, send)
+            # with no letter picked none is kept, so the offer's role still decides it
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, True))
+            self.assertIsNone(kept()["letter"])
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, True, "sales"))
+            self.assertTrue(kept()["ready"])
+            # ready, it can't be changed, until it is reopened
+            with self.assertRaises(frappe.ValidationError):
+                run_as_user(HR, lambda: hr_actions.save_hr_doc(dict(offer)))
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, False))
+            run_as_user(HR, lambda: hr_actions.save_hr_doc(dict(offer)))
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, True))
+            self.assertRaises(
+                frappe.InvalidEmailAddressError, lambda: send(to="not an address")
+            )
+            sendmail.assert_not_called()
+            self.assertEqual(offer["docstatus"], 0)
+
+            send()
+        mail = sendmail.call_args.kwargs
+        self.assertEqual(mail["recipients"], ["asha@example.com"])
+        self.assertIn("<p>Dear &lt;b&gt;<br>Asha</p>", mail["message"])
+        self.assertIn(b"INCENTIVE", mail["attachments"][0]["fcontent"].upper())
+        # submitted as it is sent, then awaiting the answer
+        self.assertEqual(
+            (offer["docstatus"], offer["status"]), (1, "Awaiting Response")
+        )
+        letter = kept()
+        self.assertEqual(
+            [(e["sent_to"], e["file_url"]) for e in letter["emails"]],
+            [("asha@example.com", "/private/files/offer.pdf")],
+        )
+        self.assertIsNone(letter["employee"])
+        # a sent offer can't be reopened
+        with self.assertRaises(frappe.ValidationError):
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, False))
+
+        offer["status"] = "Accepted"
+        self.assertEqual(kept()["employee"], "EMP-1")
+        # an older HRMS links the employee to the applicant only
+        offer["job_applicant"] = "asha@example.com"
+        self.crm.lead_answers["get_hr_rows"] = {
+            "rows": [
+                {"name": "EMP-0", "job_applicant": None},
+                {"name": "EMP-2", "job_applicant": "asha@example.com"},
+            ]
+        }
+        self.assertEqual(kept()["employee"], "EMP-2")
+        self.assertRaises(frappe.ValidationError, send)
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, lambda: hr_offer_email.get_offer_letter(name))
+
+        # HRMS gives a deleted offer's number to the next one, which starts afresh
+        offer.update(docstatus=0, status="Draft", creation="2026-12-28 10:00:00")
+        self.assertEqual(
+            (kept()["ready"], kept()["letter"], kept()["emails"]), (False, None, [])
+        )
+        run_as_user(HR, lambda: hr_actions.save_hr_doc(dict(offer)))
+
     def test_a_record_page_acts_fetches_and_attaches_through_tbo_smart(self):
         self.crm.lead_answers["act_on_hr_doc"] = {"doctype": "Attendance", "doc": {}}
         run_as_user(
@@ -749,6 +1153,19 @@ class TestHrDashboard(FrappeTestCase):
             run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
         self.assertIn("for the HR pages", str(raised.exception))
         self.assertNotIn("Leads", str(raised.exception))
+
+    def test_hr_without_an_erp_account_is_told_the_role_to_ask_for(self):
+        def refused(**_kwargs):
+            raise CRMPermissionError("no", 403, f"{HR} is not an enabled user here.")
+
+        self.crm.lead_answers["get_hr_list"] = refused
+        with self.assertRaisesRegex(LeadsError, "HR User role"):
+            run_as_user(HR, lambda: hr_actions.get_hr_list("Job Opening"))
+
+        # nor is a missing record a lead
+        self.crm.lead_answers["get_hr_doc"] = CRMError("no", 404, "not found")
+        with self.assertRaisesRegex(LeadsError, "That record"):
+            run_as_user(HR, lambda: hr_actions.get_hr_doc("Job Offer", "HR-OFF-0"))
 
     def test_lists_filter_and_forms_map_through_tbo_smart(self):
         self.crm.lead_answers["get_hr_list"] = {"doctype": "Employee", "rows": []}

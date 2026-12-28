@@ -1,7 +1,7 @@
 {
 	"actions": [],
 	"creation": "2026-12-26 16:00:00.000000",
-	"description": "Emails to HR about new applications, and to applicants and interviewers about interviews (docs/recruitment-emails.md).",
+	"description": "Emails to HR about new applications and work anniversaries, to applicants and interviewers about interviews, and to employees: the Welcome onboard email and an anniversary wish (docs/recruitment-emails.md).",
 	"doctype": "DocType",
 	"engine": "InnoDB",
 	"field_order": [
@@ -17,6 +17,12 @@
 		"on_changed",
 		"reminder_hours",
 		"reply_to",
+		"new_employees_section",
+		"welcome_new_employees",
+		"celebrate_first_sign_in",
+		"anniversaries_section",
+		"remind_hr_days",
+		"wish_employees",
 		"sending_section",
 		"send_from",
 		"wording_section",
@@ -38,6 +44,14 @@
 		"interviewer_cancelled_body",
 		"interviewer_reminder_subject",
 		"interviewer_reminder_body",
+		"welcome_subject",
+		"welcome_body",
+		"anniversary_soon_subject",
+		"anniversary_soon_body",
+		"anniversary_today_subject",
+		"anniversary_today_body",
+		"anniversary_wish_subject",
+		"anniversary_wish_body",
 		"round_wording",
 		"bookkeeping_section",
 		"applicants_seen"
@@ -114,6 +128,41 @@
 			"fieldtype": "Data",
 			"label": "Replies go to",
 			"options": "Email"
+		},
+		{
+			"fieldname": "new_employees_section",
+			"fieldtype": "Section Break",
+			"label": "New employees"
+		},
+		{
+			"fieldname": "welcome_new_employees",
+			"fieldtype": "Check",
+			"label": "Email a new employee the Welcome onboard email when HR creates their hub account",
+			"default": "1"
+		},
+		{
+			"fieldname": "celebrate_first_sign_in",
+			"fieldtype": "Check",
+			"label": "Celebrate a new employee's first sign-in",
+			"default": "1"
+		},
+		{
+			"fieldname": "anniversaries_section",
+			"fieldtype": "Section Break",
+			"label": "Work anniversaries"
+		},
+		{
+			"fieldname": "remind_hr_days",
+			"fieldtype": "Int",
+			"label": "Remind HR Managers this many days before (0: on the day only)",
+			"default": "7",
+			"non_negative": 1
+		},
+		{
+			"fieldname": "wish_employees",
+			"fieldtype": "Check",
+			"label": "Wish the employee on the day",
+			"default": "0"
 		},
 		{
 			"fieldname": "sending_section",
@@ -224,6 +273,46 @@
 			"label": "Interviewer, reminder: message"
 		},
 		{
+			"fieldname": "welcome_subject",
+			"fieldtype": "Data",
+			"label": "Welcome onboard: subject"
+		},
+		{
+			"fieldname": "welcome_body",
+			"fieldtype": "Text Editor",
+			"label": "Welcome onboard: message"
+		},
+		{
+			"fieldname": "anniversary_soon_subject",
+			"fieldtype": "Data",
+			"label": "Work anniversary coming up: subject"
+		},
+		{
+			"fieldname": "anniversary_soon_body",
+			"fieldtype": "Text Editor",
+			"label": "Work anniversary coming up: message"
+		},
+		{
+			"fieldname": "anniversary_today_subject",
+			"fieldtype": "Data",
+			"label": "Work anniversary today: subject"
+		},
+		{
+			"fieldname": "anniversary_today_body",
+			"fieldtype": "Text Editor",
+			"label": "Work anniversary today: message"
+		},
+		{
+			"fieldname": "anniversary_wish_subject",
+			"fieldtype": "Data",
+			"label": "Happy work anniversary: subject"
+		},
+		{
+			"fieldname": "anniversary_wish_body",
+			"fieldtype": "Text Editor",
+			"label": "Happy work anniversary: message"
+		},
+		{
 			"fieldname": "round_wording",
 			"fieldtype": "Table",
 			"label": "Wording by round",
@@ -244,7 +333,7 @@
 	],
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-26 16:00:00.000000",
+	"modified": "2026-12-27 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Recruitment Email Settings",

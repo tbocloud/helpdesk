@@ -12,7 +12,7 @@ from helpdesk.company_roles import (
     can_manage_roles,
     clean,
     managed_companies,
-    role_job_roles,
+    role_gives,
     role_permissions,
     rows,
     sections,
@@ -35,9 +35,10 @@ def require_role_manager(division: str):
 @frappe.whitelist()
 def get_roles(division: str | None = None) -> dict:
     """The companies the viewer manages, the features, and `division`'s roles (the first
-    company when none is named): {companies, division, sections, teams, roles: [{name,
-    role_name, description, is_super_admin, team, job_roles, people: [{user, full_name}],
-    permissions, limits}]}."""
+    company when none is named): {companies, division, on_erp, sections, teams, roles: [{name,
+    role_name, description, is_super_admin, team, gives, people: [{user, full_name}],
+    permissions, limits}]}. `on_erp`: the company is linked to one on the ERP site, whose
+    roles its people get."""
     companies = managed_companies()
     if not companies:
         frappe.throw(_("You don't manage any company's roles."), frappe.PermissionError)
@@ -61,13 +62,16 @@ def get_roles(division: str | None = None) -> dict:
         role["people"] = people.get(role.name, [])
         role["permissions"] = role_permissions(role.name)
         role["team"] = role.team or ""
-        role["job_roles"] = sorted(role_job_roles(role.name))
+        role["gives"] = role_gives(
+            role.permissions, role.team, bool(role.is_super_admin)
+        )
         role["limits"] = role_limits(
             role.permissions, role.team, bool(role.is_super_admin), division
         )
     return {
         "companies": [{"name": c, "division_name": names.get(c, c)} for c in companies],
         "division": division,
+        "on_erp": bool(frappe.db.get_value(DIVISION, division, "erp_company")),
         "sections": sections(),
         "teams": teams(),
         "roles": roles,
@@ -94,12 +98,15 @@ def people_by_role(division: str) -> dict[str, list[dict]]:
 
 @frappe.whitelist(methods=["POST"])
 def check_role(division: str, permissions: dict | str, team: str | None = None) -> dict:
-    """What a role with these checkboxes would still need, before it is saved
-    (`company_role_limits.role_limits`). Changes nothing."""
+    """What a role with these checkboxes would still need, before it is saved (`limits`,
+    `company_role_limits.role_limits`), and what it `gives` (`role_gives`). Changes
+    nothing."""
     require_role_manager(division)
-    return role_limits(
-        clean(frappe.parse_json(permissions) or {}), team or "", division=division
-    )
+    permissions = clean(frappe.parse_json(permissions) or {})
+    return {
+        "limits": role_limits(permissions, team or "", division=division),
+        "gives": role_gives(permissions, team or ""),
+    }
 
 
 @frappe.whitelist(methods=["POST"])

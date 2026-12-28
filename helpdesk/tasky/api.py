@@ -43,6 +43,7 @@ from helpdesk.tasky.time_sessions import (
     check_hand_entered,
     completion_days,
     counted_hours,
+    day_progress,
     first_start_on,
     mark_logged,
     pause_timer,
@@ -2188,6 +2189,12 @@ def get_kanban_tasks(project: str | None = None):
             columns[status] = by_person(cards, by_due=status in ACTIVE_COLUMNS)
 
     return {"columns": columns}
+
+
+@frappe.whitelist()
+def get_my_day() -> dict:
+    """The current user's hours today against the work day, for My board's progress bar."""
+    return day_progress(frappe.session.user)
 
 
 @frappe.whitelist()

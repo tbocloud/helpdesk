@@ -96,8 +96,8 @@ not, permissions). Settings → Central administration → **Roles & permissions
 - **Ready-made roles** (`PRESETS`, made with every company and by the `company_roles` and
   `company_job_roles` patches for those before): Company Super Admin, Company Admin, Company
   Manager, Sales Manager, Sales Executive, Sales User, Project Manager, Employee (made from a
-  company rule, each with what that company role allowed before), and Digital team, DM
-  Coordinator, Digital Marketing Head, Content writer, ERP team, Sales Employee, Sales Head,
+  company rule, each with what that company role allowed before), and DM Employee, DM
+  Coordinator, Digital Marketing Head, Content Team, ERP Employee, Sales Employee, Sales Head,
   Presales Executive (made from a job role: an Employee's own work plus what the job is for,
   see Job roles). All can be changed, renamed, duplicated or deleted (not while someone has
   it). A company that already has a role of a ready-made role's name keeps it.
@@ -235,8 +235,17 @@ their permissions are set with ticks too (`company_roles.job_roles`, `JOB_ROLES`
   everyone's targets), so they go with a role of their own.
 - **Any team goes with any tick**: a team gives a job role, and a ticked page opens past its
   wall.
-- **The page** shows the Team choice with what it means, and the job roles the saved role
-  gives ("They reach every company").
+- **One name for the same thing** (owner, 2026-12-27): a ready-made role made from a job role has
+  that job role's name, so the Roles page and the User page read alike. Digital team, Content
+  writer and ERP team became DM Employee, Content Team and ERP Employee (patch
+  `company_role_names_match_job_roles`; a role the company renamed, or whose new name is taken,
+  keeps its name). The Team choice keeps its labels: it names a team, not a role. Frappe's and
+  ERPNext's own role names are never changed, as code checks them.
+- **The page** shows the Team choice with what it means, and a **This role also gives** card
+  (`company_roles.role_gives`): the hub User roles and the ERP site's sales role the ticks amount
+  to, following them as the role is edited (`check_role`); none on the ERP site for a company not
+  linked to one there (`on_erp`). It says too that HR, Accounts and Project Manager user roles
+  come from no company role.
 - **Invites give a company role:** Invite employees (HR) offers the picked company's roles
   (never its Company Super Admin; the role's team is the wall), the Team only for someone joining
   no company; Settings → Companies → Invite Agents offers the company's roles the inviter may

@@ -382,7 +382,11 @@ function suggestJob() {
   const roles = companyRoles.value;
   const named = roles
     .filter(
-      (r) => r.preset !== "Employee" && text.includes(r.role_name.toLowerCase())
+      (r) =>
+        r.preset !== "Employee" &&
+        (text.includes(r.role_name.toLowerCase()) ||
+          // the designation of the people the Content Team role is for
+          (r.preset === "Content Team" && text.includes("content writer")))
     )
     .sort((a, b) => b.role_name.length - a.role_name.length)[0];
   picked.value =

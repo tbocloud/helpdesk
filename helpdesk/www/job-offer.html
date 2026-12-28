@@ -1,0 +1,394 @@
+{% extends "helpdesk/templates/portal_base.html" %} {% block title %}{{
+page_title }} · {{ brand_name }}{% endblock %} {% block head %}
+<!-- the link's token is in the URL; never send it on to another site -->
+<meta name="referrer" content="no-referrer" />
+{% endblock %} {% block style %}
+<style>
+  .wrap {
+    max-width: 760px;
+  }
+  .brandbar {
+    margin-bottom: 20px;
+    font-size: 13px;
+    color: var(--ink-6);
+  }
+  .brandbar b {
+    color: var(--ink-9);
+    font-weight: 600;
+  }
+  .brand-logo {
+    display: block;
+    height: 28px;
+    width: auto;
+    max-width: 140px;
+    object-fit: contain;
+  }
+  .page-title {
+    margin: 0 0 4px;
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--ink-9);
+    overflow-wrap: anywhere;
+  }
+  .lead {
+    margin: 0 0 20px;
+    font-size: 15px;
+    color: var(--ink-7);
+  }
+  .card {
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .card h2 {
+    margin: 0 0 4px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--ink-9);
+  }
+  .card p {
+    margin: 0;
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px 24px;
+    margin: 0 0 16px;
+  }
+  .facts dt {
+    font-size: 12px;
+    color: var(--ink-6);
+  }
+  .facts dd {
+    margin: 2px 0 0;
+    font-weight: 500;
+    color: var(--ink-9);
+    overflow-wrap: anywhere;
+  }
+  .letter {
+    display: block;
+    width: 100%;
+    height: 60vh;
+    margin-top: 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #fff;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 16px;
+  }
+  .btn {
+    height: 40px;
+    padding: 0 16px;
+    font-size: 14px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 16px;
+  }
+  .grid .wide {
+    grid-column: 1 / -1;
+  }
+  .field label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-7);
+  }
+  .field textarea.input {
+    min-height: 80px;
+  }
+  .field .input[aria-invalid="true"] {
+    border-color: var(--danger);
+  }
+  .same {
+    margin-top: 8px;
+  }
+  .notice {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .notice .icon {
+    width: 20px;
+    height: 20px;
+    margin-top: 1px;
+  }
+  .notice.success .icon {
+    color: var(--success);
+  }
+  .notice.info .icon {
+    color: var(--info);
+  }
+  @media (max-width: 640px) {
+    .page-title {
+      font-size: 20px;
+    }
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    /* phones open the letter in their own PDF viewer */
+    .letter {
+      display: none;
+    }
+    .actions .btn {
+      width: 100%;
+      justify-content: center;
+      height: 48px;
+      font-size: 15px;
+    }
+    /* iOS zooms into a field with smaller text */
+    .input {
+      font-size: 16px;
+    }
+  }
+</style>
+{% endblock %} {% block content %}
+<main class="wrap">
+  <div class="brandbar">
+    {% if brand_logo %}
+    <img class="brand-logo" src="{{ brand_logo }}" alt="{{ brand_name }}" />
+    {% else %}
+    <b>{{ brand_name }}</b>
+    {% endif %}
+  </div>
+  <div id="app"></div>
+</main>
+{% endblock %} {% block script %}
+<script id="page-data" type="application/json">
+  {{ page_data }}
+</script>
+<script>
+  (function () {
+    const DATA = JSON.parse(document.getElementById("page-data").textContent);
+    const app = document.getElementById("app");
+    const { esc } = portalKit;
+    const call = portalKit.api("/api/method/helpdesk.api.job_offer_portal.", DATA.csrf_token);
+    const icon = portalKit.iconSet({
+      check: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+      info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    });
+    const fill = (text, ...values) =>
+      esc(text).replace(/\{(\d)\}/g, (_match, i) => esc(values[i]));
+    const T = {
+      hello: {{ _("Hello {0},")|tojson }},
+      offered: {{ _("{0} is offering you the position of {1}.")|tojson }},
+      position: {{ _("Position")|tojson }},
+      company: {{ _("Company")|tojson }},
+      joining: {{ _("Date of joining")|tojson }},
+      valid: {{ _("Offer valid till")|tojson }},
+      answerTitle: {{ _("Your answer")|tojson }},
+      answerHint: {{ _("Read the offer letter first. Your answer goes straight to our HR team.")|tojson }},
+      accept: {{ _("Accept offer")|tojson }},
+      decline: {{ _("Decline")|tojson }},
+      declineSure: {{ _("Decline this offer? You can't change this here afterwards.")|tojson }},
+      declineYes: {{ _("Yes, decline")|tojson }},
+      back: {{ _("Go back")|tojson }},
+      open: {{ _("Open the offer letter (PDF)")|tojson }},
+      letter: {{ _("Offer letter")|tojson }},
+      accepted: {{ _("You accepted the offer")|tojson }},
+      welcome: {{ _("Welcome to {0}. Fill in your details below so HR can set up your employee record.")|tojson }},
+      same: {{ _("Same as current address")|tojson }},
+      choose: {{ _("Choose")|tojson }},
+      optional: {{ _("optional")|tojson }},
+      send: {{ _("Send my details")|tojson }},
+      sending: {{ _("Sending…")|tojson }},
+      missing: {{ _("Fill in: {0}.")|tojson }},
+      privacy: {{ _("Your details are used only for your employment, and only HR can see them.")|tojson }},
+    };
+    const NOTICES = {
+      invalid: ["info", {{ _("This link isn't valid")|tojson }}, {{ _("A newer link may have replaced it. Open the most recent email from us, or reply to it to get a new link.")|tojson }}],
+      expired: ["info", {{ _("This link has expired")|tojson }}, {{ _("Reply to our email to get a new one.")|tojson }}],
+      unavailable: ["info", {{ _("We can't show your offer just now")|tojson }}, {{ _("Try again in a few minutes, or reply to our email.")|tojson }}],
+      closed: ["info", {{ _("This offer is closed")|tojson }}, {{ _("Reply to our email if you have a question about it.")|tojson }}],
+      lapsed: ["info", {{ _("This offer has ended")|tojson }}, {{ _("The date to answer it has passed. Reply to our email if you still want to join.")|tojson }}],
+      declined: ["info", {{ _("You declined this offer")|tojson }}, {{ _("Thank you for letting us know. Reply to our email if this is a mistake.")|tojson }}],
+      done: ["check", {{ _("Thank you, we have your details")|tojson }}, {{ _("HR will contact you about your first day. Reply to our email if something needs to change.")|tojson }}],
+    };
+
+    let view = DATA;
+    render();
+
+    function render(moveFocus) {
+      const notice = NOTICES[view.state];
+      if (notice) {
+        const [mark, title, text] = notice;
+        app.innerHTML = `<div class="card notice ${mark === "check" ? "success" : "info"}">
+          ${icon(mark)}<div><h2 id="heading" tabindex="-1">${esc(title)}</h2><p>${esc(text)}</p>
+          ${view.state === "unavailable" ? `<div class="actions"><button type="button" class="btn" id="b-retry">{{ _("Try again") }}</button></div>` : ""}
+          </div></div>`;
+        const retry = document.getElementById("b-retry");
+        if (retry) retry.addEventListener("click", () => location.reload());
+      } else if (view.state === "offer") {
+        renderOffer();
+      } else {
+        renderDetails();
+      }
+      // what changed is read out, and the page starts at its top
+      if (moveFocus) {
+        window.scrollTo(0, 0);
+        document.getElementById("heading").focus({ preventScroll: true });
+      }
+    }
+
+    function letterUrl() {
+      return `/api/method/helpdesk.api.job_offer_portal.offer_pdf?token=${encodeURIComponent(DATA.token)}`;
+    }
+    function letterLink() {
+      return view.has_letter
+        ? `<a class="btn" href="${letterUrl()}" target="_blank" rel="noopener">${esc(T.open)}</a>`
+        : "";
+    }
+
+    // ------------------------------------------------------------- offer --
+    function renderOffer() {
+      const facts = [
+        [T.position, view.position],
+        [T.company, view.company],
+        [T.joining, view.joining],
+        [T.valid, view.valid_till],
+      ].filter(([, value]) => value);
+      app.innerHTML = `
+        <h1 class="page-title" id="heading" tabindex="-1">${fill(T.hello, view.applicant)}</h1>
+        <p class="lead">${fill(T.offered, view.company, view.position)}</p>
+        <section class="card" aria-label="${esc(T.letter)}">
+          <dl class="facts">${facts.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>
+          ${letterLink()}
+          ${view.has_letter ? `<iframe class="letter" loading="lazy" title="${esc(T.letter)}" src="${letterUrl()}"></iframe>` : ""}
+        </section>
+        <section class="card" aria-labelledby="h-answer">
+          <h2 id="h-answer">${esc(T.answerTitle)}</h2>
+          <p class="muted" id="answer-text">${esc(T.answerHint)}</p>
+          <p class="msg err" id="msg" role="alert"></p>
+          <div class="actions" id="answers"></div>
+        </section>`;
+      askAnswer();
+    }
+
+    function askAnswer() {
+      document.getElementById("answer-text").textContent = T.answerHint;
+      buttons([T.accept, "primary", () => answer(true)], [T.decline, "", confirmDecline]);
+    }
+    function confirmDecline() {
+      document.getElementById("answer-text").textContent = T.declineSure;
+      buttons([T.declineYes, "", () => answer(false)], [T.back, "ghost", askAnswer]);
+      document.querySelector("#answers .btn").focus();
+    }
+    function buttons(...list) {
+      const box = document.getElementById("answers");
+      box.innerHTML = "";
+      list.forEach(([label, cls, act]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `btn ${cls}`;
+        button.textContent = label;
+        button.addEventListener("click", act);
+        box.append(button);
+      });
+    }
+
+    async function answer(accept) {
+      const all = document.querySelectorAll("#answers .btn");
+      const msg = document.getElementById("msg");
+      msg.textContent = "";
+      all.forEach((b) => (b.disabled = true));
+      try {
+        view = await call("answer_offer", { token: DATA.token, accept });
+        render(true);
+      } catch (err) {
+        msg.textContent = err.message;
+        all.forEach((b) => (b.disabled = false));
+      }
+    }
+
+    // ----------------------------------------------------------- details --
+    function input(field) {
+      const common = `class="input" id="f-${field.name}" name="${field.name}" ${field.required ? "required" : ""} ${field.autocomplete ? `autocomplete="${field.autocomplete}"` : ""}`;
+      if (field.type === "select")
+        return `<select ${common}><option value="">${esc(T.choose)}</option>${field.options.map((o) => `<option>${esc(o)}</option>`).join("")}</select>`;
+      if (field.type === "address")
+        return `<textarea ${common} maxlength="500" rows="3"></textarea>`;
+      const max = field.type === "date" ? `max="${new Date().toISOString().slice(0, 10)}"` : 'maxlength="140"';
+      return `<input type="${field.type}" ${common} ${max} value="${esc(field.value)}" />`;
+    }
+
+    function renderDetails() {
+      app.innerHTML = `
+        <h1 class="page-title" id="heading" tabindex="-1">${esc(T.accepted)}</h1>
+        <p class="lead">${fill(T.welcome, view.company)}</p>
+        <form id="f-details" novalidate>
+          ${view.sections
+            .map(
+              (section, i) => `<section class="card" aria-labelledby="h-${i}">
+                <h2 id="h-${i}">${esc(section.title)}</h2>
+                ${section.note ? `<p class="muted">${esc(section.note)}</p>` : ""}
+                <div class="grid">${section.fields
+                  .map(
+                    (field) => `<div class="field ${field.type === "address" ? "wide" : ""}">
+                      <label for="f-${field.name}">${esc(field.label)}${field.required ? "" : ` <span class="muted">(${esc(T.optional)})</span>`}</label>
+                      ${input(field)}
+                      ${field.name === "permanent_address" ? `<label class="check same"><input type="checkbox" id="same" /> ${esc(T.same)}</label>` : ""}
+                    </div>`
+                  )
+                  .join("")}</div>
+              </section>`
+            )
+            .join("")}
+          <p class="muted">${esc(T.privacy)}</p>
+          <p class="msg err" id="msg" role="alert"></p>
+          <div class="actions">
+            <button type="submit" class="btn primary">${esc(T.send)}</button>
+            ${letterLink()}
+          </div>
+        </form>`;
+      const form = document.getElementById("f-details");
+      const { current_address: current, permanent_address: permanent } = form.elements;
+      const same = document.getElementById("same");
+      function copyAddress() {
+        permanent.readOnly = same.checked;
+        if (same.checked) permanent.value = current.value;
+      }
+      same.addEventListener("change", copyAddress);
+      current.addEventListener("input", copyAddress);
+      form.addEventListener("input", (e) => e.target.removeAttribute("aria-invalid"));
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        sendDetails(form);
+      });
+    }
+
+    async function sendDetails(form) {
+      const msg = document.getElementById("msg");
+      msg.textContent = "";
+      const fields = view.sections.flatMap((section) => section.fields);
+      const missing = fields.filter((f) => f.required && !form.elements[f.name].value.trim());
+      if (missing.length) {
+        missing.forEach((f) => form.elements[f.name].setAttribute("aria-invalid", "true"));
+        msg.textContent = T.missing.replace("{0}", missing.map((f) => f.label).join(", "));
+        form.elements[missing[0].name].focus();
+        return;
+      }
+      const submit = form.querySelector("[type=submit]");
+      submit.disabled = true;
+      submit.textContent = T.sending;
+      try {
+        view = await call("save_details", {
+          token: DATA.token,
+          details: Object.fromEntries(fields.map((f) => [f.name, form.elements[f.name].value])),
+        });
+        render(true);
+      } catch (err) {
+        msg.textContent = err.message;
+        submit.disabled = false;
+        submit.textContent = T.send;
+      }
+    }
+  })();
+</script>
+{% endblock %}
