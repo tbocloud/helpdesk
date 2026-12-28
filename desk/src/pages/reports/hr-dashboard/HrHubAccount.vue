@@ -23,6 +23,14 @@
         :label="__('Create user')"
         @click="creating = true"
       />
+      <Button
+        v-if="noErpUser"
+        size="sm"
+        variant="solid"
+        :label="__('Create ERP user')"
+        :loading="createErp.loading"
+        @click="createErp.submit({ employee })"
+      />
     </template>
     <p v-if="made" class="text-p-sm text-ink-gray-7" role="status">
       {{
@@ -46,7 +54,7 @@
         <p>
           {{
             __(
-              "The ERP site didn't give their sales role yet. Add their user there, then save People in Settings → Companies:"
+              "The ERP site couldn't do all of it. Once a company or sales role is fixed there, save People in Settings → Companies:"
             )
           }}
         </p>
@@ -67,7 +75,8 @@
 <script setup lang="ts">
 import { ONBOARDING_API } from "@/components/Settings/agents";
 import { __ } from "@/translation";
-import { Button, createResource } from "frappe-ui";
+import { errorText } from "@/utils";
+import { Button, createResource, toast } from "frappe-ui";
 import { computed, ref } from "vue";
 import LucideCircleCheck from "~icons/lucide/circle-check";
 import LucideLogIn from "~icons/lucide/log-in";
@@ -85,6 +94,8 @@ const props = defineProps<{
   licensed: boolean;
   record: Record<string, any>;
 }>();
+/** the employee's User ID may have been set on the ERP site */
+const emit = defineEmits<{ (e: "linked"): void }>();
 
 const load = createResource({
   url: `${ONBOARDING_API}.get_hub_account`,
@@ -93,6 +104,14 @@ const load = createResource({
 });
 const hub = computed<{ state: HubState } | null>(() => load.data ?? null);
 const creating = ref(false);
+// only when the person can read the field and it is empty
+const noErpUser = computed(
+  () =>
+    hub.value?.state === "already_agent" &&
+    props.licensed &&
+    "user_id" in props.record &&
+    !props.record.user_id
+);
 const made = ref("");
 /** what the ERP site couldn't give for the role picked */
 const erpProblems = ref<string[]>([]);
@@ -101,7 +120,12 @@ const line = computed(() => {
   const name = props.record.first_name || props.email;
   switch (hub.value?.state) {
     case "already_agent":
-      return __("Signs in to the hub as {0}.", props.email);
+      return noErpUser.value
+        ? __(
+            "Signs in to the hub as {0}, but has no ERP user on this record.",
+            props.email
+          )
+        : __("Signs in to the hub as {0}.", props.email);
     case "already_invited":
       return __(
         "An invite to {0} is waiting. Cancel it in Settings → Invite employees to make the account here.",
@@ -128,5 +152,20 @@ function created(summary: string, problems: string[]) {
   made.value = summary;
   erpProblems.value = problems;
   load.reload();
+  emit("linked");
 }
+
+// for a hub account made without one, or when the ERP site refused it then
+const createErp = createResource({
+  url: `${ONBOARDING_API}.create_erp_user`,
+  onSuccess(data: { user: string; erp_problems: string[] }) {
+    erpProblems.value = data.erp_problems;
+    if (!data.erp_problems.length)
+      toast.success(__("{0} is now their ERP user.", data.user));
+    emit("linked");
+  },
+  onError(e: unknown) {
+    toast.error(errorText(e, __("The ERP user wasn't made.")));
+  },
+});
 </script>

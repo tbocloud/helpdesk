@@ -49,8 +49,8 @@ hub (HR → a step's Employee list → the person), in one go and without an inv
 agent to add later. Its form's **User Details** section first offers **Create Microsoft 365
 account** ([hr-dashboard.md](hr-dashboard.md), "A record's own page"), then **Create user**, which makes
 the hub account with that Microsoft 365 email (decided on 2026-12-26: Microsoft first, so the
-hub user's ID is the email they keep; the hub account only, the ERP user stays a step on the
-ERP site).
+hub user's ID is the email they keep). It also makes their **ERP user** and fills the record's
+**User ID** (asked for on 2026-12-28; until then that was a step on the ERP site).
 
 - **When**: the Microsoft 365 account exists and its license is Active, as its mailbox must get
   the email to set a password; for an HR Manager or admin (`can_onboard`). Until the license is
@@ -74,11 +74,20 @@ ERP site).
   targets ticks), and their place in the company rules follows the role. Nothing is hard-coded
   per company: the list is each company's own roles (`get_onboarding`).
 - **A role with a sales role on the ERP site** (one that opens Leads: Company Admin, Sales
-  Manager, Sales User) needs the person's user there, which a new employee hasn't got (the hub
-  account only, as decided). The form says so before Create user (`get_onboarding` gives each
-  role's `erp_role`), and afterwards the row lists what the ERP site couldn't do
-  (`create_hub_account`'s `erp_problems`, from `HDDivision.apply_erp_roles`); saving People in
-  Settings → Companies once their ERP user exists gives the role there.
+  Manager, Sales User) gives it to their ERP user, made just before. The form names it
+  (`get_onboarding` gives each role's `erp_role`), and afterwards the row lists what the ERP
+  site couldn't do (`create_hub_account`'s `erp_problems`, from `link_erp_user` and
+  `HDDivision.apply_erp_roles`); saving People in Settings → Companies gives the role again.
+- **The ERP user** (`link_erp_user`): a user on the ERP site with the same email, made by the
+  hub's own connection (HD CRM Settings, as the agent sync does; its **Send Welcome Email**
+  setting decides whether the ERP site emails them), or the one already there. Then the
+  employee's **User ID** is saved as the HR person, so the ERP site decides whether they may;
+  ERPNext gives the user the Employee role and its User Permissions on that save. A User ID that
+  is already someone else's stays, and a disabled ERP user is left for an admin: both are listed
+  as problems. A problem on the ERP site never stops the hub account.
+- **Create ERP user** (`create_erp_user`): on the Hub account row when they have a hub account
+  but the record's User ID is empty (made before 2026-12-28, or refused then). It does the same
+  step, then gives what their companies give on the ERP site. Pressing it again is safe.
 - **What it does** (`employee_onboarding.create_hub_account`): reads the Microsoft 365 account
   from the ERP site (`hr_actions.get_m365_account`), so the email can't be typed; checks the
   company and role as `invite` does (`checked_wall`); refuses an email with a pending invite
@@ -112,7 +121,7 @@ cancel and send again once mail works.
 ## Server
 
 `helpdesk/api/employee_onboarding.py`: `get_onboarding`, `invite`, `cancel_invite`,
-`add_to_division`, and from an Employee's record `get_hub_account` and `create_hub_account`. HR sees and cancels only the pending invites that make an Agent and nothing
+`add_to_division`, and from an Employee's record `get_hub_account`, `create_hub_account` and `create_erp_user`. HR sees and cancels only the pending invites that make an Agent and nothing
 more, to no division or to one of their own. `invite` writes an audit log entry.
 
 - The team travels on the invitation in the custom field `department_wall` (User Invitation,

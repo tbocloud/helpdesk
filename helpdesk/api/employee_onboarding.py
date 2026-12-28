@@ -8,10 +8,17 @@ from frappe import _
 
 from helpdesk import recruitment_emails
 from helpdesk.api.departments import WALL_ROLES, give_wall
-from helpdesk.api.hr_actions import get_m365_account
+from helpdesk.api.hr_actions import get_hr_doc, get_m365_account, save_hr_doc
 from helpdesk.company_roles import ROLE, TEAMS, erp_sales_role, role_permissions
-from helpdesk.divisions import DIVISION, EMPLOYEE, log_activity, user_divisions
+from helpdesk.divisions import (
+    DIVISION,
+    EMPLOYEE,
+    log_activity,
+    memberships,
+    user_divisions,
+)
 from helpdesk.helpdesk.hooks.user_invitation import create_agent, join_company
+from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.overrides.user_invitation import AGENT_INVITE_ROLES
 from helpdesk.tasky.permissions import can_onboard, is_project_manager
 
@@ -50,7 +57,7 @@ def get_onboarding() -> dict:
         fields=["name", "division", "role_name", "preset", "description", "team"],
         order_by="creation asc",
     ):
-        # the sales role it needs on the ERP site, where a new person has no user yet
+        # the sales role it also gives on the ERP site
         row.erp_role = erp_sales_role(role_permissions(row.name))
         roles[row.division].append(row)
     for row in frappe.get_all(
@@ -247,8 +254,9 @@ def create_hub_account(
     company_role: str | None = None,
 ) -> dict:
     """Make the employee's hub account now, as an Agent who starts in `division` with
-        `company_role`, or with the team `wall`: {user, erp_problems}, the second what the
-        ERP site couldn't give for the role (a sales role needs a user there). Its email is
+        `company_role`, or with the team `wall`, and their ERP site user with it
+        (`link_erp_user`): {user, erp_problems}, the second what the ERP site couldn't do,
+        which never stops the hub account. Its email is
         their Microsoft 365 account's, read from the ERP site, never typed; that account's
         license must be assigned, so its mailbox gets the email to set the password: the
     Welcome onboard email (Settings → Recruitment emails) or, with that off, Frappe's own."""
@@ -277,9 +285,10 @@ def create_hub_account(
     # HR holds no right to make users; require_onboard checked them, as for an invite
     user.insert(ignore_permissions=True)
     create_agent(user)
-    erp_problems = []
+    # before the company, whose sales role and User Permission go on the ERP user
+    erp_problems = link_erp_user(employee, user)
     if division:
-        erp_problems = join_company(email, division, company_role or EMPLOYEE)
+        erp_problems += join_company(email, division, company_role or EMPLOYEE)
     elif wall:
         give_wall(email, wall)
     job = job_of(division, company_role, wall)
@@ -289,6 +298,71 @@ def create_hub_account(
     recruitment_emails.keep_celebration(settings, email, job, where or "")
     log_activity(_("Made the hub account of {0}").format(email), division)
     return {"user": email, "erp_problems": erp_problems}
+
+
+@frappe.whitelist(methods=["POST"])
+def create_erp_user(employee: str) -> dict:
+    """The ERP site user of an employee who has a hub account but none there (an account made
+    before Create user made both, or one the ERP site refused then), with what their
+    companies give there: {user, erp_problems}."""
+    require_onboard()
+    email = microsoft_email(employee)
+    if invite_state(email) != "already_agent":
+        frappe.throw(_("Create their hub account first."))
+    problems = link_erp_user(employee, frappe.get_doc("User", email))
+    if not problems:
+        for division in memberships(email):
+            problems += frappe.get_doc(DIVISION, division).apply_erp_roles([email])
+        log_activity(_("Made the ERP site user of {0}").format(email))
+    return {"user": email, "erp_problems": problems}
+
+
+def link_erp_user(employee: str, user) -> list[str]:
+    """Make `user`'s account on the ERP site, or take the one already there, and put it in
+    the employee's User ID, which gives it the Employee role there. The hub's own connection
+    makes the account, as the agent sync does (integrations/crm/users.py); the employee is
+    saved as the person signed in, so the ERP site decides whether they may. Returns what
+    couldn't be done."""
+    queued = len(frappe.local.message_log)
+    try:
+        linked = get_hr_doc("Employee", employee)["doc"].get("user_id")
+        if linked == user.name:
+            return []
+        if linked:
+            return [
+                _("Their employee record already has the ERP user {0}.").format(linked)
+            ]
+        client = CRMClient.from_settings()
+        erp_user = client.get_user(user.name)
+        if not erp_user:
+            client.create_user(
+                user.name,
+                user.full_name,
+                frappe.db.get_single_value("HD CRM Settings", "send_welcome_email"),
+            )
+        elif not erp_user.get("enabled"):
+            return [
+                _("{0} is disabled on the ERP site. Ask an admin to enable it.").format(
+                    user.name
+                )
+            ]
+        saved = save_hr_doc(
+            {"doctype": "Employee", "name": employee, "user_id": user.name}
+        )
+        # a field the person may not write is left out there without an error
+        if saved["doc"].get("user_id") != user.name:
+            return [
+                _(
+                    "Your ERP account can't change User ID. Ask an admin to set it to {0}."
+                ).format(user.name)
+            ]
+    except CRMError as e:
+        return [e.user_message or str(e)]
+    except (frappe.ValidationError, frappe.PermissionError) as e:
+        # told on the page instead of as a toast
+        del frappe.local.message_log[queued:]
+        return [str(e)]
+    return []
 
 
 def job_of(division: str | None, company_role: str | None, wall: str | None) -> str:

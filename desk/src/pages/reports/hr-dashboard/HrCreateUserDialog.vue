@@ -22,7 +22,7 @@
           <DialogDescription class="text-p-sm text-ink-gray-7">
             {{
               __(
-                "Their account is made now. They get an email to set their password and can sign in straight away."
+                "Their hub account and ERP user are made now. They get an email to set their password and can sign in straight away."
               )
             }}
           </DialogDescription>
@@ -162,20 +162,8 @@
           }}
         </p>
 
-        <p
-          v-if="erpRole"
-          class="flex gap-2 rounded-lg bg-warning-soft px-3 py-2.5 text-p-sm text-ink-gray-8"
-        >
-          <LucideTriangleAlert
-            class="mt-0.5 size-4 shrink-0 text-warning"
-            aria-hidden="true"
-          />
-          {{
-            __(
-              "This role is also {0} on the ERP site, for leads. They have no user there yet: add it, then save People in Settings → Companies.",
-              erpRole
-            )
-          }}
+        <p v-if="erpRole" class="text-p-sm text-ink-gray-7">
+          {{ __("This role is also {0} on the ERP site, for leads.", erpRole) }}
         </p>
 
         <p
@@ -237,7 +225,6 @@ import {
 import { DialogDescription, DialogTitle } from "reka-ui";
 import { computed, ref, watch } from "vue";
 import LucideLock from "~icons/lucide/lock";
-import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import LucideX from "~icons/lucide/x";
 
 interface CompanyRole {
@@ -247,7 +234,7 @@ interface CompanyRole {
   description: string | null;
   /** the wall it puts them on */
   team: string | null;
-  /** the sales role it needs on the ERP site */
+  /** the sales role it also gives on the ERP site */
   erp_role: string | null;
 }
 
