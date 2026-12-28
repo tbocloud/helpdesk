@@ -42,9 +42,11 @@ forecast, quotations, invoices, payroll: {by_department, rows | null}, expenses:
     Credit Note Issued, Cancelled).
 - `review`: section 9, four cards of figures this month and last month (below).
 - `division` / `all_divisions`: the company the page is shown in (`scope()`), named beside
-  the ERP company. Every company is on the one ERP site (docs/companies.md), and TBO Smart's
-  `get_finance_report` takes no company: it answers for the person's default company there
-  (`company`), whichever company is active (companies.md#known-limits). On "All companies"
+  the ERP company. Every company is on the one ERP site (docs/companies.md), and the
+  hub names the active one (`erp_company`, `with_company`): TBO Smart's `get_finance_report`
+  answers for it (hub-leads API v1.62). An older TBO Smart answers for the person's default
+  company there, the group company with no records, so every figure was 0. On "All companies"
+  no company is named and it answers for that default company:
   a notice under the month says these are that company's figures only, not every company's
   added up (each keeps its own accounts, in its own currency).
 - `unavailable`: what the ERP site doesn't give, with the reason; the page and the PDF say

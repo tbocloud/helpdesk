@@ -548,7 +548,8 @@ connection, registry, the setup or none), `set_currency`, `save_source`, `test_s
 - **The company filter needs TBO Smart with `erp_company`** (its hub-leads API v1.47,
   tbocloud/tbo_smart#204; found missing 2026-12-22). Until the ERP site has it, TBO Smart drops
   the argument and everyone sees every company's leads (a lead with no `company` passes a User
-  Permission on Company), and the Finance report shows the default company. Leads with no
+  Permission on Company). The Finance report follows the active company from v1.62; before
+  that it shows the default company, the group with no records, so zeros. Leads with no
   `company` on the site show under no company once it filters; TBO Smart's patch
   `v1.fill_lead_company` (tbocloud/tbo_smart#205) gives each its owner's one company, else the
   default sales company (owner's choice, 2026-12-22).
