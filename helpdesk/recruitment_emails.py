@@ -767,9 +767,16 @@ def welcome_new_employee(settings, user, job: str, division: str):
         "division": division,
         "login_email": user.email,
         "hub_link": get_url("/helpdesk"),
-        "set_password_link": user.reset_password(),
+        "set_password_link": password_link(user),
     }
     send(settings, "welcome", [user.email], values)
+
+
+def password_link(user) -> str:
+    """A new link for `user` to set their password. Frappe 16 renamed the method that makes it
+    to `_reset_password`; Frappe 15 has only `reset_password`."""
+    make_link = getattr(user, "_reset_password", None) or user.reset_password
+    return make_link()
 
 
 def keep_celebration(settings, user: str, job: str, division: str):
