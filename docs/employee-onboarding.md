@@ -58,7 +58,7 @@ ERP site).
 - **The form** (`HrCreateUserDialog.vue`, the design "Create user by role", Idea 2): the
   **Job** is one of the company's own roles (Roles & permissions), picked as on Invite
   employees, never Company Super Admin; in no company, a team. It is suggested from the
-  designation (a role it names, such as DM Coordinator), else the department's team (Digital,
+  designation (a role it names, such as DM Coordinator; a content writer gets Content Team), else the department's team (Digital,
   ERP, Sales), else the company's Employee role; HR can change it. First and last name and the
   mobile come from the record; the email is the Microsoft 365 one, shown, not typed. **Gets**
   sums up what they get: Agent, the job, the company. (Decided on 2026-12-26: one company role,

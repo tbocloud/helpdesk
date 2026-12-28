@@ -228,7 +228,7 @@ SALES_TEAM = {
 }
 
 # the ready-made roles every company starts with: (made from, name, what it is for). The
-# first ones are made from a company rule, the others from a job role.
+# first ones are made from a company rule, the others from a job role, whose name they have.
 PRESETS = (
     (GROUP_ADMIN, SUPER_ADMIN_NAME, "Everything in the company, these roles included."),
     (DIVISION_ADMIN, "Company Admin", "Runs the company's sales, people and settings."),
@@ -240,7 +240,7 @@ PRESETS = (
     (EMPLOYEE, "Employee", "Their own work only."),
     (
         DM_EMPLOYEE_ROLE,
-        "Digital team",
+        "DM Employee",
         "The content calendar and their projects; no support or ERP work.",
     ),
     (DM_COORDINATOR_ROLE, "DM Coordinator", "Adds and changes content entries."),
@@ -249,10 +249,10 @@ PRESETS = (
         "Digital Marketing Head",
         "Approves posts and follows the content team.",
     ),
-    (CONTENT_TEAM_ROLE, "Content writer", "Content and their own projects only."),
+    (CONTENT_TEAM_ROLE, "Content Team", "Content and their own projects only."),
     (
         ERP_EMPLOYEE_ROLE,
-        "ERP team",
+        "ERP Employee",
         "Tickets and ERP work; no Digital projects or content.",
     ),
     (SALES_EMPLOYEE_ROLE, "Sales Employee", "The sales screens only."),
@@ -487,6 +487,15 @@ def job_roles(permissions: dict | None, team: str = "", is_super: bool = False) 
     if opened("my-targets") and not opened("todays-calls"):
         roles.add(PRESALES_EXECUTIVE_ROLE)
     return roles
+
+
+def role_gives(permissions: dict, team: str = "", is_super: bool = False) -> dict:
+    """The User roles a company role with these checkboxes sets for its people: {hub: the
+    job roles, erp: the sales role on the ERP site or None}."""
+    return {
+        "hub": sorted(job_roles(permissions, team, is_super)),
+        "erp": erp_sales_role(permissions),
+    }
 
 
 def team_problem(permissions: dict, team: str) -> str | None:

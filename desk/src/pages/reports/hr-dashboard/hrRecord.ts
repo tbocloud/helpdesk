@@ -86,6 +86,9 @@ export const WIDE_TYPES = new Set([
 export const NUMBER_TYPES = new Set(["Int", "Float", "Currency", "Percent"]);
 export const ATTACH_TYPES = new Set(["Attach", "Attach Image"]);
 
+/** The desk's own Vue components that the hub draws its own version of; others don't show. */
+const COMPONENTS = new Set(["hrms.employee_profile"]);
+
 /** The record page's route: `name` "new" for a record not saved yet. */
 export function recordRoute(
   doctype: string,
@@ -93,6 +96,22 @@ export function recordRoute(
   query?: Record<string, string>
 ): RouteLocationRaw {
   return { name: "HrRecord", params: { doctype, name }, query };
+}
+
+/**
+ * A Job Opening's page on the public careers site, or null while visitors can't see it: the
+ * rule of `published_openings` (docs/careers-site.md), over the record as last saved.
+ */
+export function careersUrl({ doctype, doc }: RecordAnswer): string | null {
+  const shown =
+    doctype === "Job Opening" &&
+    !doc.__islocal &&
+    doc.status === "Open" &&
+    !!Number(doc.publish) &&
+    (!doc.closes_on || !dayjs(doc.closes_on).isBefore(dayjs(), "day"));
+  return shown
+    ? `${window.location.origin}/careers/${encodeURIComponent(doc.name)}`
+    : null;
 }
 
 /** A record's file, from the ERP site, for those who may read it there. */
@@ -205,11 +224,15 @@ export function isEmpty(value: unknown) {
  */
 const UNUSED_FIELDS = new Set(["job_application_route"]);
 
-/** Whether a field shows: the hub uses it and its own condition holds. */
+/** Whether a field shows: the hub uses it, can draw it and its own condition holds. */
 export function isShown(field: RecordField, doc: Doc, parent?: Doc) {
-  return (
-    !UNUSED_FIELDS.has(field.fieldname) && holds(field.depends_on, doc, parent)
-  );
+  if (UNUSED_FIELDS.has(field.fieldname)) return false;
+  if (
+    field.fieldtype === "Vue Component" &&
+    !COMPONENTS.has(field.options ?? "")
+  )
+    return false;
+  return holds(field.depends_on, doc, parent);
 }
 
 /** Whether a field must have a value: required, or its mandatory condition holds. */

@@ -293,7 +293,8 @@ table's record ID opens it (the small icon beside it still opens the record on t
   person may read on the ERP site (field permission levels apply; hidden fields and those that
   need the desk's own scripts, such as buttons and HTML, are left out). A Job Opening's
   "Application Web Form Route" isn't shown either (`hrRecord.ts` `UNUSED_FIELDS`; owner,
-  2026-12-26): people apply on the careers site, not on an ERP web form. The desk's conditions
+  2026-12-26): people apply on the careers site, not on an ERP web form; its Route
+  shows as "Website link", the opening's page there (`HrCareersLink.vue`). The desk's conditions
   (`depends_on`, `mandatory_depends_on`, `read_only_depends_on`, `eval:` expressions included)
   show, require and lock fields as on the desk (`hrRecord.ts` `holds`; an expression that reads
   what only the desk has, such as the person's ERP roles, shows its field). Every field type
@@ -308,6 +309,15 @@ table's record ID opens it (the small icon beside it still opens the record on t
   defaults, and rows can be removed. A Link field to a small setup record keeps **New
   <doctype>** (`HrRecordDialog.vue`, the same form in a dialog, then picked). A doctype named by
   hand asks its name first.
+- **An Employee's photo and profile** (asked for on 2026-12-27). HRMS draws its Profile tab with
+  a Vue component of the desk (`hrms.employee_profile`), which the hub showed as an empty text
+  box. The hub draws its own there (`HrEmployeeProfile.vue`): the photo, job details (with the
+  manager's name) and contact details, only those the person may read; they are changed on the
+  other tabs. Any other `Vue Component` field, and a section or tab left with nothing to show (a
+  new employee's Profile), is left out. The **photo** can be attached there and among the
+  Details, then saved with the record: a JPG, PNG or WebP (`HrAttachField.vue` shows an Attach
+  Image field's picture). It needs TBO Smart's API v1.59: the desk hides the field, and an older
+  one neither sends nor saves it, so the photo doesn't show.
 - **What can be done** follows `permissions` and `workflow` from the ERP site: **Save** a new
   record or a changed draft, **Submit** a saved draft, **Update** a submitted record's fields
   allowed on submit; under ⋯ **Cancel** (asks first), **Amend** a cancelled one (a new draft

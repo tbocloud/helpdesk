@@ -77,7 +77,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
         )
 
     def test_a_new_employee_starts_with_the_company_role_picked(self):
-        erp_team = company_role_named("IND", "ERP team")
+        erp_team = company_role_named("IND", "ERP Employee")
         self.assertIn(
             erp_team,
             [r.name for r in employee_onboarding.get_onboarding()["roles"]["IND"]],
@@ -213,7 +213,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
     def test_hr_makes_the_hub_account_from_the_employee_record(self):
         self.microsoft()
         self.assertEqual(employee_onboarding.get_hub_account(NEW), {"state": "invited"})
-        erp_team = company_role_named("IND", "ERP team")
+        erp_team = company_role_named("IND", "ERP Employee")
         made = employee_onboarding.create_hub_account(
             "HR-EMP-1",
             " Nia ",
@@ -346,7 +346,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
         n, made_as = 0, {}
         checked = {
             ("IND", "Employee"),
-            ("IND", "ERP team"),
+            ("IND", "ERP Employee"),
             ("IND", "DM Coordinator"),
             ("IND", "Sales Head"),
             ("KSA", "Social writer"),
@@ -382,7 +382,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
             {name: self.roles(email) for name, email in made_as.items()},
             {
                 ("IND", "Employee"): {"Agent"},
-                ("IND", "ERP team"): {"Agent", "ERP Employee"},
+                ("IND", "ERP Employee"): {"Agent", "ERP Employee"},
                 ("IND", "DM Coordinator"): {"Agent", "DM Coordinator"},
                 ("IND", "Sales Head"): {"Agent", "Sales Head"},
                 ("KSA", "Social writer"): {"Agent", "DM Employee", "DM Coordinator"},

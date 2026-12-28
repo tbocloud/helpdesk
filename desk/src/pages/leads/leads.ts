@@ -519,10 +519,8 @@ export interface LeadDetail {
       /** the WhatsApp conversation (TBO Smart's hub-leads-api.md §2.19) */
       whatsapp?: LeadWhatsApp;
       whatsapp_box?: LeadWhatsAppBox;
-      /** what it was won for, asked at Closed – Won; null before, absent from an older TBO Smart */
+      /** what it was won for, on leads won while Closed – Won asked for it; null on the rest */
       won_amount?: number | null;
-      /** its latest quotations' total (0 without one): the won amount's starting value */
-      quoted_amount?: number;
       /** why it can't be moved to Closed – Won yet (its proposal not sent); absent from an older TBO Smart */
       won_refused?: string | null;
     };
@@ -818,7 +816,7 @@ export function stageIcon(stage?: string): Component | undefined {
  * room to read them. Each meeting is its own step, with a short label so the row fits. A
  * stage the ERP site doesn't have is left out, and every stage off the path (Not Responding,
  * On Hold, Closed – Lost…) is a side stage, reached from the Move to menu. */
-/** Moving here asks what the lead was won for: its won value on Sales targets. */
+/** Moving here needs the lead's proposal to have reached the client. */
 export const CLOSED_WON = "Closed – Won";
 /** Moving here needs the proposal that went, until one has reached the client. */
 export const PROPOSAL_SENT = "Proposal Sent";
