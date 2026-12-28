@@ -10,6 +10,7 @@ import frappe
 from frappe import _
 from frappe.utils import cstr, today
 
+from helpdesk import recruitment_emails
 from helpdesk.api.hr_dashboard import forget_parts, not_deployed_message
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
@@ -199,6 +200,8 @@ def save_hr_doc(
         from_name=from_name or None,
     )
     forget_parts()
+    if doc.get("doctype") == "Interview":
+        recruitment_emails.run_soon()
     return with_erp_url(answer)
 
 
@@ -218,6 +221,8 @@ def act_on_hr_doc(
         workflow_action=workflow_action or None,
     )
     forget_parts()
+    if doctype == "Interview":
+        recruitment_emails.run_soon()
     return with_erp_url(answer)
 
 

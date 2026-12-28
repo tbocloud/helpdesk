@@ -63,6 +63,12 @@ Admins, Agent Managers and HR Managers (`can_onboard`). HD Recruitment Email Set
   Applications and interviews come from the careers page, the hub and the ERP desk, so reading
   covers all three. The API user must be able to read Job Applicant, Job Opening, Interview and
   Interview Type (Interview Round before HRMS 16).
+- **An interview scheduled, moved or cancelled in the hub is emailed at once** (owner,
+  2026-12-28): saving it or acting on it from the HR pages (`hr_actions`) queues a `run` straight
+  away (`run_soon`). One made on the ERP desk waits for the 5 minutes. Runs take turns (a file
+  lock), so two never send the same email. Interview emails are handed to the mail server as they
+  are queued (`deliver`), not at the Email Queue's next turn; one that fails stays there and is
+  tried again.
 - **Nothing old is emailed**: switching on notes the newest application and every upcoming
   interview as already told. It also reads the ERP site then, so a missing permission shows at
   once. Those interviews still get their reminder, and an email if they change.
