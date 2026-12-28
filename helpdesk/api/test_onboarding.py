@@ -3,6 +3,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from helpdesk.api.onboarding import mark_persona_captured
 from helpdesk.overrides.user_invitation import HelpdeskUserInvitation
+from helpdesk.test_utils import delete_companies, make_division
 
 BRAND = "Acme Support"
 
@@ -63,6 +64,14 @@ class TestInvitationTitleOverride(FrappeTestCase):
         self.assertEqual(
             self._invitation()._get_email_title(), f"{BRAND} on {app_title}"
         )
+
+    def test_title_names_the_company_they_join(self):
+        frappe.db.set_single_value("HD Settings", "brand_name", BRAND)
+        delete_companies()
+        make_division("COY", erp_company="TBO India LLP")
+        invitation = self._invitation()
+        invitation.division = "COY"
+        self.assertTrue(invitation._get_email_title().startswith("TBO India LLP on "))
 
     def test_title_falls_back_to_app_title(self):
         self.assertEqual(

@@ -17,6 +17,7 @@ from helpdesk.test_utils import (
     hold_commits,
     run_as_user,
 )
+from helpdesk.www import job_offer
 
 HR = "offer-portal-hr@example.com"
 OUTSIDER = "offer-portal-outsider@example.com"
@@ -89,6 +90,12 @@ class TestJobOfferPortal(FrappeTestCase):
     def as_guest(method, *args):
         return run_as_user("Guest", lambda: method(*args))
 
+    @staticmethod
+    def page(token):
+        # set as the guest: switching user empties the request's form_dict
+        frappe.form_dict["token"] = token
+        return job_offer.get_context(frappe._dict())
+
     def kept(self):
         return frappe.get_doc("HD Job Offer Letter", OFFER)
 
@@ -103,6 +110,11 @@ class TestJobOfferPortal(FrappeTestCase):
         first = self.sent()
         self.assertEqual(self.as_guest(portal.page_data, first)["state"], "offer")
         self.assertNotIn(first, frappe.as_json(self.kept().as_dict()))
+        # the page is the offer's company's, not the hub's
+        page = self.as_guest(self.page, first)
+        company = self.as_guest(portal.page_data, first)["company"]
+        self.assertTrue(company)
+        self.assertEqual(page.brand_name, company)
         second = self.sent()
         for token in (first, "", "x" * 43):
             self.assertEqual(self.as_guest(portal.page_data, token)["state"], "invalid")

@@ -14,10 +14,10 @@ def get_context(context):
     # same icon and name as the helpdesk app; a private file can't be loaded by a customer
     # who isn't signed in (a broken image), so the name stands in for it
     context.favicon = public_file(config.favicon)
-    context.brand_name = config.brand_name or "TBO"
     context.brand_logo = public_file(config.brand_logo)
     token = frappe.form_dict.get("token") or ""
     data = page_data(token)
+    context.brand_name = data["company"]
     # a training sign-off's page, or a UAT's (signoff_portal.words)
     context.page_title = data["words"]["title"]
     context.page_data = to_script_json(

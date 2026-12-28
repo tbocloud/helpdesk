@@ -118,13 +118,13 @@ def offer_letter(doc: dict, letter: str) -> str:
 
 def sales_letter(doc: dict) -> str:
     """HR's offer letter for sales people: fixed clauses, with the offer's own values."""
-    brand = report_brand()
+    brand = report_brand(doc.get("company"))
     return frappe.render_template(  # the app's own fixed template, not user input - nosemgrep
         SALES_LETTER,
         {
             "brand": brand,
             "title": _("Job offer"),
-            "company": doc.get("company") or brand["name"],
+            "company": brand["name"],
             "applicant": doc.get("applicant_name") or BLANK,
             "position": doc.get("designation") or BLANK,
             "offer_date": date_text(doc.get("offer_date") or today()),
@@ -172,8 +172,8 @@ def working_days(weekly_off: str | None) -> str:
 
 
 def standard_letter(doc: dict) -> str:
-    brand = report_brand()
-    company = doc.get("company") or brand["name"]
+    brand = report_brand(doc.get("company"))
+    company = brand["name"]
     applicant = doc.get("applicant_name") or _("the applicant")
     position = doc.get("designation")
     joining = date_text(doc.get("date_of_joining"))

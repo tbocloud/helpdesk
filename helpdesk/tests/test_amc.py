@@ -15,6 +15,7 @@ from helpdesk.amc import (
     ensure_amc_defaults,
     fill_placeholders,
     reminder_days,
+    reminder_values,
     send_amc_expiry_reminders,
 )
 from helpdesk.api import support_contracts as api
@@ -27,8 +28,10 @@ from helpdesk.test_utils import (
     make_customer_project,
     make_support_contract,
     make_tasky_user,
+    put_project_in_company,
     run_as_user,
 )
+from helpdesk.utils import brand_name
 
 MANAGER = ("manager@amc.example", "Meera Nair")
 HEAD = ("head@amc.example", "Rahul Das")
@@ -260,6 +263,16 @@ class TestAmcAgreement(AmcTestCase):
         self.assertIn("19,470", html)
         self.assertIn("12 months", html)
         self.assertNotIn("{{", html)
+
+    def test_it_is_from_the_projects_company(self):
+        contract = self.amc("2026-11-01", "2027-10-31")
+        self.assertEqual(contract.agreement_values()["company_name"], brand_name())
+        put_project_in_company(self.project, "TBO India LLP")
+        context = contract.agreement_context()
+        self.assertEqual(context["brand"]["name"], "TBO India LLP")
+        self.assertIn("TBO India LLP", context["body"])
+        values = reminder_values(contract, 7, None)
+        self.assertEqual(values["company_name"], "TBO India LLP")
 
     def test_the_letter_heads_footer_is_on_every_page(self):
         contract = self.amc("2026-11-01", "2027-10-31")

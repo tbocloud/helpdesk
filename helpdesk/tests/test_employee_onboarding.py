@@ -23,6 +23,7 @@ from helpdesk.test_utils import (
     make_tasky_user,
     run_as_user,
 )
+from helpdesk.utils import brand_name
 
 HR = "hr.onboarding@example.com"
 HR_USER = "hr.user.onboarding@example.com"
@@ -349,7 +350,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
         # one email: the welcome carries the link to set a password, Frappe's doesn't go
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0]["recipients"], [NEW])
-        brand = emails.opening_of(None, None)["company"]
+        brand = brand_name()
         self.assertEqual(sent[0]["subject"], f"🎉 Welcome to {brand}, Nia!")
         message = sent[0]["message"]
         for text in (
@@ -381,7 +382,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
 
         self.erp.lead_answers["get_hr_doc"] = refused
         sent = self.new_employee_emails()
-        self.assertEqual(sent[0]["subject"], f"🎉 Welcome to {emails.brand()}, Nia!")
+        self.assertEqual(sent[0]["subject"], f"🎉 Welcome to {brand_name()}, Nia!")
         self.assertIn("<strong>ERP Employee</strong>", sent[0]["message"])
 
     def test_the_welcome_follows_its_settings(self):
@@ -409,7 +410,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
             {
                 "first_name": "Nia",
                 "job": "ERP Employee",
-                "company": emails.opening_of(None, None)["company"],
+                "company": brand_name(),
                 "division": "India",
             },
         )

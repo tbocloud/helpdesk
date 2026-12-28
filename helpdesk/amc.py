@@ -24,6 +24,7 @@ from frappe.utils import (
     validate_email_address,
 )
 
+from helpdesk.divisions import project_company_name
 from helpdesk.support_contracts import ACTIVE
 from helpdesk.work_reminders import notify_users
 
@@ -323,8 +324,6 @@ def days_left_text(days_left: int) -> str:
 
 
 def reminder_values(contract, days_left: int, head: str | None) -> dict:
-    from helpdesk.api.config import get_config
-
     project_name = (
         frappe.db.get_value("Project", contract.project, "project_name")
         if contract.project
@@ -339,7 +338,7 @@ def reminder_values(contract, days_left: int, head: str | None) -> dict:
         "end_date": formatdate(contract.end_date, "d MMM yyyy"),
         "days_left": days_left_text(days_left),
         "contract_link": get_url("/helpdesk" + contract_path(contract)),
-        "company_name": get_config().brand_name or "TBO",
+        "company_name": project_company_name(contract.project),
     }
 
 

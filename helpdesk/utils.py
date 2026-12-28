@@ -514,9 +514,18 @@ def csv_safe(value):
 # === Report downloads ===
 
 
-def report_brand() -> dict:
-    """Who a printed report or document is from: the brand name, its logo inline, and the
-    site's default Letter Head (header and footer html) when one is set."""
+def brand_name() -> str:
+    """The hub's own name (Settings → General): what stands for the company where a record
+    has none."""
+    from helpdesk.api.config import get_config
+
+    return get_config().brand_name or "TBO"
+
+
+def report_brand(company: str | None = None) -> dict:
+    """Who a printed report or document is from: `company`'s name, else the brand's; the
+    brand's logo inline, and the site's default Letter Head (header and footer html) when
+    one is set."""
     from helpdesk.api.config import get_config
 
     config = get_config()
@@ -527,7 +536,7 @@ def report_brand() -> dict:
         as_dict=True,
     )
     return {
-        "name": config.brand_name or "TBO",
+        "name": company or brand_name(),
         "logo": file_data_uri(config.brand_logo),
         "letter_head": inline_images(head.content) if head else None,
         "letter_head_footer": inline_images(head.footer) if head else None,

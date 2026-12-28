@@ -41,11 +41,13 @@ from helpdesk.test_utils import (
     make_signoff_template,
     make_tasky_user,
     open_signoff_link,
+    put_project_in_company,
     receive_signoff_reply,
     run_as_user,
     saved_due,
     signoff_session,
 )
+from helpdesk.www import project_signoff as signoff_page
 
 CUSTOMER = "Malabar Spices Trading"
 SIGNATORY = "accounts.head@malabar-spices.example"
@@ -908,6 +910,21 @@ class TestProjectSignoff(FrappeTestCase):
             )
 
     # --- the mail (docs/project-signoff.md, Mail) ---
+
+    def test_the_mail_page_and_document_are_from_the_projects_company(self):
+        doc, token = self.sent()
+        put_project_in_company(self.project, "TBO India LLP")
+        self.assertEqual(doc.mail_values(PM[0])["company_name"], "TBO India LLP")
+        self.assertEqual(doc.document_context()["brand"]["name"], "TBO India LLP")
+        page = portal.page_data(token)
+        self.assertEqual((page["state"], page["company"]), ("code", "TBO India LLP"))
+
+        def render():
+            # set as the guest: switching user empties the request's form_dict
+            frappe.form_dict["token"] = token
+            return signoff_page.get_context(frappe._dict())
+
+        self.assertEqual(run_as_user("Guest", render).brand_name, "TBO India LLP")
 
     def test_the_mail_fills_in_and_holds_back_what_is_missing(self):
         details = {
