@@ -7,6 +7,7 @@ from helpdesk.company_roles import require_action
 from helpdesk.sales_team import (
     TEAM_ROLES,
     candidates,
+    manageable,
     require_sales_head,
     set_team_roles,
     team_members,
@@ -20,8 +21,8 @@ def get_team() -> dict:
     members = team_members()
     return {
         "roles": list(TEAM_ROLES),
-        "members": members,
-        "candidates": candidates(members),
+        "members": manageable(members),
+        "candidates": manageable(candidates(members)),
     }
 
 

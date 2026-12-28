@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate
 
-from helpdesk.content_team import is_sales_employee
+from helpdesk.content_team import sales_wall
 
 
 class HDContentCampaign(Document):
@@ -29,7 +29,7 @@ def permission_query(user: str | None = None) -> str | None:
     )
 
     user = user or frappe.session.user
-    if is_sales_employee(user):
+    if sales_wall("content-calendar", user=user):
         return "1 = 0"
     if _is_content_lead(user):
         return None
@@ -47,7 +47,7 @@ def has_permission(doc, ptype: str | None = None, user: str | None = None) -> bo
     )
 
     user = user or frappe.session.user
-    if is_sales_employee(user):
+    if sales_wall("content-calendar", user=user):
         return False
     if ptype == "create" or _is_content_lead(user):
         return True

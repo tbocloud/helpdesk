@@ -11,7 +11,12 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_fullname, getdate
 
-from helpdesk.content_team import PRESALES_EXECUTIVE_ROLE, SALES_HEAD_ROLE
+from helpdesk.company_roles import ticked, ticked_company
+from helpdesk.content_team import (
+    PRESALES_EXECUTIVE_ROLE,
+    SALES_HEAD_ROLE,
+    manages_sales,
+)
 from helpdesk.divisions import (
     DIVISION,
     DIVISION_ADMIN,
@@ -89,17 +94,20 @@ def can_assign_targets(user: str | None = None) -> bool:
 
 
 def targets_division(user: str | None = None) -> str | None:
-    """The division whose people a Division Admin sets targets for: their active one. None
-    for a Sales Head or an admin, who set everyone's, and for anyone else."""
+    """The division whose people a Division Admin, or someone whose company role ticks Assign
+    sales targets, sets targets for: their active one. None for a Sales Head or an admin, who
+    set everyone's, and for anyone else."""
     user = user or frappe.session.user
-    if can_assign_targets(user) or leads_role(user) != DIVISION_ADMIN:
+    if can_assign_targets(user):
         return None
-    return active_division(user)
+    if leads_role(user) == DIVISION_ADMIN or ticked("sales-targets", user=user):
+        return active_division(user)
+    return None
 
 
 def can_give_targets(user: str | None = None) -> bool:
     """Opens Assign sales targets and Team targets: a Sales Head or an admin for everyone,
-    a Division Admin for their division's people."""
+    a Division Admin, or a company role that ticks it, for their division's people."""
     return can_assign_targets(user) or bool(targets_division(user))
 
 
@@ -117,16 +125,23 @@ def has_own_targets(user: str | None = None) -> bool:
     )
 
 
+def opens_own_targets(user: str | None = None) -> bool:
+    """Opens My sales targets: whoever is given targets, or whose company role ticks it."""
+    return has_own_targets(user) or ticked("my-targets", user=user)
+
+
 def hides_todays_calls(user: str | None = None) -> bool:
     """A Presales Executive who is no Sales User doesn't get Today's calls at all: no sidebar
     item, no pill on Leads, and Leads never opens on it. Sales Users keep it, and so does
-    someone with both roles. Administrator, who holds every role, is left out."""
+    someone with both roles or a company role that ticks it. Administrator, who holds every
+    role, is left out."""
     user = user or frappe.session.user
     roles = set(frappe.get_roles(user))
     return (
         user not in NOT_PEOPLE
         and PRESALES_EXECUTIVE_ROLE in roles
         and SALES_USER_ROLE not in roles
+        and not ticked("todays-calls", user=user)
     )
 
 
@@ -247,6 +262,9 @@ def target_people() -> list[dict]:
         .run(as_dict=True)
     )
     division = targets_division()
+    if not division and not manages_sales():
+        # the Sales Head report by its tick alone: the company's people
+        division = ticked_company("sales-head-report")
     if division:
         rows = division_target_rows(division, rows)
     people: dict[str, dict] = {}

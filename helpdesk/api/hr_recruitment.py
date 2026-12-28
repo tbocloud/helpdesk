@@ -109,7 +109,7 @@ def get_report(
     """The month's report (`month` is "2026-12"; this month when not given), or the
     days from `from_date` to `to_date` when both are given; {"error": why} when the ERP
     site can't be read, {"missing": why} without HRMS."""
-    require_access()
+    require_access("hr-recruitment-report")
     period = report_period(month, from_date, to_date)
     try:
         return build(period)
@@ -124,7 +124,7 @@ def export_pdf(
     to_date: str | None = None,
 ):
     """The same report as a PDF, for the same period, so it matches the page."""
-    require_access()
+    require_access("hr-recruitment-report")
     report = readable(month, from_date, to_date)
     slides.send_deck(
         recruitment_deck(report),
@@ -140,7 +140,7 @@ def export_excel(
     to_date: str | None = None,
 ):
     """The report as an Excel workbook: a sheet per section."""
-    require_access()
+    require_access("hr-recruitment-report")
     report = readable(month, from_date, to_date)
     frappe.response.filename = f"{download_name(report)}.xlsx"
     frappe.response.filecontent = workbook(excel_sheets(report))

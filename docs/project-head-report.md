@@ -15,6 +15,9 @@ Excel download. Requirement: "Project Head Report – Data Requirements" (7 sect
 
 ## Who sees it
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)).
+
 `project_report.can_see_report`: everyone who sees the whole team
 (`performance.sees_everyone`: admins, Agent Managers, HR) sees every project; a **Project
 Manager** sees the projects they lead (`project_lead`) or are a member of (Project User).

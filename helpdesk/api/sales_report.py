@@ -30,6 +30,7 @@ from helpdesk.api import leads
 from helpdesk.api.dm_report import month_label, month_start, offered_months
 from helpdesk.api.sales_dashboard import invoiced_by_person, read_parts
 from helpdesk.api.sales_targets import progress_for, targets_for, warm_figures
+from helpdesk.company_roles import ticked
 from helpdesk.content_team import manages_sales, only_sales_team
 from helpdesk.divisions import company_people
 from helpdesk.integrations.crm.leads import (
@@ -88,9 +89,14 @@ def can_see_employee_report(user: str | None = None) -> bool:
 
 
 def can_see_head_report(user: str | None = None) -> bool:
-    """A Sales Head or Sales Manager, or whoever sets sales targets."""
+    """A Sales Head or Sales Manager, whoever sets sales targets, or whoever's company role
+    ticks it."""
     user = user or frappe.session.user
-    return can_use_leads(user) and (manages_sales(user) or can_give_targets(user))
+    return can_use_leads(user) and (
+        manages_sales(user)
+        or can_give_targets(user)
+        or ticked("sales-head-report", user=user)
+    )
 
 
 def require_head():
@@ -99,7 +105,7 @@ def require_head():
             _("Only Sales Heads and Sales Managers can see the Sales Head report."),
             SalesReportForbiddenError,
         )
-    leads.refuse_team()
+    leads.refuse_team("sales-head-report")
 
 
 def report_person(employee: str | None) -> str:

@@ -39,6 +39,10 @@ Training was taken off the journey on 2026-12-18 at the owner's request.
 
 ## Who sees it
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)); the ERP site still decides
+its own figures by the person's roles there.
+
 The HR report's people (`hr_report.can_see_report`: tasky admins, System Managers, Agent
 Managers, HR Managers and HR Users; `canSeeHrReport` in the store for the route and the
 menu item). **Payroll** shows only to someone the ERP site lets see salaries

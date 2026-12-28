@@ -11,6 +11,10 @@ card ([hr-dashboard.md](hr-dashboard.md)).
 
 ## Who sees it
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)); the ERP site still decides
+its own figures by the person's roles there.
+
 The HR report's people (`hr_report.require_access`: admins, Agent Managers and HR), behind
 `canSeeHrReport` in the router and `hrReportOnly` in the sidebar. The ERP site then decides
 which records they may read, because every row is read as the signed-in person.

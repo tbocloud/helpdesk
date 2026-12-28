@@ -3,14 +3,13 @@ from unittest.mock import patch
 
 import frappe
 
-from helpdesk import company_roles, content_team, divisions, sales_team
+from helpdesk import company_roles, content_team, divisions, sales_targets, sales_team
 from helpdesk.api import auth
 from helpdesk.api import company_knowledge as knowledge_api
 from helpdesk.api import company_roles as roles_api
 from helpdesk.api import customer_chats, departments
 from helpdesk.api import divisions as divisions_api
 from helpdesk.api import employee_onboarding, expenses
-from helpdesk.company_role_limits import SALES_FEATURES
 from helpdesk.integrations.crm import leads
 from helpdesk.integrations.crm.client import CRMClient
 from helpdesk.patches.v16_0_3 import company_job_roles as job_roles_patch
@@ -18,6 +17,7 @@ from helpdesk.patches.v16_0_3 import company_role_actions_everywhere as actions_
 from helpdesk.patches.v16_0_3 import (
     company_role_names_match_job_roles as role_names_patch,
 )
+from helpdesk.tasky import api as tasky_api
 from helpdesk.tasky import permissions
 from helpdesk.test_utils import FakeCRM
 from helpdesk.test_utils import company_member as member
@@ -347,40 +347,172 @@ class TestWhatARoleDoes(CompanyRolesCase):
         )
 
 
-class TestRoleLimits(CompanyRolesCase):
-    """What Roles & permissions says the hub's own rules keep from a role."""
+class TestTicksOpenPages(CompanyRolesCase):
+    """A ticked page opens whatever the person's team, for the active company only."""
 
-    # a feature: the `auth.get_user` answer that opens its page
+    # a feature: the `auth.get_user` answer its menu item and page read
     ANSWERS = {
+        "templates": "can_use_templates",
+        "overview": "can_see_team",
+        "team": "can_see_team",
+        "adoption": "can_see_adoption",
+        "handover": "can_hand_over",
+        "messages": "can_use_messages",
         "tickets": "can_work_tickets",
         "customer-chats": "can_use_customer_chats",
-        "overview": "can_see_team",
-        "summaries": "can_see_overview",
-        "performance": "in_content_team",
-        "dm-report": "can_see_dm_report",
-        "ceo-report": "can_see_ceo_report",
-        "finance-report": "can_see_finance_report",
-        "hr-report": "can_see_hr_report",
-        "project-report": "can_see_project_report",
-        "templates": "is_project_manager",
+        "company-knowledge": "can_use_company_knowledge",
+        "sales-dashboard": "has_own_sales_dashboard",
+        "my-targets": "has_sales_targets",
         "leads": "can_use_leads",
+        "lead-bank": "can_use_lead_bank",
+        "weekly-lead-report": "has_weekly_lead_report",
         "sales-head-report": "can_see_sales_head_report",
         "sales-targets": "can_assign_sales_targets",
         "sales-team": "can_manage_sales_team",
-        "my-targets": "has_sales_targets",
+        "content-calendar": "in_content_team",
+        "performance": "in_content_team",
+        "dm-report": "can_see_dm_report",
+        "hr-dashboard": "can_see_hr_report",
+        "hr-report": "can_see_hr_report",
+        "ceo-report": "can_see_ceo_report",
+        "divisions": "can_view_division_overview",
+        "finance-report": "can_see_finance_report",
+        "project-report": "can_see_project_report",
+        "customer-report": "can_see_customer_report",
+        "support-hours": "can_see_support_hours",
     }
+    TEAMS = (
+        "",
+        content_team.SALES_EMPLOYEE_ROLE,
+        content_team.DM_EMPLOYEE_ROLE,
+        content_team.ERP_EMPLOYEE_ROLE,
+    )
 
     def setUp(self):
         super().setUp()
         content_team.ensure_role()
+        frappe.db.set_value(divisions.DIVISION, "IND", "weekly_lead_report", 1)
         for target in (
-            "helpdesk.company_role_limits.leads_on",
             "helpdesk.integrations.crm.leads.leads_on",
             "helpdesk.api.customer_chats.enabled",
+            "helpdesk.chat_messages.enabled",
         ):
             patcher = patch(target, return_value=True)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def tick(self, *features: str, team: str = "", scope: str = "company"):
+        """Ann's role ticks just these pages."""
+        roles_api.save_role(
+            "IND",
+            "Employee",
+            {
+                f: {"open": 1, "create": 1, "edit": 1, "delete": 1, "scope": scope}
+                for f in features
+            },
+            team=team,
+            name=role_named("IND", "Employee"),
+        )
+
+    def answers(self) -> dict:
+        frappe.set_user(ANN)
+        try:
+            return auth.get_user()
+        finally:
+            frappe.set_user("Administrator")
+
+    def test_every_tick_opens_its_page_for_every_team(self):
+        for team in self.TEAMS:
+            self.tick(*company_roles.FEATURES, team=team)
+            answers = self.answers()
+            shut = [f for f, flag in self.ANSWERS.items() if not answers[flag]]
+            self.assertEqual(shut, [], team or "no team")
+
+    def test_a_tick_alone_opens_its_page_and_no_other(self):
+        for feature in (
+            "templates",
+            "adoption",
+            "handover",
+            "ceo-report",
+            "finance-report",
+            "project-report",
+            "customer-report",
+            "support-hours",
+        ):
+            self.tick(feature, team=content_team.SALES_EMPLOYEE_ROLE)
+            answers = self.answers()
+            for other in ("templates", "finance-report", "support-hours", feature):
+                self.assertEqual(
+                    bool(answers[self.ANSWERS[other]]), other == feature, other
+                )
+
+    def test_an_unticked_page_keeps_its_own_rule(self):
+        self.tick("home")
+        answers = self.answers()
+        for feature in ("templates", "adoption", "ceo-report", "finance-report"):
+            self.assertFalse(answers[self.ANSWERS[feature]], feature)
+
+    def test_it_shows_only_the_active_company(self):
+        self.tick("team", "sales-targets", "sales-team")
+        self.assertEqual(company_roles.ticked_people("team", user=ANN), {ANN, CARA})
+        self.assertEqual(company_roles.ticked_company("team", user=ANN), "IND")
+        for user in (ANN, BOB):
+            frappe.get_doc("User", user).add_roles("Sales User")
+        frappe.db.delete("Has Role", {"parent": ANN, "role": "Sales Head"})
+        frappe.clear_cache(user=ANN)
+        frappe.set_user(ANN)
+        self.assertEqual(sales_targets.targets_division(), "IND")
+        self.assertNotIn(BOB, {p["user"] for p in sales_targets.target_people()})
+        self.assertEqual(
+            sales_team.manageable([{"user": ANN}, {"user": BOB}]), [{"user": ANN}]
+        )
+
+    def test_their_own_records_narrow_it_to_themselves(self):
+        self.tick("performance", scope="own")
+        self.assertEqual(company_roles.ticked_people("performance", user=ANN), {ANN})
+        self.assertIsNone(company_roles.ticked_company("performance", user=ANN))
+
+    def test_a_salesperson_is_given_tasks_only_with_projects(self):
+        project = make_project("Ticked project").name
+        self.tick("leads", team=content_team.SALES_EMPLOYEE_ROLE)
+        with self.assertRaises(frappe.ValidationError):
+            make_assignment("Task", make_task(project, "Call the client").name, ANN)
+        self.tick("leads", "projects", team=content_team.SALES_EMPLOYEE_ROLE)
+        make_assignment("Task", make_task(project, "Call the client").name, ANN)
+        self.assertNotEqual(permissions.task_query(ANN), "1 = 0")
+
+    def test_templates_follow_their_tick(self):
+        self.assertEqual(permissions.template_query(ANN), "1 = 0")
+        self.tick("templates")
+        self.assertIsNone(permissions.template_query(ANN))
+        self.assertTrue(permissions.template_has_permission(None, "read", ANN))
+
+    def test_a_ticked_agent_makes_a_template_and_an_unticked_one_cant(self):
+        frappe.set_user(ANN)
+        with self.assertRaises(frappe.PermissionError):
+            tasky_api.create_template("Refused plan")
+        frappe.set_user("Administrator")
+        self.tick("templates")
+        frappe.set_user(ANN)
+        made = tasky_api.create_template("Retail plan")
+        self.assertIn(made["name"], {t.name for t in tasky_api.get_templates()})
+
+    def test_a_page_of_the_crm_opens_leads_but_only_the_leads_tick_mails_the_day(self):
+        self.tick("expenses")
+        self.assertTrue(leads.can_use_leads(ANN))
+        self.assertIsNone(
+            company_roles.erp_sales_role(
+                company_roles.role_permissions(role_named("IND", "Employee"))
+            )
+        )
+
+
+class TestRoleLimits(CompanyRolesCase):
+    """What Roles & permissions says a tick can't give by itself."""
+
+    def setUp(self):
+        super().setUp()
+        content_team.ensure_role()
 
     def limits_of(self, role_name: str) -> dict:
         role = role_named("IND", role_name)
@@ -393,51 +525,32 @@ class TestRoleLimits(CompanyRolesCase):
             if c.args[:1] == ("helpdesk:access-changed",)
         }
 
-    def test_the_labels_match_what_the_rules_answer(self):
-        for _preset, role_name, _for in company_roles.PRESETS:
-            divisions_api.set_members(
-                "IND",
-                [
-                    {"user": ANN, "company_role": role_named("IND", role_name)},
-                    {"user": CARA, "company_role": role_named("IND", "Company Admin")},
-                ],
-            )
-            role = self.limits_of(role_name)
-            frappe.set_user(ANN)
-            answers = auth.get_user()
-            frappe.set_user("Administrator")
-            for feature in role["permissions"]:
-                if feature not in self.ANSWERS:
-                    continue
-                # a wall is told apart by route, in the page
-                if "sales" in role["limits"]["walls"] and feature in (
-                    "overview",
-                    "summaries",
-                ):
-                    continue
-                if "dm" in role["limits"]["walls"] and feature == "tickets":
-                    continue
-                limit = role["limits"]["features"].get(feature)
-                # the menu's Sales area is only for people in sales
-                opens = answers[self.ANSWERS[feature]] and (
-                    feature not in SALES_FEATURES or answers["in_sales"]
-                )
-                self.assertEqual(
-                    bool(opens),
-                    limit is None,
-                    f"{role_name}: {feature}: {limit}",
-                )
+    def test_a_page_switched_off_says_so(self):
+        with patch("helpdesk.company_role_limits.leads_on", return_value=False):
+            limits = roles_api.check_role("IND", {"leads": {"open": 1}})["limits"]
+        self.assertEqual(limits["leads"]["kind"], "off")
+        with patch("helpdesk.company_role_limits.leads_on", return_value=True):
+            limits = roles_api.check_role("IND", {"leads": {"open": 1}})["limits"]
+        self.assertNotIn("leads", limits)
+        self.assertEqual(limits["weekly-lead-report"]["kind"], "off")
 
-    def test_a_tick_or_another_team_lifts_a_limit(self):
-        ticks = {"tickets": {"open": 1}, "sales-dashboard": {"open": 1}}
-        limits = roles_api.check_role("IND", ticks)["features"]
-        self.assertEqual(limits["tickets"]["kind"], "blocked")
-        self.assertIn("Tick Leads", limits["sales-dashboard"]["reason"])
-        ticks["leads"] = {"open": 1}
-        answer = roles_api.check_role("IND", ticks, team="Sales Employee")
-        self.assertEqual(answer["walls"], ["sales"])
-        self.assertNotIn("tickets", answer["features"])
-        self.assertNotIn("sales-dashboard", answer["features"])
+    def test_another_tick_lifts_a_need(self):
+        with patch("helpdesk.company_role_limits.leads_on", return_value=True):
+            ticks = {"expenses": {"open": 1}, "my-work": {"open": 1}}
+            limits = roles_api.check_role("IND", ticks)["limits"]
+            self.assertIn("Tick Leads", limits["expenses"]["reason"])
+            self.assertIn("Tick Projects", limits["my-work"]["reason"])
+            ticks |= {"leads": {"open": 1}, "projects": {"open": 1}}
+            limits = roles_api.check_role("IND", ticks)["limits"]
+        self.assertNotIn("expenses", limits)
+        self.assertNotIn("my-work", limits)
+
+    def test_no_team_keeps_a_ticked_page_out(self):
+        limits = roles_api.check_role(
+            "IND", {"content-calendar": {"open": 1}}, team="Sales Employee"
+        )["limits"]
+        for feature in ("content-calendar", "tickets", "templates"):
+            self.assertNotIn(feature, limits)
 
     def test_only_who_manages_the_roles_may_ask(self):
         frappe.set_user(ANN)
@@ -651,12 +764,11 @@ class TestJobRoles(CompanyRolesCase):
         divisions_api.delete_division("IND")
         self.assertEqual(self.job_roles_of(ANN), set())
 
-    def test_a_team_that_hides_the_ticked_content_is_refused(self):
+    def test_a_team_can_be_ticked_content(self):
         content = {"content-calendar": {"open": 1}}
-        with self.assertRaises(frappe.ValidationError):
-            roles_api.save_role("IND", "Seller", content, team="Sales Employee")
-        with self.assertRaises(frappe.ValidationError):
-            roles_api.save_role("IND", "ERP writer", content, team="ERP Employee")
+        for team in ("Sales Employee", "ERP Employee"):
+            made = roles_api.save_role("IND", f"{team} writer", content, team=team)
+            self.assertTrue(company_roles.role_permissions(made["name"]))
 
     def test_a_members_job_roles_arent_set_by_hand(self):
         with self.assertRaises(frappe.ValidationError):

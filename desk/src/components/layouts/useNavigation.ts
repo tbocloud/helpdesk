@@ -60,7 +60,9 @@ export function useNavigation() {
   const canPlanCalls = computed(
     () =>
       !!leadOptions.data?.departments?.some(
-        (d) => d.call_batches_enabled && (!isBd.value || d.is_viewer)
+        (d) =>
+          d.call_batches_enabled &&
+          (!isBd.value || d.is_viewer || isTicked("assign-leads"))
       )
   );
   const canViewBusiness = computed(() => !!leadOptions.data?.can_view_business);
@@ -69,17 +71,26 @@ export function useNavigation() {
     () => !isBd.value && !authStore.isDivisionSalesUser
   );
 
-  function isLeadTabVisible(tab: NonNullable<NavItem["leadTab"]>) {
-    switch (tab) {
+  // the company role ticks the item: its tick decides, not the person's job
+  function isTicked(id: string) {
+    return (
+      !!authStore.companyPermissions &&
+      featureOpen(authStore.companyPermissions, id)
+    );
+  }
+
+  function isLeadTabVisible(item: NavItem) {
+    const ticked = isTicked(item.id);
+    switch (item.leadTab) {
       case "today":
         return todaysCalls.value;
       case "all":
         // a BD with Today's calls has it in its place
-        return !(isBd.value && todaysCalls.value);
+        return ticked || !(isBd.value && todaysCalls.value);
       case "overview":
-        return seesTeam.value;
+        return ticked || seesTeam.value;
       case "business":
-        return seesTeam.value && canViewBusiness.value;
+        return (ticked || seesTeam.value) && canViewBusiness.value;
       default:
         return true;
     }
@@ -95,34 +106,44 @@ export function useNavigation() {
     return seesTeam.value ? "overview" : "all";
   }
 
+  // the department walls (docs/departments.md)
+  function isPastWalls(to: string) {
+    return (
+      (authStore.inContentTeam || !CONTENT_ROUTES.has(to)) &&
+      (!authStore.isErpOnly || !ERP_EMPLOYEE_HIDDEN_ROUTES.has(to)) &&
+      (!authStore.isDmEmployee || !DM_EMPLOYEE_HIDDEN_ROUTES.has(to)) &&
+      (!authStore.isSalesEmployee ||
+        salesRouteOpen(to, authStore.canWorkTickets)) &&
+      (!authStore.isContentTeam || CONTENT_TEAM_ROUTES.has(to))
+    );
+  }
+
   function isItemVisible(item: NavItem) {
-    const to = item.to;
     if (isCustomerPortal.value) return true;
+    const ticked = isTicked(item.id);
     if (
       item.onlyWithCount &&
       !(item.countKey && Number(navCounts.data?.[item.countKey]) > 0)
     )
       return false;
     return (
-      (!item.leadTab || isLeadTabVisible(item.leadTab)) &&
-      (!item.ticketWorkersOnly || authStore.canWorkTickets) &&
+      featureOpen(authStore.companyPermissions, item.id) &&
+      (ticked || isPastWalls(item.to)) &&
+      (!item.leadTab || isLeadTabVisible(item)) &&
+      (!item.ticketWorkersOnly || ticked || authStore.canWorkTickets) &&
       (!item.messagesOnly || authStore.canUseMessages) &&
       (!item.customerChatsOnly || authStore.canUseCustomerChats) &&
       (!item.companyKnowledgeOnly || authStore.canUseCompanyKnowledge) &&
-      (authStore.inContentTeam || !CONTENT_ROUTES.has(to)) &&
-      (!authStore.isErpOnly || !ERP_EMPLOYEE_HIDDEN_ROUTES.has(to)) &&
-      (!authStore.isDmEmployee || !DM_EMPLOYEE_HIDDEN_ROUTES.has(to)) &&
-      (!authStore.isSalesEmployee ||
-        salesRouteOpen(to, authStore.canWorkTickets)) &&
       (!item.leadsOnly || authStore.canUseLeads) &&
       (!item.leadBankOnly || authStore.canUseLeadBank) &&
       (!item.callPlannerOnly || canPlanCalls.value) &&
-      (!item.projectManagerOnly || authStore.isProjectManager) &&
-      (!item.overviewOnly || authStore.canSeeOverview) &&
+      (!item.templatesOnly || authStore.canUseTemplates) &&
+      (!item.overviewOnly || ticked || authStore.canSeeOverview) &&
       (!item.teamOnly || authStore.canSeeTeam) &&
       (!item.adoptionOnly || authStore.canSeeAdoption) &&
       (!item.handOverOnly || authStore.canHandOver) &&
       (!item.customerReportOnly || authStore.canSeeCustomerReport) &&
+      (!item.supportHoursOnly || authStore.canSeeSupportHours) &&
       (!item.divisionOverviewOnly || authStore.canViewDivisionOverview) &&
       (!item.hrReportOnly || authStore.canSeeHrReport) &&
       (!item.ceoReportOnly || authStore.canSeeCeoReport) &&
@@ -134,10 +155,8 @@ export function useNavigation() {
       (!item.ownTargetsOnly || authStore.hasSalesTargets) &&
       (!item.weeklyLeadReportOnly || authStore.hasWeeklyLeadReport) &&
       (!item.dmReportOnly || authStore.canSeeDmReport) &&
-      (!item.salesManagersOnly || seesTeam.value) &&
-      (!item.ownDashboardOnly || authStore.hasOwnSalesDashboard) &&
-      featureOpen(authStore.companyPermissions, item.id) &&
-      (!authStore.isContentTeam || CONTENT_TEAM_ROUTES.has(to))
+      (!item.salesManagersOnly || ticked || seesTeam.value) &&
+      (!item.ownDashboardOnly || authStore.hasOwnSalesDashboard)
     );
   }
 
@@ -162,7 +181,9 @@ export function useNavigation() {
   function withQuery(item: NavItem): NavItem {
     if (!item.leadTab) return item;
     if (item.leadTab === "all") {
-      return isBd.value ? item : { ...item, query: { view: "all" } };
+      if (!isBd.value) return { ...item, query: { view: "all" } };
+      // a BD with Today's calls opens on them, so their list is a tab of its own
+      return todaysCalls.value ? { ...item, query: { view: "mine" } } : item;
     }
     return { ...item, query: { view: item.leadTab } };
   }
@@ -171,9 +192,14 @@ export function useNavigation() {
   // not on every route change: the route only moves `active`.
   const areas = computed<NavArea[]>(() => {
     const source = isCustomerPortal.value ? customerNavAreas : agentNavAreas;
-    // only the people in sales get the Sales area
+    // only the people in sales get the Sales area, and whoever's company role ticks its pages
     return source
-      .filter((area) => area.id !== "sales" || authStore.inSales)
+      .filter(
+        (area) =>
+          area.id !== "sales" ||
+          authStore.inSales ||
+          !!authStore.companyPermissions
+      )
       .map((area) => ({
         ...area,
         groups: area.groups

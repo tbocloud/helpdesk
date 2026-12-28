@@ -12,6 +12,7 @@ sees their own on **Sales targets**.
 | --- | --- |
 | `Sales Head` (or System Manager) | **Assign sales targets** (Sales → Team): picks people and assigns the month's targets. **Team targets** (Sales → Team): how everyone is doing against them. **Sales team** (Sales → Team): adds, changes and removes the team's people (docs/sales-team.md). |
 | Company Admin (stored as the Division Admin membership, docs/companies.md) | **Assign sales targets** and **Team targets**, for the people of their active company only (owner, 2026-11-26). No **Sales team**: it changes hub roles, so it stays the Sales Heads' (`can_manage_sales_team`). |
+| Anyone whose company role ticks Assign sales targets, or My sales targets | the same pages, for the people of their active company; their own targets |
 | `Presales Executive`, `Sales User`, Company Sales User | **Sales targets** (Sales): their own targets as cards, month by month, read-only. |
 
 `Sales Head` and `Presales Executive` are created on migrate (`ensure_role` in

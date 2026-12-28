@@ -47,7 +47,9 @@ which gives the person exactly `roles` (a subset of the team roles):
 
 ## Rules (server side, `helpdesk/sales_team.py`)
 
-- Only a Sales Head or System Manager may read the team or change it
+- A company role that ticks Sales team opens it too, for the active company's people
+  (`sales_team.manageable`)
+- Otherwise only a Sales Head or System Manager may read the team or change it
   (`SalesTeamForbiddenError`, shown as "The sales team isn't open to you").
 - Only the team roles can be given or taken; anything else is refused.
 - Only an active agent with an enabled account can be added (or given roles).

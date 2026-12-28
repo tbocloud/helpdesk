@@ -14,6 +14,7 @@ from frappe.utils import add_days, formatdate, getdate
 from helpdesk import report_slides as slides
 from helpdesk.api.content_performance import client_delivery
 from helpdesk.api.meta_insights import build_report, clean_period, visible_connections
+from helpdesk.company_roles import ticked
 from helpdesk.content_team import in_content_team
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     _is_content_lead,
@@ -47,7 +48,7 @@ def visible_clients(user: str | None = None) -> list[dict]:
     """The customers with a content calendar post or a Meta connection that `user` may
     see, each with how many Meta accounts it has."""
     user = user or frappe.session.user
-    if not in_content_team(user):
+    if not (in_content_team(user) or ticked("dm-report", user=user)):
         return []
     Post = frappe.qb.DocType("HD Content Post")
     with_posts = (

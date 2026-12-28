@@ -41,7 +41,7 @@ from helpdesk.api.hr_report import (
     tidy,
     usable,
 )
-from helpdesk.api.performance import visible_employees
+from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.chat_notifications import helpdesk_url
 from helpdesk.chat_notifications import is_enabled as chat_is_on
 from helpdesk.divisions import active_company, crm_client
@@ -58,6 +58,8 @@ from helpdesk.work_hours import max_hours
 from helpdesk.work_reminders import new_notification
 
 HR_ROLES = ("HR Manager", "HR User")
+# the boxes of a company role that open these pages
+HR_PAGES = ("hr-dashboard", "hr-steps")
 UPCOMING_DAYS = 30
 # how long an ERP part is kept before it is read again (Refresh reads it at once)
 CACHE_SECONDS = 300
@@ -78,15 +80,16 @@ PAY_PERIODS = 6
 @frappe.whitelist()
 def get_dashboard() -> dict:
     """Today, this month's leave, timesheets and scores by department, and anniversaries."""
-    require_access()
+    require_access(*HR_PAGES)
     today = getdate(nowdate())
     first, last = get_first_day(today), get_last_day(today)
     month = HrMonth(first, last)
     erp = erp_data(first, last, [])
     remember_salary_access(erp)
-    records = employee_records(erp)
-    staff = staff_rows(visible_employees(), records)
-    if active_company():
+    people = visible_employees(features=HR_PAGES)
+    records = employee_records(erp, people, HR_PAGES)
+    staff = staff_rows(people, records)
+    if active_company() or not sees_everyone(frappe.session.user):
         month.narrow(staff)
     rows = month.person_rows(staff, erp)
     on_leave = leave_today(staff, today, erp)
@@ -112,7 +115,7 @@ def get_dashboard() -> dict:
 @frappe.whitelist()
 def refresh():
     """Forget the ERP parts read in the last few minutes, so the next reads are fresh."""
-    require_access()
+    require_access(*HR_PAGES)
     forget_parts()
 
 
@@ -691,7 +694,7 @@ def get_part(part: str) -> dict:
     """One of PARTS, read from the ERP site as its API user (kept a few minutes);
     {"error": why} when it can't be read. Payroll only for someone the ERP site lets see
     salaries."""
-    require_access()
+    require_access(*HR_PAGES)
     if part not in PARTS:
         frappe.throw(_("Unknown part: {0}").format(part))
     if part == "payroll" and not salary_access():

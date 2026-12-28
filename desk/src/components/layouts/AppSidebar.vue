@@ -55,12 +55,9 @@
       </NavPanelCollapsed>
     </div>
   </div>
-  <!-- the palette finds pages, tasks, projects and tickets, none of which a salesperson opens -->
-  <CP
-    v-if="!mobile && !authStore.isSalesEmployee"
-    v-model="showCommandPalette"
-    :areas="areas"
-  />
+  <!-- the palette finds pages, tasks, projects and tickets: a salesperson opens those only
+    when their company role ticks one -->
+  <CP v-if="!mobile && opensWork" v-model="showCommandPalette" :areas="areas" />
   <ViewModal
     v-if="viewDialogConfig.show"
     v-model="viewDialogConfig"
@@ -81,6 +78,7 @@ import { useRouter } from "vue-router";
 import NavPanel from "./NavPanel.vue";
 import NavPanelCollapsed from "./NavPanelCollapsed.vue";
 import NavRail from "./NavRail.vue";
+import { routeTicked } from "./companyFeatures";
 import { useNavigation } from "./useNavigation";
 
 const props = defineProps<{
@@ -108,8 +106,15 @@ const viewDialogConfig = reactive({
 // one function for the panel's lifetime: an inline arrow is new on every render and would
 // re-render the whole panel on each route change
 const viewOptions = (view: any) => viewActions(view, viewDialogConfig);
+const opensWork = computed(
+  () =>
+    !authStore.isSalesEmployee ||
+    ["TaskyProjects", "MyWork", "TicketsAgent"].some((name) =>
+      routeTicked(authStore.companyPermissions, name)
+    )
+);
 const showSearch = computed(
-  () => !props.mobile && !isCustomerPortal.value && !authStore.isSalesEmployee
+  () => !props.mobile && !isCustomerPortal.value && opensWork.value
 );
 
 // a Sales Employee's card holds only their meetings (get_nav_counts)

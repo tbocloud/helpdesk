@@ -1,5 +1,5 @@
 import { useScreenSize } from "@/composables/screen";
-import { routeOpen } from "@/components/layouts/companyFeatures";
+import { routeOpen, routeTicked } from "@/components/layouts/companyFeatures";
 import { canViewPersona, personaInterrupt } from "@/persona";
 import { useAuthStore } from "@/stores/auth";
 import { useUserStore } from "@/stores/user";
@@ -366,7 +366,7 @@ const portalRoutes = [
     path: "/templates",
     name: "TaskyTemplates",
     component: () => import("@/pages/tasky/Templates.vue"),
-    beforeEnter: () => useAuthStore().isProjectManager || { name: "Home" },
+    beforeEnter: () => useAuthStore().canUseTemplates || { name: "Home" },
   },
   {
     path: "/projects/:projectId",
@@ -716,7 +716,7 @@ const portalRoutes = [
     name: "SupportHours",
     component: () => import("@/pages/work/SupportHours.vue"),
     // the same people the server lets in (helpdesk.api.support_contracts)
-    beforeEnter: () => useAuthStore().canSeeCustomerReport || { name: "Home" },
+    beforeEnter: () => useAuthStore().canSeeSupportHours || { name: "Home" },
   },
   {
     path: "/work-summary/:name",
@@ -865,6 +865,17 @@ router.beforeEach(async (to, _, next) => {
     await authStore.init();
   }
 
+  const permissions = authStore.companyPermissions;
+  // a page the company role ticks opens past the department walls below
+  const ticked = routeTicked(permissions, String(to.name));
+  // where a wall sends its people: the first of `names` open to them, else Home itself,
+  // so a role that ticks neither can't be sent round in circles
+  const land = (...names: string[]) => {
+    const name = names.find((n) => routeOpen(permissions, n)) || "Home";
+    if (name === to.name) next();
+    else next({ name });
+  };
+
   const interrupt = personaInterrupt(to, authStore);
   if (interrupt) return next(interrupt);
 
@@ -876,10 +887,7 @@ router.beforeEach(async (to, _, next) => {
       (redirectURL ? `?redirect-to=/helpdesk${redirectURL}` : "/helpdesk");
   } else if (!to.meta.public && !authStore.hasDeskAccess) {
     next({ name: "TicketsCustomer" });
-  } else if (
-    !to.meta.public &&
-    !routeOpen(authStore.companyPermissions, String(to.name))
-  ) {
+  } else if (!to.meta.public && !routeOpen(permissions, String(to.name))) {
     // the page isn't open to their role in the active company
     next({ name: "Home" });
   } else if (
@@ -887,32 +895,40 @@ router.beforeEach(async (to, _, next) => {
     !authStore.canUseLeadBank
   ) {
     next({ name: "Home" });
-  } else if (!to.meta.public && authStore.isSalesEmployee) {
-    // salespeople see the sales screens, and Tickets when their role ticks it; the
+  } else if (!to.meta.public && !ticked && authStore.isSalesEmployee) {
+    // salespeople see the sales screens, and whatever else their role ticks; the
     // Scoreboard when Leads is off
     const name = String(to.name);
     const allowed =
       salesRouteOpen(name, authStore.canWorkTickets) &&
       (!LEADS_ROUTES.has(name) || authStore.canUseLeads);
     if (allowed) next();
-    else next({ name: authStore.canUseLeads ? "Leads" : "TeamDashboard" });
+    else if (authStore.canUseLeads) land("Leads", "TeamDashboard");
+    else land("TeamDashboard");
   } else if (
     !to.meta.public &&
+    !ticked &&
     authStore.isContentTeam &&
     !CONTENT_TEAM_ROUTES.has(String(to.name))
   ) {
     // writers and designers land on the content calendar, not tickets
-    next({ name: "ContentCalendar" });
+    land("ContentCalendar");
   } else if (
+    !ticked &&
     authStore.isDmEmployee &&
     DM_EMPLOYEE_HIDDEN_ROUTES.has(String(to.name))
   ) {
     // DM Employees work on projects and content, not support
     next({ name: "Home" });
-  } else if (!authStore.inContentTeam && CONTENT_ROUTES.has(String(to.name))) {
+  } else if (
+    !ticked &&
+    !authStore.inContentTeam &&
+    CONTENT_ROUTES.has(String(to.name))
+  ) {
     // the content calendar is only for its team
     next({ name: "Home" });
   } else if (
+    !ticked &&
     authStore.isErpOnly &&
     ERP_EMPLOYEE_HIDDEN_ROUTES.has(String(to.name))
   ) {

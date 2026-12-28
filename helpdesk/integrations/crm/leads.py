@@ -104,10 +104,11 @@ def leads_teams() -> list[str]:
 def can_use_leads(user: str | None = None) -> bool:
     """Leads are on, and `user` is a System Manager or Agent Manager, or an active agent
     who is a Sales Employee or in one of the Leads teams (any active agent when no team
-    is picked), or a Division Admin or Division Sales User of their active company. The
+    is picked), or a Division Admin or Division Sales User of their active company. With a
+    company role, its ticks decide: any page that reads the CRM (`LEADS_PAGES`). The
     Digital team (content and DM roles) never sees them, Agent Managers included, unless
     they're also a System Manager or a Sales Employee."""
-    from helpdesk.company_roles import active_permissions
+    from helpdesk.company_roles import LEADS_PAGES, active_permissions, ticked
     from helpdesk.content_team import CONTENT_CALENDAR_ROLES, SALES_EMPLOYEE_ROLE
     from helpdesk.utils import is_agent
 
@@ -120,9 +121,8 @@ def can_use_leads(user: str | None = None) -> bool:
     if "System Manager" in roles:
         return True
     # the active company's role decides when it has one (docs/companies.md)
-    company = active_permissions(user)
-    if company is not None:
-        return bool((company.get("leads") or {}).get("open"))
+    if active_permissions(user) is not None:
+        return ticked(*LEADS_PAGES, user=user)
     if roles & set(CONTENT_CALENDAR_ROLES) and SALES_EMPLOYEE_ROLE not in roles:
         return False
     if MANAGER_ROLES & roles or leads_role(user):

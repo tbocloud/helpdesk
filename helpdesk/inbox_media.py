@@ -1275,13 +1275,14 @@ def add_shared_items(
 
 def can_see_cv(user: str | None = None) -> bool:
     """A CV's key facts: managers, and the "CV facts for" team's members; everyone who works
-    Messages when no team is set (as with the file itself)."""
+    Messages when no team is set (as with the file itself). Not whoever only their company
+    role lets into Messages."""
     user = user or frappe.session.user
     if chat_messages.is_manager(user):
         return True
     team = get_settings().get("cv_team")
     if not team:
-        return chat_messages.can_use(user)
+        return chat_messages.enabled() and chat_messages.answers_messages(user)
     return bool(frappe.db.exists("HD Team Member", {"parent": team, "user": user}))
 
 

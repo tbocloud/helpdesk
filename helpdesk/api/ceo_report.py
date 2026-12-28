@@ -22,6 +22,7 @@ from helpdesk.api.dm_report import (
     pct,
     previous_period,
 )
+from helpdesk.company_roles import ticked, ticked_company
 from helpdesk.integrations.crm.leads import LeadsError
 from helpdesk.tasky.permissions import is_tasky_admin
 
@@ -37,14 +38,18 @@ GOOD, WATCH, BAD = "success", "warning", "danger"
 
 
 def can_see_report(user: str | None = None) -> bool:
-    """System Managers and Agent Managers: the people every report in it is open to."""
-    return is_tasky_admin(user or frappe.session.user)
+    """System Managers and Agent Managers, the people every report in it is open to, and
+    whoever's company role ticks it: each part still keeps its own report's access."""
+    user = user or frappe.session.user
+    return is_tasky_admin(user) or ticked("ceo-report", user=user)
 
 
 def require_access():
     if not can_see_report():
         frappe.throw(
-            _("Only admins and Agent Managers can see the CEO report."),
+            _(
+                "Only admins, Agent Managers and roles with it ticked see the CEO report."
+            ),
             frappe.PermissionError,
         )
 
@@ -697,8 +702,20 @@ def support(first) -> tuple[list, list, dict]:
     return cards, notes, bars
 
 
+def ticket_scope() -> dict:
+    """Which tickets the support part counts, as the ticket dashboard's filters: all of them
+    for an admin; the company's, or their own, for someone only their role's tick lets in."""
+    user = frappe.session.user
+    if is_tasky_admin(user):
+        return {}
+    company = ticked_company("ceo-report", user=user)
+    return {"division": company} if company else {"agent": user}
+
+
 def ticket_month(first, last) -> dict:
-    board = HelpdeskDashboard(frappe._dict(from_date=str(first), to_date=str(last)))
+    board = HelpdeskDashboard(
+        frappe._dict(from_date=str(first), to_date=str(last), **ticket_scope())
+    )
     ticket = board.ticket
     done = ticket.status.isin(board.resolved_statuses or [""])
     settled = board.get_metric_data(ticket.name, Count, done)[0]
@@ -715,10 +732,18 @@ def ticket_month(first, last) -> dict:
 
 
 def open_tickets() -> int:
-    statuses = frappe.get_all(
-        "HD Ticket Status", filters={"category": "Open"}, pluck="name"
+    today = str(getdate())
+    board = HelpdeskDashboard(
+        frappe._dict(from_date=today, to_date=today, **ticket_scope())
     )
-    return frappe.db.count("HD Ticket", {"status": ("in", statuses or [""])})
+    query = (
+        frappe.qb.from_(board.ticket)
+        .select(Count(board.ticket.name))
+        .where(board.ticket.status.isin(board.open_statuses or [""]))
+    )
+    for condition in board.qb_conds:
+        query = query.where(condition)
+    return query.run()[0][0]
 
 
 # in the order the page and the slides show them

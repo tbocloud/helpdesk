@@ -25,6 +25,7 @@ from frappe.utils import (
 from helpdesk import lead_export, lead_mirror_read, whatsapp_outreach
 from helpdesk.api import pending_calls
 from helpdesk.company_roles import require as require_company
+from helpdesk.company_roles import ticked
 from helpdesk.content_team import is_sales_bd_role, only_sales_team
 from helpdesk.divisions import (
     active_division,
@@ -133,20 +134,23 @@ def is_bd() -> bool:
     return not any(d.get("is_head") for d in departments)
 
 
-def refuse_bd() -> None:
-    """For the screens that show the team's figures and the tools for managers."""
-    if is_bd():
+def refuse_bd(*pages: str) -> None:
+    """For the screens that show the team's figures and the tools for managers, unless the
+    company role ticks one of `pages`: the ERP site still keeps the figures to the leads
+    they may see."""
+    if not ticked(*pages) and is_bd():
         frappe.throw(
             _("This is for managers. Use Today's calls and My leads."),
             frappe.PermissionError,
         )
 
 
-def refuse_team() -> None:
+def refuse_team(*pages: str) -> None:
     """For the team's figures (Overview, Business, the team dashboard): not for a BD, nor a
-    Division Sales User, who works their own and allocated leads (docs/companies.md)."""
-    refuse_bd()
-    if is_division_sales_user():
+    Division Sales User, who works their own and allocated leads (docs/companies.md), unless
+    the company role ticks one of `pages`."""
+    refuse_bd(*pages)
+    if not ticked(*pages) and is_division_sales_user():
         frappe.throw(
             _("This is for managers. Use your leads."),
             frappe.PermissionError,
@@ -516,7 +520,7 @@ def get_overview(
     """The Overview: the pipeline, the funnel and the period's figures for the
     leads the signed-in person may see (theirs, their team's or everyone's)."""
     require_leads()
-    refuse_team()
+    refuse_team("leads-overview")
     check_period(period, from_date, to_date)
     return read_overview(period, from_date, to_date, owner, fresh)
 
@@ -581,7 +585,7 @@ def get_lead_intake(fresh: int | str = 0) -> dict:
     daily target from HD CRM Settings (0: none). `available` is false while the ERP
     site's TBO Smart is older than this, so the page leaves the strip out."""
     require_leads()
-    refuse_team()
+    refuse_team("leads-overview", "sales-team-dashboard")
     return read_lead_intake(fresh)
 
 
@@ -642,7 +646,7 @@ def get_proposal_money(
     period, and every payment split still to come in. `available` is false while the
     ERP site's TBO Smart is older than this."""
     require_leads()
-    refuse_team()
+    refuse_team("leads-overview", "sales-team-dashboard")
     check_period(period, from_date, to_date)
     return read_proposal_money(period, from_date, to_date, owner, fresh)
 
@@ -674,7 +678,7 @@ def get_business_overview(
     (System Manager or its TBO Management role) and nowhere else: a refusal there is a
     403 here. `available` is false while the ERP site's TBO Smart is older than this."""
     require_leads()
-    refuse_team()
+    refuse_team("leads-business")
     start, end = business_range(period, from_date, to_date)
     params = {
         "from_date": str(start),
@@ -763,7 +767,7 @@ def get_overview_page(
     another here instead of as parallel requests that wait on each other. The last three
     are optional: one that fails leaves the overview whole and says why in `errors`."""
     require_leads()
-    refuse_team()
+    refuse_team("leads-overview")
     check_period(period, from_date, to_date)
     overview = read_overview(period, from_date, to_date, owner, fresh)
     page = {
@@ -808,7 +812,7 @@ def get_daily_report(
     from helpdesk.daily_sales_report import prepare
 
     require_leads()
-    refuse_bd()
+    refuse_bd("leads-overview")
     day = getdate(date) if date else getdate(today())
     result = cached_read(
         "daily_report",

@@ -29,6 +29,7 @@ from helpdesk.tasky.permissions import (
     can_move_task,
     can_rate_task,
     can_see_project_access,
+    can_use_templates,
     check_can_take_content_task,
     get_assigners,
     get_creators,
@@ -2236,6 +2237,11 @@ def search_work(query: str, limit: int = 8) -> dict:
 @frappe.whitelist()
 def get_templates():
     """List all available implementation templates."""
+    if not can_use_templates():
+        frappe.throw(
+            _("Project templates are for project managers and roles with them ticked."),
+            frappe.PermissionError,
+        )
     return frappe.get_list(
         "HD Task Template", fields=["name", "template_name", "industry", "description"]
     )

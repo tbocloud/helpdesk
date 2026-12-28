@@ -57,7 +57,7 @@
       </p>
       <div class="mt-2 flex flex-wrap justify-center gap-2">
         <Button
-          v-if="authStore.isProjectManager"
+          v-if="authStore.canUseTemplates"
           :label="__('Create a template')"
           @click="goToTemplates"
         />

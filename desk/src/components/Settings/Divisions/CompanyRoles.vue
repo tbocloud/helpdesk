@@ -241,7 +241,7 @@
                 <p class="text-p-xs text-ink-gray-6">
                   {{
                     __(
-                      "An unticked feature leaves the menu for this role. “Blocked in code” stays hidden even when ticked; “Needs more” opens only to people who also have what it says."
+                      "A ticked feature opens for this role, and an unticked one leaves its menu. “Switched off” is off for everyone in Settings; “Needs more” opens, but shows everything only with what it says."
                     )
                   }}
                 </p>
@@ -368,13 +368,13 @@
                           <span
                             class="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium"
                             :class="
-                              limits[feature.key].kind === 'blocked'
+                              limits[feature.key].kind === 'off'
                                 ? 'bg-warning-soft text-warning'
                                 : 'bg-info-soft text-info'
                             "
                           >
                             <LucideLock
-                              v-if="limits[feature.key].kind === 'blocked'"
+                              v-if="limits[feature.key].kind === 'off'"
                               class="size-3"
                               aria-hidden="true"
                             />
@@ -384,8 +384,8 @@
                               aria-hidden="true"
                             />
                             {{
-                              limits[feature.key].kind === "blocked"
-                                ? __("Blocked in code")
+                              limits[feature.key].kind === "off"
+                                ? __("Switched off")
                                 : __("Needs more")
                             }}
                           </span>
@@ -414,11 +414,7 @@
 <script setup lang="ts">
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
 import PersonAvatar from "@/components/PersonAvatar.vue";
-import {
-  hiddenByWall,
-  type CompanyPermissions,
-  type RoleWall,
-} from "@/components/layouts/companyFeatures";
+import { type CompanyPermissions } from "@/components/layouts/companyFeatures";
 import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
@@ -464,13 +460,10 @@ interface Team {
   help: string;
 }
 interface Limit {
-  kind: "blocked" | "needs";
+  kind: "off" | "needs";
   reason: string;
 }
-interface RoleLimits {
-  walls: RoleWall[];
-  features: Record<string, Limit>;
-}
+type RoleLimits = Record<string, Limit>;
 /** the User roles the role sets for its people, on the hub and on the ERP site */
 interface RoleGives {
   hub: string[];
@@ -506,8 +499,8 @@ const draft = ref<Draft | null>(null);
 const savedJson = ref("");
 const saving = ref(false);
 const erpProblems = ref<string[]>([]);
-const NO_LIMITS: RoleLimits = { walls: [], features: {} };
-const roleLimits = ref<RoleLimits>(NO_LIMITS);
+// what a tick can't give by itself, feature by feature (helpdesk.company_role_limits)
+const limits = ref<RoleLimits>({});
 const NO_GIVES: RoleGives = { hub: [], erp: null };
 const roleGives = ref<RoleGives>(NO_GIVES);
 
@@ -567,26 +560,6 @@ const dirty = computed(
 );
 const people = computed(() => peopleOf(draft.value?.name));
 
-const WALL_REASONS: Record<RoleWall, string> = {
-  sales: __("People on this role see only the sales pages, and Tickets."),
-  dm: __("The Digital team doesn't see this page."),
-  content: __(
-    "Content to open only makes a writer, who sees just content and their own work."
-  ),
-};
-// what the hub's own rules keep from the role, feature by feature
-const limits = computed(() => {
-  const { walls, features } = roleLimits.value;
-  const out: Record<string, Limit> = { ...features };
-  for (const section of roles.data?.sections || []) {
-    for (const { key } of section.features) {
-      const wall = hiddenByWall(walls, key);
-      if (wall) out[key] = { kind: "blocked", reason: WALL_REASONS[wall] };
-    }
-  }
-  return out;
-});
-
 // a tick or another Team changes the limits and the given roles: ask again as the role is edited
 let asked = 0;
 watchDebounced(
@@ -601,7 +574,7 @@ async function checkLimits() {
   const request = ++asked;
   if (!role || !dirty.value || !division.value) {
     const saved = roles.data?.roles.find((r) => r.name === role?.name);
-    roleLimits.value = saved?.limits || NO_LIMITS;
+    limits.value = saved?.limits || {};
     roleGives.value = saved?.gives || NO_GIVES;
     return;
   }
@@ -612,7 +585,7 @@ async function checkLimits() {
       team: role.team,
     });
     if (request !== asked) return;
-    roleLimits.value = answer;
+    limits.value = answer.limits;
     roleGives.value = answer.gives;
   } catch {
     // the last answer stays; saving reports any real problem
@@ -639,7 +612,7 @@ function load(role: Role) {
   savedJson.value = JSON.stringify(draft.value);
   erpProblems.value = [];
   asked++;
-  roleLimits.value = role.limits;
+  limits.value = role.limits;
   roleGives.value = role.gives;
 }
 

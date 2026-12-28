@@ -4,14 +4,16 @@ from helpdesk import chat_messages, company_knowledge
 from helpdesk.adoption import can_see_adoption
 from helpdesk.api import customer_chats
 from helpdesk.api.ceo_report import can_see_report as can_see_ceo_report
+from helpdesk.api.customer_report import can_see_report as can_see_customer_report
 from helpdesk.api.dm_report import can_see_report as can_see_dm_report
 from helpdesk.api.finance_report import can_see_report as can_see_finance_report
 from helpdesk.api.hr_report import can_see_report as can_see_hr_report
 from helpdesk.api.meetings import is_meetings_admin
 from helpdesk.api.project_report import can_see_report as can_see_project_report
 from helpdesk.api.sales_report import can_see_head_report as can_see_sales_head_report
+from helpdesk.api.support_contracts import can_see_support_hours
 from helpdesk.api.work import can_see_overview, can_see_team
-from helpdesk.company_roles import active_permissions, can_manage_roles
+from helpdesk.company_roles import active_permissions, can_manage_roles, ticked
 from helpdesk.content_team import (
     can_edit_content,
     can_work_tickets,
@@ -29,12 +31,12 @@ from helpdesk.divisions import division_info
 from helpdesk.helpdesk.doctype.hd_customer.hd_customer import can_set_ticket_owner
 from helpdesk.integrations.crm.leads import can_use_lead_bank, can_use_leads
 from helpdesk.sales_targets import (
-    can_assign_targets,
     can_give_targets,
-    has_own_targets,
     hides_todays_calls,
+    opens_own_targets,
 )
-from helpdesk.tasky.permissions import can_hand_over, can_onboard
+from helpdesk.sales_team import can_manage_team as can_manage_sales_team
+from helpdesk.tasky.permissions import can_hand_over, can_onboard, can_use_templates
 from helpdesk.tasky.permissions import is_project_manager as tasky_is_project_manager
 from helpdesk.utils import agent_only, get_agent_name, get_agents_team
 from helpdesk.utils import is_agent as _is_agent
@@ -109,7 +111,11 @@ def get_user():
         and not is_content_only(current_user),
         # the Overview and Team pages: the same people, and the Digital Marketing Head
         "can_see_team": can_see_team(current_user)
-        and not is_content_only(current_user),
+        and (not is_content_only(current_user) or ticked("overview", "team")),
+        # Project templates (tasky.permissions.can_use_templates)
+        "can_use_templates": can_use_templates(current_user),
+        "can_see_customer_report": can_see_customer_report(current_user),
+        "can_see_support_hours": can_see_support_hours(current_user),
         "can_see_adoption": can_see_adoption(current_user),
         # the Meetings page opens on every meeting for them (docs/meetings.md)
         "is_meetings_admin": is_meetings_admin(current_user),
@@ -144,8 +150,10 @@ def get_user():
         # a Sales Employee who is no manager: Leads shows them their own calls and leads only
         # (a department head is told apart by the Leads options, from the ERP site)
         "is_sales_bd": is_sales_bd_role(current_user),
-        # Sales → Dashboard is a salesperson's own day: not for Sales Heads or Sales Managers
-        "has_own_sales_dashboard": not manages_sales(current_user),
+        # Sales → Dashboard is a salesperson's own day: not for Sales Heads or Sales Managers,
+        # unless their company role ticks it
+        "has_own_sales_dashboard": not manages_sales(current_user)
+        or ticked("sales-dashboard"),
         # the Sales area of the sidebar: only the people in sales
         "in_sales": in_sales(current_user),
         # the Tickets list and New ticket: System / Agent Managers, the ERP team and Sales
@@ -165,10 +173,10 @@ def get_user():
         # Assign sales targets and Team targets: Sales Heads, and Division Admins for their
         # division's people (docs/sales-targets.md)
         "can_assign_sales_targets": can_give_targets(current_user),
-        # Sales team: Sales Heads only (docs/sales-team.md)
-        "can_manage_sales_team": can_assign_targets(current_user),
+        # Sales team: Sales Heads, and company roles that tick it (docs/sales-team.md)
+        "can_manage_sales_team": can_manage_sales_team(current_user),
         # Sales targets (their own): Presales Executives and Sales Users read theirs
-        "has_sales_targets": has_own_targets(current_user),
+        "has_sales_targets": opens_own_targets(current_user),
         # Sales → Lead report, in a division that keeps it (docs/weekly-lead-report.md)
         "has_weekly_lead_report": bool(report_division(current_user)),
         # Presales Executives don't get Today's calls: no sidebar item, no pill on Leads

@@ -1517,8 +1517,11 @@ def assigned(ticket, user: str) -> bool:
 
 
 def may_see_chat(row, user: str | None = None) -> bool:
-    """A chat of a team-only purpose: its team, the person who has it and System Managers."""
+    """A chat of a team-only purpose: its team, the person who has it and System Managers.
+    Someone only their company role lets in sees their company's (`in_their_company`)."""
     user = user or frappe.session.user
+    if not chat_messages.in_their_company(row.get("hd_ticket"), user):
+        return False
     purpose = row.get("purpose")
     if not purpose:
         return True
@@ -1624,20 +1627,35 @@ def own_sql(user: str) -> str:
 
 def chat_condition(user: str) -> str | None:
     """HD Chat Conversation's list query: the same rule."""
+    company = chat_messages.company_ticket_sql(
+        user, "`tabHD Chat Conversation`.hd_ticket"
+    )
     hidden = hidden_purposes(user)
     if not hidden:
-        return None
-    return (
+        return company
+    purpose = (
         f"({hidden_sql(hidden, '`tabHD Chat Conversation`.purpose')} "
         f"or {assigned_sql(user, '`tabHD Chat Conversation`.hd_ticket')})"
     )
+    return f"{company} and {purpose}" if company else purpose
 
 
 def message_condition(user: str) -> str | None:
     """HD Chat Message's list query: the messages of chats the person may see."""
+    company = chat_messages.company_ticket_sql(user, "`hd_ticket`")
+    if company:
+        company = (
+            "`tabHD Chat Message`.conversation in (select `name` from "
+            f"`tabHD Chat Conversation` where {company})"
+        )
     hidden = hidden_purposes(user)
     if not hidden:
-        return None
+        return company
+    purpose = hidden_purpose_messages(user, hidden)
+    return f"{company} and {purpose}" if company else purpose
+
+
+def hidden_purpose_messages(user: str, hidden: list[str]) -> str:
     names = ", ".join(frappe.db.escape(p) for p in hidden)
     # by its chat's purpose, and by its own ticket's (an earlier ticket of a chat that moved on)
     return (

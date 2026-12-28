@@ -21,6 +21,7 @@ from helpdesk.api.dm_report import (
     previous_period,
     report_period,
 )
+from helpdesk.company_roles import ticked
 from helpdesk.divisions import DIVISION, active_division, divisions_on
 from helpdesk.integrations.crm.leads import call_if_deployed, call_many
 from helpdesk.tasky.permissions import is_tasky_admin
@@ -80,9 +81,13 @@ UNAVAILABLE = {
 
 
 def can_see_report(user: str | None = None) -> bool:
+    """Admins, accounts users and whoever's company role ticks it. The ERP site still
+    answers each person only what their account there may read."""
     user = user or frappe.session.user
-    return is_tasky_admin(user) or bool(
-        set(FINANCE_ROLES) & set(frappe.get_roles(user))
+    return (
+        is_tasky_admin(user)
+        or bool(set(FINANCE_ROLES) & set(frappe.get_roles(user)))
+        or ticked("finance-report", user=user)
     )
 
 

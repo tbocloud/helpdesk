@@ -2,8 +2,8 @@
 
 Per customer: tickets opened and resolved, first reply and resolution times,
 SLA kept, customer rating, hours logged on its projects' timesheets, and tasks
-completed. Only Agent Managers and project managers (and admins) may see it,
-since it covers every customer.
+completed. Agent Managers, project managers and admins see every customer; whoever's
+company role ticks it sees that company's.
 """
 
 import csv
@@ -22,8 +22,10 @@ from frappe.utils import (
     getdate,
     nowdate,
 )
+from pypika.terms import EmptyCriterion
 
-from helpdesk.tasky.permissions import is_project_manager
+from helpdesk.company_roles import ticked, ticked_company
+from helpdesk.tasky.permissions import is_project_manager, ticked_projects
 from helpdesk.utils import agent_only, csv_safe
 
 NO_CUSTOMER = ""
@@ -39,7 +41,7 @@ def get_customer_report(month: str | None = None, customer: str | None = None) -
     """`month` as YYYY-MM; last month when empty. `customer` narrows it to one customer."""
     check_access()
     start, end = month_bounds(month)
-    rows = build_rows(start, end)
+    rows = build_rows(start, end, report_scope())
     if customer:
         rows = [r for r in rows if r["customer"] == customer]
     return {
@@ -65,10 +67,44 @@ def download_customer_report(month: str | None = None, customer: str | None = No
     frappe.response["type"] = "download"
 
 
+def can_see_report(user: str | None = None) -> bool:
+    """Agent Managers, project managers and whoever's company role ticks it."""
+    return is_project_manager(user) or ticked("customer-report", user=user)
+
+
+def report_scope() -> dict | None:
+    """What a report that only a company role's tick opens counts: {company, projects},
+    with no company where the role says their own; None (everything) for managers."""
+    if is_project_manager():
+        return None
+    return {
+        "company": ticked_company("customer-report"),
+        "projects": list(ticked_projects("customer-report")),
+    }
+
+
+def tickets_counted(Ticket, scope: dict | None):
+    """The company's tickets, or those of the customers whose projects they are on."""
+    if scope is None:
+        return EmptyCriterion()
+    if scope["company"]:
+        return Ticket.division == scope["company"]
+    Project = frappe.qb.DocType("Project")
+    return Ticket.customer.isin(
+        frappe.qb.from_(Project)
+        .select(Project.customer)
+        .where(Project.name.isin(scope["projects"] or [""]))
+    )
+
+
+def projects_counted(Project, scope: dict | None):
+    if scope is None:
+        return EmptyCriterion()
+    return Project.name.isin(scope["projects"] or [""])
+
+
 def check_access():
-    if not (
-        is_project_manager() or "Agent Manager" in frappe.get_roles(frappe.session.user)
-    ):
+    if not can_see_report():
         frappe.throw(
             _("Only Agent Managers and project managers can see the customer report."),
             frappe.PermissionError,
@@ -85,7 +121,8 @@ def month_bounds(month: str | None):
     return first, get_last_day(first)
 
 
-def build_rows(start, end) -> list[dict]:
+def build_rows(start, end, scope: dict | None = None) -> list[dict]:
+    """A row per customer; `scope` narrows the tickets and projects counted (`report_scope`)."""
     rows: dict[str, dict] = {}
 
     def row(customer) -> dict:
@@ -94,22 +131,22 @@ def build_rows(start, end) -> list[dict]:
             rows[key] = empty_row(key)
         return rows[key]
 
-    for r in tickets_opened(start, end):
+    for r in tickets_opened(start, end, scope):
         row(r.customer)["tickets_opened"] = r.count
-    for r in tickets_resolved(start, end):
+    for r in tickets_resolved(start, end, scope):
         target = row(r.customer)
         target["tickets_resolved"] = r.count
         target["sla_kept"] = int(r.kept or 0)
         target["sla_failed"] = int(r.failed or 0)
         target["avg_first_reply_hours"] = hours(r.first_reply)
         target["avg_resolution_hours"] = hours(r.resolution)
-    for r in ratings(start, end):
+    for r in ratings(start, end, scope):
         target = row(r.customer)
         target["ratings"] = r.count
         target["avg_rating"] = round(float(r.average) * 5, 1)
-    for r in hours_logged(start, end):
+    for r in hours_logged(start, end, scope):
         row(r.customer)["hours_logged"] = round(float(r.hours or 0), 2)
-    for r in tasks_completed(start, end):
+    for r in tasks_completed(start, end, scope):
         row(r.customer)["tasks_completed"] = r.count
 
     for target in rows.values():
@@ -144,18 +181,19 @@ def in_month(field, start, end):
     return (field >= start) & (field < add_days(end, 1))
 
 
-def tickets_opened(start, end):
+def tickets_opened(start, end, scope):
     Ticket = frappe.qb.DocType("HD Ticket")
     return (
         frappe.qb.from_(Ticket)
         .select(Ticket.customer, Count(Ticket.name).as_("count"))
         .where(in_month(Ticket.opening_date, start, end))
+        .where(tickets_counted(Ticket, scope))
         .groupby(Ticket.customer)
         .run(as_dict=True)
     )
 
 
-def tickets_resolved(start, end):
+def tickets_resolved(start, end, scope):
     Ticket = frappe.qb.DocType("HD Ticket")
     return (
         frappe.qb.from_(Ticket)
@@ -173,12 +211,13 @@ def tickets_resolved(start, end):
         )
         .where(Ticket.status_category == RESOLVED)
         .where(in_month(Ticket.resolution_date, start, end))
+        .where(tickets_counted(Ticket, scope))
         .groupby(Ticket.customer)
         .run(as_dict=True)
     )
 
 
-def ratings(start, end):
+def ratings(start, end, scope):
     Ticket = frappe.qb.DocType("HD Ticket")
     return (
         frappe.qb.from_(Ticket)
@@ -189,12 +228,13 @@ def ratings(start, end):
         )
         .where(Ticket.feedback_rating > 0)
         .where(in_month(Ticket.resolution_date, start, end))
+        .where(tickets_counted(Ticket, scope))
         .groupby(Ticket.customer)
         .run(as_dict=True)
     )
 
 
-def hours_logged(start, end):
+def hours_logged(start, end, scope):
     Detail = frappe.qb.DocType("Timesheet Detail")
     Sheet = frappe.qb.DocType("Timesheet")
     Project = frappe.qb.DocType("Project")
@@ -208,12 +248,13 @@ def hours_logged(start, end):
         .where(Detail.parenttype == "Timesheet")
         .where(Sheet.docstatus != CANCELLED_TIMESHEET)
         .where(in_month(Detail.from_time, start, end))
+        .where(projects_counted(Project, scope))
         .groupby(Project.customer)
         .run(as_dict=True)
     )
 
 
-def tasks_completed(start, end):
+def tasks_completed(start, end, scope):
     Task = frappe.qb.DocType("Task")
     Project = frappe.qb.DocType("Project")
     return (
@@ -223,6 +264,7 @@ def tasks_completed(start, end):
         .select(Project.customer, Count(Task.name).as_("count"))
         .where(Task.status == "Completed")
         .where(in_month(Task.completed_on, start, end))
+        .where(projects_counted(Project, scope))
         .groupby(Project.customer)
         .run(as_dict=True)
     )

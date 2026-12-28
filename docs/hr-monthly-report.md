@@ -10,6 +10,10 @@ is the HR dashboard ([hr-dashboard.md](hr-dashboard.md)), which links here.
 
 ## Who sees it
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)); the ERP site still decides
+its own figures by the person's roles there.
+
 `hr_report.can_see_report` = `performance.sees_everyone`: tasky admins, System Managers,
 Agent Managers, HR Managers and HR Users (`can_see_hr_report` in `auth.get_user`,
 `canSeeHrReport` in the store; the route, the sidebar item and both endpoints check it).

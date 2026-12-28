@@ -24,7 +24,7 @@ from frappe.utils import (
     today,
 )
 
-from helpdesk.content_team import head_approvers, is_sales_employee
+from helpdesk.content_team import head_approvers, sales_wall
 from helpdesk.helpdesk.doctype.hd_meta_boost.hd_meta_boost import (
     ACTIVE,
     COMPLETED,
@@ -112,8 +112,8 @@ def can_spend(project: str | None) -> bool:
 
 def can_request(post, project: str | None) -> bool:
     """Prepare a boost and ask for approval: anyone who may edit the post, and those who
-    can spend. Never a Sales Employee."""
-    return not is_sales_employee() and (
+    can spend. Not a Sales Employee without Content calendar ticked."""
+    return not sales_wall("content-calendar") and (
         can_spend(project) or post.has_permission("write")
     )
 

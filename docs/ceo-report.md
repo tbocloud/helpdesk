@@ -6,6 +6,10 @@ the Reports menu.
 
 ## Who sees it
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)); the ERP site still decides
+its own figures by the person's roles there.
+
 System Managers and Agent Managers (`helpdesk.api.ceo_report.can_see_report`, sent to the desk
 as `can_see_ceo_report`): the people who already see the Finance, HR and Project reports. Each
 part is read through its own report's endpoint, so that report's rule still holds, and the ERP

@@ -138,14 +138,15 @@ altogether, because a salesperson's work is leads, which live on the ERP site.
   (to the Scoreboard while Leads is switched off). The search card, the command palette
   (it finds pages, tasks, projects and tickets), saved ticket views and the follow-up strip (it opens My
   Work) are left out for them.
-- **Tickets, when their company role ticks it** (owner, 2026-12-27;
-  `content_team.sales_has_tickets`, [companies.md](companies.md)): Settings → Roles &
-  permissions → Tickets opens the wall for that one page, in the company they are working in.
-  They get Support → Tickets, New ticket, their saved views and ticket notices, and a person can
-  assign them tickets. Create, Edit, Delete and whose records follow the ticks ("their own" is
-  raised by or assigned to them). Tasks, projects, content, Customer chats and the other support
-  pages stay hidden, and nothing gives them a ticket by itself: assignment rules, ticket owners
-  and Copilot still pass them over. Without the tick everything below about tickets holds.
+- **Any page their company role ticks** (owner, 2026-12-27; `content_team.sales_wall`,
+  [companies.md](companies.md#roles--permissions-owner-2026-12-22)): a tick in Settings → Roles &
+  permissions opens the wall for that page, in the company they are working in, and so do the
+  ERP, Digital and Content walls. Tickets brings New ticket, their saved views and ticket
+  notices, and a person can assign them tickets; Projects brings tasks they can be given. The
+  search card and command palette show with Projects, My work or Tickets. Nothing gives them a
+  ticket by itself: assignment rules, ticket owners and Copilot still pass them over. Home opens
+  when ticked, so `/helpdesk/home` lands there instead of Leads. Without a page's tick
+  everything below about it holds.
 - **Leads for every salesperson:** `can_use_leads` is true for a Sales Employee whatever the
   "Leads for" teams say, while Leads is on and they are an active agent
   ([leads.md](leads.md#who-sees-it)).
@@ -192,7 +193,7 @@ altogether, because a salesperson's work is leads, which live on the ERP site.
 Separately from the walls, the Tickets list is for the people who work tickets:
 `content_team.can_work_tickets()`, sent in the boot as `can_work_tickets`
 (`authStore.canWorkTickets`). That is System Managers, Agent Managers, ERP Employees (unless
-they also hold DM Employee, or only do content) and Sales Employees whose company role ticks
+they also hold DM Employee, or only do content) and anyone whose company role ticks
 Tickets. Every other agent, a developer with no wall
 for example, doesn't get it:
 
@@ -210,7 +211,7 @@ for example, doesn't get it:
 | System Manager, Agent Manager | yes | what their agent permissions allow |
 | ERP Employee | yes | what any agent sees (teams, assignment) |
 | Other agents (no wall) | no | what any agent sees; a ticket opens from a link |
-| Sales Employee whose company role ticks Tickets | yes | as the role says: their own, or what any agent sees |
+| Anyone whose company role ticks Tickets | yes | as the role says: their own, or what any agent sees |
 | DM Employee, other Sales Employees, Content Team | no | only tickets they raised |
 
 The list gate only hides pages; which tickets someone sees is always HD Ticket's

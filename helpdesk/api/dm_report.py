@@ -36,6 +36,7 @@ from helpdesk.api.meta_insights import (
     totals,
     visible_connections,
 )
+from helpdesk.company_roles import ticked
 from helpdesk.content_team import (
     DM_COORDINATOR_ROLE,
     DM_EMPLOYEE_ROLE,
@@ -43,6 +44,7 @@ from helpdesk.content_team import (
     in_content_team,
     is_dm_head,
 )
+from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import member_customers
 from helpdesk.integrations.meta import connect, insights
 from helpdesk.tasky.permissions import CONTENT_DEPARTMENT, department_heads
 from helpdesk.team_dashboard import assignees, collect, people_info
@@ -89,11 +91,22 @@ UNAVAILABLE = {
 
 def can_see_report(user: str | None = None) -> bool:
     """The Digital Marketing Head (System Managers too) and the Digital department's
-    heads: the report rates every person, so the rest of the team doesn't see it."""
+    heads: the report rates every person, so the rest of the team doesn't see it. And
+    whoever's company role ticks it, for their company's clients (`only_customers`)."""
     user = user or frappe.session.user
-    if not in_content_team(user):
-        return False
-    return is_dm_head(user) or user in department_heads(CONTENT_DEPARTMENT)
+    return leads_content(user) or ticked("dm-report", user=user)
+
+
+def leads_content(user: str) -> bool:
+    return in_content_team(user) and (
+        is_dm_head(user) or user in department_heads(CONTENT_DEPARTMENT)
+    )
+
+
+def only_customers(user: str) -> set[str] | None:
+    """The clients the report counts: None (all) for those who lead the content team, else
+    the ones the company role's tick shows."""
+    return None if leads_content(user) else member_customers(user)
 
 
 def require_access():
@@ -102,6 +115,12 @@ def require_access():
             _("Only the Digital Marketing Head can see the monthly report."),
             frappe.PermissionError,
         )
+
+
+def require_customer(customer: str):
+    only = only_customers(frappe.session.user)
+    if only is not None and customer not in only:
+        frappe.throw(_("You can't see this client's report."), frappe.PermissionError)
 
 
 # -------------------------------------------------------------------- endpoints --
@@ -136,6 +155,7 @@ def export_pdf(
         f"{first}-to-{last}" if custom else report["month"]
     )
     if customer:
+        require_customer(customer)
         client = client_report.build(customer, first, last)
         deck.section(*client_report.client_heads(client, first, last))
         client_report.client_slides(deck, client, first, last)
@@ -155,6 +175,7 @@ def get_client_report(
     for that period (docs/dm-monthly-report.md#the-picked-client). Only the client's
     Meta accounts the viewer may see are read."""
     require_access()
+    require_customer(customer)
     first, last, _custom = report_period(month, from_date, to_date)
     return {
         "insights_enabled": connect.insights_enabled(),
@@ -616,10 +637,11 @@ def build(period: tuple) -> dict:
     """The report for `period` (report_period's first day, last day and custom)."""
     first, last, custom = period
     previous_first, previous_last = previous_period(first, last, custom)
-    current = MonthData(first, last)
-    previous = MonthData(previous_first, previous_last)
-    money = Money(first, last)
-    previous_money = Money(previous.first, previous.last)
+    only = only_customers(frappe.session.user)
+    current = MonthData(first, last, only)
+    previous = MonthData(previous_first, previous_last, only)
+    money = Money(first, last, only)
+    previous_money = Money(previous.first, previous.last, only)
     social = Social(first, last)
     # a client with a connected Meta account is active even in a quiet month: its
     # followers and reach still belong in the report
@@ -758,14 +780,17 @@ def rating(performance: int | None) -> str | None:
 
 
 class MonthData:
-    """A month's content posts and Digital tasks, and what they add up to."""
+    """A month's content posts and Digital tasks, and what they add up to; of the clients
+    in `only` when it is set."""
 
-    def __init__(self, first, last):
-        self.first, self.last = first, last
-        self.posts = scored_posts(first, last)
+    def __init__(self, first, last, only: set[str] | None = None):
+        self.first, self.last, self.only = first, last, only
+        self.posts = scored_posts(first, last, customers=only)
         for post in self.posts:
             post["kind"] = kind_of(post["format"])
-        self.tasks = self.load_tasks()
+        self.tasks = [
+            t for t in self.load_tasks() if only is None or t["customer"] in only
+        ]
 
     def load_tasks(self) -> list[dict]:
         """The Digital department's tasks and every content post's task due in the
@@ -864,6 +889,8 @@ class MonthData:
             fields=["customer", "campaign_name", "start_date", "end_date"],
         )
         for c in planned:
+            if self.only is not None and c.customer not in self.only:
+                continue
             starts = getdate(c.start_date) if c.start_date else self.first
             ends = getdate(c.end_date) if c.end_date else self.last
             if starts <= self.last and ends >= self.first:
@@ -1074,10 +1101,11 @@ def approval_rate(posts: list[dict]) -> dict:
 
 
 class Money:
-    """The month's boost spend and lead-ad leads, per client."""
+    """The month's boost spend and lead-ad leads, per client; of the clients in `only`
+    when it is set."""
 
-    def __init__(self, first, last):
-        self.first, self.last = first, last
+    def __init__(self, first, last, only: set[str] | None = None):
+        self.first, self.last, self.only = first, last, only
         self.spend = self.load_spend()
         self.leads = self.load_leads()
 
@@ -1105,6 +1133,8 @@ class Money:
         out = defaultdict(lambda: defaultdict(float))
         self.boosts = []
         for b in boosts:
+            if self.only is not None and b.customer not in self.only:
+                continue
             starts = getdate(b.start_date)
             ends = getdate(b.end_date) if b.end_date else max(starts, self.last)
             if ends < self.first:
@@ -1132,7 +1162,8 @@ class Money:
         )
         counts = defaultdict(int)
         for r in rows:
-            counts[r.customer or ""] += 1
+            if self.only is None or r.customer in self.only:
+                counts[r.customer or ""] += 1
         return counts
 
     def customers(self) -> set[str]:

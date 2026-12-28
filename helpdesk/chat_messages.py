@@ -33,6 +33,7 @@ from frappe.utils import (
     now_datetime,
 )
 from frappe.utils.background_jobs import get_queues_timeout
+from pypika.terms import EmptyCriterion, LiteralValue
 
 from helpdesk import channels
 
@@ -122,11 +123,19 @@ def is_manager(user: str | None = None) -> bool:
 def can_use(user: str | None = None) -> bool:
     """The Messages screen is open to managers and the front-desk team's members, while the
     Messages section is on; with purposes on (phase 34), also to the members of each purpose's
-    team (sales, HR, marketing...)."""
-    settings = frappe.get_cached_doc(SETTINGS)
-    if not enabled(settings):
+    team (sales, HR, marketing...). And to whoever's company role ticks Messages, for that
+    company's chats (`company_ticket_sql`)."""
+    from helpdesk.company_roles import ticked
+
+    if not enabled(frappe.get_cached_doc(SETTINGS)):
         return False
     user = user or frappe.session.user
+    return answers_messages(user) or ticked("messages", user=user)
+
+
+def answers_messages(user: str) -> bool:
+    """A manager, or on a team that answers Messages (Settings → TBO Chat)."""
+    settings = frappe.get_cached_doc(SETTINGS)
     if is_manager(user):
         return True
     teams = [settings.get("messages_team")]
@@ -138,6 +147,44 @@ def can_use(user: str | None = None) -> bool:
     return bool(teams) and bool(
         frappe.db.exists("HD Team Member", {"parent": ["in", teams], "user": user})
     )
+
+
+def company_ticket_sql(user: str, field: str) -> str | None:
+    """For someone only their company role's tick lets into Messages: SQL that keeps, by
+    `field` (a chat's ticket), the company's chats and those with no company yet; where the
+    role says their own, the ones they have. None for everyone else."""
+    from helpdesk.company_roles import ticked, ticked_company
+    from helpdesk.inbox_purposes import assigned_sql
+
+    if answers_messages(user) or not ticked("messages", user=user):
+        return None
+    company = ticked_company("messages", user=user)
+    if not company:
+        return assigned_sql(user, field)
+    return (
+        f"(ifnull({field}, '') = '' or {field} in (select `name` from `tabHD Ticket` "
+        f"where ifnull(`division`, '') in ('', {frappe.db.escape(company)})))"
+    )
+
+
+def company_criterion(ticket, user: str):
+    """`company_ticket_sql` for a query that joins the chat's ticket (`ticket`)."""
+    condition = company_ticket_sql(user, "`tabHD Ticket`.`name`")
+    return LiteralValue(condition) if condition else EmptyCriterion()
+
+
+def in_their_company(ticket, user: str) -> bool:
+    """`company_ticket_sql` for one chat, by its ticket."""
+    from helpdesk.company_roles import ticked, ticked_company
+    from helpdesk.inbox_purposes import assigned
+
+    if answers_messages(user) or not ticked("messages", user=user):
+        return True
+    company = ticked_company("messages", user=user)
+    if not company:
+        return assigned(ticket, user)
+    division = ticket and frappe.db.get_value(TICKET, ticket, "division")
+    return not division or division == company
 
 
 def may_read(user: str | None = None) -> bool:
@@ -315,6 +362,7 @@ def overdue_count(user: str) -> int:
         .where(chat.waiting_since <= add_to_date(now_datetime(), minutes=-target))
         .where(inbox_condition(chat, settings))
         .where(mine | nobodys)
+        .where(company_criterion(ticket, user))
         .run()[0][0]
     )
 

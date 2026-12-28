@@ -110,24 +110,39 @@ not, permissions). Settings → Central administration → **Roles & permissions
   - **The menu and routes**: an unopened feature leaves the menu (`useNavigation`,
     `companyFeatures.featureOpen`) and its pages send people Home (`routeOpen` in the router).
     The active company's role counts; Super Admins, "All companies" and people without a role
-    there aren't limited by roles. A role never opens a page the hub's other rules keep from
-    the person (Tickets still need a support agent), but the Sales team's Tickets tick does open
-    Tickets ([departments.md](departments.md#sales-wall-sales-employee)).
-  - **Blocked by a hub rule** (owner, 2026-12-27): many pages have a rule of their own in the
-    code that a tick can't lift. Each such page carries a label with the reason under it,
-    ticked or not: **Blocked in code** (nobody opens it through this role as it is ticked, e.g.
-    Tickets without the ERP or Sales team, the sales pages without Leads) or **Needs more** (only
-    its people who also have something else, e.g. an HR role). The labels follow the ticks and
-    the Team while the role is edited (`check_role`). `company_role_limits.role_limits` explains
-    the rules and enforces none: change a page's rule and its line there together
-    (`TestRoleLimits` compares the two). Job walls hide pages by route, so the page adds those
-    (`companyFeatures.hiddenByWall`).
+    there aren't limited by roles, and the hub's other rules alone decide for them.
+  - **Every tick opens its page** (owner, 2026-12-27: "make every tick open its page, no blocks
+    in code"). A page's gate is its own rule **or** the tick (`company_roles.ticked`): the
+    department walls, the Project Manager, HR, Accounts and Sales Head checks all let a ticked
+    page through, in the menu (`useNavigation`), the router (`companyFeatures.routeTicked`) and
+    on the server (`content_team.sales_wall`, each report's `can_see_report`, `auth.get_user`'s
+    flags).
+    - **Whoever a page's own rule lets in sees what they always saw.** Someone only the tick
+      lets in sees **the active company's** records (`ticked_company`, `ticked_people`,
+      `tasky.permissions.ticked_projects`), or just their own where the role says so. The
+      preset roles save "whole company" nearly everywhere, so a tick must never widen what a
+      page's own people see.
+    - The **ERP site** is still asked as the signed-in person, so HR, salary, finance, expense
+      and lead figures stay what their roles there allow.
+    - **Not given by a tick**: client credentials, leading the Digital team, and a new ticket
+      assigned by itself (assignment rules, ticket owners and Copilot still pass salespeople
+      over). "Approve posts" is no page: it gives the head's job role.
+    - A project in a department hidden from the ERP or Digital team stays hidden: that is
+      whose data it is, not a page.
+  - **What a tick can't give** (`company_role_limits.role_limits`): a label under the page says
+    so, ticked or not. **Switched off**: off for everyone (Leads, Messages or Customer chats in
+    Settings, the lead report a company doesn't keep). **Needs more**: it opens, but shows
+    everything only with another tick (Leads for the pages that read the CRM, Projects for My
+    work, In progress and Project status) or a role on the ERP site (HR, finance, Business).
+    The labels follow the ticks and the Team while the role is edited (`check_role`), and
+    enforce nothing. `TestTicksOpenPages` checks that every tick opens its page for every team.
   - **Changes show at once**: saving a role, or giving someone another one, sends
     `helpdesk:access-changed` to those people's open tabs (`company_roles.tell_access_changed`);
     `App.vue` reads their access again, so the menu follows without a reload and a page they
     lost sends them on.
-  - **On the server**: Leads open (`leads.can_use_leads`: the role opens or closes the Leads page
-    whatever the Leads teams say), create (`create_lead`), edit (`update_lead`,
+  - **On the server**: Leads open (`leads.can_use_leads`: any ticked page that reads the CRM,
+    `LEADS_PAGES`, whatever the Leads teams say; the 18:00 report and the ERP site's sales role
+    still follow the Leads tick), create (`create_lead`), edit (`update_lead`,
     `bulk_update_leads`, `set_stage`, `merge_leads`); Projects and tasks open, create, edit and
     delete (`tasky.permissions`: `project_query`, `task_query`, `company_allows_projects`).
   - **Every other page's records** (`company_roles.RECORDS`: doctype → the features whose ticks
@@ -154,7 +169,8 @@ not, permissions). Settings → Central administration → **Roles & permissions
       (`save_lead_checklist`), Company knowledge (`save_item`, `delete_item`), Knowledge base
       (`move_to_category`), Tickets (`delete_ticket`, `split_ticket`), Customers
       (`set_ticket_owner`) and Messages (`_chat(name, "edit")`: sending, taking over, closing,
-      assigning, spam, purpose).
+      assigning, spam, purpose). Customer chats' take over and reply check Edit
+      (`require_action`).
     - A record another page saves on the way is never checked: the timesheet a finished task
       logs, a ticket's new contact, a meeting's people answering. (An earlier `"*"` doc event
       checked every save and so broke My board when a role lacked Timesheets → Create.)
@@ -217,15 +233,15 @@ their permissions are set with ticks too (`company_roles.job_roles`, `JOB_ROLES`
   taken back at the next save. People in no company keep those screens as before.
 - **The Company Super Admin gives none**: job roles reach every company (a Sales Head sets
   everyone's targets), so they go with a role of their own.
-- **A team that hides the ticked content is refused** (`team_problem`): the Sales team never
-  sees content; the ERP team sees it only to change it (Create or Edit).
+- **Any team goes with any tick**: a team gives a job role, and a ticked page opens past its
+  wall.
 - **One name for the same thing** (owner, 2026-12-27): a ready-made role made from a job role has
   that job role's name, so the Roles page and the User page read alike. Digital team, Content
   writer and ERP team became DM Employee, Content Team and ERP Employee (patch
   `company_role_names_match_job_roles`; a role the company renamed, or whose new name is taken,
   keeps its name). The Team choice keeps its labels: it names a team, not a role. Frappe's and
   ERPNext's own role names are never changed, as code checks them.
-- **The page** shows the Team choice with what it keeps out, and a **This role also gives** card
+- **The page** shows the Team choice with what it means, and a **This role also gives** card
   (`company_roles.role_gives`): the hub User roles and the ERP site's sales role the ticks amount
   to, following them as the role is edited (`check_role`); none on the ERP site for a company not
   linked to one there (`on_erp`). It says too that HR, Accounts and Project Manager user roles
@@ -559,9 +575,6 @@ connection, registry, the setup or none), `set_currency`, `save_source`, `test_s
   before companies). Give each project its company so the walls apply.
 - **Job roles are hub-wide.** Someone in two companies holds the job roles of both roles
   together (a Sales Head in KSA is one everywhere), and two walls from two companies both apply.
-- **Some ticks still can't open a page another job role closes**: a Sales Head has no own Sales
-  dashboard (`manages_sales`), a Content Team writer no Team overview, a DM Employee no
-  Tickets, whatever the ticks say.
 - **The Agents and Sales team screens** still list job roles for everyone; for a company member
   a change is refused there with where to make it.
 

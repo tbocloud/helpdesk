@@ -15,16 +15,22 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Count
 from frappe.utils import add_days, cint, flt, getdate, now_datetime, nowdate
+from pypika.terms import EmptyCriterion
 
 from helpdesk import sales_scoreboard as sales
 from helpdesk import standup
 from helpdesk.api.leads import READ_TTL, cached_read
 from helpdesk.api.work import OPEN_TASK_FILTER, is_task_overdue
+from helpdesk.company_roles import ticked, ticked_company, ticked_people
 from helpdesk.content_team import SALES_EMPLOYEE_ROLE, _users_with_role
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.recurrence import working_day_checker
 from helpdesk.tasky.api import get_users
-from helpdesk.tasky.permissions import COORDINATOR_PROJECT_ROLE, is_tasky_admin
+from helpdesk.tasky.permissions import (
+    COORDINATOR_PROJECT_ROLE,
+    is_tasky_admin,
+    ticked_projects,
+)
 from helpdesk.team_dashboard import assignees
 from helpdesk.work_calendar import leave_between
 from helpdesk.work_reminders import SKIP
@@ -65,10 +71,14 @@ TEST_LOOKING = re.compile(r"(^|[^a-z])(test|demo|dummy|sample|temp)([^a-z]|$)", 
 
 def can_see_adoption(user: str | None = None) -> bool:
     """System Managers and Agent Managers, holders of the TBO Management role (when the hub
-    has it), and anyone who coordinates a project."""
+    has it), anyone who coordinates a project, and whoever's company role ticks it, for
+    that company (`context`)."""
     user = user or frappe.session.user
-    if user == "Guest":
-        return False
+    return user != "Guest" and (sees_adoption(user) or ticked("adoption", user=user))
+
+
+def sees_adoption(user: str) -> bool:
+    """Sees everyone's: by their own role or project, not only a company role's tick."""
     if is_tasky_admin(user) or MANAGEMENT_ROLE in frappe.get_roles(user):
         return True
     return bool(
@@ -131,6 +141,19 @@ def period_words(period: str) -> str:
 def context(period: str, fresh) -> frappe._dict:
     start, end = period_bounds(period)
     agents = get_users()
+    sales_team = set(_users_with_role(SALES_EMPLOYEE_ROLE))
+    user = frappe.session.user
+    # only the company role's tick lets them in: that company's people and work
+    scope = None
+    if not sees_adoption(user):
+        people = ticked_people("adoption", user=user)
+        scope = frappe._dict(
+            people=people,
+            projects=ticked_projects("adoption", user=user),
+            company=ticked_company("adoption", user=user),
+        )
+        agents = [a for a in agents if a.name in people]
+        sales_team &= people
     names = {a.name: a.full_name or a.name for a in agents}
     return frappe._dict(
         period=period,
@@ -141,8 +164,21 @@ def context(period: str, fresh) -> frappe._dict:
         fresh=fresh,
         agents=agents,
         names=names,
-        sales_team=set(_users_with_role(SALES_EMPLOYEE_ROLE)),
+        sales_team=sales_team,
+        scope=scope,
     )
+
+
+def seen(ctx, users) -> bool:
+    """Whether any of `users` is someone the page shows (`context`)."""
+    return not ctx.scope or bool(ctx.scope.people & set(users))
+
+
+def seen_project(ctx, project: str | None, users=()) -> bool:
+    """The project is one the page counts, or with none, it is their people's work."""
+    if not ctx.scope:
+        return True
+    return project in ctx.scope.projects if project else seen(ctx, users)
 
 
 def first_name(ctx, user: str) -> str:
@@ -297,6 +333,7 @@ def read_sales(ctx) -> dict | None:
         person["handed"] = batch["size"]
         person["outcomes"] = batch["called"]
         person["active"] = person["active"] or bool(batch["called"])
+    people = {user: row for user, row in people.items() if seen(ctx, [user])}
     for user in ctx.sales_team:
         people.setdefault(
             user,
@@ -521,6 +558,7 @@ def overdue_findings(ctx) -> list[dict]:
         filters={"status": OPEN_TASK_FILTER},
         fields=[
             "status",
+            "project",
             "exp_end_date",
             "_assign",
             "custom_estimated_hours",
@@ -529,6 +567,7 @@ def overdue_findings(ctx) -> list[dict]:
         ],
         limit_page_length=0,
     )
+    tasks = [t for t in tasks if seen_project(ctx, t.project, assignees(t["_assign"]))]
     if not tasks:
         return []
     late = [
@@ -580,9 +619,10 @@ def lead_findings(ctx) -> list[dict]:
     projects = frappe.get_all(
         "Project",
         filters={"status": "Open"},
-        fields=["project_lead"],
+        fields=["name", "project_lead"],
         limit_page_length=0,
     )
+    projects = [p for p in projects if seen_project(ctx, p.name)]
     if not projects:
         return []
     missing = [p for p in projects if not p.project_lead]
@@ -667,9 +707,11 @@ def standup_findings(ctx) -> list[dict]:
     if not standup.is_enabled():
         return []
     stand = frappe.qb.DocType("HD Standup")
+    shown = stand.user.isin(list(ctx.scope.people)) if ctx.scope else EmptyCriterion()
     rows = (
         frappe.qb.from_(stand)
         .select(stand.status, Count(stand.name))
+        .where(shown)
         .where(
             (stand.date >= ctx.start)
             & (stand.date <= ctx.end)
@@ -731,6 +773,7 @@ def hours_findings(ctx) -> list[dict]:
         keep_longest(longest, user, flt(hours), getdate(started))
     for user, hours, started in hand_entered_days(ctx):
         keep_longest(longest, user, flt(hours), getdate(started))
+    longest = {u: entry for u, entry in longest.items() if seen(ctx, [u])}
     if not longest:
         return []
     lines = [
@@ -802,9 +845,24 @@ def content_findings(ctx) -> list[dict]:
     open_posts = frappe.get_all(
         "HD Content Post",
         filters={"status": ("not in", ["Published", "Cancelled"])},
-        fields=["status", "writer", "modified", "sent_for_approval_on"],
+        fields=[
+            "status",
+            "writer",
+            "designer",
+            "marketer",
+            "video_editor",
+            "owner",
+            "modified",
+            "sent_for_approval_on",
+        ],
         limit_page_length=0,
     )
+    # a post has no company: it is its people's
+    open_posts = [
+        p
+        for p in open_posts
+        if seen(ctx, [p.writer, p.designer, p.marketer, p.video_editor, p.owner])
+    ]
     if not open_posts:
         return []
     return [*stuck_findings(ctx, open_posts), *edit_findings(ctx)]
@@ -873,6 +931,7 @@ def edit_findings(ctx) -> list[dict]:
         .groupby(version.owner)
         .run()
     )
+    edits = {user: count for user, count in edits.items() if seen(ctx, [user])}
     total = sum(edits.values())
     if total < MIN_EDITS:
         return []
@@ -906,9 +965,24 @@ def support_findings(ctx) -> list[dict]:
     tickets = frappe.get_all(
         "HD Ticket",
         filters={"status_category": "Open"},
-        fields=["creation", "first_responded_on", "agreement_status", "_assign"],
+        fields=[
+            "creation",
+            "first_responded_on",
+            "agreement_status",
+            "_assign",
+            "division",
+        ],
         limit_page_length=0,
     )
+    if ctx.scope:
+        company = ctx.scope.company
+        tickets = [
+            t
+            for t in tickets
+            if (
+                t.division == company if company else seen(ctx, assignees(t["_assign"]))
+            )
+        ]
     unanswered = [
         t for t in tickets if not t.first_responded_on and t.creation < cutoff
     ]

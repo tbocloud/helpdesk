@@ -34,6 +34,9 @@ A finding is not an accusation: it says the system shows no activity. Ask the pe
 
 ## Who can open it
 
+And whoever's company role ticks it, for the company they are working in
+([companies.md](companies.md#roles--permissions-owner-2026-12-22)).
+
 System Managers, Agent Managers, holders of the **TBO Management** role, and anyone listed as
 **Project Coordinator** on a project. The role exists on the ERP site (it decides the Business
 tab on Leads); the hub only checks whether a user holds it, so it works as soon as the role is

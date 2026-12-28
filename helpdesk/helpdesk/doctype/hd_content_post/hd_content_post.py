@@ -21,12 +21,14 @@ from frappe.utils import (
     strip_html,
 )
 
+from helpdesk.company_roles import ticked_company
 from helpdesk.content_team import (
     can_edit_content,
+    has_content_role,
     in_content_team,
     is_dm_head,
     is_erp_only,
-    is_sales_employee,
+    sales_wall,
 )
 from helpdesk.helpdesk.doctype.hd_content_publish.hd_content_publish import (
     QUEUED,
@@ -151,9 +153,12 @@ class HDContentPost(Document):
         return {u for f in self.part_fields(content_role) for u in self.people(f)}
 
     def task_people(self, users: list[str]) -> list[str]:
-        """Who gets a task among `users`: ERP and Sales Employees never see the content
-        calendar, so one left on a post's team gets no task rather than failing the save."""
-        return [u for u in users if not (is_erp_only(u) or is_sales_employee(u))]
+        """Who gets a task among `users`: ERP and Sales Employees don't see the content
+        calendar (unless their company role ticks Content, and Projects for a task), so one
+        left on a post's team gets no task rather than failing the save."""
+        return [
+            u for u in users if not (is_erp_only(u) or sales_wall("projects", user=u))
+        ]
 
     def replace_on_part(self, content_role: str, leaving: list[str], newcomer: str):
         """Put `newcomer` in place of `leaving` on the roles behind one task (a hand-over
@@ -1310,11 +1315,17 @@ def _is_content_lead(user: str) -> bool:
 
 
 def _member_customers_sql(user: str) -> str:
+    """The clients whose projects they are on; and for someone only their company role's
+    tick brings in, the clients of that company's projects."""
     u = frappe.db.escape(user)
+    company = not has_content_role(user) and ticked_company(
+        "content-calendar", "dm-report", user=user
+    )
+    of_company = f" or `division` = {frappe.db.escape(company)}" if company else ""
     return (
         "select `customer` from `tabProject` where ifnull(`customer`, '') != '' and "
         f"(`owner` = {u} or `name` in (select `parent` from `tabProject User` "
-        f"where `parenttype` = 'Project' and `user` = {u}))"
+        f"where `parenttype` = 'Project' and `user` = {u}){of_company})"
     )
 
 

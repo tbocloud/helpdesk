@@ -20,6 +20,7 @@ from helpdesk.sales_targets import (
     has_own_targets,
     measured,
     month_start,
+    opens_own_targets,
     remind_sales_heads,
     require_assigner,
     target_givers,
@@ -175,7 +176,7 @@ def ask_for_targets(month: str) -> dict:
 def require_own_targets() -> str:
     """The signed-in user, when they are given targets; else refused."""
     user = frappe.session.user
-    if not has_own_targets(user):
+    if not opens_own_targets(user):
         frappe.throw(
             _("Sales targets is for Presales Executives and Sales Users."),
             SalesTargetsForbiddenError,
@@ -249,7 +250,7 @@ def progress_person(employee: str | None) -> str:
     as a Sales Head or Division Admin."""
     user = frappe.session.user
     if not employee or employee == user:
-        if not has_own_targets(user):
+        if not opens_own_targets(user):
             frappe.throw(
                 _("Sales targets is for Presales Executives and Sales Users."),
                 SalesTargetsForbiddenError,

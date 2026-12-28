@@ -43,6 +43,7 @@ from helpdesk.divisions import (
     SALES_MANAGER,
     TEAM_ROLES,
     active_division,
+    division_members,
     is_super_admin,
 )
 
@@ -58,26 +59,24 @@ TEAMS = (
     (
         "",
         "No team",
-        "Works in any department. Tickets stay hidden, except from managers and"
-        " sales-only roles.",
+        "Works in any department.",
     ),
     (
         ERP_EMPLOYEE_ROLE,
         "ERP team",
-        "Works on tickets. Never sees the Digital department's projects or the content.",
+        "Works on tickets. The Digital department's projects stay hidden, and new"
+        " tickets can be assigned to them automatically.",
     ),
     (
         DM_EMPLOYEE_ROLE,
         "Digital team",
-        "Gets the content calendar. Tickets, customers, contacts, templates, the"
-        " knowledge base and the support reports stay hidden, and so do the ERP"
-        " department's projects.",
+        "Works on content. The ERP department's projects stay hidden.",
     ),
     (
         SALES_EMPLOYEE_ROLE,
         "Sales team",
-        "Sees only the sales screens, and Tickets when it is ticked: no tasks, projects"
-        " or content.",
+        "Works on leads. Tasks and tickets can be given to them only with Projects or"
+        " Tickets ticked.",
     ),
 )
 TEAM_ROLES_GIVEN = tuple(role for role, _label, _help in TEAMS if role)
@@ -202,6 +201,14 @@ FEATURES = {key for _section, features in SECTIONS for key, _label in features}
 FEATURE_LABELS = {
     key: label for _section, features in SECTIONS for key, label in features
 }
+# the Sales pages that read the CRM, so any of them opens the Leads connection
+# (`integrations.crm.leads.can_use_leads`); the others have their own data on the hub
+LEADS_PAGES = {
+    key
+    for section, features in SECTIONS
+    if section == "Sales"
+    for key, _label in features
+} - {"my-targets", "lead-bank", "sales-targets", "sales-team"}
 # the features a ready-made role limited before every page had every action (`all_of`)
 LIMITED_BEFORE = {"leads", "projects"}
 WORK = {"my-work", "in-progress", "timesheets", "projects", "project-status"}
@@ -498,24 +505,6 @@ def role_gives(permissions: dict, team: str = "", is_super: bool = False) -> dic
     }
 
 
-def team_problem(permissions: dict, team: str) -> str | None:
-    """Why `team` can't go with these checkboxes: a wall that would keep its people out of
-    the content they are ticked for."""
-    content = permissions.get("content-calendar") or {}
-    if not content.get("open"):
-        return None
-    if team == SALES_EMPLOYEE_ROLE:
-        return _(
-            "The Sales team never sees content: untick Content or pick another team."
-        )
-    if team == ERP_EMPLOYEE_ROLE and not (content.get("create") or content.get("edit")):
-        return _(
-            "The ERP team sees content only to change it: tick Create or Edit on Content,"
-            " untick it, or pick another team."
-        )
-    return None
-
-
 # ---------- reading roles ----------
 
 
@@ -580,6 +569,51 @@ def can(feature: str, action: str = "open", user: str | None = None) -> bool:
         return True
     value = permissions.get(feature) or {}
     return bool(value.get("open") and value.get(action))
+
+
+def ticked(*features: str, user: str | None = None) -> bool:
+    """Whether the active company role opens any of `features`: a page's gate is its own rule
+    or this, so a ticked page always opens. False when no company role limits `user`: the
+    page's own rule alone decides then."""
+    permissions = active_permissions(user)
+    return any((permissions.get(f) or {}).get("open") for f in features if permissions)
+
+
+def ticked_company(*features: str, user: str | None = None) -> str | None:
+    """The company a page that only the tick opens shows whole: the active one; None when
+    it isn't ticked, or the role says their own records."""
+    if not ticked(*features, user=user) or own_only(features, user):
+        return None
+    return active_division(user)
+
+
+def ticked_people(*features: str, user: str | None = None) -> set[str]:
+    """Whose work a page that only the tick opens shows: the active company's people, or just
+    `user` where the role says their own records; nobody when it isn't ticked."""
+    user = user or frappe.session.user
+    if not ticked(*features, user=user):
+        return set()
+    company = ticked_company(*features, user=user)
+    return (division_members([company]) if company else set()) | {user}
+
+
+def users_ticked(feature: str) -> list[str]:
+    """Everyone with a company role that opens `feature`, whichever company they work in now
+    (`ticked` tells that)."""
+    member, permission = frappe.qb.DocType(MEMBER), frappe.qb.DocType(PERMISSION)
+    role = frappe.qb.DocType(ROLE)
+    return (
+        frappe.qb.from_(member)
+        .join(role)
+        .on(role.name == member.company_role)
+        .left_join(permission)
+        .on((permission.parent == role.name) & (permission.feature == feature))
+        .select(member.user)
+        .distinct()
+        .where(member.parenttype == DIVISION)
+        .where((role.is_super_admin == 1) | (permission.can_open == 1))
+        .run(pluck=True)
+    )
 
 
 def require(feature: str, action: str = "open", user: str | None = None):
