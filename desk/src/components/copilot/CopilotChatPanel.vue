@@ -43,7 +43,7 @@
     <CopilotToday />
 
     <div ref="scroller" class="flex-1 space-y-3 overflow-y-auto px-4 py-3">
-      <div v-if="!store.messages.length" class="space-y-3">
+      <div v-if="!store.messages.length && !store.pending" class="space-y-3">
         <p class="text-p-sm text-ink-gray-6">
           {{
             __(
@@ -67,6 +67,7 @@
       <div
         v-for="m in store.messages"
         :key="m.name"
+        class="group"
         :class="m.direction === 'In' ? 'flex flex-col items-end' : ''"
       >
         <span v-if="m.via === 'Teams'" class="mb-0.5 text-xs text-ink-gray-5">
@@ -78,14 +79,58 @@
         >
           {{ m.text }}
         </div>
+        <CopilotSteps
+          v-if="m.direction === 'Out' && m.card?.steps?.length"
+          class="mb-1.5"
+          :steps="m.card.steps"
+        />
         <CopilotCard
-          v-else-if="m.card"
+          v-if="m.direction === 'Out' && m.card"
           :card="m.card"
           :busy="store.busy"
           @press="(a, values) => store.press(m.name, a.verb, a.data, values)"
         />
-        <div v-else class="text-base text-ink-gray-8">{{ m.text }}</div>
+        <div
+          v-else-if="m.direction === 'Out'"
+          class="text-base text-ink-gray-8"
+        >
+          {{ m.text }}
+        </div>
+        <!-- an answer; a card with buttons is a decision, not something to rate -->
+        <CopilotAnswerBar
+          v-if="m.direction === 'Out' && !m.status && !m.card?.actions?.length"
+          :text="textOf(m)"
+          :rating="m.rating || ''"
+          :save="(rating, note) => store.rate(m.name, rating, note)"
+          :latest="m.name === store.messages.at(-1)?.name && !store.pending"
+        />
       </div>
+
+      <!-- just sent: in sight at once, with what Copilot is doing about it -->
+      <template v-if="store.pending">
+        <div class="flex flex-col items-end">
+          <div
+            class="max-w-[85%] whitespace-pre-line rounded-lg bg-surface-gray-3 px-3 py-2 text-base text-ink-gray-9"
+          >
+            {{ store.pending.text || __("Files") }}
+          </div>
+          <div
+            v-if="store.pending.failed"
+            role="alert"
+            class="mt-1 flex items-center gap-1.5 text-p-sm text-ink-red-6"
+          >
+            {{ __("No answer came.") }}
+            <Button size="sm" variant="subtle" @click="store.retry()">
+              {{ __("Try again") }}
+            </Button>
+          </div>
+        </div>
+        <CopilotSteps
+          v-if="!store.pending.failed"
+          :steps="store.steps"
+          working
+        />
+      </template>
     </div>
 
     <footer class="border-t border-outline-gray-2 p-3">
@@ -117,7 +162,7 @@
       <textarea
         v-model="draft"
         rows="2"
-        :placeholder="__('Message TBO Copilot')"
+        :placeholder="__('Ask in English, മലയാളം or Manglish')"
         :aria-label="__('Message TBO Copilot')"
         class="w-full resize-none rounded border-outline-gray-2 text-base"
         @keydown.enter.exact.prevent="send"
@@ -160,7 +205,9 @@
 </template>
 
 <script setup lang="ts">
+import CopilotAnswerBar from "@/components/copilot/CopilotAnswerBar.vue";
 import CopilotCard from "@/components/copilot/CopilotCard.vue";
+import CopilotSteps from "@/components/copilot/CopilotSteps.vue";
 import CopilotToday from "@/components/copilot/CopilotToday.vue";
 import { useDevice } from "@/composables";
 import { useScreenSize } from "@/composables/screen";
@@ -170,6 +217,7 @@ import {
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
   useCopilotChatStore,
+  type CopilotMessage,
 } from "@/stores/copilotChat";
 import { useSidebarStore } from "@/stores/sidebar";
 import { __ } from "@/translation";
@@ -288,12 +336,27 @@ async function send() {
   await store.send(text, names, pageTicket.value);
 }
 
+/** an answer as plain text, as it is read on the card */
+function textOf(m: CopilotMessage): string {
+  if (!m.card) return m.text;
+  return [
+    m.card.title,
+    ...(m.card.lines || []),
+    ...(m.card.facts || []).map(([k, v]) => `${k}: ${v}`),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 async function toNewest() {
   await nextTick();
   scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
 }
 
-watch(() => store.messages.length, toNewest);
+watch(
+  () => [store.messages.length, store.pending, store.steps.length],
+  toNewest
+);
 // opened by a press, or already open when the page loads
 watch(
   () => store.visible,

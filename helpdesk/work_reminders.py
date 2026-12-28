@@ -11,7 +11,11 @@ from urllib.parse import urlencode
 import frappe
 
 from helpdesk.automation import automation_user
-from helpdesk.content_team import SALES_HIDDEN_DOCTYPES, is_sales_employee
+from helpdesk.content_team import (
+    SALES_HIDDEN_DOCTYPES,
+    is_sales_employee,
+    sales_has_tickets,
+)
 
 MANAGER_PROJECT_ROLE = "Project Manager"
 SKIP = {"Administrator", "Guest"}
@@ -129,7 +133,11 @@ def new_notification(
     message or email (follow-ups reach chat in the digest instead). `ignore_links`
     is for a record that lives on another site (a lead on the ERP site). A Sales Employee
     left on a project's or a post's team hears nothing about work they can't open."""
-    if doctype in SALES_HIDDEN_DOCTYPES and is_sales_employee(user):
+    if (
+        doctype in SALES_HIDDEN_DOCTYPES
+        and is_sales_employee(user)
+        and not (doctype == "HD Ticket" and sales_has_tickets(user))
+    ):
         return None
     doc = frappe.get_doc(
         {

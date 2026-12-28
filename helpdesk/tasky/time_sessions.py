@@ -11,6 +11,7 @@ See docs/workspace-pages.md, "Hours by day".
 """
 
 from datetime import date, datetime
+from itertools import pairwise
 
 import frappe
 from frappe import _
@@ -25,12 +26,14 @@ from frappe.utils import (
     now_datetime,
 )
 
+from helpdesk.work_calendar import day_off_reason
 from helpdesk.work_hours import (
     clip_to_windows,
     day_label,
     hours_between,
     in_work_window,
     max_hours,
+    work_windows,
 )
 
 SESSION = "HD Task Time Session"
@@ -83,10 +86,8 @@ def counted_hours(start, end=None) -> float:
     return round(sum(hours_between(p) for p in pieces), 2)
 
 
-def day_logged_hours(user: str, day, exclude_task: str | None = None) -> float:
-    """What the person has on `day`: hours in their timesheets plus timer sessions not
-    yet in one (apart from those of `exclude_task`, which a completion replaces)."""
-    day = getdate(day)
+def timesheet_hours(user: str, day) -> float:
+    """Hours in the person's draft and submitted timesheets on `day`."""
     log = frappe.qb.DocType("Timesheet Detail")
     sheet = frappe.qb.DocType("Timesheet")
     logged = (
@@ -98,10 +99,15 @@ def day_logged_hours(user: str, day, exclude_task: str | None = None) -> float:
             (log.parenttype == "Timesheet")
             & (sheet.docstatus < 2)
             & (sheet.owner == user)
-            & (Date(log.from_time) == day)
+            & (Date(log.from_time) == getdate(day))
         )
         .run()[0][0]
     )
+    return flt(logged)
+
+
+def unlogged_hours(user: str, day, exclude_task: str | None = None) -> float:
+    """Hours of the person's timer sessions on `day` that are in no timesheet yet."""
     session = frappe.qb.DocType(SESSION)
     query = (
         frappe.qb.from_(session)
@@ -109,12 +115,18 @@ def day_logged_hours(user: str, day, exclude_task: str | None = None) -> float:
         .where(
             (session.user == user)
             & (session.logged == 0)
-            & (Date(session.started_at) == day)
+            & (Date(session.started_at) == getdate(day))
         )
     )
     if exclude_task:
         query = query.where(session.task != exclude_task)
-    return flt(logged) + flt(query.run()[0][0])
+    return flt(query.run()[0][0])
+
+
+def day_logged_hours(user: str, day, exclude_task: str | None = None) -> float:
+    """What the person has on `day`: hours in their timesheets plus timer sessions not
+    yet in one (apart from those of `exclude_task`, which a completion replaces)."""
+    return timesheet_hours(user, day) + unlogged_hours(user, day, exclude_task)
 
 
 def day_left(user: str, day, exclude_task: str | None = None) -> float:
@@ -318,6 +330,60 @@ def notify_timer_stopped(task: dict, user: str | None, at) -> None:
         ),
         once=False,
     )
+
+
+def running_hours(user: str, day) -> float:
+    """Hours so far on `day` of the person's timers that are still running."""
+    rows = frappe.get_all(
+        "Task",
+        filters={"custom_timer_start": ("is", "set"), "custom_timer_user": user},
+        pluck="custom_timer_start",
+        limit_page_length=0,
+    )
+    return sum(
+        hours_between(piece)
+        for start in rows
+        for piece in clip_to_windows(start, now_datetime())
+        if piece[0].date() == getdate(day)
+    )
+
+
+def day_progress(user: str) -> dict:
+    """The person's work day so far, for My board's progress bar.
+
+    On a day off only {working: False, day_off} (why, in words). Otherwise `target` is the
+    hours expected in a day (HD Work Settings' Development Hours per Day, 6, as Team capacity
+    plans with; never more than the day holds), `logged` what is in timesheets, `on_timers`
+    what timers recorded and no timesheet has yet (as far as the daily cap lets it be logged)
+    and `pace` the hours that keep up with the target by now: it grows evenly over the work
+    day and waits during lunch, when `break_until` is set."""
+    from helpdesk.api.customization import hours_per_day
+
+    now_ = now_datetime()
+    today = now_.date()
+    capacity = max_hours(today)
+    if not capacity:
+        return {"working": False, "day_off": day_off_reason(today)}
+    target = min(hours_per_day(), capacity)
+    windows = work_windows(today)
+    logged = timesheet_hours(user, today)
+    on_timers = unlogged_hours(user, today) + running_hours(user, today)
+    gone = sum(hours_between(p) for p in clip_to_windows(windows[0][0], now_))
+    whole = sum(hours_between(w) for w in windows)
+    resumes = [
+        after[0] for before, after in pairwise(windows) if before[1] <= now_ < after[0]
+    ]
+    return {
+        "working": True,
+        "starts_at": str(windows[0][0]),
+        "ends_at": str(windows[-1][1]),
+        "break_until": str(resumes[0]) if resumes else None,
+        "ended": now_ >= windows[-1][1],
+        "target": target,
+        "logged": round(logged, 2),
+        "on_timers": round(min(on_timers, max(capacity - logged, 0)), 2),
+        "pace": round(target * gone / whole, 2),
+    }
 
 
 def unlogged_sessions(task: str) -> list:

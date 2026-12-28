@@ -111,6 +111,53 @@ export function careersUrl({ doctype, doc }: RecordAnswer): string | null {
     : null;
 }
 
+/** A record's file, from the ERP site, for those who may read it there. */
+export function fileLink(url: string, filename: string) {
+  return `/api/method/helpdesk.api.hr_actions.hr_file?${new URLSearchParams({
+    file_url: url,
+    filename,
+  })}`;
+}
+
+/** The records from an application to a job offer, whose pages lead to each other. */
+export const HIRING_DOCTYPES = new Set([
+  "Job Applicant",
+  "Interview",
+  "Job Offer",
+]);
+
+/** An applicant's interview, as get_applicant_hiring gives it. */
+export type ApplicantInterview = {
+  name: string;
+  round: string;
+  status: string;
+  scheduled_on: string;
+  from_time: string | null;
+};
+
+/** When an interview is: what scheduling asks and rescheduling changes. */
+export const INTERVIEW_TIMES = ["scheduled_on", "from_time", "to_time"];
+
+/**
+ * How it is held: online with a link, or offline at a place. TBO Smart's own fields on the
+ * Interview; an ERP site on an older TBO Smart hasn't them, and nothing asks for them.
+ */
+export const INTERVIEW_PLACE = [
+  "tbo_interview_mode",
+  "tbo_meeting_link",
+  "tbo_interview_place",
+];
+
+/** Why an interview's times can't stand, or "" when they can (or aren't both set). */
+export function timesProblem(from: unknown, to: unknown) {
+  const minutes = (time: unknown) => {
+    const [hours, mins] = String(time).split(":").map(Number);
+    return hours * 60 + mins;
+  };
+  if (isEmpty(from) || isEmpty(to) || minutes(to) > minutes(from)) return "";
+  return __("The interview must end after it starts.");
+}
+
 const compiled = new Map<string, Function>();
 
 /**
@@ -192,7 +239,8 @@ export function isRequired(field: RecordField, doc: Doc, parent?: Doc) {
 
 /**
  * Whether a field can be changed: never once cancelled, and once submitted only where it
- * is allowed on submit; not when read-only, or its read-only condition holds.
+ * is allowed on submit; not when read-only, its read-only condition holds, or it is copied
+ * from a linked record (fetch_from), which the ERP site does again on every save.
  */
 export function isLocked(
   field: RecordField,
@@ -202,6 +250,8 @@ export function isLocked(
 ) {
   if (field.read_only || docstatus === 2) return true;
   if (docstatus === 1 && !field.allow_on_submit) return true;
+  const link = field.fetch_from?.split(".")[0];
+  if (link && !field.fetch_if_empty && !isEmpty(doc[link])) return true;
   return (
     !!field.read_only_depends_on &&
     holds(field.read_only_depends_on, doc, parent)
@@ -264,7 +314,10 @@ export function valueText(field: RecordField, value: unknown): string {
     case "Datetime":
       return dayjs(value as string).format("D MMM YYYY, HH:mm");
     case "Time":
-      return String(value).slice(0, 5);
+      // the ERP site writes an early hour with one digit: "9:00:00"
+      return String(value)
+        .replace(/^(\d):/, "0$1:")
+        .slice(0, 5);
     case "Currency":
     case "Float":
       return Number(value).toLocaleString(undefined, {

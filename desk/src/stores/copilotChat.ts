@@ -1,9 +1,18 @@
 import { useAuthStore } from "@/stores/auth";
+import { __ } from "@/translation";
 import { useStorage } from "@vueuse/core";
 import { createResource, toast } from "frappe-ui";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { globalStore } from "./globalStore";
+
+/** One thing Copilot looked at for an answer: its words while it runs and after. */
+export interface CopilotStep {
+  now: string;
+  done?: string;
+}
+
+export type CopilotRating = "Good" | "Wrong" | "";
 
 export interface CopilotCard {
   title: string;
@@ -25,6 +34,8 @@ export interface CopilotCard {
     value?: string;
   }[];
   tone: string;
+  /** what Copilot looked at for this answer */
+  steps?: CopilotStep[];
 }
 
 export interface CopilotMessage {
@@ -33,6 +44,7 @@ export interface CopilotMessage {
   text: string;
   card: CopilotCard | null;
   status: string | null;
+  rating?: CopilotRating | null;
   at: string;
   /** "Teams": said in the person's Teams chat with the bot, shown here too (Phase 11) */
   via?: string;
@@ -78,6 +90,14 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
   const chat = ref("");
   const messages = ref<CopilotMessage[]>([]);
   const busy = ref(false);
+  /** the message just sent, shown at once, and what Copilot is doing about it */
+  const pending = ref<{
+    text: string;
+    files: string[];
+    ticket: string;
+    failed: boolean;
+  } | null>(null);
+  const steps = ref<CopilotStep[]>([]);
 
   function apply(data: { chat: string; messages: CopilotMessage[] }) {
     chat.value = data.chat;
@@ -98,10 +118,17 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
   async function call(url: string, params: Record<string, unknown>) {
     busy.value = true;
     try {
-      const data = await createResource({ url }).submit(params);
+      // what goes wrong is said below, once
+      const data = await createResource({ url, onError: () => {} }).submit(
+        params
+      );
       apply(data);
+      pending.value = null;
     } catch (error: any) {
-      toast.error(error?.messages?.[0] || "TBO Copilot could not answer");
+      // a message says so under itself, with Try again; a pressed button has only the toast
+      if (pending.value) pending.value.failed = true;
+      if (!pending.value || error?.messages?.[0])
+        toast.error(error?.messages?.[0] || __("TBO Copilot could not answer"));
     } finally {
       busy.value = false;
       // a decision or a new ticket changes what is waiting
@@ -111,11 +138,35 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
 
   /** `ticket`: the one open on the page, for a message that names none */
   function send(message: string, files: string[], ticket = "") {
+    pending.value = { text: message, files, ticket, failed: false };
+    steps.value = [{ now: __("Reading your message") }];
     return call("helpdesk.api.copilot_chat.send", {
       message,
       files: JSON.stringify(files),
       ticket,
     });
+  }
+
+  function retry() {
+    const last = pending.value;
+    if (last) return send(last.text, last.files, last.ticket);
+  }
+
+  async function rate(message: string, rating: CopilotRating, note = "") {
+    const row = messages.value.find((m) => m.name === message);
+    const before = row?.rating;
+    if (row) row.rating = rating;
+    try {
+      await createResource({
+        url: "helpdesk.api.copilot_chat.rate",
+        onError: () => {},
+      }).submit({ message, rating, note });
+      return true;
+    } catch {
+      if (row) row.rating = before;
+      toast.error(__("Your rating could not be saved"));
+      return false;
+    }
   }
 
   function press(
@@ -140,6 +191,10 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     visible.value = !visible.value;
   }
 
+  $socket.on("helpdesk:copilot-step", (step: CopilotStep) => {
+    if (pending.value && !pending.value.failed) steps.value.push(step);
+  });
+
   // a card sent from the hub (a fix to approve, news, the digest) shows at once
   $socket.on("helpdesk:copilot-chat", () => {
     if (!visible.value) return;
@@ -153,8 +208,12 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     chat,
     messages,
     busy,
+    pending,
+    steps,
     toggle,
     send,
+    retry,
+    rate,
     press,
     showDecision,
     history,

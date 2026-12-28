@@ -36,7 +36,7 @@
       :aria-label="label"
       editor-class="prose-sm max-w-none min-h-[6rem] px-3 py-2"
       class="rounded-lg border border-outline-gray-2"
-      @change="emit('update:modelValue', $event)"
+      @change="setText"
     />
   </div>
   <div v-else-if="locked" class="flex min-w-0 flex-col gap-1.5">
@@ -100,6 +100,7 @@
 
 <script setup lang="ts">
 import { __ } from "@/translation";
+import { isContentEmpty } from "@/utils";
 import { Duration, FormControl, Rating, TextEditor } from "frappe-ui";
 import { computed } from "vue";
 import HrAttachField from "./HrAttachField.vue";
@@ -138,6 +139,14 @@ const linkDoctype = computed(() =>
     ? props.doc[props.field.options ?? ""] || ""
     : props.field.options ?? ""
 );
+
+// the editor also reports a change when it is only locked or unlocked, with an
+// empty paragraph for no text, which would mark an untouched record as changed
+function setText(html: string) {
+  if (props.locked) return;
+  if (isContentEmpty(html) && !props.modelValue) return;
+  emit("update:modelValue", html);
+}
 
 const inputType = computed(() => {
   const type = props.field.fieldtype;

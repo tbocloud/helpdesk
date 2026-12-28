@@ -132,6 +132,36 @@ class TestStatusPush(HubApiSyncCase):
         ticket_puller.push_ticket_statuses()
         self.assertEqual(len(self.calls_to("update_ticket", "SUP-2026-00050")), 1)
 
+    def refuse_with(self, text):
+        def refuse(conn, method, payload=None):
+            self.calls.append((method, payload or {}))
+            frappe.throw(f"Customer site refused request: {text}")
+
+        return patch.object(client_api, "hub_api", side_effect=refuse)
+
+    def test_a_ticket_deleted_on_the_customer_site_is_not_sent_again_and_again(self):
+        gone = (
+            '{"exc_type":"DoesNotExistError","_server_messages":'
+            '"Support Ticket SUP-2026-00050 not found"}'
+        )
+        with self.refuse_with(gone), patch.object(ticket_puller, "_log_once") as log:
+            self.assertEqual(ticket_puller.push_ticket_statuses(), 0)
+            ticket_puller.push_ticket_statuses()
+            self.assertEqual(len(self.calls_to("update_ticket", "SUP-2026-00050")), 1)
+            # a change here is worth one more try: the ticket may be restored
+            self.ticket.db_set("priority", "Urgent")
+            ticket_puller.push_ticket_statuses()
+            self.assertEqual(len(self.calls_to("update_ticket", "SUP-2026-00050")), 2)
+        log.assert_not_called()
+
+    def test_any_other_refusal_is_logged_and_tried_again(self):
+        other = '{"exc_type":"DoesNotExistError","_server_messages":"User x not found"}'
+        with self.refuse_with(other), patch.object(ticket_puller, "_log_once") as log:
+            ticket_puller.push_ticket_statuses()
+            ticket_puller.push_ticket_statuses()
+        self.assertEqual(len(self.calls_to("update_ticket", "SUP-2026-00050")), 2)
+        self.assertEqual(log.call_count, 2)
+
     def test_an_old_client_still_gets_set_values(self):
         old_customer = create_customer("Old Sync Co").name
         old_conn = make_support_connection(old_customer).name

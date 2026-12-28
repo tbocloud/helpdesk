@@ -47,7 +47,7 @@
             <p class="text-p-xs text-ink-gray-6">
               {{
                 __(
-                  "{0} and {1} are set one lead at a time: each needs its own amount or proposal.",
+                  "{0} and {1} are set one lead at a time: each needs its own proposal.",
                   CLOSED_WON,
                   PROPOSAL_SENT
                 )

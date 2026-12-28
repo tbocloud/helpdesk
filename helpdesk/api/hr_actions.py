@@ -7,13 +7,23 @@ the ERP site's roles, permissions, workflows and validations decide; the hub kee
 but forgets the person's cached HR parts after a change."""
 
 import frappe
+from frappe import _
+from frappe.utils import cstr, today
 
-from helpdesk.api.hr_dashboard import HR_API, forget_parts, not_deployed_message
+from helpdesk.api.hr_dashboard import forget_parts, not_deployed_message
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
 from helpdesk.company_roles import require_action
 from helpdesk.divisions import crm_client
-from helpdesk.integrations.crm.leads import LeadsNotDeployedError, call, download
+from helpdesk.integrations.crm.leads import (
+    HR_API,
+    LeadsForbiddenError,
+    LeadsNotDeployedError,
+    call,
+    download,
+)
+
+M365_API = "tbo_smart.api.microsoft365"
 
 
 def hr_call(method: str, post: bool = False, **params):
@@ -85,9 +95,20 @@ def get_hr_doc(
     from_name: str | None = None,
 ) -> dict:
     """A record for its page, or a new one without `name` (made from `from_doctype`
-    `from_name` when given, an Employee from its onboarding): {doctype, doc, tabs, children,
-    submittable, named_by_hand, title_field, permissions, workflow, erp_url}, the desk form's
-    layout with every field the person may read (TBO Smart's get_hr_doc)."""
+    `from_name` when given: an Employee from its onboarding, a Job Offer from its applicant):
+    {doctype, doc, tabs, children, submittable, named_by_hand, title_field, permissions,
+    workflow, erp_url}, the desk form's layout with every field the person may read (TBO Smart's get_hr_doc)."""
+    if offers_applicant(doctype, from_doctype) and not name:
+        return new_job_offer(from_name)
+    return read_hr_doc(doctype, name, from_doctype, from_name)
+
+
+def read_hr_doc(
+    doctype: str,
+    name: str | None = None,
+    from_doctype: str | None = None,
+    from_name: str | None = None,
+) -> dict:
     answer = hr_call(
         "get_hr_doc",
         doctype=doctype,
@@ -96,6 +117,61 @@ def get_hr_doc(
         from_name=from_name or "",
     )
     return with_erp_url(answer)
+
+
+# what the sales offer letter says, where HRMS starts an offer at its own 30
+SALES_NOTICE_DAYS = 90
+
+
+def offers_applicant(doctype: str, from_doctype: str | None) -> bool:
+    """A Job Offer made from a Job Applicant: filled here, as TBO Smart maps no such record."""
+    return (from_doctype, doctype) == ("Job Applicant", "Job Offer")
+
+
+def new_job_offer(job_applicant: str) -> dict:
+    """get_hr_doc's answer for a new Job Offer, filled from the applicant and the opening
+    they applied to; only fields this HRMS's Job Offer has."""
+    answer = read_hr_doc("Job Offer")
+    applicant = read_hr_doc("Job Applicant", job_applicant)["doc"]
+    opening = applicant.get("job_title")
+    opening = read_hr_doc("Job Opening", opening)["doc"] if opening else {}
+    offer = answer["doc"]
+    values = {
+        "job_applicant": job_applicant,
+        "applicant_name": applicant.get("applicant_name"),
+        "applicant_email": applicant.get("email_id"),
+        "designation": applicant.get("designation") or opening.get("designation"),
+        "company": opening.get("company"),
+        "department": opening.get("department"),
+        "employment_type": opening.get("employment_type"),
+        "branch": opening.get("location"),
+        "offer_date": today(),
+    }
+    if is_sales_role(values):
+        values["notice_number_of_days"] = SALES_NOTICE_DAYS
+    offer.update({f: v for f, v in values.items() if v and f in offer})
+    return answer
+
+
+def is_sales_role(offer: dict) -> bool:
+    """A sales or business development position, by its designation or department."""
+    role = f"{offer.get('designation') or ''} {offer.get('department') or ''}".lower()
+    return "sales" in role or "business development" in role
+
+
+def check_offer_open(offer: dict):
+    """A job offer marked ready to send stays as it is until it is reopened. A mark left by a
+    deleted offer that had this number doesn't count (hr_offer_email.kept_letter)."""
+    kept = offer.get("name") and frappe.db.get_value(
+        "HD Job Offer Letter", offer["name"], ["ready", "offer_created"], as_dict=True
+    )
+    created = cstr(offer.get("creation"))
+    if kept and kept.ready and created in ("", kept.offer_created):
+        frappe.throw(
+            _(
+                "This job offer is marked ready to send. Reopen it on its letter page to change it."
+            )
+        )
 
 
 @frappe.whitelist(methods=["POST"])
@@ -109,6 +185,11 @@ def save_hr_doc(
     fields allowed on submit); get_hr_doc's answer for it after."""
     doc = frappe.parse_json(doc) if isinstance(doc, str) else doc
     require_action("hr-steps", "edit" if doc.get("name") else "create")
+    if doc.get("doctype") == "Job Offer" and action == "Save":
+        check_offer_open(doc)
+    if offers_applicant(doc.get("doctype"), from_doctype):
+        # already filled as the page opened
+        from_doctype = from_name = None
     answer = hr_call(
         "save_hr_doc",
         post=True,
@@ -199,6 +280,65 @@ def hr_file(file_url: str, filename: str | None = None) -> None:
     except LeadsNotDeployedError:
         not_deployed()
     send_file(content, content_type, filename, file_url.rsplit("/", 1)[-1])
+
+
+# --- an employee's Microsoft 365 account (docs/microsoft-365.md in TBO Smart) ---------
+
+
+@frappe.whitelist()
+def get_m365_account(employee: str) -> dict | None:
+    """The employee's Microsoft 365 account for their page: {user_id, status, email,
+    suggestion, domain, license, can_create, can_refresh}, or None when the ERP site has the
+    feature off, lacks it (an older TBO Smart) or lets the person do nothing with it, so the
+    page shows nothing."""
+    require_access()
+    try:
+        return call(
+            "get_m365_account",
+            api=M365_API,
+            permission_message=m365_refused(),
+            employee=employee,
+        )
+    except (LeadsNotDeployedError, LeadsForbiddenError):
+        # frappe.throw queued the message for a toast; nothing is wrong for the person
+        frappe.clear_last_message()
+        return None
+
+
+@frappe.whitelist(methods=["POST"])
+def create_m365_account(employee: str, username: str) -> dict:
+    """Create the account with Business Basic on the ERP site, which allows HR Manager only:
+    {upn, user_id, status, licensed, license_error, temporary_password, grace_seat}. The
+    temporary password passes through to the page once; the hub keeps nothing."""
+    require_action("hr-steps", "edit")
+    return m365_call("create_m365_account", employee=employee, username=username)
+
+
+@frappe.whitelist(methods=["POST"])
+def refresh_m365_status(employee: str) -> str:
+    """Active once IT has assigned the license by hand, else License pending."""
+    require_action("hr-steps", "edit")
+    return m365_call("refresh_m365_status", employee=employee)
+
+
+def m365_call(method: str, **params):
+    require_access()
+    try:
+        return call(
+            method,
+            post=True,
+            api=M365_API,
+            permission_message=m365_refused(),
+            **params,
+        )
+    except LeadsNotDeployedError:
+        not_deployed()
+
+
+def m365_refused() -> str:
+    return _(
+        "The ERP site didn't allow this: Microsoft 365 accounts need HR Manager there."
+    )
 
 
 def with_erp_url(answer: dict) -> dict:

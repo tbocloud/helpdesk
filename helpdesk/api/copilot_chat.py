@@ -57,6 +57,26 @@ def send(
     return history()
 
 
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def rate(message: str, rating: str = "", note: str = "") -> dict:
+    """The thumbs under one of Copilot's answers: Good, Wrong (and what was wrong), or taken back."""
+    if rating not in ("", "Good", "Wrong"):
+        frappe.throw(_("Unknown rating"))
+    row = frappe.db.get_value(
+        assistant.MESSAGE, message, ["user", "direction"], as_dict=True
+    )
+    if not row or row.user != frappe.session.user or row.direction != "Out":
+        frappe.throw(_("That answer is not in your chat."), frappe.PermissionError)
+    frappe.db.set_value(
+        assistant.MESSAGE,
+        message,
+        {"rating": rating, "rating_note": note[:1000] if rating == "Wrong" else ""},
+        update_modified=False,
+    )
+    return {"rating": rating}
+
+
 @frappe.whitelist()
 @agent_only
 def get_today() -> list[dict]:

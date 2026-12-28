@@ -86,8 +86,9 @@ def is_sales_employee(user: str | None = None) -> bool:
     """A Sales Employee, or a Division Admin or Division Sales User of their active
     division (docs/companies.md): the hub shows them the sales screens only. Their task,
     project, ticket and content lists are empty and those records are refused when
-    opened, and nobody can give them a task or a ticket. System Managers and Agent
-    Managers keep everything, as with the department walls."""
+    opened, and nobody can give them a task or a ticket, unless their company role ticks
+    Tickets (`sales_has_tickets`). System Managers and Agent Managers keep everything, as
+    with the department walls."""
     from helpdesk.divisions import leads_role
     from helpdesk.tasky.permissions import is_tasky_admin
 
@@ -145,15 +146,28 @@ def manages_sales(user: str | None = None) -> bool:
     return bool({SALES_HEAD_ROLE, "Sales Manager"} & roles)
 
 
+def sales_has_tickets(user: str | None = None) -> bool:
+    """A Sales Employee whose role in the active company ticks Tickets (Roles &
+    permissions): the one support page their wall opens, as far as that role's ticks go."""
+    from helpdesk.company_roles import opened_ticks
+
+    return is_sales_employee(user) and bool(opened_ticks(("tickets",), user))
+
+
 def sees_no_tickets(user: str | None = None) -> bool:
-    """Writers and designers (Content Team), DM Employees and Sales Employees don't work
-    tickets; the tickets they raised stay theirs."""
-    return is_content_only(user) or is_dm_employee(user) or is_sales_employee(user)
+    """Writers and designers (Content Team), DM Employees and Sales Employees (unless
+    `sales_has_tickets`) don't work tickets; the tickets they raised stay theirs."""
+    return (
+        is_content_only(user)
+        or is_dm_employee(user)
+        or (is_sales_employee(user) and not sales_has_tickets(user))
+    )
 
 
 def can_work_tickets(user: str | None = None) -> bool:
     """Gets the Tickets list, New ticket and the command palette's Tickets entry: System
-    Managers, Agent Managers and the ERP team. Which tickets they see is the usual agent
+    Managers, Agent Managers, the ERP team and a Sales Employee whose company role ticks
+    Tickets (`sales_has_tickets`). Which tickets they see is the usual agent
     permission (HD Ticket `permission_query`); other agents still open a ticket they can
     read, from a link."""
     from helpdesk.tasky.permissions import is_tasky_admin
@@ -161,7 +175,9 @@ def can_work_tickets(user: str | None = None) -> bool:
     user = user or frappe.session.user
     if is_tasky_admin(user):
         return True
-    return ERP_EMPLOYEE_ROLE in frappe.get_roles(user) and not sees_no_tickets(user)
+    if sees_no_tickets(user):
+        return False
+    return ERP_EMPLOYEE_ROLE in frappe.get_roles(user) or sales_has_tickets(user)
 
 
 def is_erp_only(user: str | None = None) -> bool:

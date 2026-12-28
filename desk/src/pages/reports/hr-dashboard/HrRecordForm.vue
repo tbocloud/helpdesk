@@ -10,8 +10,33 @@
       :label="__('{0} name', answer.doctype)"
       required
     />
+    <template v-if="cards">
+      <section
+        v-for="(tab, i) in tabs"
+        :key="tab.label"
+        class="rounded-xl border border-outline-gray-2 bg-surface-base"
+        :aria-labelledby="`${cardId}-${i}`"
+      >
+        <h2
+          :id="`${cardId}-${i}`"
+          class="px-4 pt-4 text-base font-semibold text-ink-gray-9 md:px-5"
+        >
+          {{ tab.label }}
+        </h2>
+        <div class="flex flex-col divide-y divide-outline-gray-1">
+          <HrRecordSection
+            v-for="section in tab.sections"
+            :key="sectionKey(section)"
+            :section="section"
+            v-bind="sectionProps"
+            @set="set"
+            @create="(field, into) => (setup = { field, into })"
+          />
+        </div>
+      </section>
+    </template>
     <Tabs
-      v-if="tabs.length > 1"
+      v-else-if="tabs.length > 1"
       v-model="tabIndex"
       :tabs="tabs.map((t) => ({ label: t.label }))"
       class="rounded-xl border border-outline-gray-2 bg-surface-base"
@@ -24,9 +49,12 @@
             :key="sectionKey(section)"
             :section="section"
             v-bind="sectionProps"
+            :start-open="!!$slots.section && extended(section)"
             @set="set"
             @create="(field, into) => (setup = { field, into })"
-          />
+          >
+            <slot v-if="extended(section)" name="section" :section="section" />
+          </HrRecordSection>
         </div>
       </template>
     </Tabs>
@@ -39,9 +67,12 @@
         :key="sectionKey(section)"
         :section="section"
         v-bind="sectionProps"
+        :start-open="!!$slots.section && extended(section)"
         @set="set"
         @create="(field, into) => (setup = { field, into })"
-      />
+      >
+        <slot v-if="extended(section)" name="section" :section="section" />
+      </HrRecordSection>
     </div>
 
     <!-- a setup record a Link field points at, made on the spot and then picked -->
@@ -57,11 +88,12 @@
 <script setup lang="ts">
 import { __ } from "@/translation";
 import { call, FormControl, Tabs } from "frappe-ui";
-import { computed, defineAsyncComponent, ref } from "vue";
+import { computed, defineAsyncComponent, ref, useId } from "vue";
 import HrRecordSection from "./HrRecordSection.vue";
 import {
   holds,
   isEmpty,
+  isShown,
   type Doc,
   type RecordAnswer,
   type RecordField,
@@ -79,7 +111,13 @@ const props = defineProps<{
   doc: Doc;
   /** nothing can be changed (the person may not save it) */
   locked?: boolean;
+  /** its tabs as titled cards one under another, for a page that shows them all at once */
+  cards?: boolean;
+  /** the field whose section the `section` slot adds to, opened at first */
+  extendedBy?: string;
 }>();
+
+const cardId = `hr-card-${useId()}`;
 
 const tabIndex = ref(0);
 const tabs = computed(() =>
@@ -87,7 +125,12 @@ const tabs = computed(() =>
     .filter((t) => holds(t.depends_on, props.doc))
     .map((t) => ({
       ...t,
-      sections: t.sections.filter((s) => holds(s.depends_on, props.doc)),
+      // one whose fields are all hidden now would be an empty strip
+      sections: t.sections.filter(
+        (s) =>
+          holds(s.depends_on, props.doc) &&
+          s.columns.flat().some((f) => isShown(f, props.doc))
+      ),
     }))
     .filter((t) => t.sections.length)
 );
@@ -100,7 +143,15 @@ const sectionProps = computed(() => ({
   answer: props.answer,
   doc: props.doc,
   locked: props.locked,
+  nested: props.cards,
 }));
+
+function extended(section: RecordSection) {
+  return (
+    !!props.extendedBy &&
+    section.columns.flat().some((f) => f.fieldname === props.extendedBy)
+  );
+}
 
 function sectionKey(section: RecordSection) {
   return section.columns
