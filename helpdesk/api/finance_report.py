@@ -207,8 +207,8 @@ def scale_budgets(data: dict, first, last):
 
 def scope() -> dict:
     """Which company the page is shown in: the active one's name (`division`), and
-    `all_divisions` on "All companies". The ERP site reports the person's own default
-    company there (`company` in the report), not every company added up: each keeps its
+    `all_divisions` on "All companies", where the ERP site reports the person's own
+    default company (`company` in the report), not every company added up: each keeps its
     own books, in its own currency (docs/companies.md)."""
     division = active_division()
     return {
