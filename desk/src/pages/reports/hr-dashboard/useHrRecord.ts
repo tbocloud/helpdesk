@@ -89,6 +89,17 @@ export function useHrRecord(opened: () => Opened) {
     answer.value ? missingFields(answer.value, doc.value) : []
   );
 
+  /** Read the record again after the server changed it, keeping what the person typed. */
+  async function reread() {
+    const before = JSON.parse(kept.value);
+    const typed = Object.entries(doc.value).filter(
+      ([field, value]) =>
+        JSON.stringify(value) !== JSON.stringify(before[field])
+    );
+    await load.reload();
+    Object.assign(doc.value, Object.fromEntries(typed));
+  }
+
   /** Save, Submit or Update; resolves to the saved answer, or null when refused. */
   async function save(action: "Save" | "Submit" | "Update" = "Save") {
     if (missing.value.length) {
@@ -177,6 +188,7 @@ export function useHrRecord(opened: () => Opened) {
     editable,
     fields,
     missing,
+    reread,
     save,
     saveValues,
     act,

@@ -361,13 +361,14 @@ table's record ID opens it (the small icon beside it still opens the record on t
     made, the dialog shows the email and the **temporary password once** (copy button; it
     doesn't close on an outside click, and the hub keeps the password nowhere), a warning when
     the license couldn't be assigned or the seat is in an expired or unpaid subscription, and
-    the page reads the employee again (their company email is now the account) unless it has
-    unsaved changes.
+    the page reads the employee again (their company email is now the account), keeping what
+    was typed and not saved (`useHrRecord.reread`).
   - **Create user** (`HrHubAccount.vue`, `HrCreateUserDialog.vue`; the design "Create user
     by role", Idea 2): shows once the Microsoft 365 account exists, and the button once its
     license is Active (the email to set a password goes to that mailbox). It makes the
-    employee's hub account at once, in one step: see employee-onboarding.md, "From the Employee
-    record".
+    employee's hub account and ERP user at once, in one step, and fills User ID; **Create ERP
+    user** does the second for a hub account without one. See employee-onboarding.md, "From the
+    Employee record".
 - States: a skeleton while it loads, an error with Retry, the ERP site's refusal, a table with
   no rows yet.
 

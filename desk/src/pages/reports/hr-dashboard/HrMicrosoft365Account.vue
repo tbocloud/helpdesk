@@ -10,6 +10,7 @@
     :email="account.email"
     :licensed="active"
     :record="record"
+    @linked="emit('created')"
   />
 
   <HrAccountRow

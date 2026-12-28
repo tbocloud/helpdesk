@@ -106,7 +106,7 @@
             :key="doc.name"
             :employee="doc.name"
             :record="doc"
-            @created="changed || load.reload()"
+            @created="reread"
           />
           <HrRecordForm
             :answer="answer"
@@ -119,7 +119,7 @@
                 :key="doc.name"
                 :employee="doc.name"
                 :record="doc"
-                @created="changed || load.reload()"
+                @created="reread"
               />
             </template>
           </HrRecordForm>
@@ -197,6 +197,7 @@ const {
   changed,
   editable,
   fields,
+  reread,
   save,
   saveValues,
   act,
