@@ -384,6 +384,23 @@ the company of the person the work is for (`divisions.record_company`).
 - **Limits**: a timesheet keeps the company it had when last saved, if its project moves later;
   a task made by a system job (no member) waits for its assignee to get a company.
 
+## The company's name (owner, 2026-12-28)
+
+Emails and documents name the company they are from, as the ERP site writes it, not the hub's
+brand ("TBO AI Platform", Settings → General). The brand stands in where a record has no company.
+
+| Where | Whose company |
+| --- | --- |
+| Welcome onboard email, first sign-in celebration, work anniversary emails | The Employee record's |
+| Interview and application emails | The Job Opening's |
+| Job offer page and letter | The Job Offer's |
+| Agent invite's subject | The company they are invited to |
+| Project sign-off mails, page and documents; AMC agreement and expiry reminders | The project's (`divisions.project_company_name`) |
+
+A document already made keeps the name it was made with. Still the brand: the hub itself (menu,
+browser title), the careers page (every company's openings), and meeting minutes, checklists,
+timesheet, content and sales reports.
+
 ## The active company
 
 `active_division(user)`: the one they last picked (user default `hd_active_division`) when they

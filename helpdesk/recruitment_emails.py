@@ -29,6 +29,7 @@ from frappe.utils import (
 from helpdesk.amc import PLACEHOLDER, cc_addresses, fill_placeholders
 from helpdesk.divisions import crm_client
 from helpdesk.integrations.crm.client import CRMClient, CRMError
+from helpdesk.utils import brand_name
 
 SETTINGS = "HD Recruitment Email Settings"
 TOLD = "HD Interview Email"
@@ -703,17 +704,11 @@ def application_values(client: CRMClient, application: dict) -> dict:
     }
 
 
-def brand() -> str:
-    from helpdesk.api.config import get_config
-
-    return get_config().brand_name or "TBO"
-
-
 def opening_of(client: CRMClient, name: str | None) -> dict:
     doc = (client.get_doc("Job Opening", name) if name else None) or {}
     return {
         "title": doc.get("job_title") or "",
-        "company": doc.get("company") or brand(),
+        "company": doc.get("company") or brand_name(),
     }
 
 
@@ -767,7 +762,7 @@ def welcome_new_employee(settings, user, job: str, company: str, division: str):
         "first_name": user.first_name or "",
         "employee_name": user.full_name or user.first_name or "",
         "job": job,
-        "company_name": company or brand(),
+        "company_name": company or brand_name(),
         "division": division,
         "login_email": user.email,
         "hub_link": get_url("/helpdesk"),
@@ -792,7 +787,7 @@ def keep_celebration(settings, user: str, job: str, company: str, division: str)
             frappe.as_json(
                 {
                     "job": job,
-                    "company": company or brand(),
+                    "company": company or brand_name(),
                     "division": division,
                 }
             ),
@@ -808,7 +803,7 @@ def sample_values(kind: str, interview_round: str | None = None) -> dict:
         "applicant_email": "asha@example.com",
         "applicant_phone": "+91 98765 43210",
         "job_title": "Graphic designer",
-        "company_name": opening_of(None, None)["company"],
+        "company_name": brand_name(),
         "source": "Website Listing",
         "application_link": get_url("/helpdesk/hr"),
         "interview_round": interview_round or _("First round"),

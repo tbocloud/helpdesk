@@ -626,6 +626,7 @@ class TestHrDashboard(FrappeTestCase):
         self.crm.employee_rows = [
             self.omid(
                 add_years(self.today, -1),
+                company="TBO India LLP",
                 company_email="omid@company.example",
                 prefered_email="omid.home@example.com",
             ),
@@ -656,6 +657,7 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(len(wishes), 1)
         self.assertEqual(wishes[0]["subject"], "🎉 Happy work anniversary, Omid!")
         self.assertIn("<strong>1 year</strong>", wishes[0]["message"])
+        self.assertIn("TBO India LLP HR", wishes[0]["message"])
 
     def test_no_notice_without_hr_people(self):
         self.crm.employee_rows = [

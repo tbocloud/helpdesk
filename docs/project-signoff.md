@@ -251,7 +251,8 @@ lists, link) and CC, kept on the sign-off (`email_subject`, `email_body`, `cc_em
   `{{ go_live_date }}`, `{{ support_start_date }}`, `{{ support_end_date }}`, `{{ srs_version }}`,
   `{{ srs_date }}`, `{{ services }}`, `{{ period_from }}`, `{{ period_to }}`,
   `{{ sign_off_link }}`, `{{ sender_name }}`, `{{ sender_designation }}` (the sender's Employee
-  designation, blank when unknown), `{{ company_name }}` (the helpdesk's brand name). A
+  designation, blank when unknown), `{{ company_name }}` (the project's company,
+  [companies.md](companies.md#the-companys-name-owner-2026-12-28)). A
   placeholder left empty is named by its field's label ("Fill Go-live date: it is used in the
   mail.").
 - **Filling in** (`preview_signoff_mail`, with the details): when the template is picked, and

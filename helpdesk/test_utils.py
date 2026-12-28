@@ -7731,6 +7731,14 @@ def make_division(
     return doc
 
 
+def put_project_in_company(project: str, erp_company: str, code: str = "COY"):
+    """Makes an active company (`make_division`) that is `erp_company` on the ERP site and
+    moves `project` to it."""
+    delete_companies()
+    make_division(code, erp_company=erp_company)
+    frappe.db.set_value("Project", project, "division", code)
+
+
 def make_old_crm_source(
     name: str,
     site_url: str = "",

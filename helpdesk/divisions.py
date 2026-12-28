@@ -18,6 +18,7 @@ import frappe
 from frappe import _
 
 from helpdesk.integrations.crm.client import CRMClient
+from helpdesk.utils import brand_name
 
 DIVISION = "HD Division"
 MEMBER = "HD Division Member"
@@ -446,6 +447,12 @@ def project_company(*projects: str | None) -> str | None:
         if company:
             return company
     return None
+
+
+def project_company_name(project: str | None) -> str:
+    """The company a project's emails and documents are from: the ERP Company of its
+    company, else the hub's brand (docs/companies.md, "The company's name")."""
+    return division_company(project_company(project)) or brand_name()
 
 
 def record_company(projects=(), people=(), maker: str | None = None) -> str | None:

@@ -17,6 +17,7 @@ from frappe.model.document import Document
 from frappe.utils import add_days, flt, fmt_money, formatdate, getdate, nowdate
 
 from helpdesk.amc import agreement_text, fill_placeholders, refresh_project_amc_status
+from helpdesk.divisions import project_company_name
 from helpdesk.support_contracts import ACTIVE, ONE_OFF_BLOCK
 from helpdesk.utils import document_file, report_brand
 
@@ -162,7 +163,7 @@ class HDSupportContract(Document):
         Frappe's print view computes it itself."""
         values = self.agreement_values()
         return {
-            "brand": report_brand(),
+            "brand": report_brand(values["company_name"]),
             "title": _("AMC Agreement - {0}").format(self.contract_name or self.name),
             "date": values["date"],
             "body": fill_placeholders(
@@ -172,7 +173,6 @@ class HDSupportContract(Document):
 
     def agreement_values(self) -> dict:
         """What an agreement text's placeholders say (amc.AGREEMENT_PLACEHOLDERS)."""
-        from helpdesk.api.config import get_config
 
         def day(value):
             return formatdate(value, "dd MMMM yyyy") if value else ""
@@ -188,7 +188,7 @@ class HDSupportContract(Document):
             else ""
         )
         return {
-            "company_name": get_config().brand_name or "TBO",
+            "company_name": project_company_name(self.project),
             "customer_name": self.customer,
             "project_name": project_name or "",
             "contract_name": self.contract_name or "",

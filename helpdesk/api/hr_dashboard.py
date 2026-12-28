@@ -53,6 +53,7 @@ from helpdesk.integrations.crm.leads import (
     call,
 )
 from helpdesk.team_dashboard import logged_hours
+from helpdesk.utils import brand_name
 from helpdesk.work_calendar import is_half_day
 from helpdesk.work_hours import max_hours
 from helpdesk.work_reminders import new_notification
@@ -470,6 +471,7 @@ def anniversary_rows(employees: list[dict], today, within: int) -> list[dict]:
                 or e.get("user_id"),
                 "department": e.get("department"),
                 "designation": e.get("designation"),
+                "company": e.get("company"),
                 "date_of_joining": str(getdate(e["date_of_joining"])),
                 "date": str(when),
                 "years": when.year - getdate(e["date_of_joining"]).year,
@@ -547,6 +549,7 @@ def notify_work_anniversaries():
                 "user_id",
                 "company_email",
                 "prefered_email",
+                "company",
                 "department",
                 "designation",
                 "date_of_joining",
@@ -640,7 +643,7 @@ def anniversary_values(row: dict) -> dict:
         "designation": row.get("designation") or "—",
         "joined_on": recruitment_emails.date_text(getdate(row["date_of_joining"])),
         "anniversary_date": recruitment_emails.date_text(getdate(row["date"])),
-        "company_name": recruitment_emails.opening_of(None, None)["company"],
+        "company_name": row.get("company") or brand_name(),
     }
 
 

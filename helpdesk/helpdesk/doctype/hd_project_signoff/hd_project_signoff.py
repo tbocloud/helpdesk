@@ -41,6 +41,7 @@ from frappe.utils import (
     nowdate,
 )
 
+from helpdesk.divisions import project_company_name
 from helpdesk.helpdesk.doctype.hd_signoff_template.hd_signoff_template import (
     DIGITAL_MARKETING,
     ERPNEXT,
@@ -954,8 +955,6 @@ class HDProjectSignoff(Document):
 
     def mail_values(self, sender: str) -> dict:
         """What the placeholders say, from the sign-off, its contact and who sends it."""
-        from helpdesk.api.config import get_config
-
         contact = (
             frappe.db.get_value(
                 "Contact", self.signatory_contact, ["salutation"], as_dict=True
@@ -1003,7 +1002,7 @@ class HDProjectSignoff(Document):
             "trainer_name": get_fullname(self.trainer) if self.trainer else "",
             "sender_name": get_fullname(sender) if sender != "Guest" else "",
             "sender_designation": self.employee_designation(sender),
-            "company_name": get_config().brand_name or "TBO",
+            "company_name": project_company_name(self.project),
         }
 
     @staticmethod
@@ -1554,7 +1553,7 @@ class HDProjectSignoff(Document):
 
     def brand(self) -> dict:
         # the site's default Letter Head (the requirements: our letterhead), when set
-        return report_brand()
+        return report_brand(project_company_name(self.project))
 
     def save_project_file(self, file_name: str, content: bytes):
         """A private File on the project, so it shows in the project's Files tab."""

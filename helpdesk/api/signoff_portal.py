@@ -31,6 +31,7 @@ from frappe.utils import (
     now_datetime,
 )
 
+from helpdesk.divisions import project_company_name
 from helpdesk.helpdesk.doctype.hd_project_signoff.hd_project_signoff import (
     CODE_VERIFIED,
     DONE,
@@ -291,20 +292,25 @@ def save_response(token: str, item: str, response: str, comment: str = "") -> di
 
 
 def page_data(token: str) -> dict:
-    """What /project-signoff renders: the link's state, then the sign-off once the code is verified."""
+    """What /project-signoff renders: whose page it is, the link's state, then the sign-off
+    once the code is verified."""
     doc = find_signoff(token)
+    company = project_company_name(doc.project if doc else None)
+    return {"company": company, "words": words(doc), **page_state(doc)}
+
+
+def page_state(doc) -> dict:
     state = link_state(doc)
     if state != "open":
-        return {"state": state, "words": words(doc)}
+        return {"state": state}
     if not get_session(doc):
         return {
             "state": "code",
             "module_title": doc.module_title,
             "project_name": doc.project_name or doc.project,
             "email": mask_email(doc.signatory_email),
-            "words": words(doc),
         }
-    return {"state": "open", "signoff": customer_view(doc), "words": words(doc)}
+    return {"state": "open", "signoff": customer_view(doc)}
 
 
 def words(doc) -> dict:
