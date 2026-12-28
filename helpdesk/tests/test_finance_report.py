@@ -180,10 +180,19 @@ class TestFinanceReport(FrappeTestCase):
         with patch.object(report, "active_division", return_value=division):
             data = report.get_report("2026-11")
         self.assertEqual((data["division"], data["all_divisions"]), ("KSA", False))
-        # "All divisions" is still one site's figures, and the page says so
+
+    def test_all_companies_asks_for_one_instead_of_the_groups_empty_books(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        frappe.set_user("Administrator")
+        make_division("FINKSA", "KSA")
+        frappe.set_user(ACCOUNTANT)
         with patch.object(report, "active_division", return_value=None):
             data = report.get_report("2026-11")
-        self.assertEqual((data["division"], data["all_divisions"]), (None, True))
+            with self.assertRaises(frappe.ValidationError):
+                report.export_pdf("2026-11")
+        self.assertEqual((data["available"], data["all_divisions"]), (False, True))
+        self.assertIn("Pick a company", data["message"])
+        self.assertEqual(self.crm.lead_calls, [])
 
     def test_a_custom_range_is_set_against_as_many_days_before(self):
         self.crm.lead_answers["get_finance_report"] = make_finance_report()

@@ -46,9 +46,11 @@ forecast, quotations, invoices, payroll: {by_department, rows | null}, expenses:
   hub names the active one (`erp_company`, `with_company`): TBO Smart's `get_finance_report`
   answers for it (hub-leads API v1.62). An older TBO Smart answers for the person's default
   company there, the group company with no records, so every figure was 0. On "All companies"
-  no company is named and it answers for that default company:
-  a notice under the month says these are that company's figures only, not every company's
-  added up (each keeps its own accounts, in its own currency).
+  the hub doesn't ask the ERP site (it would answer for that same group company):
+  `available` is false and `message` says to pick a company, since each keeps its own
+  accounts in its own currency. The page shows a button per company the person may switch
+  to, which switches the whole hub as the sidebar does. The PDF is refused with the same
+  message, and the CEO report's Finance part shows it.
 - `unavailable`: what the ERP site doesn't give, with the reason; the page and the PDF say
   "Not available" with it, never 0.
 

@@ -30,6 +30,7 @@ from helpdesk.tasky.permissions import is_tasky_admin
 FINANCE_ROLES = ("Agent Manager", "Accounts Manager", "Accounts User")
 FINANCE_API = "tbo_smart.api.hub_reports"
 OLDER_ERP = "The Finance report needs the latest TBO Smart on the ERP site."
+PICK_COMPANY = "Each company keeps its own accounts, in its own currency. Pick a company to see its finance figures."
 NOT_ALLOWED = "The ERP site only shows its accounts to finance users. Ask its admin to check your roles there."
 
 # the ERP site's ageing buckets (tbo_smart.api.finance.receivables.BUCKETS), oldest last
@@ -112,7 +113,7 @@ def get_report(
 ) -> dict:
     """The month's report (`month` is "2026-12"; this month when not given), or the
     days from `from_date` to `to_date` when both are given. `available` is false, with
-    a `message`, on an older ERP site."""
+    a `message`, on an older ERP site and on "All companies"."""
     require_access()
     return build(report_period(month, from_date, to_date))
 
@@ -170,6 +171,9 @@ def build(period: tuple) -> dict:
         "unavailable": UNAVAILABLE,
         **scope(),
     }
+    if base["all_divisions"]:
+        # the ERP site would answer for its default company: the group, with no accounts
+        return {**base, "available": False, "message": _(PICK_COMPANY)}
     # both periods at once; one that failed is asked again on its own, to say why
     current, previous = call_many(
         "get_finance_report",
@@ -207,8 +211,7 @@ def scale_budgets(data: dict, first, last):
 
 def scope() -> dict:
     """Which company the page is shown in: the active one's name (`division`), and
-    `all_divisions` on "All companies", where the ERP site reports the person's own
-    default company (`company` in the report), not every company added up: each keeps its
+    `all_divisions` on "All companies", where there is no report: each company keeps its
     own books, in its own currency (docs/companies.md)."""
     division = active_division()
     return {
