@@ -1,7 +1,9 @@
 # Recruitment emails (Settings → Recruitment emails)
 
-Emails to HR about new applications, and to applicants and interviewers about interviews
-(owner, 2026-12-26). Off until switched on. Code: `helpdesk/recruitment_emails.py`; settings API
+Emails to HR about new applications, to applicants and interviewers about interviews
+(owner, 2026-12-26), a welcome to each new employee and the work anniversary emails
+(2026-12-27). The recruitment emails are off until switched on; the welcome and HR's anniversary
+reminders are on. Code: `helpdesk/recruitment_emails.py`; settings API
 `helpdesk/api/recruitment_emails.py`; page `desk/src/components/Settings/Recruitment/`.
 
 ## Settings
@@ -15,16 +17,41 @@ Admins, Agent Managers and HR Managers (`can_onboard`). HD Recruitment Email Set
     Applicant that wasn't cancelled), or chosen rounds, read from the ERP site;
   - when: as it is scheduled, as it is moved or cancelled, and a reminder some hours before;
   - where replies go.
+- **New employees** (asked for on 2026-12-27; both on by default, also on a site that saved these
+  settings before, by the patch `hr_email_defaults`):
+  - **Send the Welcome onboard email** when HR creates someone's hub account from their Employee
+    record ([employee-onboarding.md](employee-onboarding.md), "From the Employee record"). It goes
+    to their company (Microsoft 365) email: a celebratory heading with the hub's brand, their job, the
+    link to TBO Teams (the site's own address, `/helpdesk`) and three steps to sign in, with the
+    link to set their password. It replaces Frappe's plain welcome email, so they get one email;
+    off, or with nothing to send it from, Frappe's own goes instead.
+  - **Celebrate their first sign-in**: the first time they open the hub, a welcome with confetti,
+    their job, the brand and their hub company (`WelcomeCelebration.vue`, in the desktop and mobile layouts). It shows
+    until they close it (a user default, `hd_welcome_celebration`; `employee_onboarding.get_welcome`
+    and `dismiss_welcome`). Confetti is left out for people who ask for reduced motion.
+- **Work anniversaries** (asked for on 2026-12-27; the job is `hr_dashboard.notify_work_anniversaries`,
+  [hr-dashboard.md](hr-dashboard.md), "Work anniversary notices"):
+  - **Remind HR Managers before**: on the day only, or 1, 2, 3, 7 (the default, also set by
+    `hr_email_defaults` on a site that saved these settings before), 14 or 30 days ahead
+    (`remind_hr_days`; at most `MOST_DAYS_AHEAD`, 60, checked on save). HR Users hear on the day.
+  - **Wish the employee on the day** (off by default): "Happy work anniversary" to their
+    preferred email, else their company email, else their user's; once a day however often the
+    job runs (a cache key `work-anniversary-wish:<employee>:<date>`).
 - **Send from**: one of the hub's email accounts that send (Settings → Email Accounts), for all
   the emails; empty is the default one. Only those are offered, as any other address would be
   refused or land in spam. If the chosen account stops sending, the default one is used and the
   page marks the choice "(no longer sends)".
-- **Wording**: nine emails: the new application to HR, and scheduled, moved, cancelled and
-  reminder to the applicant and to the interviewers. Each has its subject, message, what can be
+- **Wording**: thirteen emails: the new application to HR, scheduled, moved, cancelled and
+  reminder to the applicant and to the interviewers, Welcome onboard to new employees (which
+  fills in first_name, employee_name, job, company_name (the hub's brand), division (the hub
+  company they join, if any), login_email, hub_link and set_password_link), Work anniversary
+  coming up and Work anniversary today to HR, and Happy work anniversary to the employee (all
+  three fill in employee_name, first_name, years, department, designation, joined_on,
+  anniversary_date and company_name; HR's also days_left and dashboard_link). Each has its subject, message, what can be
   filled in, **Send me a test** (made-up details, to the person asking) and **Use the standard
   text**. The standard wording is stored as empty, so it follows later improvements. A
   placeholder that email can't fill is refused on save.
-- **A text per round**: an interview email can have its own text for a round (HD Recruitment Round
+- **A text per round**: an interview email (only those) can have its own text for a round (HD Recruitment Round
   Email rows); the others use the one for all rounds. **Use the text for all rounds** drops it.
 
 ## How it works

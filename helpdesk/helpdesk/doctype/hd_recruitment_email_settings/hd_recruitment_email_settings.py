@@ -17,6 +17,7 @@ class HDRecruitmentEmailSettings(Document):
     def validate(self):
         self.validate_recipients()
         self.validate_interviews()
+        self.validate_anniversaries()
         self.validate_sender()
         self.validate_wording()
 
@@ -26,6 +27,14 @@ class HDRecruitmentEmailSettings(Document):
     def validate_recipients(self):
         if cint(self.email_hr) and not cc_addresses(self.hr_recipients):
             frappe.throw(_("Enter who in HR gets the email about a new application."))
+
+    def validate_anniversaries(self):
+        if not 0 <= cint(self.remind_hr_days) <= recruitment_emails.MOST_DAYS_AHEAD:
+            frappe.throw(
+                _("HR can be reminded of an anniversary up to {0} days before.").format(
+                    recruitment_emails.MOST_DAYS_AHEAD
+                )
+            )
 
     def validate_interviews(self):
         if cint(self.reminder_hours) < 0:

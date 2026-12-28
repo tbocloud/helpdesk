@@ -8,6 +8,7 @@ from frappe.utils import get_datetime_in_timezone
 from helpdesk import recruitment_emails as emails
 from helpdesk.api import recruitment_emails as api
 from helpdesk.integrations.crm.client import CRMError
+from helpdesk.patches.v16_0_3 import hr_email_defaults
 from helpdesk.test_utils import (
     FakeRecruitmentERP,
     hold_commits,
@@ -310,6 +311,27 @@ class TestRecruitmentEmails(FrappeTestCase):
             self.reword("scheduled", "{{ salary }}", "", "Technical")
         with self.assertRaises(frappe.ValidationError):
             self.reword("applicant", "Hi", "", "Technical")
+
+    def test_the_welcome_is_on_and_has_one_text(self):
+        data = run_as_user(HR[0], api.get_settings)
+        self.assertEqual(data["settings"]["welcome_new_employees"], 1)
+        self.assertEqual(data["settings"]["celebrate_first_sign_in"], 1)
+        welcome = next(w for w in data["wording"] if w["kind"] == "welcome")
+        self.assertEqual(welcome["to"], "employee")
+        with self.assertRaisesRegex(frappe.ValidationError, "per round"):
+            self.reword("welcome", "Hi", "<p>Hi</p>", interview_round="HR round")
+        with self.assertRaisesRegex(frappe.ValidationError, "nothing to fill in"):
+            self.reword("welcome", "Hi {{ interview_date }}")
+
+    def test_the_patch_keeps_the_defaults_unless_they_were_changed(self):
+        # settings saved before these existed have no value for them
+        frappe.db.set_single_value(emails.SETTINGS, "reply_to", "jobs@recruit.example")
+        frappe.db.set_single_value(emails.SETTINGS, "celebrate_first_sign_in", 0)
+        hr_email_defaults.execute()
+        values = frappe.db.get_singles_dict(emails.SETTINGS)
+        self.assertEqual(int(values.welcome_new_employees), 1)
+        self.assertEqual(int(values.celebrate_first_sign_in), 0)
+        self.assertEqual(int(values.remind_hr_days), 7)
 
     def test_a_changed_link_survives_saving(self):
         body = '<p>See <a href="{{ application_link }}">it</a></p>'

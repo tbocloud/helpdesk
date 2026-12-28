@@ -83,8 +83,9 @@ ERP site).
   from the ERP site (`hr_actions.get_m365_account`), so the email can't be typed; checks the
   company and role as `invite` does (`checked_wall`); refuses an email with a pending invite
   (cancel it first), a hub account already, or an account an admin must sort out
-  (`invite_state`); then makes the User with Agent, sends Frappe's welcome email with the link
-  to set a password at once, makes the HD Agent and puts them in the company with the role (or
+  (`invite_state`); then makes the User with Agent, sends the Welcome onboard email with the link
+  to set a password at once (Settings → Recruitment emails, [recruitment-emails.md](recruitment-emails.md);
+  off: Frappe's own welcome email), keeps the celebration for their first sign-in, makes the HD Agent and puts them in the company with the role (or
   gives the team), with the steps an accepted invite runs (`hooks/user_invitation.create_agent`,
   `join_company`), and writes an audit log entry.
 - **After**: the row says they sign in to the hub with the email, and "Made just now: the job ·

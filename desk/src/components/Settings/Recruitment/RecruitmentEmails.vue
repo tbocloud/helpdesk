@@ -11,7 +11,7 @@
     :title="__('Recruitment emails')"
     :description="
       __(
-        'Tell HR about new applications, and applicants and interviewers about interviews. Checked every 5 minutes.'
+        'Tell HR about new applications and work anniversaries, applicants and interviewers about interviews, and welcome new employees.'
       )
     "
     :dirty="isDirty"
@@ -143,6 +143,76 @@
           </template>
         </SettingsSection>
 
+        <SettingsSection
+          :title="__('New employees')"
+          :description="
+            __(
+              'When HR creates someone\'s hub account from their Employee record (Create user).'
+            )
+          "
+        >
+          <SettingRow
+            v-slot="{ id }"
+            :label="__('Send the Welcome onboard email')"
+            :description="
+              __(
+                'To their company email: a warm welcome, the link to TBO Teams, the steps to sign in and the link to set their password. Off: Frappe\'s plain email with the link goes instead.'
+              )
+            "
+          >
+            <Switch :id="id" v-model="form.welcome_new_employees" />
+          </SettingRow>
+          <SettingRow
+            v-slot="{ id }"
+            :label="__('Celebrate their first sign-in')"
+            :description="
+              __(
+                'A welcome with confetti the first time they open TBO Teams, with their job and company.'
+              )
+            "
+          >
+            <Switch :id="id" v-model="form.celebrate_first_sign_in" />
+          </SettingRow>
+        </SettingsSection>
+
+        <SettingsSection
+          :title="__('Work anniversaries')"
+          :description="
+            __(
+              'From the joining dates of the ERP site\'s active employees, checked every morning at 9. Every HR person hears on the day, in the bell, on the phone and by email.'
+            )
+          "
+        >
+          <SettingRow
+            v-slot="{ id }"
+            :label="__('Remind HR Managers before')"
+            :description="
+              __(
+                'So there is time to plan a wish or a gift. HR Managers also hear on the day.'
+              )
+            "
+          >
+            <FormControl
+              :id="id"
+              v-model="form.remind_hr_days"
+              type="select"
+              class="w-full sm:w-56"
+              :options="daysAheadOptions"
+            />
+          </SettingRow>
+          <SettingRow
+            v-slot="{ id }"
+            :label="__('Wish the employee on the day')"
+            :description="
+              __(
+                'The Happy work anniversary email below, to their preferred or company email.'
+              )
+            "
+          >
+            <Switch :id="id" v-model="form.wish_employees" />
+          </SettingRow>
+        </SettingsSection>
+
         <SettingsSection :title="__('Sending')">
           <SettingRow
             v-slot="{ id }"
@@ -247,6 +317,15 @@ const REMINDERS: Record<number, string> = {
   24: __("1 day before"),
   48: __("2 days before"),
 };
+const DAYS_AHEAD: Record<number, string> = {
+  0: __("On the day only"),
+  1: __("1 day before"),
+  2: __("2 days before"),
+  3: __("3 days before"),
+  7: __("1 week before"),
+  14: __("2 weeks before"),
+  30: __("1 month before"),
+};
 // Check fields come as 0/1 and go back the same way
 const CHECKS = [
   "email_hr",
@@ -254,6 +333,9 @@ const CHECKS = [
   "email_interviewers",
   "on_scheduled",
   "on_changed",
+  "welcome_new_employees",
+  "celebrate_first_sign_in",
+  "wish_employees",
 ] as const;
 
 const form = ref<Record<string, any> | null>(null);
@@ -272,6 +354,7 @@ function load(data: RecruitmentEmailData) {
     ...data.settings,
     rounds: [...data.settings.rounds],
     reminder_hours: String(data.settings.reminder_hours),
+    remind_hr_days: String(data.settings.remind_hr_days),
   };
   for (const key of CHECKS) values[key] = !!values[key];
   form.value = values;
@@ -290,6 +373,7 @@ const save = createResource({
     const values: Record<string, any> = {
       ...form.value,
       reminder_hours: Number(form.value!.reminder_hours),
+      remind_hr_days: Number(form.value!.remind_hr_days),
     };
     for (const key of CHECKS) values[key] = values[key] ? 1 : 0;
     return { values };
@@ -313,6 +397,18 @@ const reminderOptions = computed(() => {
     .map((h) => ({
       value: String(h),
       label: REMINDERS[h] ?? __("{0} hours before", String(h)),
+    }));
+});
+
+// a number of days set on the desk still shows
+const daysAheadOptions = computed(() => {
+  const days = new Set(Object.keys(DAYS_AHEAD).map(Number));
+  if (form.value) days.add(Number(form.value.remind_hr_days));
+  return [...days]
+    .sort((a, b) => a - b)
+    .map((d) => ({
+      value: String(d),
+      label: DAYS_AHEAD[d] ?? __("{0} days before", String(d)),
     }));
 });
 
@@ -360,6 +456,7 @@ const GROUPS = [
   { to: "hr", label: __("To HR") },
   { to: "applicant", label: __("To the applicant") },
   { to: "interviewer", label: __("To the interviewers") },
+  { to: "employee", label: __("To employees") },
 ];
 const wordingGroups = computed(() =>
   GROUPS.map((group) => ({
