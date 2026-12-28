@@ -47,6 +47,11 @@ class TestSaturdayRota(FrappeTestCase):
         self.assertFalse(work_calendar.is_saturday_off("2026-10-17"))
         self.assertFalse(work_calendar.is_saturday_off("2026-10-12"))  # a Monday
 
+    def test_only_the_second_saturday_can_be_off(self):
+        frappe.db.set_single_value("HD Work Settings", "saturdays_off", "2nd")
+        off = work_calendar.saturdays_off_between("2026-10-01", "2026-10-31")
+        self.assertEqual([d.day for d in off], [10])
+
     def test_working_days_skip_the_saturdays_off(self):
         # Friday 9th + 1 working day: Saturday 10th is off, Sunday too, so Monday 12th
         self.assertEqual(add_working_days("2026-10-09", 2), date(2026, 10, 12))

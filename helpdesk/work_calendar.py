@@ -17,6 +17,7 @@ from frappe.utils.caching import request_cache
 
 SATURDAY = 5
 RULES = {
+    "2nd": {2},
     "2nd and 4th": {2, 4},
     "1st and 3rd": {1, 3},
     "All": {1, 2, 3, 4, 5},

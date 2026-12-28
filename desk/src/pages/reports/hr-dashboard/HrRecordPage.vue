@@ -29,6 +29,16 @@
             </template>
           </Button>
         </Dropdown>
+        <HrHiringActions
+          v-if="hiring"
+          :key="doc.name"
+          :doctype="doctype"
+          :doc="doc"
+          :fields="fields"
+          :editable="editable"
+          :error="error"
+          :save="saveValues"
+        />
         <Button
           v-if="primary"
           size="md"
@@ -85,6 +95,10 @@
               )
             }}
           </p>
+          <template v-if="doctype === 'Job Offer' && !isNew" :key="doc.name">
+            <HrOfferAnswer :name="doc.name" />
+            <HrOfferEmails :name="doc.name" />
+          </template>
           <!-- an Employee's Microsoft 365 and hub accounts, in their User Details (the
                section of user_id), else above the form -->
           <HrMicrosoft365Account
@@ -152,9 +166,12 @@ import { onBeforeRouteLeave, useRouter } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideEllipsis from "~icons/lucide/ellipsis";
+import HrHiringActions from "./HrHiringActions.vue";
 import HrMicrosoft365Account from "./HrMicrosoft365Account.vue";
+import HrOfferAnswer from "./HrOfferAnswer.vue";
+import HrOfferEmails from "./HrOfferEmails.vue";
 import HrRecordForm from "./HrRecordForm.vue";
-import { recordRoute, stateOf } from "./hrRecord";
+import { careersUrl, HIRING_DOCTYPES, recordRoute, stateOf } from "./hrRecord";
 import { HR_STEP_KEYS, hrListsOf, hrStageRoute } from "./hrStepRoutes";
 import { useHrRecord } from "./useHrRecord";
 
@@ -178,7 +195,10 @@ const {
   run,
   isNew,
   changed,
+  editable,
+  fields,
   save,
+  saveValues,
   act,
 } = useHrRecord(() => ({
   doctype: props.doctype,
@@ -214,13 +234,6 @@ const userSection = computed(() =>
   )
 );
 const permissions = computed(() => answer.value?.permissions);
-const editable = computed(
-  () =>
-    !!permissions.value &&
-    ((docstatus.value === 0 && permissions.value.save) ||
-      (docstatus.value === 1 && permissions.value.update))
-);
-
 const title = computed(() => {
   if (isNew.value) return __("New {0}", props.doctype);
   const field = answer.value?.title_field;
@@ -271,6 +284,15 @@ async function saveAs(action: "Save" | "Submit" | "Update") {
   toast.success(done[action]);
   if (wasNew) router.replace(recordRoute(props.doctype, saved.doc.name));
 }
+
+// an applicant's interviews and job offer, and each of those records' next step
+const hiring = computed(
+  () =>
+    HIRING_DOCTYPES.has(props.doctype) &&
+    !!answer.value &&
+    !isNew.value &&
+    !changed.value
+);
 
 // the workflow's actions, and the desk form's buttons (a payroll entry's Get Employees)
 const flowActions = computed(() => [
@@ -336,14 +358,7 @@ async function amend() {
   if (amendment) router.replace(recordRoute(props.doctype, "new"));
 }
 
-// what the public careers site shows (docs/careers-site.md)
-const onCareersSite = computed(
-  () =>
-    props.doctype === "Job Opening" &&
-    !changed.value &&
-    doc.value.status === "Open" &&
-    !!Number(doc.value.publish)
-);
+const careersPage = computed(() => answer.value && careersUrl(answer.value));
 
 const moreActions = computed(() => {
   const can = permissions.value;
@@ -354,14 +369,9 @@ const moreActions = computed(() => {
       label: __("Cancel"),
       onClick: () => (confirming.value = "cancel"),
     },
-    onCareersSite.value && {
+    careersPage.value && {
       label: __("View on the careers site"),
-      onClick: () =>
-        window.open(
-          `/careers/${encodeURIComponent(doc.value.name)}`,
-          "_blank",
-          "noopener"
-        ),
+      onClick: () => window.open(careersPage.value!, "_blank", "noopener"),
     },
     answer.value?.erp_url && {
       label: __("Open on the ERP site"),

@@ -293,12 +293,14 @@ table's record ID opens it (the small icon beside it still opens the record on t
   person may read on the ERP site (field permission levels apply; hidden fields and those that
   need the desk's own scripts, such as buttons and HTML, are left out). A Job Opening's
   "Application Web Form Route" isn't shown either (`hrRecord.ts` `UNUSED_FIELDS`; owner,
-  2026-12-26): people apply on the careers site, not on an ERP web form. The desk's conditions
+  2026-12-26): people apply on the careers site, not on an ERP web form; its Route
+  shows as "Website link", the opening's page there (`HrCareersLink.vue`). The desk's conditions
   (`depends_on`, `mandatory_depends_on`, `read_only_depends_on`, `eval:` expressions included)
   show, require and lock fields as on the desk (`hrRecord.ts` `holds`; an expression that reads
   what only the desk has, such as the person's ERP roles, shows its field). Every field type
   has its input: text, numbers, dates and times, Select, Check, Link and Dynamic Link (searched
-  on the ERP site, `HrLinkField.vue`), Text Editor, Rating, Duration, and **Attach**
+  on the ERP site, `HrLinkField.vue`; a search the ERP site refuses says why in the field's own
+  list, not in a toast), Text Editor, Rating, Duration, and **Attach**
   (`HrAttachField.vue`: a private file of at most 10 MB sent to the ERP site,
   `attach_hr_file`, and opened through the hub, `hr_file`, so it opens without signing in
   there). A field fetched from a link (`fetch_from`, an employee's name) fills as the link is
@@ -307,6 +309,15 @@ table's record ID opens it (the small icon beside it still opens the record on t
   defaults, and rows can be removed. A Link field to a small setup record keeps **New
   <doctype>** (`HrRecordDialog.vue`, the same form in a dialog, then picked). A doctype named by
   hand asks its name first.
+- **An Employee's photo and profile** (asked for on 2026-12-27). HRMS draws its Profile tab with
+  a Vue component of the desk (`hrms.employee_profile`), which the hub showed as an empty text
+  box. The hub draws its own there (`HrEmployeeProfile.vue`): the photo, job details (with the
+  manager's name) and contact details, only those the person may read; they are changed on the
+  other tabs. Any other `Vue Component` field, and a section or tab left with nothing to show (a
+  new employee's Profile), is left out. The **photo** can be attached there and among the
+  Details, then saved with the record: a JPG, PNG or WebP (`HrAttachField.vue` shows an Attach
+  Image field's picture). It needs TBO Smart's API v1.59: the desk hides the field, and an older
+  one neither sends nor saves it, so the photo doesn't show.
 - **What can be done** follows `permissions` and `workflow` from the ERP site: **Save** a new
   record or a changed draft, **Submit** a saved draft, **Update** a submitted record's fields
   allowed on submit; under ⋯ **Cancel** (asks first), **Amend** a cancelled one (a new draft
@@ -355,6 +366,126 @@ table's record ID opens it (the small icon beside it still opens the record on t
     record".
 - States: a skeleton while it loads, an error with Retry, the ERP site's refusal, a table with
   no rows yet.
+
+### Hiring from an applicant
+
+Asked for on 2026-12-26: the pages of a Job Applicant, an Interview and a Job Offer lead from
+one to the next with buttons in the header (`HrHiringActions.vue`, shown while nothing is
+unsaved). `hr_hiring.get_applicant_hiring` reads the applicant's interviews that aren't cancelled
+and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved with
+`save_hr_doc`, so HRMS's own checks apply.
+
+- **Schedule interview** (a Job Applicant not Accepted or Rejected, as on the desk;
+  `HrScheduleInterviewDialog.vue`, a `HrInterviewRound.vue` each): the round, date, from and to
+  times, **Online or offline** (online asks the meeting link, offline the place), interviewers
+  and notes. Online or offline, the link and the place are TBO Smart's own fields on the
+  Interview (HRMS has none); an ERP site on an older TBO Smart hasn't them and isn't asked. They
+  go in the interview emails. The round is an Interview Type (HRMS 16; an Interview Round
+  before it), and picking one shows what it is about (skills, expected rating, designation,
+  description) and fills in its interviewers. One round is needed; **Add round** gives up to
+  three in all, counting those the applicant has. With three or more, one more can still be
+  scheduled at a time. Said before HRMS would refuse it: a round for another designation, a
+  round the applicant already has, an end before the start. Rounds are saved one after another:
+  if one is refused, those before it are kept and it stays open with the reason.
+- **Open interview** once there is one; with several, a menu names each (round, date, status).
+- **Reschedule** (an Interview's page, while it is a Pending draft; `HrRescheduleDialog.vue`):
+  a new date and times, and link or place, saved on the interview (TBO Smart v1.57: HRMS refuses
+  new times in a plain save). HRMS's own reschedule email isn't sent, as it is only sent by its
+  desk button; Settings → Recruitment emails sends **Interview moved**
+  ([recruitment-emails.md](recruitment-emails.md)).
+- **Create job offer** once an interview is **Cleared** (on it and on the applicant), or **Open
+  job offer** when there is one not rejected or cancelled. The new Job Offer's page opens filled
+  with the applicant's name, email and designation and their opening's company, department,
+  employment type and branch, dated today (`hr_actions.new_job_offer`: the hub fills it, as TBO
+  Smart maps only an onboarding to an Employee), and is saved from there.
+- **Generate job offer** (a saved Job Offer) opens `/hr/job-offer/<name>/letter`
+  (`HrJobOfferLetter.vue`), laid out as a lead's proposal pages: back and a breadcrumb in the
+  header, the offer's details on the left as titled cards one under another (the ERP form's
+  tabs, `HrRecordForm`'s `cards`), and its letter on the right, redrawn as they change. **Save
+  changes**, then **Download PDF**. The form's print settings (letter head, print format) are
+  left out here, as the letter uses the hub's letterhead; they are on the offer's own page.
+  Going to a field scrolls the letter to the part it fills, level with the field and tinted, and
+  a redraw keeps it there; the letters' templates name those fields in `data-field`. A field the
+  letter doesn't show leaves it still.
+  There are two letters, **Sales** and **Standard**: the page starts on Sales for a designation
+  or department with "sales" or "business development" in it (`hr_actions.is_sales_role`), and
+  the **Letter** field picks the other. The pick isn't saved on the offer.
+  The Sales letter (`helpdesk/templates/hr/job_offer_letter_sales.html`, asked for on 2026-12-27)
+  is HR's own, on the hub's default Letter Head on every page. Its clauses are fixed, among them
+  the working hours, the leave and the incentive amounts. The offer fills the name, designation,
+  company, dates, monthly salary (HRMS's gross pay, else a twelfth of the CTC; in rupees unless
+  the offer has a currency), probation, notice, weekly off, further terms and the salary
+  break-up; a needed value still empty prints as a blank line. A new sales offer starts at 90
+  days' notice as the letter says, where HRMS starts at 30. It is signed for by whoever makes
+  the PDF, as HR Administrator, with room to sign by hand.
+  The Standard letter is one template (`helpdesk/templates/hr/job_offer_letter.html`, on the sign-off
+  letters' base with the hub's letterhead) for the preview (`hr_hiring.preview_job_offer`) and
+  the PDF (`job_offer_pdf`): the role, compensation with its break-up, probation, notice and
+  leave, the offer's terms, and a place for both to sign. What isn't filled in is left out, so
+  an HRMS without those fields gives a shorter letter; pay shows only to who may read it on the
+  ERP site. The opening and closing sentences are fixed; the offer's own wording goes in its
+  Terms and Conditions.
+
+#### Sending the offer
+
+Asked for on 2026-12-27 (`helpdesk/api/hr_offer_email.py`; buttons in `HrJobOfferLetter.vue`):
+
+- **Mark ready** makes a draft offer read-only and keeps the letter picked (none
+  picked, the role decides it when it is sent); **Reopen**, in the
+  same place, makes it editable again. Meanwhile `save_hr_doc` refuses a change from any hub page.
+  The mark is the hub's (**HD Job Offer Letter**, one per offer): HRMS 16 puts a draft back to
+  "Draft" whatever status it is given, and a submit can't be taken back. The ERP desk doesn't
+  know the mark. HRMS gives the last offer's number again once that offer is deleted, so the mark,
+  the emails and the applicant's link are kept with when the offer was made (`offer_created`), and one made later
+  under the same number starts afresh.
+- **Send email**, once it is ready, opens the email (`HrSendOfferDialog.vue`) with the
+  applicant's address, a subject and a message to change; the letter goes as a PDF. Sending
+  submits a draft offer on the ERP site, attaches the PDF to it there, and sets it to
+  "Awaiting Response". The email is only queued once the ERP site took all of that; if it
+  refuses a later step, the offer can be submitted already but nothing is sent, and sending
+  again carries on from there. It is sent from the account in Settings → Recruitment emails, and
+  replies go to that page's address, else to whoever sent it. **Send again** until it is answered.
+- **Sent to the applicant** (`HrOfferEmails.vue`, on the letter page and the Job Offer's page):
+  each email's address, time, sender and subject, and **View sent offer**, the PDF that went,
+  read from the ERP site by those who may read it there.
+- **Mark accepted**, beside Send email once the offer is ready: HR's own word that the applicant
+  accepted by email, on a call or on a signed copy. An offer never emailed is submitted first.
+  **Mark rejected**, beside it, does the same when they said no or the offer is withdrawn
+  (`mark_answer`). Both ask first; nobody is emailed, and the applicant's page then says the offer
+  is closed, not that they declined it. The page shows who answered and when, unless the status
+  was changed on the form or the ERP desk, which don't tell the hub.
+  On a phone these, Download PDF and Send again are in the ⋯ menu.
+- The applicant's answer is the offer's **Status**, the one field that can change after it is
+  sent, by the applicant (below), Mark accepted, Mark rejected or the form. **Accepted** shows **Create employee** (`HrOfferEmployeeButton.vue`): a new Employee
+  filled from the offer by TBO Smart (`MAPPERS`, v1.57), then **Open employee** (found by its
+  offer on HRMS 16, by its applicant before it).
+
+#### The applicant's page
+
+Asked for on 2026-12-27. The offer's email ends with a link to `/job-offer?token=…`
+(`helpdesk/www/job-offer.html`, `helpdesk/api/job_offer_portal.py`), which needs no login:
+
+- **The offer**: position, company, dates and the letter as it was last sent, then **Accept
+  offer** or **Decline** (asked once more). The offer's status on the ERP site becomes Accepted or
+  Rejected, and HRMS marks the applicant the same. It can't be answered after `offer_valid_till`.
+- **Personal details**, once it is accepted, however it was: name, gender, date of birth, contact,
+  addresses, emergency contact and, if they like, bank and tax. They go straight to **TBO Joining
+  Details** on the ERP site (TBO Smart v1.58, `save_joining_details`) and fill the Employee made
+  from the offer or its onboarding. The hub keeps only when they arrived, and the page never shows
+  them again, so someone else opening the link reads none of them.
+- **Offer accepted** (`HrOfferAnswer.vue`, on the letter page and the Job Offer's page): who
+  accepted it and when, whether the details arrived, **View details** (the ERP site's record; bank
+  name and account only for the salary roles), and **Send details link**, an email of its own for an
+  offer accepted without the page. Sending it again opens the form once more, and what is sent then
+  replaces it. Not once the employee is made.
+- **The link** is a random token; only its hash is kept (HD Job Offer Letter). It works for 30
+  days, 30 more from accepting, and a newer link replaces it. It stops with the offer it was sent
+  for, whose number HRMS can give to another once it is deleted. Calls are limited per link.
+- The ERP site needs a person to act as, and the applicant isn't one: their answer and details are
+  taken **on behalf of whoever sent the link** (`link_sent_by`), who needs their HR role there
+  still; else the applicant is asked to try later or reply, the reason is in the Error Log, and
+  sending the link again as someone else mends it. That person is emailed on each answer, without
+  any of the details. Before TBO Smart v1.58 everything but sending the details works.
 
 ### Stage lists
 
@@ -500,6 +631,8 @@ the person, an older TBO Smart, the cache and Refresh, the roles; HR's work thro
 Smart as the person, a decision forgetting the parts, a stage list with the ERP address,
 lists' filters and new records made from another passed through, a record page's workflow
 action, desk buttons, fetched values and files passed through, and HR's work only for HR;
+an applicant's interviews and open offer, a job offer filled from the applicant, the offer
+letter (only what is filled in, nothing run) and its PDF;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
 person, no card without the feature, an older TBO Smart or the role, and a refusal's reason
 (the hub account made from the record: `test_employee_onboarding.py`);

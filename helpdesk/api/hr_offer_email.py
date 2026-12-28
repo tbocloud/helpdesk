@@ -1,0 +1,292 @@
+"""Sending a job offer (docs/hr-dashboard.md, "Sending the offer"): marked ready, so it can't
+change, emailed to the applicant with its letter as a PDF and the link they answer it at
+(helpdesk/api/job_offer_portal.py), the emails it went in, HR's own Mark accepted, and the link
+to fill in their personal details. HRMS
+knows no "ready" on a draft and a submit can't be taken back, so the hub keeps the mark and
+the offer is submitted on the ERP site only as it is sent."""
+
+import base64
+
+import frappe
+from frappe import _
+from frappe.utils import (
+    cint,
+    cstr,
+    escape_html,
+    get_fullname,
+    now_datetime,
+    split_emails,
+    validate_email_address,
+)
+
+from helpdesk.api.hr_actions import attach_hr_file, hr_call, read_hr_doc, save_hr_doc
+from helpdesk.api.hr_hiring import letter_for, offer_file
+from helpdesk.api.hr_report import require_access
+from helpdesk.company_roles import require_action
+from helpdesk.recruitment_emails import SETTINGS, check_can_send, sender
+
+LETTER = "HD Job Offer Letter"
+ANSWERED = {"Accepted", "Rejected", "Cancelled"}
+
+
+@frappe.whitelist()
+def get_offer_letter(name: str) -> dict:
+    """{ready, letter, emails: [{sent_on, sent_by, sent_to, subject, message, file_url}] the
+    latest first, employee made from it, answer: {status, on, by}, details: {sent_on, sent_to,
+    received_on}, draft and details_draft: {to, subject, message}} for an offer the person may
+    read on the ERP site."""
+    require_access()
+    doc = read_hr_doc("Job Offer", name)["doc"]
+    kept = kept_letter(doc)
+    emails = [
+        {
+            "sent_on": row.sent_on,
+            "sent_by": get_fullname(row.sent_by),
+            "sent_to": row.sent_to,
+            "subject": row.subject,
+            "message": row.message,
+            "file_url": row.file_url,
+        }
+        for row in reversed(kept.emails)
+    ]
+    # the status can be changed on the form or the ERP desk too, and the hub isn't told by whom
+    known = kept.answer == doc.get("status")
+    return {
+        "ready": bool(kept.ready),
+        "letter": kept.letter or None,
+        "emails": emails,
+        "employee": employee_of(doc),
+        "answer": {
+            "status": doc.get("status"),
+            "on": kept.answered_on if known else None,
+            "by": get_fullname(kept.answered_by)
+            if known and kept.answered_by
+            else None,
+        },
+        "details": {
+            "sent_on": kept.details_sent_on,
+            "sent_to": kept.details_sent_to,
+            "received_on": kept.details_received_on,
+        },
+        "draft": draft_email(doc),
+        "details_draft": details_email(doc),
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+def set_offer_ready(name: str, ready: bool, letter: str | None = None) -> None:
+    """Mark a draft offer ready to send with the `letter` picked, or reopen it."""
+    require_action("hr-steps", "edit")
+    answer = read_hr_doc("Job Offer", name)
+    if cint(answer["doc"].get("docstatus")) or not answer["permissions"]["save"]:
+        frappe.throw(_("This job offer can't be changed any more."))
+    kept = kept_letter(answer["doc"])
+    kept.ready = cint(ready)
+    if letter:
+        kept.letter = letter
+    kept.save(ignore_permissions=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def send_offer(name: str, to: str, subject: str, message: str) -> None:
+    """Email the letter to the applicant. The offer is submitted first if it is a draft, and
+    then awaits their answer. The email leaves only once all of it went through: whatever the
+    ERP site refuses undoes the queued email with the request."""
+    require_action("hr-steps", "edit")
+    email = checked_email(to, subject, message)
+    doc, kept = submitted_offer(name)
+
+    letter = kept.letter or letter_for(doc)
+    filename, content = offer_file(doc, letter)
+    attached = attach_hr_file(
+        "Job Offer", filename, base64.b64encode(content).decode(), name=name
+    )
+    email_applicant(
+        email,
+        kept.new_link(),
+        _("View and answer the offer"),
+        attachments=[{"fname": filename, "fcontent": content}],
+    )
+    kept.update({"ready": 1, "letter": letter})
+    kept.append(
+        "emails",
+        {
+            "sent_on": now_datetime(),
+            "sent_by": frappe.session.user,
+            "sent_to": ", ".join(email["recipients"]),
+            "subject": email["subject"][:140],
+            "message": email["message"],
+            "file_url": attached["file_url"],
+        },
+    )
+    kept.save(ignore_permissions=True)
+    if doc.get("status") != "Awaiting Response":
+        # attaching changed nothing on the offer itself, so it is still as it was read
+        save_hr_doc({**doc, "status": "Awaiting Response"}, action="Update")
+
+
+@frappe.whitelist(methods=["POST"])
+def mark_answer(name: str, accepted: bool) -> None:
+    """HR's own word that the applicant accepted (by email, on a call or on a signed copy), or
+    that the offer is rejected. One marked ready but never emailed is submitted first."""
+    require_action("hr-steps", "edit")
+    doc, kept = submitted_offer(name)
+    status = "Accepted" if accepted else "Rejected"
+    save_hr_doc({**doc, "status": status}, action="Update")
+    kept.ready = 1
+    kept.keep_answer(status, by=frappe.session.user)
+    kept.save(ignore_permissions=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def send_details_link(name: str, to: str, subject: str, message: str) -> None:
+    """Email the applicant who accepted the link to fill in their personal details, again if
+    they already did: what they send then replaces it."""
+    require_action("hr-steps", "edit")
+    email = checked_email(to, subject, message)
+    doc = read_hr_doc("Job Offer", name)["doc"]
+    if doc.get("status") != "Accepted":
+        frappe.throw(_("The job offer isn't accepted yet."))
+    if employee := employee_of(doc):
+        frappe.throw(
+            _("Employee {0} is already made. Change the details there.").format(
+                employee
+            )
+        )
+    kept = kept_letter(doc)
+    email_applicant(email, kept.new_link(), _("Fill in your details"))
+    kept.update(
+        {
+            "details_sent_on": now_datetime(),
+            "details_sent_to": ", ".join(email["recipients"])[:140],
+            "details_received_on": None,
+        }
+    )
+    kept.save(ignore_permissions=True)
+
+
+def submitted_offer(name: str) -> tuple[dict, object]:
+    """(the offer, what the hub keeps of its letter), the offer submitted on the ERP site if it
+    was still a draft marked ready; refused once it is answered or cancelled."""
+    doc = read_hr_doc("Job Offer", name)["doc"]
+    kept = kept_letter(doc)
+    if cint(doc.get("docstatus")) == 2:
+        frappe.throw(_("This job offer was cancelled."))
+    if doc.get("status") in ANSWERED:
+        frappe.throw(_("This job offer is closed: {0}.").format(_(doc.get("status"))))
+    if not cint(doc.get("docstatus")):
+        if not kept.ready:
+            frappe.throw(_("Mark the job offer ready before sending it."))
+        doc = save_hr_doc(doc, action="Submit")["doc"]
+    return doc, kept
+
+
+def checked_email(to: str, subject: str, message: str) -> dict:
+    """{recipients, subject, message} as HR wrote them, once they can be sent."""
+    subject = " ".join((subject or "").split())
+    message = (message or "").strip()
+    recipients = valid_recipients(to)
+    if not subject or not message:
+        frappe.throw(_("Write a subject and a message."))
+    check_can_send(frappe.get_cached_doc(SETTINGS))
+    return {"recipients": recipients, "subject": subject, "message": message}
+
+
+def email_applicant(email: dict, link: str, link_label: str, attachments=None) -> None:
+    """The email with the applicant's `link` under what HR wrote."""
+    settings = frappe.get_cached_doc(SETTINGS)
+    text = escape_html(email["message"]).replace("\n", "<br>")
+    frappe.sendmail(
+        sender=sender(settings),
+        recipients=email["recipients"],
+        reply_to=settings.reply_to or frappe.session.user,
+        subject=email["subject"],
+        message=f'<p>{text}</p><p><a href="{link}">{link_label}</a></p>',
+        attachments=attachments,
+    )
+
+
+def kept_letter(offer: dict):
+    """What the hub keeps of an offer's letter, blank when nothing is kept yet, or only of a
+    deleted offer: HRMS gives the last offer's number again once it is deleted."""
+    created = cstr(offer.get("creation"))
+    if not frappe.db.exists(LETTER, offer["name"]):
+        return frappe.get_doc(
+            {"doctype": LETTER, "job_offer": offer["name"], "offer_created": created}
+        )
+    kept = frappe.get_doc(LETTER, offer["name"])
+    if kept.offer_created != created:
+        # what the last one leaves: its link, answer and emails were about someone else
+        kept.delete(ignore_permissions=True)
+        return kept_letter(offer)
+    return kept
+
+
+def valid_recipients(to: str) -> list[str]:
+    recipients = split_emails(to or "")
+    if not recipients:
+        frappe.throw(_("Add the applicant's email address."))
+    for address in recipients:
+        validate_email_address(address, throw=True)
+    return recipients
+
+
+def employee_of(offer: dict) -> str | None:
+    """The Employee made from an accepted offer: HRMS 16 links them, an older one links the
+    employee only to the applicant."""
+    if offer.get("status") != "Accepted":
+        return None
+    answer = hr_call(
+        "get_hr_rows",
+        doctype="Employee",
+        fields=frappe.as_json(["name", "job_offer", "job_applicant"]),
+        filters=frappe.as_json([["job_offer", "=", offer["name"]]]),
+    )
+
+    def made_from_it(row: dict) -> bool:
+        if "job_offer" in row:
+            return row["job_offer"] == offer["name"]
+        return bool(row.get("job_applicant")) and (
+            row["job_applicant"] == offer.get("job_applicant")
+        )
+
+    # TBO Smart leaves out a filter it can't use, so the rows are checked again
+    rows = answer.get("rows") or []
+    return next((row["name"] for row in rows if made_from_it(row)), None)
+
+
+def draft_email(offer: dict) -> dict:
+    """The email as the page opens it, to change before it goes."""
+    position = offer.get("designation") or _("the position")
+    company = offer.get("company") or ""
+    lines = [
+        _("Dear {0},").format(offer.get("applicant_name") or ""),
+        _("We are pleased to offer you the position of {0} at {1}.").format(
+            position, company
+        ),
+        _(
+            "Your offer letter is attached. Use the link below to read it and to accept or decline."
+        ),
+        _("Regards,") + f"\n{get_fullname()}\n{company}",
+    ]
+    return {
+        "to": offer.get("applicant_email") or "",
+        "subject": _("Job offer: {0} at {1}").format(position, company),
+        "message": "\n\n".join(lines),
+    }
+
+
+def details_email(offer: dict) -> dict:
+    company = offer.get("company") or ""
+    lines = [
+        _("Dear {0},").format(offer.get("applicant_name") or ""),
+        _(
+            "Welcome to {0}. Please fill in your personal details at the link below, so we can set up your employee record before you join."
+        ).format(company),
+        _("Regards,") + f"\n{get_fullname()}\n{company}",
+    ]
+    return {
+        "to": offer.get("applicant_email") or "",
+        "subject": _("Your personal details for joining {0}").format(company),
+        "message": "\n\n".join(lines),
+    }
