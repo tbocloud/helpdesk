@@ -75,6 +75,12 @@
                   )
               "
             />
+            <HrCareersLink
+              v-else-if="
+                answer.doctype === 'Job Opening' && field.fieldname === 'route'
+              "
+              :answer="answer"
+            />
             <HrRecordField
               v-else
               :data-field="field.fieldname"
@@ -101,6 +107,7 @@ import { computed, ref, useId } from "vue";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import HrRecordField from "./HrRecordField.vue";
 import HrRecordTable from "./HrRecordTable.vue";
+import HrCareersLink from "./HrCareersLink.vue";
 import {
   isLocked,
   isRequired,

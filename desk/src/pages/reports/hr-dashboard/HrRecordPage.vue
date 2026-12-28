@@ -171,7 +171,7 @@ import HrMicrosoft365Account from "./HrMicrosoft365Account.vue";
 import HrOfferAnswer from "./HrOfferAnswer.vue";
 import HrOfferEmails from "./HrOfferEmails.vue";
 import HrRecordForm from "./HrRecordForm.vue";
-import { HIRING_DOCTYPES, recordRoute, stateOf } from "./hrRecord";
+import { careersUrl, HIRING_DOCTYPES, recordRoute, stateOf } from "./hrRecord";
 import { HR_STEP_KEYS, hrListsOf, hrStageRoute } from "./hrStepRoutes";
 import { useHrRecord } from "./useHrRecord";
 
@@ -358,14 +358,7 @@ async function amend() {
   if (amendment) router.replace(recordRoute(props.doctype, "new"));
 }
 
-// what the public careers site shows (docs/careers-site.md)
-const onCareersSite = computed(
-  () =>
-    props.doctype === "Job Opening" &&
-    !changed.value &&
-    doc.value.status === "Open" &&
-    !!Number(doc.value.publish)
-);
+const careersPage = computed(() => answer.value && careersUrl(answer.value));
 
 const moreActions = computed(() => {
   const can = permissions.value;
@@ -376,14 +369,9 @@ const moreActions = computed(() => {
       label: __("Cancel"),
       onClick: () => (confirming.value = "cancel"),
     },
-    onCareersSite.value && {
+    careersPage.value && {
       label: __("View on the careers site"),
-      onClick: () =>
-        window.open(
-          `/careers/${encodeURIComponent(doc.value.name)}`,
-          "_blank",
-          "noopener"
-        ),
+      onClick: () => window.open(careersPage.value!, "_blank", "noopener"),
     },
     answer.value?.erp_url && {
       label: __("Open on the ERP site"),

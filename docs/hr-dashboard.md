@@ -293,7 +293,8 @@ table's record ID opens it (the small icon beside it still opens the record on t
   person may read on the ERP site (field permission levels apply; hidden fields and those that
   need the desk's own scripts, such as buttons and HTML, are left out). A Job Opening's
   "Application Web Form Route" isn't shown either (`hrRecord.ts` `UNUSED_FIELDS`; owner,
-  2026-12-26): people apply on the careers site, not on an ERP web form. The desk's conditions
+  2026-12-26): people apply on the careers site, not on an ERP web form; its Route
+  shows as "Website link", the opening's page there (`HrCareersLink.vue`). The desk's conditions
   (`depends_on`, `mandatory_depends_on`, `read_only_depends_on`, `eval:` expressions included)
   show, require and lock fields as on the desk (`hrRecord.ts` `holds`; an expression that reads
   what only the desk has, such as the person's ERP roles, shows its field). Every field type
