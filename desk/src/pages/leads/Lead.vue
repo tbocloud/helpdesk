@@ -552,13 +552,15 @@
       @done="handedOver"
     />
 
-    <Dialog v-model:open="showStage" :title="__('Move stage')" size="md">
+    <Dialog v-model:open="showStage" :title="__('Move stage')" size="3xl">
       <form
         :id="stageFormId"
         class="flex flex-col gap-4"
         @submit.prevent="submitStage"
       >
-        <fieldset class="flex flex-col gap-2">
+        <fieldset
+          class="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2 md:grid-cols-3"
+        >
           <legend class="mb-1 text-p-sm text-ink-gray-6">
             {{
               __("Now {0}. Move it to:", stageLabel(options, lead?.tbo_stage))
@@ -665,7 +667,7 @@
           v-if="!needsProposalFile"
           v-model="stageNote"
           type="textarea"
-          :rows="3"
+          :rows="2"
           :label="__('Note (optional)')"
           :placeholder="__('Why it moved, for whoever picks it up next')"
         />
