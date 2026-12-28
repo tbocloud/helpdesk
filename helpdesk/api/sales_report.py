@@ -916,16 +916,14 @@ def of_leads(count, total) -> str:
     return _("{0} of leads").format(percent(share(count, total)))
 
 
-def change_from(now: int, before: int | None, long=False) -> tuple[str, str]:
+def change_from(now: int, before: int | None) -> tuple[str, str]:
     """This month's figure against last month's, as a chip's words and tone."""
     if before is None:
         return _("this month"), PLAIN
     if now == before:
         return _("same as last month"), PLAIN
     arrow = "↑" if now > before else "↓"
-    text = (_("{0} from {1} last month") if long else _("{0} from {1}")).format(
-        arrow, slides.number(before)
-    )
+    text = _("{0} from {1}").format(arrow, slides.number(before))
     return text, GOOD if now > before else WATCH
 
 
@@ -1042,9 +1040,8 @@ def glance_slide(report: dict, month: str) -> dict:
         "won": {
             "value": won_worth(report),
             "worth": worth,
-            "note": " · ".join([deals(s["won"]), *names[:2]])
-            if s["won"]
-            else _("No deal closed yet"),
+            "note": deals(s["won"]) if s["won"] else _("No deal closed yet"),
+            "clients": names[:2],
             "tone": GOOD if s["won"] else MUTED,
         },
         # two columns of two: Total leads over Interested, Active pipeline over Closed / lost
@@ -1098,7 +1095,7 @@ def funnel(report: dict) -> list[dict]:
     how much of the step before it carried on (`step`)."""
     s = report["summary"]
     meetings_text, meetings_tone = change_from(
-        s["meetings"], (report["previous"] or {}).get("meetings"), long=True
+        s["meetings"], (report["previous"] or {}).get("meetings")
     )
     steps = [
         ("users", _("New leads"), s["new"], PLAIN, None),

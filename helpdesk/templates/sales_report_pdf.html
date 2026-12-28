@@ -109,6 +109,17 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+  /* one line, cut with "…"; in a table cell it needs a fixed table layout */
+  .clip {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    /* text prints a little wider than it is measured: room for the whole "…" */
+    padding-right: 6px;
+  }
+  table.fixed {
+    table-layout: fixed;
+  }
   /* an icon on its tone's soft square */
   .ibox {
     display: inline-block;
@@ -211,7 +222,7 @@
     position: absolute;
     left: 64px;
     top: 40px;
-    width: 640px;
+    width: 580px;
   }
   .cover-logo {
     max-width: 260px;
@@ -390,12 +401,12 @@
 
   /* team cards */
   .avatar {
-    width: 76px;
-    height: 76px;
-    line-height: 76px;
-    border-radius: 38px;
+    width: 66px;
+    height: 66px;
+    line-height: 66px;
+    border-radius: 33px;
     text-align: center;
-    font-size: 26px;
+    font-size: 23px;
     font-weight: 700;
   }
   table.stats td {
@@ -456,20 +467,22 @@
     background: #ffffff;
     border: 1px solid #e3e9ef;
     border-radius: 16px;
-    padding: 16px 22px;
+    padding: 11px 22px;
     height: 136px;
     box-sizing: border-box;
     margin-top: 14px;
     overflow: hidden;
   }
   .deal .name {
-    font-size: 18px;
+    font-size: 17px;
     font-weight: 700;
   }
   .deal .remark {
-    margin-top: 8px;
-    font-size: 14px;
-    line-height: 1.45;
+    margin-top: 5px;
+    font-size: 13px;
+    line-height: 18px;
+    max-height: 54px;
+    overflow: hidden;
   }
 
   /* observations */
@@ -587,14 +600,15 @@
 <table class="row">
   <tr>
     <td style="width: 340px">
-      <div class="box" style="height: 280px; padding: 32px 28px 24px">
+      <div class="box" style="height: 280px; padding: 22px 28px 20px">
         <table><tr>
           <td style="width: 66px">{{ ibox("trophy", g.won.tone, 54, 28) }}</td>
           <td class="caps" style="font-size: 14px; vertical-align: middle">{{ _("Won this month")|e }}</td>
         </tr></table>
-        <div class="fig {{ g.won.tone }}-fig" style="font-size: 52px; margin: 22px 0 4px">{{ g.won.value|e }}</div>
+        <div class="fig {{ g.won.tone }}-fig" style="font-size: 52px; margin: 16px 0 4px">{{ g.won.value|e }}</div>
         <div class="muted" style="font-size: 13px; height: 18px; margin-bottom: 12px">{{ g.won.worth|e }}</div>
         <span class="chip {{ g.won.tone }}-soft" style="font-size: 13px; padding: 6px 22px">{{ g.won.note|e }}</span>
+        {% for name in g.won.clients %}<div class="clip muted" style="font-size: 13px; margin-top: {{ 8 if loop.first else 1 }}px">{{ name|e }}</div>{% endfor %}
       </div>
     </td>
     <td class="gap"></td>
@@ -605,14 +619,14 @@
     <td style="width: 240px">
       {% for card in pair %}
       <div class="box" style="height: 102px; padding: 12px 20px;{{ ' margin-top: 12px' if not loop.first else '' }}">
-        <table><tr>
+        <table class="fixed"><tr>
           <td style="width: 46px">{{ ibox(card.icon, card.tone, 36, 18) }}</td>
-          <td class="caps" style="vertical-align: middle">{{ card.label|e }}</td>
+          <td style="vertical-align: middle">
+            <div class="caps clip">{{ card.label|e }}</div>
+            <div class="muted clip" style="font-size: 12.5px">{{ card.sub|e }}</div>
+          </td>
         </tr></table>
-        <table style="margin-top: 8px"><tr>
-          <td><span class="fig {{ card.tone }}-fig" style="font-size: 32px">{{ card.value|e }}</span></td>
-          <td class="num muted" style="font-size: 13px; vertical-align: bottom; padding-bottom: 4px">{{ card.sub|e }}</td>
-        </tr></table>
+        <div class="fig {{ card.tone }}-fig" style="font-size: 30px; margin-top: 6px">{{ card.value|e }}</div>
       </div>
       {% endfor %}
     </td>
@@ -701,7 +715,7 @@
           <td class="num"><span class="chip bad-soft" style="font-size: 13px; padding: 6px 16px">{{ st.lost_share|e }}</span></td>
         </tr></table>
         <div style="margin-top: 22px">
-          {% if st.lost %}{{ bars(st.lost, 130) }}{% else %}<div class="empty" style="padding: 40px 0">{{ _("No lead is lost.")|e }}</div>{% endif %}
+          {% if st.lost %}{{ bars(st.lost, 130, st.lost|length > 4) }}{% else %}<div class="empty" style="padding: 40px 0">{{ _("No lead is lost.")|e }}</div>{% endif %}
         </div>
       </div>
       <table class="row" style="width: 400px; margin-top: 16px">
@@ -771,17 +785,17 @@
     </td>
     <td class="gap"></td>
     <td>
-      <div class="box" style="height: 230px; padding: 24px 26px">
+      <div class="box" style="height: 230px; padding: 20px 26px">
         {% if sv.seller %}
-        <table><tr>
+        <table class="fixed"><tr>
           <td style="width: 104px">{{ ibox("medal", "good", 86, 40) }}</td>
           <td style="vertical-align: middle">
             <span class="chip good-soft">{{ _("Top seller")|e }}</span>
-            <div style="font-size: 26px; font-weight: 800; margin-top: 8px">{{ sv.seller.name|e }}</div>
-            <div class="muted" style="font-size: 14px; margin-top: 2px">{{ sv.seller.note|e }}</div>
+            <div class="clip" style="font-size: 24px; font-weight: 800; margin-top: 6px">{{ sv.seller.name|e }}</div>
+            <div class="muted" style="font-size: 14px; line-height: 20px; max-height: 40px; overflow: hidden; margin-top: 2px">{{ sv.seller.note|e }}</div>
           </td>
         </tr></table>
-        <div class="fig good-fig" style="font-size: 40px; margin-top: 22px">{{ sv.seller.value|e }}</div>
+        <div class="fig good-fig" style="font-size: 40px; margin-top: 12px">{{ sv.seller.value|e }}</div>
         <div class="muted" style="font-size: 13px; margin-top: 4px">{{ _("invoiced this month")|e }}</div>
         {% else %}
         <div class="caps">{{ _("Top seller")|e }}</div>
@@ -791,10 +805,10 @@
       <div class="box" style="height: 248px; margin-top: 16px">
         <div class="caps">{{ _("Meetings · proposals")|e }}</div>
         {% if sv.activity %}
-        <table style="margin-top: 10px">
+        <table class="fixed" style="margin-top: 8px">
           {% for r in sv.activity %}
-          <tr style="height: 32px">
-            <td style="font-size: 15px; width: 160px;{{ ' color: #7d8ea3' if r.idle else '' }}">{{ r.name|e }}</td>
+          <tr style="height: 30px">
+            <td style="font-size: 15px; width: 170px; padding-right: 12px;{{ ' color: #7d8ea3' if r.idle else '' }}"><div class="clip">{{ r.name|e }}</div></td>
             <td style="vertical-align: middle"><div class="track" style="height: 12px">{% if r.width %}<div class="fill plain-fill" style="left: 0; height: 12px; width: {{ r.width }}%"></div>{% endif %}</div></td>
             <td class="num" style="width: 60px; font-size: 15px; font-weight: 800"><span class="{{ 'muted-fig' if r.idle else 'plain-fig' }}">{{ r.text|e }}</span></td>
           </tr>
@@ -819,10 +833,10 @@
     {% if not loop.first %}<td class="gap"></td>{% endif %}
     <td>
       <div class="box" style="height: 494px; padding: 24px 22px">
-        <table style="height: 80px"><tr>
-          <td style="width: 90px"><div class="avatar {{ p.tone }}-soft">{{ p.initials|e }}</div></td>
+        <table class="fixed" style="height: 100px"><tr>
+          <td style="width: 78px"><div class="avatar {{ p.tone }}-soft">{{ p.initials|e }}</div></td>
           <td style="vertical-align: middle">
-            <div style="font-size: 20px; font-weight: 800; line-height: 1.15">{{ p.name|e }}</div>
+            <div style="font-size: 18px; font-weight: 800; line-height: 21px; max-height: 63px; overflow: hidden; word-wrap: break-word">{{ p.name|e }}</div>
             {% if p.badge %}<span class="chip {{ p.tone }}-soft" style="margin-top: 6px">{{ p.badge|e }}</span>{% endif %}
           </td>
         </tr></table>
@@ -866,7 +880,7 @@
   <table style="height: 46px">
     <tr>
       {% set p = page.people[0] %}
-      <td style="width: 380px">
+      <td style="width: {{ 430 if pair else 760 }}px">
         <span class="mini-avatar {{ p.tone }}-soft">{{ p.initials|e }}</span>
         <span style="font-size: 18px; font-weight: 800; margin-left: 10px; vertical-align: middle">{{ p.name|e }}{% if page.continued %} <span class="muted" style="font-weight: 400">· {{ _("continued")|e }}</span>{% endif %}</span>
         {% if not page.continued %}<span class="chip {{ p.tone }}-soft" style="margin-left: 14px; vertical-align: middle">{{ p.reached|e }}</span>{% endif %}
@@ -874,7 +888,7 @@
       <td style="text-align: center; vertical-align: middle" class="muted">{{ page.assigned|e }}</td>
       {% if pair %}
       {% set q = page.people[1] %}
-      <td class="num" style="width: 380px">
+      <td class="num" style="width: 430px">
         {% if not page.continued %}<span class="chip {{ q.tone }}-soft" style="margin-right: 14px; vertical-align: middle">{{ q.reached|e }}</span>{% endif %}
         <span style="font-size: 18px; font-weight: 800; margin-right: 10px; vertical-align: middle">{{ q.name|e }}</span>
         <span class="mini-avatar {{ q.tone }}-soft">{{ q.initials|e }}</span>
@@ -890,11 +904,11 @@
     <tr>
       {% if pair %}
       {% set b = r.cells[1] %}
-      <td class="num" style="width: 112px; padding-right: 12px">{% if a %}{{ a.text|e }} <b class="{{ a.tone }}-ink">{{ a.percent|e }}</b>{% endif %}</td>
-      <td style="width: 360px"><div class="track">{% if a %}{% if a.width %}<div class="fill {{ a.tone }}-fill" style="right: 0; width: {{ [a.width, 4]|max }}%"></div>{% endif %}<div class="pace" style="right: {{ tg.pace }}%"></div>{% endif %}</div></td>
+      <td class="num" style="width: 164px; padding-right: 14px; font-size: 14px">{% if a %}{{ a.text|e }} <b class="{{ a.tone }}-ink">{{ a.percent|e }}</b>{% endif %}</td>
+      <td style="width: 300px"><div class="track">{% if a %}{% if a.width %}<div class="fill {{ a.tone }}-fill" style="right: 0; width: {{ [a.width, 4]|max }}%"></div>{% endif %}<div class="pace" style="right: {{ tg.pace }}%"></div>{% endif %}</div></td>
       <td class="mid">{{ r.label|e }}</td>
-      <td style="width: 360px"><div class="track">{% if b %}{% if b.width %}<div class="fill {{ b.tone }}-fill" style="left: 0; width: {{ [b.width, 4]|max }}%"></div>{% endif %}<div class="pace" style="left: {{ tg.pace }}%"></div>{% endif %}</div></td>
-      <td style="width: 112px; padding-left: 12px; white-space: nowrap">{% if b %}{{ b.text|e }} <b class="{{ b.tone }}-ink">{{ b.percent|e }}</b>{% endif %}</td>
+      <td style="width: 300px"><div class="track">{% if b %}{% if b.width %}<div class="fill {{ b.tone }}-fill" style="left: 0; width: {{ [b.width, 4]|max }}%"></div>{% endif %}<div class="pace" style="left: {{ tg.pace }}%"></div>{% endif %}</div></td>
+      <td style="width: 164px; padding-left: 14px; font-size: 14px; white-space: nowrap">{% if b %}{{ b.text|e }} <b class="{{ b.tone }}-ink">{{ b.percent|e }}</b>{% endif %}</td>
       {% else %}
       <td style="width: 260px; color: #4f5f6b">{{ r.label|e }}</td>
       <td><div class="track">{% if a.width %}<div class="fill {{ a.tone }}-fill" style="left: 0; width: {{ [a.width, 4]|max }}%"></div>{% endif %}<div class="pace" style="left: {{ tg.pace }}%"></div></div></td>
@@ -933,11 +947,11 @@
       </tr></table>
       {% for card in page[col.key] %}
       <div class="deal">
-        <table><tr>
-          <td class="name">{{ card.name|e }}</td>
-          <td class="num" style="width: 1%; padding-left: 10px; vertical-align: top"><span class="chip {{ 'bad' if card.lost else col.tone }}-soft">{{ card.stage|e }}</span></td>
+        <div class="name clip">{{ card.name|e }}</div>
+        <table class="fixed" style="margin-top: 2px"><tr>
+          {% if card.owner %}<td style="vertical-align: middle"><div class="muted clip" style="font-size: 13px">{{ card.owner|e }}</div></td>{% endif %}
+          <td{% if card.owner %} class="num" style="width: 210px"{% endif %}><span class="chip {{ 'bad' if card.lost else col.tone }}-soft" style="padding: 3px 12px">{{ card.stage|e }}</span></td>
         </tr></table>
-        {% if card.owner %}<div class="muted" style="font-size: 14px; margin-top: 2px">{{ card.owner|e }}</div>{% endif %}
         <div class="remark{{ ' muted' if not card.remark else '' }}">{{ (card.remark or card.no_remark)|e }}</div>
       </div>
       {% endfor %}

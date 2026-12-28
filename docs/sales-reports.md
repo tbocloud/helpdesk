@@ -215,7 +215,7 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 - **Slides**, each worded and laid out by `sales_report.deck` (one function per slide):
   1. **Cover** (`cover_slide`).
   2. **<Month> at a glance** (`glance_slide`): won this month (`won_worth`, "invoiced, paid" under it,
-     and the clients won, from the tracker), Total leads, Interested, Active pipeline, Closed / lost and Follow-ups overdue cards, an
+     and up to two clients won, from the tracker, a line each), Total leads, Interested, Active pipeline, Closed / lost and Follow-ups overdue cards, an
      All leads ring (active, lost, won, on hold: the `On Hold` stage type, `summary.hold`),
      and the month's funnel (new leads → meetings → proposals → won), each step's share of
      the new leads and, between steps, how much of the step before carried on (green from
@@ -254,6 +254,10 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   behind or overdue; gray on hold or nothing yet. Amber and gray figures use darker shades
   than their bars, and small text sits on its tone's soft background, for contrast. A
   stage's bar never takes the ERP site's colour for it, which was decorative.
+- **Long text stays in its box**: company names on the deal board, and names beside a bar or
+  a figure, take one line and end in "…" (`.clip`, in a `table.fixed`); a team card's name
+  wraps to three lines at most in a header of fixed height, so the four cards' rows line up.
+  The Meetings chip says "↑ from 9", as on the cover: a longer one doesn't fit its card.
 - **Charts are inline SVG worked out in Python**: wkhtmltopdf's WebKit has no flexbox, grid or
   canvas, and it drops a dashed circle's dashes after the first, so ring slices are SVG paths
   (`report_slides.donut`, `ring_slice`) and bars are widths (`bars`). Amounts on slides are in
