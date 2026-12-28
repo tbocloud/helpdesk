@@ -262,7 +262,8 @@ def list_leads(
     list goes to the ERP site as JSON. `metric` with its period keeps the leads one number of the
     Overview counts (the ERP site picks them). `department` keeps one lead department's
     leads; the ERP site still shows only what the person may see. `assigned_to` keeps the leads
-    with an open assignment or follow-up of that person, whoever owns them."""
+    with an open assignment or follow-up of that person, whoever owns them (a BD's: among
+    their own leads)."""
     require_leads()
     if view not in VIEWS:
         frappe.throw(_("Pick All, Mine, Call today, Follow-up or Called."))
@@ -275,7 +276,7 @@ def list_leads(
         # another BD may be calling the same lead: every list of a BD is the leads they own,
         # created or are assigned, Follow-up included (the ERP site picks them)
         view = "mine" if view == "all" else view
-        mine, owner, assigned_to = True, None, None
+        mine, owner = True, None
     if period:
         check_period(period, from_date, to_date, dates_required=bool(metric))
     when = {"period": None, "from_date": None, "to_date": None}
