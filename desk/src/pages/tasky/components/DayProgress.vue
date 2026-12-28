@@ -185,8 +185,7 @@ const done = computed(
     !!data.value?.working && data.value.logged >= data.value.target - TOLERANCE
 );
 
-// hours past the target: a day holds more than the pace asks for, and Log time has no
-// daily limit
+// hours past the target: a day can hold more than the pace asks for
 const extra = computed(() => {
   if (!data.value?.working) return 0;
   const over = data.value.logged - data.value.target;

@@ -1307,4 +1307,9 @@ the 500 most recently updated), `get_timesheet_summary` (the totals),
   the second line. Empty states tell "no time logged in these dates" (Clear filters) from
   "no timesheets yet" (Log time).
 - **Log time** dialog: a Billable checkbox, on by default. Non-billable time doesn't use up a
-  customer's support hours ([support-contracts.md](support-contracts.md)).
+  customer's support hours ([support-contracts.md](support-contracts.md)). **Date worked**
+  (today by default) is the day the hours go on, so work entered late isn't dated today.
+  `create_timesheet` keeps it to the daily cap and the hand-entry window of "Hours by day"
+  (`check_manual_log`): today and the last `hand_entry_days` working days, never a day off, a
+  future day or one before the task was created. Hours must be more than 0. The dialog shows
+  the hours left on the chosen day (`get_manual_log_days`). Tests: `TestManualLog` in `helpdesk/tests/test_work_hours.py`.
