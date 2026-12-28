@@ -98,7 +98,7 @@ export interface FinanceReport {
   unavailable: Record<string, string>;
   /** the active division whose ERP site the figures are from; null on "All divisions" */
   division: string | null;
-  /** "All divisions": one ERP site's figures (the CRM connection's), not added up */
+  /** "All companies": no figures (`available` is false), a company has to be picked */
   all_divisions: boolean;
   currency: string;
   company: string | null;

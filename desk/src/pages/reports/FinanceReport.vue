@@ -76,24 +76,6 @@
           </p>
         </div>
 
-        <!-- each company keeps its own books, so "All companies" can't add them up -->
-        <div
-          v-if="data?.available && data.all_divisions"
-          class="flex items-start gap-3 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3.5 text-sm text-ink-gray-7"
-          role="status"
-        >
-          <LucideInfo
-            class="mt-0.5 size-4 shrink-0 text-ink-gray-6"
-            aria-hidden="true"
-          />
-          {{
-            __(
-              "These are {0}'s figures only, your default company on the ERP site, not every company's added up: each company keeps its own accounts.",
-              data.company || __("the main ERP site")
-            )
-          }}
-        </div>
-
         <div
           v-if="report.error"
           class="flex items-center justify-between gap-3 rounded-xl bg-danger-soft px-4 py-3.5 text-[13px] text-danger"
@@ -118,7 +100,7 @@
           />
         </div>
 
-        <!-- an older TBO Smart on the ERP site: nothing to show until it is updated -->
+        <!-- "All companies" (each keeps its own books), or an older TBO Smart on the ERP site -->
         <div
           v-else-if="data && !data.available"
           class="flex items-start gap-3 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3.5 text-sm text-ink-gray-7"
@@ -128,7 +110,19 @@
             class="mt-0.5 size-4 shrink-0 text-ink-gray-6"
             aria-hidden="true"
           />
-          {{ data.message }}
+          <div class="flex flex-col gap-3">
+            {{ data.message }}
+            <div v-if="data.all_divisions" class="flex flex-wrap gap-2">
+              <Button
+                v-for="d in companies"
+                :key="d.name"
+                size="md"
+                :label="d.division_name"
+                :disabled="switching"
+                @click="pickCompany(d.name)"
+              />
+            </div>
+          </div>
         </div>
 
         <div
@@ -198,9 +192,11 @@ import { metricSummary, tileMetric, type Metric } from "@/components/drill";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import SlideOver from "@/components/SlideOver.vue";
 import ViewTabs from "@/components/ViewTabs.vue";
+import { switchDivision } from "@/pages/divisions/divisions";
+import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { Button, createResource, dayjs, FormControl } from "frappe-ui";
+import { Button, createResource, dayjs, FormControl, toast } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
@@ -288,6 +284,20 @@ const report = createResource({
   auto: true,
 });
 const data = computed(() => report.data as FinanceReport | undefined);
+
+const auth = useAuthStore();
+const companies = computed(() => auth.divisions.filter((d) => d.can_switch));
+const switching = ref(false);
+/** Works in that company everywhere, as the sidebar's switcher does: the page reloads. */
+async function pickCompany(name: string) {
+  switching.value = true;
+  try {
+    await switchDivision(name);
+  } catch (error) {
+    switching.value = false;
+    toast.error(errorText(error, __("Couldn't switch company")));
+  }
+}
 
 watch([month, customFrom, customTo, section], () => {
   router.replace({
