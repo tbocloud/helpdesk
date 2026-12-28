@@ -5,11 +5,7 @@ A role the company renamed itself, or whose new name another role has, keeps its
 import frappe
 
 from helpdesk.company_roles import ROLE
-from helpdesk.content_team import (
-    CONTENT_TEAM_ROLE,
-    DM_EMPLOYEE_ROLE,
-    ERP_EMPLOYEE_ROLE,
-)
+from helpdesk.content_team import CONTENT_TEAM_ROLE, DM_EMPLOYEE_ROLE, ERP_EMPLOYEE_ROLE
 
 OLD_NAMES = {
     DM_EMPLOYEE_ROLE: "Digital team",
