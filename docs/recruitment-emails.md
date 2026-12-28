@@ -21,12 +21,14 @@ Admins, Agent Managers and HR Managers (`can_onboard`). HD Recruitment Email Set
   settings before, by the patch `hr_email_defaults`):
   - **Send the Welcome onboard email** when HR creates someone's hub account from their Employee
     record ([employee-onboarding.md](employee-onboarding.md), "From the Employee record"). It goes
-    to their company (Microsoft 365) email: a celebratory heading with the hub's brand, their job, the
+    to their company (Microsoft 365) email: a celebratory heading with their company and
+    their designation, both from their Employee record on the ERP site (owner, 2026-12-28; the hub's
+    brand and their company role or team when the record has none or can't be read), the
     link to TBO Teams (the site's own address, `/helpdesk`) and three steps to sign in, with the
     link to set their password. It replaces Frappe's plain welcome email, so they get one email;
     off, or with nothing to send it from, Frappe's own goes instead.
   - **Celebrate their first sign-in**: the first time they open the hub, a welcome with confetti,
-    their job, the brand and their hub company (`WelcomeCelebration.vue`, in the desktop and mobile layouts). It shows
+    the same company and designation, and their hub company (`WelcomeCelebration.vue`, in the desktop and mobile layouts). It shows
     until they close it (a user default, `hd_welcome_celebration`; `employee_onboarding.get_welcome`
     and `dismiss_welcome`). Confetti is left out for people who ask for reduced motion.
 - **Work anniversaries** (asked for on 2026-12-27; the job is `hr_dashboard.notify_work_anniversaries`,
@@ -43,7 +45,8 @@ Admins, Agent Managers and HR Managers (`can_onboard`). HD Recruitment Email Set
   page marks the choice "(no longer sends)".
 - **Wording**: thirteen emails: the new application to HR, scheduled, moved, cancelled and
   reminder to the applicant and to the interviewers, Welcome onboard to new employees (which
-  fills in first_name, employee_name, job, company_name (the hub's brand), division (the hub
+  fills in first_name, employee_name, job (their designation), company_name (the
+  company on their Employee record), division (the hub
   company they join, if any), login_email, hub_link and set_password_link), Work anniversary
   coming up and Work anniversary today to HR, and Happy work anniversary to the employee (all
   three fill in employee_name, first_name, years, department, designation, joined_on,

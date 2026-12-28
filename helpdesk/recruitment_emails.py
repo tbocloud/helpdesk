@@ -703,13 +703,17 @@ def application_values(client: CRMClient, application: dict) -> dict:
     }
 
 
-def opening_of(client: CRMClient, name: str | None) -> dict:
+def brand() -> str:
     from helpdesk.api.config import get_config
 
+    return get_config().brand_name or "TBO"
+
+
+def opening_of(client: CRMClient, name: str | None) -> dict:
     doc = (client.get_doc("Job Opening", name) if name else None) or {}
     return {
         "title": doc.get("job_title") or "",
-        "company": doc.get("company") or get_config().brand_name or "TBO",
+        "company": doc.get("company") or brand(),
     }
 
 
@@ -755,15 +759,15 @@ def welcomes(settings) -> bool:
     )
 
 
-def welcome_new_employee(settings, user, job: str, division: str):
+def welcome_new_employee(settings, user, job: str, company: str, division: str):
     """Email `user`, a hub account made just now, the Welcome onboard email with the link to
-    set their password (`welcomes` said it goes). `division`: the hub company they join
-    (India), if any; the company they are welcomed to is the hub's brand."""
+    set their password (`welcomes` said it goes). `company`: the one that employs them, or
+    the hub's brand without one; `division`: the hub company they join (India), if any."""
     values = {
         "first_name": user.first_name or "",
         "employee_name": user.full_name or user.first_name or "",
         "job": job,
-        "company_name": opening_of(None, None)["company"],
+        "company_name": company or brand(),
         "division": division,
         "login_email": user.email,
         "hub_link": get_url("/helpdesk"),
@@ -779,15 +783,16 @@ def password_link(user) -> str:
     return make_link()
 
 
-def keep_celebration(settings, user: str, job: str, division: str):
-    """The celebration `user` sees when they first sign in, if it is on."""
+def keep_celebration(settings, user: str, job: str, company: str, division: str):
+    """The celebration `user` sees when they first sign in, if it is on; its words are the
+    welcome email's."""
     if cint(settings.celebrate_first_sign_in):
         frappe.defaults.set_user_default(
             CELEBRATION_KEY,
             frappe.as_json(
                 {
                     "job": job,
-                    "company": opening_of(None, None)["company"],
+                    "company": company or brand(),
                     "division": division,
                 }
             ),
