@@ -10,7 +10,7 @@ from helpdesk import recruitment_emails as emails
 from helpdesk.api import company_roles as roles_api
 from helpdesk.api import departments, employee_onboarding
 from helpdesk.api.hr_dashboard import ensure_roles
-from helpdesk.integrations.crm.client import CRMClient
+from helpdesk.integrations.crm.client import CRMClient, CRMError
 from helpdesk.tasky.permissions import is_tasky_admin
 from helpdesk.test_utils import (
     FakeCRM,
@@ -45,6 +45,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
         # the ERP site, where nobody new has a user yet, and the employee's User ID there
         self.erp = FakeCRM()
         self.erp_user_id = None
+        self.employment = {}
         client = patch.object(CRMClient, "from_settings", lambda *a, **k: self.erp)
         client.start()
         self.addCleanup(client.stop)
@@ -214,7 +215,13 @@ class TestEmployeeOnboarding(FrappeTestCase):
         self.m365.return_value = account
 
     def employee_answer(self, **params):
-        return {"doc": {"doctype": "Employee", "user_id": self.erp_user_id}}
+        return {
+            "doc": {
+                "doctype": "Employee",
+                "user_id": self.erp_user_id,
+                **self.employment,
+            }
+        }
 
     def save_employee(self, doc, acting_user, **params):
         self.assertEqual(acting_user, HR)
@@ -353,6 +360,29 @@ class TestEmployeeOnboarding(FrappeTestCase):
         ):
             self.assertIn(text, message)
         self.assertNotIn("{{", message)
+
+    def test_the_welcome_names_their_company_and_designation(self):
+        self.employment = {"company": "TBO India LLP", "designation": "ERP Consultant"}
+        sent = self.new_employee_emails()
+        self.assertEqual(sent[0]["subject"], "🎉 Welcome to TBO India LLP, Nia!")
+        message = sent[0]["message"]
+        self.assertIn("<strong>ERP Consultant</strong>", message)
+        self.assertIn("TBO India LLP HR", message)
+        self.assertNotIn("ERP Employee", message)
+        # the first sign-in says the same
+        welcome = run_as_user(NEW, employee_onboarding.get_welcome)
+        self.assertEqual(
+            (welcome["company"], welcome["job"]), ("TBO India LLP", "ERP Consultant")
+        )
+
+    def test_an_unreadable_record_still_gets_a_welcome(self):
+        def refused(**params):
+            raise CRMError("ERP is down")
+
+        self.erp.lead_answers["get_hr_doc"] = refused
+        sent = self.new_employee_emails()
+        self.assertEqual(sent[0]["subject"], f"🎉 Welcome to {emails.brand()}, Nia!")
+        self.assertIn("<strong>ERP Employee</strong>", sent[0]["message"])
 
     def test_the_welcome_follows_its_settings(self):
         self.recruitment_settings(

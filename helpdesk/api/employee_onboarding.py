@@ -291,11 +291,14 @@ def create_hub_account(
         erp_problems += join_company(email, division, company_role or EMPLOYEE)
     elif wall:
         give_wall(email, wall)
-    job = job_of(division, company_role, wall)
+    company, designation = employment_of(employee)
+    job = designation or job_of(division, company_role, wall)
     where = division and frappe.db.get_value(DIVISION, division, "division_name")
     if welcomed:
-        recruitment_emails.welcome_new_employee(settings, user, job, where or "")
-    recruitment_emails.keep_celebration(settings, email, job, where or "")
+        recruitment_emails.welcome_new_employee(
+            settings, user, job, company, where or ""
+        )
+    recruitment_emails.keep_celebration(settings, email, job, company, where or "")
     log_activity(_("Made the hub account of {0}").format(email), division)
     return {"user": email, "erp_problems": erp_problems}
 
@@ -365,8 +368,21 @@ def link_erp_user(employee: str, user) -> list[str]:
     return []
 
 
+def employment_of(employee: str) -> tuple[str, str]:
+    """(company, designation) of the employee's record on the ERP site, "" for what it
+    hasn't. The account is made by now, so a record that can't be read is no error: the
+    welcome then names the hub's brand and `job_of`."""
+    queued = len(frappe.local.message_log)
+    try:
+        doc = get_hr_doc("Employee", employee)["doc"]
+    except (CRMError, frappe.ValidationError, frappe.PermissionError):
+        del frappe.local.message_log[queued:]
+        return "", ""
+    return doc.get("company") or "", doc.get("designation") or ""
+
+
 def job_of(division: str | None, company_role: str | None, wall: str | None) -> str:
-    """What a new employee is told they join as: their company role, or in no company their
+    """What a new employee without a designation is told they join as: their company role, or in no company their
     team (an Employee without one)."""
     if division:
         return (

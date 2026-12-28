@@ -77,7 +77,7 @@ const COLOURS = [
 interface Welcome {
   first_name: string | null;
   job: string;
-  /** the hub's brand */
+  /** the company that employs them; the hub's brand without one */
   company: string;
   /** the hub company they joined (India), if any */
   division: string;
