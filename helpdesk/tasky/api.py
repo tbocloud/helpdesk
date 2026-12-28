@@ -41,10 +41,12 @@ from helpdesk.tasky.permissions import (
 from helpdesk.tasky.time_sessions import (
     begin_timer,
     check_hand_entered,
+    check_manual_log,
     completion_days,
     counted_hours,
     day_progress,
     first_start_on,
+    manual_log_days,
     mark_logged,
     pause_timer,
     record_session,
@@ -454,33 +456,13 @@ def _completion_days(task_doc, value: str | list) -> list[tuple]:
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         frappe.throw(_("Send the hours as a list of days, each with a date and hours."))
     created = frappe.utils.getdate(task_doc.creation)
-    today = frappe.utils.getdate()
     worked: dict = {}
     for row in rows or []:
         hours = frappe.utils.flt(row.get("hours"))
         if not hours > 0:
             continue
-        raw = str(row.get("date") or "").strip()
-        try:
-            # getdate("") would quietly mean today
-            day = frappe.utils.getdate(raw) if raw else None
-        except Exception:
-            day = None
-        if not day:
-            frappe.throw(_("Pick the date for each day's hours."))
+        day = _worked_day(row.get("date"), created)
         label = frappe.utils.formatdate(day)
-        if day > today:
-            frappe.throw(
-                _("{0} hasn't come yet; log hours only for days you worked.").format(
-                    label
-                )
-            )
-        if day < created:
-            frappe.throw(
-                _("{0} is before this task was created ({1}).").format(
-                    label, frappe.utils.formatdate(created)
-                )
-            )
         if day in worked:
             frappe.throw(
                 _("{0} is listed twice. Put that day's hours in one row.").format(label)
@@ -495,6 +477,30 @@ def _completion_days(task_doc, value: str | list) -> list[tuple]:
     if not worked:
         frappe.throw(_("Enter the hours you worked on this task."))
     return sorted(worked.items())
+
+
+def _worked_day(value, task_created=None):
+    """The date hours were worked on: not in the future, nor before their task existed."""
+    raw = str(value or "").strip()
+    try:
+        # getdate("") would quietly mean today
+        day = frappe.utils.getdate(raw) if raw else None
+    except Exception:
+        day = None
+    if not day:
+        frappe.throw(_("Pick the date for each day's hours."))
+    label = frappe.utils.formatdate(day)
+    if day > frappe.utils.getdate():
+        frappe.throw(
+            _("{0} hasn't come yet; log hours only for days you worked.").format(label)
+        )
+    if task_created and day < task_created:
+        frappe.throw(
+            _("{0} is before this task was created ({1}).").format(
+                label, frappe.utils.formatdate(task_created)
+            )
+        )
+    return day
 
 
 def _completion_notes(value: str | None) -> str:
@@ -559,14 +565,14 @@ def _log_completion_time(
     return timesheets
 
 
-def _day_start(task: str, day, hours: float, today):
+def _day_start(task: str | None, day, hours: float, today):
     """When the day's time log starts: its timer's first start (09:00 for a day without a
     timer; today without one ends now), moved earlier where needed so the log ends by now
     (today) or midnight (another day), and never before the day began."""
     now = frappe.utils.now_datetime()
     day_begins = frappe.utils.get_datetime(f"{day} 00:00:00")
     ends_by = now if day == today else frappe.utils.add_days(day_begins, 1)
-    start = first_start_on(task, day) or (
+    start = (task and first_start_on(task, day)) or (
         frappe.utils.add_to_date(now, hours=-hours)
         if day == today
         else frappe.utils.get_datetime(f"{day} {DEFAULT_DAY_START}")
@@ -3132,6 +3138,12 @@ def get_project_tasks(project: str):
 
 
 @frappe.whitelist()
+def get_manual_log_days() -> dict:
+    """The days the Log time dialog takes and the hours left on each (`manual_log_days`)."""
+    return manual_log_days(frappe.session.user)
+
+
+@frappe.whitelist()
 def create_timesheet(
     title: str,
     project: str | None = None,
@@ -3139,14 +3151,25 @@ def create_timesheet(
     hours: float | str = 0,
     notes: str = "",
     billable: bool | int | str = True,
+    date: str | None = None,
 ):
-    """Manually create a timesheet. Non-billable time doesn't use up a customer's support hours."""
+    """Manually create a timesheet for work done on `date` (today without one), within the
+    day's limit (`check_manual_log`). Non-billable time doesn't use up a customer's support
+    hours."""
     if task:
         frappe.has_permission("Task", "read", task, throw=True)
     if project:
         _resolve_project(str(project))
+    hours = round(frappe.utils.flt(hours), 2)
+    if not hours > 0:
+        frappe.throw(_("Enter the hours you worked."))
+    today = frappe.utils.getdate()
+    created = task and frappe.utils.getdate(
+        frappe.db.get_value("Task", task, "creation")
+    )
+    day = _worked_day(date, created) if date else today
+    check_manual_log(frappe.session.user, day, hours)
     employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
-    from_time = frappe.utils.now()
     ts = frappe.get_doc(
         {
             "doctype": "Timesheet",
@@ -3156,8 +3179,8 @@ def create_timesheet(
                 {
                     "task": task,
                     "project": project,
-                    "from_time": from_time,
-                    "hours": float(hours) or 0,
+                    "from_time": _day_start(task, day, hours, today),
+                    "hours": hours,
                     "description": notes,
                     "custom_billable": int(frappe.utils.sbool(billable)),
                 }
@@ -3178,6 +3201,6 @@ def create_timesheet(
     return {
         "name": ts.name,
         "title": title,
-        "total_hours": float(hours),
+        "total_hours": hours,
         "status": ts.status,
     }

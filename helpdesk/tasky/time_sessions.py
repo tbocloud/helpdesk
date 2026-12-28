@@ -43,6 +43,8 @@ UNTRACKED_MIN_HOURS = 0.05
 TOLERANCE = 0.01
 # working days back hours may be typed in for, until HD Work Settings says otherwise
 DEFAULT_HAND_ENTRY_DAYS = 7
+# how far back the search for those days goes without a task, whose creation bounds it
+MANUAL_LOG_MAX_DAYS = 366
 
 
 def record_session(
@@ -215,20 +217,54 @@ def check_hand_entered(task_doc, user: str, worked: list[tuple], reason: str | N
                     "{0} is too long ago to enter hours by hand: the timer recorded nothing on it. Hours can be typed in from {1} to today; ask a System Manager for an older day."
                 ).format(label, frappe.utils.formatdate(oldest))
             )
-        left = day_left(user, day, exclude_task=task_doc.name)
-        if hours > left + TOLERANCE:
-            if not max_hours(day):
-                frappe.throw(_("{0} is not a working day.").format(label))
-            frappe.throw(
-                _(
-                    "{0}: you can log at most {1} h more. A working day is {2} h, and you have {3} h on it already."
-                ).format(
-                    label,
-                    f"{left:g}",
-                    f"{max_hours(day):g}",
-                    f"{max_hours(day) - left:g}",
-                )
-            )
+        check_day_left(user, day, hours, exclude_task=task_doc.name)
+
+
+def check_day_left(user: str, day, hours: float, exclude_task: str | None = None):
+    """Refuse `hours` over what the person can still put on `day` (`day_left`)."""
+    left = day_left(user, day, exclude_task)
+    if hours <= left + TOLERANCE:
+        return
+    label = frappe.utils.formatdate(day)
+    if not max_hours(day):
+        frappe.throw(_("{0} is not a working day.").format(label))
+    frappe.throw(
+        _(
+            "{0}: you can log at most {1} h more. A working day is {2} h, and you have {3} h on it already."
+        ).format(
+            label,
+            f"{round(left, 2):g}",
+            f"{max_hours(day):g}",
+            f"{round(max_hours(day) - left, 2):g}",
+        )
+    )
+
+
+def manual_log_days(user: str) -> dict:
+    """The days the Log time dialog takes: {today, oldest, left}. `left` is {date: hours
+    the person can still put on it} for today and the last `hand_entry_days` working days."""
+    today = getdate()
+    back = working_days_before(
+        today, add_to_date(today, days=-MANUAL_LOG_MAX_DAYS), hand_entry_days()
+    )
+    return {
+        "today": str(today),
+        "oldest": str(back[-1] if back else today),
+        "left": {str(day): round(day_left(user, day), 2) for day in [today, *back]},
+    }
+
+
+def check_manual_log(user: str, day, hours: float):
+    """Refuse a manual timesheet's `hours` on a day too long ago or already full."""
+    today = getdate()
+    oldest = oldest_hand_entry_day(today, add_to_date(today, days=-MANUAL_LOG_MAX_DAYS))
+    if day < oldest:
+        frappe.throw(
+            _(
+                "{0} is too long ago to log time on. Hours can be typed in from {1} to today."
+            ).format(frappe.utils.formatdate(day), frappe.utils.formatdate(oldest))
+        )
+    check_day_left(user, day, hours)
 
 
 def timer_user(task: dict) -> str | None:

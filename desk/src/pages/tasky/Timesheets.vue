@@ -588,13 +588,27 @@
             :disabled="!form.project || taskResource.loading"
           />
           <TextInput
+            v-model="form.date"
+            type="date"
+            :label="__('Date worked')"
+            :min="logDays.data?.oldest"
+            :max="logDays.data?.today"
+            :description="hoursLeftLabel"
+            required
+          />
+          <TextInput
             v-model.number="form.hours"
             type="number"
             step="0.25"
             min="0.25"
             :label="__('Hours')"
+            required
           />
-          <TextInput v-model="form.notes" :label="__('Notes')" />
+          <TextInput
+            v-model="form.notes"
+            class="sm:col-span-2"
+            :label="__('Notes')"
+          />
         </div>
         <FormControl
           v-model="form.billable"
@@ -627,7 +641,7 @@
             form="tasky-new-timesheet"
             :label="__('Create timesheet')"
             :loading="createTs.loading"
-            :disabled="!form.title.trim()"
+            :disabled="!canCreate"
           />
         </div>
       </template>
@@ -726,6 +740,12 @@ interface TimesheetDays {
   too_many: boolean;
   hours: number | null;
   people: PersonDays[];
+}
+
+interface LogDays {
+  today: string;
+  oldest: string;
+  left: Record<string, number>;
 }
 
 const LIST_LIMIT = 500;
@@ -1047,10 +1067,37 @@ const form = reactive({
   title: "",
   project: "",
   task: "",
+  date: "",
   hours: 1,
   notes: "",
   billable: true,
 });
+
+// the days time can be logged on and the hours left on each, by the server's clock and rules
+const logDays = createResource({
+  url: "helpdesk.tasky.api.get_manual_log_days",
+  onSuccess(data: LogDays) {
+    if (!form.date) form.date = data.today;
+  },
+  // the server checks the day again on save, so the dialog works without the hint
+  onError() {},
+});
+
+const hoursLeftLabel = computed(() => {
+  const days: LogDays | null = logDays.data;
+  if (!days || !form.date) return "";
+  if (form.date < days.oldest || form.date > days.today) {
+    return __("Pick a day from {0} to today.", formatDate(days.oldest));
+  }
+  const left = days.left[form.date];
+  return left === undefined
+    ? __("Not a working day")
+    : __("{0} left this day", formatHours(left));
+});
+
+const canCreate = computed(
+  () => !!form.title.trim() && !!form.date && Number(form.hours) > 0
+);
 
 const projectList = createResource({
   url: "helpdesk.tasky.api.get_projects",
@@ -1115,6 +1162,7 @@ function resetForm() {
   form.title = "";
   form.project = "";
   form.task = "";
+  form.date = "";
   form.hours = 1;
   form.notes = "";
   form.billable = true;
@@ -1122,16 +1170,18 @@ function resetForm() {
 
 function openForm() {
   createTs.reset();
+  logDays.fetch();
   showForm.value = true;
 }
 
 function onCreate() {
-  if (!form.title.trim() || createTs.loading) return;
+  if (!canCreate.value || createTs.loading) return;
   createTs.submit({
     title: form.title.trim(),
     project: form.project || null,
     task: form.task || null,
-    hours: form.hours || 1,
+    date: form.date,
+    hours: form.hours,
     notes: form.notes,
     billable: form.billable ? 1 : 0,
   });

@@ -1,4 +1,4 @@
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from unittest.mock import patch
 
 import frappe
@@ -557,6 +557,57 @@ class TestHandEntryWindow(WorkHoursCase):
     def test_the_window_is_at_most_sixty_working_days(self):
         with self.assertRaises(frappe.ValidationError):
             set_work_settings(hand_entry_days=61)
+
+
+class TestManualLog(WorkHoursCase):
+    """The Timesheets page's Log time dialog (create_timesheet)."""
+
+    def log(self, **kwargs):
+        params = {"title": "Weekly meeting", "project": self.project, "hours": 2}
+        params.update(kwargs)
+        return self.as_dev(lambda: tasky.create_timesheet(**params))
+
+    def log_start(self, name):
+        return frappe.db.get_value("Timesheet Detail", {"parent": name}, "from_time")
+
+    def test_hours_go_on_the_day_they_were_worked(self):
+        sheet = self.log(date=str(self.yesterday))
+        self.assertEqual(getdate(self.log_start(sheet["name"])), self.yesterday)
+
+    def test_without_a_date_it_is_today_and_ends_now(self):
+        start = self.log_start(self.log()["name"])
+        # the frozen clock keeps ticking
+        self.assertAlmostEqual(start, at(self.today, 9), delta=timedelta(minutes=1))
+
+    def test_a_day_takes_no_more_than_its_hours_across_timesheets(self):
+        self.log(hours=6)
+        with self.assertRaisesRegex(frappe.ValidationError, "at most 2 h more"):
+            self.log(hours=2.5)
+        self.log(hours=2)
+
+        days = self.as_dev(tasky.get_manual_log_days)
+        self.assertEqual(days["left"][str(self.today)], 0)
+        self.assertEqual(days["left"][str(self.yesterday)], 8)
+
+    def test_refuses_days_that_cannot_hold_hours(self):
+        for day in (add_days(self.today, 1), add_days(self.today, -30), "not a date"):
+            with self.subTest(day=day), self.assertRaises(frappe.ValidationError):
+                self.log(date=str(day))
+        with patch("helpdesk.tasky.time_sessions.max_hours", return_value=0):
+            with self.assertRaisesRegex(frappe.ValidationError, "not a working day"):
+                self.log()
+
+    def test_refuses_a_day_before_the_task_was_created(self):
+        frappe.db.set_value(
+            "Task", self.task, "creation", now_datetime(), update_modified=False
+        )
+        with self.assertRaisesRegex(frappe.ValidationError, "before this task"):
+            self.log(task=self.task, date=str(self.yesterday))
+
+    def test_refuses_no_hours(self):
+        for hours in (0, -1, "", "nan"):
+            with self.subTest(hours=hours), self.assertRaises(frappe.ValidationError):
+                self.log(hours=hours)
 
 
 class TestReports(WorkHoursCase):
