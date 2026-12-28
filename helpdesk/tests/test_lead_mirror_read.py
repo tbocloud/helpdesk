@@ -124,6 +124,7 @@ class TestTheErpIsAway(LeadCopyCase):
                 {"segment": "hot"},
                 {"metric": "new_leads", "period": "month"},
                 {"created_by_me": 1},
+                {"assigned_to": BOB},
             ):
                 with self.assertRaises(LeadsUnavailableError, msg=params):
                     leads_api.list_leads(**params)

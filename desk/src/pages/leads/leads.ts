@@ -45,6 +45,9 @@ export interface LeadOptions {
   can_call?: boolean;
   /** the ERP site can log a call made outside MyOperator (TBO Smart's log_call) */
   can_log_call?: boolean;
+  /** the list can be kept to one person's assigned leads (absent from an older TBO Smart,
+   * which would ignore the filter: the Assigned to filter stays out) */
+  can_filter_assigned_to?: boolean;
   /** lead departments (absent from an older TBO Smart; the department UI stays out) */
   departments?: LeadDepartmentOption[];
   lead_types?: string[];
