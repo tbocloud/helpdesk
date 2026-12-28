@@ -26,7 +26,8 @@ account.
 - On a wide screen the form sits beside the description; on a phone it is below, and an Apply
   bar stays at the bottom until the form is on screen. The CV box takes a click or a dropped
   file, and says at once when it isn't a PDF or Word file or is over 5 MB. What the browser
-  checks (name, email, CV) is said beside its field, the server's answers under the Send button.
+  checks (name, email, phone, CV) is said beside its field, the server's answers under
+  the Send button.
 - **HR decides what shows** on the Job Opening itself (HR → Recruitment → Job Opening):
   "Publish on website" with status Open puts it on the site, and "Publish Salary Range" adds
   its salary. Closing it, unticking the box or passing "Closes On" takes it off. There is
@@ -43,9 +44,9 @@ account.
   (`hr_dashboard.forget_parts`). A change made on the ERP desk shows within 5 minutes. A failed
   read is kept for 30 seconds, so visitors can't queue up on an ERP site that is down.
 - **Applying** creates a Job Applicant (status Open, source "Website Listing" when the ERP site
-  has it), then attaches the CV privately to its Resume field. The CV is required: PDF, DOC or
-  DOCX by its content, up to 5 MB. If only the CV fails, the application stands and the visitor
-  is told. HRMS 16's "prevent duplicate applicant" is respected.
+  has it), then attaches the CV privately to its Resume field. Name, email, phone (owner,
+  2026-12-28) and CV are required; the CV is a PDF, DOC or DOCX by its content, up to 5 MB.
+  If only the CV fails, the application stands and the visitor is told. HRMS 16's "prevent duplicate applicant" is respected.
 - **Abuse**: a honeypot field, and 10 tries an hour per IP address. Error logs hold the ERP
   site's words only, never the applicant's details.
 - **Search engines** may index the list and open jobs, which carry schema.org `JobPosting`

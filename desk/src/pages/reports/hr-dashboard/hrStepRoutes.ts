@@ -34,6 +34,7 @@ export const HR_STAGES: Record<HrStepKey, string[]> = {
     "Job Opening",
     "Job Applicant",
     "Employee Referral",
+    "Interview Type",
     "Interview",
     "Interview Feedback",
     "Job Offer",
@@ -114,7 +115,6 @@ export const HR_STAGES: Record<HrStepKey, string[]> = {
  */
 export const HR_SETUP: Record<HrStepKey, string[]> = {
   recruitment: [
-    "Interview Type",
     "Interview Round",
     "Job Applicant Source",
     "Offer Term",

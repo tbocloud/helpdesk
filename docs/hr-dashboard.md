@@ -247,7 +247,7 @@ HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
 
   | Step | Stages (the sidebar; what New creates) | Setup (the step page's Setup card) |
   | --- | --- | --- |
-  | Recruitment | Staffing Plan, Job Requisition, Job Opening, Job Applicant, Employee Referral, Interview, Interview Feedback, Job Offer, Appointment Letter | Interview Type, Interview Round, Job Applicant Source, Offer Term, Job Offer Term Template, Appointment Letter Template |
+  | Recruitment | Staffing Plan, Job Requisition, Job Opening, Job Applicant, Employee Referral, Interview Type, Interview, Interview Feedback, Job Offer, Appointment Letter | Interview Round, Job Applicant Source, Offer Term, Job Offer Term Template, Appointment Letter Template |
   | Onboarding | Employee Onboarding, Employee | Employee Onboarding Template |
   | Employees | Employee, Employee Promotion, Employee Transfer, Employee Skill Map | Department, Designation, Branch, Employee Grade, Employment Type, Employee Group, Skill, Identification Document Type, Employee Health Insurance |
   | Attendance & shifts | Attendance, Employee Checkin, Attendance Request, Shift Request, Shift Assignment, Shift Schedule, Shift Schedule Assignment | Shift Type, Shift Location |
@@ -264,7 +264,8 @@ HRMS's validations decide, exactly as on the desk. The hub keeps nothing.
   only (TBO Smart's `PAY_DOCTYPES`): anyone else's list or record says so. A stage list and a
   setup list are the same page (`HrStagePage.vue`, `hrListsOf` in `hrStepRoutes.ts`); setup
   lists stay out of the sidebar, which keeps to the day-to-day work, and are reached from the
-  step page's **Setup** card.
+  step page's **Setup** card. Interview Type is the exception: it is a stage, just before
+  Interview (owner, 2026-12-28).
 
 - **Approve / Reject / Submit** on each waiting record (`HrRecordActions.vue`,
   `act_on_hr_record`; `Table.actions`): leave waiting for approval (the Leave dashboard),

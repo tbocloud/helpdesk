@@ -1104,7 +1104,7 @@ href in nav %} {% if label == _("About") %}
       <!-- prettier-ignore -->
       <ol>
         {{ step("find", _("Choose a role"), _("Open the role to read what you'd do and what we're looking for.")) }}
-        {{ step("file", _("Add your details and CV"), _("We need your name, email and a PDF or Word CV of up to 5 MB. A cover letter is optional.")) }}
+        {{ step("file", _("Add your details and CV"), _("We need your name, email, phone number and a PDF or Word CV of up to 5 MB. A cover letter is optional.")) }}
         {{ step("send", _("Send it to us"), _("Press send and you'll see a message confirming that we have your application.")) }}
       </ol>
     </div>
@@ -1183,10 +1183,7 @@ href in nav %} {% if label == _("About") %}
                 </span>
               </div>
               <div class="field half">
-                <label for="phone"
-                  >{{ _("Phone") }}
-                  <span class="optional">{{ _("(optional)") }}</span></label
-                >
+                <label for="phone">{{ _("Phone") }}</label>
                 <span class="with-icon">
                   {{ icon("phone") }}
                   <input
@@ -1194,6 +1191,7 @@ href in nav %} {% if label == _("About") %}
                     id="phone"
                     type="tel"
                     autocomplete="tel"
+                    required
                   />
                 </span>
               </div>
@@ -1379,6 +1377,7 @@ href in nav %} {% if label == _("About") %}
       if (!field("applicant_name").value.trim()) return fail({{ _("Enter your name.")|tojson }}, "applicant_name");
       if (!field("email").value.trim() || !field("email").checkValidity())
         return fail({{ _("Enter a valid email address.")|tojson }}, "email");
+      if (!field("phone").value.trim()) return fail({{ _("Enter a valid phone number.")|tojson }}, "phone");
       if (!file) return fail({{ _("Attach your CV.")|tojson }}, "resume");
       if (cvProblem(file)) return fail(cvProblem(file), "resume");
 
