@@ -228,7 +228,7 @@
                 :options="ownerOptions"
               />
               <FormControl
-                v-if="!isBd && options?.can_filter_assigned_to"
+                v-if="options?.can_filter_assigned_to"
                 v-model="filters.assigned_to"
                 type="select"
                 size="md"

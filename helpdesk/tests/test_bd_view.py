@@ -88,11 +88,12 @@ class TestBDGate(BDCase):
         # the ones they own, created or are assigned (the ERP site picks them); no other owner is asked for
         self.assertEqual((sent["mine"], sent["owner"]), (1, None))
 
-    def test_assigned_to_is_passed_on_but_not_for_a_bd(self):
-        for user, expected in ((MANAGER, HEAD), (BD, None)):
+    def test_a_bd_filters_by_assigned_to_among_their_own_leads(self):
+        for user, mine in ((MANAGER, None), (BD, 1)):
             frappe.set_user(user)
             leads_api.list_leads(assigned_to=HEAD)
-            self.assertEqual(self.calls("list_leads")[-1]["assigned_to"], expected)
+            sent = self.calls("list_leads")[-1]
+            self.assertEqual((sent["assigned_to"], sent["mine"]), (HEAD, mine))
 
     def test_their_other_views_are_kept_but_only_their_own_leads(self):
         frappe.set_user(BD)

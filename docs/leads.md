@@ -905,7 +905,8 @@ them.
 **Tabs.** *Today's calls* (the default; *Call today* in its place while their departments have no
 batches), *My leads* (what they own, created or are assigned; renamed from *Mine* for everyone), *Follow-up*,
 *Called* and their own *Commission*. No Overview, Daily report, Business, All, Outreach or *Find prospects*, and no
-Owner or Assigned to filter. Managers and department heads keep everything.
+Owner filter. *Assigned to* is there (2026-12-28, the owner's decision) and picks among their own
+leads only. Managers and department heads keep everything.
 
 **Only their own leads, the ones they created and the ones assigned to them** (assigned added
 2026-12-24, the owner's decision). Assigned means an open assignment or follow-up of theirs on
@@ -922,7 +923,8 @@ month); and on every row, next to the last call, how many calls the lead has had
 
 **On the server too** (`helpdesk.api.leads.is_bd`; `auth.get_user` sends `is_sales_bd` for the
 role, `get_options` sends `is_bd` once the department heads are known): `list_leads` with view *All*
-returns *My leads* and ignores the owner and assigned to filters; `get_overview`, `get_overview_page`,
+returns *My leads* and ignores the owner filter (`assigned_to` is sent on
+with `mine`, and the ERP site applies both); `get_overview`, `get_overview_page`,
 `get_lead_intake`, `get_proposal_money`, `get_business_overview`, `get_daily_report` and the
 Find-prospects endpoints answer *This is for managers* (PermissionError). If the ERP site cannot say
 whether the person heads a department, they are treated as a BD.
