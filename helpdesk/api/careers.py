@@ -184,7 +184,7 @@ def apply(
         frappe.throw(_("Enter your name."))
     if not validate_email_address(email):
         frappe.throw(_("Enter a valid email address."))
-    if phone and not validate_phone_number(phone):
+    if not validate_phone_number(phone):
         frappe.throw(_("Enter a valid phone number."))
     file_name, content = check_resume(resume_name, resume_base64)
     try:
@@ -203,7 +203,7 @@ def apply(
                 "doctype": "Job Applicant",
                 "applicant_name": applicant_name,
                 "email_id": email,
-                "phone_number": phone or None,
+                "phone_number": phone,
                 "cover_letter": strip_html(cover_letter or "").strip()[:MAX_LETTER],
                 "job_title": found["name"],
                 "status": "Open",

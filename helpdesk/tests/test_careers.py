@@ -109,6 +109,8 @@ class TestCareers(FrappeTestCase):
             {"applicant_name": " "},
             {"email": "nobody"},
             {"phone": "call me"},
+            {"phone": " "},
+            {"phone": None},
             {"resume_base64": ""},
             {"resume_base64": text},
             {"opening": "HR-OPN-HIDDEN"},
