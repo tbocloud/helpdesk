@@ -653,17 +653,6 @@
           </div>
         </div>
         <FormControl
-          v-else-if="needsWonAmount"
-          v-model="wonAmount"
-          type="number"
-          min="1"
-          step="any"
-          inputmode="decimal"
-          required
-          :label="__('Won amount')"
-          :description="wonAmountHint"
-        />
-        <FormControl
           v-if="!needsProposalFile"
           v-model="stageNote"
           type="textarea"
@@ -688,9 +677,7 @@
                 ? __('Move to {0}', stageLabel(options, nextStage))
                 : __('Move stage')
             "
-            :disabled="
-              !nextStage || !!wonRefused || (needsWonAmount && !wonAmountValid)
-            "
+            :disabled="!nextStage || !!wonRefused"
             :loading="setStage.loading"
           />
         </div>
@@ -1029,6 +1016,7 @@ const detailFields = computed(() => {
     },
     // when the lead was entered (the ERP site's creation time; it can't be changed)
     { label: __("Created on"), value: createdOn.value?.full || "" },
+    // only on leads won while Closed – Won asked for it (docs/leads.md, Won amount)
     {
       label: __("Won amount"),
       value: l.won_amount ? Number(l.won_amount).toLocaleString() : "",
@@ -1108,26 +1096,11 @@ const showStage = ref(false);
 const nextStage = ref("");
 const stageNote = ref("");
 const stageError = ref("");
-const wonAmount = ref<number | string>("");
 
-const needsWonAmount = computed(() => nextStage.value === CLOSED_WON);
-const wonAmountValid = computed(() => Number(wonAmount.value) > 0);
 /** the ERP site's reason Closed – Won isn't open yet: the proposal hasn't gone to the client */
 const wonRefused = computed(
-  () => (needsWonAmount.value && lead.value?.won_refused) || ""
+  () => (nextStage.value === CLOSED_WON && lead.value?.won_refused) || ""
 );
-const quotedAmount = computed(() => Number(lead.value?.quoted_amount) || 0);
-const wonAmountHint = computed(() => {
-  const counts = lead.value?.owner_name
-    ? __("It counts towards {0}'s sales target.", lead.value.owner_name)
-    : __("It counts towards the lead owner's sales target.");
-  return quotedAmount.value && Number(wonAmount.value) === quotedAmount.value
-    ? __(
-        "Filled in from its latest quotation. Change it if the deal closed at a different price. {0}",
-        counts
-      )
-    : __("What the client is paying for the deal. {0}", counts);
-});
 
 /** The ERP site's won_refused is set exactly while no proposal has reached the client
  * (docs/leads.md, Proposal before Won), which is also when Proposal Sent needs one. */
@@ -1148,12 +1121,6 @@ function attachSentProposal() {
   showStage.value = false;
   sendingOutside.value = true;
 }
-
-// the latest quotation's total is the likely price, so start from it
-watch(needsWonAmount, (needed) => {
-  if (needed && !wonAmountValid.value && quotedAmount.value)
-    wonAmount.value = quotedAmount.value;
-});
 
 /** Only the stages the ERP site allows from here, and none of the main path's stages before
  * the current one: a lead past Meeting Scheduled isn't offered it (or New Lead) again. A lead
@@ -1230,28 +1197,16 @@ function openStageDialog(preselect?: string) {
     (stageChoices.value.length === 1 ? stageChoices.value[0].name : "");
   stageNote.value = "";
   stageError.value = "";
-  wonAmount.value =
-    nextStage.value === CLOSED_WON && quotedAmount.value
-      ? quotedAmount.value
-      : "";
   showStage.value = true;
 }
 
 const setStage = createResource({
   url: "helpdesk.api.leads.set_stage",
   method: "POST",
-  onSuccess(result: { won_amount_not_kept?: boolean }) {
-    if (result?.won_amount_not_kept)
-      toast.warning(
-        __(
-          "Moved to {0}, but the ERP site didn't keep the won amount. It needs the latest TBO Smart; until then the lead's quotation counts towards the target.",
-          stageLabel(options.value, nextStage.value)
-        )
-      );
-    else
-      toast.success(
-        __("Moved to {0}", stageLabel(options.value, nextStage.value))
-      );
+  onSuccess() {
+    toast.success(
+      __("Moved to {0}", stageLabel(options.value, nextStage.value))
+    );
     showStage.value = false;
     detail.reload();
     // a meeting is over: record what the client said
@@ -1274,16 +1229,11 @@ function submitStage() {
     needsProposalFile.value
   )
     return;
-  if (needsWonAmount.value && !wonAmountValid.value) {
-    stageError.value = __("Enter the amount the lead was won for.");
-    return;
-  }
   stageError.value = "";
   setStage.submit({
     name: props.leadId,
     stage: nextStage.value,
     note: stageNote.value.trim() || null,
-    won_amount: needsWonAmount.value ? Number(wonAmount.value) : null,
   });
 }
 </script>
