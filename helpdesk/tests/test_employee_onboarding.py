@@ -271,7 +271,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
         self.assertEqual(sent[0]["subject"], f"🎉 Welcome to {brand}, Nia!")
         message = sent[0]["message"]
         for text in (
-            "<strong>ERP team</strong>",
+            "<strong>ERP Employee</strong>",
             frappe.utils.get_url("/helpdesk"),
             "/update-password?key=",
             f"<strong>{NEW}</strong>",
