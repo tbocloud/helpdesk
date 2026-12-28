@@ -411,6 +411,9 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   Going to a field scrolls the letter to the part it fills, level with the field and tinted, and
   a redraw keeps it there; the letters' templates name those fields in `data-field`. A field the
   letter doesn't show leaves it still.
+  The letter shows whole and scrolls with the page, so none of it is cut off (owner,
+  2026-12-28). Only one over twice the page's height (Sales) scrolls in a box of its own, or
+  it couldn't stay beside the fields.
   There are two letters, **Sales** and **Standard**: the page starts on Sales for a designation
   or department with "sales" or "business development" in it (`hr_actions.is_sales_role`), and
   the **Letter** field picks the other. The pick isn't saved on the offer.
