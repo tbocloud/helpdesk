@@ -249,7 +249,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
         self.microsoft()
         create = {
             "division": "IND",
-            "company_role": company_role_named("IND", "ERP team"),
+            "company_role": company_role_named("IND", "ERP Employee"),
             **create,
         }
         with patch("frappe.sendmail") as sendmail:
@@ -303,7 +303,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
             run_as_user(NEW, employee_onboarding.get_welcome),
             {
                 "first_name": "Nia",
-                "job": "ERP team",
+                "job": "ERP Employee",
                 "company": emails.opening_of(None, None)["company"],
                 "division": "India",
             },
