@@ -9,7 +9,7 @@
     <div class="flex flex-wrap items-center gap-2">
       <a
         v-if="modelValue"
-        :href="fileLink"
+        :href="link"
         target="_blank"
         rel="noopener"
         class="inline-flex min-w-0 items-center gap-1.5 rounded text-sm text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
@@ -73,6 +73,7 @@ import { Button, createResource } from "frappe-ui";
 import { computed, ref } from "vue";
 import LucidePaperclip from "~icons/lucide/paperclip";
 import LucideUpload from "~icons/lucide/upload";
+import { fileLink } from "./hrRecord";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 // the pictures the hub opens in the browser (leads.py PHOTO_TYPES)
@@ -102,13 +103,7 @@ const broken = ref<string | null>(null);
 const fileName = computed(() =>
   decodeURIComponent((props.modelValue ?? "").split("/").pop() ?? "")
 );
-const fileLink = computed(
-  () =>
-    `/api/method/helpdesk.api.hr_actions.hr_file?${new URLSearchParams({
-      file_url: props.modelValue ?? "",
-      filename: fileName.value,
-    })}`
-);
+const link = computed(() => fileLink(props.modelValue ?? "", fileName.value));
 
 const upload = createResource({
   url: "helpdesk.api.hr_actions.attach_hr_file",

@@ -85,7 +85,7 @@ user exists there with a sales role, applies what they may see, and records writ
 | `get_stale_leads` | GET | `days` | `[{name, lead_name, company_name, lead_owner, tbo_department, tbo_stage, last_activity_on, idle_days}]` idle for `days` or more, scoped to the acting user's visibility |
 | `create_lead` | POST | `data, allow_duplicate` (1 only after the person confirmed) | the lead (at least `name`); an email another lead has is refused with DuplicateEntryError "Possible duplicate of <lead> (<owner>)" unless `allow_duplicate`; a number another lead has always ("... it already has the number <number>, and a number belongs to one lead.", [One lead per number](#one-lead-per-number)) |
 | `update_lead` | POST | `name, data` | the lead |
-| `set_stage` | POST | `name, stage, note, won_amount` (Closed – Won only, above 0) | the lead; `won_amount_not_kept` when the ERP site dropped the amount |
+| `set_stage` | POST | `name, stage, note` | the lead |
 | `add_note` | POST | `name, note` | the note |
 
 - `metric` (`new`, `intake`, `contacted`, `meetings`, `quotations`, `won`, `lost`, `stale`,
@@ -259,7 +259,7 @@ lead: a step opens the Move stage dialog with its stage picked, and the others s
 as a tooltip. The dialog itself is unchanged: an optional note, and the ERP site's message when it
 refuses a move. The dialog never offers a main-path stage before the current one: past
 Meeting Scheduled, it lists neither Meeting Scheduled nor New Lead or Contacted (a lead in a side
-stage is offered every stage the ERP site allows); the done steps keep their ticked look but aren't clickable, with the full stage name as the tooltip. Picking **Closed – Won** adds a required **Won amount** (see *Won amount* below). A path stage the ERP site doesn't have is left out. On a phone the row is one
+stage is offered every stage the ERP site allows); the done steps keep their ticked look but aren't clickable, with the full stage name as the tooltip. A path stage the ERP site doesn't have is left out. On a phone the row is one
 **Stage: Contacted** button that opens the same dialog. Left: the AI suggests and WhatsApp cards
 and the **Activity** timeline with the add-note box. Right (first on a phone): the duplicate
 notice (unchanged: Open and Merge), **Next step** (the follow-up date), **Numbers**
@@ -312,21 +312,12 @@ before reading on, in words ("Narrow the list to 5,000 or fewer…"), so the req
 time; the button is off with that tooltip too. While it runs the button reads *Exporting…*; a
 refusal or the ERP site away shows as a toast.
 
-### Won amount (2026-11-23)
+### Won amount (removed 2026-12-27)
 
-Moving a lead to **Closed – Won** asks what it was won for: a required **Won amount** in the
-Move stage dialog, above 0. It starts from the lead's latest quotation total (`quoted_amount`)
-when there is one, and the hint says so; the move button stays off until there is an amount.
-The amount is saved on the ERP site as the lead's `tbo_won_amount`, shows in Details, and is the
-lead's won value there, ahead of its quotation, deal or Sales Orders (TBO Smart `lead-pipeline.md`, *Won
-amount*). Leads won before keep counting their quotation, deal or Sales Orders.
-
-The ERP site enforces it for every path into Closed – Won: the mobile app, the MOM's lead stage
-and the ERPNext desk refuse the move without an amount; a quotation or proposal accepted wins the
-lead with the quotation's total. The hub checks the amount too, so an older TBO Smart, which
-silently drops a parameter it doesn't know, can't move a lead without one; when the reply lacks
-`won_amount` the hub says `won_amount_not_kept` and the page warns that the ERP site needs the
-latest TBO Smart.
+Moving a lead to **Closed – Won** asks for no amount (it did from 2026-11-23). No report or target
+used it, so the owner had it removed here and in TBO Smart (`lead-pipeline.md`, *Won amount*). The
+ERP site must have that TBO Smart first: an older one still refuses the move without an amount.
+Amounts entered before stay on their leads as `tbo_won_amount` and show in Details.
 
 **Reports never show it** (2026-12-26): wherever a report puts a value on won deals, it is what
 was **invoiced** in the period (Sales Invoices posted in it, so an invoice for a deal won earlier
@@ -347,7 +338,7 @@ client accepted a quotation or proposal) isn't asked, nor leads won before. TBO 
 
 The lead carries the ERP site's reason as `won_refused` (text, or null once the proposal went).
 While it is set, picking **Closed – Won** in the Move stage dialog shows that reason in a warning
-note (icon and text, `role="status"`) in place of the Won amount, and the move button stays off.
+note (icon and text, `role="status"`), and the move button stays off.
 If the move is refused anyway (the proposal was brought back meanwhile), the ERP site's text
 shows in the dialog as any refusal does. To keep the rule whole the Proposal step can't be
 skipped (the Documents card offers *Sent outside the system…* instead). An older TBO Smart sends
@@ -1563,8 +1554,7 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   box only if it's still that lead and the text wasn't changed meanwhile. Edit lead has no
   Remarks; the lead page's note composer does that.
 - **Lead** (`/helpdesk/leads/<name>`, `Lead.vue`): details, *Move stage* (the primary
-  action; only `allowed_stages`, with an optional note, and a required won amount for
-  Closed – Won), *Edit* (the same dialog, sending
+  action; only `allowed_stages`, with an optional note), *Edit* (the same dialog, sending
   only changed fields), a note composer and the timeline, and the quotations read-only
   (`LeadQuotations.vue`). The lead's **source** (where it came from: Website, Phone call,
   Staff referral, Prospecting – <provider>, Meta Lead Ads, or the one picked on the form)
@@ -1719,7 +1709,7 @@ picked lead:
 A field left as it is changes nothing; *Clear* empties Source, Segment or a category. The owner
 and the stage are never emptied, and the City box left empty is left as it is. Closed – Lost asks
 *Why they were lost* (the ERP site's lost reason, required). Closed – Won and Proposal Sent are not
-offered: each needs its own won amount or the proposal that went, so they are set from the lead.
+offered: each needs the lead's own proposal, so they are set from the lead.
 A new next follow-up closes each lead's other open follow-ups and adds one for its owner on that
 day.
 
@@ -1828,6 +1818,8 @@ lost, reason filled in), and keeps each lead's **last call result**
 (`hub-leads-api.md` §2.16; the ERP site moves the stage, the hub only shows it).
 
 - **Stage picker** (Move stage on the lead page) lists them from `get_options` like any stage.
+  The dialog is wide, with the stages in three columns (two on a small tablet, one on a phone),
+  so the whole list, the note and the button fit without a long scroll.
   The call stages carry an icon next to the label and the colour the ERP site gives them
   (`stageTone`/`stageIcon` in `leads.ts`): Not Responding warning, Not Interested danger, Wrong
   Number neutral. Setting Not Interested or Wrong Number needs no reason.

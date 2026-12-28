@@ -2,10 +2,15 @@
   <!-- a section of an HR record's form: its heading (folding where the desk folds it) and its
        columns of fields; a table spans the section -->
   <section class="flex flex-col gap-4 p-4 md:p-5" :aria-labelledby="headingId">
-    <h2
+    <component
+      :is="nested ? 'h3' : 'h2'"
       v-if="section.label"
       :id="headingId"
-      class="text-base font-semibold text-ink-gray-9"
+      :class="
+        nested
+          ? 'text-base-medium text-ink-gray-8'
+          : 'text-base font-semibold text-ink-gray-9'
+      "
     >
       <button
         v-if="section.collapsible"
@@ -22,22 +27,20 @@
         {{ section.label }}
       </button>
       <template v-else>{{ section.label }}</template>
-    </h2>
+    </component>
     <!-- what a page adds to this section, above its fields (an Employee's accounts in
          User Details) -->
     <slot v-if="open" />
     <div
       v-if="open"
       class="grid grid-cols-1 gap-x-6 gap-y-4"
-      :class="COLUMNS[Math.min(section.columns.length, 4)]"
+      :class="COLUMNS[across]"
     >
       <div
         v-for="(column, c) in section.columns"
         :key="c"
         class="flex min-w-0 flex-col gap-4"
-        :class="
-          column.some(isTable) ? SPAN[Math.min(section.columns.length, 4)] : ''
-        "
+        :class="column.some(isTable) ? SPAN[across] : ''"
       >
         <template v-for="field in column" :key="field.fieldname">
           <template v-if="isShown(field, doc)">
@@ -50,6 +53,7 @@
             />
             <HrRecordTable
               v-else-if="isTable(field)"
+              :data-field="field.fieldname"
               :label="field.label ?? field.fieldname"
               :rows="doc[field.fieldname] ?? []"
               :fields="answer.children[field.options ?? ''] ?? []"
@@ -80,6 +84,7 @@
             />
             <HrRecordField
               v-else
+              :data-field="field.fieldname"
               :model-value="doc[field.fieldname]"
               :field="field"
               :doc="doc"
@@ -136,6 +141,8 @@ const props = defineProps<{
   answer: RecordAnswer;
   doc: Doc;
   locked?: boolean;
+  /** in a titled card half the page wide: a smaller heading, two columns at most */
+  nested?: boolean;
   /** opens a folding section at first, for what the page adds to it */
   startOpen?: boolean;
 }>();
@@ -148,6 +155,9 @@ const headingId = `hr-section-${useId()}`;
 // a folding section starts folded, as on the desk; one without a heading can't be opened
 const open = ref(
   props.startOpen || !(props.section.collapsible && props.section.label)
+);
+const across = computed(() =>
+  Math.min(props.section.columns.length, props.nested ? 2 : 4)
 );
 const docstatus = computed(() => Number(props.doc.docstatus ?? 0));
 const docName = computed(() => (props.doc.__islocal ? null : props.doc.name));

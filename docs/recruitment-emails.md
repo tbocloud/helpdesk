@@ -52,6 +52,9 @@ Admins, Agent Managers and HR Managers (`can_onboard`). HD Recruitment Email Set
 
 - HRMS has emails of its own that reach the applicant and the interviewers: **Send Interview Reminder** (HR
   Settings) and the desk's **Reschedule** button. Turn the first off, or they hear twice.
-- An Interview has no place or meeting link in HRMS, so an email can't fill one in; write a fixed
-  address into the wording.
+- `{{ interview_place }}` says where: the meeting link of an online interview or the place of an
+  offline one, from TBO Smart's fields on the Interview (Online or offline, Meeting link, Place;
+  an ERP site needs the TBO Smart that adds them). "to be confirmed" when neither is set. A text
+  saved in the settings before 2026-12-26 hasn't it: add it there. A link or place changed
+  without a new time sends no email.
 - An interview deleted on the ERP site sends nothing. Cancel it instead.

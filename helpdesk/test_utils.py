@@ -9006,3 +9006,37 @@ class FakeRecruitmentERP:
         if self.error:
             raise self.error
         return {"time_zone": "Asia/Kolkata"}
+
+
+def fake_erp_offer(crm, name: str, **values) -> dict:
+    """A Job Offer on the FakeCRM `crm`, sent and awaiting the answer unless `values` say
+    otherwise: TBO Smart's hub_hr reads and saves the returned dict."""
+    offer = {
+        "doctype": "Job Offer",
+        "name": name,
+        "creation": "2026-12-26 10:00:00",
+        "docstatus": 1,
+        "status": "Awaiting Response",
+        "applicant_name": "Asha Rao",
+        "applicant_email": "asha@example.com",
+        "designation": "Sales Executive",
+        "company": "TBO India",
+        **values,
+    }
+
+    def answer(**_asked):
+        return {"doc": dict(offer), "permissions": {"save": not offer["docstatus"]}}
+
+    def save(doc, action, **_asked):
+        offer.update(doc)
+        if action == "Submit":
+            offer.update(docstatus=1, status="Ready to Send")
+        return answer()
+
+    crm.lead_answers.update(
+        get_hr_doc=answer,
+        save_hr_doc=save,
+        attach_hr_file={"file_url": "/private/files/offer.pdf"},
+        get_hr_rows={"rows": []},
+    )
+    return offer

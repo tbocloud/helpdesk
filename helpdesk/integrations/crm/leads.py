@@ -18,8 +18,10 @@ from helpdesk.divisions import active_company, crm_client, leads_role
 from helpdesk.integrations.crm.client import CRMError
 
 API = "tbo_smart.api.hub_leads"
+# TBO Smart's HR API (its docs/hub-leads-api.md §2.39)
+HR_API = "tbo_smart.api.hub_hr"
 # the TBO Smart APIs that take `erp_company` (with_company)
-COMPANY_APIS = (API, "tbo_smart.api.hub_reports", "tbo_smart.api.hub_hr")
+COMPANY_APIS = (API, "tbo_smart.api.hub_reports", HR_API)
 # reads sent at once by call_many: the hub and the ERP site share a worker pool, so few
 READS_AT_ONCE = 4
 MANAGER_ROLES = {"System Manager", "Agent Manager"}
@@ -210,7 +212,7 @@ def call(
             **with_company(api, user, params),
         )
     except CRMError as e:
-        fail(friendly_error(e, client, acting_user, permission_message))
+        fail(friendly_error(e, client, acting_user, permission_message, api))
 
 
 def call_if_deployed(method: str, **params):
@@ -253,21 +255,24 @@ def call_many(method: str, reads: list[dict], api: str = API) -> list:
         return list(pool.map(ask, asked))
 
 
-def download(method: str, api: str = API, **params) -> tuple[bytes, str]:
-    """A file from `<api>.<method>` on the CRM site as the signed-in person: (bytes,
-    content type); failures as `call`'s."""
+def download(
+    method: str, api: str = API, acting_user: str | None = None, **params
+) -> tuple[bytes, str]:
+    """A file from `<api>.<method>` on the CRM site as the signed-in person (or `acting_user`):
+    (bytes, content type); failures as `call`'s."""
     try:
         client = crm_client()
     except CRMError:
         fail(LeadsUnavailableError(not_connected_message()))
+    user = acting_user or frappe.session.user
     try:
         return client.download(
             f"{api}.{method}",
-            acting_user=frappe.session.user,
-            **with_company(api, frappe.session.user, params),
+            acting_user=user,
+            **with_company(api, user, params),
         )
     except CRMError as e:
-        fail(friendly_error(e, client))
+        fail(friendly_error(e, client, acting_user, api=api))
 
 
 def with_company(api: str, user: str, params: dict) -> dict:
@@ -308,9 +313,10 @@ def friendly_error(
     client,
     acting_user: str | None = None,
     permission_message: str | None = None,
+    api: str = API,
 ) -> LeadsError:
     """A message the person can act on; it names the user the ERP site checked (`acting_user`
-    for a call made on someone's behalf)."""
+    for a call made on someone's behalf). `api` is the TBO Smart API that was asked."""
     user = acting_user or frappe.session.user
     site_url = client.base
     site = urlparse(site_url).netloc or site_url
@@ -361,11 +367,21 @@ def friendly_error(
     if error.status == 403 and error.user_message and not no_sales_account(detail):
         # a refusal of this lead (e.g. "No permission for Lead …"), not of the person
         return LeadsError(error.user_message)
+    if error.status == 403 and api == HR_API:
+        return LeadsError(
+            _(
+                "You don't have an HR account on the ERP site yet. Ask an admin to give {0} the HR User role on {1}."
+            ).format(user, site)
+        )
     if error.status == 403:
         return LeadsError(
             _(
                 "You don't have a sales account on the ERP site yet. Ask an admin to give {0} the Sales User role on {1}."
             ).format(user, site)
+        )
+    if error.status == 404 and api == HR_API:
+        return LeadsError(
+            _("That record isn't on the ERP site any more, or you can't see it.")
         )
     if error.status == 404:
         return LeadsError(

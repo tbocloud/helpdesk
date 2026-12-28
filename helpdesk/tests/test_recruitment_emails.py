@@ -132,6 +132,30 @@ class TestRecruitmentEmails(FrappeTestCase):
         self.assertIn("is cancelled", cancelled["subject"])
         self.assertEqual(self.run_job(), [])
 
+    def test_the_email_says_where_the_interview_is(self):
+        for place in (
+            {
+                "tbo_interview_mode": "Online",
+                "tbo_meeting_link": "https://meet.example.com/x",
+                # left from before it was changed to online
+                "tbo_interview_place": "Kochi office",
+            },
+            {
+                "tbo_interview_mode": "Offline",
+                "tbo_interview_place": "Kochi office",
+            },
+            {},
+        ):
+            with self.subTest(place=place):
+                said = emails.place_of(place)
+                expected = {
+                    "Online": "Online: https://meet.example.com/x",
+                    "Offline": "Kochi office",
+                }.get(place.get("tbo_interview_mode"), "to be confirmed")
+                self.assertEqual(said, expected)
+        for kind in ("scheduled", "interviewer_scheduled"):
+            self.assertIn("{{ interview_place }}", emails.EMAILS[kind]["body"])
+
     def test_the_reminder_goes_once_and_not_right_after_another_email(self):
         self.save(email_hr=0, reminder_hours=2)
         self.erp.add_applicant()

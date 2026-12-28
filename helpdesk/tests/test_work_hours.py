@@ -122,6 +122,95 @@ class TestWorkWindows(WorkHoursCase):
             )
 
 
+class TestDayProgress(WorkHoursCase):
+    """My board's progress bar (tasky.api.get_my_day), at 6 hours a day, lunch 1 to 2."""
+
+    def setUp(self):
+        super().setUp()
+        set_work_settings(
+            lunch_start="13:00:00", lunch_end="14:00:00", dev_hours_per_day=6
+        )
+
+    def my_day_at(self, hour: int, minute: int = 0) -> dict:
+        with self.freeze_time(at(self.today, hour, minute)):
+            return self.as_dev(tasky.get_my_day)
+
+    def test_logged_hours_and_timers_are_told_apart(self):
+        self.as_dev(
+            lambda: make_timesheet(self.project, 2, at(self.today, 10), self.task)
+        )
+        self.as_dev(
+            lambda: make_timesheet(self.project, 3, at(self.yesterday, 10), self.task)
+        )
+        make_time_session(self.task, DEV[0], at(self.today, 12), at(self.today, 12, 30))
+        frappe.db.set_value(
+            "Task",
+            self.task,
+            {
+                "custom_timer_start": at(self.today, 14),
+                "custom_timer_user": DEV[0],
+            },
+        )
+
+        day = self.my_day_at(14, 45)
+
+        self.assertEqual(
+            (day["target"], day["logged"], day["on_timers"]),
+            (6, 2, 1.25),
+        )
+        self.assertFalse(day["ended"])
+
+    def test_someone_elses_timer_does_not_count(self):
+        frappe.db.set_value(
+            "Task",
+            self.task,
+            {
+                "custom_timer_start": at(self.today, 10),
+                "custom_timer_user": "Administrator",
+            },
+        )
+        self.assertEqual(self.my_day_at(12)["on_timers"], 0)
+
+    def test_the_day_waits_during_lunch(self):
+        day = self.my_day_at(13, 20)
+        # 3 of the day's 7 work hours are gone, so 3/7 of the 6 expected
+        self.assertEqual(day["pace"], 2.57)
+        self.assertEqual(day["break_until"], str(at(self.today, 14)))
+        self.assertIsNone(self.my_day_at(14)["break_until"])
+
+    def test_before_and_after_the_work_day(self):
+        self.assertEqual(self.my_day_at(9)["pace"], 0)
+        evening = self.my_day_at(19)
+        self.assertTrue(evening["ended"])
+        self.assertEqual(evening["pace"], 6)
+
+    def test_hours_past_the_target_are_kept(self):
+        self.as_dev(
+            lambda: make_timesheet(self.project, 7, at(self.today, 10), self.task)
+        )
+        day = self.my_day_at(18)
+        self.assertEqual((day["target"], day["logged"]), (6, 7))
+
+    def test_a_short_saturday_still_expects_six_hours(self):
+        with patch(
+            "helpdesk.work_hours.day_hours", return_value=(time(10), time(17, 30))
+        ):
+            day = self.my_day_at(11)
+        self.assertEqual(day["target"], 6)
+        self.assertEqual(day["ends_at"], str(at(self.today, 17, 30)))
+
+    def test_a_day_shorter_than_the_target_expects_its_own_hours(self):
+        with patch("helpdesk.work_hours.day_hours", return_value=(time(10), time(13))):
+            self.assertEqual(self.my_day_at(11)["target"], 3)
+
+    def test_a_day_off_says_why(self):
+        with patch(
+            "helpdesk.work_calendar.holidays_of_year",
+            return_value={self.today: "Onam"},
+        ):
+            self.assertEqual(self.my_day_at(11), {"working": False, "day_off": "Onam"})
+
+
 class TestClipping(WorkHoursCase):
     def test_a_timer_left_on_overnight_keeps_only_work_time(self):
         kept = record_session(
