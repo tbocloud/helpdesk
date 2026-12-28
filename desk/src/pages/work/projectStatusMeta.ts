@@ -1,4 +1,5 @@
 import type { Tone } from "@/components/tone";
+import type { AmcStatus } from "@/composables/supportHours";
 import { __ } from "@/translation";
 
 export interface HeldTask {
@@ -22,6 +23,8 @@ export interface StatusRow {
   lead_name: string | null;
   department: string | null;
   project_status: string;
+  /** null when the project has no AMC */
+  amc_status: AmcStatus | null;
   /** the written stage; "On hold" for a paused project that has no update yet */
   stage: string | null;
   waiting_on: string | null;

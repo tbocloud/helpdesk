@@ -240,6 +240,10 @@
                     >· {{ row.facts.client_wait_days }}{{ __("d") }}</span
                   >
                 </TaskyBadge>
+                <AmcStatusBadge
+                  v-if="row.amc_status"
+                  :status="row.amc_status"
+                />
               </div>
 
               <!-- Details: what was written, then what the tasks say -->
@@ -367,6 +371,7 @@
 </template>
 
 <script setup lang="ts">
+import AmcStatusBadge from "@/components/AmcStatusBadge.vue";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import SectionCard from "@/components/SectionCard.vue";
 import TaskyBadge from "@/components/TaskyBadge.vue";

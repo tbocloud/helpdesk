@@ -66,6 +66,7 @@ PROJECT_FIELDS = [
     "project_lead",
     "custom_department",
     "status",
+    "amc_status",
     "creation",
 ]
 TASK_FIELDS = [*PORTFOLIO_TASK_FIELDS, "hold_reason", "hold_since", "modified"]
@@ -264,6 +265,7 @@ def project_row(project, update: dict | None, facts: dict, today) -> dict:
         else None,
         "department": project.custom_department,
         "project_status": project.status,
+        "amc_status": project.amc_status or None,
         "stage": stage,
         "waiting_on": update.waiting_on if update else None,
         "waiting_since": update.waiting_since if update else None,

@@ -10,15 +10,9 @@
     "
   >
     <template #actions>
-      <TaskyBadge
+      <AmcStatusBadge
         v-if="amc.data.amc_status"
-        :label="__(amc.data.amc_status)"
-        :tone="amc.data.amc_status === 'Under AMC' ? 'success' : 'warning'"
-        :icon="
-          amc.data.amc_status === 'Under AMC'
-            ? LucideShieldCheck
-            : LucideTriangleAlert
-        "
+        :status="amc.data.amc_status"
       />
       <Button
         v-if="canCreate"
@@ -135,12 +129,13 @@
 </template>
 
 <script setup lang="ts">
+import AmcStatusBadge from "@/components/AmcStatusBadge.vue";
 import SupportContractDialog from "@/components/customer/SupportContractDialog.vue";
 import SectionCard from "@/components/SectionCard.vue";
 import TaskyBadge from "@/components/TaskyBadge.vue";
 import {
-  AMC_STATUSES,
   periodText,
+  type AmcStatus,
   type SupportContract,
 } from "@/composables/supportHours";
 import { __ } from "@/translation";
@@ -152,8 +147,6 @@ import LucideClock from "~icons/lucide/clock";
 import LucideFileText from "~icons/lucide/file-text";
 import LucidePencil from "~icons/lucide/pencil";
 import LucidePlus from "~icons/lucide/plus";
-import LucideShieldCheck from "~icons/lucide/shield-check";
-import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 
 const props = defineProps<{
   projectId: string;
@@ -164,7 +157,7 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: [] }>();
 
 interface ProjectAmc {
-  amc_status: typeof AMC_STATUSES[number] | null;
+  amc_status: AmcStatus | null;
   customer: string | null;
   can_manage: boolean;
   contracts: (SupportContract & { days_left: number })[];
