@@ -125,11 +125,11 @@ const tabs = computed(() =>
     .filter((t) => holds(t.depends_on, props.doc))
     .map((t) => ({
       ...t,
-      // one whose fields are all hidden now would be an empty strip
+      // one with no field to show is left out, as on the desk (a new employee's profile)
       sections: t.sections.filter(
         (s) =>
           holds(s.depends_on, props.doc) &&
-          s.columns.flat().some((f) => isShown(f, props.doc))
+          (extended(s) || s.columns.flat().some((f) => isShown(f, props.doc)))
       ),
     }))
     .filter((t) => t.sections.length)

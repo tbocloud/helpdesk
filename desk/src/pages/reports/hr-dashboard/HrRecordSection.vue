@@ -44,8 +44,15 @@
       >
         <template v-for="field in column" :key="field.fieldname">
           <template v-if="isShown(field, doc)">
+            <HrEmployeeProfile
+              v-if="field.fieldtype === 'Vue Component'"
+              :answer="answer"
+              :doc="doc"
+              :locked="locked"
+              @set="(into, f, value) => emit('set', into, f, value)"
+            />
             <HrRecordTable
-              v-if="isTable(field)"
+              v-else-if="isTable(field)"
               :data-field="field.fieldname"
               :label="field.label ?? field.fieldname"
               :rows="doc[field.fieldname] ?? []"
@@ -105,6 +112,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import LucideChevronRight from "~icons/lucide/chevron-right";
+import HrEmployeeProfile from "./HrEmployeeProfile.vue";
 import HrRecordField from "./HrRecordField.vue";
 import HrRecordTable from "./HrRecordTable.vue";
 import HrCareersLink from "./HrCareersLink.vue";
