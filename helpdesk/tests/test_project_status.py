@@ -121,6 +121,11 @@ class TestWhoMayWrite(StatusReportCase):
         self.assertIsNone(self.row(user=OUTSIDER[0]))
         self.assertTrue(self.row(user=COORD[0])["can_write"])
 
+    def test_the_row_says_the_projects_amc_status(self):
+        self.assertIsNone(self.row()["amc_status"])
+        frappe.db.set_value("Project", self.project, "amc_status", "AMC Expired")
+        self.assertEqual(self.row(user=DEV[0])["amc_status"], "AMC Expired")
+
     def test_the_history_is_kept_and_an_update_is_never_edited(self):
         first = make_status_update(self.project, days_ago=3, stage="Development")
         make_status_update(self.project, stage="Testing / UAT")

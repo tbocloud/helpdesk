@@ -18,6 +18,7 @@ export const BILLING_PERIODS = [
 export const CONTRACT_STATUSES = ["Active", "Expired", "Cancelled"] as const;
 /** Project.amc_status; empty is "not under AMC" */
 export const AMC_STATUSES = ["Under AMC", "AMC Expired"] as const;
+export type AmcStatus = typeof AMC_STATUSES[number];
 /** What an AMC agreement text may say; the server fills and checks them (amc.AGREEMENT_PLACEHOLDERS). */
 export const AMC_AGREEMENT_PLACEHOLDERS = [
   "company_name",

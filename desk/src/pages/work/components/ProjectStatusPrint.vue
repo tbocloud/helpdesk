@@ -36,6 +36,7 @@
                   ({{ __("{0} day(s)", String(row.facts.client_wait_days)) }})
                 </template>
               </span>
+              <span v-if="row.amc_status">{{ __(row.amc_status) }}</span>
             </td>
             <td>
               <ul v-if="updateLines(row).length">

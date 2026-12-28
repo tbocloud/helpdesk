@@ -110,7 +110,9 @@ stale or missing updates, then waiting, then the rest, projects on hold last
 
 Each row: number, project (link to its board), client, lead; the stage chip (colour plus text and
 an icon: Live and Support green, waiting on the client amber, overdue or a contradiction red, on
-hold and the rest gray); who it waits on and for how many days; the written bullets; the facts
+hold and the rest gray); who it waits on and for how many days; its AMC status (Under AMC or AMC
+Expired, read from `Project.amc_status`, see [support-contracts.md](support-contracts.md); nothing
+for a project without an AMC; it does not change the order); the written bullets; the facts
 line ("3/12 tasks done · 1 overdue · 2 on hold (Waiting on customer)"), next milestone and
 contradictions; the next step and date; the update's age (stale flagged). Actions: **Update
 status** (only where the user may write; prefilled from the last update), **History**, and in the
@@ -122,7 +124,7 @@ for people who may write it.
 **Download PDF** is the browser's print of `ProjectStatusPrint.vue`: a table on `<body>` that is
 hidden on screen and, when printing, the only thing shown, on A4 portrait. Title "Project Status
 Report", the report date, then the numbered table (No., Project, Status, Details) of the rows as
-filtered and sorted on screen. The file is named after the report. No new dependency.
+filtered and sorted on screen. The Status column carries the AMC status too. The file is named after the report. No new dependency.
 
 ## The Friday report
 

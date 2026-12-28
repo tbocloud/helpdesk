@@ -3,6 +3,7 @@
  * (docs/project-head-report.md), and how its figures are written on the page.
  */
 import type { Tone } from "@/components/tone";
+import type { AmcStatus } from "@/composables/supportHours";
 import { formatMoney } from "@/pages/content/boost";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
@@ -125,8 +126,6 @@ export interface ProjectRow {
     contracts: number;
   } | null;
 }
-
-export type AmcStatus = "Under AMC" | "AMC Expired";
 
 /** The HR report's person row, with the estimates this report adds. */
 export interface TeamRow extends Person {
