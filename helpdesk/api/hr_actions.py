@@ -20,10 +20,13 @@ from helpdesk.integrations.crm.leads import (
     LeadsForbiddenError,
     LeadsNotDeployedError,
     call,
+    call_if_deployed,
     download,
 )
 
 M365_API = "tbo_smart.api.microsoft365"
+# what the hub keeps itself about a hiring record, named like it: {ERP doctype: hub doctype}
+HUB_RECORDS = {"Job Offer": "HD Job Offer Letter", "Interview": "HD Interview Email"}
 
 
 def hr_call(method: str, post: bool = False, **params):
@@ -204,10 +207,15 @@ def save_hr_doc(
 
 @frappe.whitelist(methods=["POST"])
 def act_on_hr_doc(
-    doctype: str, name: str, action: str, workflow_action: str | None = None
+    doctype: str,
+    name: str,
+    action: str,
+    workflow_action: str | None = None,
+    plan_key: str | None = None,
 ) -> dict:
     """cancel, delete or amend a record, or apply one of its `workflow_action`s:
-    get_hr_doc's answer after (amend: the new amendment, not saved yet)."""
+    get_hr_doc's answer after (amend: the new amendment, not saved yet). `plan_key` is
+    get_hr_delete_plan's: all it listed is deleted."""
     require_action("hr-steps", "delete" if action == "delete" else "edit")
     answer = hr_call(
         "act_on_hr_doc",
@@ -216,9 +224,31 @@ def act_on_hr_doc(
         name=name,
         action=action,
         workflow_action=workflow_action or None,
+        plan_key=plan_key or None,
     )
+    if action == "delete":
+        forget_hub_records(answer.get("records") or {doctype: [name]})
     forget_parts()
     return with_erp_url(answer)
+
+
+@frappe.whitelist()
+def get_hr_delete_plan(doctype: str, name: str) -> dict | None:
+    """What deleting a Job Applicant or Job Opening takes with it, by TBO Smart: {title,
+    groups: [{doctype, rows: [{name, label}]}], blocked, key}; None while the ERP site's TBO
+    Smart is older, and only the record itself can be deleted."""
+    require_access("hr-steps")
+    require_action("hr-steps", "delete")
+    return call_if_deployed(
+        "get_hr_delete_plan", api=HR_API, doctype=doctype, name=name
+    )
+
+
+def forget_hub_records(deleted: dict[str, list[str]]):
+    """Delete the hub's own offer letters and interview emails of records just deleted."""
+    for doctype, hub_doctype in HUB_RECORDS.items():
+        for name in deleted.get(doctype) or []:
+            frappe.delete_doc(hub_doctype, name, ignore_permissions=True)
 
 
 @frappe.whitelist(methods=["POST"])

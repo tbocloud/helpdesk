@@ -72,6 +72,15 @@ export type RecordAnswer = {
   deleted?: boolean;
 };
 
+/** What deleting an applicant or an opening takes with it (TBO Smart's get_hr_delete_plan). */
+export type DeletePlan = {
+  title: string;
+  groups: { doctype: string; rows: { name: string; label: string }[] }[];
+  /** why nothing can be deleted: someone was hired, or it is too much at once */
+  blocked: string | null;
+  key: string;
+};
+
 export const TABLE_TYPES = new Set(["Table", "Table MultiSelect"]);
 export const WIDE_TYPES = new Set([
   "Small Text",

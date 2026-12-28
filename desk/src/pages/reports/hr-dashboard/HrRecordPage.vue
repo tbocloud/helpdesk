@@ -152,6 +152,14 @@
         </div>
       </template>
     </Dialog>
+    <HrDeleteDialog
+      v-if="deleting"
+      v-model:open="deleting"
+      :doctype="doctype"
+      :name="doc.name"
+      :error="error"
+      :remove="remove"
+    />
   </div>
 </template>
 
@@ -166,6 +174,7 @@ import { onBeforeRouteLeave, useRouter } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideEllipsis from "~icons/lucide/ellipsis";
+import HrDeleteDialog from "./HrDeleteDialog.vue";
 import HrHiringActions from "./HrHiringActions.vue";
 import HrMicrosoft365Account from "./HrMicrosoft365Account.vue";
 import HrOfferAnswer from "./HrOfferAnswer.vue";
@@ -343,15 +352,26 @@ useEventListener(window, "beforeunload", (event: BeforeUnloadEvent) => {
 });
 
 async function confirmed() {
-  const action = confirming.value!;
-  const done = await act(action);
+  if (confirming.value === "delete") {
+    await remove();
+    confirming.value = null;
+    return;
+  }
+  const done = await act("cancel");
   confirming.value = null;
-  if (!done) return;
-  if (action === "delete") {
-    toast.success(__("{0} deleted", doc.value.name));
-    deleted = true;
-    back();
-  } else toast.success(__("{0} cancelled", doc.value.name));
+  if (done) toast.success(__("{0} cancelled", doc.value.name));
+}
+
+// an applicant or an opening goes with all that was made while hiring, listed first
+const DELETED_WITH_RECORDS = new Set(["Job Applicant", "Job Opening"]);
+const deleting = ref(false);
+/** delete the record (with its plan's records); whether the ERP site did */
+async function remove(planKey?: string) {
+  if (!(await act("delete", undefined, planKey))) return false;
+  toast.success(__("{0} deleted", title.value));
+  deleted = true;
+  back();
+  return true;
 }
 
 async function amend() {
@@ -387,7 +407,10 @@ const moreActions = computed(() => {
     },
     can.delete && {
       label: __("Delete"),
-      onClick: () => (confirming.value = "delete"),
+      onClick: () => {
+        if (DELETED_WITH_RECORDS.has(props.doctype)) deleting.value = true;
+        else confirming.value = "delete";
+      },
     },
   ].filter(Boolean) as { label: string; onClick: () => void }[];
 });

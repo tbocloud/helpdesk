@@ -134,10 +134,12 @@ export function useHrRecord(opened: () => Opened) {
     }
   }
 
-  /** cancel, delete, amend or a workflow action; resolves to the answer, or null when refused. */
+  /** cancel, delete, amend or a workflow action; resolves to the answer, or null when refused.
+   * `planKey` (a DeletePlan's) deletes all the plan lists. */
   async function act(
     action: "cancel" | "delete" | "amend" | "workflow",
-    workflowAction?: string
+    workflowAction?: string,
+    planKey?: string
   ) {
     error.value = "";
     try {
@@ -146,6 +148,7 @@ export function useHrRecord(opened: () => Opened) {
         name: doc.value.name,
         action,
         workflow_action: workflowAction,
+        plan_key: planKey,
       })) as RecordAnswer;
     } catch {
       return null;
