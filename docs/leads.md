@@ -283,11 +283,15 @@ from the hub's copy. They took the place of the *Your calls* strip on My leads, 
 "contacted" (answered calls) and stage names read as one another.
 
 **The list tabs** (All, My leads, Call today, Follow-up, Called): one toolbar row of Search,
-Stage, Owner, Follow-up date (My leads and Follow-up), **Created**, Product, **Source** (the
+Stage, Owner, **Assigned to** (the leads with an open assignment or follow-up of that person,
+whoever owns them; `assigned_to`), Follow-up date (My leads and Follow-up), **Created**, Product, **Source** (the
 ERP site's sources; a source opened from the Overview's By source shows in it, not as a chip)
 (and Created by or
 Last called where they apply), **More filters** (a dialog with Segment, Department, Industry, State, District, Organisation size, Last call
-and Replied) and **Select leads**. Under the toolbar a results row
+and Replied) and **Select leads**. Assigned to needs TBO Smart's hub leads API v1.63
+(`get_options` sends `can_filter_assigned_to`) and stays out before that, as an older one would
+ignore it and show every lead. The hub's copy of the leads doesn't answer it either: its
+assignees include closed assignments. Under the toolbar a results row
 starts with the number of leads, in bold: "404 leads", or "71 of 404 leads match" while a filter
 or search narrows it. The tab's whole count (also its pill's number) comes from an unfiltered
 answer when there is one, else from one extra `list_leads` call of that tab with `page_length`
@@ -901,7 +905,7 @@ them.
 **Tabs.** *Today's calls* (the default; *Call today* in its place while their departments have no
 batches), *My leads* (what they own, created or are assigned; renamed from *Mine* for everyone), *Follow-up*,
 *Called* and their own *Commission*. No Overview, Daily report, Business, All, Outreach or *Find prospects*, and no
-Owner filter. Managers and department heads keep everything.
+Owner or Assigned to filter. Managers and department heads keep everything.
 
 **Only their own leads, the ones they created and the ones assigned to them** (assigned added
 2026-12-24, the owner's decision). Assigned means an open assignment or follow-up of theirs on
@@ -918,7 +922,7 @@ month); and on every row, next to the last call, how many calls the lead has had
 
 **On the server too** (`helpdesk.api.leads.is_bd`; `auth.get_user` sends `is_sales_bd` for the
 role, `get_options` sends `is_bd` once the department heads are known): `list_leads` with view *All*
-returns *My leads* and ignores the owner filter; `get_overview`, `get_overview_page`,
+returns *My leads* and ignores the owner and assigned to filters; `get_overview`, `get_overview_page`,
 `get_lead_intake`, `get_proposal_money`, `get_business_overview`, `get_daily_report` and the
 Find-prospects endpoints answer *This is for managers* (PermissionError). If the ERP site cannot say
 whether the person heads a department, they are treated as a BD.

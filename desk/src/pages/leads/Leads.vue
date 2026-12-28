@@ -228,6 +228,15 @@
                 :options="ownerOptions"
               />
               <FormControl
+                v-if="!isBd && options?.can_filter_assigned_to"
+                v-model="filters.assigned_to"
+                type="select"
+                size="md"
+                class="w-full sm:w-44"
+                :aria-label="__('Assigned to')"
+                :options="assigneeOptions"
+              />
+              <FormControl
                 v-if="isBd || view === 'mine'"
                 v-model="filters.created_by"
                 type="select"
@@ -1299,6 +1308,7 @@ watchDebounced(search, (q) => (appliedSearch.value = q), { debounce: 300 });
 const filters = reactive({
   stage: queryValue("stage"),
   owner: queryValue("owner"),
+  assigned_to: queryValue("assigned_to"),
   segment: queryValue("segment"),
   department: queryValue("department"),
   // "me": only the leads they created, whoever owns them now
@@ -1633,6 +1643,7 @@ const hasFilters = computed(
       search.value.trim() ||
       filters.stage ||
       filters.owner ||
+      filters.assigned_to ||
       filters.segment ||
       filters.department ||
       filters.created_by ||
@@ -1698,6 +1709,7 @@ function clearFilters() {
   Object.assign(filters, {
     stage: "",
     owner: "",
+    assigned_to: "",
     segment: "",
     department: "",
     created_by: "",
@@ -1860,8 +1872,12 @@ const departmentFilter = computed(() => {
     : [];
 });
 const ownerOptions = computed(() => [
-  { label: __("Anyone"), value: "" },
+  { label: __("Any owner"), value: "" },
   ...salespersonChoices(options.value, filters.owner),
+]);
+const assigneeOptions = computed(() => [
+  { label: __("Assigned to anyone"), value: "" },
+  ...salespersonChoices(options.value, filters.assigned_to),
 ]);
 
 // Follow-up has its own cards (when they are due), so the stage cards stay out there. Declared
@@ -1878,6 +1894,7 @@ function listFilters() {
     search: appliedSearch.value.trim() || null,
     stage: filters.stage || null,
     owner: filters.owner || null,
+    assigned_to: filters.assigned_to || null,
     segment: filters.segment || null,
     department: filters.department || null,
     ...categories.value,
@@ -2131,6 +2148,7 @@ watch(
       q: queryValue("q"),
       stage: queryValue("stage"),
       owner: queryValue("owner"),
+      assigned_to: queryValue("assigned_to"),
       segment: queryValue("segment"),
       department: queryValue("department"),
       created_by: queryValue("created_by"),
@@ -2149,6 +2167,7 @@ watch(
       appliedSearch.value.trim() === wanted.q.trim() &&
       filters.stage === wanted.stage &&
       filters.owner === wanted.owner &&
+      filters.assigned_to === wanted.assigned_to &&
       filters.segment === wanted.segment &&
       filters.department === wanted.department &&
       filters.created_by === wanted.created_by &&
@@ -2165,6 +2184,7 @@ watch(
     Object.assign(filters, {
       stage: wanted.stage,
       owner: wanted.owner,
+      assigned_to: wanted.assigned_to,
       segment: wanted.segment,
       department: wanted.department,
       created_by: wanted.created_by,
@@ -2211,6 +2231,7 @@ watch(
         q: q.trim() || undefined,
         stage: f.stage || undefined,
         owner: f.owner || undefined,
+        assigned_to: f.assigned_to || undefined,
         segment: f.segment || undefined,
         department: f.department || undefined,
         created_by: f.created_by || undefined,

@@ -248,6 +248,7 @@ def list_leads(
     stage_counts: int | str | None = 0,
     # the leads handed over from another department (a manager's list)
     handed_over: bool | int | str | None = None,
+    assigned_to: str | None = None,
 ) -> dict:
     """A page of leads. With `stage_counts` the ERP site also counts the list per stage, its
     stage filter left out ({stage_counts: {stage: leads}}; missing from an older TBO Smart). `view` called lists the leads called at least once, last called first
@@ -260,7 +261,8 @@ def list_leads(
     was sorted) each take one value or a list (any of them); a
     list goes to the ERP site as JSON. `metric` with its period keeps the leads one number of the
     Overview counts (the ERP site picks them). `department` keeps one lead department's
-    leads; the ERP site still shows only what the person may see."""
+    leads; the ERP site still shows only what the person may see. `assigned_to` keeps the leads
+    with an open assignment or follow-up of that person, whoever owns them."""
     require_leads()
     if view not in VIEWS:
         frappe.throw(_("Pick All, Mine, Call today, Follow-up or Called."))
@@ -273,7 +275,7 @@ def list_leads(
         # another BD may be calling the same lead: every list of a BD is the leads they own,
         # created or are assigned, Follow-up included (the ERP site picks them)
         view = "mine" if view == "all" else view
-        mine, owner = True, None
+        mine, owner, assigned_to = True, None, None
     if period:
         check_period(period, from_date, to_date, dates_required=bool(metric))
     when = {"period": None, "from_date": None, "to_date": None}
@@ -320,6 +322,7 @@ def list_leads(
         page_length=min(max(cint(page_length) or 20, 1), MAX_PAGE),
         stage_counts=1 if cint(stage_counts) else None,
         handed_over=1 if cint(handed_over) else None,
+        assigned_to=assigned_to or None,
     )
     result = read_or_copy(
         lambda: call("list_leads", **params), lambda: list_from_copy(params)
@@ -353,6 +356,7 @@ EXPORT_PARAMS = (
     "due_from",
     "due_to",
     "handed_over",
+    "assigned_to",
 )
 
 
