@@ -1,4 +1,5 @@
 import frappe
+from frappe import _
 from frappe.core.doctype.user.user import create_contact
 from frappe.model.document import Document
 
@@ -42,6 +43,14 @@ def join_company(user: str, division: str | None, role: str | None) -> list[str]
     if not doc.add_member(user, role):
         return []
     doc.save(ignore_permissions=True)
+    if not doc.erp_company and any(
+        doc.erp_role_of(m) for m in doc.members if m.user == user
+    ):
+        return [
+            _(
+                "{0} isn't linked to a company on the ERP site, so they have no sales role there. Set its ERP company in Settings → Companies."
+            ).format(doc.division_name)
+        ]
     return doc.apply_erp_roles([user])
 
 

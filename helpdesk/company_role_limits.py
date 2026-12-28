@@ -16,7 +16,13 @@ from frappe import _
 
 from helpdesk import chat_messages
 from helpdesk.api import customer_chats
-from helpdesk.company_roles import FEATURES, LEADS_PAGES, derived_role, job_roles
+from helpdesk.company_roles import (
+    FEATURES,
+    LEADS_PAGES,
+    derived_role,
+    erp_sales_role,
+    job_roles,
+)
 from helpdesk.content_team import PRESALES_EXECUTIVE_ROLE
 from helpdesk.divisions import DIVISION, DIVISION_SALES_USER
 from helpdesk.integrations.crm.leads import leads_on
@@ -90,7 +96,7 @@ def needs(key: str, permissions: dict, team: str, is_super: bool) -> str | None:
         return _("Each part shows only with its own report ticked too.")
     if key in ERP_NEEDS:
         return _(ERP_NEEDS[key])
-    if key in LEADS_PAGES and "leads" not in opened:
+    if key in LEADS_PAGES and not erp_sales_role(permissions):
         return _("Tick Leads too, or the ERP site gives them no leads to show.")
     if key == "my-targets" and not (
         PRESALES_EXECUTIVE_ROLE in job_roles(permissions, team, is_super)
