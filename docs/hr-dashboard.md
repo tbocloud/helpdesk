@@ -366,6 +366,10 @@ table's record ID opens it (the small icon beside it still opens the record on t
     the license couldn't be assigned or the seat is in an expired or unpaid subscription, and
     the page reads the employee again (their company email is now the account), keeping what
     was typed and not saved (`useHrRecord.reread`).
+    An employee whose **User ID** is already on the Microsoft 365 domain gets no button (asked for
+    on 2026-12-29): the row names that email instead. Their account was made outside this page, so
+    the ERP site has no Microsoft ID for it and still answers `can_create`; no license status
+    shows, as it isn't known, and the Hub account row stays hidden.
   - **Create user** (`HrHubAccount.vue`, `HrCreateUserDialog.vue`; the design "Create user
     by role", Idea 2): shows once the Microsoft 365 account exists, and the button once its
     license is Active (the email to set a password goes to that mailbox). It makes the

@@ -16,11 +16,7 @@
   <HrAccountRow
     v-if="account"
     :title="__('Microsoft 365')"
-    :line="
-      account.user_id
-        ? account.email || ''
-        : __('No account yet. It is made with {0}.', account.license)
-    "
+    :line="line"
     :icon="LucideMail"
   >
     <template #actions>
@@ -41,7 +37,7 @@
         @click="refresh.submit({ employee })"
       />
       <Button
-        v-if="account.can_create"
+        v-if="account.can_create && !existingEmail"
         size="sm"
         variant="solid"
         :label="__('Create Microsoft 365 account')"
@@ -228,6 +224,20 @@ const load = createResource({
 const account = computed<Account | null>(() => load.data ?? null);
 const active = computed(() => account.value?.status === "Active");
 const pending = computed(() => !!account.value?.user_id && !active.value);
+/** a User ID on the Microsoft 365 domain: their account was made outside this page, so the
+ * ERP site has no Microsoft ID for it and would still offer to create one */
+const existingEmail = computed(() => {
+  const user: string = props.record.user_id || "";
+  const domain = account.value?.domain;
+  if (!domain || account.value?.user_id) return "";
+  return user.toLowerCase().endsWith(`@${domain.toLowerCase()}`) ? user : "";
+});
+const line = computed(() => {
+  if (account.value?.user_id) return account.value.email || "";
+  if (existingEmail.value)
+    return __("Already uses {0}, their User ID.", existingEmail.value);
+  return __("No account yet. It is made with {0}.", account.value?.license);
+});
 
 const dialog = ref(false);
 const username = ref("");
