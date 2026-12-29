@@ -1901,13 +1901,8 @@ def daily_sheet(report: dict) -> list[list]:
         for d in days
     ]
     rows.append([_("Total"), ""] + [t or None for t in totals] + [flt(sum(totals), 2)])
-    rows += [
-        [],
-        [
-            _(
-                "Hours as entered in the time logs (once the report is narrowed, only "
-                "those on its projects), so they add up to the Team sheet's."
-            )
-        ],
-    ]
+    note = _(
+        "Hours as entered in the time logs (once the report is narrowed, only those on its projects), so they add up to the Team sheet's."
+    )
+    rows += [[], [note]]
     return rows
