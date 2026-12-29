@@ -2096,9 +2096,7 @@ def _agent_query(user: str) -> str | None:
     if _only_own_tickets(user):
         from helpdesk.copilot import people
 
-        query += (
-            f" OR {inbox_purposes.assigned_sql(user, '`tabHD Ticket`.`name`')}"
-        )
+        query += f" OR {inbox_purposes.assigned_sql(user, '`tabHD Ticket`.`name`')}"
         if customers := people.coordinated_customers(user):
             query += f" OR {_build_in_clause('customer', customers)}"
         return query
