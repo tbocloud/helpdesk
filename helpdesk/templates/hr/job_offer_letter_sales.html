@@ -157,9 +157,9 @@ offer -#} {%- macro shown(section) -%}
       <p style="margin: 12px 0">
         I, <strong>{{ applicant|e }}</strong>, confirm that I have read,
         understood and accepted the terms and conditions of this Offer Letter
-        and agree to comply with the Company's policies, sales targets,
-        incentive structure, reporting procedures and confidentiality
-        requirements.
+        and agree to comply with the Company's policies,{% if for_sales %} sales
+        targets, incentive structure,{% endif %} reporting procedures and
+        confidentiality requirements.
       </p>
       <p><strong>Employee Name:</strong> {{ applicant|e }}</p>
       <p><strong>Signature:</strong> <span class="line"></span></p>

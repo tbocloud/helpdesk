@@ -10,12 +10,20 @@ from frappe.utils import add_days, get_datetime, get_url, now_datetime
 from helpdesk.helpdesk.doctype.hd_project_signoff.hd_project_signoff import (
     HDProjectSignoff,
 )
+from helpdesk.offer_letter_text import BUILT_IN, default_sections, layout_of
 
 PORTAL_PATH = "/job-offer"
 LINK_DAYS = 30
 
 
 class HDJobOfferLetter(Document):
+    def validate(self):
+        self.check_letter()
+
+    def check_letter(self):
+        if self.letter:
+            layout_of(self.letter)
+
     def new_link(self) -> str:
         """The applicant's link, in place of any sent before. Only its token's hash is kept."""
         token = secrets.token_urlsafe(32)
@@ -30,6 +38,19 @@ class HDJobOfferLetter(Document):
     def kept_texts(self) -> dict[str, list[dict]]:
         """HR's own text, {letter: its sections}; none for a letter in the hub's own words."""
         return frappe.parse_json(self.get("texts") or "{}")
+
+    def keep_text(self, letter: str | None):
+        """While the offer is ready or sent, hold the text of one of HR's own letters, so
+        editing that letter later doesn't change this one. Reopened, it follows it again."""
+        if not letter or letter in BUILT_IN:
+            return
+        own = self.kept_texts()
+        text = default_sections(letter)
+        if self.ready:
+            own.setdefault(letter, text)
+        elif own.get(letter) == text:
+            del own[letter]
+        self.texts = frappe.as_json(own) if own else None
 
     def keep_answer(self, answer: str, by: str | None = None):
         """`answer`: Accepted or Rejected; `by`: who marked it, none for the applicant."""

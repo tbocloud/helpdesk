@@ -6,7 +6,14 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_years, get_first_day, getdate, today
 
 from helpdesk import recruitment_emails
-from helpdesk.api import hr_actions, hr_dashboard, hr_hiring, hr_leave, hr_offer_email
+from helpdesk.api import (
+    hr_actions,
+    hr_dashboard,
+    hr_hiring,
+    hr_leave,
+    hr_offer_email,
+    hr_offer_letters,
+)
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError
 from helpdesk.team_dashboard import clear_cache
@@ -1031,6 +1038,100 @@ class TestHrDashboard(FrappeTestCase):
                 OUTSIDER,
                 lambda: hr_offer_email.save_offer_text(doc["name"], "sales", {}),
             )
+
+    def test_hr_adds_a_letter_of_their_own(self):
+        def as_hr(method, *args):
+            return run_as_user(HR, lambda: method(*args))
+
+        def letter(body="Join as {position}.", **values):
+            return {
+                "letter_name": "Test developer",
+                "based_on": "sales",
+                "used_for": "Test Dev,  test dev, Test Intern",
+                "enabled": 1,
+                "sections": [{"heading": "Work", "body": body}],
+                **values,
+            }
+
+        for refused in (
+            letter(body="Pay is {salry}."),
+            letter(body="Join as {Position}."),
+            letter(sections=[]),
+            letter(letter_name="Sales"),
+        ):
+            with self.assertRaises(frappe.ValidationError):
+                as_hr(hr_offer_letters.save_letter, refused)
+        name = as_hr(hr_offer_letters.save_letter, letter())
+        saved = as_hr(hr_offer_letters.get_letter, name)
+        self.assertEqual(saved["used_for"], "Test Dev, Test Intern")
+        self.assertTrue(saved["sections"][0]["key"])
+        with self.assertRaises(frappe.ValidationError):
+            as_hr(
+                hr_offer_letters.save_letter,
+                letter(letter_name="Another", used_for="test intern"),
+            )
+        listed = as_hr(hr_offer_letters.get_letters)
+        self.assertEqual([r["built_in"] for r in listed["letters"][:2]], [True, True])
+        self.assertIn(name, [r["name"] for r in listed["letters"]])
+
+        # an offer for its role starts on it; only whole words count
+        doc = {
+            "name": "HR-OFF-OWN",
+            "docstatus": 0,
+            "applicant_name": "Asha Rao",
+            "designation": "Senior Test Dev",
+            "company": "TBO India",
+        }
+        first = as_hr(hr_hiring.preview_job_offer, doc)
+        self.assertEqual(first["letter"], name)
+        self.assertIn("Join as Senior Test Dev.", first["html"])
+        self.assertNotIn("sales targets", first["html"])
+        other = {**doc, "designation": "Test International"}
+        self.assertEqual(
+            as_hr(hr_hiring.preview_job_offer, other)["letter"], "standard"
+        )
+
+        # marked ready, the offer keeps its text when the letter changes
+        self.crm.lead_answers["get_hr_doc"] = lambda **_kwargs: {
+            "doc": dict(doc),
+            "permissions": {"save": True},
+        }
+
+        def kept_texts():
+            return as_hr(hr_offer_email.get_offer_letter, doc["name"])["texts"]
+
+        as_hr(hr_offer_email.set_offer_ready, doc["name"], True, name)
+        self.assertEqual(kept_texts()[name][0]["body"], "Join as {position}.")
+        as_hr(hr_offer_email.set_offer_ready, doc["name"], False)
+        self.assertEqual(kept_texts(), {})
+        as_hr(hr_offer_email.set_offer_ready, doc["name"], True, name)
+        as_hr(
+            hr_offer_letters.save_letter,
+            {**saved, "sections": [{"heading": "Work", "body": "New text"}]},
+        )
+        self.assertEqual(kept_texts()[name][0]["body"], "Join as {position}.")
+        # the page someone else had open is out of date
+        with self.assertRaises(frappe.TimestampMismatchError):
+            as_hr(hr_offer_letters.save_letter, saved)
+        with self.assertRaises(frappe.ValidationError):
+            as_hr(hr_offer_letters.delete_letter, name)
+
+        # off, no new offer starts on it
+        now = as_hr(hr_offer_letters.get_letter, name)
+        as_hr(hr_offer_letters.save_letter, {**now, "enabled": 0})
+        self.assertEqual(as_hr(hr_hiring.preview_job_offer, doc)["letter"], "standard")
+        unused = as_hr(
+            hr_offer_letters.save_letter, letter(letter_name="Unused", used_for="")
+        )
+        as_hr(hr_offer_letters.delete_letter, unused)
+        self.assertFalse(frappe.db.exists("HD Offer Letter Template", unused))
+        for refused in (
+            hr_offer_letters.get_letters,
+            lambda: hr_offer_letters.save_letter(letter()),
+            lambda: hr_offer_letters.delete_letter(name),
+        ):
+            with self.assertRaises(frappe.PermissionError):
+                run_as_user(OUTSIDER, refused)
 
     def test_a_new_interview_needs_an_interviewer(self):
         self.crm.lead_answers["save_hr_doc"] = {"doctype": "Interview", "doc": {}}

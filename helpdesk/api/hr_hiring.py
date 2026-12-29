@@ -35,6 +35,8 @@ from helpdesk.offer_letter_text import (
     facts_table,
     field_value,
     filled_sections,
+    layout_of,
+    template_for,
 )
 from helpdesk.recruitment_emails import is_cancelled, round_of
 from helpdesk.utils import document_file, report_brand
@@ -112,7 +114,8 @@ def preview_job_offer(
     doc: dict | str, letter: str | None = None, texts: dict | str | None = None
 ) -> dict:
     """{letter, html, sections, placeholders}: the offer letter for the values on the page,
-    saved or not. `letter` is "sales" or "standard"; without it, the one for the offer's role.
+    saved or not. `letter` is "sales", "standard" or one of HR's own; without it, the one for
+    the offer's role.
     `texts` is HR's own text, {letter: its sections}; `sections` the hub's, and `placeholders`
     what a text can name in braces."""
     require_access()
@@ -123,7 +126,7 @@ def preview_job_offer(
         "letter": letter,
         "html": offer_letter(doc, letter, texts),
         "sections": default_sections(letter),
-        "placeholders": list(letter_values(doc, letter)),
+        "placeholders": list(letter_values(doc, layout_of(letter))),
     }
 
 
@@ -160,26 +163,39 @@ def offer_file(doc: dict, letter: str, texts: dict | None = None) -> tuple[str, 
 
 
 def letter_for(doc: dict) -> str:
-    return "sales" if is_sales_role(doc) else "standard"
+    """HR's own letter for the offer's role, else the built-in one."""
+    return template_for(doc) or ("sales" if is_sales_role(doc) else "standard")
 
 
 def offer_letter(doc: dict, letter: str, texts: dict | None = None) -> str:
     """The letter's HTML, with HR's own text for it in `texts` or else the hub's."""
     own = (texts or {}).get(letter)
-    sections = filled_sections(
+    return draw_letter(
+        doc,
+        layout_of(letter),
         default_sections(letter) if own is None else clean_sections(own),
-        letter_values(doc, letter),
+        for_sales=letter == "sales",
     )
-    return (sales_letter if letter == "sales" else standard_letter)(doc, sections)
 
 
-def letter_values(doc: dict, letter: str) -> dict[str, str]:
+def draw_letter(
+    doc: dict, layout: str, sections: list[dict], for_sales: bool = False
+) -> str:
+    """The sections in the "sales" or "standard" design. `for_sales`: the sales design's
+    acknowledgement names the sales targets and incentives too."""
+    sections = filled_sections(sections, letter_values(doc, layout))
+    if layout == "sales":
+        return sales_letter(doc, sections, for_sales)
+    return standard_letter(doc, sections)
+
+
+def letter_values(doc: dict, layout: str) -> dict[str, str]:
     """What a letter's text can name in braces, for this offer."""
-    return sales_values(doc) if letter == "sales" else standard_values(doc)
+    return sales_values(doc) if layout == "sales" else standard_values(doc)
 
 
-def sales_letter(doc: dict, sections: list[dict]) -> str:
-    """HR's offer letter for sales people."""
+def sales_letter(doc: dict, sections: list[dict], for_sales: bool) -> str:
+    """The numbered design of HR's offer letter for sales people."""
     brand = report_brand(doc.get("company"))
     headed = [s for s in sections if s["heading"]]
     for number, section in enumerate(headed, 1):
@@ -197,6 +213,7 @@ def sales_letter(doc: dict, sections: list[dict]) -> str:
             "joining": date_text(doc.get("date_of_joining")) or BLANK,
             "signatory": get_fullname(),
             "components": components(doc),
+            "for_sales": for_sales,
             "opening": sections[:start],
             "sections": sections[start:],
         },

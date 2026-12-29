@@ -80,6 +80,7 @@ def set_offer_ready(name: str, ready: bool, letter: str | None = None) -> None:
     kept.ready = cint(ready)
     if letter:
         kept.letter = letter
+    kept.keep_text(kept.letter)
     kept.save(ignore_permissions=True)
 
 
@@ -124,6 +125,8 @@ def send_offer(name: str, to: str, subject: str, message: str) -> None:
     doc, kept = submitted_offer(name)
 
     letter = kept.letter or letter_for(doc)
+    kept.ready = 1
+    kept.keep_text(letter)
     filename, content = offer_file(doc, letter, kept.kept_texts())
     attached = attach_hr_file(
         "Job Offer", filename, base64.b64encode(content).decode(), name=name
@@ -134,7 +137,7 @@ def send_offer(name: str, to: str, subject: str, message: str) -> None:
         _("View and answer the offer"),
         attachments=[{"fname": filename, "fcontent": content}],
     )
-    kept.update({"ready": 1, "letter": letter})
+    kept.letter = letter
     kept.append(
         "emails",
         {

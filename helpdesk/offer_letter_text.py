@@ -1,6 +1,7 @@
 """The text of a job offer's letter (docs/hr-dashboard.md, "Editing the letter's text"): its
 sections as HR edits them, and as the letter shows them. The words the hub starts with are in
-templates/hr/job_offer_letter_<letter>.md, a "# " line starting each section.
+templates/hr/job_offer_letter_<letter>.md, a "# " line starting each section; HR's own letters
+are HD Offer Letter Template records.
 
 A section's text is typed as a proposal's: a blank line starts a paragraph, "- " a list item,
 "## " a subheading, **two stars** bold. {position} and the like are filled from the offer; a
@@ -14,14 +15,20 @@ from frappe.utils import cint, cstr, escape_html
 from markupsafe import Markup
 
 TEXTS = "templates/hr/job_offer_letter_{0}.md"
+TEMPLATE = "HD Offer Letter Template"
+# the letters that come with the hub; any other is a template's name
+BUILT_IN = {"standard": "Standard", "sales": "Sales"}
 PLACEHOLDER = re.compile(r"\{([a-z ]+)\}")
 BOLD = re.compile(r"\*\*(.+?)\*\*")
 MAX_SECTIONS = 60
 
 
 def default_sections(letter: str) -> list[dict]:
-    """The hub's own text of a letter, "sales" or else the standard one."""
-    letter = "sales" if letter == "sales" else "standard"
+    """A letter's text before anything is changed for an offer."""
+    if letter not in BUILT_IN:
+        return clean_sections(
+            frappe.parse_json(frappe.get_cached_doc(TEMPLATE, letter).sections)
+        )
     text = frappe.read_file(
         frappe.get_app_path("helpdesk", *TEXTS.format(letter).split("/")),
         raise_not_found=True,
@@ -32,6 +39,43 @@ def default_sections(letter: str) -> list[dict]:
         heading, _sep, body = part.partition("\n")
         sections.append(section(frappe.scrub(heading), heading, body))
     return sections
+
+
+def layout_of(letter: str) -> str:
+    """The built-in letter whose design and placeholders a letter has."""
+    if letter in BUILT_IN:
+        return letter
+    return frappe.get_cached_doc(TEMPLATE, letter).based_on
+
+
+def role_words(used_for: str | None) -> list[str]:
+    """What a template is used for, one entry per comma or line, without repeats."""
+    words = [" ".join(w.split()) for w in re.split(r"[,\n]", used_for or "")]
+    first = {}
+    for word in words:
+        if word:
+            first.setdefault(word.lower(), word)
+    return list(first.values())
+
+
+def template_for(offer: dict) -> str | None:
+    """HR's own letter for the offer's designation or department. The longest words that match
+    win, so "Senior Developer" goes before "Developer"."""
+    role = f"{offer.get('designation') or ''}\n{offer.get('department') or ''}".lower()
+    rows = frappe.qb.get_query(
+        TEMPLATE,
+        fields=["name", "used_for"],
+        filters={"enabled": 1},
+        order_by="letter_name asc",
+    ).run(as_dict=True)
+    matches = [
+        (len(word), row.name)
+        for row in rows
+        for word in role_words(row.used_for)
+        # whole words, so "Intern" isn't found in "International"
+        if re.search(rf"(?<!\w){re.escape(word.lower())}s?(?!\w)", role)
+    ]
+    return max(matches, key=lambda m: m[0])[1] if matches else None
 
 
 def section(key, heading, body, enabled=1) -> dict:

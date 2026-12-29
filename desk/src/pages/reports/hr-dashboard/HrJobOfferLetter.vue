@@ -155,14 +155,23 @@
                 :disabled="!textOpen"
                 type="select"
                 :label="__('Letter')"
-                :options="LETTERS"
+                :options="letterOptions"
                 :description="
-                  __(
-                    'Set by the designation and department. You can change it.'
-                  )
+                  textOpen
+                    ? __(
+                        'Set by the designation and department. You can change it.'
+                      )
+                    : isDraft
+                    ? __('Reopen the offer to change its letter.')
+                    : __('It can\'t be changed once the offer is submitted.')
                 "
                 @update:model-value="picked = $event"
               />
+              <router-link
+                :to="{ name: 'HrLetterTemplates' }"
+                class="mt-2 inline-block rounded text-p-sm text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                >{{ __("Add or edit letters") }}</router-link
+              >
             </section>
             <section
               v-if="standardText.length"
@@ -319,7 +328,13 @@ import HrOfferEmails from "./HrOfferEmails.vue";
 import HrOfferEmployeeButton from "./HrOfferEmployeeButton.vue";
 import HrRecordForm from "./HrRecordForm.vue";
 import HrSendOfferDialog from "./HrSendOfferDialog.vue";
-import { offerLetter, type LetterSection } from "./hrOffer";
+import {
+  letterPage,
+  letterTextHint,
+  offerLetter,
+  offerLetters,
+  type LetterSection,
+} from "./hrOffer";
 import { recordRoute, stateOf } from "./hrRecord";
 import { useHrRecord } from "./useHrRecord";
 
@@ -501,10 +516,13 @@ const ANSWER_THEMES: Record<string, "green" | "red"> = {
   Rejected: "red",
   Cancelled: "red",
 };
-const LETTERS = [
-  { label: __("Standard"), value: "standard" },
-  { label: __("Sales"), value: "sales" },
-];
+const letters = offerLetters();
+/** the letters in use, and the one this offer has even when it is turned off */
+const letterOptions = computed(() =>
+  (letters.data?.letters ?? [])
+    .filter((l) => l.enabled || l.name === current.value)
+    .map((l) => ({ label: l.label, value: l.name }))
+);
 /** the letter picked by hand, else the one it was marked ready with; the hub picks by role */
 const picked = ref("");
 const chosen = computed(() => picked.value || kept.data?.letter || "");
@@ -548,12 +566,7 @@ function setText(value: LetterSection[]) {
 function resetSection(index: number) {
   setText(sections.value.map((s, i) => (i === index ? standardOf(s) ?? s : s)));
 }
-const textHint = computed(() =>
-  __(
-    "A blank line starts a paragraph; “- ” a list item; “## ” a subheading; **two stars** bold. These fill in from the offer: {0}.",
-    (letter.data?.placeholders ?? []).map((p: string) => `{${p}}`).join(", ")
-  )
-);
+const textHint = computed(() => letterTextHint(letter.data?.placeholders));
 const savingText = createResource({
   url: "helpdesk.api.hr_offer_email.save_offer_text",
   makeParams: () => ({
@@ -577,13 +590,7 @@ watchDebounced(
   (values) => values && draw(),
   { debounce: 500 }
 );
-// the PDF's margins come from its page; on screen the letter needs its own
-const page = computed(() =>
-  String(letter.data.html).replace(
-    "</head>",
-    "<style>body{padding:32px 28px;overflow-wrap:anywhere}.editing{background:#fff3c4}</style></head>"
-  )
-);
+const page = computed(() => letterPage(letter.data.html));
 
 const pane = ref<HTMLElement | null>(null);
 const { height: paneHeight } = useElementSize(pane);

@@ -420,9 +420,10 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   The letter shows whole and scrolls with the page, so none of it is cut off (owner,
   2026-12-28). Only one over twice the page's height (Sales) scrolls in a box of its own, or
   it couldn't stay beside the fields.
-  There are two letters, **Sales** and **Standard**: the page starts on Sales for a designation
-  or department with "sales" or "business development" in it (`hr_actions.is_sales_role`), and
-  the **Letter** field picks the other. The pick isn't saved on the offer.
+  The page starts on the letter for the offer's role (`hr_hiring.letter_for`): one of HR's own
+  whose **Used for** words are in the designation or department, else **Sales** for "sales" or
+  "business development" (`hr_actions.is_sales_role`), else **Standard**. The **Letter** field
+  picks another while the offer is an open draft, and says why when it can't.
   The Sales letter (`helpdesk/templates/hr/job_offer_letter_sales.html`, asked for on 2026-12-27)
   is HR's own, on the hub's default Letter Head on every page. Its numbered clauses, among them
   the working hours, the leave and the incentive amounts, start as `job_offer_letter_sales.md`
@@ -449,6 +450,29 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   HD Job Offer Letter `texts`), only where it differs from the standard text; the PDF and the
   email use it. It locks with the offer: ready to send, or sent. The letter's header, signatures,
   the Sales letter's acknowledgement and salary table aren't edited here.
+
+#### HR's own letters
+
+Asked for on 2026-12-28. **HR → Recruitment → Offer letters** (`/hr/offer-letters`,
+`HrLetterTemplates.vue`) lists the letters: the two built in, then HR's own (**HD Offer Letter
+Template**). **New letter** starts from Standard and **Copy** from any letter
+(`HrLetterTemplate.vue`): its name, what it is **used for**, whether it is **in use**, and its
+sections, edited as on an offer, beside a preview with example details
+(`helpdesk/api/hr_offer_letters.py`).
+
+- A letter keeps the design and the `{placeholders}` of the built-in one it came from
+  (`based_on`), which can't change later. One with the Sales design leaves the sales targets and
+  incentives out of the acknowledgement. The built-in letters aren't edited here.
+- **Used for** is words, separated by commas, matched whole in the designation or department, so
+  "Intern" isn't found in "International"; the longest match wins. HR's letters go before the
+  built-in rule, and two in use can't have the same words. They are words rather than links as
+  designations are the ERP site's.
+- Saving refuses a `{placeholder}` the letter can't fill in, as it would print as typed.
+- Marking an offer ready, or sending it, holds the letter's text on the offer
+  (`HDJobOfferLetter.keep_text`), so editing the letter later doesn't change that offer.
+  Reopening it lets it follow the letter again.
+- One an offer uses can't be deleted, only turned off. Who may create, edit and delete follows
+  the company role's ticks for "Hire, work, grow, pay and exit".
 
 #### Sending the offer
 
