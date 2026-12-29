@@ -8117,6 +8117,23 @@ def render_deck(deck, title: str = "Report") -> str:
     )
 
 
+def render_project_deck(report: dict) -> str:
+    """The Project Head report's slides (helpdesk.project_report_deck) as the HTML its PDF
+    is made from, without the letterhead."""
+    from helpdesk import project_report_deck
+    from helpdesk.api.project_report import report_title
+
+    return frappe.render_template(
+        project_report_deck.TEMPLATE,
+        {
+            **project_report_deck.deck_context(report, report_title(report)),
+            "brand": {"letter_head": None},
+            "generated_by": "Ada",
+            "generated_on": "today",
+        },
+    )
+
+
 def make_finance_report(**summary) -> dict:
     """What TBO Smart's hub_reports.get_finance_report answers for one month: one client
     owing 1,000 (400 of it 90+ days overdue), one paid and one overdue invoice, one Ordered
@@ -8808,10 +8825,13 @@ def make_hrms_recruitment_rows(
     }
 
 
-def make_project_finance(hub_project: str, amount: float, paid: float, due) -> dict:
+def make_project_finance(
+    hub_project: str, amount: float, paid: float, due, terms: list[tuple] = ()
+) -> dict:
     """What TBO Smart's hub_reports.get_project_finance answers: `hub_project` is a Fixed
     project worth `amount` with one invoice for all of it, `paid` of it received and the
-    rest due on `due` (an overdue invoice when `due` is past)."""
+    rest due on `due` (an overdue invoice when `due` is past); `terms` are its quotation's
+    payment terms, (name, % of the amount)."""
     from frappe.utils import getdate, nowdate
 
     owed = amount - paid
@@ -8830,6 +8850,10 @@ def make_project_finance(hub_project: str, amount: float, paid: float, due) -> d
                 "outstanding": owed,
                 "overdue": overdue,
                 "next_due": str(due) if owed else None,
+                "terms": [
+                    {"term": term, "portion": share, "amount": amount * share / 100}
+                    for term, share in terms
+                ],
                 "invoices": [
                     {
                         "name": "ACC-SINV-PROJECT-1",

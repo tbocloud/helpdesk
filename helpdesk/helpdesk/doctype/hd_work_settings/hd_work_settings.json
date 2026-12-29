@@ -25,7 +25,10 @@
 		"amc_reminder_subject",
 		"amc_reminder_body",
 		"status_report_section",
-		"status_report_recipients"
+		"status_report_recipients",
+		"project_report_section",
+		"attention_overdue_tasks",
+		"attention_over_estimate_pct"
 	],
 	"fields": [
 		{
@@ -168,12 +171,33 @@
 			"label": "Project Status Report Recipients",
 			"options": "HD Status Report Recipient",
 			"description": "Get the report every Friday at 17:00. Left empty: the System Managers and the project coordinators."
+		},
+		{
+			"fieldname": "project_report_section",
+			"fieldtype": "Section Break",
+			"label": "Project Report"
+		},
+		{
+			"fieldname": "attention_overdue_tasks",
+			"fieldtype": "Int",
+			"label": "Needs Attention From (Overdue Tasks)",
+			"default": "3",
+			"non_negative": 1,
+			"description": "An open project with this many overdue tasks needs attention in the Project report."
+		},
+		{
+			"fieldname": "attention_over_estimate_pct",
+			"fieldtype": "Int",
+			"label": "Needs Attention From (% Over Estimated Hours)",
+			"default": "25",
+			"non_negative": 1,
+			"description": "An open project this far over its estimated hours needs attention in the Project report."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-27 13:00:00.000000",
+	"modified": "2026-12-29 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Work Settings",

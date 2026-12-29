@@ -4,6 +4,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_months, get_first_day, get_last_day, today
 
+from helpdesk import project_report_rules as rules
 from helpdesk.api import project_report
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.team_dashboard import clear_cache
@@ -20,7 +21,7 @@ from helpdesk.test_utils import (
     make_project_finance,
     make_support_contract,
     make_timesheet,
-    render_deck,
+    render_project_deck,
     run_as_user,
 )
 from helpdesk.work_hours import max_hours
@@ -92,6 +93,16 @@ class TestProjectReport(FrappeTestCase):
             ),
         )
 
+    def download(self, **filters):
+        """The report as the PDF and the Excel file get it."""
+        return run_as_user(
+            HEAD,
+            lambda: project_report.build(
+                project_report.read_filters(str(self.first), str(self.last), **filters),
+                downloads=True,
+            ),
+        )
+
     def row(self, report, project):
         return next(r for r in report["projects"] if r["project"] == project)
 
@@ -134,7 +145,7 @@ class TestProjectReport(FrappeTestCase):
         self.assertEqual(self.row(report, delayed)["days_late"], 3)
         self.assertEqual(
             report["summary"]["total"],
-            sum(report["summary"][s] for s in project_report.STATES),
+            sum(report["summary"][s] for s in rules.STATES),
         )
 
     def test_a_projects_progress_hours_and_why_it_needs_attention(self):
@@ -192,7 +203,11 @@ class TestProjectReport(FrappeTestCase):
         project = self.project("PR Paid", end=add_days(today(), 30))
         unbilled = self.project("PR Unbilled", end=add_days(today(), 30))
         self.crm.lead_answers["get_project_finance"] = make_project_finance(
-            project, 10000, 4000, add_days(today(), -10)
+            project,
+            10000,
+            4000,
+            add_days(today(), -10),
+            terms=[("Advance", 40), ("Go-live", 60)],
         )
         report = self.report()
         # no quotation or invoice: its money reads "—", not 0
@@ -206,12 +221,18 @@ class TestProjectReport(FrappeTestCase):
             (row["amount"], row["received"], row["outstanding"], row["overdue_amount"]),
             (10000, 4000, 6000, 6000),
         )
-        # 4,000 of 10,000 received, the rest invoiced and overdue
-        self.assertEqual(row["payment_status"], "partly_paid")
-        self.assertEqual((row["to_invoice"], row["pending_amount"]), (0, 6000))
+        # 4,000 of 10,000 received, just its first term; the rest invoiced and overdue
+        self.assertEqual(row["payment_status"], "advance")
         self.assertEqual(
-            (report["summary"]["fully_paid"], report["summary"]["pending_payments"]),
-            (0, 1),
+            [(t["received"], t["overdue"], t["state"]) for t in row["terms"]],
+            [(4000, 0, "received"), (0, 6000, "overdue")],
+        )
+        self.assertEqual((row["to_invoice"], row["pending_amount"]), (0, 6000))
+        pay = report["payments"]
+        self.assertEqual((pay["linked"], pay["fully"], pay["advance_only"]), (1, 0, 1))
+        self.assertEqual(
+            pay["amount"],
+            pay["received"] + pay["overdue"] + pay["due"] + pay["not_due"],
         )
         self.assertTrue(any("overdue" in reason for reason in row["attention"]))
         self.assertEqual(report["summary"]["overdue_payments"], 1)
@@ -270,15 +291,7 @@ class TestProjectReport(FrappeTestCase):
     def test_the_downloads_carry_the_daily_hours(self):
         project = self.project("PR Daily", end=add_days(today(), 30))
         self.work(project)
-        report = run_as_user(
-            HEAD,
-            lambda: project_report.build(
-                project_report.read_filters(
-                    str(self.first), str(self.last), None, None, None, None, None
-                ),
-                daily=True,
-            ),
-        )
+        report = self.download()
         self.assertEqual(report["daily_hours"][WORKER], {str(self.days[0]): 6})
         sheet = dict(project_report.excel_sheets(report))["Daily hours"]
         days = (self.last - self.first).days + 1
@@ -286,8 +299,16 @@ class TestProjectReport(FrappeTestCase):
         wafa = next(r for r in sheet if r[0] == "Wafa Worker")
         self.assertEqual(wafa[-1], 6)
         self.assertEqual(wafa[2 + (self.days[0] - self.first).days], 6)
-        html = render_deck(project_report.project_deck(report), "Project Head report")
-        self.assertIn("Daily logged hours", html)
+        html = render_project_deck(report)
+        self.assertIn("Team contribution", html)
+        # a range that is over says which day its figures are from
+        self.assertIn("tasks and hours as", html)
+
+    def test_a_deck_without_tasks_does_not_call_them_done(self):
+        project = self.project("PR No Tasks", end=add_days(today(), 30))
+        html = render_project_deck(self.download(project=project))
+        self.assertIn("No tasks in this report.", html)
+        self.assertNotIn("Every task in this report is done.", html)
 
     def test_a_backwards_or_too_long_range_is_refused(self):
         with self.assertRaises(frappe.ValidationError):
@@ -303,18 +324,128 @@ class TestProjectReport(FrappeTestCase):
                 ),
             )
 
-    def test_the_insights_are_cards_whose_rows_open_lists(self):
-        project = self.project("PR Insights", end=add_days(today(), -2))
-        self.work(project)
-        report = self.report()
-        self.assertEqual(
-            [card["key"] for card in report["insights"]],
-            ["projects", "team", "progress"],
+    def test_the_decisions_name_the_projects_and_people_behind_them(self):
+        finished = self.project("PR Finished late", end=add_days(today(), -2))
+        make_done_task(finished, "All done", WORKER, self.days[0])
+        report = self.report(project=finished)
+        decisions = {d["key"]: d for d in report["decisions"]}
+        self.assertEqual(decisions["finished"]["projects"], [finished])
+        self.assertEqual(decisions["no_lead"]["projects"], [finished])
+        led = self.report(project=self.project("PR Led", lead=LEAD))
+        self.assertNotIn("no_lead", [d["key"] for d in led["decisions"]])
+
+    def test_every_view_of_the_hours_adds_up_to_the_same_total(self):
+        project = self.project("PR Hours", end=add_days(today(), 30))
+        day = self.days[0]
+        # more in a day than the work day: every hour counts, everywhere
+        run_as_user(
+            WORKER,
+            lambda: (
+                make_timesheet(project, 7, f"{day} 08:00:00"),
+                make_timesheet(project, 5.5, f"{day} 15:30:00"),
+            ),
         )
-        attention = report["insights"][0]["rows"][0]
-        self.assertEqual(attention["drill"], "attention")
-        self.assertEqual(attention["tone"], "danger")
-        self.assertTrue(all(r["drill"] for c in report["insights"] for r in c["rows"]))
+        report = self.report(project=project)
+        entries = run_as_user(
+            HEAD,
+            lambda: project_report.get_time_entries(
+                str(self.first), str(self.last), project=project, member=WORKER
+            ),
+        )
+        totals = {
+            "summary": report["summary"]["range_hours"],
+            "project": self.row(report, project)["range_hours"],
+            "types": sum(g["range_hours"] for g in report["by_type"]),
+            "leads": sum(g["range_hours"] for g in report["by_lead"]),
+            "people": sum(p["hours"] for p in report["people"]),
+            "matrix": report["timesheets"]["total"],
+            "days": sum(report["daily_hours"][WORKER].values()),
+            "entries": sum(e["hours"] for e in entries),
+        }
+        self.assertEqual(totals, dict.fromkeys(totals, 12.5))
+
+    def test_time_entries_only_of_projects_you_can_see(self):
+        other = self.project("PR Not Lina's")
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(LEAD, lambda: project_report.get_time_entries(project=other))
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, project_report.get_time_entries)
+
+    def test_ongoing_test_and_typed_projects(self):
+        ongoing = self.project("PR Ongoing")
+        no_date = self.project("PR No end date")
+        test = self.project("PR Test portal")
+        frappe.db.set_value("Project", ongoing, "ongoing", 1)
+        frappe.db.set_value("Project", test, "exclude_from_reports", 1)
+        frappe.db.set_value("Project", no_date, "project_type", "Internal")
+        run_as_user(WORKER, lambda: make_timesheet(test, 3, f"{self.days[0]} 10:00:00"))
+        report = self.report()
+        names = [r["project"] for r in report["projects"]]
+        self.assertNotIn(test, names)
+        self.assertNotIn(test, [r["project"] for r in report["timesheets"]["rows"]])
+        self.assertTrue(self.row(report, ongoing)["ongoing"])
+        internal = self.report(project_type="Internal")
+        names = [r["project"] for r in internal["projects"]]
+        self.assertIn(no_date, names)
+        self.assertNotIn(ongoing, names)
+        # an ongoing project isn't missing its end date
+        self.assertEqual(self.report(project=ongoing)["summary"]["no_end_date"], 0)
+        self.assertEqual(self.report(project=no_date)["summary"]["no_end_date"], 1)
+
+    def test_an_ongoing_project_has_no_end_date_and_dates_are_in_order(self):
+        doc = make_project("PR Dates")
+        doc.update({"expected_end_date": add_days(today(), 5), "ongoing": 1})
+        doc.save(ignore_permissions=True)
+        self.assertIsNone(doc.expected_end_date)
+        doc.uat_start_date = today()
+        doc.uat_planned_signoff = add_days(today(), -1)
+        with self.assertRaises(frappe.ValidationError):
+            doc.save(ignore_permissions=True)
+
+    def test_the_delivery_tracker(self):
+        project = self.project("PR Delivery", end=add_days(today(), 30))
+        frappe.db.set_value(
+            "Project",
+            project,
+            {
+                "expected_start_date": add_days(today(), -40),
+                "uat_start_date": add_days(today(), -10),
+                "uat_planned_signoff": add_days(today(), -4),
+                "planned_go_live": add_days(today(), 6),
+            },
+        )
+        row = self.row(self.report(project=project), project)
+        d = row["delivery"]
+        self.assertEqual(d["phase"], "uat")
+        # built until the day before UAT: 30 days, both ends counted
+        self.assertEqual(d["implementation_days"], 30)
+        self.assertEqual((d["uat_days_late"], d["go_live_days_late"]), (4, -6))
+        self.assertEqual(
+            [bar["kind"] for bar in row["timeline"]],
+            ["implementation", "uat", "go_live"],
+        )
+        # not signed off yet: UAT runs on to today
+        self.assertEqual(row["timeline"][1]["to"], today())
+
+    def test_a_done_share_is_rounded_down(self):
+        self.assertEqual(rules.done_pct(216, 217), 99)
+        self.assertEqual(rules.done_pct(3, 3), 100)
+        self.assertIsNone(rules.done_pct(0, 0))
+
+    def test_an_open_task_without_a_due_date_has_its_own_group(self):
+        groups = [rules.due_group(left) for left in (-1, 0, 7, 8, None)]
+        self.assertEqual(groups, ["overdue", "today", "week", "later", "none"])
+
+    def test_the_attention_limits_come_from_the_settings(self):
+        project = self.project("PR Limits", end=add_days(today(), 30))
+        self.work(project)
+        settings = frappe.get_doc("HD Work Settings")
+        settings.update(
+            {"attention_overdue_tasks": 1, "attention_over_estimate_pct": 200}
+        )
+        settings.save(ignore_permissions=True)
+        reasons = self.row(self.report(), project)["attention"]
+        self.assertEqual(reasons, ["1 overdue tasks"])
 
     def test_the_amc_overview(self):
         customer = "PR AMC Client"
@@ -351,9 +482,14 @@ class TestProjectReport(FrappeTestCase):
         frappe.db.set_value("Project", by_hand, "amc_status", "Under AMC")
         # a completed project still needs attention once its AMC has expired
         frappe.db.set_value("Project", ended, "status", "Completed")
-        report = self.report(customer=customer)
+        report = self.download(customer=customer)
         s = report["summary"]
-        self.assertEqual((s["under_amc"], s["active_amc"], s["amc_expired"]), (2, 1, 1))
+        self.assertEqual((s["under_amc"], s["active_amc"], s["amc_expired"]), (3, 1, 1))
+        groups = {g["key"]: g["count"] for g in report["amc"]}
+        self.assertEqual(
+            groups,
+            {"active": 1, "in_90": 0, "in_60": 0, "in_30": 0, "expired": 1, "none": 1},
+        )
         currency = frappe.db.get_default("currency")
         self.assertEqual(s["amc_revenue"], [{"currency": currency, "amount": 190000}])
         self.assertEqual(s["attention"], 1)
@@ -371,35 +507,46 @@ class TestProjectReport(FrappeTestCase):
         self.assertTrue(self.row(report, running)["amc"]["running"])
         self.assertIsNone(self.row(report, by_hand)["amc"])
         # the PDF's AMC slides: each project's latest contract
-        html = render_deck(project_report.project_deck(report), "Project Head report")
-        for text in ("AMC overview", "AMC-wise details", "Ended AMC", "Running AMC"):
+        html = render_project_deck(report)
+        for text in (
+            "AMC overview",
+            "AMC contract list",
+            "PR AMC ended",
+            "Renew or close",
+        ):
             self.assertIn(text, html)
-        self.assertNotIn("First AMC", html)
         amc_sheet = dict(project_report.excel_sheets(report))["AMC"]
         self.assertEqual(len(amc_sheet), 4)
 
     def test_the_downloads(self):
         project = self.project("PR Download", end=add_days(today(), 30))
         self.work(project)
-        report = self.report()
+        report = self.download()
         sheets = project_report.excel_sheets(report)
         self.assertEqual(
             [name for name, _rows in sheets],
             [
                 "Summary",
                 "Projects",
-                "Time per person",
+                "Project types",
+                "Project leads",
+                "Project members",
+                "Delivery",
+                "Open tasks",
                 "Payments",
+                "Payment terms",
                 "AMC",
                 "Team",
+                "Timesheets",
+                "Time entries",
                 "Daily hours",
                 "Workload",
-                "Insights",
+                "Decisions",
                 "Tasks in range",
             ],
         )
         self.assertTrue(project_report.workbook(sheets).startswith(b"PK"))
-        html = render_deck(project_report.project_deck(report), "Project Head report")
-        for heading in ("Overall project summary", "Management insights"):
+        html = render_project_deck(report)
+        for heading in ("Projects by status", "Management insights"):
             self.assertIn(heading, html)
         self.assertIn("PR Download", html)

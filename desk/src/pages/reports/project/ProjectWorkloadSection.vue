@@ -2,12 +2,12 @@
   <section class="flex flex-col gap-3" :aria-labelledby="headingId">
     <div class="flex flex-col gap-1">
       <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ __("6. Team workload & contribution") }}
+        {{ __("Team workload & contribution") }}
       </h2>
       <p class="text-p-sm text-ink-gray-6">
         {{
           __(
-            "Excessive workload: one and a half times the team's average tasks, or more hours than available. Room for more: half the average or less, or time logged with no task due."
+            "By the tasks still open. Too much work: one and a half times the team's average open tasks, or more hours than available. Room for more: half the average or less; project leads are left out."
           )
         }}
       </p>
@@ -61,7 +61,7 @@
         <p class="flex items-center gap-4 text-xs text-ink-gray-6">
           <span class="flex items-center gap-1.5">
             <span class="size-2.5 rounded-sm bg-brand" aria-hidden="true" />
-            {{ __("Tasks due") }}
+            {{ __("Open tasks") }}
           </span>
           <span class="flex items-center gap-1.5">
             <span
@@ -90,11 +90,11 @@
             <span class="flex items-center gap-2">
               <span
                 class="block h-2 rounded-sm bg-brand"
-                :style="{ width: share(p.assigned, maxTasks) }"
+                :style="{ width: share(p.pending, maxTasks) }"
                 aria-hidden="true"
               />
               <span class="font-mono tabular-nums text-ink-gray-7">{{
-                __("{0} tasks", String(p.assigned))
+                __("{0} open", String(p.pending))
               }}</span>
             </span>
             <span class="flex items-center gap-2">
@@ -104,13 +104,15 @@
                 aria-hidden="true"
               />
               <span class="font-mono tabular-nums text-ink-gray-7">{{
-                __("{0} h", String(p.hours))
+                __("{0} h", hoursText(p.hours))
               }}</span>
             </span>
           </span>
         </li>
       </ul>
     </section>
+
+    <ContributionGrid :report="report" @drill="(user) => emit('drill', user)" />
   </section>
 </template>
 
@@ -118,7 +120,8 @@
 import { INK, type Tone } from "@/components/tone";
 import { __ } from "@/translation";
 import { computed, useId } from "vue";
-import type { ProjectReport, TeamRow } from "./projectReport";
+import ContributionGrid from "./ContributionGrid.vue";
+import { hoursText, type ProjectReport, type TeamRow } from "./projectReport";
 
 const props = defineProps<{ report: ProjectReport }>();
 const emit = defineEmits<{ drill: [user: string] }>();
@@ -132,8 +135,8 @@ const pick = (users: string[]) =>
 
 const groups = computed(() => {
   const w = props.report.workload;
-  const hours = (p: TeamRow) => __("{0} h", String(p.hours));
-  const tasks = (p: TeamRow) => __("{0} tasks", String(p.assigned));
+  const hours = (p: TeamRow) => __("{0} h", hoursText(p.hours));
+  const tasks = (p: TeamRow) => __("{0} open", String(p.pending));
   const list: {
     key: string;
     title: string;
@@ -161,7 +164,7 @@ const groups = computed(() => {
     },
     {
       key: "overloaded",
-      title: __("Excessive workload"),
+      title: __("Too much work"),
       people: pick(w.overloaded),
       figure: tasks,
       tone: "warning",
@@ -185,11 +188,11 @@ const groups = computed(() => {
 
 const ranked = computed(() =>
   [...props.report.people]
-    .filter((p) => p.assigned || p.hours)
-    .sort((a, b) => b.assigned - a.assigned || b.hours - a.hours)
+    .filter((p) => p.pending || p.hours)
+    .sort((a, b) => b.pending - a.pending || b.hours - a.hours)
 );
 const maxTasks = computed(() =>
-  Math.max(1, ...ranked.value.map((p) => p.assigned))
+  Math.max(1, ...ranked.value.map((p) => p.pending))
 );
 const maxHours = computed(() =>
   Math.max(1, ...ranked.value.map((p) => p.hours))

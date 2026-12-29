@@ -1,0 +1,149 @@
+{% extends "helpdesk/templates/slides/base.html" %}
+{% import "helpdesk/templates/slides/macros.html" as s with context %}
+{# the Project Head report's slides (helpdesk/project_report_deck.py): every block has its
+   place on the 1280 x 720 page worked out there, so cards, charts and tables line up #}
+
+{% block style %}
+<style>
+  .slide.placed { padding: 0; }
+  .slide.placed .head { position: absolute; left: 52px; top: 36px; width: 1156px; margin: 0; height: 76px; padding-left: 15px; border-left-width: 5px; }
+  .slide.placed .head > * { white-space: nowrap; }
+  .slide.placed .head h2 { font-size: 29px; margin-top: 3px; }
+  .slide.placed .head p { font-size: 13px; margin-top: 4px; }
+  .slide.placed .eyebrow { font-size: 12px; letter-spacing: 0.08em; }
+  .at { position: absolute; box-sizing: border-box; }
+  .one { overflow: hidden; padding-right: 3px; white-space: nowrap; text-overflow: ellipsis; }
+  .plate h3 { position: absolute; left: 17px; right: 17px; top: 14px; margin: 0; white-space: nowrap; font-size: 12px; line-height: 16px; letter-spacing: 0.04em; color: #475569; }
+  .plate svg { position: absolute; left: 0; top: 0; }
+  .keys { position: absolute; left: 17px; top: 33px; font-size: 12px; line-height: 16px; color: #475569; white-space: nowrap; }
+  .keys span.key { margin: 0 15px 0 0; font-size: 12px; }
+  .keys i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; vertical-align: -1px; }
+  .plate .label { position: absolute; left: 14px; right: 10px; top: 13px; font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.04em; color: #475569; }
+  .plate .value { position: absolute; left: 14px; right: 10px; top: 31px; line-height: 32px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .plate .sub { position: absolute; left: 14px; right: 10px; top: 64px; font-size: 12px; line-height: 16px; color: #64748b; }
+  .plate.wide .label { top: 2px; line-height: 58px; right: 70px; }
+  .plate.wide .value { top: 2px; line-height: 58px; text-align: right; right: 16px; }
+  .group-label { font-size: 13px; line-height: 16px; font-weight: 700; color: #1e3a5f; }
+  .remark { background: #ffffff; border-radius: 8px; }
+  .remark .edge { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; border-radius: 8px 0 0 8px; }
+  .remark .said { position: absolute; left: 18px; right: 14px; top: 10px; font-size: 13px; line-height: 18px; color: #334155; }
+  table.grid { position: absolute; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+  table.grid th { color: #ffffff; font-size: 11px; line-height: 13px; font-weight: 700; padding: 0 7px; text-align: left; vertical-align: middle; }
+  table.grid td { font-size: 12px; line-height: 14px; padding: 0 7px; vertical-align: middle; color: #0f172a; font-variant-numeric: tabular-nums; }
+  table.grid th.r, table.grid td.r { text-align: right; }
+  table.grid th.c, table.grid td.c { text-align: center; }
+  table.grid .one { margin-right: -3px; }
+  table.grid td.r .one, table.grid td.c .one { padding-right: 0; margin-right: 0; }
+  table.grid tr.total td { font-weight: 700; }
+  svg.ground { position: absolute; }
+  table.grid td.heat { padding: 2px 5px; }
+  table.grid td.heat div { border-radius: 4px; text-align: center; }
+  .two { overflow: hidden; max-height: 28px; }
+  .bar { display: inline-block; width: 52px; height: 8px; border-radius: 4px; background: #e8edf4; vertical-align: 0; margin-right: 7px; }
+  .bar b { display: block; height: 8px; border-radius: 4px; }
+  .badge { display: inline-block; padding: 0 7px; border: 1px solid; border-radius: 4px; font-size: 11px; line-height: 17px; font-weight: 700; white-space: nowrap; }
+  .slide.front { background: #ffffff; }
+  .front .band { position: absolute; left: 0; width: 1280px; overflow: hidden; }
+  .front .band img { display: block; width: 1280px !important; height: auto !important; }
+  .front .band div { text-align: left !important; }
+  .front h1 { font-size: 31px; line-height: 36px; margin: 0; }
+  .front .stamp { font-size: 13px; line-height: 19px; color: #64748b; text-align: right; }
+</style>
+{% endblock %}
+
+{% macro cell(c, col, height) -%}
+{% if c.heat %}<div style="background: {{ c.heat }}; color: {{ c.color }}; line-height: {{ height - 5 }}px">{{ c.text|e }}</div>
+{% else %}<div class="{{ 'two' if c.wrap else 'one' }}" style="{% if c.color %}color: {{ c.color }};{% endif %}{% if c.bold %}font-weight: 700;{% endif %}{% if c.lines %}max-height: none; line-height: 16px;{% endif %}">
+  {%- if c.bar is not none %}<span class="bar"><b style="width: {{ c.bar }}%; background: {{ c.bar_color }}"></b></span>{% endif -%}
+  {%- if c.badge %}<span class="badge" style="color: {{ c.badge.color }}; background: {{ c.badge.fill }}; border-color: {{ c.badge.edge }}">{{ c.badge.text|e }}</span>{% if c.text %} {% endif %}{% endif -%}
+  {{ c.text|e }}</div>{% endif %}
+{%- endmacro %}
+
+{% macro shapes(items) -%}
+    {% for p in items %}
+    {% if p.kind == "rect" %}<rect x="{{ p.x }}" y="{{ p.y }}" width="{{ p.w }}" height="{{ p.h }}" rx="{{ p.r }}" fill="{{ p.fill }}" fill-opacity="{{ p.o }}" />
+    {% elif p.kind == "circle" %}<circle cx="{{ p.x }}" cy="{{ p.y }}" r="{{ p.r }}" fill="{{ p.fill }}" stroke="{{ p.stroke }}" stroke-width="{{ p.width }}" />
+    {% else %}<path d="{{ p.d }}" fill="{{ p.fill }}" stroke="{{ p.stroke }}" stroke-width="{{ p.width }}" />{% endif %}
+    {% endfor %}
+{%- endmacro %}
+
+{# a card's ground: white (the cover's: light) with rounded corners and a coloured top edge.
+   Drawn, since this WebKit leaves specks where a bordered box's corners are rounded #}
+{% macro plate(b, fill) -%}
+<path d="M0 10A10 10 0 0 1 10 0H{{ b.w - 10 }}A10 10 0 0 1 {{ b.w }} 10V{{ b.h - 10 }}A10 10 0 0 1 {{ b.w - 10 }} {{ b.h }}H10A10 10 0 0 1 0 {{ b.h - 10 }}Z" fill="{{ fill }}" />
+<path d="M0 10A10 10 0 0 1 10 0H{{ b.w - 10 }}A10 10 0 0 1 {{ b.w }} 10A10 7 0 0 0 {{ b.w - 10 }} 3H10A10 7 0 0 0 0 10Z" fill="{{ b.color }}" />
+{%- endmacro %}
+
+{% macro block(b, fill="#ffffff") -%}
+{% if b.kind == "tile" %}
+<div class="at plate{% if b.wide %} wide{% endif %}" style="left: {{ b.x }}px; top: {{ b.y }}px; width: {{ b.w }}px; height: {{ b.h }}px">
+  <svg width="{{ b.w }}" height="{{ b.h }}">{{ plate(b, fill) }}</svg>
+  <div class="label one">{{ b.label|e }}</div>
+  <div class="value one" style="color: {{ b.color }}; font-size: {{ b.size }}px">{{ b.value|e }}</div>
+  {% if b.sub %}<div class="sub one">{{ b.sub|e }}</div>{% endif %}
+</div>
+{% elif b.kind == "panel" %}
+<div class="at plate" style="left: {{ b.x }}px; top: {{ b.y }}px; width: {{ b.w }}px; height: {{ b.h }}px">
+  <svg width="{{ b.w }}" height="{{ b.h }}" viewBox="0 0 {{ b.w }} {{ b.h }}">
+    {{ plate(b, fill) }}
+    {{ shapes(b.shapes) }}
+  </svg>
+  <h3>{{ b.title|e }}</h3>
+  {% if b.legend %}<div class="keys">{% for label, color in b.legend %}<span class="key"><i style="background: {{ color }}"></i>{{ label|e }}</span>{% endfor %}</div>{% endif %}
+  {% for t in b.texts %}
+  <div class="at one" style="left: {{ t.x }}px; top: {{ t.y }}px; width: {{ t.w }}px; height: {{ t.h }}px; line-height: {{ t.line or t.h }}px; text-align: {{ t.align }}; font-size: {{ t.size }}px; color: {{ t.color }};{% if t.bold %} font-weight: 700;{% endif %}{% if t.line %} white-space: normal;{% endif %}">{{ t.text|e }}</div>
+  {% endfor %}
+</div>
+{% elif b.kind == "table" %}
+<svg class="ground" style="left: {{ b.x }}px; top: {{ b.y }}px" width="{{ b.w }}" height="{{ b.h }}" viewBox="0 0 {{ b.w }} {{ b.h }}">{{ shapes(b.shapes) }}</svg>
+<table class="grid" style="left: {{ b.x }}px; top: {{ b.y }}px; width: {{ b.w }}px">
+  <colgroup>{% for c in b.cols %}<col style="width: {{ c.w }}px" />{% endfor %}</colgroup>
+  <tr style="height: {{ b.head_h }}px">{% for c in b.cols %}<th class="{{ c.align }}">{{ c.label|e }}</th>{% endfor %}</tr>
+  {% for r in b.rows %}
+  <tr class="{{ 'total' if r.total else '' }}" style="height: {{ r.h }}px">
+    {% for c in r.cells %}<td class="{{ b.cols[loop.index0].align }}{{ ' heat' if c.heat else '' }}">{{ cell(c, b.cols[loop.index0], r.h) }}</td>{% endfor %}
+  </tr>
+  {% endfor %}
+</table>
+{% elif b.kind == "remark" %}
+<div class="at remark" style="left: {{ b.x }}px; top: {{ b.y }}px; width: {{ b.w }}px; height: {{ b.h }}px">
+  <div class="edge" style="background: {{ b.color }}"></div>
+  <div class="said">{% if b.title %}<b>{{ b.title|e }}</b>{% if b.stacked %}<br />{% else %} {% endif %}{% endif %}{{ b.text|e }}</div>
+</div>
+{% else %}
+<div class="at one {{ b.cls }}" style="left: {{ b.x }}px; top: {{ b.y }}px; width: {{ b.w }}px">{{ b.text|e }}</div>
+{% endif %}
+{%- endmacro %}
+
+{% block slides %}
+{% for slide in slides %}
+{% if slide.kind == "title" %}
+{{ s.cover(slide.eyebrow, slide.title, slide.note) }}
+{% elif slide.kind == "front" %}
+{% set lettered = brand and brand.letter_head %}
+<div class="slide placed front">
+  <div class="band" style="top: 0; height: 156px{% if not lettered %}; background: #17657f{% endif %}">{% if lettered %}{{ brand.letter_head }}{% endif %}</div>
+  {# before the cards: a footer picture with an empty top may reach behind them. Not cropped:
+     this WebKit drops a picture that reaches past the page #}
+  {% if lettered and brand.letter_head_footer %}<div class="band" style="bottom: 0">{{ brand.letter_head_footer }}</div>
+  {% else %}<div class="band" style="bottom: 0; height: 137px; background: #17657f"></div>{% endif %}
+  <div class="at eyebrow" style="left: 52px; top: 169px">{{ slide.eyebrow|e }}</div>
+  <h1 class="at" style="left: 52px; top: 186px">{{ slide.title|e }}</h1>
+  <div class="at stamp" style="right: 52px; top: 184px; width: 500px">{{ slide.note|e }}<br />{{ _("Prepared by {0}").format(generated_by)|e }}</div>
+  {% for b in slide.blocks %}{{ block(b, "#f1f5f9") }}{% endfor %}
+</div>
+{% else %}
+<div class="slide placed">
+  <div class="head">
+    <div class="eyebrow">{{ slide.eyebrow|e }}</div>
+    <h2>{{ slide.title|e }}</h2>
+    {% if slide.note %}<p>{{ slide.note|e }}</p>{% endif %}
+  </div>
+  {% for b in slide.blocks %}{{ block(b) }}{% endfor %}
+  <div class="foot">
+    <table><tr><td>{{ foot|e }}</td><td class="num"><span class="page"></span></td></tr></table>
+  </div>
+</div>
+{% endif %}
+{% endfor %}
+{% endblock %}

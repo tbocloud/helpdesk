@@ -24,6 +24,7 @@ from helpdesk.api.dm_report import (
 )
 from helpdesk.company_roles import ticked, ticked_company
 from helpdesk.integrations.crm.leads import LeadsError
+from helpdesk.project_report_rules import OPEN_STATES
 from helpdesk.tasky.permissions import is_tasky_admin
 
 # cash that covers fewer months of costs than this is a warning, then a danger
@@ -549,7 +550,7 @@ def projects(first) -> tuple[list, list, dict]:
     )
     s, rows = report["summary"], report["projects"]
     paid_for = report["erp"]["available"]
-    running = sum(s[state] for state in project_report.OPEN_STATES)
+    running = sum(s[state] for state in OPEN_STATES)
     cards = [
         card(
             "open",

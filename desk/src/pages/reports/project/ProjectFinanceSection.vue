@@ -1,20 +1,14 @@
 <template>
-  <section class="flex flex-col gap-3" :aria-labelledby="headingId">
-    <div class="flex flex-col gap-1">
-      <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ __("3. Payment & collection overview") }}
-      </h2>
-      <p class="text-p-sm text-ink-gray-6">
-        {{
-          __(
-            "From the ERP site: the project's quotation, and the invoices made from its proposal. Pending is what is still to collect against the quotation: invoiced and unpaid, and not invoiced yet."
-          )
-        }}
-      </p>
-    </div>
-
+  <ReportSection
+    :title="__('Payments')"
+    :note="
+      __(
+        'From the ERP site: the project\'s quotation, and the invoices made from its proposal. Received, overdue, due and not due yet add up to the quotation.'
+      )
+    "
+  >
     <p
-      v-if="!report.erp.available"
+      v-if="notice"
       class="flex items-start gap-2 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3.5 text-p-sm text-ink-gray-7"
       role="status"
     >
@@ -22,156 +16,249 @@
         class="mt-0.5 size-4 shrink-0 text-ink-gray-6"
         aria-hidden="true"
       />
-      {{
-        __(
-          "Payments come from the ERP site, which didn't answer: {0}",
-          report.erp.reason ?? ""
-        )
-      }}
+      {{ notice }}
     </p>
 
     <template v-else>
-      <dl class="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
-        <div
-          v-for="fact in totals"
-          :key="fact.label"
-          class="rounded-xl border border-outline-gray-2 bg-surface-base p-4"
-        >
-          <dt class="text-xs text-ink-gray-6">{{ fact.label }}</dt>
-          <dd
-            class="font-mono text-lg font-semibold tabular-nums"
-            :class="fact.danger ? 'text-danger' : 'text-ink-gray-9'"
-          >
-            {{ fact.value }}
-          </dd>
-        </div>
-      </dl>
-      <div
-        class="overflow-x-auto rounded-xl border border-outline-gray-2 bg-surface-base"
-      >
-        <table class="w-full min-w-[900px] text-left text-sm">
-          <thead
-            class="border-b border-outline-gray-2 bg-surface-gray-1 text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
-          >
-            <tr>
-              <th scope="col" class="h-11 px-3 pl-4">{{ __("Project") }}</th>
-              <th scope="col" class="px-3 text-right">
-                {{ __("Quotation") }}
-              </th>
-              <th scope="col" class="px-3 text-right">
-                {{ __("Received") }}
-              </th>
-              <th scope="col" class="px-3 text-right">{{ __("Pending") }}</th>
-              <th scope="col" class="px-3">{{ __("Payment status") }}</th>
-              <th scope="col" class="px-3 pr-4">{{ __("Next due") }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="p in projects"
-              :key="p.project"
-              class="border-b border-outline-gray-1 last:border-0"
-            >
-              <th scope="row" class="px-3 py-2.5 pl-4 font-normal">
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  class="rounded text-left font-medium text-ink-gray-9 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-                  @click="emit('drill', p.project)"
-                >
-                  {{ p.project_name }}
-                </button>
-              </th>
-              <td class="px-3 text-right font-mono tabular-nums">
-                {{ money(p.amount) }}
-              </td>
-              <td class="px-3 text-right font-mono tabular-nums">
-                {{ money(p.received) }}
-              </td>
-              <td class="px-3 text-right font-mono tabular-nums">
-                {{ money(p.pending_amount) }}
-                <div
-                  v-if="p.overdue_amount"
-                  class="text-xs font-medium text-danger"
-                >
-                  {{ __("{0} overdue", money(p.overdue_amount)) }}
-                </div>
-              </td>
-              <td class="px-3">
-                <span
-                  v-if="p.payment_status"
-                  class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium"
-                  :class="TONE_CLASSES[PAYMENT[p.payment_status].tone]"
-                  >{{ PAYMENT[p.payment_status].label }}</span
-                >
-                <span v-else class="text-xs text-ink-gray-5">{{
-                  __("No quotation or invoice")
-                }}</span>
-              </td>
-              <td
-                class="px-3 pr-4 text-xs"
-                :class="p.overdue_amount ? 'text-danger' : 'text-ink-gray-7'"
-              >
-                {{ dateText(p.next_due) }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-6">
+        <StatTile v-for="tile in amounts" :key="tile.label" v-bind="tile" />
       </div>
+      <ReportBars
+        :title="__('Projects by payment status')"
+        :rows="statuses"
+        :note="
+          __(
+            '{0} of {1} projects have an amount or an invoice.',
+            String(pay.linked),
+            String(report.summary.total)
+          )
+        "
+      />
+      <ReportTable
+        :caption="__('Payments by project')"
+        :columns="columns"
+        :rows="rows"
+        :row-key="(p) => p.project"
+        :total="total"
+        min-width="1150px"
+        opens
+        @open="(p) => emit('drill', p.project)"
+      />
+      <template v-if="pay.terms.length">
+        <h3 class="text-sm font-semibold text-ink-gray-8">
+          {{ __("Payments by term") }}
+        </h3>
+        <ReportTable
+          :caption="__('Payments by term')"
+          :columns="termColumns"
+          :rows="pay.terms"
+          :row-key="(t) => t.term"
+          min-width="700px"
+        />
+      </template>
     </template>
     <p class="text-xs text-ink-gray-6">
       {{ __("Not available") }}: {{ report.erp.expenses }}
     </p>
-  </section>
+  </ReportSection>
 </template>
 
 <script setup lang="ts">
-import { TONE_CLASSES } from "@/components/tone";
+import StatTile from "@/components/StatTile.vue";
+import type { Tone } from "@/components/tone";
 import { __ } from "@/translation";
-import { computed, useId } from "vue";
+import { computed } from "vue";
 import LucideInfo from "~icons/lucide/info";
 import {
   dateText,
   moneyText,
   PAYMENT,
+  wholeMoney,
+  type PaymentStatus,
+  type PaymentTerm,
   type ProjectReport,
   type ProjectRow,
 } from "./projectReport";
+import ReportBars, { COLORS } from "./ReportBars.vue";
+import ReportSection from "./ReportSection.vue";
+import ReportTable, { type ReportColumn } from "./ReportTable.vue";
 
-const props = defineProps<{
-  report: ProjectReport;
-  projects: ProjectRow[];
-}>();
+const props = defineProps<{ report: ProjectReport }>();
 const emit = defineEmits<{ drill: [project: string] }>();
-const headingId = useId();
 
+const pay = computed(() => props.report.payments);
 const money = (amount: number | null) =>
   moneyText(amount, props.report.currency);
 
-const totals = computed(() => {
-  // null when no project has the figure: the tile reads "—", not 0
-  const sum = (key: keyof ProjectRow) => {
-    const known = props.projects.filter((p) => p[key] != null);
-    return known.length
-      ? known.reduce((total, p) => total + Number(p[key]), 0)
-      : null;
-  };
-  const overdue = sum("overdue_amount");
-  const s = props.report.summary;
+const whole = (amount: number) => wholeMoney(amount, props.report.currency);
+
+const notice = computed(() => {
+  if (!props.report.erp.available)
+    return __(
+      "Payments come from the ERP site, which didn't answer: {0}",
+      props.report.erp.reason ?? ""
+    );
+  return pay.value.linked
+    ? ""
+    : __(
+        "No payment data: no project here has a quotation or an invoice linked on the ERP site."
+      );
+});
+
+const amounts = computed(() => {
+  const p = pay.value;
+  const share = (n: number) =>
+    p.amount
+      ? __("{0}% of the quotations", String(Math.round((n / p.amount) * 100)))
+      : "";
   return [
-    { label: __("Fully paid projects"), value: String(s.fully_paid) },
+    { label: __("Quotation total"), value: whole(p.amount) },
     {
-      label: __("Pending payment projects"),
-      value: String(s.pending_payments),
+      label: __("Received"),
+      value: whole(p.received),
+      sub: share(p.received),
+      valueTone: (p.received ? "success" : "neutral") as Tone,
     },
-    { label: __("Quotation total"), value: money(sum("amount")) },
-    { label: __("Total amount received"), value: money(sum("received")) },
-    { label: __("Total pending amount"), value: money(sum("pending_amount")) },
     {
       label: __("Overdue"),
-      value: money(overdue),
-      danger: (overdue ?? 0) > 0,
+      value: whole(p.overdue),
+      sub: __("invoiced, past the due date"),
+      valueTone: (p.overdue ? "danger" : "neutral") as Tone,
+    },
+    {
+      label: __("Due"),
+      value: whole(p.due),
+      sub: __("invoiced, not late"),
+      valueTone: (p.due ? "warning" : "neutral") as Tone,
+    },
+    {
+      label: __("Not due yet"),
+      value: whole(p.not_due),
+      sub: __("still to invoice"),
+    },
+    {
+      label: __("Balance to collect"),
+      value: whole(p.pending),
+      sub: share(p.pending),
     },
   ];
 });
+
+const statuses = computed(() => {
+  const p = pay.value;
+  const bar = (key: PaymentStatus, value: number, color: string) => ({
+    key,
+    name: PAYMENT[key].label,
+    parts: [{ value, color }],
+    text: String(value),
+  });
+  return [
+    bar("paid", p.fully, COLORS.green),
+    bar("partly_paid", p.partly, COLORS.amber),
+    bar("advance", p.advance_only, COLORS.blue),
+    bar("pending", p.nothing, COLORS.red),
+  ];
+});
+
+// the projects with money first, the most still to collect at the top
+const rows = computed(() =>
+  props.report.projects
+    .filter((p) => p.payment_status)
+    .sort((a, b) => (b.pending_amount ?? 0) - (a.pending_amount ?? 0))
+);
+
+const amount = (
+  key:
+    | "amount"
+    | "received"
+    | "overdue_amount"
+    | "to_invoice"
+    | "pending_amount",
+  label: string
+): ReportColumn<ProjectRow> => ({
+  key,
+  label,
+  right: true,
+  value: (p) => p[key],
+  text: (p) => money(p[key]),
+  tone: (p) => (key === "overdue_amount" && p[key] ? "danger" : undefined),
+});
+const dueNow = (p: ProjectRow) =>
+  p.outstanding == null ? null : p.outstanding - (p.overdue_amount ?? 0);
+
+const columns: ReportColumn<ProjectRow>[] = [
+  {
+    key: "name",
+    label: __("Project"),
+    value: (p) => p.project_name,
+    text: (p) => p.project_name,
+  },
+  {
+    key: "client",
+    label: __("Client"),
+    value: (p) => p.customer,
+    text: (p) => p.customer || "—",
+  },
+  amount("amount", __("Quotation")),
+  amount("received", __("Received")),
+  amount("overdue_amount", __("Overdue")),
+  {
+    key: "due",
+    label: __("Due"),
+    right: true,
+    value: dueNow,
+    text: (p) => money(dueNow(p)),
+  },
+  amount("to_invoice", __("Not due yet")),
+  amount("pending_amount", __("Balance")),
+  {
+    key: "status",
+    label: __("Payment status"),
+    value: (p) => PAYMENT[p.payment_status!].label,
+    text: (p) => PAYMENT[p.payment_status!].label,
+    badge: (p) => PAYMENT[p.payment_status!].tone,
+  },
+  {
+    key: "next_due",
+    label: __("Next due"),
+    nowrap: true,
+    value: (p) => p.next_due,
+    text: (p) => dateText(p.next_due),
+    tone: (p) => (p.overdue_amount ? "danger" : undefined),
+  },
+];
+const total = computed(() => ({
+  name: __("Total"),
+  amount: money(pay.value.amount),
+  received: money(pay.value.received),
+  overdue_amount: money(pay.value.overdue),
+  due: money(pay.value.due),
+  to_invoice: money(pay.value.not_due),
+  pending_amount: money(pay.value.pending),
+}));
+
+const part = (
+  key: "amount" | "received" | "overdue" | "due" | "not_due",
+  label: string
+): ReportColumn<PaymentTerm> => ({
+  key,
+  label,
+  right: true,
+  value: (t) => t[key],
+  text: (t) => money(t[key]),
+  tone: (t) => (key === "overdue" && t.overdue ? "danger" : undefined),
+});
+const termColumns: ReportColumn<PaymentTerm>[] = [
+  {
+    key: "term",
+    label: __("Term"),
+    value: (t) => t.term,
+    text: (t) => t.term,
+  },
+  part("amount", __("Amount")),
+  part("received", __("Received")),
+  part("overdue", __("Overdue")),
+  part("due", __("Due")),
+  part("not_due", __("Not due yet")),
+];
 </script>

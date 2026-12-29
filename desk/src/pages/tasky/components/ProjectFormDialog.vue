@@ -47,8 +47,11 @@
           :label="__('Project type')"
           :options="projectTypeOptions"
           :description="
-            __('The AI uses this to estimate how long new tasks take.')
+            __(
+              'The Project report groups by it, and the AI uses it to estimate tasks.'
+            )
           "
+          :required="!isEdit"
         />
       </div>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -58,13 +61,21 @@
           :label="__('Start date')"
           required
         />
-        <TextInput
-          v-model="form.expected_end_date"
-          type="date"
-          :label="__('End date')"
-          :min="form.expected_start_date || undefined"
-          required
-        />
+        <div class="flex flex-col gap-2">
+          <TextInput
+            v-if="!form.ongoing"
+            v-model="form.expected_end_date"
+            type="date"
+            :label="__('End date')"
+            :min="form.expected_start_date || undefined"
+            required
+          />
+          <FormControl
+            v-model="form.ongoing"
+            type="checkbox"
+            :label="__('Ongoing, no end date')"
+          />
+        </div>
         <template v-if="isEdit">
           <FormControl
             v-model="form.status"
@@ -91,6 +102,28 @@
           />
         </template>
       </div>
+
+      <fieldset v-if="isEdit" class="flex flex-col gap-2">
+        <legend class="mb-1.5 text-base text-ink-gray-5">
+          {{ __("Delivery dates") }}
+        </legend>
+        <p class="text-p-xs text-ink-gray-5">
+          {{
+            __(
+              "For the Project report's delivery tracker. A signed UAT or go-live sign-off counts before the actual date typed here."
+            )
+          }}
+        </p>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <TextInput
+            v-for="(label, field) in DELIVERY_LABELS"
+            :key="field"
+            v-model="form.delivery[field]"
+            type="date"
+            :label="label"
+          />
+        </div>
+      </fieldset>
 
       <fieldset class="flex flex-col gap-2">
         <legend class="mb-1.5 text-base text-ink-gray-5">
@@ -167,6 +200,16 @@
         "
       />
 
+      <FormControl
+        v-if="isEdit"
+        v-model="form.exclude_from_reports"
+        type="checkbox"
+        :label="__('Leave out of reports')"
+        :description="
+          __('For test and demo projects: the Project report skips them.')
+        "
+      />
+
       <div
         v-if="error"
         role="alert"
@@ -231,6 +274,20 @@ const amcStatusOptions = [
   ...AMC_STATUSES.map((s) => ({ label: __(s), value: s })),
 ];
 
+/** The Project report's planned and actual dates (project.py, DELIVERY_DATES). */
+const DELIVERY_LABELS = {
+  implementation_end_date: __("Implementation end"),
+  uat_start_date: __("UAT start"),
+  uat_planned_signoff: __("UAT sign-off, planned"),
+  uat_signoff_date: __("UAT signed off"),
+  planned_go_live: __("Go-live, planned"),
+  go_live_date: __("Went live"),
+};
+const noDeliveryDates = () =>
+  Object.fromEntries(
+    Object.keys(DELIVERY_LABELS).map((field) => [field, ""])
+  ) as Record<keyof typeof DELIVERY_LABELS, string>;
+
 const isEdit = computed(() => !!props.projectId);
 const formId = `tasky-project-form-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -241,6 +298,9 @@ const EMPTY = () => ({
   department: "",
   expected_start_date: "",
   expected_end_date: "",
+  ongoing: false,
+  delivery: noDeliveryDates(),
+  exclude_from_reports: false,
   status: "Open",
   priority: "Medium",
   amc_status: "",
@@ -315,6 +375,9 @@ const detail = createResource({
       department: data.department || "",
       expected_start_date: data.expected_start_date || "",
       expected_end_date: data.expected_end_date || "",
+      ongoing: !!data.ongoing,
+      delivery: { ...noDeliveryDates(), ...data.delivery },
+      exclude_from_reports: !!data.exclude_from_reports,
       status: data.status || "Open",
       priority: data.priority || "Medium",
       amc_status: data.amc_status || "",
@@ -341,7 +404,9 @@ const canSubmit = computed(
   () =>
     !!form.project_name.trim() &&
     !!form.expected_start_date &&
-    !!form.expected_end_date
+    (form.ongoing || !!form.expected_end_date) &&
+    // projects made before the type was asked for can stay without one
+    (isEdit.value || !!form.project_type)
 );
 
 function removeMember(idx: number) {
@@ -353,10 +418,12 @@ async function submit() {
   if (saving.value) return;
   error.value = "";
   if (!canSubmit.value) {
-    error.value = __("Add a project name, start date and end date.");
+    error.value = __(
+      "Add a project name, project type, start date and end date."
+    );
     return;
   }
-  if (form.expected_end_date < form.expected_start_date) {
+  if (!form.ongoing && form.expected_end_date < form.expected_start_date) {
     error.value = __("The end date can't be before the start date.");
     return;
   }
@@ -367,6 +434,7 @@ async function submit() {
       ? await call("helpdesk.tasky.api.update_project", {
           project: props.projectId,
           ...form,
+          expected_end_date: form.ongoing ? "" : form.expected_end_date,
           project_name: form.project_name.trim(),
           project_lead: form.project_lead || null,
           members,
@@ -374,7 +442,8 @@ async function submit() {
       : await call("helpdesk.tasky.api.create_project", {
           project_name: form.project_name.trim(),
           expected_start_date: form.expected_start_date,
-          expected_end_date: form.expected_end_date,
+          expected_end_date: form.ongoing ? null : form.expected_end_date,
+          ongoing: form.ongoing,
           customer: form.customer,
           project_type: form.project_type,
           department: form.department,

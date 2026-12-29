@@ -99,6 +99,7 @@ export const PROJECT_TYPES = [
   "Content Calendar",
   "Digital Marketing",
   "Support",
+  "Internal",
   "Other",
 ];
 

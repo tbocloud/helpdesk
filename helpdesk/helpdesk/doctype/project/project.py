@@ -22,12 +22,28 @@ PLAN_LINK = (
     "custom_crm_acting_user",
 )
 
+# the delivery dates of the Project report, and the ones that can't come before another
+DELIVERY_DATES = (
+    "implementation_end_date",
+    "uat_start_date",
+    "uat_planned_signoff",
+    "uat_signoff_date",
+    "planned_go_live",
+    "go_live_date",
+)
+DELIVERY_ORDER = (
+    ("expected_start_date", "implementation_end_date"),
+    ("uat_start_date", "uat_planned_signoff"),
+    ("uat_start_date", "uat_signoff_date"),
+)
+
 
 class Project(Document):
     def before_insert(self):
         self.set_default_division()
 
     def validate(self):
+        self.drop_end_date_when_ongoing()
         self.validate_dates()
         self.validate_department()
         self.validate_division()
@@ -100,6 +116,11 @@ class Project(Document):
             return True
         return {row.user for row in before.users} != {row.user for row in self.users}
 
+    def drop_end_date_when_ongoing(self):
+        """An ongoing project has no end, not a made-up one years away."""
+        if self.ongoing:
+            self.expected_end_date = None
+
     def validate_dates(self):
         if (
             self.expected_start_date
@@ -107,6 +128,17 @@ class Project(Document):
             and getdate(self.expected_end_date) < getdate(self.expected_start_date)
         ):
             frappe.throw(_("The end date can't be before the start date."))
+        for first, then in DELIVERY_ORDER:
+            if (
+                self.get(first)
+                and self.get(then)
+                and getdate(self.get(then)) < getdate(self.get(first))
+            ):
+                frappe.throw(
+                    _("{0} can't be before {1}.").format(
+                        _(self.meta.get_label(then)), _(self.meta.get_label(first))
+                    )
+                )
 
     def validate_department(self):
         # a project may keep a department that was deactivated later, but not move into one

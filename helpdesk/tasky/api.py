@@ -6,12 +6,14 @@ from collections import Counter
 import frappe
 from frappe import _
 from frappe.query_builder import Order
+from frappe.utils import cint
 
 from helpdesk import task_activity
 from helpdesk.api.content_board import user_full_names
 from helpdesk.api.project_files import file_counts
 from helpdesk.api.task_attachments import attachment_counts
 from helpdesk.github_sync import get_pull_requests
+from helpdesk.helpdesk.doctype.project.project import DELIVERY_DATES
 from helpdesk.tasky import extra_hours
 from helpdesk.tasky.new_assignments import (
     assignment_states,
@@ -669,6 +671,7 @@ def create_project(
     review_before_done: bool = False,
     project_type: str | None = None,
     department: str | None = None,
+    ongoing: bool = False,
 ):
     """Create a new ERPNext Project with optional team members and lead."""
     import json
@@ -692,6 +695,7 @@ def create_project(
             "review_before_done": 1 if review_before_done else 0,
             "project_type": project_type or None,
             "custom_department": _pick_department(department),
+            "ongoing": cint(ongoing),
         }
     )
     for m in members_list:
@@ -2399,6 +2403,9 @@ def get_project_detail(project: str):
         "project_type": doc.project_type,
         "department": doc.custom_department,
         "amc_status": doc.amc_status,
+        "ongoing": bool(doc.ongoing),
+        "exclude_from_reports": bool(doc.exclude_from_reports),
+        "delivery": {f: str(doc.get(f)) if doc.get(f) else "" for f in DELIVERY_DATES},
         "file_count": file_counts([doc.name]).get(doc.name, 0),
         # the sales lead it was made from (an implementation plan's project)
         "crm_lead": doc.get("custom_crm_lead"),
@@ -2551,10 +2558,14 @@ def update_project(
     project_type: str | None = None,
     department: str | None = None,
     amc_status: str | None = None,
+    ongoing: bool | None = None,
+    exclude_from_reports: bool | None = None,
+    delivery: str | dict | None = None,
 ):
     """Edit a project's details, members and lead. Project owners only.
 
-    Leaving `department` or `amc_status` out keeps it; an empty one clears it.
+    Leaving `department`, `amc_status`, `ongoing` or `exclude_from_reports` out keeps it;
+    an empty one clears it. `delivery` is {field: date} for any of DELIVERY_DATES.
     """
     project = _resolve_project(str(project))
     if not is_project_owner(project):
@@ -2588,6 +2599,13 @@ def update_project(
         doc.custom_department = _pick_department(department)
     if amc_status is not None:
         doc.amc_status = amc_status or None
+    if ongoing is not None:
+        doc.ongoing = cint(ongoing)
+    if exclude_from_reports is not None:
+        doc.exclude_from_reports = cint(exclude_from_reports)
+    if delivery is not None:
+        dates = frappe.parse_json(delivery)
+        doc.update({f: dates[f] or None for f in DELIVERY_DATES if f in dates})
 
     if members is not None:
         members_list = json.loads(members) if isinstance(members, str) else members
