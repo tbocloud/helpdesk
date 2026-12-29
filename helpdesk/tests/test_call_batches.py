@@ -315,6 +315,25 @@ class TestCallPlans(FrappeTestCase):
         ((_post, params),) = self.calls("get_call_plans")
         self.assertEqual(params["acting_user"], MANAGER)
 
+    def test_a_member_whose_account_is_disabled_is_left_out(self):
+        frappe.set_user("Administrator")
+        create_agent(BDE, "Bina", "BDE")
+        create_agent(OUTSIDER, "Omar", "BDE")
+        frappe.db.set_value("User", OUTSIDER, "enabled", 0)
+        frappe.set_user(MANAGER)
+        plans = call_plans()
+        department = plans["departments"][0]
+        (member,) = department["members"]
+        department["members"] += [{**member, "user": u} for u in (BDE, OUTSIDER)]
+        self.crm.lead_answers["get_call_plans"] = plans
+        self.crm.lead_answers["save_call_plan"] = department
+        # Shahana has no account here: she stays
+        listed = ["shahana@tbo.example", BDE]
+        (shown,) = api.get_call_plans()["departments"]
+        self.assertEqual([m["user"] for m in shown["members"]], listed)
+        saved = api.save_call_plan("GrowthX", [BDE], clear=1)
+        self.assertEqual([m["user"] for m in saved["members"]], listed)
+
     def test_an_older_erp_site_has_no_plans(self):
         self.crm.lead_answers["get_call_plans"] = OLDER_ERP
         self.assertEqual(api.get_call_plans(), {"available": False, "departments": []})
