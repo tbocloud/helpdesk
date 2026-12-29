@@ -1,7 +1,9 @@
 {#- a job offer's letter (helpdesk.api.hr_hiring.offer_letter): the page's live
-preview and its PDF. Its numbered sections are job_offer_letter_standard.md or
-job_offer_letter_sales.md, or HR's own text for the offer -#} {%- macro
-shown(section) -%}
+preview and its PDF, and the appointment letter's (helpdesk.api.hr_appointment).
+Its numbered sections are job_offer_letter_standard.md or
+job_offer_letter_sales.md, the appointment letter's those in
+appointment_letter/, or HR's own text for the offer -#} {%- macro shown(section)
+-%}
 <div data-field="section-{{ section.index }}">
   {% if section.heading %}
   <h2>{{ section.number }}. {{ section.heading }}</h2>
@@ -124,7 +126,7 @@ shown(section) -%}
       >{% endif %}
     </div>
 
-    <h1>OFFER LETTER</h1>
+    <h1>{{ "APPOINTMENT" if appointment else "OFFER" }} LETTER</h1>
     <p data-field="applicant_name">
       <strong>Employee Name:</strong> {{ applicant|e }}
     </p>
@@ -157,9 +159,11 @@ shown(section) -%}
       <p>EMPLOYEE ACKNOWLEDGEMENT</p>
       <p style="margin: 12px 0">
         I, <strong>{{ applicant|e }}</strong>, confirm that I have read,
-        understood and accepted the terms and conditions of this Offer Letter
-        and agree to comply with the Company's policies, sales targets,
-        incentive structure, reporting procedures and confidentiality
+        understood and accepted the terms and conditions of this {% if
+        appointment %}Appointment Letter and agree to comply with the Company's
+        policies, role expectations, performance requirements, {% else %}Offer
+        Letter and agree to comply with the Company's policies, sales targets,
+        incentive structure, {% endif %}reporting procedures and confidentiality
         requirements.
       </p>
       <p><strong>Employee Name:</strong> {{ applicant|e }}</p>

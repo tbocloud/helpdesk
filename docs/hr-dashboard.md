@@ -652,6 +652,33 @@ role.
 An anniversary is the joining day in a later year: none in the year someone joined; a 29
 February joiner's is 28 February in other years (`anniversary_on`).
 
+#### The appointment letter
+
+Asked for on 2026-12-29, from HR's eight appointment letters (`HrAppointmentLetter.vue`,
+`helpdesk/api/hr_appointment.py`). **Generate appointment letter** on an accepted Job Offer, or
+**Appointment letter** on its letter page, opens `/hr/job-offer/<name>/appointment-letter`: laid
+out as the offer's letter page, with the same text editor (`HrLetterText.vue`), live letter
+(`HrLetterPreview.vue`) and template.
+
+- **Which letter**: HR's files are one text (`templates/hr/appointment_letter/standard.md`) with
+  each role's own duties and performance evaluation (a file per role beside it): Accountant,
+  Content Writer, Digital Marketer, ERP Consultant, Frappe Developer, Graphic Designer, Project
+  Coordinator, and Videographer & Editor. The designation picks one
+  (`offer_letter_text.appointment_role`; an accounts department makes it the accountant's), and
+  the **Letter** field another. Any other role, sales too, starts on **Standard**, whose duties
+  and evaluation are empty: HR writes the duties, and it can't be sent without them.
+- **Its values** are the accepted offer's: name, designation, company, dates, salary, probation,
+  weekly off and notice. A sent offer can't change, so the letter has a **Date of joining** of its
+  own, needed before it is sent; anything else is changed in its text.
+- **Save changes** and **Send email** need the offer accepted and the person allowed to change it
+  on the ERP site. There is no Mark ready: the offer is already fixed, and a corrected letter is
+  sent the same way (**Send again**). The PDF is attached to the Job Offer on the ERP site and
+  goes by email with no link, as HR's letter asks for a signed copy back. **Sent to the
+  applicant** lists each email with the letter that went.
+- The hub keeps all this on the offer's HD Job Offer Letter (`appointment_*`). HRMS's own
+  Appointment Letter record isn't made: it needs a template of its own there, and holds none of
+  the salary, probation or notice.
+
 ## Tests
 
 `helpdesk/tests/test_hr_dashboard.py` (FakeCRM's `hr_rows` stand in for HRMS, answered to
@@ -669,7 +696,8 @@ lists' filters and new records made from another passed through, a record page's
 action, desk buttons, fetched values and files passed through, and HR's work only for HR;
 an applicant's interviews and open offer, a job offer filled from the applicant, the offer
 letter (only what is filled in, nothing run), an accountant's duties, not ready before its duties
-are written, its text edited for one offer, and its PDF; a
+are written, its text edited for one offer, and its PDF; the appointment letter for each role,
+edited and sent only once the offer is accepted; a
 new interview refused without an interviewer;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
 person, no card without the feature, an older TBO Smart or the role, and a refusal's reason

@@ -166,103 +166,39 @@
                 @update:model-value="picked = $event"
               />
             </section>
-            <section
-              v-if="standardText.length"
-              class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4 md:p-5"
-              :aria-label="__('Letter text')"
-            >
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <p class="text-p-sm text-ink-gray-7">
-                  {{
-                    __(
-                      "Open a section to change the letter's text. It changes for this offer only."
-                    )
-                  }}
-                </p>
-                <Button
-                  v-if="textOpen && ownText"
-                  size="sm"
-                  variant="ghost"
-                  :label="__('Reset all')"
-                  :tooltip="
-                    __('Put the whole letter back to the standard text')
-                  "
-                  @click="setText(standardText)"
-                />
-              </div>
-              <p
-                v-if="textOpen && needsDuties"
-                class="flex items-start gap-2 text-p-sm text-warning"
-                role="status"
-              >
-                <LucideTriangleAlert
-                  class="mt-0.5 size-4 shrink-0"
-                  aria-hidden="true"
-                />
-                {{
-                  __(
-                    "Open Role & responsibilities and write this job's duties. The offer can't be marked ready without them."
-                  )
-                }}
-              </p>
-              <ProposalBlocks
-                :key="current"
-                :sections="sections"
-                :editable="textOpen"
-                :guidance="{}"
-                :section-types="['Custom']"
-                :hint="textHint"
-                :reset-label="__('Reset to the standard text')"
-                collapsed
-                @update:sections="setText"
-                @regenerate="resetSection"
-                @active="followSection"
-              />
-            </section>
+            <HrLetterText
+              :key="current"
+              :standard="standardText"
+              :own="ownText"
+              :editable="textOpen"
+              :placeholders="letter.data?.placeholders ?? []"
+              :needs-duties="needsDuties"
+              :duties-note="
+                __(
+                  'Open Role & responsibilities and write this job\'s duties. The offer can\'t be marked ready without them.'
+                )
+              "
+              @change="setText"
+              @active="(index, top) => preview?.followSection(index, top)"
+            />
             <!-- a click too: Safari doesn't focus a button that is clicked -->
             <HrRecordForm
               :answer="form"
               :doc="doc"
               :locked="!open"
               cards
-              @focusin="follow"
-              @click="follow"
+              @focusin="preview?.follow($event)"
+              @click="preview?.follow($event)"
             />
           </div>
-          <section
-            class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base transition-[top] duration-300 motion-reduce:transition-none xl:sticky"
-            :style="{ top: `${stickAt}px` }"
-            :aria-label="__('Letter preview')"
-          >
-            <div
-              v-if="letter.error"
-              class="flex items-center justify-between gap-3 bg-danger-soft px-4 py-3 text-p-sm text-danger"
-              role="alert"
-            >
-              {{ errorText(letter.error, __("Couldn't draw the letter.")) }}
-              <Button size="sm" :label="__('Retry')" @click="draw" />
-            </div>
-            <div
-              v-if="!letter.data && !letter.error"
-              class="h-96 animate-pulse bg-surface-gray-3"
-              aria-busy="true"
-              :aria-label="__('Loading')"
-            />
-            <!-- a sandbox runs nothing (same origin only lets this page measure and tint it) and
-                 keeps the app's styles out; paper is white in dark too.
-                 A new frame each time: a changed srcdoc would add to the history Back goes through -->
-            <iframe
-              v-if="letter.data"
-              ref="frame"
-              :key="page"
-              :title="__('Job offer letter')"
-              sandbox="allow-same-origin"
-              :srcdoc="page"
-              class="w-full bg-white"
-              :style="{ height: frameHeight ? `${frameHeight}px` : '80vh' }"
-              @load="drawn"
-            />
-          </section>
+          <HrLetterPreview
+            ref="preview"
+            :html="letter.data?.html"
+            :error="letter.error"
+            :title="__('Job offer letter')"
+            :pane="pane"
+            @retry="draw"
+          />
         </div>
       </div>
     </div>
@@ -304,15 +240,9 @@
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import { useGoBack } from "@/composables/goBack";
 import { useScreenSize } from "@/composables/screen";
-import ProposalBlocks from "@/pages/leads/ProposalBlocks.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import {
-  useElementSize,
-  useEventListener,
-  useResizeObserver,
-  watchDebounced,
-} from "@vueuse/core";
+import { useEventListener } from "@vueuse/core";
 import {
   Badge,
   Button,
@@ -322,28 +252,32 @@ import {
   FormControl,
   toast,
 } from "frappe-ui";
-import { computed, nextTick, ref } from "vue";
-import { onBeforeRouteLeave } from "vue-router";
+import { computed, ref } from "vue";
+import { onBeforeRouteLeave, useRouter } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideCheck from "~icons/lucide/check";
 import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideDownload from "~icons/lucide/download";
 import LucideEllipsis from "~icons/lucide/ellipsis";
+import LucideFileText from "~icons/lucide/file-text";
 import LucideSend from "~icons/lucide/send";
-import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import LucideX from "~icons/lucide/x";
+import HrLetterPreview from "./HrLetterPreview.vue";
+import HrLetterText from "./HrLetterText.vue";
 import HrOfferAnswer from "./HrOfferAnswer.vue";
 import HrOfferEmails from "./HrOfferEmails.vue";
 import HrOfferEmployeeButton from "./HrOfferEmployeeButton.vue";
 import HrRecordForm from "./HrRecordForm.vue";
 import HrSendOfferDialog from "./HrSendOfferDialog.vue";
-import { offerLetter, type LetterSection } from "./hrOffer";
-import { recordRoute, stateOf } from "./hrRecord";
+import { offerLetter } from "./hrOffer";
+import { isAccepted, recordRoute, stateOf } from "./hrRecord";
+import { useHrLetter } from "./useHrLetter";
 import { useHrRecord } from "./useHrRecord";
 
 const props = defineProps<{ name: string }>();
 
 const offer = recordRoute("Job Offer", props.name);
+const router = useRouter();
 const { goBack } = useGoBack(offer);
 const { isMobileView } = useScreenSize();
 const {
@@ -357,12 +291,25 @@ const {
   save,
 } = useHrRecord(() => ({ doctype: "Job Offer", name: props.name }));
 load.fetch();
-/** the letters' text changed here and not saved yet, by letter */
-const edits = ref<Record<string, LetterSection[]>>({});
-const textChanged = computed(() => Object.keys(edits.value).length > 0);
-const changed = computed(() => formChanged.value || textChanged.value);
 
 const kept = offerLetter(props.name);
+const {
+  edits,
+  textChanged,
+  picked,
+  letter,
+  current,
+  standardText,
+  ownText,
+  needsDuties,
+  setText,
+  draw,
+} = useHrLetter("helpdesk.api.hr_hiring.preview_job_offer", () => ({
+  offer: answer.value && doc.value,
+  letter: kept.data?.letter,
+  texts: kept.data?.texts,
+}));
+const changed = computed(() => formChanged.value || textChanged.value);
 const isDraft = computed(() => Number(doc.value.docstatus ?? 0) === 0);
 /** it can be changed: not while it is ready to send; once sent, only its status */
 const open = computed(
@@ -467,6 +414,19 @@ const moreActions = computed(() => [
         },
       ]
     : []),
+  ...(isAccepted(doc.value)
+    ? [
+        {
+          label: __("Appointment letter"),
+          icon: LucideFileText,
+          onClick: () =>
+            router.push({
+              name: "HrAppointmentLetter",
+              params: { name: props.name },
+            }),
+        },
+      ]
+    : []),
   ...(canSend.value && sent.value && isMobileView.value
     ? [
         {
@@ -524,57 +484,6 @@ const LETTERS = [
   { label: __("Accounts"), value: "accounts" },
   { label: __("Sales"), value: "sales" },
 ];
-/** the letter picked by hand, else the one it was marked ready with; the hub picks by role */
-const picked = ref("");
-const chosen = computed(() => picked.value || kept.data?.letter || "");
-const letter = createResource({
-  url: "helpdesk.api.hr_hiring.preview_job_offer",
-  makeParams: () => ({
-    doc: JSON.stringify(doc.value),
-    letter: chosen.value || undefined,
-    texts: JSON.stringify(texts.value),
-  }),
-});
-const current = computed<string>(
-  () => chosen.value || letter.data?.letter || ""
-);
-
-/** HR's own text, saved or not, by letter */
-const texts = computed<Record<string, LetterSection[]>>(() => ({
-  ...kept.data?.texts,
-  ...edits.value,
-}));
-/** the hub's text of the letter shown; none while another one is on its way */
-const standardText = computed<LetterSection[]>(() =>
-  letter.data?.letter === current.value ? letter.data.sections : []
-);
-/** the letter doesn't say what the job is yet; the standard one leaves that to HR */
-const needsDuties = computed(() => !!letter.data?.needs_duties);
-const ownText = computed(() => texts.value[current.value]);
-const sections = computed(() =>
-  (ownText.value ?? standardText.value).map((section) => {
-    const standard = standardOf(section);
-    const edited =
-      !!standard &&
-      (standard.heading !== section.heading || standard.body !== section.body);
-    return { ...section, edited: Number(edited), rebuildable: edited };
-  })
-);
-function standardOf(section: LetterSection) {
-  return standardText.value.find((s) => !!s.key && s.key === section.key);
-}
-function setText(value: LetterSection[]) {
-  edits.value = { ...edits.value, [current.value]: value };
-}
-function resetSection(index: number) {
-  setText(sections.value.map((s, i) => (i === index ? standardOf(s) ?? s : s)));
-}
-const textHint = computed(() =>
-  __(
-    "A blank line starts a paragraph; “- ” a list item; “## ” a subheading; **two stars** bold. These fill in from the offer: {0}.",
-    (letter.data?.placeholders ?? []).map((p: string) => `{${p}}`).join(", ")
-  )
-);
 const savingText = createResource({
   url: "helpdesk.api.hr_offer_email.save_offer_text",
   makeParams: () => ({
@@ -586,120 +495,9 @@ const savingText = createResource({
     error.value = errorText(e, __("Couldn't save the letter's text."));
   },
 });
-function draw() {
-  // a newer drawing drops the one still on its way, so a slow answer can't land last
-  if (letter.loading) letter.abort();
-  // a failure shows above the letter
-  letter.fetch().catch(() => {});
-}
-watchDebounced(
-  () =>
-    !!answer.value && JSON.stringify([doc.value, chosen.value, texts.value]),
-  (values) => values && draw(),
-  { debounce: 500 }
-);
-// the PDF's margins come from its page; on screen the letter needs its own
-const page = computed(() =>
-  String(letter.data.html).replace(
-    "</head>",
-    "<style>body{padding:32px 28px;overflow-wrap:anywhere}.editing{background:#fff3c4}</style></head>"
-  )
-);
 
 const pane = ref<HTMLElement | null>(null);
-const { height: paneHeight } = useElementSize(pane);
-const frame = ref<HTMLIFrameElement | null>(null);
-const letterHeight = ref(0);
-/**
- * A letter of several pages is longer than the form, so it scrolls in a box to stay
- * beside the fields. Any other shows whole and scrolls with the page, with nothing cut off.
- */
-const boxed = computed(() => letterHeight.value > 2 * paneHeight.value);
-const frameHeight = computed(() =>
-  boxed.value ? paneHeight.value - 32 : letterHeight.value
-);
-// where a boxed letter was scrolled to, as each drawing is a new frame
-let scrolled = 0;
-/** the field being edited, how far down the page it sits, and the part of the letter it fills */
-const editing = ref({ field: "", level: 0, part: null as number | null });
-
-/**
- * Where the letter stops scrolling beside the longer form, on a wide screen: once its end
- * shows, or sooner, with the part being edited level with its field.
- */
-const stickAt = computed(() => {
-  const end = Math.min(0, paneHeight.value - frameHeight.value - 32);
-  const { level, part } = editing.value;
-  return part === null || boxed.value
-    ? end
-    : Math.min(0, Math.max(end, level - part));
-});
-
-/** Bring the part of the letter that a field fills level with the field. */
-function follow(event: Event) {
-  const box = (event.target as HTMLElement).closest<HTMLElement>(
-    "[data-field]"
-  );
-  if (box) edit(box.dataset.field!, box.getBoundingClientRect().top);
-}
-/** The same for a section of its text, which the letter marks with its place in the list. */
-function followSection(index: number, top: number) {
-  edit(`section-${index}`, top);
-}
-function edit(field: string, top: number) {
-  if (!pane.value) return;
-  editing.value = {
-    field,
-    level: top - pane.value.getBoundingClientRect().top,
-    part: null,
-  };
-  showEditing(
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "auto"
-      : "smooth"
-  );
-}
-
-/** The letter's templates name in data-field the offer fields each part comes from. */
-function showEditing(behavior: ScrollBehavior) {
-  const view = frame.value?.contentWindow;
-  const letterDoc = view?.document;
-  if (!letterDoc || !editing.value.field) return;
-  letterDoc.querySelector(".editing")?.classList.remove("editing");
-  // a field the letter doesn't show leaves it where it is
-  const part = letterDoc.querySelector(
-    `[data-field~="${editing.value.field}"]`
-  );
-  part?.classList.add("editing");
-  editing.value.part = part
-    ? part.getBoundingClientRect().top + view.scrollY
-    : null;
-  if (part && boxed.value) {
-    const level = Math.min(
-      Math.max(editing.value.level, 40),
-      frameHeight.value / 2
-    );
-    view.scrollTo({ top: editing.value.part! - level, behavior });
-  }
-}
-
-async function drawn() {
-  measure();
-  // the frame takes its height first, or there is nothing to scroll
-  await nextTick();
-  const view = frame.value?.contentWindow;
-  if (!view) return;
-  view.scrollTo(0, scrolled);
-  view.addEventListener("scroll", () => (scrolled = view.scrollY));
-  showEditing("auto");
-}
-
-function measure() {
-  const height = frame.value?.contentDocument?.documentElement.offsetHeight;
-  if (height) letterHeight.value = height;
-}
-// a narrower letter wraps onto more lines
-useResizeObserver(frame, measure);
+const preview = ref<InstanceType<typeof HrLetterPreview> | null>(null);
 
 async function saveChanges() {
   if (

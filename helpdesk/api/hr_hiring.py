@@ -26,6 +26,7 @@ from helpdesk.api.hr_dashboard import hhmm
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
 from helpdesk.offer_letter_text import (
+    ACCOUNTS_ROLE,
     clean_sections,
     default_sections,
     field_value,
@@ -39,9 +40,6 @@ LETTER_TEMPLATE = "helpdesk/templates/hr/job_offer_letter.html"
 LETTER = "HD Job Offer Letter"
 # a value the letter's sentences can't do without, still to fill in
 BLANK = "________"
-# roles whose offer starts on the letter with an accountant's duties; not an "Account Manager",
-# who looks after customers
-ACCOUNTS_ROLE = re.compile(r"\b(accounts|accountant|accounting|finance|financial)\b")
 # an offer the applicant turned down, or HR withdrew: another can be made
 CLOSED_OFFERS = {"Rejected", "Cancelled"}
 
@@ -159,18 +157,27 @@ def letter_for(doc: dict) -> str:
     role = f"{doc.get('designation') or ''} {doc.get('department') or ''}".lower()
     if "sales" in role or "business development" in role:
         return "sales"
-    return "accounts" if ACCOUNTS_ROLE.search(role) else "standard"
+    return "accounts" if re.search(ACCOUNTS_ROLE, role) else "standard"
 
 
-def letter_sections(letter: str, texts: dict | None) -> list[dict]:
-    """HR's own text for the letter in `texts`, or else the hub's."""
+def letter_sections(
+    letter: str, texts: dict | None, standard=default_sections
+) -> list[dict]:
+    """HR's own text for the letter in `texts`, or else the hub's, `standard(letter)`."""
     own = (texts or {}).get(letter)
-    return default_sections(letter) if own is None else clean_sections(own)
+    return standard(letter) if own is None else clean_sections(own)
 
 
 def offer_letter(doc: dict, letter: str, texts: dict | None = None) -> str:
     """The letter's HTML, with HR's own text for it in `texts` or else the hub's."""
-    sections = filled_sections(letter_sections(letter, texts), letter_values(doc))
+    return render_letter(doc, letter_sections(letter, texts), _("Job offer"))
+
+
+def render_letter(
+    doc: dict, sections: list[dict], title: str, appointment: bool = False
+) -> str:
+    """The offer's letter, or the appointment letter after it, with these sections as its text."""
+    sections = filled_sections(sections, letter_values(doc))
     brand = report_brand(doc.get("company"))
     headed = [s for s in sections if s["heading"]]
     for number, section in enumerate(headed, 1):
@@ -180,7 +187,8 @@ def offer_letter(doc: dict, letter: str, texts: dict | None = None) -> str:
         LETTER_TEMPLATE,
         {
             "brand": brand,
-            "title": _("Job offer"),
+            "title": title,
+            "appointment": appointment,
             "company": brand["name"],
             "applicant": doc.get("applicant_name") or BLANK,
             "position": doc.get("designation") or BLANK,

@@ -22,7 +22,7 @@ from helpdesk.api.hr_actions import attach_hr_file, hr_call, read_hr_doc, save_h
 from helpdesk.api.hr_hiring import kept_letter, letter_for, letter_sections, offer_file
 from helpdesk.api.hr_report import require_access
 from helpdesk.company_roles import require_action
-from helpdesk.offer_letter_text import clean_sections, default_sections, needs_duties
+from helpdesk.offer_letter_text import changed_texts, default_sections, needs_duties
 from helpdesk.recruitment_emails import SETTINGS, check_can_send, sender
 
 ANSWERED = {"Accepted", "Rejected", "Cancelled"}
@@ -37,24 +37,13 @@ def get_offer_letter(name: str) -> dict:
     require_access()
     doc = read_hr_doc("Job Offer", name)["doc"]
     kept = kept_letter(doc)
-    emails = [
-        {
-            "sent_on": row.sent_on,
-            "sent_by": get_fullname(row.sent_by),
-            "sent_to": row.sent_to,
-            "subject": row.subject,
-            "message": row.message,
-            "file_url": row.file_url,
-        }
-        for row in reversed(kept.emails)
-    ]
     # the status can be changed on the form or the ERP desk too, and the hub isn't told by whom
     known = kept.answer == doc.get("status")
     return {
         "ready": bool(kept.ready),
         "letter": kept.letter or None,
         "texts": kept.kept_texts(),
-        "emails": emails,
+        "emails": sent_emails(kept.emails),
         "employee": employee_of(doc),
         "answer": {
             "status": doc.get("status"),
@@ -73,6 +62,21 @@ def get_offer_letter(name: str) -> dict:
     }
 
 
+def sent_emails(rows: list) -> list[dict]:
+    """The emails a letter went in, the latest first."""
+    return [
+        {
+            "sent_on": row.sent_on,
+            "sent_by": get_fullname(row.sent_by),
+            "sent_to": row.sent_to,
+            "subject": row.subject,
+            "message": row.message,
+            "file_url": row.file_url,
+        }
+        for row in reversed(rows)
+    ]
+
+
 @frappe.whitelist(methods=["POST"])
 def set_offer_ready(name: str, ready: bool, letter: str | None = None) -> None:
     """Mark a draft offer ready to send with the `letter` picked, or reopen it."""
@@ -88,21 +92,14 @@ def set_offer_ready(name: str, ready: bool, letter: str | None = None) -> None:
 @frappe.whitelist(methods=["POST"])
 def save_offer_text(name: str, letter: str, texts: dict | str) -> None:
     """Keep HR's own text of a draft offer's letters, {letter: its sections}, and the `letter`
-    picked. A text the same as the hub's isn't kept, so it follows the hub's."""
-    texts = frappe.parse_json(texts) if isinstance(texts, str) else texts
+    picked."""
     _doc, kept = draft_letter(name)
     if kept.ready:
         frappe.throw(
             _("This job offer is marked ready to send. Reopen it to change it.")
         )
-    own = kept.kept_texts()
-    for key, sections in texts.items():
-        sections = clean_sections(sections)
-        if sections == default_sections(key):
-            own.pop(key, None)
-        else:
-            own[key] = sections
-    kept.update({"letter": letter, "texts": frappe.as_json(own) if own else None})
+    texts = changed_texts(kept.kept_texts(), texts, default_sections)
+    kept.update({"letter": letter, "texts": texts})
     kept.save(ignore_permissions=True)
 
 
@@ -138,27 +135,10 @@ def send_offer(name: str, to: str, subject: str, message: str) -> None:
 
     letter = kept.letter or letter_for(doc)
     filename, content = offer_file(doc, letter, kept.kept_texts())
-    attached = attach_hr_file(
-        "Job Offer", filename, base64.b64encode(content).decode(), name=name
-    )
-    email_applicant(
-        email,
-        kept.new_link(),
-        _("View and answer the offer"),
-        attachments=[{"fname": filename, "fcontent": content}],
-    )
+    link = (kept.new_link(), _("View and answer the offer"))
+    sent = email_letter(name, email, filename, content, link)
     kept.update({"ready": 1, "letter": letter})
-    kept.append(
-        "emails",
-        {
-            "sent_on": now_datetime(),
-            "sent_by": frappe.session.user,
-            "sent_to": ", ".join(email["recipients"]),
-            "subject": email["subject"][:140],
-            "message": email["message"],
-            "file_url": attached["file_url"],
-        },
-    )
+    kept.append("emails", sent)
     kept.save(ignore_permissions=True)
     if doc.get("status") != "Awaiting Response":
         # attaching changed nothing on the offer itself, so it is still as it was read
@@ -194,7 +174,7 @@ def send_details_link(name: str, to: str, subject: str, message: str) -> None:
             )
         )
     kept = kept_letter(doc)
-    email_applicant(email, kept.new_link(), _("Fill in your details"))
+    email_applicant(email, (kept.new_link(), _("Fill in your details")))
     kept.update(
         {
             "details_sent_on": now_datetime(),
@@ -233,16 +213,44 @@ def checked_email(to: str, subject: str, message: str) -> dict:
     return {"recipients": recipients, "subject": subject, "message": message}
 
 
-def email_applicant(email: dict, link: str, link_label: str, attachments=None) -> None:
-    """The email with the applicant's `link` under what HR wrote."""
+def email_letter(
+    offer: str,
+    email: dict,
+    filename: str,
+    content: bytes,
+    link: tuple[str, str] | None = None,
+) -> dict:
+    """Attach a letter to its Job Offer on the ERP site and email it to the applicant. The answer
+    is the row the hub keeps of the email."""
+    attached = attach_hr_file(
+        "Job Offer", filename, base64.b64encode(content).decode(), name=offer
+    )
+    email_applicant(email, link, attachments=[{"fname": filename, "fcontent": content}])
+    return {
+        "sent_on": now_datetime(),
+        "sent_by": frappe.session.user,
+        "sent_to": ", ".join(email["recipients"]),
+        "subject": email["subject"][:140],
+        "message": email["message"],
+        "file_url": attached["file_url"],
+    }
+
+
+def email_applicant(
+    email: dict, link: tuple[str, str] | None = None, attachments=None
+) -> None:
+    """The email with the applicant's `link`, (address, label), under what HR wrote."""
     settings = frappe.get_cached_doc(SETTINGS)
     text = escape_html(email["message"]).replace("\n", "<br>")
+    message = f"<p>{text}</p>"
+    if link:
+        message += '<p><a href="{}">{}</a></p>'.format(*link)
     frappe.sendmail(
         sender=sender(settings),
         recipients=email["recipients"],
         reply_to=settings.reply_to or frappe.session.user,
         subject=email["subject"],
-        message=f'<p>{text}</p><p><a href="{link}">{link_label}</a></p>',
+        message=message,
         attachments=attachments,
     )
 

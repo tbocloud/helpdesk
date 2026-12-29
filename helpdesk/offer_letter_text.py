@@ -1,6 +1,7 @@
-"""The text of a job offer's letter (docs/hr-dashboard.md, "Editing the letter's text"): its
-sections as HR edits them, and as the letter shows them. The words the hub starts with are in
-templates/hr/job_offer_letter_standard.md and _sales.md, a "# " line starting each section.
+"""The text of a job offer's letter and of the appointment letter after it (docs/hr-dashboard.md,
+"Editing the letter's text"): its sections as HR edits them, and as the letter shows them. The
+words the hub starts with are in templates/hr/job_offer_letter_standard.md and _sales.md, and in
+templates/hr/appointment_letter/, a "# " line starting each section.
 
 A section's text is typed as a proposal's: a blank line starts a paragraph, "- " a list item,
 "## " a subheading, **two stars** bold. {position} and the like are filled from the offer; a
@@ -13,7 +14,22 @@ import frappe
 from frappe.utils import cint, cstr, escape_html
 from markupsafe import Markup
 
-TEXTS = "templates/hr/job_offer_letter_{0}.md"
+OFFER_TEXT = "job_offer_letter_{0}.md"
+APPOINTMENT_TEXT = "appointment_letter/{0}.md"
+# not an "Account Manager", who looks after customers
+ACCOUNTS_ROLE = r"\b(accounts|accountant|accounting|finance|financial)\b"
+# the roles HR has an appointment letter for, and the designations each is for; every other role
+# has the "standard" one. Each role's file has only the sections that are its own
+APPOINTMENT_ROLES = {
+    "accountant": ACCOUNTS_ROLE,
+    "content_writer": r"\b(content writer|copywriter)\b",
+    "digital_marketer": r"\bdigital market(er|ing)\b",
+    "erp_consultant": r"\b(erp|erpnext|functional)\b.*\bconsultant\b",
+    "frappe_developer": r"\b(frappe|erp|erpnext)\b.*\bdeveloper\b",
+    "graphic_designer": r"\bgraphics? designer\b",
+    "project_coordinator": r"\bproject co-?ordinator\b",
+    "videographer_editor": r"\b(videographer|video editor)\b",
+}
 # the section saying what the job is; empty in the standard letter, for HR to write
 DUTIES = "role_&_responsibilities"
 PLACEHOLDER = re.compile(r"\{([a-z ]+)\}")
@@ -24,23 +40,65 @@ MAX_SECTIONS = 60
 def default_sections(letter: str) -> list[dict]:
     """The hub's own text of a letter: "sales", "accounts" (the standard one with an
     accountant's duties) or else the standard one."""
-    text = read_text("sales" if letter == "sales" else "standard")
+    text = read_text(OFFER_TEXT, "sales" if letter == "sales" else "standard")
+    sections = split_sections(text)
+    if letter == "accounts":
+        duties = section(DUTIES, "", read_text(OFFER_TEXT, "accounts_duties"))
+        fill_bodies(sections, [duties])
+    return sections
+
+
+def appointment_sections(letter: str) -> list[dict]:
+    """The hub's own text of an appointment letter: the standard one with the role's duties and
+    how it is evaluated, both left for HR to write when the role has no letter of its own."""
+    sections = split_sections(read_text(APPOINTMENT_TEXT, "standard"))
+    if letter in APPOINTMENT_ROLES:
+        fill_bodies(sections, split_sections(read_text(APPOINTMENT_TEXT, letter)))
+    return sections
+
+
+def appointment_role(offer: dict) -> str:
+    """The appointment letter an offer starts on, by its designation; its department only makes it
+    an accountant's, as for the offer's own letter."""
+    role = cstr(offer.get("designation")).lower()
+    for key, words in APPOINTMENT_ROLES.items():
+        if re.search(words, role):
+            return key
+    department = cstr(offer.get("department")).lower()
+    return "accountant" if re.search(ACCOUNTS_ROLE, department) else "standard"
+
+
+def split_sections(text: str) -> list[dict]:
     opening, *rest = re.split(r"^# ", text, flags=re.MULTILINE)
     sections = [section("opening", "", opening)]
     for part in rest:
         heading, _sep, body = part.partition("\n")
-        key = frappe.scrub(heading)
-        if letter == "accounts" and key == DUTIES:
-            body = read_text("accounts_duties")
-        sections.append(section(key, heading, body))
+        sections.append(section(frappe.scrub(heading), heading, body))
     return sections
 
 
-def read_text(name: str) -> str:
+def fill_bodies(sections: list[dict], own: list[dict]) -> None:
+    bodies = {s["key"]: s["body"] for s in own if s["body"]}
+    for s in sections:
+        s["body"] = bodies.get(s["key"], s["body"])
+
+
+def read_text(kind: str, name: str) -> str:
     return frappe.read_file(
-        frappe.get_app_path("helpdesk", *TEXTS.format(name).split("/")),
+        frappe.get_app_path(
+            "helpdesk", "templates", "hr", *kind.format(name).split("/")
+        ),
         raise_not_found=True,
     )
+
+
+def changed_texts(own: dict, texts: dict | str, standard) -> str | None:
+    """HR's own text as kept, {letter: its sections}: `own` with `texts` over it. One the same as
+    `standard(letter)`, the hub's, isn't kept, so it follows the hub's."""
+    texts = frappe.parse_json(texts) if isinstance(texts, str) else texts
+    kept = {**own, **{key: clean_sections(s) for key, s in texts.items()}}
+    kept = {key: s for key, s in kept.items() if s != standard(key)}
+    return frappe.as_json(kept) if kept else None
 
 
 def needs_duties(letter: str, sections: list[dict]) -> bool:

@@ -6,15 +6,29 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_years, get_first_day, getdate, today
 
 from helpdesk import recruitment_emails
-from helpdesk.api import hr_actions, hr_dashboard, hr_hiring, hr_leave, hr_offer_email
+from helpdesk.api import (
+    hr_actions,
+    hr_appointment,
+    hr_dashboard,
+    hr_hiring,
+    hr_leave,
+    hr_offer_email,
+)
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError
-from helpdesk.offer_letter_text import DUTIES, default_sections
+from helpdesk.offer_letter_text import (
+    APPOINTMENT_ROLES,
+    DUTIES,
+    appointment_role,
+    appointment_sections,
+    default_sections,
+)
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     FakeCRM,
     create_agent,
     enable_leads,
+    fake_erp_offer,
     hold_commits,
     make_email_account,
     make_hd_leave,
@@ -1209,6 +1223,156 @@ class TestHrDashboard(FrappeTestCase):
             (kept()["ready"], kept()["letter"], kept()["emails"]), (False, None, [])
         )
         run_as_user(HR, lambda: hr_actions.save_hr_doc(dict(offer)))
+
+    def test_the_appointment_letter_is_the_one_for_the_role(self):
+        for designation, role in (
+            ("Accountant", "accountant"),
+            ("Content Writer", "content_writer"),
+            ("Digital Marketing Executive", "digital_marketer"),
+            ("ERP Consultant", "erp_consultant"),
+            ("Frappe Developer", "frappe_developer"),
+            ("Graphic Designer", "graphic_designer"),
+            ("Project Coordinator", "project_coordinator"),
+            ("Videographer & Editor", "videographer_editor"),
+            ("Sales Executive", "standard"),
+            ("Account Manager", "standard"),
+        ):
+            self.assertEqual(appointment_role({"designation": designation}), role)
+        # as for the offer's own letter
+        offer = {"designation": "Executive", "department": "Accounts - TBO"}
+        self.assertEqual(appointment_role(offer), "accountant")
+        for role in APPOINTMENT_ROLES:
+            sections = appointment_sections(role)
+            self.assertEqual(len(sections), 11)
+            self.assertTrue(all(s["body"] for s in sections), role)
+
+        offer = {
+            "applicant_name": "Asha <b>Rao</b>",
+            "designation": "Graphic Designer",
+            "company": "TBO India",
+            "date_of_joining": "2027-01-04",
+            "ctc": 180000,
+        }
+
+        def preview(**values):
+            return run_as_user(
+                HR,
+                lambda: hr_appointment.preview_appointment_letter({**offer, **values}),
+            )
+
+        answer = preview()
+        self.assertEqual(answer["letter"], "graphic_designer")
+        self.assertFalse(answer["needs_duties"])
+        html = " ".join(answer["html"].split())
+        for text in (
+            "<h1>APPOINTMENT LETTER</h1>",
+            "conditions of this Appointment Letter",
+            "role expectations",
+            "4 January 2027",
+            "INR 15,000/- (Rupees Fifteen Thousand Only)",
+            "4. Role &amp; responsibilities",
+            "1. Creative Design &amp; Brand Communication",
+            "5. Performance evaluation",
+            "10. Acceptance",
+            "Asha &lt;b&gt;Rao",
+        ):
+            self.assertIn(text, html)
+        self.assertNotIn("Offer Letter", html)
+        # a role without a letter of its own gets no other job's duties
+        answer = preview(designation="Sales Executive")
+        self.assertEqual(answer["letter"], "standard")
+        self.assertTrue(answer["needs_duties"])
+        self.assertNotIn("Performance evaluation", answer["html"])
+        self.assertIn("8. Acceptance", answer["html"])
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(
+                OUTSIDER, lambda: hr_appointment.preview_appointment_letter(offer)
+            )
+
+    def test_an_appointment_letter_is_edited_and_sent_once_the_offer_is_accepted(self):
+        name = "HR-OFF-APPOINT"
+        offer = fake_erp_offer(self.crm, name, designation="Sales Executive")
+        can = {"save": False, "update": True}
+        self.crm.lead_answers["get_hr_doc"] = lambda **_asked: {
+            "doc": dict(offer),
+            "permissions": can,
+        }
+
+        def as_hr(method, *args):
+            return run_as_user(HR, lambda: method(*args))
+
+        def kept():
+            return as_hr(hr_appointment.get_appointment_letter, name)
+
+        def save(sections, joining="2027-01-04"):
+            texts = {"standard": sections}
+            as_hr(
+                hr_appointment.save_appointment_letter, name, "standard", texts, joining
+            )
+
+        def send():
+            as_hr(
+                hr_appointment.send_appointment_letter,
+                name,
+                "asha@example.com",
+                "Appointment letter",
+                "Dear Asha",
+            )
+
+        for patcher in (
+            patch("helpdesk.api.hr_offer_email.check_can_send"),
+            patch(
+                "helpdesk.api.hr_appointment.document_file",
+                side_effect=lambda html, title: (f"{title}.pdf", html.encode()),
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        sections = appointment_sections("standard")
+        with patch("frappe.sendmail") as sendmail:
+            # not before the applicant accepted
+            self.assertRaises(frappe.ValidationError, save, sections)
+            offer["status"] = "Accepted"
+            # nor without a date of joining, or the job's duties
+            self.assertRaises(frappe.ValidationError, send)
+            save(sections)
+            self.assertEqual(kept()["texts"], {})
+            self.assertRaises(frappe.ValidationError, send)
+            duties = next(s for s in sections if s["key"] == DUTIES)
+            duties["body"] = "- Meet customers. <script>alert(1)</script>"
+            save(sections)
+            sendmail.assert_not_called()
+            send()
+        mail = sendmail.call_args.kwargs
+        self.assertEqual(mail["recipients"], ["asha@example.com"])
+        # it is signed on paper: there is no link to answer at
+        self.assertEqual(mail["message"], "<p>Dear Asha</p>")
+        html = mail["attachments"][0]["fcontent"].decode()
+        self.assertIn("Meet customers. &lt;script&gt;", html)
+        self.assertIn("4 January 2027", html)
+        letter = kept()
+        self.assertEqual(letter["letter"], "standard")
+        self.assertEqual(letter["joining_date"], "2027-01-04")
+        self.assertEqual(
+            [(e["sent_to"], e["file_url"]) for e in letter["emails"]],
+            [("asha@example.com", "/private/files/offer.pdf")],
+        )
+        # the offer's own letter and emails are apart from it
+        own = as_hr(hr_offer_email.get_offer_letter, name)
+        self.assertEqual((own["texts"], own["emails"]), ({}, []))
+
+        as_hr(hr_appointment.appointment_letter_pdf, name)
+        self.assertIn(b"Meet customers.", frappe.response.filecontent)
+
+        can["update"] = False
+        self.assertRaises(frappe.PermissionError, save, sections)
+        for method in (
+            lambda: hr_appointment.get_appointment_letter(name),
+            lambda: hr_appointment.save_appointment_letter(name, "standard", {}),
+        ):
+            with self.assertRaises(frappe.PermissionError):
+                run_as_user(OUTSIDER, method)
 
     def test_a_record_page_acts_fetches_and_attaches_through_tbo_smart(self):
         self.crm.lead_answers["act_on_hr_doc"] = {"doctype": "Attendance", "doc": {}}

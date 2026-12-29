@@ -41,6 +41,15 @@ export type OfferLetter = {
   details_draft: EmailDraft;
 };
 
+/** The appointment letter of an accepted offer, as OfferLetter has the offer's own. */
+export type AppointmentLetter = Pick<
+  OfferLetter,
+  "letter" | "texts" | "emails" | "draft"
+> & {
+  /** the one HR gave the letter, else the offer's */
+  joining_date: string;
+};
+
 /** Shared by whatever shows the same offer, so one read serves the page. */
 export function offerLetter(name: string) {
   return createResource({
