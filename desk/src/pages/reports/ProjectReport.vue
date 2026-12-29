@@ -130,23 +130,50 @@
           <ProjectSummarySection
             v-if="shows('summary')"
             :report="data"
-            @drill="openSummary"
+            @drill="openDrill"
+          />
+          <ProjectGroupsSection
+            v-if="shows('summary')"
+            :report="data"
+            @project="openProject"
+            @filter="(key, value) => (filters[key] = value)"
           />
           <ProjectListSection
             v-if="shows('projects')"
-            :projects="data.projects"
+            :report="data"
             @drill="openProject"
+          />
+          <ProjectInsightsSection
+            v-if="shows('insights')"
+            :report="data"
+            @project="openProject"
+            @decision="openDecision"
+          />
+          <ProjectDeliverySection
+            v-if="shows('delivery')"
+            :report="data"
+            @project="openProject"
+          />
+          <ProjectTasksSection
+            v-if="shows('tasks')"
+            :report="data"
+            @project="openProject"
+          />
+          <ProjectHoursSection
+            v-if="shows('hours')"
+            :report="data"
+            @project="openProject"
+            @entries="openEntries"
           />
           <ProjectFinanceSection
             v-if="shows('finance')"
             :report="data"
-            :projects="data.projects"
             @drill="openProject"
           />
           <ProjectAmcSection
             v-if="shows('amc')"
             :report="data"
-            @drill="openAmc"
+            @drill="openDrill"
             @project="openProject"
           />
           <ProjectTeamSection
@@ -158,12 +185,6 @@
             v-if="shows('workload')"
             :report="data"
             @drill="(user) => openPerson({ user })"
-          />
-          <ProjectInsightsSection
-            v-if="shows('insights')"
-            :report="data"
-            @drill="openInsight"
-            @project="openProject"
           />
         </div>
       </div>
@@ -212,51 +233,63 @@ import type { Tone } from "@/components/tone";
 import ViewTabs from "@/components/ViewTabs.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { Button, createResource, dayjs, FormControl } from "frappe-ui";
+import { Button, createResource, dayjs, FormControl, toast } from "frappe-ui";
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideSheet from "~icons/lucide/sheet";
 import { taskRows, type TaskItem } from "./hr/hrReport";
 import ProjectAmcSection from "./project/ProjectAmcSection.vue";
+import ProjectDeliverySection from "./project/ProjectDeliverySection.vue";
 import ProjectFinanceSection from "./project/ProjectFinanceSection.vue";
+import ProjectGroupsSection from "./project/ProjectGroupsSection.vue";
+import ProjectHoursSection, {
+  type EntriesDrill,
+} from "./project/ProjectHoursSection.vue";
 import ProjectInsightsSection from "./project/ProjectInsightsSection.vue";
 import ProjectListSection from "./project/ProjectListSection.vue";
 import ProjectSummarySection, {
   type SummaryDrill,
 } from "./project/ProjectSummarySection.vue";
+import ProjectTasksSection from "./project/ProjectTasksSection.vue";
 import ProjectTeamSection, {
   type PersonDrill,
   type TaskPick,
 } from "./project/ProjectTeamSection.vue";
 import ProjectWorkloadSection from "./project/ProjectWorkloadSection.vue";
 import {
-  amcRevenueText,
-  amcState,
+  AMC_GROUP,
+  amcNote,
   dateText,
+  hoursText,
+  isOpen,
   moneyText,
   PAYMENT,
   pctText,
+  PHASE,
   rangeText,
   STATE,
   STATES,
   type AmcDrill,
+  type Decision,
   type Filters,
-  type InsightDrill,
   type ProjectReport,
   type ProjectRow,
-  type TeamRow,
+  type TimeEntry,
 } from "./project/projectReport";
 
 const SECTIONS = [
   "all",
   "summary",
   "projects",
+  "insights",
+  "delivery",
+  "tasks",
+  "hours",
   "finance",
   "amc",
   "team",
   "workload",
-  "insights",
 ] as const;
 type Section = typeof SECTIONS[number];
 type Period = "day" | "week" | "month" | "custom";
@@ -267,6 +300,7 @@ const FILTER_KEYS = [
   "member",
   "manager",
   "department",
+  "project_type",
 ] as const;
 
 const route = useRoute();
@@ -393,9 +427,22 @@ const filterControls = computed(() => {
     },
     {
       key: "manager" as const,
-      label: __("Project manager"),
-      options: [all(__("All managers")), ...(o?.managers ?? [])],
+      label: __("Project lead"),
+      options: [all(__("All project leads")), ...(o?.managers ?? [])],
     },
+    // only where projects have a type, or one is picked
+    ...(o?.types.length || filters.project_type
+      ? [
+          {
+            key: "project_type" as const,
+            label: __("Project type"),
+            options: [
+              all(__("All types")),
+              ...(o?.types ?? []).map((t) => ({ label: __(t), value: t })),
+            ],
+          },
+        ]
+      : []),
     // only where people have a department, or one is picked
     ...(o?.departments.length || filters.department
       ? [
@@ -424,21 +471,31 @@ const sectionOptions = computed(() => [
     label: __("Projects"),
     count: data.value?.projects.length ?? null,
   },
+  {
+    value: "insights",
+    label: __("Attention"),
+    count: data.value?.summary.attention ?? null,
+  },
+  { value: "delivery", label: __("Delivery") },
+  {
+    value: "tasks",
+    label: __("Due tasks"),
+    count: data.value?.open_tasks.length ?? null,
+  },
+  { value: "hours", label: __("Hours") },
   { value: "finance", label: __("Payments") },
   {
     value: "amc",
     label: __("AMC"),
-    count: data.value
-      ? data.value.summary.under_amc + data.value.summary.amc_expired
-      : null,
+    count: data.value?.summary.under_amc ?? null,
   },
   {
     value: "team",
     label: __("Team"),
-    count: data.value?.people.length ?? null,
+    count:
+      data.value?.people.filter((p) => p.assigned || p.hours).length ?? null,
   },
   { value: "workload", label: __("Workload") },
-  { value: "insights", label: __("Insights") },
 ]);
 const shows = (key: Exclude<Section, "all">) =>
   section.value === "all" || section.value === key;
@@ -493,20 +550,6 @@ function projectRows(
   }));
 }
 
-function personRows(
-  people: TeamRow[],
-  value: (p: TeamRow) => string,
-  tone: (p: TeamRow) => Tone = () => "neutral"
-): DrillRow[] {
-  return people.map((p) => ({
-    key: p.user,
-    title: p.name,
-    meta: [p.department || p.team, p.designation].filter(Boolean).join(" · "),
-    value: value(p),
-    tone: tone(p),
-  }));
-}
-
 const count = (n: number, tag: string, rule: string): Metric => ({
   value: String(n),
   tag,
@@ -528,123 +571,331 @@ function openList(
   });
 }
 
-function openSummary(what: SummaryDrill) {
+// what each card opens: the rule in words, which projects, and the figure beside each
+interface ProjectsDrill {
+  title: string;
+  rule: string;
+  pick: (p: ProjectRow) => boolean;
+  value?: (p: ProjectRow) => string;
+  tone?: Tone;
+}
+const dueIn = (p: ProjectRow, first: number, last: number) =>
+  p.days_left != null && p.days_left >= first && p.days_left <= last;
+const progress = (p: ProjectRow) =>
+  p.days_late
+    ? __("{0} days late", String(p.days_late))
+    : pctText(p.completion_pct);
+const left = (p: ProjectRow) => __("{0} days left", String(p.days_left));
+const tasksOf =
+  (key: keyof ProjectRow["tasks"], label: string) => (p: ProjectRow) =>
+    `${p.tasks[key]} ${label}`;
+const contract = (p: ProjectRow) =>
+  p.amc_group ? AMC_GROUP[p.amc_group].label : "";
+const AMC_RUNNING = ["active", "in_90", "in_60", "in_30"];
+
+const DRILLS: Record<SummaryDrill | AmcDrill, ProjectsDrill> = {
+  total: {
+    title: __("Total projects"),
+    rule: __("Every project you can see that matches the filters."),
+    pick: () => true,
+  },
+  active: {
+    title: STATE.active.label,
+    rule: __("Open, within its dates, and work has started."),
+    pick: (p) => p.state === "active",
+  },
+  pending: {
+    title: STATE.pending.label,
+    rule: __("Open, with no task done and no time logged yet."),
+    pick: (p) => p.state === "pending",
+  },
+  delayed: {
+    title: STATE.delayed.label,
+    rule: __("Open and past its expected end date."),
+    pick: (p) => p.state === "delayed",
+    tone: "danger",
+  },
+  on_hold: {
+    title: STATE.on_hold.label,
+    rule: __("Set on hold by its lead."),
+    pick: (p) => p.state === "on_hold",
+  },
+  completed: {
+    title: STATE.completed.label,
+    rule: __("Marked completed."),
+    pick: (p) => p.state === "completed",
+  },
+  cancelled: {
+    title: STATE.cancelled.label,
+    rule: __("Marked cancelled."),
+    pick: (p) => p.state === "cancelled",
+  },
+  due_7: {
+    title: __("Due in 7 days"),
+    rule: __("Open projects whose end date is today or in the next 7 days."),
+    pick: (p) => dueIn(p, 0, 7),
+    value: left,
+    tone: "warning",
+  },
+  due_30: {
+    title: __("Due in 8–30 days"),
+    rule: __("Open projects whose end date is 8 to 30 days away."),
+    pick: (p) => dueIn(p, 8, 30),
+    value: left,
+  },
+  late_30: {
+    title: __("Late by 1–30 days"),
+    rule: __("Delayed projects, up to 30 days past the end date."),
+    pick: (p) => p.days_late > 0 && p.days_late <= 30,
+    tone: "danger",
+  },
+  late_over_30: {
+    title: __("Late by over 30 days"),
+    rule: __("Delayed projects, more than 30 days past the end date."),
+    pick: (p) => p.days_late > 30,
+    tone: "danger",
+  },
+  no_end_date: {
+    title: __("No end date"),
+    rule: __(
+      "Open projects without an end date that aren't marked as ongoing."
+    ),
+    pick: (p) => isOpen(p) && !p.end && !p.ongoing,
+  },
+  done_still_open: {
+    title: __("Tasks done, still open"),
+    rule: __("Every task is done and the project is still open: close it."),
+    pick: (p) => isOpen(p) && p.completion_pct === 100,
+    tone: "success",
+  },
+  attention: {
+    title: __("Projects needing attention"),
+    rule: __(
+      "Open projects past their end date, with an overdue payment, several overdue tasks, or well over their estimated hours, and projects whose AMC has expired."
+    ),
+    pick: (p) => !!p.attention.length,
+    value: (p) => STATE[p.state].label,
+    tone: "danger",
+  },
+  with_overdue_tasks: {
+    title: __("With overdue tasks"),
+    rule: __("Projects with tasks past their due date and not done."),
+    pick: (p) => !!p.tasks.overdue,
+    value: tasksOf("overdue", __("overdue")),
+    tone: "danger",
+  },
+  over_estimate: {
+    title: __("Over estimated hours"),
+    rule: __("More hours logged on the project than its tasks' estimates."),
+    pick: (p) => p.over_estimate_pct != null,
+    value: (p) =>
+      __(
+        "{0} of {1} h",
+        hoursText(p.actual_hours),
+        hoursText(p.estimated_hours)
+      ),
+    tone: "warning",
+  },
+  no_lead: {
+    title: __("No project lead"),
+    rule: __("Projects without a lead: name one for each."),
+    pick: (p) => !p.manager,
+    value: (p) => STATE[p.state].label,
+  },
+  overdue_payments: {
+    title: __("Payment overdue"),
+    rule: __("Projects with an invoice still owed past its due date."),
+    pick: (p) => !!p.overdue_amount,
+    value: (p) => money(p.overdue_amount),
+    tone: "danger",
+  },
+  with_tasks: {
+    title: __("Tasks by project"),
+    rule: __("Projects with tasks, and how many of them are done."),
+    pick: (p) => !!p.tasks.total,
+    value: (p) =>
+      __("{0} of {1} done", String(p.tasks.completed), String(p.tasks.total)),
+  },
+  with_pending_tasks: {
+    title: __("Pending tasks by project"),
+    rule: __("Projects with tasks not done yet, overdue ones included."),
+    pick: (p) => !!p.tasks.pending,
+    value: tasksOf("pending", __("pending")),
+  },
+  estimated: {
+    title: __("Estimated hours by project"),
+    rule: __("Projects whose tasks have estimated hours."),
+    pick: (p) => !!p.estimated_hours,
+    value: (p) => __("{0} h", hoursText(p.estimated_hours)),
+  },
+  with_hours: {
+    title: __("Actual hours by project"),
+    rule: __("Projects with time logged on them, over the whole project."),
+    pick: (p) => !!p.actual_hours,
+    value: (p) => __("{0} h", hoursText(p.actual_hours)),
+  },
+  under_amc: {
+    title: __("Under AMC"),
+    rule: __("Projects under AMC, whether a contract is running or not."),
+    pick: (p) => !!p.amc_group,
+    value: contract,
+  },
+  active_amc: {
+    title: __("Active AMC contracts"),
+    rule: __("Projects with an Active AMC contract whose dates include today."),
+    pick: (p) => AMC_RUNNING.includes(p.amc_group ?? ""),
+    value: contract,
+  },
+  expiring: {
+    title: __("AMC expiring in 90 days"),
+    rule: __("Running contracts that end in the next 90 days."),
+    pick: (p) => ["in_90", "in_60", "in_30"].includes(p.amc_group ?? ""),
+    value: contract,
+    tone: "warning",
+  },
+  amc_expired: {
+    title: __("Expired AMC"),
+    rule: __(
+      "Projects whose AMC contracts have all ended: talk to the client about renewing."
+    ),
+    pick: (p) => p.amc_group === "expired",
+    value: contract,
+    tone: "danger",
+  },
+  no_contract: {
+    title: __("Under AMC without a contract"),
+    rule: __("Marked under AMC, with no contract running today."),
+    pick: (p) => p.amc_group === "none",
+    value: contract,
+  },
+};
+
+function openDrill(what: SummaryDrill | AmcDrill) {
   const d = data.value;
   if (!d) return;
-  if (what === "attention") return openInsight("attention");
-  if (what === "over_estimate") return openInsight("over_estimate");
-  if (what === "overdue_payments") return openInsight("overdue_payments");
-  const rules: Record<string, string> = {
-    total: __("Every project you can see that matches the filters."),
-    active: __("Open, within its dates, and work has started."),
-    pending: __("Open, with no task done and no time logged yet."),
-    delayed: __("Open and past its expected end date."),
-    on_hold: __("Set on hold by its manager."),
-    completed: __("Marked completed."),
-    cancelled: __("Marked cancelled."),
-  };
-  const list =
-    what === "total" ? d.projects : d.projects.filter((p) => p.state === what);
+  const view = DRILLS[what];
+  const list = d.projects.filter(view.pick);
   openList(
-    what === "total" ? __("Total projects") : STATE[what].label,
-    count(list.length, __("projects"), rules[what]),
+    view.title,
+    count(list.length, __("projects"), view.rule),
     __("The projects"),
-    projectRows(
-      list,
-      (p) =>
-        p.days_late
-          ? __("{0} days late", String(p.days_late))
-          : pctText(p.completion_pct),
-      (p) => (p.days_late ? "danger" : "neutral")
-    )
+    projectRows(list, view.value ?? progress, () => view.tone ?? "neutral")
   );
 }
 
-function openAmc(what: AmcDrill) {
-  const d = data.value!;
-  const s = d.summary;
-  const views: Record<
-    AmcDrill,
-    {
-      title: string;
-      value: string;
-      tag: string;
-      rule: string;
-      pick: (p: ProjectRow) => boolean;
-    }
-  > = {
-    under_amc: {
-      title: __("Total AMC projects"),
-      value: String(s.under_amc),
-      tag: __("projects"),
-      rule: __("Projects under AMC now, with a contract running or not."),
-      pick: (p) => p.amc_status === "Under AMC",
-    },
-    active_amc: {
-      title: __("Active AMC projects"),
-      value: String(s.active_amc),
-      tag: __("projects"),
-      rule: __(
-        "Under AMC, with an Active AMC contract whose dates include today."
-      ),
-      pick: (p) => p.amc_status === "Under AMC" && !!p.amc?.running,
-    },
-    amc_expired: {
-      title: __("Expired AMC projects"),
-      value: String(s.amc_expired),
-      tag: __("projects"),
-      rule: __(
-        "Projects whose AMC contracts have all ended: talk to the client about renewing."
-      ),
-      pick: (p) => p.amc_status === "AMC Expired",
-    },
-    amc_revenue: {
-      title: __("AMC revenue"),
-      value: amcRevenueText(s.amc_revenue),
-      tag: __("AMC contracts"),
-      rule: __(
-        "The value of the projects' AMC contracts, renewals included; cancelled ones left out."
-      ),
-      pick: (p) => !!p.amc?.revenue,
-    },
-  };
-  const view = views[what];
-  const revenue = what === "amc_revenue";
-  const list = d.projects
-    .filter(view.pick)
-    .sort((a, b) =>
-      revenue
-        ? (b.amc?.revenue ?? 0) - (a.amc?.revenue ?? 0)
-        : (a.amc?.end ?? "").localeCompare(b.amc?.end ?? "")
-    );
+/** The projects or people behind a decision. */
+function openDecision(decision: Decision) {
+  const d = data.value;
+  if (!d) return;
+  const projects = d.projects.filter((p) =>
+    decision.projects.includes(p.project)
+  );
+  const people = d.people.filter((p) => decision.people.includes(p.user));
+  const tasks = d.open_tasks.filter((t) =>
+    t.users.some((user) => decision.people.includes(user))
+  );
   show({
-    title: view.title,
-    subtitle: __("As of today"),
-    metric: { value: view.value, tag: view.tag, rule: view.rule },
+    title: decision.title,
+    subtitle: decision.decision,
+    metric: {
+      value: String(
+        people.length ? tasks.length : projects.length || d.projects.length
+      ),
+      tag: people.length ? __("open tasks") : __("projects"),
+      rule: decision.text,
+    },
     lists: [
-      {
-        title: __("The projects"),
-        rows: list.map((p) => {
-          const state = amcState(p);
-          return {
-            key: p.project,
-            title: p.project_name,
-            meta: [
-              p.customer,
-              p.amc?.contract_name ?? __("No AMC contract"),
-              revenue ? "" : state.note,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-            value: revenue
-              ? moneyText(p.amc?.revenue, p.amc?.currency ?? null)
-              : state.label,
-            tone: revenue ? ("neutral" as Tone) : state.tone,
-          };
-        }),
-      },
+      ...(projects.length
+        ? [{ title: __("The projects"), rows: projectRows(projects, progress) }]
+        : []),
+      ...(people.length
+        ? [
+            {
+              title: __("Their open tasks"),
+              rows: tasks.map((t) => ({
+                key: t.name,
+                title: t.subject || t.name,
+                meta: [t.project_name, __("due {0}", dateText(t.due))].join(
+                  " · "
+                ),
+                value:
+                  t.group === "overdue"
+                    ? __("{0} days overdue", String(-(t.days_left ?? 0)))
+                    : t.status,
+                tone: (t.group === "overdue" ? "danger" : "neutral") as Tone,
+              })),
+            },
+          ]
+        : []),
     ],
   });
+}
+
+const entries = createResource({
+  url: "helpdesk.api.project_report.get_time_entries",
+  onError: (error: unknown) =>
+    toast.error(errorText(error, __("Couldn't load the time entries."))),
+});
+
+/** The time entries behind a cell or a row of the timesheet matrix. */
+async function openEntries({ project, member }: EntriesDrill) {
+  const d = data.value;
+  if (!d) return;
+  const sheet = d.timesheets.rows.find((r) => (r.project ?? "") === project);
+  const person = d.people.find((p) => p.user === member);
+  let found: TimeEntry[];
+  try {
+    found = await entries.submit({
+      from_date: d.from_date,
+      to_date: d.to_date,
+      project,
+      member,
+    });
+  } catch {
+    return;
+  }
+  // narrowed to a member or a department, the matrix counts only its people
+  const rows = found.filter((e) => d.timesheets.people.includes(e.user));
+  openList(
+    [sheet?.project_name ?? __("No project"), person?.name]
+      .filter(Boolean)
+      .join(" · "),
+    {
+      value: hoursText(rows.reduce((sum, e) => sum + e.hours, 0)),
+      tag: __("hours"),
+      rule: __("Time logged in the timesheets in the chosen dates."),
+    },
+    __("Time entries"),
+    rows.map((e) => ({
+      key: e.name,
+      title: e.task || e.note || __("No task"),
+      meta: [
+        dateText(e.day),
+        person ? "" : e.name_of_person,
+        e.task ? e.note : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      value: __("{0} h", hoursText(e.hours)),
+      tone: "neutral",
+    }))
+  );
+}
+
+/** Planned and actual dates on the way to go-live. */
+function deliveryFacts(p: ProjectRow): string[][] {
+  const d = p.delivery;
+  if (!d) return [];
+  const planned = (plan: string | null, done: string | null) =>
+    done
+      ? __("done {0}, planned {1}", dateText(done), dateText(plan))
+      : __("planned {0}", dateText(plan));
+  return [
+    [__("Phase"), PHASE[d.phase].label],
+    [__("Implementation end"), dateText(d.implementation_end)],
+    [__("UAT sign-off"), planned(d.uat_planned, d.uat_signed)],
+    [__("Go-live"), planned(d.go_live_planned, d.went_live)],
+  ];
 }
 
 function openProject(name: string) {
@@ -654,11 +905,14 @@ function openProject(name: string) {
   const facts = [
     [__("Status"), STATE[p.state].label],
     [__("Client"), p.customer || "—"],
-    [__("Manager"), p.manager_name || "—"],
+    [__("Project lead"), p.manager_name || __("Not set")],
+    [__("Project type"), p.project_type ? __(p.project_type) : __("Not set")],
     [__("Start"), dateText(p.start)],
     [
       __("Expected end"),
-      p.days_late
+      p.ongoing
+        ? __("Ongoing")
+        : p.days_late
         ? __("{0}, {1} days late", dateText(p.end), String(p.days_late))
         : dateText(p.end),
     ],
@@ -675,34 +929,32 @@ function openProject(name: string) {
       __("Hours"),
       __(
         "{0} of {1} estimated",
-        String(p.actual_hours),
-        String(p.estimated_hours || "—")
+        hoursText(p.actual_hours),
+        p.estimated_hours ? hoursText(p.estimated_hours) : "—"
       ),
     ],
-    [__("Hours in range"), String(p.range_hours)],
-    ...(p.amc_status
+    [__("Hours in range"), hoursText(p.range_hours)],
+    ...deliveryFacts(p),
+    ...(p.amc_group
       ? [
           [
             __("AMC"),
-            [amcState(p).label, p.amc?.contract_name, amcState(p).note]
+            [contract(p), p.amc?.contract_name, amcNote(p)]
               .filter(Boolean)
               .join(" · "),
           ],
         ]
       : []),
-    ...(d.erp.available
+    ...(p.payment_status
       ? [
           [__("Quotation amount"), money(p.amount)],
           [__("Received"), money(p.received)],
           [__("Pending"), money(p.pending_amount)],
           [__("Overdue"), money(p.overdue_amount)],
-          [
-            __("Payment status"),
-            p.payment_status ? PAYMENT[p.payment_status].label : "—",
-          ],
+          [__("Payment status"), PAYMENT[p.payment_status].label],
           [__("Next due"), dateText(p.next_due)],
         ]
-      : []),
+      : [[__("Payments"), __("No payment data")]]),
   ].map(([label, value]) => ({ label, value }));
   show({
     title: p.project_name,
@@ -723,16 +975,41 @@ function openProject(name: string) {
     },
     lists: [
       {
-        title: __("Time each person gave it"),
+        title: __("The people on it"),
         rows: p.contributions.map((c) => ({
           key: c.user,
           title: c.name,
-          meta: __("{0} h in the chosen dates", String(c.range_hours)),
-          value: __("{0} h", String(c.hours)),
+          meta: [
+            c.role ? __(c.role) : "",
+            __("{0} of {1} tasks done", String(c.completed), String(c.tasks)),
+            c.overdue ? __("{0} overdue", String(c.overdue)) : "",
+            __("{0} h in the chosen dates", hoursText(c.range_hours)),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          value: __("{0} h", hoursText(c.hours)),
           tone: "neutral" as Tone,
         })),
       },
       { title: __("Overdue tasks"), rows: taskRows(p.overdue_tasks) },
+      ...(p.terms.length
+        ? [
+            {
+              title: __("Payment terms"),
+              rows: p.terms.map((t) => ({
+                key: t.term,
+                title: t.term,
+                meta: __("{0} received", money(t.received)),
+                value: money(t.amount),
+                tone: (t.state === "overdue"
+                  ? "danger"
+                  : t.state === "received"
+                  ? "success"
+                  : "neutral") as Tone,
+              })),
+            },
+          ]
+        : []),
       ...(p.invoices.length
         ? [
             {
@@ -781,20 +1058,23 @@ function openPerson({ user, tasks = "all", label }: PersonDrill) {
   );
   const facts = [
     [__("Projects"), String(p.projects)],
-    [__("Tasks done"), `${p.completed} of ${p.assigned}`],
+    [
+      __("Tasks done"),
+      __("{0} of {1}", String(p.completed), String(p.assigned)),
+    ],
     [__("Pending"), String(p.pending)],
     [__("Overdue"), String(p.overdue)],
     [__("On time / late"), `${p.on_time} / ${p.late}`],
-    [__("Hours logged"), String(p.hours)],
+    [__("Hours logged"), hoursText(p.hours)],
     [
       __("Estimated vs actual"),
       __(
         "{0} h estimated, {1} h logged",
-        String(p.estimated_hours ?? "—"),
-        String(p.task_hours)
+        hoursText(p.estimated_hours),
+        hoursText(p.task_hours)
       ),
     ],
-    [__("Overtime"), __("{0} h", String(p.overtime))],
+    [__("Overtime"), __("{0} h", hoursText(p.overtime))],
   ].map(([l, value]) => ({ label: l, value }));
   show({
     title: label ? __("{0}: {1}", p.name, label) : p.name,
@@ -815,232 +1095,5 @@ function openPerson({ user, tasks = "all", label }: PersonDrill) {
     },
     lists: [{ title: label ?? __("Their tasks"), rows: taskRows(mine) }],
   });
-}
-
-function openInsight(what: InsightDrill) {
-  const d = data.value;
-  if (!d) return;
-  const open = d.projects.filter((p) =>
-    ["active", "pending", "delayed"].includes(p.state)
-  );
-  const people = (users: string[]) =>
-    users
-      .map((u) => d.people.find((p) => p.user === u))
-      .filter(Boolean) as TeamRow[];
-  const done = d.tasks.filter(TASK_PICKS.done);
-  const views: Record<InsightDrill, () => void> = {
-    attention: () => {
-      const list = d.projects.filter((p) => p.attention.length);
-      openList(
-        __("Projects needing attention now"),
-        count(
-          list.length,
-          __("projects"),
-          __(
-            "Open projects past their end date, with an overdue payment, several overdue tasks, or well over their estimated hours, and projects whose AMC has expired."
-          )
-        ),
-        __("The projects and why"),
-        projectRows(
-          list,
-          (p) => STATE[p.state].label,
-          () => "danger"
-        )
-      );
-    },
-    over_estimate: () => {
-      const list = d.projects
-        .filter((p) => p.over_estimate_pct)
-        .sort(
-          (a, b) => (b.over_estimate_pct ?? 0) - (a.over_estimate_pct ?? 0)
-        );
-      openList(
-        __("Projects over their estimated hours"),
-        count(
-          list.length,
-          __("projects"),
-          __(
-            "More hours logged on the project than its tasks were estimated at."
-          )
-        ),
-        __("The projects"),
-        projectRows(
-          list,
-          (p) =>
-            __(
-              "{0} of {1} h",
-              String(p.actual_hours),
-              String(p.estimated_hours)
-            ),
-          () => "warning"
-        )
-      );
-    },
-    overdue_tasks: () => {
-      const list = open.filter((p) => p.tasks.overdue);
-      openList(
-        __("Projects with delayed deliverables"),
-        count(
-          list.length,
-          __("projects"),
-          __("Open projects with tasks past their due date and not done.")
-        ),
-        __("The projects"),
-        projectRows(
-          list,
-          (p) => __("{0} overdue", String(p.tasks.overdue)),
-          () => "danger"
-        )
-      );
-    },
-    delayed: () => openSummary("delayed"),
-    overdue_payments: () => {
-      const list = d.projects.filter((p) => p.overdue_amount);
-      openList(
-        __("Projects with overdue payments"),
-        count(
-          list.length,
-          __("projects"),
-          d.erp.available
-            ? __("Projects with an invoice still owed past its due date.")
-            : __(
-                "Payments come from the ERP site, which didn't answer: {0}",
-                d.erp.reason ?? ""
-              )
-        ),
-        __("The projects"),
-        projectRows(
-          list,
-          (p) => money(p.overdue_amount),
-          () => "danger"
-        )
-      );
-    },
-    pending_payments: () => {
-      const list = d.projects.filter((p) => p.pending_amount);
-      openList(
-        __("Projects with payments pending"),
-        count(
-          list.length,
-          __("projects"),
-          d.erp.available
-            ? __(
-                "Projects with money still to collect against their quotation: invoiced and unpaid, or not invoiced yet."
-              )
-            : __(
-                "Payments come from the ERP site, which didn't answer: {0}",
-                d.erp.reason ?? ""
-              )
-        ),
-        __("The projects"),
-        projectRows(list, (p) => money(p.pending_amount))
-      );
-    },
-    frequent_overdue: () =>
-      openList(
-        __("People with frequent overdue tasks"),
-        count(
-          d.workload.frequent_overdue.length,
-          __("people"),
-          __(
-            "People with {0} or more tasks past their due date and not done.",
-            String(d.thresholds.frequent_overdue)
-          )
-        ),
-        __("The people"),
-        personRows(
-          people(d.workload.frequent_overdue),
-          (p) => __("{0} overdue", String(p.overdue)),
-          () => "danger"
-        )
-      ),
-    overloaded: () =>
-      openList(
-        __("People who need work moved off them"),
-        count(
-          d.workload.overloaded.length,
-          __("people"),
-          __(
-            "One and a half times the team's average number of tasks, or more hours than they have available."
-          )
-        ),
-        __("The people"),
-        personRows(
-          people(d.workload.overloaded),
-          (p) => __("{0} tasks", String(p.assigned)),
-          () => "warning"
-        )
-      ),
-    capacity: () =>
-      openList(
-        __("People with room for more"),
-        count(
-          d.workload.capacity.length,
-          __("people"),
-          __(
-            "Half the team's average number of tasks or fewer, or time logged with no task due."
-          )
-        ),
-        __("The people"),
-        personRows(people(d.workload.capacity), (p) =>
-          __("{0} tasks", String(p.assigned))
-        )
-      ),
-    open: () =>
-      openList(
-        __("Open projects"),
-        count(
-          open.length,
-          __("projects"),
-          __(
-            "Active, not started and delayed projects, with how far along each is."
-          )
-        ),
-        __("The projects"),
-        projectRows(
-          [...open].sort(
-            (a, b) => (a.completion_pct ?? -1) - (b.completion_pct ?? -1)
-          ),
-          (p) => pctText(p.completion_pct)
-        )
-      ),
-    tasks_done: () =>
-      openList(
-        __("Tasks done"),
-        count(
-          done.length,
-          __("of {0} tasks", String(d.tasks.length)),
-          __("Tasks due in the chosen dates that are marked done.")
-        ),
-        __("The tasks"),
-        taskRows(done)
-      ),
-    tasks_on_time: () => {
-      const onTime = d.tasks.filter(TASK_PICKS.on_time);
-      openList(
-        __("Done on time"),
-        count(onTime.length, __("tasks"), __("Tasks done by their due date.")),
-        __("The tasks"),
-        taskRows(onTime)
-      );
-    },
-    hours: () =>
-      openList(
-        __("Hours logged"),
-        count(
-          Math.round(d.people.reduce((sum, p) => sum + p.hours, 0) * 10) / 10,
-          __("hours"),
-          __("Time logged in timesheets in the chosen dates.")
-        ),
-        __("Per person"),
-        personRows(
-          [...d.people]
-            .filter((p) => p.hours)
-            .sort((a, b) => b.hours - a.hours),
-          (p) => __("{0} h", String(p.hours))
-        )
-      ),
-  };
-  views[what]();
 }
 </script>

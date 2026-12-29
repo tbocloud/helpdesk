@@ -215,7 +215,7 @@ project reads AMC Expired the day after its contract ends, unless a renewal is r
 
 The Project Head report has an AMC overview: the projects under AMC, with a contract running
 and expired, the AMC contracts' value and each project's latest contract, on the page, in the
-PDF and in Excel (docs/project-head-report.md, *4. AMC overview*).
+PDF and in Excel (docs/project-head-report.md, *The rules*).
 
 ### Project page: AMC card
 

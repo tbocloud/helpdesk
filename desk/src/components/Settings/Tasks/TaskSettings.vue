@@ -150,6 +150,41 @@
           </template>
         </SettingsSection>
         <SettingsSection
+          :title="__('Project report')"
+          :description="
+            __(
+              'When an open project counts as needing attention, besides being past its end date or having an overdue payment.'
+            )
+          "
+        >
+          <SettingRow
+            v-slot="{ id }"
+            :label="__('Overdue tasks')"
+            :description="__('This many or more.')"
+          >
+            <FormControl
+              :id="id"
+              v-model="form.attention_overdue_tasks"
+              type="number"
+              class="w-24"
+              min="1"
+            />
+          </SettingRow>
+          <SettingRow
+            v-slot="{ id }"
+            :label="__('Hours over the estimate')"
+            :description="__('This percentage or more.')"
+          >
+            <FormControl
+              :id="id"
+              v-model="form.attention_over_estimate_pct"
+              type="number"
+              class="w-24"
+              min="1"
+            />
+          </SettingRow>
+        </SettingsSection>
+        <SettingsSection
           :title="__('Project status report')"
           :description="
             __(
@@ -202,6 +237,8 @@ interface TaskSettingsForm {
   amc_reminder_cc: string;
   amc_reminder_subject: string;
   amc_reminder_body: string;
+  attention_overdue_tasks: number;
+  attention_over_estimate_pct: number;
   status_report_recipients: string[];
 }
 
@@ -241,6 +278,8 @@ const settings = createResource({
       amc_reminder_cc: doc.amc_reminder_cc || "",
       amc_reminder_subject: doc.amc_reminder_subject || "",
       amc_reminder_body: doc.amc_reminder_body || "",
+      attention_overdue_tasks: doc.attention_overdue_tasks || 3,
+      attention_over_estimate_pct: doc.attention_over_estimate_pct || 25,
       status_report_recipients: (doc.status_report_recipients || []).map(
         (row: { user: string }) => row.user
       ),
@@ -277,6 +316,14 @@ const save = createResource({
         amc_reminder_cc: f.amc_reminder_cc.trim(),
         amc_reminder_subject: f.amc_reminder_subject.trim(),
         amc_reminder_body: f.amc_reminder_body,
+        attention_overdue_tasks: Math.max(
+          Number(f.attention_overdue_tasks) || 3,
+          1
+        ),
+        attention_over_estimate_pct: Math.max(
+          Number(f.attention_over_estimate_pct) || 25,
+          1
+        ),
         status_report_recipients: f.status_report_recipients.map((user) => ({
           user,
         })),

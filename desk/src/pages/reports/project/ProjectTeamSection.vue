@@ -2,7 +2,7 @@
   <section class="flex flex-col gap-3" :aria-labelledby="headingId">
     <div class="flex flex-col gap-1">
       <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ __("5. Individual team performance") }}
+        {{ __("Individual team performance") }}
       </h2>
       <p class="text-p-sm text-ink-gray-6">
         {{
@@ -14,7 +14,7 @@
     </div>
 
     <p
-      v-if="!people.length"
+      v-if="!busy.length"
       class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-14 text-center text-p-sm text-ink-gray-6"
     >
       {{ __("Nobody had tasks or logged time on these projects.") }}
@@ -26,7 +26,7 @@
     >
       <table class="w-full min-w-[1150px] text-left text-sm">
         <thead
-          class="border-b border-outline-gray-2 bg-surface-gray-1 text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
+          class="border-b border-outline-gray-2 bg-surface-gray-1 text-xs font-semibold text-ink-gray-7"
         >
           <tr>
             <th
@@ -82,12 +82,15 @@
                   >
                     {{ person.name }}
                   </button>
-                  <span class="truncate text-xs text-ink-gray-6">{{
-                    person.department ||
-                    person.team ||
-                    person.designation ||
-                    "—"
-                  }}</span>
+                  <span
+                    v-if="
+                      person.department || person.team || person.designation
+                    "
+                    class="truncate text-xs text-ink-gray-6"
+                    >{{
+                      person.department || person.team || person.designation
+                    }}</span
+                  >
                 </span>
               </span>
             </th>
@@ -121,6 +124,11 @@
         </tbody>
       </table>
     </div>
+    <p v-if="busy.length && idle" class="text-xs text-ink-gray-6">
+      {{
+        __("{0} more people had no tasks due and logged no time.", String(idle))
+      }}
+    </p>
   </section>
 </template>
 
@@ -130,7 +138,7 @@ import { INK } from "@/components/tone";
 import { __ } from "@/translation";
 import { computed, useId } from "vue";
 import { WORKLOAD } from "../hr/hrReport";
-import { pctText, type TeamRow } from "./projectReport";
+import { hoursText, pctText, type TeamRow } from "./projectReport";
 
 /** Which of a person's tasks a figure opens. */
 export type TaskPick =
@@ -150,10 +158,14 @@ const props = defineProps<{ people: TeamRow[] }>();
 const emit = defineEmits<{ drill: [what: PersonDrill] }>();
 const headingId = useId();
 
+/** Whoever had tasks or logged time; the rest are only counted. */
+const busy = computed(() => props.people.filter((p) => p.assigned || p.hours));
+const idle = computed(() => props.people.length - busy.value.length);
+
 /** The people department by department, in the order the report sorts them. */
 const groups = computed(() => {
   const out: { department: string | null; people: TeamRow[] }[] = [];
-  for (const person of props.people) {
+  for (const person of busy.value) {
     const department = person.department || null;
     if (out.at(-1)?.department !== department)
       out.push({ department, people: [] });
@@ -225,7 +237,7 @@ const COLUMNS: Column[] = [
     key: "hours",
     label: __("Hours"),
     hint: __("Hours logged in the chosen dates"),
-    value: (p) => String(p.hours),
+    value: (p) => hoursText(p.hours),
   },
   {
     key: "estimate",
@@ -234,9 +246,7 @@ const COLUMNS: Column[] = [
       "Estimated hours of their tasks against the hours they logged on them"
     ),
     value: (p) =>
-      `${p.estimated_hours == null ? "—" : p.estimated_hours} / ${
-        p.task_hours
-      }`,
+      `${hoursText(p.estimated_hours)} / ${hoursText(p.task_hours)}`,
     cls: (p) =>
       p.estimated_hours != null && p.task_hours > p.estimated_hours
         ? "text-danger"
@@ -246,12 +256,12 @@ const COLUMNS: Column[] = [
     key: "overtime",
     label: __("Overtime"),
     hint: __("Hours logged past the work day"),
-    value: (p) => String(p.overtime),
+    value: (p) => hoursText(p.overtime),
   },
   {
     key: "workload",
     label: __("Workload"),
-    hint: __("Their tasks against the team's average"),
+    hint: __("Their open tasks against the team's average"),
     value: (p) => (p.workload ? WORKLOAD[p.workload].label : "—"),
     cls: (p) => (p.workload ? INK[WORKLOAD[p.workload].tone] : ""),
   },

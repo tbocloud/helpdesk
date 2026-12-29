@@ -1,183 +1,230 @@
 <template>
-  <section class="flex flex-col gap-3" :aria-labelledby="headingId">
-    <div class="flex flex-col gap-1">
-      <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ __("4. AMC overview") }}
-      </h2>
-      <p class="text-p-sm text-ink-gray-6">
-        {{
-          __(
-            "Projects under an annual maintenance contract, as of today. Revenue is the value of their AMC contracts, renewals included."
-          )
-        }}
-      </p>
-    </div>
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+  <ReportSection
+    :title="__('AMC')"
+    :note="
+      __(
+        'Projects under an annual maintenance contract, as of today, by the contract that ends last. A contract in its last 90 days is still active.'
+      )
+    "
+  >
+    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
       <StatTile
         v-for="tile in tiles"
-        :key="tile.key"
-        v-bind="tile.props"
+        :key="tile.drill"
+        :label="tile.label"
+        :value="tile.value"
+        :sub="tile.sub"
+        :value-tone="tile.value ? tile.tone : 'neutral'"
         action
-        @click="emit('drill', tile.key)"
+        @click="emit('drill', tile.drill)"
       />
     </div>
-
-    <div
-      class="overflow-x-auto rounded-xl border border-outline-gray-2 bg-surface-base"
-    >
-      <table class="w-full min-w-[860px] text-left text-sm">
-        <caption class="sr-only">
-          {{
-            __("AMC-wise details")
-          }}
-        </caption>
-        <thead
-          class="border-b border-outline-gray-2 bg-surface-gray-1 text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
-        >
-          <tr>
-            <th scope="col" class="h-11 px-3 pl-4">{{ __("Project") }}</th>
-            <th scope="col" class="px-3">{{ __("AMC contract") }}</th>
-            <th scope="col" class="px-3">{{ __("Start") }}</th>
-            <th scope="col" class="px-3">{{ __("Expiry") }}</th>
-            <th scope="col" class="px-3 text-right">{{ __("AMC amount") }}</th>
-            <th scope="col" class="px-3 pr-4">{{ __("Status") }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="!rows.length">
-            <td colspan="6" class="px-4 py-6 text-center text-ink-gray-6">
-              {{ __("No project is under AMC.") }}
-            </td>
-          </tr>
-          <tr
-            v-for="p in rows"
-            :key="p.project"
-            class="border-b border-outline-gray-1 last:border-0"
-          >
-            <th scope="row" class="px-3 py-2.5 pl-4 font-normal">
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                class="rounded text-left font-medium text-ink-gray-9 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-                @click="emit('project', p.project)"
-              >
-                {{ p.project_name }}
-              </button>
-              <div class="text-xs text-ink-gray-6">
-                {{ p.customer || __("No client") }}
-              </div>
-            </th>
-            <td class="px-3 text-ink-gray-8">
-              {{ p.amc?.contract_name ?? __("No AMC contract") }}
-            </td>
-            <td class="px-3 text-xs text-ink-gray-7">
-              {{ dateText(p.amc?.start) }}
-            </td>
-            <td
-              class="px-3 text-xs"
-              :class="expired(p) ? 'text-danger' : 'text-ink-gray-7'"
-            >
-              {{ dateText(p.amc?.end) }}
-            </td>
-            <td class="px-3 text-right font-mono tabular-nums">
-              {{ p.amc ? moneyText(p.amc.value, p.amc.currency ?? null) : "—" }}
-            </td>
-            <td class="px-3 pr-4">
-              <span
-                class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium"
-                :class="TONE_CLASSES[amcState(p).tone]"
-                >{{ amcState(p).label }}</span
-              >
-              <div class="text-xs text-ink-gray-6">{{ amcState(p).note }}</div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+    <ReportBars
+      v-if="rows.length"
+      :title="__('Contracts by time left')"
+      :rows="bars"
+    />
+    <ReportTable
+      :caption="__('AMC contracts')"
+      :columns="columns"
+      :rows="rows"
+      :row-key="(p) => p.project"
+      :empty="__('No project is under AMC.')"
+      min-width="1100px"
+      opens
+      @open="(p) => emit('project', p.project)"
+    />
+  </ReportSection>
 </template>
 
 <script setup lang="ts">
 import StatTile from "@/components/StatTile.vue";
-import { TONE_CLASSES } from "@/components/tone";
+import type { Tone } from "@/components/tone";
 import { __ } from "@/translation";
-import { computed, useId } from "vue";
-import LucideBadgeIndianRupee from "~icons/lucide/badge-indian-rupee";
-import LucideShield from "~icons/lucide/shield";
-import LucideShieldCheck from "~icons/lucide/shield-check";
-import LucideShieldX from "~icons/lucide/shield-x";
+import { computed } from "vue";
 import {
-  amcRevenueText,
-  amcState,
+  AMC_GROUP,
   dateText,
   moneyText,
+  moneyTotals,
   type AmcDrill,
+  type AmcGroup,
   type ProjectReport,
   type ProjectRow,
 } from "./projectReport";
+import ReportBars, { COLORS } from "./ReportBars.vue";
+import ReportSection from "./ReportSection.vue";
+import ReportTable, { type ReportColumn } from "./ReportTable.vue";
 
 const props = defineProps<{ report: ProjectReport }>();
 const emit = defineEmits<{
   drill: [what: AmcDrill];
   project: [name: string];
 }>();
-const headingId = useId();
 
-const expired = (p: ProjectRow) => p.amc_status === "AMC Expired";
+const COLOR: Record<AmcGroup, string> = {
+  active: COLORS.green,
+  in_90: COLORS.amber,
+  in_60: COLORS.amber,
+  in_30: COLORS.red,
+  expired: COLORS.red,
+  none: COLORS.gray,
+};
+const ORDER: Record<AmcGroup, number> = {
+  expired: 0,
+  in_30: 1,
+  in_60: 1,
+  in_90: 1,
+  active: 1,
+  none: 2,
+};
+const NEXT: Record<AmcGroup, string> = {
+  active: __("None"),
+  in_90: __("Send renewal quote"),
+  in_60: __("Send renewal quote"),
+  in_30: __("Send renewal quote"),
+  expired: __("Renew or close"),
+  none: __("Create contract"),
+};
 
-// expired first, the longest ago at the top; then by when the AMC ends
+// the most urgent first
 const rows = computed(() =>
   props.report.projects
-    .filter((p) => p.amc_status)
+    .filter((p) => p.amc_group)
     .sort(
       (a, b) =>
-        Number(expired(b)) - Number(expired(a)) ||
-        (a.amc?.end ?? "").localeCompare(b.amc?.end ?? "")
+        ORDER[a.amc_group!] - ORDER[b.amc_group!] ||
+        (a.amc?.days_left ?? 0) - (b.amc?.days_left ?? 0)
     )
 );
 
 const tiles = computed(() => {
-  const s = props.report.summary;
-  return [
+  const groups = Object.fromEntries(props.report.amc.map((g) => [g.key, g]));
+  const soon = [groups.in_30, groups.in_60, groups.in_90];
+  const renew = moneyTotals(soon.flatMap((g) => g.value));
+  const lost = moneyTotals(groups.expired.value);
+  const list: {
+    drill: AmcDrill;
+    label: string;
+    value: number;
+    sub: string;
+    tone: Tone;
+  }[] = [
     {
-      key: "under_amc" as AmcDrill,
-      props: {
-        label: __("Total AMC projects"),
-        value: s.under_amc,
-        icon: LucideShield,
-        sub: __("under AMC now"),
-      },
+      drill: "under_amc",
+      label: __("Under AMC"),
+      value: rows.value.length,
+      sub: __("projects"),
+      tone: "info",
     },
     {
-      key: "active_amc" as AmcDrill,
-      props: {
-        label: __("Active AMC projects"),
-        value: s.active_amc,
-        icon: LucideShieldCheck,
-        iconTone: s.active_amc ? "success" : "neutral",
-        sub: __("with an AMC contract running today"),
-      },
+      drill: "active_amc",
+      label: __("Active contracts"),
+      value: props.report.summary.active_amc,
+      sub: __("running today"),
+      tone: "success",
     },
     {
-      key: "amc_expired" as AmcDrill,
-      props: {
-        label: __("Expired AMC projects"),
-        value: s.amc_expired,
-        icon: LucideShieldX,
-        iconTone: s.amc_expired ? "danger" : "neutral",
-        valueTone: s.amc_expired ? "danger" : "neutral",
-        sub: __("to renew with the client"),
-      },
+      drill: "expiring",
+      label: __("Expiring in 90 days"),
+      value: soon.reduce((sum, g) => sum + g.count, 0),
+      sub: renew ? __("{0} to renew", renew) : __("part of active"),
+      tone: "warning",
     },
     {
-      key: "amc_revenue" as AmcDrill,
-      props: {
-        label: __("AMC revenue"),
-        value: amcRevenueText(s.amc_revenue),
-        icon: LucideBadgeIndianRupee,
-        sub: __("their AMC contracts, renewals included"),
-      },
+      drill: "amc_expired",
+      label: __("Expired"),
+      value: groups.expired.count,
+      sub: lost ? __("{0} not renewed", lost) : __("not renewed"),
+      tone: "danger",
+    },
+    {
+      drill: "no_contract",
+      label: __("No contract"),
+      value: groups.none.count,
+      sub: __("contract to be made"),
+      tone: "neutral",
     },
   ];
+  return list;
 });
+
+const bars = computed(() =>
+  props.report.amc.map((g) => ({
+    key: g.key,
+    name: AMC_GROUP[g.key].label,
+    parts: [{ value: g.count, color: COLOR[g.key] }],
+    text: [String(g.count), moneyTotals(g.value)].filter(Boolean).join(" · "),
+  }))
+);
+
+const columns: ReportColumn<ProjectRow>[] = [
+  {
+    key: "name",
+    label: __("Project"),
+    value: (p) => p.project_name,
+    text: (p) => p.project_name,
+  },
+  {
+    key: "client",
+    label: __("Client"),
+    value: (p) => p.customer,
+    text: (p) => p.customer || "—",
+  },
+  {
+    key: "contract",
+    label: __("AMC contract"),
+    value: (p) => p.amc?.contract_name,
+    text: (p) => p.amc?.contract_name ?? "—",
+  },
+  {
+    key: "start",
+    label: __("Start"),
+    nowrap: true,
+    value: (p) => p.amc?.start,
+    text: (p) => dateText(p.amc?.start),
+  },
+  {
+    key: "end",
+    label: __("Expiry"),
+    nowrap: true,
+    value: (p) => p.amc?.end,
+    text: (p) => dateText(p.amc?.end),
+  },
+  {
+    key: "days_left",
+    label: __("Days left"),
+    right: true,
+    value: (p) => p.amc?.days_left,
+    text: (p) => {
+      const days = p.amc?.days_left;
+      if (days == null) return "—";
+      return days < 0 ? __("{0} days ago", String(-days)) : String(days);
+    },
+    tone: (p) => {
+      const tone = AMC_GROUP[p.amc_group!].tone;
+      return tone === "neutral" ? undefined : tone;
+    },
+  },
+  {
+    key: "value",
+    label: __("AMC value"),
+    right: true,
+    value: (p) => p.amc?.value,
+    text: (p) => moneyText(p.amc?.value, p.amc?.currency ?? null),
+  },
+  {
+    key: "status",
+    label: __("Status"),
+    value: (p) => ORDER[p.amc_group!],
+    text: (p) => AMC_GROUP[p.amc_group!].label,
+    badge: (p) => AMC_GROUP[p.amc_group!].tone,
+  },
+  {
+    key: "next",
+    label: __("Next action"),
+    value: (p) => NEXT[p.amc_group!],
+    text: (p) => NEXT[p.amc_group!],
+  },
+];
 </script>

@@ -18,6 +18,15 @@
 		"column_break_1",
 		"expected_start_date",
 		"expected_end_date",
+		"ongoing",
+		"exclude_from_reports",
+		"delivery_section",
+		"implementation_end_date",
+		"uat_start_date",
+		"uat_planned_signoff",
+		"uat_signoff_date",
+		"planned_go_live",
+		"go_live_date",
 		"users_section",
 		"users",
 		"notes_section",
@@ -102,6 +111,57 @@
 			"label": "Expected End Date"
 		},
 		{
+			"fieldname": "ongoing",
+			"fieldtype": "Check",
+			"label": "Ongoing",
+			"default": "0",
+			"description": "Has no end date on purpose (internal work, say), so it is never delayed and never asked for one."
+		},
+		{
+			"fieldname": "exclude_from_reports",
+			"fieldtype": "Check",
+			"label": "Leave Out of Reports",
+			"default": "0",
+			"description": "A test or demo project: the Project report doesn't list or count it."
+		},
+		{
+			"fieldname": "delivery_section",
+			"fieldtype": "Section Break",
+			"label": "Delivery"
+		},
+		{
+			"fieldname": "implementation_end_date",
+			"fieldtype": "Date",
+			"label": "Implementation End"
+		},
+		{
+			"fieldname": "uat_start_date",
+			"fieldtype": "Date",
+			"label": "UAT Start"
+		},
+		{
+			"fieldname": "uat_planned_signoff",
+			"fieldtype": "Date",
+			"label": "Planned UAT Sign-off"
+		},
+		{
+			"fieldname": "uat_signoff_date",
+			"fieldtype": "Date",
+			"label": "UAT Signed Off On",
+			"description": "A signed UAT sign-off on the project's Sign-off tab counts before this."
+		},
+		{
+			"fieldname": "planned_go_live",
+			"fieldtype": "Date",
+			"label": "Planned Go-live"
+		},
+		{
+			"fieldname": "go_live_date",
+			"fieldtype": "Date",
+			"label": "Went Live On",
+			"description": "A signed go-live sign-off on the project's Sign-off tab counts before this."
+		},
+		{
 			"fieldname": "users_section",
 			"fieldtype": "Section Break",
 			"label": "Users"
@@ -133,14 +193,14 @@
 			"fieldname": "project_type",
 			"fieldtype": "Select",
 			"label": "Project Type",
-			"options": "\nERP Implementation\nMobile App\nWebsite\nContent Calendar\nDigital Marketing\nSupport\nOther",
+			"options": "\nERP Implementation\nMobile App\nWebsite\nContent Calendar\nDigital Marketing\nSupport\nInternal\nOther",
 			"in_standard_filter": 1,
 			"description": "Helps the AI estimate how long this project's tasks take."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-19 12:00:00.000000",
+	"modified": "2026-12-29 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "Project",
