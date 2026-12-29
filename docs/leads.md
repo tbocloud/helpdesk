@@ -299,9 +299,11 @@ answer when there is one, else from one extra `list_leads` call of that tab with
 1, kept per tab until Refresh; the pill once showed the filtered number, which read as the tab's
 size. What narrows the list beyond the toolbar follows in that row as removable chips, with **Clear
 all** at its right end while any filter is on. The leads are a table: lead (name, company, department, segment,
-category, number, score), stage, owner, product, source (where the lead came from; the column
+category, number, score), stage, owner, assigned to (everyone with an open assignment or follow-up
+on it, the people the Assigned to filter goes by; the column stays out while an older TBO Smart
+sends no `assigned_to`), product, source (where the lead came from; the column
 stays out while an older TBO Smart sends no `source` with the rows), last call, next follow-up, updated, and the call
-button; on a phone the stage, follow-up and owner fold in under the name. Every filter and URL
+button; on a phone the stage, follow-up, owner and who it is assigned to fold in under the name. Every filter and URL
 parameter works as before.
 
 ### Export (2026-12-01)
@@ -1753,6 +1755,12 @@ and the stage are never emptied, and the City box left empty is left as it is. C
 offered: each needs the lead's own proposal, so they are set from the lead.
 A new next follow-up closes each lead's other open follow-ups and adds one for its owner on that
 day.
+
+**Assign to** (2026-12-29; `LeadAssignDialog.vue`), in the selection bar and in each row's menu, for
+the same people, adds one person to those the leads are assigned to and tells them; the owner stays,
+unlike [Assign leads](#assign-leads), which makes the person the owner. It is `bulk_update_leads`
+with `assign_to`; a lead they already have is listed as left out. It stays out while an older TBO
+Smart doesn't send `can_assign_leads`. To take a person off, use the lead on the ERP site.
 
 `helpdesk.api.leads.bulk_update_leads` sends the leads to TBO Smart's `bulk_update_leads`
 (`hub-leads-api.md` §2.14) at most 500 at a time, the most it writes in one call, and adds the

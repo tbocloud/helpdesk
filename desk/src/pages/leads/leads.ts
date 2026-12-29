@@ -48,6 +48,9 @@ export interface LeadOptions {
   /** the list can be kept to one person's assigned leads (absent from an older TBO Smart,
    * which would ignore the filter: the Assigned to filter stays out) */
   can_filter_assigned_to?: boolean;
+  /** leads can be assigned to one more person (absent from an older TBO Smart, which would
+   * refuse it: Assign to stays out) */
+  can_assign_leads?: boolean;
   /** lead departments (absent from an older TBO Smart; the department UI stays out) */
   departments?: LeadDepartmentOption[];
   lead_types?: string[];
