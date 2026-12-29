@@ -209,6 +209,9 @@ LEADS_PAGES = {
     if section == "Sales"
     for key, _label in features
 } - {"my-targets", "lead-bank", "sales-targets", "sales-team"}
+# those the ERP site answers only for someone with a sales role there (`erp_sales_role`);
+# Expenses alone, which anyone may be given, doesn't make a salesperson
+ERP_SALES_PAGES = LEADS_PAGES - {"expenses"}
 # the features a ready-made role limited before every page had every action (`all_of`)
 LIMITED_BEFORE = {"leads", "projects"}
 WORK = {"my-work", "in-progress", "timesheets", "projects", "project-status"}
@@ -459,12 +462,21 @@ def behaviour(role: str) -> tuple:
 
 
 def erp_sales_role(permissions: dict | None) -> str | None:
-    """The sales role on the ERP site a role's lead checkboxes call for: a Sales Manager
-    sees every lead of the company there, a Sales User their own and given ones."""
-    leads = (permissions or {}).get("leads") or {}
-    if not leads.get("open"):
-        return None
-    return "Sales Manager" if leads.get("scope") == COMPANY else "Sales User"
+    """The sales role on the ERP site a role's sales checkboxes call for: a Sales Manager
+    sees every lead of the company there, a Sales User their own and given ones. Without
+    Leads, any other page that reads the CRM (Sales Employee's Today's calls) still needs a
+    Sales User there, or the ERP site refuses the person."""
+    permissions = permissions or {}
+    if opens_leads(permissions):
+        whole = permissions["leads"].get("scope") == COMPANY
+        return "Sales Manager" if whole else "Sales User"
+    if any((permissions.get(page) or {}).get("open") for page in ERP_SALES_PAGES):
+        return "Sales User"
+    return None
+
+
+def opens_leads(permissions: dict | None) -> bool:
+    return bool(((permissions or {}).get("leads") or {}).get("open"))
 
 
 def job_roles(permissions: dict | None, team: str = "", is_super: bool = False) -> set:

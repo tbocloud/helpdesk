@@ -141,8 +141,8 @@ not, permissions). Settings → Central administration → **Roles & permissions
     `App.vue` reads their access again, so the menu follows without a reload and a page they
     lost sends them on.
   - **On the server**: Leads open (`leads.can_use_leads`: any ticked page that reads the CRM,
-    `LEADS_PAGES`, whatever the Leads teams say; the 18:00 report and the ERP site's sales role
-    still follow the Leads tick), create (`create_lead`), edit (`update_lead`,
+    `LEADS_PAGES`, whatever the Leads teams say; the 18:00 report
+    still follows the Leads tick), create (`create_lead`), edit (`update_lead`,
     `bulk_update_leads`, `set_stage`, `merge_leads`); Projects and tasks open, create, edit and
     delete (`tasky.permissions`: `project_query`, `task_query`, `company_allows_projects`).
   - **Every other page's records** (`company_roles.RECORDS`: doctype → the features whose ticks
@@ -203,7 +203,12 @@ not, permissions). Settings → Central administration → **Roles & permissions
     a Sales Manager; every project a Project Manager; leads without work pages a Company Sales
     User; else an Employee. A ready-made role that still works the same keeps its own rule.
   - **The ERP site** (`erp_sales_role`): Leads open with their own records makes a Sales User
-    there, with the whole company's a Sales Manager, else none; saving a role sets its people
+    there, with the whole company's a Sales Manager. Without Leads, any other page that reads
+    the CRM (`ERP_SALES_PAGES`: Sales dashboard, Today's calls, Sales Head report, ...; not
+    Expenses) makes a Sales User too (2026-12-28: a new Sales Employee was refused there with
+    "You don't have a sales account"). Such a role says nothing about whose leads they see, so
+    a Sales Manager role given there by hand stays (`HDDivision.keeps_sales_manager`). Else
+    none; saving a role sets its people
     there (and takes back what it no longer calls for, see Lead access).
   - **Their job roles**, see below.
 

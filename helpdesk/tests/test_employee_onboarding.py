@@ -245,6 +245,39 @@ class TestEmployeeOnboarding(FrappeTestCase):
         self.assertIn((NEW, "Sales User"), self.erp.role_calls)
         self.assertIn((NEW, "TBO India"), self.erp.company_calls)
 
+    def test_a_sales_employee_can_open_leads_on_the_erp_site(self):
+        self.microsoft()
+        made = employee_onboarding.create_hub_account(
+            "HR-EMP-1",
+            "Nia",
+            division="IND",
+            company_role=company_role_named("IND", "Sales Employee"),
+        )
+        self.assertEqual(made["erp_problems"], [])
+        self.assertEqual(self.erp.role_calls, [(NEW, "Sales User")])
+
+    def test_the_sales_team_without_a_company_gets_the_erp_role_too(self):
+        self.microsoft()
+        self.erp.failing.add(NEW)
+        employee_onboarding.create_hub_account("HR-EMP-1", "Nia", wall="Sales Employee")
+        self.assertEqual(self.erp.role_calls, [])
+        # Create ERP user finishes it
+        self.erp.failing.clear()
+        employee_onboarding.create_erp_user("HR-EMP-1")
+        self.assertEqual(self.erp.role_calls, [(NEW, "Sales User")])
+
+    def test_a_company_not_linked_to_the_erp_site_is_told(self):
+        self.microsoft()
+        frappe.db.set_value("HD Division", "IND", "erp_company", None)
+        made = employee_onboarding.create_hub_account(
+            "HR-EMP-1",
+            "Nia",
+            division="IND",
+            company_role=company_role_named("IND", "Sales Employee"),
+        )
+        self.assertIn("India isn't linked", made["erp_problems"][0])
+        self.assertEqual(self.erp.role_calls, [])
+
     def test_an_erp_problem_never_stops_the_hub_account(self):
         self.microsoft()
         self.erp.failing.add(NEW)
@@ -429,9 +462,14 @@ class TestEmployeeOnboarding(FrappeTestCase):
         for n, wall in enumerate((None, *departments.WALL_ROLES)):
             email = f"wall{n}.onboarding@example.com"
             self.m365.return_value["email"] = email
+            self.erp_user_id = None
             employee_onboarding.create_hub_account("HR-EMP-1", "Nia", wall=wall)
             self.assertEqual(self.roles(email), {"Agent", wall} - {None})
             self.assertEqual(divisions.memberships(email), {})
+            self.assertEqual(
+                [r for user, r in self.erp.role_calls if user == email],
+                ["Sales User"] if wall == "Sales Employee" else [],
+            )
 
     def test_every_role_of_every_company_gives_what_it_says(self):
         frappe.set_user("Administrator")

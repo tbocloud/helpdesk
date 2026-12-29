@@ -122,6 +122,37 @@ class TestChangingRoles(CompanyRolesCase):
         self.assertEqual(member("IND", ANN).role, divisions.DIVISION_SALES_USER)
         self.assertIn("Sales User", self.erp_roles(ANN))
 
+    def test_a_sales_page_without_leads_still_needs_a_sales_user_there(self):
+        def give_ann(role_name):
+            divisions_api.set_members(
+                "IND",
+                [
+                    {"user": ANN, "company_role": role_named("IND", role_name)},
+                    {"user": CARA, "company_role": role_named("IND", "Company Admin")},
+                ],
+            )
+
+        for role_name in ("Sales Employee", "Sales Head", "Presales Executive"):
+            give_ann(role_name)
+            self.assertEqual(self.erp_roles(ANN), {"Sales User"}, role_name)
+        # Sales Manager given there by hand stays: the role doesn't say whose leads
+        self.erp.users[ANN]["roles"] = [{"role": "Sales Manager"}]
+        give_ann("Sales Head")
+        self.assertIn("Sales Manager", self.erp_roles(ANN))
+        # her own leads only: it goes
+        give_ann("Sales User")
+        self.assertEqual(self.erp_roles(ANN), {"Sales User"})
+        give_ann("Employee")
+        self.assertEqual(self.erp_roles(ANN), set())
+
+    def test_a_role_losing_leads_but_not_its_sales_pages_leaves_a_sales_user(self):
+        self.limit_ann(
+            {"leads": {"open": 1, "scope": "company"}, "todays-calls": {"open": 1}}
+        )
+        self.assertEqual(self.erp_roles(ANN), {"Sales Manager"})
+        self.limit_ann({"todays-calls": {"open": 1}})
+        self.assertEqual(self.erp_roles(ANN), {"Sales User"})
+
     def test_a_role_of_another_company_is_refused(self):
         with self.assertRaises(frappe.ValidationError):
             divisions_api.set_members(
