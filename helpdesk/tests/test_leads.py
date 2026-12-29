@@ -407,7 +407,7 @@ class TestLeads(FrappeTestCase):
         self.as_bde()
         leads_api.get_overview_page()
         self.crm.lead_answers["get_overview"] = {"totals": {"new": 4}}
-        leads_api.set_stage("CRM-LEAD-0001", "Contacted")
+        leads_api.set_stage("CRM-LEAD-0001", "Negotiation")
 
         self.assertEqual(leads_api.get_overview_page()["overview"]["totals"]["new"], 4)
 
@@ -490,6 +490,64 @@ class TestLeads(FrappeTestCase):
         leads_api.set_stage("CRM-LEAD-0001", "Closed – Won")
         [(_method, _post, params)] = self.crm.lead_calls
         self.assertNotIn("won_amount", params)
+
+    def test_a_stage_that_needs_a_note_refuses_a_missing_or_short_one(self):
+        self.as_bde()
+        for stage in leads_api.STAGES_NEEDING_NOTE:
+            for note in (None, "  ", "Called", "They are interested now"):
+                with self.subTest(stage=stage, note=note):
+                    with self.assertRaises(frappe.ValidationError):
+                        leads_api.set_stage("CRM-LEAD-0001", stage, note=note)
+        self.assertEqual(self.crm.lead_calls, [])
+
+        note = "Spoke to the owner, wants a demo"
+        leads_api.set_stage("CRM-LEAD-0001", "Contacted", note=note)
+        [(method, _post, params)] = self.crm.lead_calls
+        self.assertEqual((method, params["note"]), ("set_stage", note))
+
+    def test_closed_lost_keeps_its_note_on_the_lead(self):
+        self.as_bde()
+        note = "Went with a cheaper local vendor"
+        leads_api.set_stage("CRM-LEAD-0001", "Closed – Lost", note=note)
+        self.assertEqual(
+            [(m, p["note"]) for m, _post, p in self.crm.lead_calls],
+            [("set_stage", note), ("add_note", note)],
+        )
+
+    def test_a_lost_note_that_fails_leaves_the_move_saved(self):
+        self.as_bde()
+        with patch.object(
+            leads_api, "call", side_effect=[{"name": "CRM-LEAD-0001"}, LeadsError]
+        ):
+            result = leads_api.set_stage(
+                "CRM-LEAD-0001",
+                "Closed – Lost",
+                note="Went with a cheaper local vendor",
+            )
+        self.assertEqual(result["name"], "CRM-LEAD-0001")
+
+    def test_follow_up_required_needs_its_date_and_note(self):
+        self.as_bde()
+        note = "Asked us to call after the stock audit"
+        for missing in ({"note": note}, {"next_follow_up": "2027-01-05"}):
+            with self.subTest(sent=missing), self.assertRaises(frappe.ValidationError):
+                leads_api.set_stage("CRM-LEAD-0001", "Follow-up Required", **missing)
+        self.assertEqual(self.crm.lead_calls, [])
+
+        leads_api.set_stage(
+            "CRM-LEAD-0001",
+            "Follow-up Required",
+            note=note,
+            next_follow_up="2027-01-05",
+        )
+        sent = [
+            (m, p)
+            for m, _post, p in self.crm.lead_calls
+            if m in ("update_lead", "set_stage")
+        ]
+        self.assertEqual([m for m, _p in sent], ["update_lead", "set_stage"])
+        self.assertEqual(sent[0][1]["data"], {"next_follow_up": "2027-01-05"})
+        self.assertEqual(sent[1][1]["note"], note)
 
     def test_proposal_sent_needs_a_proposal_with_the_client(self):
         # no proposal has reached the client: the move goes through Sent outside, with its file

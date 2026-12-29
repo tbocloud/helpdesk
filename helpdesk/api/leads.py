@@ -69,6 +69,21 @@ BUSINESS_PERIODS = ("month", "last_month", "quarter", "fy", "custom")
 FY_START_MONTH = 4
 MESSAGE_CHANNELS = ("whatsapp", "email")
 PROPOSAL_SENT = "Proposal Sent"
+FOLLOW_UP_REQUIRED = "Follow-up Required"
+CLOSED_LOST = "Closed – Lost"
+# moving a lead here needs a note that describes what happened, so whoever picks the lead up
+# next can read it (docs/leads.md, Notes on a stage move; leads.ts has the same stages)
+STAGES_NEEDING_NOTE = (
+    "Contacted",
+    "First Meeting Completed",
+    "Second Meeting Completed",
+    "Third Meeting Completed",
+    "Positive / Interested",
+    FOLLOW_UP_REQUIRED,
+    "On Hold",
+    CLOSED_LOST,
+)
+STAGE_NOTE_MIN_WORDS = 5
 # the lead categories a bulk edit may set; with nothing else it is bulk_set_lead_category
 CATEGORY_KEYS = ("industry", "state", "district", "org_size", "product")
 # the most leads the ERP site writes in one bulk call
@@ -1582,16 +1597,45 @@ def set_stage(
     name: str,
     stage: str,
     note: str | None = None,
+    next_follow_up: str | None = None,
 ) -> dict:
-    """Move the lead on the ERP site."""
+    """Move the lead on the ERP site. Some stages need a `note` that describes what happened
+    (STAGES_NEEDING_NOTE); Follow-up Required also needs `next_follow_up`, the day to follow up."""
     require_leads()
     require_company("leads", "edit")
+    note = (note or "").strip()
+    if stage in STAGES_NEEDING_NOTE and len(note.split()) < STAGE_NOTE_MIN_WORDS:
+        frappe.throw(
+            _(
+                "Describe what happened in at least {0} words, so whoever picks the lead up next understands it."
+            ).format(STAGE_NOTE_MIN_WORDS),
+            title=_("Note"),
+        )
     if stage == PROPOSAL_SENT:
         refuse_proposal_sent_without_proposal(name)
-    params = {"name": name, "stage": stage, "note": (note or "").strip() or None}
-    result = call("set_stage", post=True, **params) or {}
+    if stage == FOLLOW_UP_REQUIRED:
+        if not next_follow_up:
+            frappe.throw(_("Pick the follow-up date."), title=_("Follow-up date"))
+        # the date first: if the ERP site refuses it, the lead isn't left moved without one
+        update_lead(name, {"next_follow_up": str(getdate(next_follow_up))})
+    result = call("set_stage", post=True, name=name, stage=stage, note=note or None)
+    if stage == CLOSED_LOST:
+        add_lost_note(name, note)
     clear_cached_reads()
-    return result
+    return result or {}
+
+
+def add_lost_note(name: str, note: str) -> None:
+    """The ERP site keeps a Closed – Lost note only as the lost reason, which the lead page
+    isn't sent, so it is added as a note too. Never fails the move, which is already saved."""
+    try:
+        call("add_note", post=True, name=name, note=note)
+    except LeadsError:
+        frappe.clear_last_message()
+        frappe.log_error(
+            title=f"Couldn't add the lost note to {name}",
+            message=frappe.get_traceback(),
+        )
 
 
 def refuse_proposal_sent_without_proposal(name: str) -> None:

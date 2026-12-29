@@ -266,7 +266,7 @@ class TestLeadsStillWork(SalesWallCase):
                     "lead_name": "Bina Exports",
                 }
             )
-            leads_api.set_stage("CRM-LEAD-0101", "Contacted", note="Called")
+            leads_api.set_stage("CRM-LEAD-0101", "Email Sent", note="Called")
             leads_api.add_note("CRM-LEAD-0101", "Wants a demo")
             return listed, lead
 
