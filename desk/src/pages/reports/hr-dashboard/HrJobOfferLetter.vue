@@ -61,9 +61,11 @@
               ? __('Change it again; mark it ready before sending')
               : changed
               ? __('Save your changes first')
+              : needsDuties
+              ? __('Add this job\'s duties to the letter first')
               : __('Lock it so it can be sent')
           "
-          :disabled="changed"
+          :disabled="changed || (needsDuties && !kept.data.ready)"
           :loading="marking.loading"
           @click="marking.submit()"
         />
@@ -188,6 +190,21 @@
                   @click="setText(standardText)"
                 />
               </div>
+              <p
+                v-if="textOpen && needsDuties"
+                class="flex items-start gap-2 text-p-sm text-warning"
+                role="status"
+              >
+                <LucideTriangleAlert
+                  class="mt-0.5 size-4 shrink-0"
+                  aria-hidden="true"
+                />
+                {{
+                  __(
+                    "Open Role & responsibilities and write this job's duties. The offer can't be marked ready without them."
+                  )
+                }}
+              </p>
               <ProposalBlocks
                 :key="current"
                 :sections="sections"
@@ -313,6 +330,7 @@ import LucideChevronRight from "~icons/lucide/chevron-right";
 import LucideDownload from "~icons/lucide/download";
 import LucideEllipsis from "~icons/lucide/ellipsis";
 import LucideSend from "~icons/lucide/send";
+import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import LucideX from "~icons/lucide/x";
 import HrOfferAnswer from "./HrOfferAnswer.vue";
 import HrOfferEmails from "./HrOfferEmails.vue";
@@ -503,6 +521,7 @@ const ANSWER_THEMES: Record<string, "green" | "red"> = {
 };
 const LETTERS = [
   { label: __("Standard"), value: "standard" },
+  { label: __("Accounts"), value: "accounts" },
   { label: __("Sales"), value: "sales" },
 ];
 /** the letter picked by hand, else the one it was marked ready with; the hub picks by role */
@@ -529,6 +548,8 @@ const texts = computed<Record<string, LetterSection[]>>(() => ({
 const standardText = computed<LetterSection[]>(() =>
   letter.data?.letter === current.value ? letter.data.sections : []
 );
+/** the letter doesn't say what the job is yet; the standard one leaves that to HR */
+const needsDuties = computed(() => !!letter.data?.needs_duties);
 const ownText = computed(() => texts.value[current.value]);
 const sections = computed(() =>
   (ownText.value ?? standardText.value).map((section) => {
@@ -590,7 +611,7 @@ const { height: paneHeight } = useElementSize(pane);
 const frame = ref<HTMLIFrameElement | null>(null);
 const letterHeight = ref(0);
 /**
- * A letter of several pages (Sales) is longer than the form, so it scrolls in a box to stay
+ * A letter of several pages is longer than the form, so it scrolls in a box to stay
  * beside the fields. Any other shows whole and scrolls with the page, with nothing cut off.
  */
 const boxed = computed(() => letterHeight.value > 2 * paneHeight.value);

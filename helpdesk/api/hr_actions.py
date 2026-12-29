@@ -120,8 +120,8 @@ def read_hr_doc(
     return with_erp_url(answer)
 
 
-# what the sales offer letter says, where HRMS starts an offer at its own 30
-SALES_NOTICE_DAYS = 90
+# what the offer letters say, where HRMS starts an offer at its own 30
+NOTICE_DAYS = 90
 
 
 def offers_applicant(doctype: str, from_doctype: str | None) -> bool:
@@ -147,17 +147,10 @@ def new_job_offer(job_applicant: str) -> dict:
         "employment_type": opening.get("employment_type"),
         "branch": opening.get("location"),
         "offer_date": today(),
+        "notice_number_of_days": NOTICE_DAYS,
     }
-    if is_sales_role(values):
-        values["notice_number_of_days"] = SALES_NOTICE_DAYS
     offer.update({f: v for f, v in values.items() if v and f in offer})
     return answer
-
-
-def is_sales_role(offer: dict) -> bool:
-    """A sales or business development position, by its designation or department."""
-    role = f"{offer.get('designation') or ''} {offer.get('department') or ''}".lower()
-    return "sales" in role or "business development" in role
 
 
 def check_offer_open(offer: dict):

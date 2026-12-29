@@ -19,10 +19,10 @@ from frappe.utils import (
 )
 
 from helpdesk.api.hr_actions import attach_hr_file, hr_call, read_hr_doc, save_hr_doc
-from helpdesk.api.hr_hiring import kept_letter, letter_for, offer_file
+from helpdesk.api.hr_hiring import kept_letter, letter_for, letter_sections, offer_file
 from helpdesk.api.hr_report import require_access
 from helpdesk.company_roles import require_action
-from helpdesk.offer_letter_text import clean_sections, default_sections
+from helpdesk.offer_letter_text import clean_sections, default_sections, needs_duties
 from helpdesk.recruitment_emails import SETTINGS, check_can_send, sender
 
 ANSWERED = {"Accepted", "Rejected", "Cancelled"}
@@ -76,10 +76,12 @@ def get_offer_letter(name: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def set_offer_ready(name: str, ready: bool, letter: str | None = None) -> None:
     """Mark a draft offer ready to send with the `letter` picked, or reopen it."""
-    kept = draft_letter(name)
+    doc, kept = draft_letter(name)
     kept.ready = cint(ready)
     if letter:
         kept.letter = letter
+    if kept.ready:
+        check_duties(doc, kept)
     kept.save(ignore_permissions=True)
 
 
@@ -88,7 +90,7 @@ def save_offer_text(name: str, letter: str, texts: dict | str) -> None:
     """Keep HR's own text of a draft offer's letters, {letter: its sections}, and the `letter`
     picked. A text the same as the hub's isn't kept, so it follows the hub's."""
     texts = frappe.parse_json(texts) if isinstance(texts, str) else texts
-    kept = draft_letter(name)
+    _doc, kept = draft_letter(name)
     if kept.ready:
         frappe.throw(
             _("This job offer is marked ready to send. Reopen it to change it.")
@@ -104,14 +106,25 @@ def save_offer_text(name: str, letter: str, texts: dict | str) -> None:
     kept.save(ignore_permissions=True)
 
 
-def draft_letter(name: str):
-    """What the hub keeps of an offer's letter, for someone who may change the offer while it
+def draft_letter(name: str) -> tuple[dict, object]:
+    """(the offer, what the hub keeps of its letter), for someone who may change the offer while it
     is a draft."""
     require_action("hr-steps", "edit")
     answer = read_hr_doc("Job Offer", name)
     if cint(answer["doc"].get("docstatus")) or not answer["permissions"]["save"]:
         frappe.throw(_("This job offer can't be changed any more."))
-    return kept_letter(answer["doc"])
+    return answer["doc"], kept_letter(answer["doc"])
+
+
+def check_duties(offer: dict, kept):
+    """The standard letter leaves the job's duties for HR to write."""
+    letter = kept.letter or letter_for(offer)
+    if needs_duties(letter, letter_sections(letter, kept.kept_texts())):
+        frappe.throw(
+            _(
+                "Write this job's duties under Role & responsibilities in the letter's text first."
+            )
+        )
 
 
 @frappe.whitelist(methods=["POST"])
@@ -204,6 +217,7 @@ def submitted_offer(name: str) -> tuple[dict, object]:
     if not cint(doc.get("docstatus")):
         if not kept.ready:
             frappe.throw(_("Mark the job offer ready before sending it."))
+        check_duties(doc, kept)
         doc = save_hr_doc(doc, action="Submit")["doc"]
     return doc, kept
 

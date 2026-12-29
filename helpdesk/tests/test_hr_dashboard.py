@@ -9,6 +9,7 @@ from helpdesk import recruitment_emails
 from helpdesk.api import hr_actions, hr_dashboard, hr_hiring, hr_leave, hr_offer_email
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError
+from helpdesk.offer_letter_text import DUTIES, default_sections
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     FakeCRM,
@@ -857,9 +858,8 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(offer["offer_date"], today())
         self.assertNotIn("department", offer)
 
-        # a sales offer starts at its letter's notice period, not HRMS's
+        # an offer starts at its letter's notice period, not HRMS's
         docs["Job Offer"]["notice_number_of_days"] = 30
-        docs["Job Applicant"]["designation"] = "Sales Executive"
         page = run_as_user(HR, lambda: hr_actions.new_job_offer("asha@example.com"))
         self.assertEqual(page["doc"]["notice_number_of_days"], 90)
 
@@ -893,18 +893,61 @@ class TestHrDashboard(FrappeTestCase):
         for text in (
             "Web Designer",
             "4 January 2027",
-            "60 days",
+            "60</span> working days",
             "Laptop",
+            "5. Additional terms",
+            "6. Acceptance",
             "use the link in our email",
         ):
             self.assertIn(text, html)
         self.assertIn("Keep it private.", html)
         self.assertIn("Asha &lt;b&gt;Rao", html)
         self.assertNotIn("<script", html)
-        self.assertNotIn("Compensation", html)
-        self.assertNotIn("Probation period", html)
+        self.assertNotIn("valid till", html)
+        # nothing of another job's duties: HR writes them
+        self.assertNotIn("Role &amp; responsibilities", html)
+        self.assertTrue(answer["needs_duties"])
         with self.assertRaises(frappe.PermissionError):
             run_as_user(OUTSIDER, lambda: hr_hiring.preview_job_offer(doc))
+
+    def test_an_accounts_offer_has_an_accountants_duties(self):
+        def preview(designation, department=None):
+            doc = {"designation": designation, "department": department}
+            return run_as_user(HR, lambda: hr_hiring.preview_job_offer(doc))
+
+        for role in (("Accountant",), ("Executive", "Accounts - TBO")):
+            answer = preview(*role)
+            self.assertEqual(answer["letter"], "accounts")
+            self.assertFalse(answer["needs_duties"])
+            self.assertIn("4. Role &amp; responsibilities", answer["html"])
+            self.assertIn("Receivables Calling &amp; Follow-Up:", answer["html"])
+            self.assertIn("6. Acceptance", answer["html"])
+        self.assertEqual(preview("Account Manager")["letter"], "standard")
+
+    def test_an_offer_is_ready_only_once_its_duties_are_written(self):
+        name = "HR-OFF-DUTIES"
+        self.crm.lead_answers["get_hr_doc"] = lambda **_kwargs: {
+            "doc": {"name": name, "docstatus": 0, "designation": "Web Designer"},
+            "permissions": {"save": True},
+        }
+
+        def mark_ready():
+            run_as_user(HR, lambda: hr_offer_email.set_offer_ready(name, True))
+
+        self.assertRaises(frappe.ValidationError, mark_ready)
+        sections = default_sections("standard")
+        duties = next(s for s in sections if s["key"] == DUTIES)
+        duties["body"] = "- Design web pages."
+        run_as_user(
+            HR,
+            lambda: hr_offer_email.save_offer_text(
+                name, "standard", {"standard": sections}
+            ),
+        )
+        mark_ready()
+        self.assertTrue(
+            run_as_user(HR, lambda: hr_offer_email.get_offer_letter(name))["ready"]
+        )
 
     def test_a_sales_offer_has_the_sales_letter(self):
         doc = {
@@ -951,7 +994,7 @@ class TestHrDashboard(FrappeTestCase):
         )
         self.assertIn(hr_hiring.BLANK, preview(ctc=0)["html"])
         # the one picked on the page wins over the role's
-        self.assertNotIn("INCENTIVE", preview("standard")["html"].upper())
+        self.assertNotIn("monthly collection", preview("standard")["html"])
         self.assertEqual(preview(designation="Web Designer")["letter"], "standard")
         self.assertEqual(
             preview(designation="Executive", department="Sales - TBO")["letter"],

@@ -1,6 +1,6 @@
 """The text of a job offer's letter (docs/hr-dashboard.md, "Editing the letter's text"): its
 sections as HR edits them, and as the letter shows them. The words the hub starts with are in
-templates/hr/job_offer_letter_<letter>.md, a "# " line starting each section.
+templates/hr/job_offer_letter_standard.md and _sales.md, a "# " line starting each section.
 
 A section's text is typed as a proposal's: a blank line starts a paragraph, "- " a list item,
 "## " a subheading, **two stars** bold. {position} and the like are filled from the offer; a
@@ -14,24 +14,40 @@ from frappe.utils import cint, cstr, escape_html
 from markupsafe import Markup
 
 TEXTS = "templates/hr/job_offer_letter_{0}.md"
+# the section saying what the job is; empty in the standard letter, for HR to write
+DUTIES = "role_&_responsibilities"
 PLACEHOLDER = re.compile(r"\{([a-z ]+)\}")
 BOLD = re.compile(r"\*\*(.+?)\*\*")
 MAX_SECTIONS = 60
 
 
 def default_sections(letter: str) -> list[dict]:
-    """The hub's own text of a letter, "sales" or else the standard one."""
-    letter = "sales" if letter == "sales" else "standard"
-    text = frappe.read_file(
-        frappe.get_app_path("helpdesk", *TEXTS.format(letter).split("/")),
-        raise_not_found=True,
-    )
+    """The hub's own text of a letter: "sales", "accounts" (the standard one with an
+    accountant's duties) or else the standard one."""
+    text = read_text("sales" if letter == "sales" else "standard")
     opening, *rest = re.split(r"^# ", text, flags=re.MULTILINE)
     sections = [section("opening", "", opening)]
     for part in rest:
         heading, _sep, body = part.partition("\n")
-        sections.append(section(frappe.scrub(heading), heading, body))
+        key = frappe.scrub(heading)
+        if letter == "accounts" and key == DUTIES:
+            body = read_text("accounts_duties")
+        sections.append(section(key, heading, body))
     return sections
+
+
+def read_text(name: str) -> str:
+    return frappe.read_file(
+        frappe.get_app_path("helpdesk", *TEXTS.format(name).split("/")),
+        raise_not_found=True,
+    )
+
+
+def needs_duties(letter: str, sections: list[dict]) -> bool:
+    """Whether the letter still doesn't say what the job is. The sales letter's own text does."""
+    return letter != "sales" and not any(
+        s["key"] == DUTIES and s["enabled"] and s["body"] for s in sections
+    )
 
 
 def section(key, heading, body, enabled=1) -> dict:
@@ -118,14 +134,3 @@ def field_value(value: str, fields: str) -> Markup | str:
     if not value:
         return ""
     return Markup('<span data-field="{}">{}</span>').format(fields, value)
-
-
-def facts_table(rows: list[tuple[str, str]], fields: str) -> Markup:
-    if not rows:
-        return Markup("")
-    body = Markup("").join(
-        Markup("<tr><th>{}</th><td>{}</td></tr>").format(*row) for row in rows
-    )
-    return Markup('<table class="facts" data-field="{}">{}</table>').format(
-        fields, body
-    )

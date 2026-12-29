@@ -418,37 +418,42 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   a redraw keeps it there; the letters' templates name those fields in `data-field`. A field the
   letter doesn't show leaves it still.
   The letter shows whole and scrolls with the page, so none of it is cut off (owner,
-  2026-12-28). Only one over twice the page's height (Sales) scrolls in a box of its own, or
+  2026-12-28). Only one over twice the page's height scrolls in a box of its own, or
   it couldn't stay beside the fields.
-  There are two letters, **Sales** and **Standard**: the page starts on Sales for a designation
-  or department with "sales" or "business development" in it (`hr_actions.is_sales_role`), and
-  the **Letter** field picks the other. The pick isn't saved on the offer.
-  The Sales letter (`helpdesk/templates/hr/job_offer_letter_sales.html`, asked for on 2026-12-27)
-  is HR's own, on the hub's default Letter Head on every page. Its numbered clauses, among them
-  the working hours, the leave and the incentive amounts, start as `job_offer_letter_sales.md`
-  has them. The offer fills the name, designation,
-  company, dates, monthly salary (HRMS's gross pay, else a twelfth of the CTC; in rupees unless
-  the offer has a currency), probation, notice, weekly off, further terms and the salary
-  break-up; a needed value still empty prints as a blank line. A new sales offer starts at 90
-  days' notice as the letter says, where HRMS starts at 30. It is signed for by whoever makes
-  the PDF, as HR Administrator, with room to sign by hand.
-  The Standard letter is one template (`helpdesk/templates/hr/job_offer_letter.html`, on the sign-off
-  letters' base with the hub's letterhead) for the preview (`hr_hiring.preview_job_offer`) and
-  the PDF (`job_offer_pdf`): the role, compensation with its break-up, probation, notice and
-  leave, the offer's terms, and a place for both to sign. What isn't filled in is left out, so
-  an HRMS without those fields gives a shorter letter; pay shows only to who may read it on the
-  ERP site. Its text starts as `job_offer_letter_standard.md` has it.
+  There are three letters. The page starts on the one for the offer's designation or department
+  (`hr_hiring.letter_for`), and the **Letter** field picks another; the pick is kept once the text
+  is saved or the offer is marked ready:
+  - **Standard**, for every role that isn't one of the two below: HR's own offer letter (owner,
+    2026-12-29, in place of the hub's earlier one). Compensation, probation, working hours, role,
+    notice and acceptance start as `job_offer_letter_standard.md` has them. Its **Role &
+    responsibilities** starts empty, as HR's file only had an accountant's duties: HR writes them
+    for each offer, the page says so, and the offer can't be marked ready without them.
+  - **Accounts**, for "accounts", "accountant", "accounting", "finance" or "financial" (not an
+    "Account Manager"): the same letter with the accountant's duties of HR's file
+    (`job_offer_letter_accounts_duties.md`).
+  - **Sales**, for "sales" or "business development": HR's letter for sales people (2026-12-27),
+    with their duties, incentives, leave and confidentiality (`job_offer_letter_sales.md`).
+  All are one template (`helpdesk/templates/hr/job_offer_letter.html`), on the hub's default Letter
+  Head on every page, for the preview (`hr_hiring.preview_job_offer`) and the PDF
+  (`job_offer_pdf`). The offer fills the name, designation, company, dates, monthly salary (HRMS's
+  gross pay, else a twelfth of the CTC; in rupees unless the offer has a currency), probation,
+  notice, weekly off, validity, further terms and the salary break-up; a needed value still empty
+  prints as a blank line, and the working hours are the letter's own text. HR's file asks for a
+  signed copy; the letter also names the email's link, where the applicant accepts. A new offer
+  starts at 90 days' notice as the letters say, where HRMS starts at 30. It is signed for by
+  whoever makes the PDF, as HR Administrator, with room to sign by hand. Pay shows only to who may
+  read it on the ERP site.
 - **Editing the letter's text** (owner, 2026-12-28), for one offer, on the left of the letter page
   as a proposal's sections are (the same `ProposalBlocks.vue`): each section opens to its heading
   and text, and can be switched off, moved, removed, added or reset to the standard text;
-  **Reset all** puts the whole letter back. The numbers of the Sales letter's clauses follow. The
+  **Reset all** puts the whole letter back. The clauses' numbers follow. The
   text is typed as a proposal's, and `{position}`, `{monthly salary}` and the like fill in from the
   offer, so a later change of salary still reaches a clause HR reworded; a paragraph naming a
   value the offer leaves empty is left out (`helpdesk/offer_letter_text.py`). What is typed is
   escaped. **Save changes** keeps it with the letter picked (`hr_offer_email.save_offer_text`, on
   HD Job Offer Letter `texts`), only where it differs from the standard text; the PDF and the
-  email use it. It locks with the offer: ready to send, or sent. The letter's header, signatures,
-  the Sales letter's acknowledgement and salary table aren't edited here.
+  email use it. It locks with the offer: ready to send, or sent. The letter's header, signature,
+  acknowledgement and salary table aren't edited here.
 
 #### Sending the offer
 
@@ -663,7 +668,8 @@ Smart as the person, a decision forgetting the parts, a stage list with the ERP 
 lists' filters and new records made from another passed through, a record page's workflow
 action, desk buttons, fetched values and files passed through, and HR's work only for HR;
 an applicant's interviews and open offer, a job offer filled from the applicant, the offer
-letter (only what is filled in, nothing run), its text edited for one offer, and its PDF; a
+letter (only what is filled in, nothing run), an accountant's duties, not ready before its duties
+are written, its text edited for one offer, and its PDF; a
 new interview refused without an interviewer;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
 person, no card without the feature, an older TBO Smart or the role, and a refusal's reason
