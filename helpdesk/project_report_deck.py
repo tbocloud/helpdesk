@@ -83,19 +83,22 @@ HEAT_DAYS, HEAT_PEOPLE = 31, 20
 RATIO_TOP = 400
 
 
-def send_deck(report: dict, title: str, filename: str):
+def send_deck(report: dict, title: str, filename: str, sections: set[str]):
     from helpdesk.utils import send_report_pdf
 
     send_report_pdf(
-        TEMPLATE, deck_context(report, title), filename, pdf_options=SLIDE_OPTIONS
+        TEMPLATE,
+        deck_context(report, title, sections),
+        filename,
+        pdf_options=SLIDE_OPTIONS,
     )
 
 
-def deck_context(report: dict, title: str) -> dict:
+def deck_context(report: dict, title: str, sections: set[str] | None = None) -> dict:
     return {
         "title": title,
         "foot": _("Internal project report") + " · " + pr.filter_line(report),
-        "slides": Slides(report, title).slides,
+        "slides": Slides(report, title, sections).slides,
     }
 
 
@@ -131,7 +134,8 @@ def over(actual, estimated) -> dict:
 
 
 class Slides:
-    def __init__(self, report: dict, title: str):
+    def __init__(self, report: dict, title: str, sections: set[str] | None = None):
+        self.sections = sections or set(rules.SECTIONS)
         self.report = report
         self.rows = report["projects"]
         self.sum = report["summary"]
@@ -142,21 +146,33 @@ class Slides:
         filters = report["filters"]
         if filters["project"] and len(self.rows) == 1:
             self.title_slide(title)
-            self.one_project(self.rows[0])
+            if self.has("summary"):
+                self.one_project(self.rows[0])
             self.shared_slides(whole_report=False)
         elif filters["member"] and report["people"]:
             self.title_slide(title)
-            self.one_person(report["people"][0])
-            self.due_tasks()
-            self.timesheets()
-            self.contribution()
+            if self.has("summary"):
+                self.one_person(report["people"][0])
+            if self.has("tasks"):
+                self.due_tasks()
+            if self.has("hours"):
+                self.timesheets()
+            if self.has("workload"):
+                self.contribution()
         else:
-            self.overview(title)
+            if self.has("summary"):
+                self.overview(title)
+            else:
+                self.title_slide(title)
             if self.rows:
                 self.portfolio()
                 self.shared_slides(whole_report=True)
-                self.insights()
-                self.decisions()
+                if self.has("insights"):
+                    self.insights()
+                    self.decisions()
+
+    def has(self, section: str) -> bool:
+        return section in self.sections
 
     # --- putting slides together ----------------------------------------------------
 
@@ -299,12 +315,16 @@ class Slides:
                 labelled = px
 
     def portfolio(self):
-        self.counts()
-        self.status_and_completion()
-        self.by_type()
-        self.project_list()
-        self.by_lead()
-        self.attention()
+        if self.has("summary"):
+            self.counts()
+            self.status_and_completion()
+            self.by_type()
+        if self.has("projects"):
+            self.project_list()
+        if self.has("summary"):
+            self.by_lead()
+        if self.has("insights"):
+            self.attention()
 
     def counts(self):
         s, tasks = self.sum, self.sum["tasks"]
@@ -930,20 +950,27 @@ class Slides:
     # --- what the whole report and one project's share -----------------------------------
 
     def shared_slides(self, whole_report: bool):
-        self.timeline(whole_report)
-        self.tracker(whole_report)
-        if whole_report:
-            self.open_work()
-        self.due_tasks()
-        if whole_report:
-            self.project_hours()
-        self.timesheets()
-        self.payments(whole_report)
-        self.amc(whole_report)
-        if whole_report:
+        if self.has("delivery"):
+            self.timeline(whole_report)
+            self.tracker(whole_report)
+        if self.has("tasks"):
+            if whole_report:
+                self.open_work()
+            self.due_tasks()
+        if self.has("hours"):
+            if whole_report:
+                self.project_hours()
+            self.timesheets()
+        if self.has("finance"):
+            self.payments(whole_report)
+        if self.has("amc"):
+            self.amc(whole_report)
+        if whole_report and self.has("team"):
             self.team()
-            self.team_workload()
-        self.contribution()
+        if self.has("workload"):
+            if whole_report:
+                self.team_workload()
+            self.contribution()
 
     # --- delivery -------------------------------------------------------------------
 

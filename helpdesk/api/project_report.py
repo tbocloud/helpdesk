@@ -171,12 +171,14 @@ def export_pdf(
     manager: str | None = None,
     department: str | None = None,
     project_type: str | None = None,
+    sections: str | None = None,
 ):
     """The report as a PDF. With `project` it is that project's report, with `member`
-    that person's performance report."""
+    that person's performance report. `sections` ("summary,hours") keeps to those."""
     from helpdesk.project_report_deck import send_deck
 
     require_access()
+    picked = read_sections(sections)
     report = build(
         read_filters(
             from_date,
@@ -191,7 +193,7 @@ def export_pdf(
         ),
         downloads=True,
     )
-    send_deck(report, report_title(report), file_name(report))
+    send_deck(report, report_title(report), file_name(report), picked)
 
 
 @frappe.whitelist()
@@ -205,9 +207,12 @@ def export_excel(
     manager: str | None = None,
     department: str | None = None,
     project_type: str | None = None,
+    sections: str | None = None,
 ):
-    """The report as an Excel workbook: a sheet per section."""
+    """The report as an Excel workbook: the sheets of its `sections`
+    ("summary,hours"), or of all."""
     require_access()
+    picked = read_sections(sections)
     report = build(
         read_filters(
             from_date,
@@ -223,7 +228,7 @@ def export_excel(
         downloads=True,
     )
     frappe.response.filename = f"{file_name(report)}.xlsx"
-    frappe.response.filecontent = workbook(excel_sheets(report))
+    frappe.response.filecontent = workbook(excel_sheets(report, picked))
     frappe.response.type = "binary"
 
 
@@ -283,6 +288,14 @@ def read_filters(
         "department": department or None,
         "project_type": project_type or None,
     }
+
+
+def read_sections(sections: str | None) -> set[str]:
+    """The sections a download holds, from their names with commas; all without any."""
+    picked = {name.strip() for name in (sections or "").split(",") if name.strip()}
+    if picked - set(rules.SECTIONS):
+        frappe.throw(_("Unknown report section."), frappe.ValidationError)
+    return picked or set(rules.SECTIONS)
 
 
 def narrowed(filters: dict) -> bool:
@@ -1483,8 +1496,10 @@ def workload_lines(report: dict) -> list[dict]:
     ]
 
 
-def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
-    """(sheet name, rows) per section; money as numbers, so Excel can add them up."""
+def excel_sheets(
+    report: dict, sections: set[str] | None = None
+) -> list[tuple[str, list[list]]]:
+    """(sheet name, rows) of the `sections` (all without); money as numbers, so Excel can add them up."""
     states, payments = state_labels(), payment_labels()
     head = [[report_title(report)], [filter_line(report)]]
     if report["currency"]:
@@ -1716,24 +1731,38 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
         ]
         for t in report["tasks"]
     ]
+    # each sheet with the sections it belongs to; the project list says why one needs attention
+    sheets = [
+        (("summary",), _("Summary"), summary),
+        (("projects", "insights"), _("Projects"), projects),
+        (
+            ("summary",),
+            _("Project types"),
+            group_sheet(report["by_type"], _("Project type")),
+        ),
+        (
+            ("summary",),
+            _("Project leads"),
+            group_sheet(report["by_lead"], _("Project lead")),
+        ),
+        (("projects",), _("Project members"), members),
+        (("delivery",), _("Delivery"), delivery_sheet(report)),
+        (("tasks",), _("Open tasks"), open_),
+        (("finance",), _("Payments"), finance),
+        (("finance",), _("Payment terms"), terms_sheet(report)),
+        (("amc",), _("AMC"), amc),
+        (("team",), _("Team"), team),
+        (("hours",), _("Timesheets"), timesheet_sheet(report)),
+        (("hours",), _("Time entries"), entry_sheet(report)),
+        (("workload",), _("Daily hours"), daily_sheet(report)),
+        (("workload",), _("Workload"), workload),
+        (("insights",), _("Decisions"), decisions),
+        (("team",), _("Tasks in range"), tasks),
+    ]
     return [
-        (_("Summary"), summary),
-        (_("Projects"), projects),
-        (_("Project types"), group_sheet(report["by_type"], _("Project type"))),
-        (_("Project leads"), group_sheet(report["by_lead"], _("Project lead"))),
-        (_("Project members"), members),
-        (_("Delivery"), delivery_sheet(report)),
-        (_("Open tasks"), open_),
-        (_("Payments"), finance),
-        (_("Payment terms"), terms_sheet(report)),
-        (_("AMC"), amc),
-        (_("Team"), team),
-        (_("Timesheets"), timesheet_sheet(report)),
-        (_("Time entries"), entry_sheet(report)),
-        (_("Daily hours"), daily_sheet(report)),
-        (_("Workload"), workload),
-        (_("Decisions"), decisions),
-        (_("Tasks in range"), tasks),
+        (name, rows)
+        for belongs, name, rows in sheets
+        if sections is None or sections & set(belongs)
     ]
 
 

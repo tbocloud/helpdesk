@@ -18,6 +18,19 @@ SETTINGS = "HD Work Settings"
 # a project's status for the report, from its status, end date and work so far
 STATES = ("active", "pending", "delayed", "on_hold", "completed", "cancelled")
 OPEN_STATES = ("active", "pending", "delayed")
+# the report's sections, as on the page; a download can hold just some of them
+SECTIONS = (
+    "summary",
+    "projects",
+    "insights",
+    "delivery",
+    "tasks",
+    "hours",
+    "finance",
+    "amc",
+    "team",
+    "workload",
+)
 # due soon and due later, in days; also what splits late from very late
 DUE_SOON = 7
 DUE_LATER = 30

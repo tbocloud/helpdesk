@@ -559,3 +559,20 @@ class TestProjectReport(FrappeTestCase):
         for heading in ("Projects by status", "Management insights"):
             self.assertIn(heading, html)
         self.assertIn("PR Download", html)
+
+    def test_a_download_holds_only_the_picked_sections(self):
+        project = self.project("PR Picked", end=add_days(today(), 30))
+        self.work(project)
+        report = self.download()
+        picked = project_report.read_sections("tasks,hours")
+        self.assertEqual(
+            [name for name, _rows in project_report.excel_sheets(report, picked)],
+            ["Open tasks", "Timesheets", "Time entries"],
+        )
+        html = render_project_deck(report, picked)
+        self.assertIn("Due task list", html)
+        for left_out in ("Projects by status", "Management insights"):
+            self.assertNotIn(left_out, html)
+        self.assertEqual(project_report.read_sections(None), set(rules.SECTIONS))
+        with self.assertRaises(frappe.ValidationError):
+            project_report.read_sections("tasks,salaries")
