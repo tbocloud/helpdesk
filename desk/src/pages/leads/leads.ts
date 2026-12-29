@@ -48,6 +48,9 @@ export interface LeadOptions {
   /** the list can be kept to one person's assigned leads (absent from an older TBO Smart,
    * which would ignore the filter: the Assigned to filter stays out) */
   can_filter_assigned_to?: boolean;
+  /** the list takes the `activity` and `called` metrics (an older TBO Smart refuses them:
+   * the calendar button then goes by the last call on Called, else by the day created) */
+  can_filter_activity?: boolean;
   /** lead departments (absent from an older TBO Smart; the department UI stays out) */
   departments?: LeadDepartmentOption[];
   lead_types?: string[];
@@ -1001,6 +1004,8 @@ export type LeadMetric =
   // leads that entered the stage in the period: Sales targets' See these leads
   | "positive"
   | "follow_up_required"
+  // created, contacted or changed in the period: the list's calendar button
+  | "activity"
   // what AI runs leads read in the open leads
   | "high_intent"
   | "unhappy"
@@ -1020,6 +1025,7 @@ export const METRIC_LABELS: Record<LeadMetric, string> = {
   open: __("Open leads"),
   positive: __("Moved to Positive / Interested"),
   follow_up_required: __("Moved to Follow-up Required"),
+  activity: __("Leads with activity"),
   high_intent: __("High intent (AI)"),
   unhappy: __("Unhappy customers (AI)"),
   stage_suggested: __("Stage moves to check (AI)"),
