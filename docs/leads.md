@@ -814,6 +814,9 @@ more**. Never cached. `get_department_leads`, `assign_leads`, `unassign_leads` i
 site decides: Sales Managers and System Managers plan every department, heads theirs. Anyone else
 sees *Assign leads isn't available to you* (`LeadsForbiddenError`, no retry button). Only members
 can be planned; the page says to add people in Settings, CRM, Lead departments.
+A member whose hub account is disabled is left out of the list and its numbers
+(`without_disabled` in `call_batches.py`): the ERP site keeps them as a member after they leave. A
+member with no hub account stays listed.
 
 **States.** Loading skeleton; an error with Try again; an older ERP site (*The ERP site can't
 assign leads yet*); no department with batches (turn them on in Settings); a department with no

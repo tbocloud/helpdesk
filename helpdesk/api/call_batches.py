@@ -154,8 +154,8 @@ def get_call_batches_report(date: str | None = None) -> dict:
 @frappe.whitelist()
 def get_call_plans() -> dict:
     """Assign leads: per department with call batches on, each member's product and calls per
-    slot, for managers and department heads. `available` is false while the ERP site is older
-    than this."""
+    slot, for managers and department heads, without the people whose account is disabled.
+    `available` is false while the ERP site is older than this."""
     require_leads()
     result = call_if_deployed(
         "get_call_plans",
@@ -163,7 +163,33 @@ def get_call_plans() -> dict:
     )
     if result is None:
         return {"available": False, "departments": []}
-    return {"available": True, **result}
+    departments = without_disabled(result.get("departments") or [])
+    return {"available": True, **result, "departments": departments}
+
+
+def without_disabled(departments: list[dict]) -> list[dict]:
+    """`departments` with the members whose account here is disabled left out. The ERP site
+    keeps them as members after they leave; a member with no account here stays."""
+    users = {m["user"] for d in departments for m in d.get("members") or []}
+    if not users:
+        return departments
+    disabled = {
+        user.lower()
+        for user in frappe.qb.get_query(
+            "User",
+            fields=["name"],
+            filters={"name": ("in", sorted(users)), "enabled": 0},
+        ).run(pluck=True)
+    }
+    return [
+        {
+            **d,
+            "members": [
+                m for m in d.get("members") or [] if m["user"].lower() not in disabled
+            ],
+        }
+        for d in departments
+    ]
 
 
 @frappe.whitelist(methods=["POST"])
@@ -205,7 +231,7 @@ def save_call_plan(
     if result is None:
         frappe.throw(_(OLDER_ERP), LeadsUnavailableError)
     clear_cached_reads()
-    return result
+    return without_disabled([result])[0]
 
 
 @frappe.whitelist()
