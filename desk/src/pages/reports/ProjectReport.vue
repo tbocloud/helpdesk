@@ -146,12 +146,14 @@
           <ProjectInsightsSection
             v-if="shows('insights')"
             :report="data"
+            @drill="openDrill"
             @project="openProject"
             @decision="openDecision"
           />
           <ProjectDeliverySection
             v-if="shows('delivery')"
             :report="data"
+            @drill="openDrill"
             @project="openProject"
           />
           <ProjectTasksSection
@@ -168,7 +170,8 @@
           <ProjectFinanceSection
             v-if="shows('finance')"
             :report="data"
-            @drill="openProject"
+            @drill="openDrill"
+            @project="openProject"
           />
           <ProjectAmcSection
             v-if="shows('amc')"
@@ -261,6 +264,7 @@ import {
   AMC_GROUP,
   amcNote,
   dateText,
+  dueNow,
   hoursText,
   isOpen,
   moneyText,
@@ -271,8 +275,11 @@ import {
   STATE,
   STATES,
   type AmcDrill,
+  type AttentionDrill,
   type Decision,
   type Filters,
+  type FinanceDrill,
+  type Phase,
   type ProjectReport,
   type ProjectRow,
   type TimeEntry,
@@ -385,8 +392,18 @@ watch([period, customFrom, customTo, section, () => ({ ...filters })], () => {
 });
 watch(params, (next, before) => {
   if (JSON.stringify(next) === JSON.stringify(before)) return;
-  if (isDate(next.from_date) && isDate(next.to_date)) report.reload();
+  if (isDate(next.from_date) && isDate(next.to_date)) reload();
 });
+
+let asked = 0;
+/** Drops the answer still on its way, so a slow one for the filters before can't
+ * replace the one for these. */
+async function reload() {
+  const ask = ++asked;
+  report.abort();
+  await report.promise?.catch(() => {});
+  if (ask === asked) report.reload();
+}
 
 const periodOptions = [
   { label: __("Today"), value: "day" },
@@ -578,6 +595,10 @@ interface ProjectsDrill {
   pick: (p: ProjectRow) => boolean;
   value?: (p: ProjectRow) => string;
   tone?: Tone;
+  /** the card's own number, when it isn't how many projects there are */
+  figure?: (d: ProjectReport) => { value: string; tag?: string };
+  /** the largest first */
+  size?: (p: ProjectRow) => number;
 }
 const dueIn = (p: ProjectRow, first: number, last: number) =>
   p.days_left != null && p.days_left >= first && p.days_left <= last;
@@ -591,9 +612,46 @@ const tasksOf =
     `${p.tasks[key]} ${label}`;
 const contract = (p: ProjectRow) =>
   p.amc_group ? AMC_GROUP[p.amc_group].label : "";
+const hoursOfEstimate = (p: ProjectRow) =>
+  __("{0} of {1} h", hoursText(p.actual_hours), hoursText(p.estimated_hours));
+
+/** A Payments card: the projects with that money, the most first. */
+const moneyDrill = (
+  title: string,
+  rule: string,
+  amount: (p: ProjectRow) => number | null,
+  total: (pay: ProjectReport["payments"]) => number,
+  tone?: Tone
+): ProjectsDrill => ({
+  title,
+  rule,
+  pick: (p) => !!amount(p),
+  value: (p) => money(amount(p)),
+  tone,
+  figure: (d) => ({ value: money(total(d.payments)) }),
+  size: (p) => amount(p) ?? 0,
+});
+const phaseDrill = (phase: Phase, rule: string): ProjectsDrill => ({
+  title: PHASE[phase].label,
+  rule,
+  pick: (p) => p.delivery?.phase === phase,
+  value: (p) =>
+    p.delivery!.went_live
+      ? __("live {0}", dateText(p.delivery!.went_live))
+      : p.delivery!.go_live_planned
+      ? __("go-live {0}", dateText(p.delivery!.go_live_planned))
+      : __("no go-live date"),
+  tone: PHASE[phase].tone,
+});
 const AMC_RUNNING = ["active", "in_90", "in_60", "in_30"];
 
-const DRILLS: Record<SummaryDrill | AmcDrill, ProjectsDrill> = {
+type CardDrill =
+  | SummaryDrill
+  | AttentionDrill
+  | Phase
+  | FinanceDrill
+  | AmcDrill;
+const DRILLS: Record<CardDrill, ProjectsDrill> = {
   total: {
     title: __("Total projects"),
     rule: __("Every project you can see that matches the filters."),
@@ -688,14 +746,83 @@ const DRILLS: Record<SummaryDrill | AmcDrill, ProjectsDrill> = {
     title: __("Over estimated hours"),
     rule: __("More hours logged on the project than its tasks' estimates."),
     pick: (p) => p.over_estimate_pct != null,
-    value: (p) =>
-      __(
-        "{0} of {1} h",
-        hoursText(p.actual_hours),
-        hoursText(p.estimated_hours)
-      ),
+    value: hoursOfEstimate,
     tone: "warning",
   },
+  against_estimate: {
+    title: __("Hours against estimate"),
+    rule: __(
+      "All the hours logged on the projects that have an estimate, against those estimates. Hours on a task without an estimate count too, so estimate every task."
+    ),
+    pick: (p) => !!p.estimated_hours,
+    value: hoursOfEstimate,
+    figure: ({ summary: { over_estimate_pct: over } }) => ({
+      value: over == null ? "—" : `${over > 0 ? "+" : ""}${over}%`,
+    }),
+    size: (p) => p.actual_hours - p.estimated_hours,
+  },
+  open_completion: {
+    title: __("Average completion"),
+    rule: __(
+      "The average share of tasks done on the open projects that have tasks, the least complete first."
+    ),
+    pick: (p) => isOpen(p) && p.completion_pct != null,
+    value: (p) => pctText(p.completion_pct),
+    figure: (d) => ({ value: pctText(d.summary.open_completion_pct) }),
+    size: (p) => -p.completion_pct!,
+  },
+  implementation: phaseDrill(
+    "implementation",
+    __("Being built: UAT hasn't started.")
+  ),
+  uat: phaseDrill(
+    "uat",
+    __("The customer is testing: UAT has started and isn't signed off.")
+  ),
+  go_live_pending: phaseDrill(
+    "go_live_pending",
+    __("UAT is signed off and the project isn't live yet.")
+  ),
+  live: phaseDrill("live", __("Went live.")),
+  pay_quoted: moneyDrill(
+    __("Quotation total"),
+    __("The quotations of the projects, from the ERP site."),
+    (p) => p.amount,
+    (pay) => pay.amount
+  ),
+  pay_received: moneyDrill(
+    __("Received"),
+    __("What came in on the projects' invoices."),
+    (p) => p.received,
+    (pay) => pay.received,
+    "success"
+  ),
+  pay_overdue: moneyDrill(
+    __("Overdue"),
+    __("Invoiced, unpaid and past the due date."),
+    (p) => p.overdue_amount,
+    (pay) => pay.overdue,
+    "danger"
+  ),
+  pay_due: moneyDrill(
+    __("Due"),
+    __("Invoiced and unpaid, not past the due date."),
+    dueNow,
+    (pay) => pay.due,
+    "warning"
+  ),
+  pay_not_due: moneyDrill(
+    __("Not due yet"),
+    __("The part of the quotations still to invoice."),
+    (p) => p.to_invoice,
+    (pay) => pay.not_due
+  ),
+  pay_balance: moneyDrill(
+    __("Balance to collect"),
+    __("Invoiced and unpaid, and not invoiced yet."),
+    (p) => p.pending_amount,
+    (pay) => pay.pending
+  ),
   no_lead: {
     title: __("No project lead"),
     rule: __("Projects without a lead: name one for each."),
@@ -708,6 +835,13 @@ const DRILLS: Record<SummaryDrill | AmcDrill, ProjectsDrill> = {
     pick: (p) => !!p.overdue_amount,
     value: (p) => money(p.overdue_amount),
     tone: "danger",
+    figure: (d) =>
+      d.payments.linked
+        ? {
+            value: String(d.payments.overdue_projects),
+            tag: __("projects"),
+          }
+        : { value: __("No data") },
   },
   with_tasks: {
     title: __("Tasks by project"),
@@ -770,14 +904,18 @@ const DRILLS: Record<SummaryDrill | AmcDrill, ProjectsDrill> = {
   },
 };
 
-function openDrill(what: SummaryDrill | AmcDrill) {
+function openDrill(what: CardDrill) {
   const d = data.value;
   if (!d) return;
   const view = DRILLS[what];
   const list = d.projects.filter(view.pick);
+  const { size } = view;
+  if (size) list.sort((a, b) => size(b) - size(a));
   openList(
     view.title,
-    count(list.length, __("projects"), view.rule),
+    view.figure
+      ? { ...view.figure(d), rule: view.rule }
+      : count(list.length, __("projects"), view.rule),
     __("The projects"),
     projectRows(list, view.value ?? progress, () => view.tone ?? "neutral")
   );

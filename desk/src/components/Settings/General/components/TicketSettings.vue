@@ -18,6 +18,17 @@
     >
       <Switch :id="id" v-model="settingsData.enableCommentReactions" />
     </SettingRow>
+    <SettingRow
+      v-slot="{ id }"
+      :label="__('People see only their own tickets')"
+      :description="
+        __(
+          'An agent sees the tickets they raised and those assigned to them. Managers, department heads, Leaders and project coordinators still see the others.'
+        )
+      "
+    >
+      <Switch :id="id" v-model="settingsData.onlyOwnTickets" />
+    </SettingRow>
     <div class="flex flex-col gap-3">
       <SettingRow
         v-slot="{ id }"

@@ -102,11 +102,13 @@ interface Report {
 
 export interface EmployeeReport extends Report {
   kind: "employee";
-  employee: string;
+  /** null: everyone's month */
+  employee: string | null;
   employee_name: string;
   /** the people a manager may pick; empty for a salesperson */
   people: { user: string; full_name: string }[];
-  /** this person's targets for the month: one entry, or none when nothing was set */
+  /** this person's targets for the month (one entry, or none when nothing was set), or
+   * everyone's */
   targets: PersonTargets[] | null;
 }
 

@@ -4,7 +4,7 @@
       :title="__('Sales Employee report')"
       :subtitle="
         __(
-          'One salesperson\'s month: leads by stage, meetings and proposals, from the ERP site.'
+          'The month\'s leads by stage, meetings and proposals, from the ERP site.'
         )
       "
     >
@@ -78,7 +78,7 @@
           :class="report.loading.value ? 'opacity-60' : ''"
           :aria-busy="report.loading.value || report.pending.value"
         >
-          <SalesTiles :report="data" :owner="data.employee" />
+          <SalesTiles :report="data" :owner="data.employee ?? undefined" />
           <div
             v-if="report.pending.value"
             class="flex flex-col gap-3"
@@ -97,20 +97,31 @@
             :currency="data.currency"
             :error="data.errors.targets"
             :note="
-              __(
-                'Targets set for {0} this month, against what they reached. Red is behind the month\'s pace.',
-                data.employee_name
-              )
+              data.employee
+                ? __(
+                    'Targets set for {0} this month, against what they reached. Red is behind the month\'s pace.',
+                    data.employee_name
+                  )
+                : undefined
             "
             :empty="
-              __('No targets were set for {0} this month.', data.employee_name)
+              data.employee
+                ? __(
+                    'No targets were set for {0} this month.',
+                    data.employee_name
+                  )
+                : undefined
             "
           />
-          <SalesStagesSection :report="data" :owner="data.employee" />
+          <SalesStagesSection
+            :report="data"
+            :owner="data.employee ?? undefined"
+          />
           <SalesTrackerSection
             v-if="!data.brief"
             :tracker="data.tracker"
             :error="data.errors.tracker"
+            :show-owner="!data.employee"
           />
           <SalesObservations
             v-if="!data.brief"
@@ -170,12 +181,14 @@ const monthOptions = computed(() =>
   }))
 );
 
-// a manager picks whose month; a salesperson sees their own and no picker
+// a manager picks whose month, or everyone's ("all" to the API); a salesperson sees their
+// own and no picker
 const peopleOptions = computed(() => {
   const people = data.value?.people ?? [];
   if (!people.length) return [];
   return [
     { label: __("My own leads"), value: "" },
+    { label: __("All"), value: "all" },
     ...people.map((p) => ({ label: p.full_name, value: p.user })),
   ];
 });

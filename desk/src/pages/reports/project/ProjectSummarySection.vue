@@ -89,9 +89,9 @@
           :value="card.value"
           :sub="card.sub"
           :value-tone="card.tone ?? 'neutral'"
-          :action="!!card.drill"
+          action
           class="[&>span:last-child]:justify-end"
-          @click="card.drill && emit('drill', card.drill)"
+          @click="emit('drill', card.drill)"
         />
       </div>
     </div>
@@ -142,7 +142,7 @@ interface Card {
   value: string | number;
   sub?: string;
   tone?: Tone;
-  drill?: SummaryDrill;
+  drill: SummaryDrill;
 }
 
 const props = defineProps<{ report: ProjectReport }>();
@@ -318,7 +318,7 @@ const groups = computed<{ title: string; cards: Card[] }[]>(() => {
           value: paid.linked ? paid.overdue_projects : __("No data"),
           sub: paid.linked ? __("projects") : __("no amounts linked yet"),
           tone: when(paid.overdue_projects, "danger"),
-          drill: paid.linked ? "overdue_payments" : undefined,
+          drill: "overdue_payments",
         },
       ],
     },

@@ -18,6 +18,8 @@
             ? PHASE[phase].tone
             : 'neutral'
         "
+        action
+        @click="emit('drill', phase)"
       />
     </div>
 
@@ -147,7 +149,10 @@ import ReportSection from "./ReportSection.vue";
 import ReportTable, { type ReportColumn } from "./ReportTable.vue";
 
 const props = defineProps<{ report: ProjectReport }>();
-const emit = defineEmits<{ project: [project: string] }>();
+const emit = defineEmits<{
+  drill: [phase: Phase];
+  project: [project: string];
+}>();
 
 const PHASES: Phase[] = ["implementation", "uat", "go_live_pending", "live"];
 const KIND: Record<TimelineBar["kind"], { label: string; color: string }> = {

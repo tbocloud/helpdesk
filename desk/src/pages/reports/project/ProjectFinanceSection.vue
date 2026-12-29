@@ -21,7 +21,13 @@
 
     <template v-else>
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-6">
-        <StatTile v-for="tile in amounts" :key="tile.label" v-bind="tile" />
+        <StatTile
+          v-for="{ drill, ...tile } in amounts"
+          :key="drill"
+          v-bind="tile"
+          action
+          @click="emit('drill', drill)"
+        />
       </div>
       <ReportBars
         :title="__('Projects by payment status')"
@@ -42,7 +48,7 @@
         :total="total"
         min-width="1150px"
         opens
-        @open="(p) => emit('drill', p.project)"
+        @open="(p) => emit('project', p.project)"
       />
       <template v-if="pay.terms.length">
         <h3 class="text-sm font-semibold text-ink-gray-8">
@@ -71,9 +77,11 @@ import { computed } from "vue";
 import LucideInfo from "~icons/lucide/info";
 import {
   dateText,
+  dueNow,
   moneyText,
   PAYMENT,
   wholeMoney,
+  type FinanceDrill,
   type PaymentStatus,
   type PaymentTerm,
   type ProjectReport,
@@ -84,7 +92,10 @@ import ReportSection from "./ReportSection.vue";
 import ReportTable, { type ReportColumn } from "./ReportTable.vue";
 
 const props = defineProps<{ report: ProjectReport }>();
-const emit = defineEmits<{ drill: [project: string] }>();
+const emit = defineEmits<{
+  drill: [what: FinanceDrill];
+  project: [project: string];
+}>();
 
 const pay = computed(() => props.report.payments);
 const money = (amount: number | null) =>
@@ -105,38 +116,54 @@ const notice = computed(() => {
       );
 });
 
-const amounts = computed(() => {
+interface Tile {
+  drill: FinanceDrill;
+  label: string;
+  value: string;
+  sub?: string;
+  valueTone?: Tone;
+}
+const amounts = computed<Tile[]>(() => {
   const p = pay.value;
   const share = (n: number) =>
     p.amount
       ? __("{0}% of the quotations", String(Math.round((n / p.amount) * 100)))
       : "";
   return [
-    { label: __("Quotation total"), value: whole(p.amount) },
     {
+      drill: "pay_quoted",
+      label: __("Quotation total"),
+      value: whole(p.amount),
+    },
+    {
+      drill: "pay_received",
       label: __("Received"),
       value: whole(p.received),
       sub: share(p.received),
-      valueTone: (p.received ? "success" : "neutral") as Tone,
+      valueTone: p.received ? "success" : "neutral",
     },
     {
+      drill: "pay_overdue",
       label: __("Overdue"),
       value: whole(p.overdue),
       sub: __("invoiced, past the due date"),
-      valueTone: (p.overdue ? "danger" : "neutral") as Tone,
+      valueTone: p.overdue ? "danger" : "neutral",
     },
     {
+      drill: "pay_due",
       label: __("Due"),
       value: whole(p.due),
       sub: __("invoiced, not late"),
-      valueTone: (p.due ? "warning" : "neutral") as Tone,
+      valueTone: p.due ? "warning" : "neutral",
     },
     {
+      drill: "pay_not_due",
       label: __("Not due yet"),
       value: whole(p.not_due),
       sub: __("still to invoice"),
     },
     {
+      drill: "pay_balance",
       label: __("Balance to collect"),
       value: whole(p.pending),
       sub: share(p.pending),
@@ -183,8 +210,6 @@ const amount = (
   text: (p) => money(p[key]),
   tone: (p) => (key === "overdue_amount" && p[key] ? "danger" : undefined),
 });
-const dueNow = (p: ProjectRow) =>
-  p.outstanding == null ? null : p.outstanding - (p.overdue_amount ?? 0);
 
 const columns: ReportColumn<ProjectRow>[] = [
   {

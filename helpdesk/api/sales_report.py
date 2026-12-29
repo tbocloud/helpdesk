@@ -74,6 +74,8 @@ BRIEF_PARTS = 2
 NOT_RESPONDING_SHARE = 20
 LOST_SHARE = 30
 NAMES = 5
+# `employee` for everyone's month in one report
+EVERYONE = "all"
 
 
 class SalesReportForbiddenError(frappe.PermissionError):
@@ -108,10 +110,14 @@ def require_head():
     leads.refuse_team("sales-head-report")
 
 
-def report_person(employee: str | None) -> str:
+def report_person(employee: str | None) -> str | None:
     """Whose month the signed-in person may read: their own, or anyone's as a manager (the
-    ERP site still refuses someone outside their sales scope)."""
+    ERP site still refuses someone outside their sales scope); None for everyone's, which
+    the Sales Head report's readers may see."""
     user = frappe.session.user
+    if employee == EVERYONE:
+        require_head()
+        return None
     if not employee or employee == user:
         return user
     if not can_see_head_report(user):
@@ -132,7 +138,8 @@ def get_employee_report(
     brief: int | str = 0,
 ) -> dict:
     """One salesperson's month (`month` "2026-12", this month when not given): the
-    signed-in person's own, or `employee`'s for a manager. `brief`: see `kept_report`."""
+    signed-in person's own, or `employee`'s ("all": everyone's) for a manager. `brief`: see
+    `kept_report`."""
     require_leads()
     first, person = month_start(month), report_person(employee)
     return kept_report(
@@ -167,7 +174,7 @@ def export_employee_pdf(month: str, employee: str | None = None):
     send_pdf(
         report,
         _("Sales report: {0}").format(report["employee_name"]),
-        f"sales-report-{report['employee']}-{report['month']}",
+        f"sales-report-{report['employee'] or EVERYONE}-{report['month']}",
     )
 
 
@@ -237,7 +244,8 @@ def stages_read_on(bounds: dict, overview: dict) -> str | None:
     return str(said)[:10] if bounds["stages_asked"] and said else None
 
 
-def build_employee(first, employee: str, fresh, brief=False) -> dict:
+def build_employee(first, employee: str | None, fresh, brief=False) -> dict:
+    """One salesperson's report, or everyone's when `employee` is None."""
     bounds = month_bounds(first)
     overview = read_overview(bounds, employee, fresh)
     report = {
@@ -247,7 +255,7 @@ def build_employee(first, employee: str, fresh, brief=False) -> dict:
         "stages_on": stages_read_on(bounds, overview),
         "months": offered_months(),
         "employee": employee,
-        "employee_name": get_fullname(employee),
+        "employee_name": get_fullname(employee) if employee else _("Everyone"),
         "people": [],
         "currency": overview.get("currency"),
         "summary": summary(overview),
@@ -274,7 +282,9 @@ def build_employee(first, employee: str, fresh, brief=False) -> dict:
                 first,
                 [{"user": employee, "full_name": report["employee_name"]}],
                 fresh,
-            ),
+            )
+            if employee
+            else team_targets(first, fresh),
         ),
         ("tracker", lambda: tracker(bounds, employee)),
     ]
@@ -534,7 +544,8 @@ def sales_money(when: tuple, fresh, owner: str | None = None) -> dict | None:
     """The month's proposals in money, what was invoiced (the revenue: None from a TBO
     Smart older than that figure), what was paid (`advances`: what a won deal is worth
     here, never the won value typed at Closed - Won) and what is still to collect, for
-    everyone or for `owner`'s leads. None while the ERP site is older than all of this."""
+    everyone or for `owner`'s leads. None while the ERP site is older than all of this.
+    """
     money = leads.read_proposal_money(*when, owner, fresh)
     if not money.get("available"):
         return None
@@ -882,6 +893,11 @@ def send_pdf(report: dict, title: str, filename: str):
     )
 
 
+def for_everyone(report: dict) -> bool:
+    """The Sales Head report, or the Sales report with everyone picked."""
+    return not report.get("employee")
+
+
 def deck(report: dict, title: str) -> dict:
     """What the slides show, worded and laid out here: the template's formatter could
     split a translated string, and its WebKit can't measure a chart."""
@@ -890,7 +906,7 @@ def deck(report: dict, title: str) -> dict:
     result = {
         "head": head,
         "eyebrow": f"{title} · {month}",
-        "who": _("Sales team") if head else report["employee_name"],
+        "who": _("Sales team") if for_everyone(report) else report["employee_name"],
         "errors": report["errors"],
         "cover": cover_slide(report, month),
         "glance": glance_slide(report, month),
@@ -965,7 +981,7 @@ def cover_slide(report: dict, month: str) -> dict:
         _("Leads as they stand {0}; meetings, proposals and wins in {1}.").format(
             stages_when(report), month
         )
-        if head
+        if for_everyone(report)
         else _(
             "{0}'s leads as they stand {1}; meetings, proposals and wins in {2}."
         ).format(report["employee_name"], stages_when(report), month)
@@ -1050,9 +1066,9 @@ def glance_slide(report: dict, month: str) -> dict:
                 "icon": "users",
                 "label": _("Total leads"),
                 "value": slides.number(s["total"]),
-                "sub": _("assigned to {0}").format(report["employee_name"])
-                if report["kind"] == "employee"
-                else _("in the lead database"),
+                "sub": _("in the lead database")
+                if for_everyone(report)
+                else _("assigned to {0}").format(report["employee_name"]),
                 "tone": PLAIN,
             },
             {
@@ -1336,7 +1352,7 @@ def team_cards(report: dict) -> list[dict]:
 
 def targets_slide(report: dict) -> dict:
     """Each person's targets as bars of percent against the month's pace, two people
-    head to head a slide (the Sales report's one person alone); a pair with more targets
+    head to head a slide (one salesperson's report has them alone); a pair with more targets
     than fit goes on in a second slide."""
     first = getdate(report["first"])
     last = getdate(get_last_day(first))
@@ -1345,7 +1361,8 @@ def targets_slide(report: dict) -> dict:
     pace = month_elapsed(first)
     people = [target_side(p, report["currency"]) for p in report["targets"] or []]
     pages = []
-    for pair in slides.pages(people, 2 if report["kind"] == "head" else 1):
+    everyone = for_everyone(report)
+    for pair in slides.pages(people, 2 if everyone else 1):
         if not pair:
             break
         labels = list(dict.fromkeys(label for p in pair for label in p["cells"]))
@@ -1363,7 +1380,6 @@ def targets_slide(report: dict) -> dict:
                     ],
                 }
             )
-    head = report["kind"] == "head"
     return {
         "pages": pages,
         "pace": pace,
@@ -1371,7 +1387,7 @@ def targets_slide(report: dict) -> dict:
             "Each bar is % of target. Dashed line = the month's pace ({0} of {1} days ≈ {2}%)."
         ).format(gone, days, pace),
         "empty": _("Nobody has targets for this month.")
-        if head
+        if everyone
         else _("No targets were set for {0} this month.").format(
             report["employee_name"]
         ),
@@ -1432,7 +1448,7 @@ def board_slide(report: dict) -> dict:
     lead lost since stays where it got to, its stage in red."""
     tracker = report["tracker"] or {"rows": [], "remarks_for": 0}
     types = {row["stage"]: row["type"] for row in report["pipeline"]}
-    head = report["kind"] == "head"
+    everyone = for_everyone(report)
     columns = {"met": [], "sent": [], "won": []}
     for i, row in enumerate(tracker["rows"]):
         key = (
@@ -1446,7 +1462,7 @@ def board_slide(report: dict) -> dict:
         columns[key].append(
             {
                 "name": row["organization"],
-                "owner": row["owner_name"] if head else "",
+                "owner": row["owner_name"] if everyone else "",
                 "stage": row["stage"] or "—",
                 "lost": types.get(row["stage"]) == LOST_TYPE,
                 "remark": remark[:BOARD_REMARK]

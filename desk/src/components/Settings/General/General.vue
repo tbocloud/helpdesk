@@ -66,6 +66,7 @@ const settingsData = ref({
   autoCloseTickets: "",
   assignWithinTeam: false,
   doNotRestrictTicketsWithoutAnAgentGroup: false,
+  onlyOwnTickets: false,
   restrictTicketsByAgentGroup: false,
   updateStatusTo: "",
   autoUpdateStatus: false,
@@ -126,6 +127,7 @@ const saveSettingsResource = createResource({
         assign_within_team: settingsData.value.assignWithinTeam,
         do_not_restrict_tickets_without_an_agent_group:
           settingsData.value.doNotRestrictTicketsWithoutAnAgentGroup,
+        only_own_tickets: settingsData.value.onlyOwnTickets,
         restrict_tickets_by_agent_group:
           settingsData.value.restrictTicketsByAgentGroup,
         update_status_to: settingsData.value.updateStatusTo,
@@ -177,6 +179,7 @@ const transformData = (data: any) => {
     doNotRestrictTicketsWithoutAnAgentGroup: Boolean(
       data.do_not_restrict_tickets_without_an_agent_group
     ),
+    onlyOwnTickets: Boolean(data.only_own_tickets),
     restrictTicketsByAgentGroup: Boolean(data.restrict_tickets_by_agent_group),
     updateStatusTo: data.update_status_to,
     autoUpdateStatus: data.auto_update_status,
