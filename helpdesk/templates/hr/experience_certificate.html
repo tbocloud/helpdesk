@@ -1,0 +1,85 @@
+{#- an employee's experience certificate (helpdesk.api.hr_experience), in HR's
+own wording: the page's preview and its PDF -#}
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ title|e }}</title>
+    <style>
+      /* wkhtmltopdf's WebKit is old: tables, no flex or grid */
+      @page {
+        size: A4;
+      }
+      body {
+        font-family: Tahoma, "DejaVu Sans", Arial, sans-serif;
+        color: #000;
+        font-size: 14px;
+        line-height: 1.7;
+        margin: 0;
+      }
+      h1 {
+        font-size: 20px;
+        text-align: center;
+        margin: 24px 0 32px;
+      }
+      h2 {
+        font-size: 15px;
+        text-align: center;
+        margin: 36px 0;
+      }
+      p {
+        margin: 0 0 18px;
+      }
+      .sign {
+        margin-top: 40px;
+        page-break-inside: avoid;
+      }
+      .sign p {
+        margin: 0;
+      }
+      .space {
+        height: 72px;
+      }
+      {% include "helpdesk/templates/hr/letter_head_page.css" %}
+    </style>
+  </head>
+  <body>
+    <div id="header-html">
+      {% if brand.letter_head %}{{ brand.letter_head }}{% else %}<strong
+        >{{ company|e }}</strong
+      >{% endif %}
+    </div>
+
+    <h1>EXPERIENCE CERTIFICATE</h1>
+    <p><strong>Date:</strong> {{ issued_on|e }}</p>
+    <h2>TO WHOMSOEVER IT MAY CONCERN</h2>
+    <p>
+      This is to certify that <strong>{{ person|e }}</strong> was employed with
+      <strong>{{ company|e }}</strong> as {{ article }}
+      <strong>{{ designation|e }}</strong> from
+      <strong>{{ joined|e }}</strong> to <strong>{{ left|e }}</strong>.
+    </p>
+    <p>
+      During the tenure of employment, the employee was responsible for handling
+      duties and responsibilities assigned to them in their respective role.
+    </p>
+    <p>
+      Throughout the employment period, we appreciate the employee's
+      contributions and efforts towards the organization.
+    </p>
+    <p>
+      We wish them success and all the very best in their future professional
+      endeavours.
+    </p>
+    <div class="sign">
+      <p><strong>{{ company|e }}</strong></p>
+      <div class="space"></div>
+      <p><strong>HR Department</strong></p>
+      <p>{{ company|e }}</p>
+    </div>
+
+    {% if brand.letter_head_footer %}
+    <div id="footer-html">{{ brand.letter_head_footer }}</div>
+    {% endif %}
+  </body>
+</html>

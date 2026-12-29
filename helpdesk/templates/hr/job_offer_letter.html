@@ -101,22 +101,7 @@ appointment_letter/, or HR's own text for the offer -#} {%- macro shown(section)
       .amount {
         text-align: right;
       }
-      /* the Letter Head around every page of the PDF: Frappe's get_pdf takes both out and
-         hands them to wkhtmltopdf; the margins leave room for them */
-      .print-format {
-        margin-top: 34mm;
-        margin-bottom: 36mm;
-      }
-      /* not in the header's and footer's own small pages, which start with 15mm of padding */
-      body > .print-format {
-        margin: -15mm 0 0;
-      }
-      .print-format img,
-      #header-html img,
-      #footer-html img {
-        width: 100%;
-        height: auto;
-      }
+      {% include "helpdesk/templates/hr/letter_head_page.css" %}
     </style>
   </head>
   <body>

@@ -10,6 +10,7 @@ from helpdesk.api import (
     hr_actions,
     hr_appointment,
     hr_dashboard,
+    hr_experience,
     hr_hiring,
     hr_leave,
     hr_offer_email,
@@ -1373,6 +1374,102 @@ class TestHrDashboard(FrappeTestCase):
         ):
             with self.assertRaises(frappe.PermissionError):
                 run_as_user(OUTSIDER, method)
+
+    def test_an_experience_certificate_is_only_for_someone_who_left(self):
+        name = "HR-EMP-LEFT"
+        employee = {
+            "name": name,
+            "employee_name": "Asha <b>Rao</b>",
+            "designation": "Accountant",
+            "gender": "Female",
+            "status": "Active",
+            "date_of_joining": "2024-01-04",
+            "relieving_date": "2026-12-24",
+            "personal_email": "asha@example.com",
+            "company_email": "asha@company.example",
+        }
+        self.crm.lead_answers["get_hr_doc"] = lambda **_asked: {
+            "doc": dict(employee),
+            "permissions": {"save": True},
+        }
+        self.crm.lead_answers["attach_hr_file"] = {"file_url": "/private/files/e.pdf"}
+        when = {"name": name, "issued_on": "2026-12-29"}
+        mail = {"to": "asha@example.com", "subject": "Certificate", "message": "Dear"}
+
+        def as_hr(method, **values):
+            return run_as_user(HR, lambda: method(**values))
+
+        def attached():
+            return [c[2] for c in self.crm.lead_calls if c[0] == "attach_hr_file"]
+
+        for patcher in (
+            patch("helpdesk.api.hr_offer_email.check_can_send"),
+            patch(
+                "helpdesk.api.hr_experience.document_file",
+                side_effect=lambda html, title: (f"{title}.pdf", html.encode()),
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        with patch("frappe.sendmail") as sendmail:
+            # not while they work here, nor without their last day
+            for values in ({"status": "Active"}, {"relieving_date": None}):
+                was = dict(employee)
+                employee.update({"status": "Left", **values})
+                for method, args in (
+                    (hr_experience.get_certificate, {"name": name}),
+                    (hr_experience.save_certificate, when),
+                    (hr_experience.send_certificate, {**when, **mail}),
+                ):
+                    with self.assertRaises(frappe.ValidationError):
+                        as_hr(method, **args)
+                employee.update(was)
+            sendmail.assert_not_called()
+            self.assertEqual(attached(), [])
+
+            employee["status"] = "Left"
+            start = as_hr(hr_experience.get_certificate, name=name)
+            self.assertEqual(start["title"], "Ms.")
+            self.assertEqual(start["draft"]["to"], "asha@example.com")
+            html = as_hr(hr_experience.preview_certificate, **when, title="Ms.")
+            text = " ".join(frappe.utils.strip_html(html).split())
+            self.assertIn("Date: 29/12/2026", text)
+            self.assertIn(
+                "was employed with Team Back Office International as an Accountant"
+                " from 04/01/2024 to 24/12/2026.",
+                text,
+            )
+            self.assertIn("Ms. Asha &lt;b&gt;Rao", html)
+            self.assertRaises(
+                frappe.ValidationError,
+                as_hr,
+                hr_experience.preview_certificate,
+                **when,
+                title="<b>",
+            )
+
+            as_hr(hr_experience.save_certificate, **when)
+            sendmail.assert_not_called()
+            as_hr(hr_experience.send_certificate, **when, **mail)
+        self.assertEqual(
+            [(a["doctype"], a["name"]) for a in attached()], [("Employee", name)] * 2
+        )
+        sent = sendmail.call_args.kwargs
+        self.assertEqual(sent["recipients"], ["asha@example.com"])
+        self.assertIn(b"EXPERIENCE CERTIFICATE", sent["attachments"][0]["fcontent"])
+        as_hr(hr_experience.certificate_pdf, **when)
+        self.assertIn(b"EXPERIENCE CERTIFICATE", frappe.response.filecontent)
+
+        for method, args in (
+            (hr_experience.get_certificate, {"name": name}),
+            (hr_experience.preview_certificate, when),
+            (hr_experience.certificate_pdf, when),
+            (hr_experience.save_certificate, when),
+            (hr_experience.send_certificate, {**when, **mail}),
+        ):
+            with self.assertRaises(frappe.PermissionError):
+                run_as_user(OUTSIDER, lambda: method(**args))
 
     def test_a_record_page_acts_fetches_and_attaches_through_tbo_smart(self):
         self.crm.lead_answers["act_on_hr_doc"] = {"doctype": "Attendance", "doc": {}}

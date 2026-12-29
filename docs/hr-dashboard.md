@@ -711,6 +711,25 @@ out as the offer's letter page, with the same text editor (`HrLetterText.vue`), 
   Appointment Letter record isn't made: it needs a template of its own there, and holds none of
   the salary, probation or notice.
 
+### The experience certificate
+
+Asked for on 2026-12-29, in HR's own wording (`HrExperienceCertificate.vue`,
+`helpdesk/api/hr_experience.py`, `templates/hr/experience_certificate.html`). **Experience
+certificate** on the page of an Employee saved as **Left** opens
+`/hr/employee/<name>/experience-certificate`: its details on the left and the certificate on the
+right, on the site's default Letter Head, header and footer (`letter_head_page.css`, shared with
+the offer and appointment letters).
+
+- **Its values** are the Employee's: name, designation, date of joining and relieving date (the
+  last working date). It isn't made while one is missing, or for anyone not Left. HR sets only
+  the **certificate date** (today to start with) and the **title** (Mr., Ms. or Mrs., from the
+  employee's salutation, else their gender; left out when neither says). The wording is fixed and
+  names Team Back Office International, whichever company the employee is under.
+- **Download PDF** keeps nothing. **Save to employee** attaches the PDF to the Employee on the ERP
+  site, and **Send email** does that and emails it, to their personal email to start with, as the
+  company mailbox closes when they leave. The attached PDFs are the record of what was issued;
+  the hub keeps none of its own. Both need edit access here and to the Employee there.
+
 ## Tests
 
 `helpdesk/tests/test_hr_dashboard.py` (FakeCRM's `hr_rows` stand in for HRMS, answered to
@@ -730,7 +749,8 @@ an applicant deleted with its plan and the hub's own records, and no plan from a
 an applicant's interviews and open offer, a job offer filled from the applicant, the offer
 letter (only what is filled in, nothing run), an accountant's duties, not ready before its duties
 are written, its text edited for one offer, and its PDF; the appointment letter for each role,
-edited and sent only once the offer is accepted; a
+edited and sent only once the offer is accepted; the experience certificate only for someone who
+left, saved on their record and emailed; a
 new interview refused without an interviewer;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
 person, no card without the feature, an older TBO Smart or the role, and a refusal's reason
