@@ -487,6 +487,9 @@
                   v-model:prices="modulePrices"
                   :catalogue="priceCatalogue"
                   :main-label="mainAppLabel(proposal.solution_type)"
+                  :services="
+                    implementationOf(proposal.solution_type) === 'Digital'
+                  "
                   :home-currency="options?.currency || 'INR'"
                   :currencies="options?.currencies"
                   :branch-rate="branchRate"
@@ -815,6 +818,7 @@ import {
   emptyScoping,
   estimatePages,
   fillEmailTemplate,
+  implementationOf,
   inCurrency,
   listPrice,
   mainAppLabel,
