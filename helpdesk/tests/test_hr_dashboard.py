@@ -1125,6 +1125,59 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual((name, post), ("attach_hr_file", True))
         self.assertEqual((params["name"], params["filename"]), ("HR-EMP-1", "cv.pdf"))
 
+    def test_deleting_an_applicant_deletes_its_plan_and_the_hubs_own_records(self):
+        plan = {"title": "Asha", "groups": [], "blocked": None, "key": "k1"}
+        self.crm.lead_answers["get_hr_delete_plan"] = plan
+
+        def read():
+            return hr_actions.get_hr_delete_plan("Job Applicant", "APP-1")
+
+        self.assertEqual(run_as_user(HR, read), plan)
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(OUTSIDER, read)
+
+        for doctype, field in (
+            ("HD Job Offer Letter", "job_offer"),
+            ("HD Interview Email", "interview"),
+        ):
+            for name in ("GONE-1", "KEPT-1"):
+                frappe.get_doc({"doctype": doctype, field: name}).insert(
+                    ignore_permissions=True
+                )
+
+        def left():
+            return [
+                frappe.db.exists(doctype, name)
+                for doctype in ("HD Job Offer Letter", "HD Interview Email")
+                for name in ("GONE-1", "KEPT-1")
+            ]
+
+        def delete():
+            return hr_actions.act_on_hr_doc(
+                "Job Applicant", "APP-1", "delete", plan_key="k1"
+            )
+
+        self.crm.lead_answers["act_on_hr_doc"] = CRMError("linked", 417, "linked")
+        self.assertRaises(LeadsError, lambda: run_as_user(HR, delete))
+        self.assertEqual(left(), ["GONE-1", "KEPT-1"] * 2)
+
+        self.crm.lead_answers["act_on_hr_doc"] = {
+            "deleted": True,
+            "records": {"Job Offer": ["GONE-1"], "Interview": ["GONE-1"]},
+        }
+        self.assertTrue(run_as_user(HR, delete)["deleted"])
+        self.assertEqual(self.crm.lead_calls[-1][2]["plan_key"], "k1")
+        self.assertEqual(left(), [None, "KEPT-1"] * 2)
+
+    def test_an_older_tbo_smart_has_no_delete_plan(self):
+        self.crm.lead_answers["get_hr_delete_plan"] = CRMError(
+            "no", 417, "AttributeError: module has no attribute 'get_hr_delete_plan'"
+        )
+        plan = run_as_user(
+            HR, lambda: hr_actions.get_hr_delete_plan("Job Opening", "JOB-1")
+        )
+        self.assertIsNone(plan)
+
     def test_a_decision_forgets_the_parts_read(self):
         self.crm.hr_rows = make_hrms_rows(self.today)
         self.part("leave_requests")

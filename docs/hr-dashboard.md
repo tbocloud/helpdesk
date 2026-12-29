@@ -326,7 +326,8 @@ table's record ID opens it (the small icon beside it still opens the record on t
 - **What can be done** follows `permissions` and `workflow` from the ERP site: **Save** a new
   record or a changed draft, **Submit** a saved draft, **Update** a submitted record's fields
   allowed on submit; under ⋯ **Cancel** (asks first), **Amend** a cancelled one (a new draft
-  amending it, saved as a new record), **Open on the ERP site** and **Delete** (asks first);
+  amending it, saved as a new record), **Open on the ERP site** and **Delete** (asks first; an
+  applicant or an opening shows what goes with it, "Deleting an applicant or an opening");
   with a workflow its actions sit in **Actions** instead of Submit and Cancel. **Actions** also
   holds the desk form's buttons a record needs (TBO Smart's `DOC_METHODS`,
   `run_hr_doc_method`): a Payroll Entry's Get Employees (draft), Create Salary Slips and Submit
@@ -496,6 +497,33 @@ Asked for on 2026-12-27. The offer's email ends with a link to `/job-offer?token
   sending the link again as someone else mends it. That person is emailed on each answer, without
   any of the details. Before TBO Smart v1.58 everything but sending the details works.
 
+### Deleting an applicant or an opening
+
+Asked for on 2026-12-28. The ERP site refuses to delete a record others link to, so an applicant
+once interviewed, or an opening once applied for, could never be deleted from the hub. **Delete**
+on a Job Applicant's or Job Opening's page now deletes all that was made while hiring
+(`HrDeleteDialog.vue`; `hr_actions.get_hr_delete_plan`, then `act_on_hr_doc` with its `plan_key`;
+TBO Smart v1.64):
+
+- An applicant goes with their interviews, interview feedback, job offers, the personal details
+  they filled in and the files attached to any of these; an opening with all of that for each of
+  its applicants. The dialog lists every record first. For an opening its title has to be typed,
+  as many people can go at once.
+- **Someone hired is kept**: when an Employee was made from any of the applicants, nothing can be
+  deleted and the dialog names the employee.
+- **All or nothing**: the ERP site deletes them in one go, so a refusal (an appointment letter or
+  an onboarding still linked, no permission) leaves everything as it was and the dialog says why.
+  It is refused too when the records changed since they were listed (someone applied meanwhile);
+  the list is read again. More than TBO Smart's limit of records at once is refused.
+- Who may delete is the ERP site's rule (HRMS 16: HR Manager), besides the hub's Delete action on
+  this page. HRMS lets only interviewers delete feedback; it goes with its interview.
+- The hub's own records of a deleted job offer and interview (HD Job Offer Letter, HD Interview
+  Email) are deleted with them, so the applicant's link stops working. No email is sent: cancel an
+  interview first if people should hear of it.
+- The ERP site keeps its usual copy of what was deleted in **Deleted Document**, where a System
+  Manager can restore it, or delete it for good when a person asks for their data to be erased.
+- With an older TBO Smart only the record itself is deleted, as before.
+
 ### Stage lists
 
 `/hr/<step>/<stage>` (route `HrStage:<step>:<stage>`, e.g. `/hr/recruitment/job-opening`;
@@ -647,6 +675,7 @@ the person, an older TBO Smart, the cache and Refresh, the roles; HR's work thro
 Smart as the person, a decision forgetting the parts, a stage list with the ERP address,
 lists' filters and new records made from another passed through, a record page's workflow
 action, desk buttons, fetched values and files passed through, and HR's work only for HR;
+an applicant deleted with its plan and the hub's own records, and no plan from an older TBO Smart;
 an applicant's interviews and open offer, a job offer filled from the applicant, the offer
 letter (only what is filled in, nothing run) and its PDF;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
