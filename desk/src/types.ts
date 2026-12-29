@@ -688,6 +688,7 @@ export interface HDSettings {
   autoCloseTickets: string;
   assignWithinTeam: boolean;
   doNotRestrictTicketsWithoutAnAgentGroup: boolean;
+  onlyOwnTickets: boolean;
   restrictTicketsByAgentGroup: boolean;
   updateStatusTo: string;
   autoUpdateStatus: boolean;

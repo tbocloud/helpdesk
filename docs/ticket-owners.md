@@ -120,6 +120,19 @@ restricted to teams (HD Settings "Restrict tickets by agent group"): `HDTicket._
 `_agent_has_permission` let them in. They get no Copilot fix or hand-over task and no approval card:
 those go to the ticket's developer. An infrastructure alert is never shown to them (below).
 
+### People see only their own tickets
+
+HD Settings **People see only their own tickets** (`only_own_tickets`, Settings → General → Tickets;
+off by default, asked for on 2026-12-29). While it is on, an agent sees a ticket only when they
+raised it (owner, contact or raised by) or it is assigned to them. These still see the others, under
+the usual company, purpose and alert rules: System and Agent Managers, Project Managers, department
+heads, Leaders, the project coordinators for every customer, and TBO AI; a customer's own project
+coordinators see that customer's. So a ticket nobody has yet is seen by its raiser and by the people
+who give tickets out. A **ticket owner or backup** sees only the customer's tickets assigned to them:
+this replaces the rule above while it is on. It holds whether or not the person has a company role
+(`_only_own_tickets`, in `_agent_query` and `_agent_has_permission`). Customers' own rules don't
+change: their tickets, and a customer manager's whole company.
+
 ### Who sees an infrastructure alert
 
 Only its people (the owner, 28 Nov 2026): the **Infrastructure** people, the **Infrastructure
