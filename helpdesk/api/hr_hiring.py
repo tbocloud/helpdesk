@@ -187,12 +187,12 @@ def render_letter(
     doc: dict,
     sections: list[dict],
     title: str,
-    appointment: bool = False,
+    appointment_number: str | None = None,
     sales_terms: bool = False,
 ) -> str:
-    """The offer's letter, or the appointment letter after it, with these sections as its text.
-    `sales_terms`: the acknowledgement names the sales targets and incentives, as in the
-    built-in offer letters."""
+    """The offer's letter, or with its serial number the appointment letter after it, with these
+    sections as its text. `sales_terms`: the acknowledgement names the sales targets and
+    incentives, as in the built-in offer letters."""
     sections = filled_sections(sections, letter_values(doc))
     brand = report_brand(doc.get("company"))
     headed = [s for s in sections if s["heading"]]
@@ -204,7 +204,7 @@ def render_letter(
         {
             "brand": brand,
             "title": title,
-            "appointment": appointment,
+            "appointment": appointment_number,
             "sales_terms": sales_terms,
             "company": brand["name"],
             "applicant": doc.get("applicant_name") or BLANK,

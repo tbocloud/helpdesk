@@ -172,7 +172,10 @@
       :name="name"
       :draft="kept.data.draft"
       kind="appointment"
-      @sent="kept.reload()"
+      @sent="
+        kept.reload();
+        draw();
+      "
     />
   </div>
 </template>

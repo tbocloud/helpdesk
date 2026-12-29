@@ -699,6 +699,15 @@ const portalRoutes = [
     props: true,
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
+  // the experience certificate of an employee who left (docs/hr-dashboard.md)
+  {
+    path: "/hr/employee/:name/experience-certificate",
+    name: "HrExperienceCertificate",
+    component: () =>
+      import("@/pages/reports/hr-dashboard/HrExperienceCertificate.vue"),
+    props: true,
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   // every employee's leave balances and leave (docs/hr-dashboard.md)
   {
     path: "/reports/hr-leave",

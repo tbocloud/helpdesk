@@ -1,6 +1,6 @@
 <template>
-  <!-- the email a job offer's letter goes in, the one that asks for personal details, or the
-       appointment letter's -->
+  <!-- the email a job offer's letter goes in, the one that asks for personal details, the
+       appointment letter's, or an employee's experience certificate's -->
   <Dialog v-model:open="open" :title="text.title">
     <form
       :id="formId"
@@ -87,7 +87,9 @@ const props = defineProps<{
   /** the offer is a draft still, which sending submits */
   submits?: boolean;
   /** what is sent: the offer unless said otherwise, or the link to fill in personal details */
-  kind?: "offer" | "details" | "appointment";
+  kind?: "offer" | "details" | "appointment" | "experience";
+  /** what else the letter is drawn from */
+  values?: Record<string, string>;
 }>();
 const emit = defineEmits<{ (e: "sent"): void; (e: "refused"): void }>();
 const open = defineModel<boolean>("open", { required: true });
@@ -121,6 +123,14 @@ const TEXTS = {
     note: __("The appointment letter goes with it as a PDF."),
     sent: (to: string) => __("Appointment letter sent to {0}", to),
   },
+  experience: {
+    url: "helpdesk.api.hr_experience.send_certificate",
+    title: __("Send experience certificate"),
+    note: __(
+      "The certificate goes with it as a PDF, and is saved on the employee's record."
+    ),
+    sent: (to: string) => __("Experience certificate sent to {0}", to),
+  },
 };
 const text = TEXTS[props.kind ?? "offer"];
 
@@ -136,6 +146,8 @@ const sending = createResource({
 });
 function send() {
   if (complete.value && !sending.loading)
-    sending.submit({ name: props.name, ...email }).catch(() => {});
+    sending
+      .submit({ name: props.name, ...props.values, ...email })
+      .catch(() => {});
 }
 </script>
