@@ -4,6 +4,7 @@
  * details, and the employee made from it.
  */
 import type { TemplateSection } from "@/pages/leads/proposals";
+import { __ } from "@/translation";
 import { createResource } from "frappe-ui";
 
 export type OfferEmail = {
@@ -58,4 +59,44 @@ export function offerLetter(name: string) {
     cache: ["HrOfferLetter", name],
     auto: true,
   });
+}
+
+/** A letter offers can go in: a built-in one ("standard", "accounts", "sales") or one HR wrote. */
+export type LetterTemplate = {
+  name: string;
+  label: string;
+  built_in: boolean;
+  /** words of the designations and departments that start on it, separated by commas */
+  used_for: string | null;
+  enabled: 0 | 1;
+  modified: string | null;
+};
+
+/** Every letter, the built-in ones first, and what the person may do with them. */
+export function offerLetters() {
+  return createResource({
+    url: "helpdesk.api.hr_offer_letters.get_letters",
+    auto: true,
+  }) as ReturnType<typeof createResource> & {
+    data: {
+      letters: LetterTemplate[];
+      can: { create: boolean; edit: boolean; delete: boolean };
+    } | null;
+  };
+}
+
+/** The letter as a page shows it: the PDF's margins come from its page, so it gets its own here. */
+export function letterPage(html: string) {
+  return html.replace(
+    "</head>",
+    "<style>body{padding:32px 28px;overflow-wrap:anywhere}.editing{background:#fff3c4}</style></head>"
+  );
+}
+
+/** How a letter's text is typed, and what fills in from the offer. */
+export function letterTextHint(placeholders: string[] = []) {
+  return __(
+    "A blank line starts a paragraph; “- ” a list item; “## ” a subheading; **two stars** bold. These fill in from the offer: {0}.",
+    placeholders.map((p) => `{${p}}`).join(", ")
+  );
 }

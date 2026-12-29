@@ -1,0 +1,65 @@
+{
+	"actions": [],
+	"autoname": "hash",
+	"creation": "2026-12-28 19:00:00.000000",
+	"description": "A job offer letter HR wrote on the hub's Offer letters page, beside the built-in ones (docs/hr-dashboard.md).",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"letter_name",
+		"used_for",
+		"enabled",
+		"sections"
+	],
+	"fields": [
+		{
+			"fieldname": "letter_name",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Name",
+			"reqd": 1,
+			"unique": 1
+		},
+		{
+			"fieldname": "used_for",
+			"fieldtype": "Small Text",
+			"in_list_view": 1,
+			"label": "Used For",
+			"description": "Words of the designations or departments whose offers start on this letter, separated by commas."
+		},
+		{
+			"default": "1",
+			"fieldname": "enabled",
+			"fieldtype": "Check",
+			"in_list_view": 1,
+			"label": "Enabled"
+		},
+		{
+			"fieldname": "sections",
+			"fieldtype": "JSON",
+			"label": "Sections",
+			"reqd": 1
+		}
+	],
+	"links": [],
+	"modified": "2026-12-29 16:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Offer Letter Template",
+	"naming_rule": "Random",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"create": 1,
+			"delete": 1,
+			"read": 1,
+			"role": "System Manager",
+			"write": 1
+		}
+	],
+	"sort_field": "letter_name",
+	"sort_order": "ASC",
+	"states": [],
+	"title_field": "letter_name",
+	"track_changes": 1
+}

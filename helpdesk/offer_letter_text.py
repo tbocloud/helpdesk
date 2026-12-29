@@ -1,7 +1,8 @@
 """The text of a job offer's letter and of the appointment letter after it (docs/hr-dashboard.md,
 "Editing the letter's text"): its sections as HR edits them, and as the letter shows them. The
 words the hub starts with are in templates/hr/job_offer_letter_standard.md and _sales.md, and in
-templates/hr/appointment_letter/, a "# " line starting each section.
+templates/hr/appointment_letter/, a "# " line starting each section; HR's own offer letters are
+HD Offer Letter Template records.
 
 A section's text is typed as a proposal's: a blank line starts a paragraph, "- " a list item,
 "## " a subheading, **two stars** bold. {position} and the like are filled from the offer; a
@@ -14,6 +15,9 @@ import frappe
 from frappe.utils import cint, cstr, escape_html
 from markupsafe import Markup
 
+TEMPLATE = "HD Offer Letter Template"
+# the offer letters that come with the hub; any other is a template's name
+BUILT_IN = {"standard": "Standard", "accounts": "Accounts", "sales": "Sales"}
 OFFER_TEXT = "job_offer_letter_{0}.md"
 APPOINTMENT_TEXT = "appointment_letter/{0}.md"
 # not an "Account Manager", who looks after customers
@@ -38,8 +42,12 @@ MAX_SECTIONS = 60
 
 
 def default_sections(letter: str) -> list[dict]:
-    """The hub's own text of a letter: "sales", "accounts" (the standard one with an
-    accountant's duties) or else the standard one."""
+    """A letter's text before anything is changed for an offer: "sales", "accounts" (the standard
+    one with an accountant's duties), "standard" or one of HR's own."""
+    if letter not in BUILT_IN:
+        return clean_sections(
+            frappe.parse_json(frappe.get_cached_doc(TEMPLATE, letter).sections)
+        )
     text = read_text(OFFER_TEXT, "sales" if letter == "sales" else "standard")
     sections = split_sections(text)
     if letter == "accounts":
@@ -77,6 +85,36 @@ def split_sections(text: str) -> list[dict]:
     return sections
 
 
+def role_words(used_for: str | None) -> list[str]:
+    """What a template is used for, one entry per comma or line, without repeats."""
+    words = [" ".join(w.split()) for w in re.split(r"[,\n]", used_for or "")]
+    first = {}
+    for word in words:
+        if word:
+            first.setdefault(word.lower(), word)
+    return list(first.values())
+
+
+def template_for(offer: dict) -> str | None:
+    """HR's own letter for the offer's designation or department. The longest words that match
+    win, so "Senior Developer" goes before "Developer"."""
+    role = f"{offer.get('designation') or ''}\n{offer.get('department') or ''}".lower()
+    rows = frappe.qb.get_query(
+        TEMPLATE,
+        fields=["name", "used_for"],
+        filters={"enabled": 1},
+        order_by="letter_name asc",
+    ).run(as_dict=True)
+    matches = [
+        (len(word), row.name)
+        for row in rows
+        for word in role_words(row.used_for)
+        # whole words, so "Intern" isn't found in "International"
+        if re.search(rf"(?<!\w){re.escape(word.lower())}s?(?!\w)", role)
+    ]
+    return max(matches, key=lambda m: m[0])[1] if matches else None
+
+
 def fill_bodies(sections: list[dict], own: list[dict]) -> None:
     bodies = {s["key"]: s["body"] for s in own if s["body"]}
     for s in sections:
@@ -102,10 +140,14 @@ def changed_texts(own: dict, texts: dict | str, standard) -> str | None:
 
 
 def needs_duties(letter: str, sections: list[dict]) -> bool:
-    """Whether the letter still doesn't say what the job is. The sales letter's own text does."""
-    return letter != "sales" and not any(
-        s["key"] == DUTIES and s["enabled"] and s["body"] for s in sections
-    )
+    """Whether the letter still doesn't say what the job is. The sales letter's own text does, and
+    one of HR's own does unless it leaves that section empty."""
+    if letter == "sales":
+        return False
+    duties = [s for s in sections if s["key"] == DUTIES and s["enabled"]]
+    if letter not in {*BUILT_IN, *APPOINTMENT_ROLES}:
+        return any(not s["body"] for s in duties)
+    return not any(s["body"] for s in duties)
 
 
 def section(key, heading, body, enabled=1) -> dict:

@@ -182,6 +182,23 @@ function hrStep(step: HrStepKey, label: string, icon: Component): NavItem {
   };
 }
 
+/** Recruitment: its record types' lists, and the letters a job offer can go in. */
+function recruitmentStep(): NavItem {
+  const item = hrStep(
+    "recruitment",
+    __("Recruitment"),
+    LucideBriefcaseBusiness
+  );
+  const children = [...(item.children ?? [])];
+  const after = children.findIndex((c) => c.label === __("Job Offer"));
+  children.splice(after + 1, 0, {
+    id: "HrLetterTemplates",
+    label: __("Offer letters"),
+    to: { name: "HrLetterTemplates" },
+  });
+  return { ...item, also: ["HrLetterTemplate"], children };
+}
+
 /** Leave: its dashboard, its record types' lists, and every employee's balances (HrLeave)
  * and the monthly leave report (HrLeaveReport) after the allocations. */
 function leaveStep(): NavItem {
@@ -693,7 +710,7 @@ export const agentNavAreas: NavArea[] = [
       {
         label: __("1 · Hire"),
         items: [
-          hrStep("recruitment", __("Recruitment"), LucideBriefcaseBusiness),
+          recruitmentStep(),
           hrStep("onboarding", __("Onboarding"), LucideUserPlus),
         ],
       },

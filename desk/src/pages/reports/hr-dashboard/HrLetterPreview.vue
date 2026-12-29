@@ -43,6 +43,7 @@ import { errorText } from "@/utils";
 import { useElementSize, useResizeObserver } from "@vueuse/core";
 import { Button } from "frappe-ui";
 import { computed, nextTick, ref } from "vue";
+import { letterPage } from "./hrOffer";
 
 const props = defineProps<{
   html?: string;
@@ -53,13 +54,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ (e: "retry"): void }>();
 
-// the PDF's margins come from its page; on screen the letter needs its own
-const page = computed(() =>
-  String(props.html).replace(
-    "</head>",
-    "<style>body{padding:32px 28px;overflow-wrap:anywhere}.editing{background:#fff3c4}</style></head>"
-  )
-);
+const page = computed(() => letterPage(String(props.html)));
 
 const { height: paneHeight } = useElementSize(() => props.pane);
 const frame = ref<HTMLIFrameElement | null>(null);

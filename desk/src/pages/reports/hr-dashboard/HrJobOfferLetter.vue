@@ -157,14 +157,23 @@
                 :disabled="!textOpen"
                 type="select"
                 :label="__('Letter')"
-                :options="LETTERS"
+                :options="letterOptions"
                 :description="
-                  __(
-                    'Set by the designation and department. You can change it.'
-                  )
+                  textOpen
+                    ? __(
+                        'Set by the designation and department. You can change it.'
+                      )
+                    : isDraft
+                    ? __('Reopen the offer to change its letter.')
+                    : __('It can\'t be changed once the offer is submitted.')
                 "
                 @update:model-value="picked = $event"
               />
+              <router-link
+                :to="{ name: 'HrLetterTemplates' }"
+                class="mt-2 inline-block rounded text-p-sm text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                >{{ __("Add or edit letters") }}</router-link
+              >
             </section>
             <HrLetterText
               :key="current"
@@ -269,7 +278,7 @@ import HrOfferEmails from "./HrOfferEmails.vue";
 import HrOfferEmployeeButton from "./HrOfferEmployeeButton.vue";
 import HrRecordForm from "./HrRecordForm.vue";
 import HrSendOfferDialog from "./HrSendOfferDialog.vue";
-import { offerLetter } from "./hrOffer";
+import { offerLetter, offerLetters } from "./hrOffer";
 import { isAccepted, recordRoute, stateOf } from "./hrRecord";
 import { useHrLetter } from "./useHrLetter";
 import { useHrRecord } from "./useHrRecord";
@@ -479,11 +488,13 @@ const ANSWER_THEMES: Record<string, "green" | "red"> = {
   Rejected: "red",
   Cancelled: "red",
 };
-const LETTERS = [
-  { label: __("Standard"), value: "standard" },
-  { label: __("Accounts"), value: "accounts" },
-  { label: __("Sales"), value: "sales" },
-];
+const letters = offerLetters();
+/** the letters in use, and the one this offer has even when it is turned off */
+const letterOptions = computed(() =>
+  (letters.data?.letters ?? [])
+    .filter((l) => l.enabled || l.name === current.value)
+    .map((l) => ({ label: l.label, value: l.name }))
+);
 const savingText = createResource({
   url: "helpdesk.api.hr_offer_email.save_offer_text",
   makeParams: () => ({

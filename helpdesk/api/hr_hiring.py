@@ -27,11 +27,13 @@ from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
 from helpdesk.offer_letter_text import (
     ACCOUNTS_ROLE,
+    BUILT_IN,
     clean_sections,
     default_sections,
     field_value,
     filled_sections,
     needs_duties,
+    template_for,
 )
 from helpdesk.recruitment_emails import is_cancelled, round_of
 from helpdesk.utils import document_file, report_brand
@@ -101,9 +103,9 @@ def applicant_rows(doctype: str, job_applicant: str, fields: list[str]) -> list[
 def preview_job_offer(
     doc: dict | str, letter: str | None = None, texts: dict | str | None = None
 ) -> dict:
-    """{letter, html, sections, placeholders, needs_duties}: the offer letter for
-    the values on the page, saved or not. `letter` is "sales", "accounts" or "standard"; without it, the one for the
-    offer's role.
+    """{letter, html, sections, placeholders, needs_duties}: the offer letter for the values on
+    the page, saved or not. `letter` is "sales", "accounts", "standard" or one of HR's own;
+    without it, the one for the offer's role.
     `texts` is HR's own text, {letter: its sections}; `sections` the hub's, and `placeholders`
     what a text can name in braces; `needs_duties` when the letter can't go before HR writes
     what the job is."""
@@ -153,7 +155,10 @@ def offer_file(doc: dict, letter: str, texts: dict | None = None) -> tuple[str, 
 
 
 def letter_for(doc: dict) -> str:
-    """The letter an offer starts on, by its designation or department."""
+    """The letter an offer starts on, by its designation or department: HR's own for it, else a
+    built-in one."""
+    if own := template_for(doc):
+        return own
     role = f"{doc.get('designation') or ''} {doc.get('department') or ''}".lower()
     if "sales" in role or "business development" in role:
         return "sales"
@@ -170,14 +175,24 @@ def letter_sections(
 
 def offer_letter(doc: dict, letter: str, texts: dict | None = None) -> str:
     """The letter's HTML, with HR's own text for it in `texts` or else the hub's."""
-    return render_letter(doc, letter_sections(letter, texts), _("Job offer"))
+    return render_letter(
+        doc,
+        letter_sections(letter, texts),
+        _("Job offer"),
+        sales_terms=letter in BUILT_IN,
+    )
 
 
 def render_letter(
-    doc: dict, sections: list[dict], title: str, appointment_number: str | None = None
+    doc: dict,
+    sections: list[dict],
+    title: str,
+    appointment_number: str | None = None,
+    sales_terms: bool = False,
 ) -> str:
     """The offer's letter, or with its serial number the appointment letter after it, with these
-    sections as its text."""
+    sections as its text. `sales_terms`: the acknowledgement names the sales targets and
+    incentives, as in the built-in offer letters."""
     sections = filled_sections(sections, letter_values(doc))
     brand = report_brand(doc.get("company"))
     headed = [s for s in sections if s["heading"]]
@@ -190,6 +205,7 @@ def render_letter(
             "brand": brand,
             "title": title,
             "appointment": appointment_number,
+            "sales_terms": sales_terms,
             "company": brand["name"],
             "applicant": doc.get("applicant_name") or BLANK,
             "position": doc.get("designation") or BLANK,

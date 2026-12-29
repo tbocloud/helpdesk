@@ -671,6 +671,25 @@ const portalRoutes = [
     props: true,
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
+  // the letters a job offer can go in, and HR's own ones (docs/hr-dashboard.md)
+  {
+    path: "/hr/offer-letters",
+    name: "HrLetterTemplates",
+    component: () =>
+      import("@/pages/reports/hr-dashboard/HrLetterTemplates.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
+  {
+    path: "/hr/offer-letters/:name",
+    name: "HrLetterTemplate",
+    component: () =>
+      import("@/pages/reports/hr-dashboard/HrLetterTemplate.vue"),
+    props: (route) => ({
+      name: route.params.name,
+      start: route.query.start || undefined,
+    }),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   // the appointment letter of an accepted job offer, laid out the same
   {
     path: "/hr/job-offer/:name/appointment-letter",

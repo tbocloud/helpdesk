@@ -51,7 +51,7 @@ import { __ } from "@/translation";
 import { Button } from "frappe-ui";
 import { computed } from "vue";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
-import type { LetterSection } from "./hrOffer";
+import { letterTextHint, type LetterSection } from "./hrOffer";
 
 const props = defineProps<{
   /** the hub's own text */
@@ -89,10 +89,5 @@ function resetSection(index: number) {
     sections.value.map((s, i) => (i === index ? standardOf(s) ?? s : s))
   );
 }
-const hint = computed(() =>
-  __(
-    "A blank line starts a paragraph; “- ” a list item; “## ” a subheading; **two stars** bold. These fill in from the offer: {0}.",
-    props.placeholders.map((p) => `{${p}}`).join(", ")
-  )
-);
+const hint = computed(() => letterTextHint(props.placeholders));
 </script>

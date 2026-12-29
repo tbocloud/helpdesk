@@ -425,9 +425,10 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   The letter shows whole and scrolls with the page, so none of it is cut off (owner,
   2026-12-28). Only one over twice the page's height scrolls in a box of its own, or
   it couldn't stay beside the fields.
-  There are three letters. The page starts on the one for the offer's designation or department
-  (`hr_hiring.letter_for`), and the **Letter** field picks another; the pick is kept once the text
-  is saved or the offer is marked ready:
+  The page starts on the letter for the offer's designation or department
+  (`hr_hiring.letter_for`): one of HR's own (below) when its **Used for** words match, else one of
+  the three built in. The **Letter** field picks another while the offer is an open draft, and says
+  why when it can't; the pick is kept once the text is saved or the offer is marked ready:
   - **Standard**, for every role that isn't one of the two below: HR's own offer letter (owner,
     2026-12-29, in place of the hub's earlier one). Compensation, probation, working hours, role,
     notice and acceptance start as `job_offer_letter_standard.md` has them. Its **Role &
@@ -459,6 +460,30 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   HD Job Offer Letter `texts`), only where it differs from the standard text; the PDF and the
   email use it. It locks with the offer: ready to send, or sent. The letter's header, signature,
   acknowledgement and salary table aren't edited here.
+
+#### HR's own letters
+
+Asked for on 2026-12-28. **HR → Recruitment → Offer letters** (`/hr/offer-letters`,
+`HrLetterTemplates.vue`) lists the letters: the three built in, then HR's own (**HD Offer Letter
+Template**). **New letter** starts from Standard and **Copy** from any letter
+(`HrLetterTemplate.vue`): its name, what it is **used for**, whether it is **in use**, and its
+sections, edited as on an offer, beside a preview with example details
+(`helpdesk/api/hr_offer_letters.py`).
+
+- Every letter has the one design and the same `{placeholders}`; only HR's own leave the sales
+  targets and incentives out of the acknowledgement. The built-in letters aren't edited here.
+- One that keeps an empty **Role & responsibilities** section, as a copy of Standard does, leaves
+  the duties to each offer, which can't be marked ready without them.
+- **Used for** is words, separated by commas, matched whole in the designation or department, so
+  "Intern" isn't found in "International"; the longest match wins. HR's letters go before the
+  built-in rule, and two in use can't have the same words. They are words rather than links as
+  designations are the ERP site's.
+- Saving refuses a `{placeholder}` the letter can't fill in, as it would print as typed.
+- Marking an offer ready, or sending it, holds the letter's text on the offer
+  (`HDJobOfferLetter.keep_text`), so editing the letter later doesn't change that offer.
+  Reopening it lets it follow the letter again.
+- One an offer uses can't be deleted, only turned off. Who may create, edit and delete follows
+  the company role's ticks for "Hire, work, grow, pay and exit".
 
 #### Sending the offer
 

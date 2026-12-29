@@ -86,6 +86,7 @@ def set_offer_ready(name: str, ready: bool, letter: str | None = None) -> None:
         kept.letter = letter
     if kept.ready:
         check_duties(doc, kept)
+    kept.keep_text(kept.letter)
     kept.save(ignore_permissions=True)
 
 
@@ -134,10 +135,12 @@ def send_offer(name: str, to: str, subject: str, message: str) -> None:
     doc, kept = submitted_offer(name)
 
     letter = kept.letter or letter_for(doc)
+    kept.ready = 1
+    kept.keep_text(letter)
     filename, content = offer_file(doc, letter, kept.kept_texts())
     link = (kept.new_link(), _("View and answer the offer"))
     sent = email_letter(name, email, filename, content, link)
-    kept.update({"ready": 1, "letter": letter})
+    kept.letter = letter
     kept.append("emails", sent)
     kept.save(ignore_permissions=True)
     if doc.get("status") != "Awaiting Response":
